@@ -21,6 +21,7 @@ import { invert } from 'lodash-es';
 import { rebaseToPercentChange } from './percentChange';
 import { t } from '@apache-superset/core/translation';
 import {
+  addLabelMapToVerboseMap,
   AnnotationLayer,
   AxisType,
   buildCustomFormatters,
@@ -110,7 +111,6 @@ import {
   getAnnotationData,
 } from '../utils/annotation';
 import {
-  addLabelMapToVerboseMap,
   collapseForecastKeys,
   extractForecastSeriesContext,
   extractForecastSeriesContexts,

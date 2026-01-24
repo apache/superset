@@ -34,6 +34,7 @@ import { PreformattedErrorDescription } from 'src/components/ErrorMessage/Prefor
 import { ResultsPaneProps, QueryResultInterface } from '../types';
 import { SingleQueryResultPane } from './SingleQueryResultPane';
 import { TableControls, ROW_LIMIT_OPTIONS } from './DataTableControls';
+import { transformTableData } from '../utils';
 
 const ErrorAlertWrapper = styled.div`
   margin-top: ${({ theme }) => `${theme.sizeUnit * 4}px`};
@@ -161,11 +162,13 @@ export const useResultsPane = ({
       formData: cappedFormData,
       force: queryForce,
       resultFormat: 'json',
-      resultType: 'results',
+      resultType: 'full',
       ownState,
     })
       .then(({ json }) => {
-        setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
+        const responseArray = ensureIsArray<any>(json.result);
+        const transformedResponseArray = transformTableData(responseArray);
+        setResultResp(transformedResponseArray);
         setResponseError('');
         cache.set(cappedFormData, json.result);
         if (queryForce) {

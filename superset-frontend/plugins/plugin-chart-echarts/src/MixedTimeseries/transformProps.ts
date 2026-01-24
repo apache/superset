@@ -19,6 +19,7 @@
 /* eslint-disable camelcase */
 import { invert } from 'lodash-es';
 import {
+  addLabelMapToVerboseMap,
   AnnotationLayer,
   AxisType,
   buildCustomFormatters,
@@ -90,7 +91,6 @@ import {
   getAnnotationData,
 } from '../utils/annotation';
 import {
-  addLabelMapToVerboseMap,
   collapseForecastKeys,
   extractForecastSeriesContext,
   extractForecastValuesFromTooltipParams,
