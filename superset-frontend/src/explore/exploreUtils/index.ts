@@ -98,6 +98,7 @@ interface ExportChartParams {
         url: string | null;
         payload: QueryFormData | ReturnType<typeof buildQueryContext>;
         exportType: string;
+        exportSource: 'chart';
       }) => void)
     | null;
 }
@@ -390,6 +391,7 @@ export const exportChart = async ({
       url,
       payload,
       exportType: resultFormat,
+      exportSource: 'chart',
     });
   } else {
     // Fallback to original behavior for non-streaming exports
