@@ -22,11 +22,6 @@ import {
 } from 'src/components/Chart/chartAction';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 import {
-  ON_REFRESH,
-  SET_ACTIVE_TAB,
-  SET_ACTIVE_TABS,
-} from '../actions/dashboardState';
-import {
   CHART_RANGES_HOLD,
   TIME_RANGE_LIMITS_FAILED,
   TIME_RANGE_LIMITS_LOADED,
@@ -84,13 +79,6 @@ test('a chart checked or posted after the Apply starts it', () => {
   ).toBe(false);
 });
 
-test.each([ON_REFRESH, SET_ACTIVE_TAB, SET_ACTIVE_TABS])(
-  "%s forgets the user's Apply",
-  type => {
-    expect(reducer(applied, { type } as never).userApply).toBe(undefined);
-  },
-);
-
 test("another dashboard forgets the user's Apply", () => {
   expect(
     reducer(applied, {
@@ -108,8 +96,7 @@ test("another dashboard forgets the user's Apply", () => {
   ).toEqual(applied.userApply);
 });
 
-test('without an Apply the refresh and tab actions return the same state', () => {
-  expect(reducer(loaded, { type: ON_REFRESH } as never)).toBe(loaded);
+test('without an Apply forgetting it returns the same state', () => {
   expect(reducer(loaded, setTimeRangeUserApply(null))).toBe(loaded);
 });
 

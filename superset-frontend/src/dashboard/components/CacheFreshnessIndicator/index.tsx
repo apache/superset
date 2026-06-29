@@ -16,14 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { FC } from 'react';
-import { shallowEqual, useSelector } from 'react-redux';
+import { FC, useMemo } from 'react';
+import { useSelector } from 'react-redux';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { t, tn } from '@apache-superset/core/translation';
 import { Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { RootState } from 'src/dashboard/types';
+import { useSliceIds } from 'src/dashboard/stores';
 import { useCurrentTime } from '../../hooks/useCurrentTime';
 
 // cached_dttm is UTC: newer cache entries end in +00:00, older ones carry no
@@ -45,14 +46,16 @@ export const CacheFreshnessIndicator: FC<CacheFreshnessIndicatorProps> = ({
   userCanEdit,
 }) => {
   const theme = useTheme();
+  const sliceIds = useSliceIds();
+  const charts = useSelector((state: RootState) => state.charts);
   const { cachedCount, freshCount, oldestCachedMs, neverExpireCount } =
-    useSelector((state: RootState) => {
+    useMemo(() => {
       let cached = 0;
       let fresh = 0;
       let neverExpire = 0;
       let oldest = Infinity;
-      (state.dashboardState.sliceIds ?? []).forEach(id => {
-        const chart = state.charts[id];
+      sliceIds.forEach(id => {
+        const chart = charts[id];
         if (
           !chart?.queriesResponse ||
           (chart.chartStatus !== 'success' && chart.chartStatus !== 'rendered')
@@ -86,7 +89,7 @@ export const CacheFreshnessIndicator: FC<CacheFreshnessIndicatorProps> = ({
         oldestCachedMs: cached ? oldest : null,
         neverExpireCount: neverExpire,
       };
-    }, shallowEqual);
+    }, [sliceIds, charts]);
   // The label reads in minutes or coarser, so tick once a minute and restart
   // the clock whenever the oldest cached chart changes.
   const now = useCurrentTime(cachedCount > 0, oldestCachedMs, 60_000);

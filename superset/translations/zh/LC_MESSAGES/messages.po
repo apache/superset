@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -1562,6 +1562,11 @@ msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
 msgstr "应用于点半径的乘数。使用此选项可统一缩放所有点。"
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "将创建一个新图表和看板。"
@@ -3603,6 +3608,12 @@ msgstr "柱状图用于以一系列柱形显示指标。"
 msgid "Bar orientation"
 msgstr "条形方向"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 #, fuzzy
 msgid "Base"
 msgstr "基础"
@@ -4209,6 +4220,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5667,6 +5681,9 @@ msgstr "继续"
 msgid "Continuous"
 msgstr "连续式"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高线"
 
@@ -6013,6 +6030,12 @@ msgstr "创建新标签并将其分配给现有实体，如图表或看板"
 
 msgid "Create and explore dataset"
 msgstr "创建并探索数据集"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "创建图表"
@@ -6863,9 +6886,6 @@ msgstr "数据源"
 
 msgid "Date Time Format"
 msgstr "时间格式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9042,6 +9062,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "扩展 '%(extension_id)s' 已超出其持久存储配额 %(quota)d 字节。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "扩展"
 
@@ -9214,6 +9240,9 @@ msgstr "加载图表数据失败。"
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "无法加载 %s %s 的列"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 msgid "Failed to load datasource metadata"
 msgstr "加载数据源元数据失败"
@@ -9693,8 +9722,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "列表中最小值的字体大小"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12002,6 +12031,9 @@ msgid ""
 " their validation guards."
 msgstr "标记通过 MCP 地理图表契约创建的图表，以便 Explore 保留其校验规则。"
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13756,6 +13788,9 @@ msgstr "作为新图表打开"
 msgid "Open as new dashboard"
 msgstr "作为新看板打开"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid "Open chart in new tab"
 msgstr "在新选项卡中打开图表"
@@ -14163,6 +14198,9 @@ msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr "高度与父高度的比例低于此值的分区将被修剪"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "密码"
@@ -16020,6 +16058,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "每页行数，0 表示没有分页"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -18057,9 +18098,6 @@ msgstr "发生错误。请稍后重试。"
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "抱歉，获取数据库信息时出错：%s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "抱歉，获取已保存的图表时出错： "
-
 msgid "Sorry, An error occurred"
 msgstr "抱歉，发生错误"
 
@@ -19244,6 +19282,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -25005,6 +25054,9 @@ msgid ""
 "button or"
 msgstr "您已更新了控制面板中的值，但图表未自动更新。请点击“更新图表”按钮运行查询或"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, python-format
@@ -25030,6 +25082,12 @@ msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr "您已更改数据集。任何与新数据集匹配的数据控件（列、指标）均已被保留。"
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "您的账户已激活。您可以使用您的凭据登录。"

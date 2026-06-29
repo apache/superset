@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { Button, Flex } from '@superset-ui/core/components';
@@ -25,7 +25,7 @@ import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { RootState } from 'src/dashboard/types';
 import { acknowledgeEditorNotice } from 'src/dashboard/actions/timeRangeLimits';
-import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
+import { openPropertiesModal } from 'src/dashboard/stores';
 import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
 import type { DashboardLimitsPayload } from 'src/utils/timeRangeLimits';
 import { limitAlertIcon } from 'src/components/TimeRangeLimits/limitAlertIcon';
@@ -63,7 +63,6 @@ export default function TimeRangeLimitsEditorNotice() {
     RootState,
     DashboardLimitsPayload | null | undefined
   >(state => state.timeRangeLimits.payload);
-  const dispatch = useDispatch();
   const canEditProperties = useCanEditDashboardProperties();
   const [hidden, setHidden] = useState(false);
   const moveFocus = useRef(false);
@@ -91,7 +90,7 @@ export default function TimeRangeLimitsEditorNotice() {
   const editProperties = () => {
     setHidden(true);
     acknowledgeEditorNotice();
-    dispatch(openPropertiesModal('timeRangeLimits'));
+    openPropertiesModal('timeRangeLimits');
   };
 
   return (

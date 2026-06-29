@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useState, type ReactElement, type SyntheticEvent } from 'react';
-import { useSelector } from 'react-redux';
+import { useDashboardLayout } from 'src/dashboard/stores';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import {
@@ -29,7 +29,7 @@ import {
 } from '@superset-ui/core/components';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { Icons } from '@superset-ui/core/components/Icons';
-import type { LayoutItem, RootState } from 'src/dashboard/types';
+import type { LayoutItem } from 'src/dashboard/types';
 import {
   getTabPathIds,
   getTabUrlNameError,
@@ -60,9 +60,7 @@ export default function TabUrlNameSettings({
   component,
   updateComponents,
 }: TabUrlNameSettingsProps): ReactElement {
-  const layout = useSelector(
-    (state: RootState) => state.dashboardLayout.present,
-  );
+  const layout = useDashboardLayout();
   const currentName = getTabUrlNames(layout)[component.id] ?? '';
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(currentName);

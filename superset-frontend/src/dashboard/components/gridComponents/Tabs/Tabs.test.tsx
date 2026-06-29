@@ -28,6 +28,8 @@ import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
 import getLeafComponentIdFromPath from 'src/dashboard/util/getLeafComponentIdFromPath';
 import emptyDashboardLayout from 'src/dashboard/fixtures/emptyDashboardLayout';
+import { useDashboardStateStore } from 'src/dashboard/stores';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import React from 'react';
 import { RENDER_TAB_CONTENT } from '../Tab';
 import TabsComponent from './Tabs';
@@ -420,14 +422,11 @@ test('activeTabs hydrated from a permalink selects the matching tab content', ()
   // not just highlight the tab header while showing the first tab's content.
   const props = createProps();
   props.editMode = false;
+  // activeTabs now lives in the Zustand dashboard-state store, not Redux.
+  useDashboardStateStore.setState({ activeTabs: ['TAB-YT6eNksV-'] });
   render(<Tabs {...props} />, {
     useRedux: true,
     useDnd: true,
-    initialState: {
-      dashboardState: {
-        activeTabs: ['TAB-YT6eNksV-'],
-      },
-    },
   });
 
   // The tab referenced by dashboardState.activeTabs is the selected one
@@ -496,18 +495,15 @@ test.each([
     const props = createProps();
     props.editMode = false;
     const tabIds = props.component.children;
-    render(<Tabs {...props} />, {
-      useRedux: true,
-      useDnd: true,
-      initialState: {
-        dashboardState: {
-          directPathToChild: path.length
-            ? [...props.component.parents, props.component.id, ...path]
-            : [],
-          activeTabs: [tabIds[activeTabIndex]],
-        },
+    seedDashboardStores({
+      dashboardState: {
+        directPathToChild: path.length
+          ? [...props.component.parents, props.component.id, ...path]
+          : [],
+        activeTabs: [tabIds[activeTabIndex]],
       },
     });
+    render(<Tabs {...props} />, { useRedux: true, useDnd: true });
 
     expect(screen.getAllByRole('tab')[expectedIndex]).toHaveAttribute(
       'aria-selected',
@@ -538,20 +534,13 @@ test('a deep link replaces the sibling tab seeded from active_tabs', () => {
   const props = createProps();
   props.editMode = false;
   const [tabA, tabB] = props.component.children;
-  render(<Tabs {...props} />, {
-    useRedux: true,
-    useDnd: true,
-    initialState: {
-      dashboardState: {
-        directPathToChild: [
-          ...props.component.parents,
-          props.component.id,
-          tabA,
-        ],
-        activeTabs: [tabB],
-      },
+  seedDashboardStores({
+    dashboardState: {
+      directPathToChild: [...props.component.parents, props.component.id, tabA],
+      activeTabs: [tabB],
     },
   });
+  render(<Tabs {...props} />, { useRedux: true, useDnd: true });
 
   expect(props.setActiveTab.mock.calls).toEqual([[tabA, tabB]]);
 });
@@ -560,20 +549,13 @@ test('a deep link replaces every seeded sibling without clearing other container
   const props = createProps();
   props.editMode = false;
   const [tabA, tabB, tabC] = props.component.children;
-  render(<Tabs {...props} />, {
-    useRedux: true,
-    useDnd: true,
-    initialState: {
-      dashboardState: {
-        directPathToChild: [
-          ...props.component.parents,
-          props.component.id,
-          tabA,
-        ],
-        activeTabs: [tabB, tabC, 'TAB-other-container'],
-      },
+  seedDashboardStores({
+    dashboardState: {
+      directPathToChild: [...props.component.parents, props.component.id, tabA],
+      activeTabs: [tabB, tabC, 'TAB-other-container'],
     },
   });
+  render(<Tabs {...props} />, { useRedux: true, useDnd: true });
   expect(props.setActiveTab.mock.calls).toEqual([
     [tabA, tabB],
     [tabA, tabC],

@@ -17,13 +17,12 @@
  * under the License.
  */
 import { KeyboardEvent, RefObject, useEffect } from 'react';
-import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
 import { NoAnimationDropdown } from '@superset-ui/core/components';
+import { useActiveTabs } from 'src/dashboard/stores';
 import { Indicator } from 'src/dashboard/components/nativeFilters/selectors';
 import FilterIndicator from 'src/dashboard/components/FiltersBadge/FilterIndicator';
-import { RootState } from 'src/dashboard/types';
 
 export interface DetailsPanelProps {
   appliedCrossFilterIndicators: Indicator[];
@@ -46,9 +45,7 @@ const DetailsPanelPopover = ({
   popoverTriggerRef,
   setPopoverVisible,
 }: DetailsPanelProps) => {
-  const activeTabs = useSelector<RootState>(
-    state => state.dashboardState?.activeTabs,
-  );
+  const activeTabs = useActiveTabs();
 
   useEffect(() => {
     setPopoverVisible(false);

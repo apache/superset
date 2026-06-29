@@ -34,11 +34,6 @@ import {
   type TimeRangeLimitsAction,
 } from '../actions/timeRangeLimits';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
-import {
-  ON_REFRESH,
-  SET_ACTIVE_TAB,
-  SET_ACTIVE_TABS,
-} from '../actions/dashboardState';
 
 /**
  * Where a held chart's failing ranges came from: the Time Range filter whose
@@ -130,12 +125,6 @@ export default function timeRangeLimitsReducer(
     | {
         type: typeof HYDRATE_DASHBOARD;
         data?: { linkTimeFilters?: Record<string, string> };
-      }
-    | {
-        type:
-          | typeof ON_REFRESH
-          | typeof SET_ACTIVE_TAB
-          | typeof SET_ACTIVE_TABS;
       },
 ): TimeRangeLimitsState {
   switch (action.type) {
@@ -178,10 +167,6 @@ export default function timeRangeLimitsReducer(
             hydrations: (state.hydrations ?? 0) + 1,
             linkTimeFilters: action.data?.linkTimeFilters ?? {},
           };
-    case ON_REFRESH:
-    case SET_ACTIVE_TAB:
-    case SET_ACTIVE_TABS:
-      return state.userApply ? { ...state, userApply: undefined } : state;
     case TIME_RANGE_LIMITS_LOADING:
       return action.dashboardId === state.dashboardId
         ? { ...state, status: 'loading', request: action.request }

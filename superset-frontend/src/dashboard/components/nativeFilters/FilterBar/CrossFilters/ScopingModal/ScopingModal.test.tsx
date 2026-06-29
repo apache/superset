@@ -18,7 +18,6 @@
  */
 import fetchMock from 'fetch-mock';
 import {
-  createStore,
   render,
   screen,
   selectOption,
@@ -26,12 +25,12 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import reducerIndex from 'spec/helpers/reducerIndex';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import {
   CHART_TYPE,
   DASHBOARD_ROOT_TYPE,
 } from 'src/dashboard/util/componentTypes';
-import type { DataMaskStateWithId } from '@superset-ui/core';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import { DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
 import { ScopingModal, ScopingModalProps } from './ScopingModal';
 
@@ -146,11 +145,13 @@ const DEFAULT_PROPS: ScopingModalProps = {
   isVisible: true,
 };
 
-const setup = (props = DEFAULT_PROPS) =>
-  render(<ScopingModal {...props} />, {
+const setup = (props = DEFAULT_PROPS, dataMask?: object) => {
+  seedDashboardStores({ ...INITIAL_STATE, dataMask });
+  return render(<ScopingModal {...props} />, {
     useRedux: true,
     initialState: INITIAL_STATE,
   });
+};
 
 const DASHBOARD_UPDATE_URL = 'glob:*api/v1/dashboard/1';
 beforeEach(() => {
@@ -318,19 +319,14 @@ const appliedCrossFilter = (value: string) => ({
 });
 
 test('saving a scope that leaves a chart with no targets clears its applied cross-filter', async () => {
-  const store = createStore(
+  setup(
+    { ...DEFAULT_PROPS, initialChartId: 3 },
     {
-      ...INITIAL_STATE,
-      dataMask: {
-        2: { id: 2, ...appliedCrossFilter('girl') },
-        3: { id: 3, ...appliedCrossFilter('boy') },
-      },
+      2: { id: 2, ...appliedCrossFilter('girl') },
+      3: { id: 3, ...appliedCrossFilter('boy') },
     },
-    reducerIndex,
   );
-  render(<ScopingModal {...DEFAULT_PROPS} initialChartId={3} />, { store });
-  const getDataMask = () =>
-    (store.getState() as unknown as { dataMask: DataMaskStateWithId }).dataMask;
+  const getDataMask = () => useDataMaskStore.getState().dataMask;
 
   // deselect the only two targets of chart 3's custom scope
   const tree = within(document.querySelector('.ant-tree')!);

@@ -23,6 +23,7 @@ import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
 import { ExplorePageState } from 'src/explore/types';
 import { RootState } from 'src/dashboard/types';
+import { useDashboardInfoStore } from 'src/dashboard/stores';
 import { reRunQuery } from 'src/SqlLab/actions/sqlLab';
 import { retryExploreQuery } from 'src/explore/actions/timeRangeLimitsActions';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
@@ -190,9 +191,7 @@ export function OAuth2RedirectMessage({
   const chartList = useSelector<RootState, string[]>(state =>
     Object.keys(state.charts),
   );
-  const dashboardId = useSelector<RootState, number | undefined>(
-    state => state.dashboardInfo?.id,
-  );
+  const dashboardId = useDashboardInfoStore(s => s.dashboardInfo?.id);
 
   // Scoped callers supply a stable key across loading/error remounts. The
   // built-in CRUD retry invalidates the same metadata tags for every caller.

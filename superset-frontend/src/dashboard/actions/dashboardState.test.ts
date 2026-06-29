@@ -25,44 +25,30 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
-import { createStore, applyMiddleware } from 'redux';
-import thunk from 'redux-thunk';
-import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
-import {
-  undoLayoutAction,
-  UPDATE_COMPONENTS_PARENTS_LIST,
-} from 'src/dashboard/actions/dashboardLayout';
 import { waitFor } from 'spec/helpers/testing-library';
 
 import {
-  SAVE_DASHBOARD_STARTED,
   saveDashboardRequest,
-  SET_OVERRIDE_CONFIRM,
-  SET_COPY_ADJUST_CONFIRM,
   fetchCharts,
   onRefresh,
-  ON_FILTERS_REFRESH,
-  ON_REFRESH,
-  ON_REFRESH_SUCCESS,
-  TOGGLE_FAVE_STAR,
-  TOGGLE_PUBLISHED,
-  fetchFaveStar,
-  saveFaveStar,
-  savePublished,
   addSliceToDashboard,
-  SET_UNSAVED_CHANGES,
-  SAVE_DASHBOARD_FINISHED,
-  SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
   ensureSyncedLabelsColorMap,
   persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
-import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
 import { refreshChart } from 'src/components/Chart/chartAction';
-import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
 import {
-  DASHBOARD_GRID_ID,
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useDashboardSlicesStore,
+  useDashboardStateStore,
+} from 'src/dashboard/stores';
+import {
+  clearLayoutHistory,
+  undoLayout,
+} from 'src/dashboard/stores/dashboardLayout/actions';
+import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
   SAVE_TYPE_NEWDASHBOARD,
@@ -75,7 +61,14 @@ import {
 import { emptyFilters } from 'spec/fixtures/mockDashboardFilters';
 import mockDashboardData from 'spec/fixtures/mockDashboardData';
 import { getCrossFiltersConfiguration } from 'src/dashboard/util/crossFilters';
-import type { DashboardLayout, RootState } from 'src/dashboard/types';
+import type {
+  DashboardInfo,
+  DashboardLayout,
+  RootState,
+  Slice,
+} from 'src/dashboard/types';
+import { queryClient } from 'src/queries/queryClient';
+import { dashboardKeys } from 'src/dashboard/queries/keys';
 import { navigateTo, navigateWithState } from 'src/utils/navigationUtils';
 import { onDeferred } from 'src/core/deferredWrites';
 
@@ -99,22 +92,8 @@ const mockNavigateTo = navigateTo as jest.Mock;
 const mockNavigateWithState = navigateWithState as jest.Mock;
 
 const mockState = {
-  dashboardState: {
-    sliceIds: [filterId],
-    hasUnsavedChanges: true,
-  },
-  dashboardInfo: {
-    metadata: {
-      color_scheme: 'supersetColors',
-    },
-  },
-  sliceEntities,
   dashboardFilters: emptyFilters,
-  dashboardLayout: {
-    past: [],
-    present: mockDashboardData.positions,
-    future: {},
-  },
+  datasources: {},
   charts: {},
 };
 const newDashboardData = mockDashboardData;
@@ -125,9 +104,11 @@ let putStub: jest.SpyInstance;
 const updatedCss = '.updated_css_value {\n  color: black;\n}';
 
 beforeEach(() => {
-  postStub = jest
-    .spyOn(SupersetClient, 'post')
-    .mockResolvedValue('the value you want to return' as any);
+  jest.clearAllMocks();
+  mockIsFeatureEnabled.mockReset();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: mockDashboardData },
+  } as unknown as JsonResponse);
   getStub = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
     json: {
       result: {
@@ -135,12 +116,12 @@ beforeEach(() => {
         css: updatedCss,
       },
     },
-  } as any);
+  } as unknown as JsonResponse);
   putStub = jest.spyOn(SupersetClient, 'put').mockResolvedValue({
     json: {
       result: mockDashboardData,
     },
-  } as any);
+  } as unknown as JsonResponse);
 });
 afterEach(() => {
   postStub.mockRestore();
@@ -148,31 +129,57 @@ afterEach(() => {
   putStub.mockRestore();
 });
 
-function setup(stateOverrides: Record<string, unknown> = {}) {
-  const state = { ...mockState, ...stateOverrides };
-  const getState = jest.fn(() => state) as unknown as () => any;
-  const dispatch = jest.fn();
-  return { getState, dispatch, state };
-}
-
-test('adding a semantic Table chart refreshes its source without reloading the dashboard', async () => {
-  const sourceKey = '2__semantic_view';
-  const state = {
-    dashboardInfo: { id: 1 },
-    datasources: {},
-    sliceEntities: {
-      slices: {
-        2: {
-          slice_id: 2,
-          form_data: { datasource: sourceKey, viz_type: 'table' },
-        },
-      },
-    },
-  } as unknown as RootState;
-  const getState = () => state;
+// Dashboard slices live in Zustand stores; `getState` only carries what is
+// left in Redux.
+function setup({
+  dashboardState,
+  dashboardInfo,
+  ...reduxOverrides
+}: {
+  dashboardState?: Partial<ReturnType<typeof useDashboardStateStore.getState>>;
+  dashboardInfo?: Record<string, unknown>;
+  charts?: object;
+  timeRangeLimits?: object;
+} = {}) {
+  useDashboardStateStore.setState({
+    sliceIds: [filterId],
+    hasUnsavedChanges: true,
+    ...dashboardState,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: (dashboardInfo ?? {
+      metadata: { color_scheme: 'supersetColors' },
+    }) as unknown as DashboardInfo,
+  });
+  useDashboardSlicesStore
+    .getState()
+    .setSlices(sliceEntities.slices as unknown as Record<number, Slice>);
+  useDashboardLayoutStore.setState({
+    layout: mockDashboardData.positions as unknown as DashboardLayout,
+  });
+  const state = { ...mockState, ...reduxOverrides };
+  const getState = jest.fn(() => state) as unknown as () => RootState;
   const dispatch: jest.Mock = jest.fn(action =>
     typeof action === 'function' ? action(dispatch, getState) : action,
   );
+  return { getState, dispatch, state };
+}
+
+const spyReplaceSemanticDatasets = () => {
+  const spy = jest.fn(useDashboardInfoStore.getState().replaceSemanticDatasets);
+  useDashboardInfoStore.setState({ replaceSemanticDatasets: spy });
+  return spy;
+};
+
+test('adding a semantic Table chart refreshes its source without reloading the dashboard', async () => {
+  const sourceKey = '2__semantic_view';
+  const { getState, dispatch } = setup({ dashboardInfo: { id: 1 } });
+  useDashboardSlicesStore.getState().setSlices({
+    2: {
+      slice_id: 2,
+      form_data: { datasource: sourceKey, viz_type: 'table' },
+    },
+  } as unknown as Record<number, Slice>);
   getStub.mockResolvedValue({
     json: {
       id: 2,
@@ -182,33 +189,32 @@ test('adding a semantic Table chart refreshes its source without reloading the d
     },
   } as unknown as JsonResponse);
 
-  await addSliceToDashboard(2)(dispatch, getState);
+  await addSliceToDashboard(2)(dispatch);
 
-  expect(dispatch).toHaveBeenCalledWith(
-    expect.objectContaining({
-      type: 'UPDATE_DASHBOARD_SEMANTIC_DATASET',
-      dashboardId: 1,
-      sourceKey,
-      dataset: expect.objectContaining({ uid: sourceKey }),
-    }),
-  );
+  expect(getState).toBeDefined();
+  expect(
+    useDashboardInfoStore.getState().dashboardInfo.semanticDatasets?.datasets,
+  ).toEqual([expect.objectContaining({ uid: sourceKey })]);
   expect(mockNavigateTo).not.toHaveBeenCalled();
 });
+
+const savedResponse = {
+  json: {
+    result: { ...mockDashboardData, json_metadata: '{}' },
+    last_modified_time: 0,
+  },
+} as unknown as JsonResponse;
 
 test('refreshes the proven semantic snapshot after a saved schema change', async () => {
   const dashboardId = 1;
   const { getState, dispatch } = setup();
+  const replaceSemanticDatasets = spyReplaceSemanticDatasets();
   const source = {
     uid: '2__semantic_view',
     type: 'semantic_view',
     columns: [{ column_name: 'event_time', is_dttm: true }],
   };
-  putStub.mockResolvedValue({
-    json: {
-      result: { ...mockDashboardData, json_metadata: '{}' },
-      last_modified_time: 0,
-    },
-  } as unknown as JsonResponse);
+  putStub.mockResolvedValue(savedResponse);
   getStub.mockResolvedValue({
     json: { result: [source] },
   } as unknown as JsonResponse);
@@ -219,31 +225,27 @@ test('refreshes the proven semantic snapshot after a saved schema change', async
     SAVE_TYPE_OVERWRITE,
   )(dispatch, getState);
   await waitFor(() =>
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'REPLACE_DASHBOARD_SEMANTIC_DATASETS',
-        dashboardId,
-        datasets: [source],
-      }),
+    expect(replaceSemanticDatasets).toHaveBeenCalledWith(
+      dashboardId,
+      [source],
+      expect.any(String),
+      false,
+      undefined,
     ),
   );
-  expect(dispatch).toHaveBeenCalledWith(
-    expect.objectContaining({
-      type: 'REPLACE_DASHBOARD_SEMANTIC_DATASETS',
-      dashboardId,
-      datasets: null,
-    }),
+  expect(replaceSemanticDatasets).toHaveBeenCalledWith(
+    dashboardId,
+    null,
+    expect.any(String),
+    true,
+    undefined,
   );
 });
 
 test('omitted semantic source replaces old snapshot with an empty one', async () => {
   const { getState, dispatch } = setup();
-  putStub.mockResolvedValue({
-    json: {
-      result: { ...mockDashboardData, json_metadata: '{}' },
-      last_modified_time: 0,
-    },
-  } as unknown as JsonResponse);
+  const replaceSemanticDatasets = spyReplaceSemanticDatasets();
+  putStub.mockResolvedValue(savedResponse);
   getStub.mockResolvedValue({
     json: { result: [] },
   } as unknown as JsonResponse);
@@ -254,24 +256,20 @@ test('omitted semantic source replaces old snapshot with an empty one', async ()
     SAVE_TYPE_OVERWRITE,
   )(dispatch, getState);
   await waitFor(() =>
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'REPLACE_DASHBOARD_SEMANTIC_DATASETS',
-        dashboardId: 1,
-        datasets: [],
-      }),
+    expect(replaceSemanticDatasets).toHaveBeenCalledWith(
+      1,
+      [],
+      expect.any(String),
+      false,
+      undefined,
     ),
   );
 });
 
 test('failed post-save dataset fetch settles with no proven columns', async () => {
   const { getState, dispatch } = setup();
-  putStub.mockResolvedValue({
-    json: {
-      result: { ...mockDashboardData, json_metadata: '{}' },
-      last_modified_time: 0,
-    },
-  } as unknown as JsonResponse);
+  const replaceSemanticDatasets = spyReplaceSemanticDatasets();
+  putStub.mockResolvedValue(savedResponse);
   getStub.mockRejectedValue(new Error('datasets unavailable'));
 
   await saveDashboardRequest(
@@ -279,25 +277,16 @@ test('failed post-save dataset fetch settles with no proven columns', async () =
     1,
     SAVE_TYPE_OVERWRITE,
   )(dispatch, getState);
-  await waitFor(() =>
-    expect(
-      dispatch.mock.calls.filter(
-        ([action]) => action.type === 'REPLACE_DASHBOARD_SEMANTIC_DATASETS',
-      ),
-    ).toHaveLength(2),
-  );
-  expect(
-    dispatch.mock.calls.filter(
-      ([action]) => action.type === 'REPLACE_DASHBOARD_SEMANTIC_DATASETS',
-    )[1][0],
-  ).toEqual(
-    expect.objectContaining({
-      dashboardId: 1,
-      datasets: [],
-      isRefreshStart: false,
-    }),
-  );
+  await waitFor(() => expect(replaceSemanticDatasets).toHaveBeenCalledTimes(2));
+  expect(replaceSemanticDatasets.mock.calls[1]).toEqual([
+    1,
+    [],
+    expect.any(String),
+    false,
+    undefined,
+  ]);
 });
+
 const findDangerToast = (dispatch: jest.Mock) =>
   dispatch.mock.calls
     .map(call => call[0])
@@ -307,43 +296,24 @@ const findDangerToast = (dispatch: jest.Mock) =>
         action.payload.toastType === ToastType.Danger,
     );
 
-test('should dispatch UPDATE_COMPONENTS_PARENTS_LIST action', () => {
+test('starts the save by flagging the dashboard as saving', () => {
   const { getState, dispatch } = setup({
-    dashboardState: { hasUnsavedChanges: false },
+    dashboardState: { hasUnsavedChanges: false, dashboardIsSaving: false },
   });
-  const thunk = saveDashboardRequest(newDashboardData, 1, 'save_dash');
-  thunk(dispatch, getState);
-  expect(dispatch.mock.calls.length).toBe(2);
-  expect(dispatch.mock.calls[0][0].type).toBe(UPDATE_COMPONENTS_PARENTS_LIST);
-  expect(dispatch.mock.calls[1][0].type).toBe(SAVE_DASHBOARD_STARTED);
+  saveDashboardRequest(newDashboardData, 1, 'save_dash')(dispatch, getState);
+  expect(useDashboardStateStore.getState().dashboardIsSaving).toBe(true);
 });
 
-test('should post dashboard data with updated redux state', () => {
+test('posts dashboard data with serialized positions on save', () => {
   const { getState, dispatch } = setup({
     dashboardState: { hasUnsavedChanges: false },
   });
-
-  // start with mockDashboardData, it didn't have parents attr
-  expect(
-    (newDashboardData.positions[DASHBOARD_GRID_ID] as any).parents,
-  ).not.toBeDefined();
-
-  // mock redux work: dispatch an event, cause modify redux state
-  const mockParentsList = ['ROOT_ID'];
-  dispatch.mockImplementation(() => {
-    (mockState.dashboardLayout.present[DASHBOARD_GRID_ID] as any).parents =
-      mockParentsList;
-  });
-
-  // call saveDashboardRequest, it should post dashboard data with updated
-  // layout object (with parents attribute)
-  const thunk = saveDashboardRequest(newDashboardData, 1, 'save_dash');
-  thunk(dispatch, getState);
-  expect(postStub.mock.calls.length).toBe(1);
+  saveDashboardRequest(newDashboardData, 1, 'save_dash')(dispatch, getState);
+  expect(postStub).toHaveBeenCalledTimes(1);
   const [[{ jsonPayload }]] = postStub.mock.calls;
-  const parsedJsonMetadata = JSON.parse(jsonPayload.json_metadata);
-  expect(parsedJsonMetadata.positions[DASHBOARD_GRID_ID].parents).toStrictEqual(
-    mockParentsList,
+  // The whole positions tree (parents, children, meta) must round-trip.
+  expect(JSON.parse(jsonPayload.json_metadata).positions).toEqual(
+    newDashboardData.positions,
   );
 });
 
@@ -357,7 +327,7 @@ function restoreFeatureFlagMock() {
   mockIsFeatureEnabled.mockRestore();
 }
 
-test('dispatches SET_OVERRIDE_CONFIRM when an inspect value has diff', async () => {
+test('stores the overwrite metadata when an inspect value has diff', async () => {
   enableConfirmDashboardDiff();
   try {
     const id = 192;
@@ -371,10 +341,9 @@ test('dispatches SET_OVERRIDE_CONFIRM when an inspect value has diff', async () 
     expect(getStub.mock.calls.length).toBe(1);
     expect(postStub.mock.calls.length).toBe(0);
     await waitFor(() =>
-      expect(dispatch.mock.calls[2][0].type).toBe(SET_OVERRIDE_CONFIRM),
-    );
-    expect(dispatch.mock.calls[2][0].overwriteConfirmMetadata.dashboardId).toBe(
-      id,
+      expect(
+        useDashboardStateStore.getState().overwriteConfirmMetadata?.dashboardId,
+      ).toBe(id),
     );
   } finally {
     restoreFeatureFlagMock();
@@ -440,7 +409,7 @@ test('reports the actual error when the overwrite precheck fails', async () => {
       192,
       SAVE_TYPE_OVERWRITE,
     );
-    thunk(dispatch, getState);
+    await expect(thunk(dispatch, getState)).rejects.toThrow();
     await waitFor(() =>
       expect(findDangerToast(dispatch)?.payload.text).toContain(
         'precheck exploded',
@@ -542,7 +511,7 @@ test('reports the actual error when the update throws unexpectedly', async () =>
       192,
       SAVE_TYPE_OVERWRITE,
     );
-    thunk(dispatch, getState);
+    await expect(thunk(dispatch, getState)).rejects.toThrow();
     await waitFor(() =>
       expect(findDangerToast(dispatch)?.payload.text).toContain(
         'unexpected boom',
@@ -551,6 +520,80 @@ test('reports the actual error when the update throws unexpectedly', async () =>
   } finally {
     restoreFeatureFlagMock();
   }
+});
+
+test('rejects when the PUT fails so callers can detect save failure', async () => {
+  const { getState, dispatch } = setup();
+  putStub.mockRejectedValue(new Response('500', { status: 500 }));
+
+  await expect(
+    saveDashboardRequest(
+      newDashboardData,
+      1,
+      SAVE_TYPE_OVERWRITE_CONFIRMED,
+    )(dispatch, getState),
+  ).rejects.toBeDefined();
+  expect(putStub).toHaveBeenCalledTimes(1);
+});
+
+test('rejects when the copy POST fails so a failed Save As is not treated as success', async () => {
+  const { getState, dispatch } = setup();
+  postStub.mockRejectedValue(new Response('500', { status: 500 }));
+
+  await expect(
+    saveDashboardRequest(
+      newDashboardData,
+      1,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState),
+  ).rejects.toBeDefined();
+  expect(postStub).toHaveBeenCalledTimes(1);
+});
+
+test('invalidates the detail cache on a successful in-place save', async () => {
+  // In-place saves run through this thunk, so detail invalidation lives here
+  // to keep OverwriteConfirmModal's direct dispatch consistent with
+  // useSaveDashboard.
+  const id = 192;
+  const { getState, dispatch } = setup();
+  const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
+
+  await saveDashboardRequest(
+    newDashboardData,
+    id,
+    SAVE_TYPE_OVERWRITE_CONFIRMED,
+  )(dispatch, getState);
+
+  expect(invalidateSpy).toHaveBeenCalledWith({
+    queryKey: dashboardKeys.detail(id),
+  });
+  invalidateSpy.mockRestore();
+});
+
+test('rebaselines the discard snapshot to the saved state on an in-place save', async () => {
+  // The live stores hold the saved state after a save, so the snapshot is
+  // rebaselined to it (not dropped) and a later discard stays in place.
+  const id = 192;
+  const { getState, dispatch } = setup();
+  queryClient.setQueryData(dashboardKeys.hydrationPayload(id), {
+    dashboardLayout: { present: { OLD: { id: 'OLD' } } },
+    sliceEntities: { slices: {} },
+    zustandStateSeed: { hasUnsavedChanges: true },
+  });
+  useDashboardLayoutStore.setState({
+    layout: { NEW: { id: 'NEW' } } as unknown as DashboardLayout,
+  });
+
+  await saveDashboardRequest(
+    newDashboardData,
+    id,
+    SAVE_TYPE_OVERWRITE_CONFIRMED,
+  )(dispatch, getState);
+
+  const snapshot = queryClient.getQueryData(
+    dashboardKeys.hydrationPayload(id),
+  ) as { dashboardLayout: { present: Record<string, unknown> } };
+  expect(snapshot.dashboardLayout.present).toEqual({ NEW: { id: 'NEW' } });
 });
 
 test('should navigate to the new dashboard after Save As', async () => {
@@ -594,45 +637,36 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
   const chart = (id: number) => ({ id, form_data: { viz_type: vizType } });
   // The stored chartsInScope values are stale on purpose, so the copy
   // only matches if the configuration is recomputed for the current state.
-  const state = {
-    ...mockState,
-    dashboardInfo: {
-      id: sourceDashboardId,
-      metadata: {
-        color_scheme: 'supersetColors',
-        chart_configuration: {
-          '1': {
-            id: 1,
-            crossFilters: {
-              scope: { rootPath: ['ROOT_ID'], excluded: [2] },
-              chartsInScope: [2],
-            },
-          },
-          '2': {
-            id: 2,
-            crossFilters: { scope: 'global', chartsInScope: [] },
-          },
-        },
-        global_chart_configuration: {
-          scope: { rootPath: ['ROOT_ID'], excluded: [] },
-          chartsInScope: [],
+  const sourceMetadata = {
+    color_scheme: 'supersetColors',
+    chart_configuration: {
+      '1': {
+        id: 1,
+        crossFilters: {
+          scope: { rootPath: ['ROOT_ID'], excluded: [2] },
+          chartsInScope: [2],
         },
       },
-    },
-    dashboardLayout: {
-      past: [],
-      present: {
-        'CHART-1': chartLayoutItem(1),
-        'CHART-2': chartLayoutItem(2),
+      '2': {
+        id: 2,
+        crossFilters: { scope: 'global' as const, chartsInScope: [] },
       },
-      future: {},
     },
-    charts: { 1: chart(1), 2: chart(2) },
+    global_chart_configuration: {
+      scope: { rootPath: ['ROOT_ID'], excluded: [] },
+      chartsInScope: [],
+    },
   };
-  const getState = jest.fn(() => state) as unknown as () => any;
-  const dispatch: jest.Mock = jest.fn(action =>
-    typeof action === 'function' ? action(dispatch, getState) : action,
-  );
+  const layout = {
+    'CHART-1': chartLayoutItem(1),
+    'CHART-2': chartLayoutItem(2),
+  } as unknown as DashboardLayout;
+  const charts = { 1: chart(1), 2: chart(2) };
+  const { getState, dispatch } = setup({
+    charts,
+    dashboardInfo: { id: sourceDashboardId, metadata: sourceMetadata },
+  });
+  useDashboardLayoutStore.setState({ layout });
   getChartMetadataRegistry().registerValue(
     vizType,
     new ChartMetadata({
@@ -643,12 +677,12 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
   );
   const requestStub = jest
     .spyOn(SupersetClient, 'request')
-    .mockResolvedValue({ json: { result: {} } } as any);
+    .mockResolvedValue({ json: { result: {} } } as unknown as JsonResponse);
   try {
     postStub.mockRestore();
     postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
       json: { result: { id: 999, last_modified_time: 0 } },
-    } as any);
+    } as unknown as JsonResponse);
 
     await saveDashboardRequest(
       { ...newDashboardData, duplicate_slices: true },
@@ -657,11 +691,9 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     )(dispatch, getState);
 
     await waitFor(() => expect(mockNavigateTo).toHaveBeenCalled());
-    expect(
-      dispatch.mock.calls.some(
-        ([action]) => action?.type === 'SAVE_CHART_CONFIG_BEGIN',
-      ),
-    ).toBe(false);
+    expect(useDashboardInfoStore.getState().dashboardInfo.metadata).toBe(
+      sourceMetadata,
+    );
     expect(requestStub).not.toHaveBeenCalled();
     expect(putStub).not.toHaveBeenCalled();
     const [[{ endpoint, jsonPayload }]] = postStub.mock.calls;
@@ -669,9 +701,9 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     const metadata = JSON.parse(jsonPayload.json_metadata);
     const { chartConfiguration, globalChartConfiguration } =
       getCrossFiltersConfiguration(
-        state.dashboardLayout.present as any,
-        state.dashboardInfo.metadata as any,
-        state.charts as any,
+        layout,
+        sourceMetadata,
+        charts as unknown as RootState['charts'],
       );
     expect(metadata.chart_configuration).toEqual(chartConfiguration);
     expect(metadata.global_chart_configuration).toEqual(
@@ -733,16 +765,15 @@ test('asks before a Save As that would adjust time ranges', async () => {
   )(dispatch, getState);
 
   await waitFor(() =>
-    expect(dispatch).toHaveBeenCalledWith({
-      type: SET_COPY_ADJUST_CONFIRM,
-      copyAdjustConfirmMetadata: {
+    expect(useDashboardStateStore.getState().copyAdjustConfirmMetadata).toEqual(
+      {
         dashboardId: 7,
         data: newDashboardData,
         adjustments,
         fingerprint: 'fingerprint-1',
         changed: false,
       },
-    }),
+    ),
   );
   expect(postStub.mock.calls[0][0].jsonPayload).not.toHaveProperty(
     'adjust_time_ranges',
@@ -762,7 +793,7 @@ test('sends the time range consent on a confirmed Save As', async () => {
   postStub.mockRestore();
   postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
     json: { result: { id: 8 } },
-  } as any);
+  } as unknown as JsonResponse);
 
   await saveDashboardRequest(
     newDashboardData,
@@ -806,13 +837,10 @@ test('asks again when a confirmed Save As needs different changes', async () => 
   )(dispatch, getState);
 
   await waitFor(() =>
-    expect(dispatch).toHaveBeenCalledWith(
+    expect(useDashboardStateStore.getState().copyAdjustConfirmMetadata).toEqual(
       expect.objectContaining({
-        type: SET_COPY_ADJUST_CONFIRM,
-        copyAdjustConfirmMetadata: expect.objectContaining({
-          fingerprint: 'fingerprint-2',
-          changed: true,
-        }),
+        fingerprint: 'fingerprint-2',
+        changed: true,
       }),
     ),
   );
@@ -842,7 +870,7 @@ test('saves dashboard properties via navigateWithState with state preserved', as
       result: { ...mockDashboardData, id: updatedId, slug: null },
       last_modified_time: 0,
     },
-  } as any);
+  } as unknown as JsonResponse);
 
   const thunk = saveDashboardRequest(
     newDashboardData,
@@ -881,7 +909,7 @@ test('redirects using the sanitized slug from the PUT response, not the raw subm
       result: { ...mockDashboardData, id: updatedId, slug: 'test' },
       last_modified_time: 0,
     },
-  } as any);
+  } as unknown as JsonResponse);
 
   const thunk = saveDashboardRequest(
     { ...newDashboardData, slug: '?test' },
@@ -916,7 +944,7 @@ test('redirects using the id when the PUT response slug is empty', async () => {
       result: { ...mockDashboardData, id: updatedId, slug: '' },
       last_modified_time: 0,
     },
-  } as any);
+  } as unknown as JsonResponse);
 
   const thunk = saveDashboardRequest(
     { ...newDashboardData, slug: '?' },
@@ -955,7 +983,7 @@ test('maps a non-JSON 403 save failure to the permission toast', async () => {
     192,
     SAVE_TYPE_OVERWRITE,
   );
-  await thunk(dispatch, getState);
+  await expect(thunk(dispatch, getState)).rejects.toBeDefined();
 
   await waitFor(() =>
     expect(findDangerToast(dispatch)?.payload.text).toBe(
@@ -979,7 +1007,7 @@ test('maps a Superset JSON 403 save failure to the permission-denied toast', asy
     192,
     SAVE_TYPE_OVERWRITE,
   );
-  await thunk(dispatch, getState);
+  await expect(thunk(dispatch, getState)).rejects.toBeDefined();
 
   await waitFor(() =>
     expect(findDangerToast(dispatch)?.payload.text).toBe(
@@ -998,7 +1026,7 @@ test('fetchCharts returns a Promise that resolves after all refreshes', async ()
   });
   const dispatch = (action: unknown): unknown => {
     if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
+      return (action as (...args: unknown[]) => unknown)(dispatch, getState);
     }
     return action;
   };
@@ -1020,7 +1048,7 @@ test('fetchCharts resolves for staggered refreshes', async () => {
   });
   const dispatch = (action: unknown): unknown => {
     if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
+      return (action as (...args: unknown[]) => unknown)(dispatch, getState);
     }
     return action;
   };
@@ -1045,7 +1073,7 @@ test('fetchCharts fires each chart at evenly spaced staggered offsets', async ()
   });
   const dispatch = (action: unknown): unknown => {
     if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
+      return (action as (...args: unknown[]) => unknown)(dispatch, getState);
     }
     return action;
   };
@@ -1095,7 +1123,7 @@ test('fetchCharts skips a chart that starts loading before its staggered refresh
   });
   const dispatch = (action: unknown): unknown => {
     if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
+      return (action as (...args: unknown[]) => unknown)(dispatch, getState);
     }
     return action;
   };
@@ -1138,7 +1166,7 @@ test('fetchCharts refreshes a chart that has been loading for longer than the sk
   });
   const dispatch = (action: unknown): unknown => {
     if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
+      return (action as (...args: unknown[]) => unknown)(dispatch, getState);
     }
     return action;
   };
@@ -1179,7 +1207,7 @@ test('fetchCharts rejects for staggered refreshes when any chart refresh fails',
   });
   const dispatch = (action: unknown): unknown => {
     if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
+      return (action as (...args: unknown[]) => unknown)(dispatch, getState);
     }
     return action;
   };
@@ -1192,524 +1220,51 @@ test('fetchCharts rejects for staggered refreshes when any chart refresh fails',
   (refreshChart as jest.Mock).mockImplementation(() => () => Promise.resolve());
 });
 
-test('onRefresh dispatches success and filters refresh by default', async () => {
-  const { getState } = setup({
+function setupRefresh() {
+  const context = setup({
+    dashboardState: { isFiltersRefreshing: false },
     dashboardInfo: {
       metadata: {},
       common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
     },
   });
-  const dispatched: { type: string }[] = [];
-  const dispatch = (action: unknown): unknown => {
-    if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
-    }
-    dispatched.push(action as { type: string });
-    return action;
-  };
-
-  await onRefresh([1], true, 0, 10)(dispatch as never);
-
-  expect(dispatched.map(action => action.type)).toEqual(
-    expect.arrayContaining([
-      ON_REFRESH,
-      ON_REFRESH_SUCCESS,
-      ON_FILTERS_REFRESH,
-    ]),
+  const recordRefreshTime = jest.fn(
+    useDashboardStateStore.getState().recordRefreshTime,
   );
+  useDashboardStateStore.setState({ recordRefreshTime });
+  return { ...context, recordRefreshTime };
+}
+
+test('onRefresh marks refresh complete and triggers filters refresh by default', async () => {
+  const { dispatch, recordRefreshTime } = setupRefresh();
+
+  await onRefresh([1], true, 0, 10)(dispatch);
+
+  expect(recordRefreshTime).toHaveBeenCalledTimes(1);
+  expect(useDashboardStateStore.getState().isRefreshing).toBe(false);
+  expect(useDashboardStateStore.getState().isFiltersRefreshing).toBe(true);
+  expect(useDashboardStateStore.getState().isFiltersRefreshForced).toBe(true);
 });
 
 test('onRefresh skips filter refresh when requested', async () => {
-  const { getState } = setup({
-    dashboardInfo: {
-      metadata: {},
-      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
-    },
-  });
-  const dispatched: { type: string }[] = [];
-  const dispatch = (action: unknown): unknown => {
-    if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
-    }
-    dispatched.push(action as { type: string });
-    return action;
-  };
+  const { dispatch, recordRefreshTime } = setupRefresh();
 
-  await onRefresh([1], true, 0, 10, true)(dispatch as never);
+  await onRefresh([1], true, 0, 10, true)(dispatch);
 
-  const dispatchedTypes = dispatched.map(action => action.type);
-  expect(dispatchedTypes).toEqual(
-    expect.arrayContaining([ON_REFRESH, ON_REFRESH_SUCCESS]),
-  );
-  expect(dispatchedTypes).not.toContain(ON_FILTERS_REFRESH);
+  expect(recordRefreshTime).toHaveBeenCalledTimes(1);
+  expect(useDashboardStateStore.getState().isRefreshing).toBe(false);
+  expect(useDashboardStateStore.getState().isFiltersRefreshing).toBe(false);
 });
 
-test('onRefresh skips ON_REFRESH and filters refresh for lazy-loaded tabs', async () => {
-  const { getState } = setup({
-    dashboardInfo: {
-      metadata: {},
-      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
-    },
-  });
-  const dispatched: { type: string }[] = [];
-  const dispatch = (action: unknown): unknown => {
-    if (typeof action === 'function') {
-      return (action as Function)(dispatch, getState);
-    }
-    dispatched.push(action as { type: string });
-    return action;
-  };
+test('onRefresh skips the refresh record and filters refresh for lazy-loaded tabs', async () => {
+  const { dispatch, recordRefreshTime } = setupRefresh();
 
-  await onRefresh([1], true, 0, 10, false, true)(dispatch as never);
+  await onRefresh([1], true, 0, 10, false, true)(dispatch);
 
-  const dispatchedTypes = dispatched.map(action => action.type);
-  expect(dispatchedTypes).toContain(ON_REFRESH_SUCCESS);
-  expect(dispatchedTypes).not.toContain(ON_REFRESH);
-  expect(dispatchedTypes).not.toContain(ON_FILTERS_REFRESH);
+  expect(recordRefreshTime).not.toHaveBeenCalled();
+  expect(useDashboardStateStore.getState().isRefreshing).toBe(false);
+  expect(useDashboardStateStore.getState().isFiltersRefreshing).toBe(false);
 });
-
-test('dispatches TOGGLE_FAVE_STAR when the dashboard ID still matches', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  getStub.mockRestore();
-  getStub = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
-    json: { result: [{ value: true }] },
-  } as unknown as JsonResponse);
-
-  await fetchFaveStar(id)(dispatch, getState);
-
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(dispatch).toHaveBeenCalledWith({
-    type: TOGGLE_FAVE_STAR,
-    isStarred: true,
-  });
-});
-
-test('fetchFaveStar: does NOT dispatch when the dashboard ID changed before the response resolved', async () => {
-  const requestedId = 123;
-  // User navigated to a different dashboard by the time the response comes back
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id: 456,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  getStub.mockRestore();
-  getStub = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
-    json: { result: [{ value: true }] },
-  } as unknown as JsonResponse);
-
-  await fetchFaveStar(requestedId)(dispatch, getState);
-
-  expect(dispatch).not.toHaveBeenCalled();
-});
-
-test('fetchFaveStar: dispatches a danger toast on error when the dashboard ID still matches', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  getStub.mockRestore();
-  getStub = jest
-    .spyOn(SupersetClient, 'get')
-    .mockRejectedValue(new Error('network'));
-
-  await fetchFaveStar(id)(dispatch, getState);
-
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(dispatch.mock.calls[0][0]).toEqual(
-    expect.objectContaining({
-      type: ADD_TOAST,
-      payload: expect.objectContaining({
-        toastType: ToastType.Danger,
-      }),
-    }),
-  );
-});
-
-test('fetchFaveStar: does NOT dispatch a danger toast on error when the dashboard ID changed', async () => {
-  const requestedId = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id: 456,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  getStub.mockRestore();
-  getStub = jest
-    .spyOn(SupersetClient, 'get')
-    .mockRejectedValue(new Error('network'));
-
-  await fetchFaveStar(requestedId)(dispatch, getState);
-
-  expect(dispatch).not.toHaveBeenCalled();
-});
-
-test('does NOT dispatch a danger toast on 404 error when the dashboard ID still matches', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  getStub.mockRestore();
-  getStub = jest.spyOn(SupersetClient, 'get').mockRejectedValue(
-    new Response(JSON.stringify({ message: 'Not found' }), {
-      status: 404,
-    }),
-  );
-
-  await fetchFaveStar(id)(dispatch, getState);
-
-  expect(dispatch).not.toHaveBeenCalled();
-});
-
-test('dispatches a danger toast on a non-404 error Response when the dashboard ID still matches', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  getStub.mockRestore();
-  getStub = jest.spyOn(SupersetClient, 'get').mockRejectedValue(
-    new Response(JSON.stringify({ message: 'Server error' }), {
-      status: 500,
-    }),
-  );
-
-  await fetchFaveStar(id)(dispatch, getState);
-
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(dispatch.mock.calls[0][0]).toEqual(
-    expect.objectContaining({
-      type: ADD_TOAST,
-      payload: expect.objectContaining({
-        toastType: ToastType.Danger,
-      }),
-    }),
-  );
-});
-
-let deleteStub: jest.SpyInstance;
-
-function setupDeleteStub() {
-  deleteStub = jest
-    .spyOn(SupersetClient, 'delete')
-    .mockResolvedValue({} as unknown as JsonResponse);
-}
-
-function restoreDeleteStub() {
-  deleteStub.mockRestore();
-}
-
-test('dispatches TOGGLE_FAVE_STAR when the dashboard ID still matches (starring)', async () => {
-  setupDeleteStub();
-  try {
-    const id = 123;
-    const { getState, dispatch } = setup({
-      dashboardInfo: {
-        id,
-        metadata: { color_scheme: 'supersetColors' },
-      },
-    });
-
-    postStub.mockRestore();
-    postStub = jest
-      .spyOn(SupersetClient, 'post')
-      .mockResolvedValue({} as unknown as JsonResponse);
-
-    await saveFaveStar(id, false)(dispatch, getState);
-
-    expect(postStub).toHaveBeenCalledTimes(1);
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch).toHaveBeenCalledWith({
-      type: TOGGLE_FAVE_STAR,
-      isStarred: true,
-    });
-  } finally {
-    restoreDeleteStub();
-  }
-});
-
-test('dispatches TOGGLE_FAVE_STAR when the dashboard ID still matches (unstarring)', async () => {
-  setupDeleteStub();
-  try {
-    const id = 123;
-    const { getState, dispatch } = setup({
-      dashboardInfo: {
-        id,
-        metadata: { color_scheme: 'supersetColors' },
-      },
-    });
-
-    await saveFaveStar(id, true)(dispatch, getState);
-
-    expect(deleteStub).toHaveBeenCalledTimes(1);
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch).toHaveBeenCalledWith({
-      type: TOGGLE_FAVE_STAR,
-      isStarred: false,
-    });
-  } finally {
-    restoreDeleteStub();
-  }
-});
-
-test('saveFaveStar: does NOT dispatch when the dashboard ID changed before the response resolved', async () => {
-  setupDeleteStub();
-  try {
-    const requestedId = 123;
-    // User navigated to a different dashboard by the time the response comes back
-    const { getState, dispatch } = setup({
-      dashboardInfo: {
-        id: 456,
-        metadata: { color_scheme: 'supersetColors' },
-      },
-    });
-
-    postStub.mockRestore();
-    postStub = jest
-      .spyOn(SupersetClient, 'post')
-      .mockResolvedValue({} as unknown as JsonResponse);
-
-    await saveFaveStar(requestedId, false)(dispatch, getState);
-
-    expect(postStub).toHaveBeenCalledTimes(1);
-    expect(dispatch).not.toHaveBeenCalled();
-  } finally {
-    restoreDeleteStub();
-  }
-});
-
-test('saveFaveStar: dispatches a danger toast on error when the dashboard ID still matches', async () => {
-  setupDeleteStub();
-  try {
-    const id = 123;
-    const { getState, dispatch } = setup({
-      dashboardInfo: {
-        id,
-        metadata: { color_scheme: 'supersetColors' },
-      },
-    });
-
-    postStub.mockRestore();
-    postStub = jest
-      .spyOn(SupersetClient, 'post')
-      .mockRejectedValue(new Error('network'));
-
-    await saveFaveStar(id, false)(dispatch, getState);
-
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch.mock.calls[0][0]).toEqual(
-      expect.objectContaining({
-        type: ADD_TOAST,
-        payload: expect.objectContaining({
-          toastType: ToastType.Danger,
-        }),
-      }),
-    );
-  } finally {
-    restoreDeleteStub();
-  }
-});
-
-test('saveFaveStar: does NOT dispatch a danger toast on error when the dashboard ID changed', async () => {
-  setupDeleteStub();
-  try {
-    const requestedId = 123;
-    const { getState, dispatch } = setup({
-      dashboardInfo: {
-        id: 456,
-        metadata: { color_scheme: 'supersetColors' },
-      },
-    });
-
-    postStub.mockRestore();
-    postStub = jest
-      .spyOn(SupersetClient, 'post')
-      .mockRejectedValue(new Error('network'));
-
-    await saveFaveStar(requestedId, false)(dispatch, getState);
-
-    expect(dispatch).not.toHaveBeenCalled();
-  } finally {
-    restoreDeleteStub();
-  }
-});
-
-test('dispatches success toast and TOGGLE_PUBLISHED when the dashboard ID still matches', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  putStub.mockRestore();
-  putStub = jest
-    .spyOn(SupersetClient, 'put')
-    .mockResolvedValue({} as unknown as JsonResponse);
-
-  await savePublished(id, true)(dispatch, getState);
-
-  expect(dispatch).toHaveBeenCalledTimes(2);
-  expect(dispatch.mock.calls[0][0]).toEqual(
-    expect.objectContaining({
-      type: ADD_TOAST,
-      payload: expect.objectContaining({
-        toastType: ToastType.Success,
-      }),
-    }),
-  );
-  expect(dispatch).toHaveBeenCalledWith({
-    type: TOGGLE_PUBLISHED,
-    isPublished: true,
-  });
-});
-
-test('savePublished: does NOT dispatch when the dashboard ID changed before the response resolved', async () => {
-  const requestedId = 123;
-  // User navigated to a different dashboard by the time the response comes back
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id: 456,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  putStub.mockRestore();
-  putStub = jest
-    .spyOn(SupersetClient, 'put')
-    .mockResolvedValue({} as unknown as JsonResponse);
-
-  await savePublished(requestedId, true)(dispatch, getState);
-
-  expect(putStub).toHaveBeenCalledTimes(1);
-  expect(dispatch).not.toHaveBeenCalled();
-});
-
-test('savePublished: dispatches a danger toast on error when the dashboard ID still matches', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  putStub.mockRestore();
-  putStub = jest
-    .spyOn(SupersetClient, 'put')
-    .mockRejectedValue(new Error('forbidden'));
-
-  await savePublished(id, true)(dispatch, getState);
-
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(dispatch.mock.calls[0][0]).toEqual(
-    expect.objectContaining({
-      type: ADD_TOAST,
-      payload: expect.objectContaining({
-        toastType: ToastType.Danger,
-      }),
-    }),
-  );
-});
-
-test('savePublished: does NOT dispatch a danger toast on error when the dashboard ID changed', async () => {
-  const requestedId = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: {
-      id: 456,
-      metadata: { color_scheme: 'supersetColors' },
-    },
-  });
-
-  putStub.mockRestore();
-  putStub = jest
-    .spyOn(SupersetClient, 'put')
-    .mockRejectedValue(new Error('forbidden'));
-
-  await savePublished(requestedId, true)(dispatch, getState);
-
-  expect(dispatch).not.toHaveBeenCalled();
-});
-
-test('savePublished shows the permission toast for a non-JSON 403', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: { id, metadata: { color_scheme: 'supersetColors' } },
-  });
-  putStub.mockRejectedValue(
-    new Response('<html><body>Forbidden</body></html>', {
-      status: 403,
-      headers: { 'Content-Type': 'text/html' },
-    }),
-  );
-
-  await savePublished(id, true)(dispatch, getState);
-
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(dispatch.mock.calls[0][0]).toEqual(
-    expect.objectContaining({
-      type: ADD_TOAST,
-      payload: expect.objectContaining({
-        toastType: ToastType.Danger,
-        text: 'You do not have permissions to edit this dashboard.',
-      }),
-    }),
-  );
-});
-
-const permissionToast = 'You do not have permissions to edit this dashboard.';
-test.each([
-  [
-    422,
-    { message: 'Dashboard could not be updated.' },
-    'Dashboard could not be updated.',
-  ],
-  [403, { message: 'Forbidden' }, permissionToast],
-  [500, {}, permissionToast],
-])(
-  'savePublished failing with %i %j shows "%s"',
-  async (status, body, text) => {
-    const id = 123;
-    const { getState, dispatch } = setup({
-      dashboardInfo: { id, metadata: { color_scheme: 'supersetColors' } },
-    });
-    putStub.mockRejectedValue(new Response(JSON.stringify(body), { status }));
-
-    await savePublished(id, true)(dispatch, getState);
-
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch.mock.calls[0][0]).toEqual(
-      expect.objectContaining({
-        type: ADD_TOAST,
-        payload: expect.objectContaining({
-          toastType: ToastType.Danger,
-          text,
-        }),
-      }),
-    );
-  },
-);
 
 const LIMITS_ENDPOINT = '/api/v1/dashboard/192/time_range_limits/';
 const SPAN_90 = {
@@ -1798,6 +1353,8 @@ test('a deferred dashboard save does not apply the response it did not get', asy
   // tests, so an earlier save's redirect would read as this one's.
   (navigateWithState as jest.Mock).mockClear();
 
+  const { metadata } = useDashboardInfoStore.getState().dashboardInfo;
+
   // The bug this guards: `result` is absent on a 202, so the success path
   // read `undefined.json_metadata` and the save threw.
   await expect(
@@ -1808,10 +1365,9 @@ test('a deferred dashboard save does not apply the response it did not get', asy
     )(dispatch, getState),
   ).resolves.not.toThrow();
 
-  const types = dispatch.mock.calls.map(([action]: [{ type?: string }]) =>
-    typeof action === 'object' && action ? action.type : undefined,
+  expect(useDashboardInfoStore.getState().dashboardInfo.metadata).toBe(
+    metadata,
   );
-  expect(types).not.toContain('SET_DASHBOARD_METADATA');
   expect(navigateWithState).not.toHaveBeenCalled();
 });
 
@@ -1852,11 +1408,8 @@ test('a deferred dashboard save settles the editor instead of leaving it dirty',
 
   // Held, not lost. A dashboard left dirty invites a second save, which is a
   // second held write for the same edit.
-  expect(dispatch).toHaveBeenCalledWith({
-    type: SET_UNSAVED_CHANGES,
-    payload: { hasUnsavedChanges: false },
-  });
-  expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+  expect(useDashboardStateStore.getState().hasUnsavedChanges).toBe(false);
+  expect(useDashboardStateStore.getState().dashboardIsSaving).toBe(false);
 });
 
 test('a deferred dashboard save is announced to listening surfaces', async () => {
@@ -1950,38 +1503,6 @@ test('a held Save As does not navigate to a dashboard that was not created', asy
   expect(heard).toHaveLength(1);
 });
 
-test('a held publish toggle does not move the dashboard to a state the server refused', async () => {
-  const id = 123;
-  const { getState, dispatch } = setup({
-    dashboardInfo: { id, metadata: { color_scheme: 'supersetColors' } },
-  });
-  putStub.mockRestore();
-  putStub = jest.spyOn(SupersetClient, 'put').mockResolvedValue({
-    response: { status: 202 },
-    json: { deferred: true, message: 'Publish saved for review.', id: 21 },
-  } as unknown as JsonResponse);
-  const heard: unknown[] = [];
-  const subscription = onDeferred(write => heard.push(write));
-
-  await savePublished(id, true)(dispatch, getState);
-  subscription.dispose();
-
-  expect(dispatch).toHaveBeenCalledWith(
-    expect.objectContaining({
-      type: ADD_TOAST,
-      payload: expect.objectContaining({ text: 'Publish saved for review.' }),
-    }),
-  );
-  // The pill reads off this; flipping it would show a state the server
-  // did not accept.
-  expect(
-    dispatch.mock.calls.some(
-      ([action]: [{ type?: string }]) => action?.type === TOGGLE_PUBLISHED,
-    ),
-  ).toBe(false);
-  expect(heard).toHaveLength(1);
-});
-
 test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
   'save %s persists new tab URL names from the title without mutating captured positions',
   async saveType => {
@@ -2005,22 +1526,9 @@ test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
         meta: { text: 'EMEA' },
       },
     };
-    const state = {
-      ...mockState,
-      dashboardLayout: {
-        past: [] as DashboardLayout[],
-        present: positions as DashboardLayout,
-        future: [] as DashboardLayout[],
-      },
-    };
-    const getState = () => state as unknown as RootState;
-    const dispatch = jest.fn(action => {
-      if (action.type === UPDATE_COMPONENTS_PARENTS_LIST) {
-        state.dashboardLayout = undoableLayoutReducer(
-          state.dashboardLayout,
-          action,
-        );
-      }
+    const { getState, dispatch } = setup();
+    useDashboardLayoutStore.setState({
+      layout: positions as unknown as DashboardLayout,
     });
     await saveDashboardRequest(
       { ...newDashboardData, positions, metadata: { positions } },
@@ -2040,7 +1548,7 @@ test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
 );
 
 test('Undo after a failed properties-only save preserves unsaved changes', async () => {
-  const positions: DashboardLayout = {
+  const positions = {
     ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TAB-new'], meta: {} },
     'TAB-new': {
       id: 'TAB-new',
@@ -2048,69 +1556,51 @@ test('Undo after a failed properties-only save preserves unsaved changes', async
       children: [],
       meta: { text: 'EMEA' },
     },
-  };
-  const initialState = {
-    ...mockState,
-    dashboardFilters: {},
-    dashboardState: { ...mockState.dashboardState, editMode: true },
-    dashboardLayout: { past: [], present: positions, future: [] },
-  } as unknown as RootState;
-  const store = createStore(
-    (
-      state: RootState = initialState,
-      action: Parameters<typeof dashboardStateReducer>[1],
-    ): RootState => ({
-      ...state,
-      dashboardLayout: undoableLayoutReducer(state.dashboardLayout, action),
-      dashboardState: dashboardStateReducer(
-        state.dashboardState as unknown as Parameters<
-          typeof dashboardStateReducer
-        >[0],
-        action,
-      ) as RootState['dashboardState'],
-    }),
-    applyMiddleware(thunk),
-  );
+  } as unknown as DashboardLayout;
+  const { getState, dispatch } = setup({ dashboardState: { editMode: true } });
+  useDashboardLayoutStore.setState({ layout: positions });
+  clearLayoutHistory();
   putStub.mockRejectedValue({ statusText: 'Save failed' });
-  await saveDashboardRequest(
-    {
-      ...newDashboardData,
-      css: 'body { color: red; }',
-      positions,
-      metadata: { positions },
-    },
-    1,
-    SAVE_TYPE_OVERWRITE,
-  )(store.dispatch, store.getState);
-  expect(store.getState().dashboardState.editMode).toBe(true);
-  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
-  undoLayoutAction()(store.dispatch, store.getState);
-  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
-  expect(store.getState().dashboardLayout.present['TAB-new'].meta.urlName).toBe(
-    'emea',
+
+  await expect(
+    saveDashboardRequest(
+      {
+        ...newDashboardData,
+        css: 'body { color: red; }',
+        positions,
+        metadata: { positions },
+      },
+      1,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState),
+  ).rejects.toBeDefined();
+  expect(useDashboardStateStore.getState().editMode).toBe(true);
+  expect(useDashboardStateStore.getState().hasUnsavedChanges).toBe(true);
+
+  undoLayout();
+
+  expect(useDashboardStateStore.getState().hasUnsavedChanges).toBe(true);
+  expect(
+    useDashboardLayoutStore.getState().layout['TAB-new'].meta.urlName,
+  ).toBe('emea');
+  expect(useDashboardLayoutStore.temporal.getState().pastStates).toHaveLength(
+    0,
   );
-  expect(store.getState().dashboardLayout.past).toHaveLength(0);
 });
 
 function setupLabelsColorSync(metadata: Record<string, unknown>) {
-  const state = {
-    ...mockState,
-    dashboardInfo: { id: 1, metadata },
+  return setup({
     dashboardState: { labelsColorMapMustSync: false },
-  };
-  const getState = jest.fn(() => state) as unknown as () => any;
-  const dispatch: jest.Mock = jest.fn(action =>
-    typeof action === 'function' ? action(dispatch, getState) : action,
-  );
-  return { getState, dispatch };
+    dashboardInfo: { id: 1, metadata },
+  });
 }
 
-function storedLabelColors(dispatch: jest.Mock) {
-  const updates = dispatch.mock.calls
-    .map(([action]) => action)
-    .filter(action => action?.type === DASHBOARD_INFO_UPDATED);
-  return updates.at(-1)?.newInfo.metadata.map_label_colors;
-}
+const storedMetadata = () =>
+  useDashboardInfoStore.getState().dashboardInfo.metadata;
+
+const storedLabelColors = () =>
+  (storedMetadata() as unknown as { map_label_colors: object })
+    .map_label_colors;
 
 test('ensureSyncedLabelsColorMap pins rendered labels when the stored map is empty', () => {
   jest.useFakeTimers();
@@ -2118,18 +1608,16 @@ test('ensureSyncedLabelsColorMap pins rendered labels when the stored map is emp
   getLabelsColorMap().addSlice('Alpha', '#111111', 1);
   getLabelsColorMap().addSlice('Beta', '#222222', 2);
   const metadata = { map_label_colors: {}, label_colors: {} };
-  const { getState, dispatch } = setupLabelsColorSync(metadata);
+  const { dispatch } = setupLabelsColorSync(metadata);
 
-  ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+  ensureSyncedLabelsColorMap(metadata)(dispatch);
   jest.advanceTimersByTime(500);
 
-  expect(storedLabelColors(dispatch)).toEqual({
+  expect(storedLabelColors()).toEqual({
     Alpha: '#111111',
     Beta: '#222222',
   });
-  expect(dispatch).toHaveBeenCalledWith({
-    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
-  });
+  expect(useDashboardStateStore.getState().labelsColorMapMustSync).toBe(true);
 
   getLabelsColorMap().reset();
   jest.useRealTimers();
@@ -2144,12 +1632,12 @@ test('ensureSyncedLabelsColorMap keeps stored labels of charts that have not ren
     map_label_colors: { Alpha: '#111111', Gamma: '#333333' },
     label_colors: {},
   };
-  const { getState, dispatch } = setupLabelsColorSync(metadata);
+  const { dispatch } = setupLabelsColorSync(metadata);
 
-  ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+  ensureSyncedLabelsColorMap(metadata)(dispatch);
   jest.advanceTimersByTime(500);
 
-  expect(storedLabelColors(dispatch)).toEqual({
+  expect(storedLabelColors()).toEqual({
     Alpha: '#111111',
     Beta: '#222222',
     Gamma: '#333333',
@@ -2167,22 +1655,23 @@ test('ensureSyncedLabelsColorMap compares against the metadata current when it r
     map_label_colors: { Alpha: '#111111', Gamma: '#333333' },
     label_colors: {},
   };
-  const { getState, dispatch } = setupLabelsColorSync(dispatchedMetadata);
+  const { dispatch } = setupLabelsColorSync(dispatchedMetadata);
 
-  ensureSyncedLabelsColorMap(dispatchedMetadata)(dispatch, getState);
+  ensureSyncedLabelsColorMap(dispatchedMetadata)(dispatch);
   // a new color scheme replaces the stored map while the sync is pending
   jest.advanceTimersByTime(250);
-  getState().dashboardInfo.metadata = {
+  const replaced = {
     map_label_colors: { Alpha: '#aaaaaa', Gamma: '#cccccc' },
     label_colors: {},
   };
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: replaced } as unknown as DashboardInfo,
+  });
   jest.advanceTimersByTime(250);
 
   // the stale snapshot colors must not be written back
-  expect(storedLabelColors(dispatch)).toBeUndefined();
-  expect(dispatch).not.toHaveBeenCalledWith({
-    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
-  });
+  expect(storedMetadata()).toBe(replaced);
+  expect(useDashboardStateStore.getState().labelsColorMapMustSync).toBe(false);
 
   getLabelsColorMap().reset();
   jest.useRealTimers();
@@ -2197,18 +1686,16 @@ test('ensureSyncedLabelsColorMap drops stale stored labels once all charts have 
     map_label_colors: { Alpha: '#111111', LastWeek: '#333333' },
     label_colors: {},
   };
-  const { getState, dispatch } = setupLabelsColorSync(metadata);
+  const { dispatch } = setupLabelsColorSync(metadata);
 
-  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch);
   jest.advanceTimersByTime(500);
 
-  expect(storedLabelColors(dispatch)).toEqual({
+  expect(storedLabelColors()).toEqual({
     Alpha: '#111111',
     Beta: '#222222',
   });
-  expect(dispatch).toHaveBeenCalledWith({
-    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
-  });
+  expect(useDashboardStateStore.getState().labelsColorMapMustSync).toBe(true);
 
   getLabelsColorMap().reset();
   jest.useRealTimers();
@@ -2222,12 +1709,12 @@ test('ensureSyncedLabelsColorMap replaces a map that only has stale labels once 
     map_label_colors: { Alpha: '#111111', LastWeek: '#333333' },
     label_colors: {},
   };
-  const { getState, dispatch } = setupLabelsColorSync(metadata);
+  const { dispatch } = setupLabelsColorSync(metadata);
 
-  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch);
   jest.advanceTimersByTime(500);
 
-  expect(storedLabelColors(dispatch)).toEqual({ Alpha: '#111111' });
+  expect(storedLabelColors()).toEqual({ Alpha: '#111111' });
 
   getLabelsColorMap().reset();
   jest.useRealTimers();
@@ -2242,42 +1729,36 @@ test('ensureSyncedLabelsColorMap leaves a synced map alone once all charts have 
     map_label_colors: { Alpha: '#111111' },
     label_colors: { Custom: '#999999' },
   };
-  const { getState, dispatch } = setupLabelsColorSync(metadata);
+  const { dispatch } = setupLabelsColorSync(metadata);
 
-  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch);
   jest.advanceTimersByTime(500);
 
-  expect(storedLabelColors(dispatch)).toBeUndefined();
-  expect(dispatch).not.toHaveBeenCalledWith({
-    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
-  });
+  expect(storedMetadata()).toBe(metadata);
+  expect(useDashboardStateStore.getState().labelsColorMapMustSync).toBe(false);
 
   getLabelsColorMap().reset();
   jest.useRealTimers();
 });
 
 function setupColorPersist(canEdit: boolean) {
-  const state = {
-    ...mockState,
+  setup({
+    dashboardState: {
+      labelsColorMapMustSync: true,
+      sharedLabelsColorsMustSync: false,
+    },
     dashboardInfo: {
       id: 1,
       dash_edit_perm: canEdit,
       metadata: { map_label_colors: { Alpha: '#111111' } },
     },
-    dashboardState: {
-      labelsColorMapMustSync: true,
-      sharedLabelsColorsMustSync: false,
-    },
-  };
-  const getState = jest.fn(() => state) as unknown as () => any;
-  const dispatch = jest.fn();
-  return { getState, dispatch };
+  });
 }
 
 test('persistDashboardLabelsColor stores the colors for users who can edit', async () => {
-  const { getState, dispatch } = setupColorPersist(true);
+  setupColorPersist(true);
 
-  await persistDashboardLabelsColor()(dispatch, getState);
+  await persistDashboardLabelsColor()();
 
   expect(putStub).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -2287,10 +1768,10 @@ test('persistDashboardLabelsColor stores the colors for users who can edit', asy
 });
 
 test('persistDashboardLabelsColor skips the request for users who cannot edit', async () => {
-  const { getState, dispatch } = setupColorPersist(false);
+  setupColorPersist(false);
 
-  await persistDashboardLabelsColor()(dispatch, getState);
+  await persistDashboardLabelsColor()();
 
   expect(putStub).not.toHaveBeenCalled();
-  expect(dispatch).toHaveBeenCalled();
+  expect(useDashboardStateStore.getState().labelsColorMapMustSync).toBe(false);
 });

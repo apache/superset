@@ -33,11 +33,13 @@ import {
 import * as dataMaskActions from 'src/dataMask/actions';
 import DashboardBuilder from 'src/dashboard/components/DashboardBuilder/DashboardBuilder';
 import useStoredSidebarWidth from 'src/components/ResizableSidebar/useStoredSidebarWidth';
-import {
-  fetchFaveStar,
-  setActiveTab,
-  setDirectPathToChild,
-} from 'src/dashboard/actions/dashboardState';
+import { onRefresh } from 'src/dashboard/actions/dashboardState';
+import { setDirectPathToChild } from 'src/dashboard/stores/dashboardState/actions';
+import { useDashboardStateStore } from 'src/dashboard/stores/dashboardState/useDashboardStateStore';
+import { setDashboardInfo } from 'src/dashboard/stores/dashboardInfo/actions';
+import { useDashboardInfoStore } from 'src/dashboard/stores/dashboardInfo/useDashboardInfoStore';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import { Alert } from '@apache-superset/core/components';
 import { ErrorTypeEnum } from '@superset-ui/core';
 import {
@@ -49,7 +51,6 @@ import {
   setTimeRangeUserApply,
 } from 'src/dashboard/actions/timeRangeLimits';
 import { DASHBOARD_GRID_ID } from 'src/dashboard/util/constants';
-import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { dashboardLayout as undoableDashboardLayout } from 'spec/fixtures/mockDashboardLayout';
 import { storeWithState } from 'spec/fixtures/mockStore';
 import mockState from 'spec/fixtures/mockState';
@@ -89,10 +90,8 @@ jest.mock('@apache-superset/core/components', () => {
   return { ...actual, Alert: jest.fn(actual.Alert) };
 });
 
-jest.mock('src/dashboard/actions/dashboardState', () => ({
-  ...jest.requireActual('src/dashboard/actions/dashboardState'),
-  fetchFaveStar: jest.fn(),
-  setActiveTab: jest.fn(),
+jest.mock('src/dashboard/stores/dashboardState/actions', () => ({
+  ...jest.requireActual('src/dashboard/stores/dashboardState/actions'),
   setDirectPathToChild: jest.fn(),
 }));
 jest.mock('src/components/ResizableSidebar/useStoredSidebarWidth');
@@ -527,6 +526,7 @@ function renderLimitsDashboard(
     nativeFiltersEnabled: true,
     hasFilters: true,
   });
+  seedDashboardStores(state);
   const store = storeWithState(state);
   render(<DashboardBuilder />, {
     useRedux: true,
@@ -551,11 +551,6 @@ function prepareLimits(answer = alertAnswer) {
     100,
     jest.fn(),
   ]);
-  (fetchFaveStar as jest.Mock).mockReturnValue({ type: 'mock-action' });
-  (setActiveTab as jest.Mock).mockReturnValue({ type: 'mock-action' });
-  (setDirectPathToChild as jest.Mock).mockReturnValue({
-    type: 'mock-direct-path',
-  });
   (setDirectPathToChild as jest.Mock).mockClear();
   window.featureFlags = { TIME_RANGE_LIMITS: true };
   mockNamedTimeRangeCheck('alert-time-range', answer);
@@ -909,7 +904,7 @@ test('"Use last 90 days" sets the value on the filter and applies it, without er
   prepareLimits();
   const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
   limitSpies.push(updateDataMaskSpy);
-  const store = renderLimitsDashboard(limitsDashboardState());
+  renderLimitsDashboard(limitsDashboardState());
 
   await userEvent.click(
     await screen.findByRole('button', { name: 'Use last 90 days' }),
@@ -920,7 +915,7 @@ test('"Use last 90 days" sets the value on the filter and applies it, without er
     extraFormData: { time_range: value },
     filterState: { value },
   });
-  expect(store.getState().dataMask[TIME_FILTER]).toEqual({
+  expect(useDataMaskStore.getState().dataMask[TIME_FILTER]).toEqual({
     id: TIME_FILTER,
     extraFormData: { time_range: value },
     filterState: { value },
@@ -1247,15 +1242,13 @@ test('with the filter bar collapsed, focus goes to the first button of the alert
 
 test('the alert goes once nothing is invalid', async () => {
   prepareLimits();
-  const store = renderLimitsDashboard(limitsDashboardState());
+  renderLimitsDashboard(limitsDashboardState());
   expect(await screen.findByText(ALERT_TEXT)).toBeInTheDocument();
 
-  store.dispatch(
-    dataMaskActions.updateDataMask(TIME_FILTER, {
-      extraFormData: { time_range: 'Last week' },
-      filterState: { value: 'Last week' },
-    }),
-  );
+  dataMaskActions.updateDataMask(TIME_FILTER, {
+    extraFormData: { time_range: 'Last week' },
+    filterState: { value: 'Last week' },
+  });
 
   await waitFor(() =>
     expect(screen.queryByText(ALERT_TEXT)).not.toBeInTheDocument(),
@@ -1349,12 +1342,10 @@ test('a page opened from a link names the link; once the viewer changes the valu
   expect(screen.queryByText(ALERT_TEXT)).not.toBeInTheDocument();
 
   act(() => {
-    store.dispatch(
-      dataMaskActions.updateDataMask(TIME_FILTER, {
-        extraFormData: { time_range: 'Last week' },
-        filterState: { value: 'Last week' },
-      }),
-    );
+    dataMaskActions.updateDataMask(TIME_FILTER, {
+      extraFormData: { time_range: 'Last week' },
+      filterState: { value: 'Last week' },
+    });
   });
   await waitFor(() =>
     expect(screen.queryByText(LINK_ALERT_TEXT)).not.toBeInTheDocument(),
@@ -1429,12 +1420,10 @@ test('a server rejection under tightened limits moves focus to the filter before
 
     act(() => {
       store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
-      store.dispatch(
-        dataMaskActions.updateDataMask(TIME_FILTER, {
-          extraFormData: { time_range: 'Last year' },
-          filterState: { value: 'Last year' },
-        }),
-      );
+      dataMaskActions.updateDataMask(TIME_FILTER, {
+        extraFormData: { time_range: 'Last year' },
+        filterState: { value: 'Last year' },
+      });
       store.dispatch(holdChart({ signature: '{}', status: 'checking' }));
       store.dispatch(holdChart({ signature: '{}', status: 'queried' }));
     });
@@ -1504,12 +1493,10 @@ test('a rejection whose reloaded limits are checked after the charts settle move
 
     act(() => {
       store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
-      store.dispatch(
-        dataMaskActions.updateDataMask(TIME_FILTER, {
-          extraFormData: { time_range: 'Last year' },
-          filterState: { value: 'Last year' },
-        }),
-      );
+      dataMaskActions.updateDataMask(TIME_FILTER, {
+        extraFormData: { time_range: 'Last year' },
+        filterState: { value: 'Last year' },
+      });
       store.dispatch(
         holdChart({ signature: '{}', status: 'checking' }, sliceId),
       );
@@ -1586,12 +1573,10 @@ test('limits tightened after an Apply without a server rejection do not move foc
 
     act(() => {
       store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
-      store.dispatch(
-        dataMaskActions.updateDataMask(TIME_FILTER, {
-          extraFormData: { time_range: 'Last year' },
-          filterState: { value: 'Last year' },
-        }),
-      );
+      dataMaskActions.updateDataMask(TIME_FILTER, {
+        extraFormData: { time_range: 'Last year' },
+        filterState: { value: 'Last year' },
+      });
       store.dispatch(holdChart({ signature: '{}', status: 'checking' }));
       store.dispatch({
         type: 'TIME_RANGE_LIMITS_LOADING',
@@ -1649,9 +1634,19 @@ test('a server rejection after "Use last 90 days" moves focus to the filter agai
   }
 });
 
-test.each(['ON_REFRESH', 'SET_ACTIVE_TAB', 'SET_ACTIVE_TABS'])(
-  'after %s (Refresh dashboard, auto-refresh, a tab), a server rejection does not move focus',
-  async type => {
+test.each([
+  [
+    'a refresh (Refresh dashboard, auto-refresh)',
+    (store: ReturnType<typeof renderLimitsDashboard>) =>
+      store.dispatch(onRefresh([]) as never),
+  ],
+  [
+    'a tab change',
+    () => useDashboardStateStore.getState().setActiveTabs(['TAB-other']),
+  ],
+])(
+  'after %s, a server rejection does not move focus',
+  async (_, leaveTheApply) => {
     prepareLimits();
     const title = addFilterTitle();
     try {
@@ -1662,7 +1657,7 @@ test.each(['ON_REFRESH', 'SET_ACTIVE_TAB', 'SET_ACTIVE_TABS'])(
 
       act(() => {
         store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last week' }));
-        store.dispatch({ type });
+        leaveTheApply(store);
       });
       rejectAfterApply(store, 'Last week');
 
@@ -1726,12 +1721,10 @@ test("a rejection while the filter's check is pending moves focus only once the 
 
     act(() => {
       store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
-      store.dispatch(
-        dataMaskActions.updateDataMask(TIME_FILTER, {
-          extraFormData: { time_range: 'Last year' },
-          filterState: { value: 'Last year' },
-        }),
-      );
+      dataMaskActions.updateDataMask(TIME_FILTER, {
+        extraFormData: { time_range: 'Last year' },
+        filterState: { value: 'Last year' },
+      });
     });
     rejectAfterApply(store, 'Last year');
     await pause();
@@ -1881,12 +1874,10 @@ test('a value emptied after load (a dashboard settings save) gets no link senten
   await loadSettled();
 
   act(() => {
-    store.dispatch(
-      dataMaskActions.updateDataMask(TIME_FILTER, {
-        extraFormData: {},
-        filterState: { value: undefined },
-      }),
-    );
+    dataMaskActions.updateDataMask(TIME_FILTER, {
+      extraFormData: {},
+      filterState: { value: undefined },
+    });
   });
   await waitFor(() =>
     expect(
@@ -1947,7 +1938,7 @@ test("a failed range lookup for the filter's value raises no dashboard alert whi
 
 test('a value cleared after the loaded value was changed gets no link sentence, even when it matches the loaded value', async () => {
   prepareLimits();
-  const store = renderLimitsDashboard(
+  renderLimitsDashboard(
     limitsDashboardState({ value: 'No filter', fromLink: true }),
   );
   expect(
@@ -1957,37 +1948,31 @@ test('a value cleared after the loaded value was changed gets no link sentence, 
   ).toBeInTheDocument();
 
   act(() => {
-    store.dispatch(
-      dataMaskActions.updateDataMask(TIME_FILTER, {
-        extraFormData: { time_range: 'Last week' },
-        filterState: { value: 'Last week' },
-      }),
-    );
+    dataMaskActions.updateDataMask(TIME_FILTER, {
+      extraFormData: { time_range: 'Last week' },
+      filterState: { value: 'Last week' },
+    });
   });
   await waitFor(() =>
     expect(screen.queryByText(/This link opened/)).not.toBeInTheDocument(),
   );
 
   act(() => {
-    store.dispatch(
-      dashboardInfoChanged({
-        metadata: store.getState().dashboardInfo.metadata,
-      }),
-    );
-    store.dispatch(
-      dataMaskActions.updateDataMask(TIME_FILTER, {
-        extraFormData: {},
-        filterState: { value: undefined },
-      }),
-    );
+    setDashboardInfo({
+      metadata: useDashboardInfoStore.getState().dashboardInfo.metadata,
+    });
+    dataMaskActions.updateDataMask(TIME_FILTER, {
+      extraFormData: {},
+      filterState: { value: undefined },
+    });
   });
   await pause();
   expect(screen.queryByText(/This link opened/)).not.toBeInTheDocument();
 });
 
-// What `hydrateWithState` dispatches when Try again loads the saved state. The
-// mock of the hydrate module above keeps the data mask reducer from seeing
-// HYDRATE_DASHBOARD in this file, so its result is set in the same batch.
+// What Try again replays when it loads the saved state. The mock of the hydrate
+// module above keeps the data mask store from being hydrated in this file, so
+// its result is set in the same batch.
 function hydrateSavedState(
   store: ReturnType<typeof renderLimitsDashboard>,
   value: string,
@@ -1997,23 +1982,15 @@ function hydrateSavedState(
     store.dispatch({
       type: 'HYDRATE_DASHBOARD',
       data: {
-        dashboardInfo: state.dashboardInfo,
-        dashboardState: state.dashboardState,
-        dashboardLayout: state.dashboardLayout,
         dashboardFilters: state.dashboardFilters,
-        nativeFilters: state.nativeFilters,
-        sliceEntities: state.sliceEntities,
         charts: state.charts,
-        dataMask: {},
         linkTimeFilters: { [TIME_FILTER]: value },
       },
     });
-    store.dispatch(
-      dataMaskActions.updateDataMask(TIME_FILTER, {
-        extraFormData: { time_range: value },
-        filterState: { value },
-      }),
-    );
+    dataMaskActions.updateDataMask(TIME_FILTER, {
+      extraFormData: { time_range: value },
+      filterState: { value },
+    });
   });
 }
 
@@ -2029,9 +2006,9 @@ test.each(['permalink', 'native_filters_key'])(
 
     hydrateSavedState(store, 'Last year');
 
-    expect(store.getState().dataMask[TIME_FILTER].filterState?.value).toBe(
-      'Last year',
-    );
+    expect(
+      useDataMaskStore.getState().dataMask[TIME_FILTER].filterState?.value,
+    ).toBe('Last year');
     expect(await screen.findByText(LINK_ALERT_TEXT)).toBeInTheDocument();
   },
 );
@@ -2244,7 +2221,7 @@ test('no notice when the payload has none', async () => {
 
 test('"Dashboard properties" comes before "Got it", acknowledges the notice and opens Dashboard properties at the time range limits section in edit mode', async () => {
   prepareNotice();
-  const store = renderLimitsDashboard(noticeState());
+  renderLimitsDashboard(noticeState());
   const notice = await screen.findByTestId('time-range-limits-editor-notice');
   const properties = within(notice).getByRole('button', {
     name: 'Dashboard properties',
@@ -2259,8 +2236,8 @@ test('"Dashboard properties" comes before "Got it", acknowledges the notice and 
   expect(
     await within(modal).findByRole('tab', { name: /^Time range limits/ }),
   ).toHaveAttribute('aria-expanded', 'true');
-  expect(store.getState().dashboardState.editMode).toBe(true);
-  expect(store.getState().dashboardState.propertiesModalSection).toBeNull();
+  expect(useDashboardStateStore.getState().editMode).toBe(true);
+  expect(useDashboardStateStore.getState().propertiesModalSection).toBeNull();
   await waitFor(() =>
     expect(fetchMock.callHistory.calls('notice-put')).toHaveLength(1),
   );

@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { ReactElement } from 'react';
 import {
   DataMaskStateWithId,
   DataMaskWithId,
@@ -28,9 +29,15 @@ import { GenericDataType } from '@apache-superset/core/common';
 import mockState from 'spec/fixtures/mockState';
 import { createSelectNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import reducerIndex from 'spec/helpers/reducerIndex';
-import { act, createStore, render, screen } from 'spec/helpers/testing-library';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
+import {
+  act,
+  createStore,
+  render as baseRender,
+  screen,
+} from 'spec/helpers/testing-library';
 import { updateDataMask } from 'src/dataMask/actions';
-import { UPDATE_COMPONENTS } from 'src/dashboard/actions/dashboardLayout';
+import { updateComponents } from 'src/dashboard/stores/dashboardLayout/actions';
 import { ChartConfiguration, DynamicTitleConfig } from 'src/dashboard/types';
 import { useDynamicChartTitle } from './useDynamicChartTitle';
 import { hasNoTemporalTitleSupport } from './dynamicTitle';
@@ -115,6 +122,18 @@ function makeState({
       },
     },
   };
+}
+
+// The hook reads dashboard state from the Zustand stores and chart data from
+// Redux, so each render fills both from the same state tree.
+function render(
+  ui: ReactElement,
+  options: Parameters<typeof baseRender>[1] & {
+    initialState: Parameters<typeof seedDashboardStores>[0];
+  },
+) {
+  seedDashboardStores(options.initialState);
+  return baseRender(ui, options);
 }
 
 function Probe({
@@ -424,17 +443,17 @@ test('looks up the full datasource UID without conflating semantic views and tab
 });
 
 test('does not rerender disabled titles for applied filter changes', () => {
-  const store = createStore(makeState(), reducerIndex);
+  const state = makeState();
+  seedDashboardStores(state);
+  const store = createStore(state, reducerIndex);
   const onRender = jest.fn();
-  render(<Probe titleConfig={null} onRender={onRender} />, {
+  baseRender(<Probe titleConfig={null} onRender={onRender} />, {
     useRedux: true,
     store,
   });
   const renders = onRender.mock.calls.length;
   act(() => {
-    store.dispatch(
-      updateDataMask(filter.id, { filterState: { value: 'Today' } }),
-    );
+    updateDataMask(filter.id, { filterState: { value: 'Today' } });
   });
   expect(onRender).toHaveBeenCalledTimes(renders);
   expect(screen.getByText('Revenue')).toBeVisible();
@@ -559,26 +578,23 @@ test.each([
 });
 
 test('does not rerender disabled titles for layout changes', () => {
-  const store = createStore(makeState(), reducerIndex);
+  const state = makeState();
+  seedDashboardStores(state);
+  const store = createStore(state, reducerIndex);
   const onRender = jest.fn();
-  render(<Probe titleConfig={null} onRender={onRender} />, {
+  baseRender(<Probe titleConfig={null} onRender={onRender} />, {
     useRedux: true,
     store,
   });
   const renders = onRender.mock.calls.length;
   act(() => {
-    store.dispatch({
-      type: UPDATE_COMPONENTS,
-      payload: {
-        nextComponents: {
-          OTHER: {
-            id: 'OTHER',
-            type: 'CHART',
-            children: [],
-            parents: ['ROOT_ID'],
-            meta: { chartId: 99 },
-          },
-        },
+    updateComponents({
+      OTHER: {
+        id: 'OTHER',
+        type: 'CHART',
+        children: [],
+        parents: ['ROOT_ID'],
+        meta: { chartId: 99 },
       },
     });
   });

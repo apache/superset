@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2026-07-17 09:44+0100\n"
 "Last-Translator: Daniel Checheta\n"
 "Language: ru\n"
@@ -1727,6 +1727,11 @@ msgid ""
 msgstr ""
 "Множитель, применяемый к радиусу точки. Используйте, чтобы одинаково "
 "масштабировать все точки."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Новые диаграмма и дашборд будут созданы"
@@ -3990,6 +3995,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Направление столбцов"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Базовый"
 
@@ -4608,6 +4619,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6210,6 +6224,9 @@ msgstr "Продолжить"
 msgid "Continuous"
 msgstr "Непрерывный"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Контуры"
 
@@ -6608,6 +6625,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "Создать и изучить датасет"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Создать диаграмму"
@@ -7487,9 +7510,6 @@ msgstr "Источники данных"
 
 msgid "Date Time Format"
 msgstr "Формат даты/времени"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9915,6 +9935,12 @@ msgstr ""
 "Расширение '%(extension_id)s' превысило квоту постоянного хранилища в "
 "%(quota)d байт."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Расширения"
 
@@ -10093,6 +10119,9 @@ msgstr "Не удалось загрузить данные"
 #, fuzzy, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Не удалось загрузить столбцы %s %s"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10630,8 +10659,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Размер шрифта для наименьшего значения в списке"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13066,6 +13095,9 @@ msgstr ""
 "Помечает диаграммы, созданные через географический контракт MCP, чтобы "
 "Explore сохранял их проверки валидации."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -14917,6 +14949,9 @@ msgstr "Открыть как новую диаграмму"
 msgid "Open as new dashboard"
 msgstr "Открыть как новый дашборд"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "Открыть диаграмму в новой вкладке"
 
@@ -15398,6 +15433,9 @@ msgid ""
 msgstr ""
 "Разделы, у которых отношение высоты к родительской высоте ниже этого "
 "значения, будут удалены"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Пароль"
@@ -17381,6 +17419,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Строчек на странице, 0 означает все строки"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -19576,9 +19617,6 @@ msgstr "Что-то пошло не так. Повторите попытку п
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "К сожалению, произошла ошибка при получении информации о базе данных: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Произошла ошибка при загрузке сохраненных диаграмм: "
-
 msgid "Sorry, An error occurred"
 msgstr "Извините, произошла ошибка"
 
@@ -20801,6 +20839,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -27258,6 +27307,9 @@ msgstr ""
 "автоматически. Сделайте запрос, нажав на кнопку \"Обновить диаграмму\" "
 "или"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
@@ -27282,6 +27334,12 @@ msgid ""
 msgstr ""
 "Вы изменили датасеты. Все элементы управления с данными (столбцами, "
 "мерами), которые соответствуют новому датасету, были сохранены."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""

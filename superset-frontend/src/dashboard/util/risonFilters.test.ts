@@ -21,8 +21,7 @@ import {
   FilterConfiguration,
   PartialFilters,
 } from '@superset-ui/core';
-import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
-import dataMaskReducer from 'src/dataMask/reducer';
+import { buildHydratedDataMask } from 'src/dataMask/useDataMaskStore';
 import { SelectFilterOperatorType } from 'src/filters/components/Select/types';
 import {
   injectRisonFiltersIntelligently,
@@ -904,15 +903,11 @@ const hydrateWith = (
   nativeFilterConfig: FilterConfiguration,
   dataMask: DataMaskStateWithId,
 ) =>
-  dataMaskReducer({}, {
-    type: HYDRATE_DASHBOARD,
-    data: {
-      dashboardInfo: {
-        metadata: { native_filter_configuration: nativeFilterConfig },
-      },
-      dataMask,
-    },
-  } as Parameters<typeof dataMaskReducer>[1]);
+  buildHydratedDataMask(
+    { native_filter_configuration: nativeFilterConfig },
+    {},
+    dataMask,
+  );
 
 const defaultedCountryFilter = (enableEmptyFilter: boolean) =>
   ({

@@ -24,9 +24,9 @@ import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { Constants, Form, Icons, Flex } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { testWithId } from 'src/utils/testUtils';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';
-import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
+import { openPropertiesModal, useDashboardId } from 'src/dashboard/stores';
 import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
 import { dashboardFilterLimits, hasLimits } from 'src/utils/timeRangeLimits';
 import {
@@ -116,7 +116,6 @@ function FiltersConfigModal({
   const theme = useTheme();
   const [form] = Form.useForm<NativeFiltersForm>();
   const configFormRef = useRef<FiltersConfigFormHandle>(null);
-  const dispatch = useDispatch();
   const canEditProperties = useCanEditDashboardProperties();
   const openPropertiesAfterCancel = useRef(false);
 
@@ -135,9 +134,7 @@ function FiltersConfigModal({
   );
 
   const filterState = useItemStateManager(initialFilterOrder, filterConfigMap);
-  const dashboardId = useSelector<RootState, number>(
-    state => state.dashboardInfo.id,
-  );
+  const dashboardId = useDashboardId();
   const timeRangeLimits = useDashboardTimeRangeLimits(dashboardId);
   const limitsPayload = useSelector(
     (state: RootState) => state.timeRangeLimits.payload,
@@ -489,9 +486,9 @@ function FiltersConfigModal({
     onCancel();
     if (openPropertiesAfterCancel.current) {
       openPropertiesAfterCancel.current = false;
-      dispatch(openPropertiesModal('timeRangeLimits'));
+      openPropertiesModal('timeRangeLimits');
     }
-  }, [resetForm, onCancel, dispatch]);
+  }, [resetForm, onCancel]);
 
   const requestCancel = useCallback(
     (thenOpenProperties: boolean) => {

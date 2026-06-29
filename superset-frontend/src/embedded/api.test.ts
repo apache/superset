@@ -31,6 +31,8 @@ jest.mock('@apache-superset/core/utils', () => ({
   logging: { debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
+// api.tsx still imports the Redux store for chart-data payloads; keep a minimal
+// mock so importing the module doesn't spin up the real store.
 jest.mock('../views/store', () => ({
   store: { dispatch: jest.fn(), getState: jest.fn(), subscribe: jest.fn() },
 }));
@@ -38,35 +40,50 @@ jest.mock('../views/store', () => ({
 // eslint-disable-next-line import/first
 import { embeddedApi } from './api';
 // eslint-disable-next-line import/first
-import { updateDataMask } from '../dataMask/actions';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+// eslint-disable-next-line import/first
+import {
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useDashboardStateStore,
+} from 'src/dashboard/stores';
 
 const { logging: mockLogging } = jest.requireMock(
   '@apache-superset/core/utils',
 );
-const { store: mockStore } = jest.requireMock('../views/store');
-const mockDispatch = mockStore.dispatch;
-const mockGetState = mockStore.getState;
+const mockGetState = jest.requireMock('../views/store').store.getState;
 
 const nativeFilterMask = { filterState: { value: ['CA'] } };
 const crossFilterMask = { filterState: { value: [2024] } };
 
-// `dashboardInfo.id` is only set once HYDRATE_DASHBOARD lands, so it doubles as
-// the "dashboard is hydrated" signal setDataMask waits for.
-function stateWithFilters(filterIds: string[]) {
-  return {
-    dashboardInfo: { id: 1 },
-    dataMask: Object.fromEntries(filterIds.map(id => [id, { id }])),
-  };
+// The dashboard's data mask holds an entry per known filter id, so it doubles
+// as the set of ids setDataMask will accept. `dashboardInfo.id` is only set
+// once HYDRATE_DASHBOARD lands, so it doubles as the "hydrated" signal.
+function hydrateWithFilters(filterIds: string[]) {
+  useDataMaskStore.setState({
+    dataMask: Object.fromEntries(
+      filterIds.map(id => [id, { id }]),
+    ) as unknown as DataMaskStateWithId,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1 } as ReturnType<
+      typeof useDashboardInfoStore.getState
+    >['dashboardInfo'],
+  });
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
+  useDataMaskStore.setState({ dataMask: {} });
+  useDashboardInfoStore.setState({
+    dashboardInfo: {} as ReturnType<
+      typeof useDashboardInfoStore.getState
+    >['dashboardInfo'],
+  });
 });
 
-test('setDataMask dispatches an update for each known filter', () => {
-  mockGetState.mockReturnValue(
-    stateWithFilters(['NATIVE_FILTER-1', 'NATIVE_FILTER-2']),
-  );
+test('setDataMask applies an update for each known filter', () => {
+  hydrateWithFilters(['NATIVE_FILTER-1', 'NATIVE_FILTER-2']);
 
   embeddedApi.setDataMask({
     dataMask: {
@@ -75,18 +92,14 @@ test('setDataMask dispatches an update for each known filter', () => {
     } as unknown as DataMaskStateWithId,
   });
 
-  expect(mockDispatch).toHaveBeenCalledTimes(2);
-  expect(mockDispatch).toHaveBeenCalledWith(
-    updateDataMask('NATIVE_FILTER-1', nativeFilterMask),
-  );
-  expect(mockDispatch).toHaveBeenCalledWith(
-    updateDataMask('NATIVE_FILTER-2', crossFilterMask),
-  );
+  const result = useDataMaskStore.getState().dataMask;
+  expect(result['NATIVE_FILTER-1'].filterState).toEqual({ value: ['CA'] });
+  expect(result['NATIVE_FILTER-2'].filterState).toEqual({ value: [2024] });
   expect(mockLogging.warn).not.toHaveBeenCalled();
 });
 
 test('setDataMask ignores filter ids the dashboard does not know', () => {
-  mockGetState.mockReturnValue(stateWithFilters(['NATIVE_FILTER-1']));
+  hydrateWithFilters(['NATIVE_FILTER-1']);
 
   embeddedApi.setDataMask({
     dataMask: {
@@ -95,10 +108,9 @@ test('setDataMask ignores filter ids the dashboard does not know', () => {
     } as unknown as DataMaskStateWithId,
   });
 
-  expect(mockDispatch).toHaveBeenCalledTimes(1);
-  expect(mockDispatch).toHaveBeenCalledWith(
-    updateDataMask('NATIVE_FILTER-1', nativeFilterMask),
-  );
+  const result = useDataMaskStore.getState().dataMask;
+  expect(result['NATIVE_FILTER-1'].filterState).toEqual({ value: ['CA'] });
+  expect(result['NATIVE_FILTER-from-another-dashboard']).toBeUndefined();
   expect(mockLogging.warn).toHaveBeenCalledWith(
     expect.stringContaining('unknown filter ids'),
     'NATIVE_FILTER-from-another-dashboard',
@@ -106,7 +118,7 @@ test('setDataMask ignores filter ids the dashboard does not know', () => {
 });
 
 test('setDataMask ignores the change-trigger flags observeDataMask emits', () => {
-  mockGetState.mockReturnValue(stateWithFilters(['NATIVE_FILTER-1']));
+  hydrateWithFilters(['NATIVE_FILTER-1']);
 
   embeddedApi.setDataMask({
     dataMask: {
@@ -116,14 +128,14 @@ test('setDataMask ignores the change-trigger flags observeDataMask emits', () =>
     } as unknown as DataMaskStateWithId,
   });
 
-  expect(mockDispatch).toHaveBeenCalledTimes(1);
-  expect(mockDispatch).toHaveBeenCalledWith(
-    updateDataMask('NATIVE_FILTER-1', nativeFilterMask),
-  );
+  const result = useDataMaskStore.getState().dataMask;
+  expect(result['NATIVE_FILTER-1'].filterState).toEqual({ value: ['CA'] });
+  expect(result.crossFiltersChanged).toBeUndefined();
+  expect(result.nativeFiltersChanged).toBeUndefined();
 });
 
-test('setDataMask dispatches nothing when no filter id is known', () => {
-  mockGetState.mockReturnValue(stateWithFilters([]));
+test('setDataMask applies nothing when no filter id is known', () => {
+  hydrateWithFilters([]);
 
   embeddedApi.setDataMask({
     dataMask: {
@@ -131,37 +143,45 @@ test('setDataMask dispatches nothing when no filter id is known', () => {
     } as unknown as DataMaskStateWithId,
   });
 
-  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(
+    useDataMaskStore.getState().dataMask['NATIVE_FILTER-1'],
+  ).toBeUndefined();
   expect(mockLogging.warn).toHaveBeenCalled();
 });
 
 test('setDataMask queues the mask until the dashboard hydrates', () => {
-  let notifyStoreSubscribers = () => {};
-  mockStore.subscribe.mockImplementation((listener: () => void) => {
-    notifyStoreSubscribers = listener;
-    return jest.fn();
-  });
-  mockGetState.mockReturnValue({ dataMask: {} });
-
+  // Not hydrated yet: no dashboardInfo.id, no known filter ids.
   embeddedApi.setDataMask({
     dataMask: {
       'NATIVE_FILTER-1': nativeFilterMask,
     } as unknown as DataMaskStateWithId,
   });
 
-  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(
+    useDataMaskStore.getState().dataMask['NATIVE_FILTER-1'],
+  ).toBeUndefined();
   expect(mockLogging.warn).not.toHaveBeenCalled();
 
-  mockGetState.mockReturnValue(stateWithFilters(['NATIVE_FILTER-1']));
-  notifyStoreSubscribers();
+  // Hydration lands: the known filter id appears, then dashboardInfo.id is set,
+  // which fires the store subscription and replays the queued mask.
+  useDataMaskStore.setState({
+    dataMask: {
+      'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1' },
+    } as unknown as DataMaskStateWithId,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1 } as ReturnType<
+      typeof useDashboardInfoStore.getState
+    >['dashboardInfo'],
+  });
 
-  expect(mockDispatch).toHaveBeenCalledWith(
-    updateDataMask('NATIVE_FILTER-1', nativeFilterMask),
-  );
+  expect(
+    useDataMaskStore.getState().dataMask['NATIVE_FILTER-1'].filterState,
+  ).toEqual({ value: ['CA'] });
 });
 
 test('getDashboardLoadState reports loading before the dashboard hydrates', () => {
-  mockGetState.mockReturnValue({ dataMask: {} });
+  mockGetState.mockReturnValue({ charts: {} });
 
   expect(embeddedApi.getDashboardLoadState()).toEqual({
     status: 'loading',
@@ -174,22 +194,24 @@ test('getDashboardLoadState reports loading before the dashboard hydrates', () =
 // The status rules are covered in loadTracker.test.ts; this checks the method
 // reads the live store.
 test('getDashboardLoadState summarizes the charts in the store', () => {
-  mockGetState.mockReturnValue({
-    dashboardInfo: { id: 1 },
-    dashboardLayout: {
-      past: [],
-      present: {
-        'CHART-1': {
-          id: 'CHART-1',
-          type: CHART_TYPE,
-          parents: ['ROOT_ID', 'GRID_ID'],
-          children: [],
-          meta: { chartId: 1 },
-        },
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1 } as ReturnType<
+      typeof useDashboardInfoStore.getState
+    >['dashboardInfo'],
+  });
+  useDashboardLayoutStore.setState({
+    layout: {
+      'CHART-1': {
+        id: 'CHART-1',
+        type: CHART_TYPE,
+        parents: ['ROOT_ID', 'GRID_ID'],
+        children: [],
+        meta: { chartId: 1 },
       },
-      future: [],
     },
-    dashboardState: { activeTabs: [] },
+  });
+  useDashboardStateStore.setState({ activeTabs: [] });
+  mockGetState.mockReturnValue({
     charts: { 1: { id: 1, chartStatus: 'success' } },
   });
 
@@ -205,7 +227,9 @@ test('getDashboardLoadState reports failed once the dashboard failed to load', (
   // A fresh module, so the failure flag does not leak into other tests.
   jest.isolateModules(() => {
     const api = require('./api');
-    mockGetState.mockReturnValue({ dataMask: {} });
+    jest
+      .requireMock('../views/store')
+      .store.getState.mockReturnValue({ charts: {} });
     api.markDashboardLoadFailed();
 
     expect(api.embeddedApi.getDashboardLoadState().status).toBe('failed');
@@ -215,7 +239,9 @@ test('getDashboardLoadState reports failed once the dashboard failed to load', (
 test('markDashboardLoadFailed tells subscribers once, after the flag is set', () => {
   jest.isolateModules(() => {
     const api = require('./api');
-    mockGetState.mockReturnValue({ dataMask: {} });
+    jest
+      .requireMock('../views/store')
+      .store.getState.mockReturnValue({ charts: {} });
     // Listeners read the load state, so it must already be failed.
     const seen: string[] = [];
     api.subscribeDashboardLoadFailed(() => {
@@ -232,7 +258,9 @@ test('markDashboardLoadFailed tells subscribers once, after the flag is set', ()
 test('clearDashboardLoadFailed resets the failure for a retried load', () => {
   jest.isolateModules(() => {
     const api = require('./api');
-    mockGetState.mockReturnValue({ dataMask: {} });
+    jest
+      .requireMock('../views/store')
+      .store.getState.mockReturnValue({ charts: {} });
     api.markDashboardLoadFailed();
     const listener = jest.fn();
     api.subscribeDashboardLoadFailed(listener);
@@ -270,7 +298,11 @@ function layOut({
   hydrated?: boolean;
   gridMounted?: boolean;
 }) {
-  mockGetState.mockReturnValue(hydrated ? { dashboardInfo: { id: 1 } } : {});
+  useDashboardInfoStore.setState({
+    dashboardInfo: (hydrated ? { id: 1 } : undefined) as ReturnType<
+      typeof useDashboardInfoStore.getState
+    >['dashboardInfo'],
+  });
   document.body.innerHTML = `
     <div id="app">
       <div class="dashboard">

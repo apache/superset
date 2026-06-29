@@ -40,6 +40,7 @@ import {
 } from 'src/utils/timeRangeLimits';
 import type { RootState } from 'src/dashboard/types';
 import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
+import { useDashboardLayout } from 'src/dashboard/stores';
 import {
   createChartLayoutItemMap,
   getChartIdsInFilterScope,
@@ -83,9 +84,7 @@ export function useScopedTimeRangeLimits(
   scope: NativeFilterScope | undefined,
 ): DashboardTimeRangeLimitsState | undefined {
   const chartIds = useChartIds();
-  const layout = useSelector(
-    (state: RootState) => state.dashboardLayout.present,
-  );
+  const layout = useDashboardLayout();
   const chartDatasetIds = useChartDatasetIds();
   const payload = useSelector(
     (state: RootState) => state.timeRangeLimits.payload,

@@ -50,6 +50,12 @@ import {
 } from 'src/utils/timeRangeLimits';
 import { getAllActiveFilters } from 'src/dashboard/util/activeAllDashboardFilters';
 import type { RootState } from 'src/dashboard/types';
+import {
+  useDashboardInfoStore,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+} from 'src/dashboard/stores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import type {
   ChartHold,
   ChartHoldAttribution,
@@ -85,10 +91,21 @@ export type TimeRangeLimitsAction =
       filters: Record<string, string> | null;
     };
 
-type LimitsState = Pick<
-  RootState,
-  'charts' | 'dataMask' | 'nativeFilters' | 'dashboardInfo' | 'dashboardState'
-> & { timeRangeLimits: TimeRangeLimitsState };
+type LimitsState = Pick<RootState, 'charts'> & {
+  timeRangeLimits: TimeRangeLimitsState;
+};
+
+/** The filter state the checks read; it lives in the dashboard stores, not Redux. */
+export type LimitsInputs = Parameters<typeof getAllActiveFilters>[0];
+
+export const readLimitsInputs = (): LimitsInputs => ({
+  chartConfiguration:
+    useDashboardInfoStore.getState().dashboardInfo?.metadata
+      ?.chart_configuration,
+  nativeFilters: useNativeFiltersStore.getState().filters,
+  dataMask: useDataMaskStore.getState().dataMask,
+  allSliceIds: useDashboardStateStore.getState().sliceIds ?? [],
+});
 
 type LimitsDispatch = ThunkDispatch<LimitsState, undefined, AnyAction>;
 
@@ -333,31 +350,25 @@ const levelsOf = (
   datasets: payload?.datasets ?? [],
 });
 
-const activeFiltersOf = (state: LimitsState) =>
-  getAllActiveFilters({
-    chartConfiguration: state.dashboardInfo?.metadata?.chart_configuration,
-    nativeFilters: state.nativeFilters?.filters ?? {},
-    dataMask: state.dataMask,
-    allSliceIds: state.dashboardState?.sliceIds ?? [],
-  });
-
 /**
  * The last empty Time Range filter in scope, if no filter contributes a
  * range. An empty mask does not replace a range from another filter.
  */
 export function openTimeRangeFilterOfChart(
   chartId: number,
-  state: LimitsState,
+  inputs: LimitsInputs = readLimitsInputs(),
 ): string | null {
   let openFilterId: string | null = null;
-  for (const [id, filter] of Object.entries(activeFiltersOf(state)).reverse()) {
+  for (const [id, filter] of Object.entries(
+    getAllActiveFilters(inputs),
+  ).reverse()) {
     if (
       filter.filterType !== 'filter_time' ||
       !filter.scope.includes(chartId)
     ) {
       continue;
     }
-    const mask = state.dataMask[id];
+    const mask = inputs.dataMask[id];
     const applied = mask?.extraFormData?.time_range || mask?.filterState?.value;
     if (typeof applied === 'string' && applied) {
       if (applied !== NO_TIME_RANGE) {
@@ -366,7 +377,7 @@ export function openTimeRangeFilterOfChart(
       openFilterId ??= id;
       continue;
     }
-    const nativeFilter = state.nativeFilters.filters[id];
+    const nativeFilter = inputs.nativeFilters[id];
     const saved =
       nativeFilter && 'defaultDataMask' in nativeFilter
         ? nativeFilter.defaultDataMask
@@ -387,16 +398,16 @@ export function openTimeRangeFilterOfChart(
 export function timeRangeFilterOfChart(
   chartId: number,
   formData: ChartFormData,
-  state: LimitsState,
+  inputs: LimitsInputs = readLimitsInputs(),
 ): { filterId: string; value: string } | null {
-  const nativeFilters = state.nativeFilters?.filters ?? {};
-  const activeFilters = activeFiltersOf(state);
+  const { nativeFilters } = inputs;
+  const activeFilters = getAllActiveFilters(inputs);
   const lastSetter = Object.entries(activeFilters)
     .filter(([, filter]) => filter.scope.includes(chartId))
     .map(([filterId]) => filterId)
     .filter(
       filterId =>
-        state.dataMask[filterId]?.extraFormData?.time_range !== undefined,
+        inputs.dataMask[filterId]?.extraFormData?.time_range !== undefined,
     )
     .pop();
   if (
@@ -406,7 +417,7 @@ export function timeRangeFilterOfChart(
   ) {
     return null;
   }
-  const value = state.dataMask[lastSetter]?.extraFormData?.time_range;
+  const value = inputs.dataMask[lastSetter]?.extraFormData?.time_range;
   const reached = (formData.extra_form_data as JsonObject | undefined)
     ?.time_range;
   return typeof value === 'string' && value === reached
@@ -472,7 +483,7 @@ function runChartRangesCheck(
     latest.set(chartId, ownStateKey);
     const initialState = getState();
     const { dashboardId, payload } = initialState.timeRangeLimits;
-    const openFilterId = openTimeRangeFilterOfChart(chartId, initialState);
+    const openFilterId = openTimeRangeFilterOfChart(chartId);
     const holdRequest = { signature, ...(openFilterId && { openFilterId }) };
     if (
       chartHoldMode(getState().timeRangeLimits) === 'on' &&
@@ -513,7 +524,7 @@ function runChartRangesCheck(
       state.timeRangeLimits.dashboardId !== dashboardId ||
       current?.signature !== signature ||
       latest.get(chartId) !== ownStateKey ||
-      openTimeRangeFilterOfChart(chartId, state) !== openFilterId ||
+      openTimeRangeFilterOfChart(chartId) !== openFilterId ||
       chartHoldMode(state.timeRangeLimits) === 'off'
     ) {
       return false;
@@ -578,7 +589,7 @@ function runChartRangesCheck(
         attribution: attributeChartFailures(
           judgement.failures,
           openFilterId === null
-            ? timeRangeFilterOfChart(chartId, formData, state)
+            ? timeRangeFilterOfChart(chartId, formData)
             : { filterId: openFilterId, value: NO_TIME_RANGE },
         ),
       });
@@ -632,7 +643,7 @@ export function checkChartRanges(
       getState().timeRangeLimits.dashboardId,
       chartId,
       chartSignature(formData),
-      openTimeRangeFilterOfChart(chartId, getState()),
+      openTimeRangeFilterOfChart(chartId),
       ownState,
       keepHold,
     ]);
@@ -678,7 +689,7 @@ export function noteChartRejection(chartId: number) {
       return;
     }
     const signature = chartSignature(chart.latestQueryFormData);
-    const openFilterId = openTimeRangeFilterOfChart(chartId, state);
+    const openFilterId = openTimeRangeFilterOfChart(chartId);
     const hold = limits.charts[chartId];
     if (
       hold?.status === 'error' ||

@@ -25,6 +25,7 @@ import {
   fetchVersionSnapshot,
   restoreVersion,
 } from './api';
+import { useDashboardStateStore } from 'src/dashboard/stores';
 import RestoreConfirmModal from './RestoreConfirmModal';
 import { versionActivityStale } from './reducer';
 import {
@@ -73,7 +74,6 @@ let mockState: {
     sessionLog: unknown[];
     currentEtag?: { entityUuid: string; etag: string };
   };
-  dashboardState: { hasUnsavedChanges: boolean };
 };
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
@@ -116,8 +116,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockState = {
     versionHistory: { sessionLog: [] },
-    dashboardState: { hasUnsavedChanges: false },
   };
+  // The dashboard dirty signal now lives in the Zustand state store.
+  useDashboardStateStore.setState({ hasUnsavedChanges: false });
   // Distinct ids so the "already at this version" branch is not taken.
   // mockReset first: clearAllMocks does NOT drop queued ...Once values, so
   // without it every beforeEach stacks another tx-1 and a test that doesn't
@@ -133,7 +134,7 @@ beforeEach(() => {
 test('a dirty dashboard blocks restore with the save-or-discard toast', () => {
   // Restoring rehydrates the page from the server, wiping unsaved edits and
   // undo history — the same hazard the preview entry gate guards.
-  mockState.dashboardState.hasUnsavedChanges = true;
+  useDashboardStateStore.setState({ hasUnsavedChanges: true });
   const { result } = renderHook(() =>
     useVersionActions('dashboard', 'entity-uuid'),
   );
@@ -161,7 +162,7 @@ test('work turning dirty while the modal is open still blocks the restore', asyn
   });
   expect(confirmOf(result.current)?.target).toEqual(target);
 
-  mockState.dashboardState.hasUnsavedChanges = true;
+  useDashboardStateStore.setState({ hasUnsavedChanges: true });
   rerender();
   await act(async () => {
     await confirmOf(result.current)?.onConfirm();

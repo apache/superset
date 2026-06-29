@@ -20,7 +20,6 @@ import { Behavior, getChartMetadataRegistry, VizType } from '@superset-ui/core';
 import {
   getCrossFiltersConfiguration,
   hasCrossFilterTargets,
-  selectHasCrossFilterTargets,
 } from './crossFilters';
 import { DEFAULT_CROSS_FILTER_SCOPING } from '../constants';
 
@@ -389,12 +388,4 @@ test('hasCrossFilterTargets is true when the scope reaches another chart', () =>
 test('hasCrossFilterTargets is true for a chart without a cross-filter configuration', () => {
   expect(hasCrossFilterTargets(undefined, 1)).toBe(true);
   expect(hasCrossFilterTargets(scopedTo(2, []), 1)).toBe(true);
-});
-
-test('selectHasCrossFilterTargets reads the dashboard chart configuration', () => {
-  const state = {
-    dashboardInfo: { metadata: { chart_configuration: scopedTo(1, []) } },
-  } as unknown as Parameters<typeof selectHasCrossFilterTargets>[0];
-  expect(selectHasCrossFilterTargets(state, 1)).toBe(false);
-  expect(selectHasCrossFilterTargets(state, 2)).toBe(true);
 });

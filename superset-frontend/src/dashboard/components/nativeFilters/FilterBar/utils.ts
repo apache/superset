@@ -29,8 +29,8 @@ import {
   type TimeRangeLimits,
 } from '@superset-ui/core';
 import { isEqual, omit } from 'lodash-es';
+import { useMemo } from 'react';
 import { shallowEqual, useSelector } from 'react-redux';
-import { createSelector } from '@reduxjs/toolkit';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { testWithId } from 'src/utils/testUtils';
 import { isEmptyFilterValue } from 'src/dataMask/utils';
@@ -50,6 +50,8 @@ import {
   type LimitCheck,
   type LimitFailure,
 } from 'src/utils/timeRangeLimits';
+import { useSlices } from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import { FilterElement } from './FilterControls/types';
 
 export const getOnlyExtraFormData = (
@@ -207,30 +209,26 @@ export const checkIsApplyDisabled = (
   getApplyState(dataMaskSelected, dataMaskApplied, filtersInScope, allFilters)
     .isDisabled;
 
-const chartsVerboseMapSelector = createSelector(
-  [
-    (state: RootState) => state.sliceEntities.slices,
-    (state: RootState) => state.datasources,
-  ],
-  (slices, datasources) =>
-    Object.keys(slices).reduce((chartsVerboseMaps, chartId) => {
-      const numericChartId = Number(chartId);
-      const chartDatasource = slices[numericChartId]?.form_data?.datasource
-        ? datasources[slices[numericChartId].form_data.datasource]
-        : undefined;
-      return {
-        ...chartsVerboseMaps,
-        [chartId]: chartDatasource
+export const useChartsVerboseMaps = () => {
+  const slices = useSlices();
+  const datasources = useSelector((state: RootState) => state.datasources);
+  return useMemo(
+    () =>
+      Object.keys(slices).reduce<{
+        [chartId: string]: Record<string, string>;
+      }>((chartsVerboseMaps, chartId) => {
+        const numericChartId = Number(chartId);
+        const chartDatasource = slices[numericChartId]?.form_data?.datasource
+          ? datasources[slices[numericChartId].form_data.datasource]
+          : undefined;
+        chartsVerboseMaps[chartId] = chartDatasource
           ? withChartDisplayLabels(chartDatasource, chartId).verbose_map
-          : {},
-      };
-    }, {}),
-);
-
-export const useChartsVerboseMaps = () =>
-  useSelector<RootState, { [chartId: string]: Record<string, string> }>(
-    chartsVerboseMapSelector,
+          : {};
+        return chartsVerboseMaps;
+      }, {}),
+    [slices, datasources],
   );
+};
 
 const hasFilterValue = (value: unknown): boolean =>
   value !== undefined && value !== null;
@@ -508,6 +506,7 @@ export type ServerMark = { value: string; failure: ChartRangeFailure };
  */
 export const selectServerMarks = (
   state: RootState,
+  dataMask: DataMaskStateWithId,
 ): Record<string, ServerMark> => {
   const marks: Record<string, ServerMark> = {};
   if (selectTimeRangeLimitsMode(state) !== 'on') {
@@ -524,7 +523,7 @@ export const selectServerMarks = (
       !value ||
       !failure ||
       marks[filterId] ||
-      state.dataMask[filterId]?.extraFormData?.time_range !== value
+      dataMask[filterId]?.extraFormData?.time_range !== value
     ) {
       return;
     }
@@ -533,8 +532,10 @@ export const selectServerMarks = (
   return marks;
 };
 
-export const useServerMarks = () =>
-  useSelector<RootState, Record<string, ServerMark>>(
-    selectServerMarks,
+export const useServerMarks = () => {
+  const dataMask = useDataMask();
+  return useSelector<RootState, Record<string, ServerMark>>(
+    state => selectServerMarks(state, dataMask),
     isEqual,
   );
+};
