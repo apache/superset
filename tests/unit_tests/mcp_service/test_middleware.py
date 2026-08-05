@@ -30,6 +30,7 @@ from superset.mcp_service.middleware import (
     create_response_size_guard_middleware,
     ResponseSizeGuardMiddleware,
 )
+from superset.utils.log import DBEventLogger
 
 
 class TestResponseSizeGuardMiddleware:
