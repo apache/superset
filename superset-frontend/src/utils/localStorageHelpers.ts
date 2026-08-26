@@ -61,6 +61,8 @@ export enum LocalStorageKeys {
   ChatState = 'chat__state',
   LastArchivedType = 'archive__last_type',
   CanvasEditBannerDismissed = 'canvas__edit_banner_dismissed',
+  SqllabLeftbarState = 'sqllab__leftbar_state',
+  SqllabLeftbarViewSettings = 'sqllab__leftbar_view_settings',
 }
 
 export type LocalStorageValues = {
@@ -91,6 +93,8 @@ export type LocalStorageValues = {
   common__resizable_sidebar_widths: Record<string, number>;
   chat__state: { open: boolean; mode: string };
   canvas__edit_banner_dismissed: Record<string, boolean>;
+  sqllab__leftbar_state: { activeViewId: string; contentCollapsed: boolean };
+  sqllab__leftbar_view_settings: { order: string[]; hidden: string[] };
 };
 
 /*
