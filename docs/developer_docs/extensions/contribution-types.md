@@ -238,6 +238,35 @@ views.registerView(
 );
 ```
 
+#### View containers
+
+Some hosts draw a strip of slots, each opening its own panel, instead of a
+list of views. A slot is a **view container**: it carries an icon, a name and
+an optional `order`, and has no content of its own. Register it with
+`registerViewContainer`, then register the panel as an ordinary view whose
+location is the container's `id`.
+
+```tsx
+views.registerViewContainer('sqllab.leftSidebar', {
+  id: 'acme.lineage',
+  name: 'Lineage',
+  icon: LineageIcon,
+  order: 50,
+});
+
+views.registerView(
+  { id: 'acme.lineage', name: 'Lineage' },
+  'acme.lineage',
+  LineagePanel,
+);
+```
+
+A view registered at a location that hosts containers, such as
+`sqllab.leftSidebar`, is rejected with a warning, since the host only draws
+containers there. So is a view registered at a container id that has not been
+registered yet. A container whose `id` collides with a built-in location name,
+or with a container already registered, is ignored with a warning.
+
 ### Commands
 
 Extensions can define custom commands that can be executed within the host application, such as context-aware actions or menu options. Each command specifies a unique identifier, a title, an optional icon, and a description. Commands can be invoked by users through menus, keyboard shortcuts, or other UI elements.

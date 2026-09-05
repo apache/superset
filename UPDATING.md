@@ -24,6 +24,8 @@ assists people when migrating to a new version.
 
 ## Next
 
+- **Breaking:** `views.registerView` now only accepts the host's built-in locations and the `id` of a registered view container. A view registered at any other location is refused with a warning. `views.registerView` also no longer accepts `sqllab.leftSidebar` as a location. Register a container with `views.registerViewContainer` and register the panel as a view at the container's `id`. The `ViewContributions` type no longer lists `leftSidebar` under `sqllab`.
+
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not

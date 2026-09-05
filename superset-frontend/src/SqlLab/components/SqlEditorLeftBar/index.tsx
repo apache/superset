@@ -18,16 +18,12 @@
  */
 import { useState } from 'react';
 import { css, styled } from '@apache-superset/core/theme';
-import { LeftBarViewPanelHost } from 'src/core';
+import { useViews } from 'src/core/views';
+import ExtensionPlaceholder from 'src/extensions/ExtensionPlaceholder';
+import ViewListExtension from 'src/components/ViewListExtension';
 import { EMPTY_STATE_QE_ID } from 'src/SqlLab/hooks/useQueryEditor';
 import { useLeftBarLayout } from 'src/SqlLab/hooks/useLeftBarLayout';
-import {
-  TAB_EXPLORER_ID,
-  TAB_SETTINGS_ID,
-} from 'src/SqlLab/hooks/useLeftBarTabs';
 import DatabaseSelectorPopover from '../DatabaseSelectorPopover';
-import TabExplorer from '../TabExplorer';
-import LeftBarViewSettingsPanel from './LeftBarViewSettingsPanel';
 
 export interface SqlEditorLeftBarProps {
   queryEditorId: string;
@@ -38,13 +34,13 @@ export interface SqlEditorLeftBarProps {
   collapsed?: boolean;
 }
 
-const LeftBarContent = styled.div`
-  ${({ theme }) => css`
+const LeftBarContent = styled.div<{ hasRail: boolean }>`
+  ${({ theme, hasRail }) => css`
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    padding-inline-start: ${theme.sizeUnit * 2}px;
+    ${hasRail && `padding-inline-start: ${theme.sizeUnit * 2}px;`}
   `}
 `;
 
@@ -55,24 +51,24 @@ const PanelSlot = styled.div<{ active: boolean }>`
   min-height: 0;
 `;
 
-const renderPanel = (viewId: string, activeQEId: string) => {
-  if (viewId === TAB_EXPLORER_ID) {
-    // Keyed by the query editor tab (not the rail view) — Explorer shows a
-    // given tab's own database/catalog/schema selection, so it resets when
-    // *that* changes, independently of the rail-view persistence below.
-    return <TabExplorer key={activeQEId} queryEditorId={activeQEId} />;
-  }
-  if (viewId === TAB_SETTINGS_ID) {
-    return <LeftBarViewSettingsPanel />;
-  }
-  return <LeftBarViewPanelHost viewId={viewId} />;
-};
+/**
+ * A rail view's content is whatever's registered at that container's own
+ * id (Explorer and Settings included — see builtins.tsx), via the same
+ * generic mechanism any other location uses. Shows ExtensionPlaceholder
+ * until something is registered there, and follows the registry, so a view
+ * that registers after its container is already active replaces it.
+ */
+const RailPanel = ({ viewId }: { viewId: string }) =>
+  useViews(viewId)?.length ? (
+    <ViewListExtension viewId={viewId} />
+  ) : (
+    <ExtensionPlaceholder id={viewId} />
+  );
 
 /**
- * Renders whichever panel is currently active in the left sidebar — the
- * built-in Explorer, an extension's panel, or the built-in Settings panel.
- * The icon rail itself lives outside the Splitter (see AppLayout) so it
- * stays visible regardless of this panel's collapsed/hidden state; this
+ * Renders whichever panel is currently active in the left sidebar. The
+ * icon rail itself lives outside the Splitter (see AppLayout) so it stays
+ * visible regardless of this panel's collapsed/hidden state; this
  * component only ever renders content.
  */
 const SqlEditorLeftBar = ({
@@ -80,7 +76,7 @@ const SqlEditorLeftBar = ({
   collapsed = false,
 }: SqlEditorLeftBarProps) => {
   const activeQEId = queryEditorId || EMPTY_STATE_QE_ID;
-  const { activeViewId } = useLeftBarLayout();
+  const { activeViewId, hasRail } = useLeftBarLayout();
   // Every rail view the user has switched to stays mounted (hidden via CSS
   // rather than unmounted) from then on, so flipping between rail icons
   // doesn't reset a panel's own state — adjusted during the render phase
@@ -96,14 +92,14 @@ const SqlEditorLeftBar = ({
   }
 
   return (
-    <LeftBarContent data-test="left-bar-content">
+    <LeftBarContent hasRail={hasRail} data-test="left-bar-content">
       {visitedIds.map(viewId => (
         <PanelSlot
           key={viewId}
           active={viewId === activeViewId}
           data-test={`left-bar-panel-slot-${viewId}`}
         >
-          {renderPanel(viewId, activeQEId)}
+          <RailPanel viewId={viewId} />
         </PanelSlot>
       ))}
     </LeftBarContent>

@@ -31,7 +31,6 @@ import { Command } from '../commands';
 import { View } from '../views';
 import { Menu } from '../menus';
 import { Editor } from '../editors';
-import { LeftBarView } from '../sqlLab';
 
 /**
  * Valid locations within SQL Lab.
@@ -171,7 +170,6 @@ export type HomeLocation =
  * {
  *   sqllab: {
  *     panels: [{ id: "my-ext.panel", name: "My Panel" }],
- *     leftSidebar: [{ id: "my-ext.sidebar", name: "My Sidebar" }]
  *   },
  *   dashboard: {
  *     sidebar: [{ id: "my-ext.review", name: "Review" }]
@@ -179,7 +177,10 @@ export type HomeLocation =
  * }
  */
 export interface ViewContributions {
-  sqllab?: Partial<Record<SqlLabLocation, View[]>>;
+  // The left sidebar hosts view containers, not views: register a container
+  // with views.registerViewContainer('sqllab.leftSidebar', ...), then views at
+  // the container's id.
+  sqllab?: Partial<Record<Exclude<SqlLabLocation, 'leftSidebar'>, View[]>>;
   dashboard?: Partial<Record<DashboardLocation, View[]>>;
   explore?: Partial<Record<ExploreLocation, View[]>>;
   listView?: Partial<
@@ -222,9 +223,4 @@ export interface Contributions {
    * chat at a time.
    */
   chat?: Chat;
-  /**
-   * Views contributed to SQL Lab's left sidebar. Each entry becomes an icon
-   * in the sidebar's icon strip; there is no per-extension limit.
-   */
-  leftBarViews?: LeftBarView[];
 }

@@ -100,7 +100,8 @@ const AppLayout: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     SQL_EDITOR_RIGHTBAR_WIDTH,
   );
   const {
-    tabs,
+    mainTabs,
+    settingsTab,
     hasRail,
     activeViewId,
     contentCollapsed,
@@ -121,6 +122,9 @@ const AppLayout: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     // A hidden content panel has nothing to show, so a stale inner collapse
     // would otherwise resurface as a 400 -> 0 snap the next time it's shown.
     expandContent();
+    // The Explorer is off screen now, so the top bar takes over its database
+    // selector, as it does when the rail collapses the sidebar.
+    dispatch(toggleLeftBar(true));
   });
   // Undoes hideSidebar's leftWidth: 0 — needed because the Splitter's own
   // drag/collapsible-icon can hide the panel independently of the rail, and
@@ -169,8 +173,9 @@ const AppLayout: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
       <StyledMainRow>
         {hasRail && (
           <LeftBarRail
-            tabs={tabs}
-            activeViewId={activeViewId}
+            items={mainTabs}
+            pinnedItems={settingsTab ? [settingsTab] : []}
+            activeId={activeViewId}
             onSelect={id => {
               if (leftWidth === 0) {
                 openSidebar();
