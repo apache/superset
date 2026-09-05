@@ -92,7 +92,7 @@ const SqlEditorLeftBar = ({
   }
 
   return (
-    <LeftBarContent hasRail={hasRail} data-test="left-bar-content">
+    <LeftBarContent hasRail={hasRail} data-test="sql-editor-left-bar">
       {visitedIds.map(viewId => (
         <PanelSlot
           key={viewId}
