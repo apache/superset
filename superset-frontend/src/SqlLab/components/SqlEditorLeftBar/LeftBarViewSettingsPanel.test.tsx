@@ -16,17 +16,29 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { act } from '@testing-library/react';
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
-import { sqlLab, resetLeftBarViews } from 'src/core';
+import {
+  registerTestView,
+  registerTestViewContainer,
+  cleanupExtensions,
+} from 'spec/helpers/extensionTestHelpers';
+import { ViewLocations } from 'src/core/viewLocations';
+import { resetLeftBarViews } from 'src/SqlLab/components/SqlEditorLeftBar/builtins';
 import {
   applyLeftBarViewSettings,
   resetLeftBarViewSettings,
   useLeftBarViewSettings,
 } from 'src/SqlLab/hooks/useLeftBarViewSettings';
-import { TAB_EXPLORER_ID } from 'src/SqlLab/hooks/useLeftBarTabs';
+import { TAB_EXPLORER_ID } from 'src/SqlLab/hooks/useManageableLeftBarEntries';
 import LeftBarViewSettingsPanel from './LeftBarViewSettingsPanel';
 
 const noop = () => null;
+
+const registerLeftBarView = (id: string, name: string) => {
+  registerTestViewContainer(ViewLocations.sqllab.leftSidebar, id, name, noop);
+  registerTestView(id, id, name, noop);
+};
 
 let latestSettings: ReturnType<typeof useLeftBarViewSettings> | undefined;
 const SettingsProbe = () => {
@@ -40,9 +52,11 @@ beforeEach(() => {
   latestSettings = undefined;
 });
 
+afterEach(cleanupExtensions);
+
 test('lists every registered view, plus the built-in Explorer, with checkboxes checked by default', () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
-  sqlLab.registerLeftBarView({ id: 'ext.b', name: 'Ext B' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
+  registerLeftBarView('ext.b', 'Ext B');
 
   render(<LeftBarViewSettingsPanel />);
 
@@ -52,8 +66,8 @@ test('lists every registered view, plus the built-in Explorer, with checkboxes c
 });
 
 test('unchecking a view and clicking Apply persists it as hidden', async () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
-  sqlLab.registerLeftBarView({ id: 'ext.b', name: 'Ext B' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
+  registerLeftBarView('ext.b', 'Ext B');
 
   render(
     <>
@@ -72,7 +86,7 @@ test('unchecking a view and clicking Apply persists it as hidden', async () => {
 });
 
 test('Explorer can be unchecked and hidden just like any other entry', async () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
 
   render(
     <>
@@ -91,7 +105,7 @@ test('Explorer can be unchecked and hidden just like any other entry', async () 
 });
 
 test('Apply is disabled once every item is unchecked, and re-enables once one is checked again', async () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
 
   render(<LeftBarViewSettingsPanel />);
 
@@ -109,7 +123,7 @@ test('Apply is disabled once every item is unchecked, and re-enables once one is
 });
 
 test('clicking a disabled Apply does not persist settings with nothing visible', async () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
 
   render(
     <>
@@ -126,7 +140,7 @@ test('clicking a disabled Apply does not persist settings with nothing visible',
 });
 
 test('Cancel discards an unchecked-but-not-applied edit', async () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
 
   render(<LeftBarViewSettingsPanel />);
 
@@ -140,7 +154,7 @@ test('Cancel discards an unchecked-but-not-applied edit', async () => {
 });
 
 test('Cancel does not persist anything', async () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
 
   render(
     <>
@@ -156,12 +170,63 @@ test('Cancel does not persist anything', async () => {
 });
 
 test('initializes from previously applied settings, showing hidden views unchecked', () => {
-  sqlLab.registerLeftBarView({ id: 'ext.a', name: 'Ext A' }, noop, noop);
-  sqlLab.registerLeftBarView({ id: 'ext.b', name: 'Ext B' }, noop, noop);
+  registerLeftBarView('ext.a', 'Ext A');
+  registerLeftBarView('ext.b', 'Ext B');
   applyLeftBarViewSettings({ order: ['ext.b', 'ext.a'], hidden: ['ext.a'] });
 
   render(<LeftBarViewSettingsPanel />);
 
   expect(screen.getByRole('checkbox', { name: 'Ext A' })).not.toBeChecked();
   expect(screen.getByRole('checkbox', { name: 'Ext B' })).toBeChecked();
+});
+
+test('lists a container registered after the panel mounted, and applies it with the rest', async () => {
+  registerLeftBarView('ext.a', 'Ext A');
+
+  render(
+    <>
+      <LeftBarViewSettingsPanel />
+      <SettingsProbe />
+    </>,
+  );
+  expect(screen.queryByRole('checkbox', { name: 'Ext B' })).toBeNull();
+
+  act(() => {
+    registerLeftBarView('ext.b', 'Ext B');
+  });
+
+  expect(screen.getByRole('checkbox', { name: 'Ext B' })).toBeChecked();
+
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Ext B' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(latestSettings).toEqual({
+    order: [TAB_EXPLORER_ID, 'ext.a', 'ext.b'],
+    hidden: ['ext.b'],
+  });
+});
+
+test('a hidden container whose bundle registers after the panel mounted stays unchecked and hidden on Apply', async () => {
+  registerLeftBarView('ext.a', 'Ext A');
+  applyLeftBarViewSettings({
+    order: [TAB_EXPLORER_ID, 'ext.a', 'ext.b'],
+    hidden: ['ext.b'],
+  });
+
+  render(
+    <>
+      <LeftBarViewSettingsPanel />
+      <SettingsProbe />
+    </>,
+  );
+
+  act(() => {
+    registerLeftBarView('ext.b', 'Ext B');
+  });
+
+  expect(screen.getByRole('checkbox', { name: 'Ext B' })).not.toBeChecked();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(latestSettings?.hidden).toEqual(['ext.b']);
 });

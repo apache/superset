@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import {
@@ -44,7 +44,7 @@ import {
 } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { CSS } from '@dnd-kit/utilities';
-import { useManageableLeftBarEntries } from 'src/SqlLab/hooks/useLeftBarTabs';
+import { useManageableLeftBarEntries } from 'src/SqlLab/hooks/useManageableLeftBarEntries';
 import {
   applyLeftBarViewSettings,
   orderViewsBySettings,
@@ -107,12 +107,27 @@ const LeftBarViewSettingsPanel = () => {
   const views = useManageableLeftBarEntries();
   const settings = useLeftBarViewSettings();
 
-  const [orderIds, setOrderIds] = useState<string[]>(() =>
+  const [savedOrderIds, setOrderIds] = useState<string[]>(() =>
     orderViewsBySettings(views, settings.order).map(view => view.id),
   );
+  // This panel stays mounted once visited, so a container registered after
+  // it first rendered is absent from the order captured at mount. Those
+  // follow the ones already arranged, so they can be reordered and hidden
+  // without remounting the panel.
+  const orderIds = useMemo(() => {
+    const known = new Set(savedOrderIds);
+    return [
+      ...savedOrderIds,
+      ...orderViewsBySettings(views, settings.order)
+        .map(view => view.id)
+        .filter(id => !known.has(id)),
+    ];
+  }, [savedOrderIds, views, settings.order]);
+  // Seeded unfiltered: a container hidden earlier whose bundle loads after
+  // this panel mounted must still read as hidden, or the next Apply would
+  // put it back in the rail.
   const [hidden, setHidden] = useState<Set<string>>(
-    () =>
-      new Set(settings.hidden.filter(id => views.some(view => view.id === id))),
+    () => new Set(settings.hidden),
   );
 
   const viewsById = new Map(views.map(view => [view.id, view]));
@@ -120,7 +135,7 @@ const LeftBarViewSettingsPanel = () => {
     .map(id => viewsById.get(id))
     .filter((view): view is NonNullable<typeof view> => !!view);
   const rowIds = rows.map(view => view.id);
-  const checkedCount = rows.length - hidden.size;
+  const checkedCount = rows.filter(view => !hidden.has(view.id)).length;
   const hasNoVisiblePanels = checkedCount <= 0;
 
   const sensors = useSensors(
@@ -159,9 +174,7 @@ const LeftBarViewSettingsPanel = () => {
     setOrderIds(
       orderViewsBySettings(views, settings.order).map(view => view.id),
     );
-    setHidden(
-      new Set(settings.hidden.filter(id => views.some(view => view.id === id))),
-    );
+    setHidden(new Set(settings.hidden));
   };
 
   return (
@@ -174,10 +187,20 @@ const LeftBarViewSettingsPanel = () => {
         min-height: 0;
       `}
     >
-      <Typography.Title level={5} style={{ margin: 0 }}>
+      <Typography.Title
+        level={5}
+        css={css`
+          margin: 0;
+        `}
+      >
         {t('Arrange sidebar menu')}
       </Typography.Title>
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+      <Typography.Paragraph
+        type="secondary"
+        css={theme => css`
+          margin-bottom: ${theme.sizeUnit * 2}px;
+        `}
+      >
         {t(
           'Reorder the panels below by dragging them, and use the checkboxes to show or hide them in the sidebar.',
         )}

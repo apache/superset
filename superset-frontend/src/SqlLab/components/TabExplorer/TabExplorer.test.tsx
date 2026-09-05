@@ -16,13 +16,19 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import fetchMock from 'fetch-mock';
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
+import {
+  initialState,
+  defaultQueryEditor,
+  extraQueryEditor2,
+} from 'src/SqlLab/fixtures';
 import TabExplorer from '.';
-
-jest.mock('../DatabaseSelectorPopover', () => ({
-  __esModule: true,
-  default: () => <div data-test="mock-database-selector-popover" />,
-}));
 
 jest.mock('../TableExploreTree', () => ({
   __esModule: true,
@@ -31,7 +37,19 @@ jest.mock('../TableExploreTree', () => ({
 
 const originalLocation = window.location;
 
+beforeEach(() => {
+  fetchMock.get('glob:*/api/v1/database/?*', { result: [] });
+  fetchMock.get('glob:*/api/v1/database/*/catalogs/?*', {
+    count: 0,
+    result: [],
+  });
+  fetchMock.get('glob:*/api/v1/database/3/schemas/?*', {
+    error: 'Unauthorized',
+  });
+});
+
 afterEach(() => {
+  fetchMock.clearHistory().removeRoutes();
   Object.defineProperty(window, 'location', {
     value: originalLocation,
     writable: true,
@@ -39,11 +57,12 @@ afterEach(() => {
 });
 
 test('renders the database selector and the table explore tree', () => {
-  render(<TabExplorer queryEditorId="qe1" />, { useRedux: true });
+  render(<TabExplorer queryEditorId={defaultQueryEditor.id} />, {
+    useRedux: true,
+    initialState,
+  });
 
-  expect(
-    screen.getByTestId('mock-database-selector-popover'),
-  ).toBeInTheDocument();
+  expect(screen.getByTestId('DatabaseSelector')).toBeInTheDocument();
   expect(screen.getByTestId('mock-table-explore-tree')).toBeInTheDocument();
   expect(screen.queryByText('Reset state')).not.toBeInTheDocument();
 });
@@ -54,9 +73,42 @@ test('shows a reset button only when ?reset=1', async () => {
     writable: true,
   });
 
-  render(<TabExplorer queryEditorId="qe1" />, { useRedux: true });
+  render(<TabExplorer queryEditorId={defaultQueryEditor.id} />, {
+    useRedux: true,
+    initialState,
+  });
 
   const resetButton = screen.getByText('Reset state');
   expect(resetButton).toBeInTheDocument();
   await userEvent.click(resetButton);
+});
+
+test('shows "No compatible schema found" when the schemas API errors', async () => {
+  render(<TabExplorer queryEditorId={extraQueryEditor2.id} />, {
+    useRedux: true,
+    initialState: {
+      ...initialState,
+      sqlLab: {
+        ...initialState.sqlLab,
+        queryEditors: [{ ...extraQueryEditor2, dbId: 3, schema: undefined }],
+        databases: {
+          3: { id: 3, database_name: 'unauth_db', backend: 'minervasql' },
+        },
+      },
+    },
+  });
+
+  await userEvent.click(screen.getByTestId('DatabaseSelector'));
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/database/3/schemas/?*').length,
+    ).toBeGreaterThanOrEqual(1),
+  );
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Select schema' }),
+  );
+
+  expect(
+    await screen.findByText('No compatible schema found'),
+  ).toBeInTheDocument();
 });
