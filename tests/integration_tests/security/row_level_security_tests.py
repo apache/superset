@@ -25,11 +25,15 @@ import prison
 
 from superset import db, security_manager
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+from superset.models.sql_lab import Query
+from superset.subjects.models import Subject
+from superset.subjects.types import SubjectType
 from superset.security.guest_token import (
     GuestTokenResourceType,
     GuestUser,
 )
 from superset.utils import json
+from superset.utils.core import shortid
 from flask_babel import lazy_gettext as _  # noqa: F401
 from flask_appbuilder.models.sqla import filters
 from tests.integration_tests.base_tests import SupersetTestCase
@@ -763,10 +767,826 @@ class GuestTokenRowLevelSecurityTests(SupersetTestCase):
             "clause": "name = 'Alice'",
         }
 
-    def guest_user_with_rls(self, rules: Optional[list[Any]] = None) -> GuestUser:
-        if rules is None:
-            rules = [self.default_rls_rule()]
-        return security_manager.get_guest_user_from_token(
+
+# ===========================================================================
+# Tests: Row Level Security (main filter tests)
+# ===========================================================================
+
+
+@pytest.mark.usefixtures("create_dataset", "rls_filters")
+def test_model_view_rls_add_success(admin_client):
+    test_dataset = _get_test_dataset()
+    rv = admin_client.post(
+        "/api/v1/rowlevelsecurity/",
+        json={
+            "name": "rls1",
+            "description": "Some description",
+            "filter_type": "Regular",
+            "tables": [test_dataset.id],
+            "subjects": [_subject_for_role(security_manager.find_role("Alpha")).id],
+            "group_key": "group_key_1",
+            "clause": "client_id=1",
+        },
+    )
+    assert rv.status_code == 201
+    rls1 = (
+        db.session.query(RowLevelSecurityFilter).filter_by(name="rls1")
+    ).one_or_none()
+    assert rls1 is not None
+
+    # Revert data changes
+    db.session.delete(rls1)
+    db.session.commit()
+
+
+@pytest.mark.usefixtures("create_dataset", "rls_filters")
+def test_model_view_rls_add_name_unique(admin_client):
+    test_dataset = _get_test_dataset()
+    rv = admin_client.post(
+        "/api/v1/rowlevelsecurity/",
+        json={
+            "name": "rls_entry1",
+            "description": "Some description",
+            "filter_type": "Regular",
+            "tables": [test_dataset.id],
+            "subjects": [_subject_for_role(security_manager.find_role("Alpha")).id],
+            "group_key": "group_key_1",
+            "clause": "client_id=1",
+        },
+    )
+    assert rv.status_code == 422
+
+
+@pytest.mark.usefixtures("create_dataset", "rls_filters")
+def test_model_view_rls_add_duplicate_name_error_is_descriptive(admin_client):
+    """Creating a rule with an existing name returns a descriptive message.
+
+    The duplicate is rejected before the DB write so the client receives the
+    reason instead of an empty/opaque ``IntegrityError`` string.
+    """
+    test_dataset = _get_test_dataset()
+    rv = admin_client.post(
+        "/api/v1/rowlevelsecurity/",
+        json={
+            "name": "rls_entry1",
+            "description": "Some description",
+            "filter_type": "Regular",
+            "tables": [test_dataset.id],
+            "subjects": [_subject_for_role(security_manager.find_role("Alpha")).id],
+            "group_key": "group_key_1",
+            "clause": "client_id=1",
+        },
+    )
+    assert rv.status_code == 422
+    data = json.loads(rv.data.decode("utf-8"))
+    assert data["message"] == {"name": ["A rule with this name already exists."]}
+
+
+@pytest.mark.usefixtures("create_dataset", "rls_filters")
+def test_model_view_rls_update_duplicate_name_error_is_descriptive(admin_client):
+    """Renaming a rule to another rule's name returns a descriptive message."""
+    rls_entry2 = (
+        db.session.query(RowLevelSecurityFilter).filter_by(name="rls_entry2")
+    ).one()
+    rv = admin_client.put(
+        f"/api/v1/rowlevelsecurity/{rls_entry2.id}",
+        json={"name": "rls_entry1"},
+    )
+    assert rv.status_code == 422
+    data = json.loads(rv.data.decode("utf-8"))
+    assert data["message"] == {"name": ["A rule with this name already exists."]}
+
+
+@pytest.mark.usefixtures("create_dataset", "rls_filters")
+def test_model_view_rls_update_same_name_succeeds(admin_client):
+    """Saving a rule without changing its name is not treated as a collision."""
+    rls_entry1 = (
+        db.session.query(RowLevelSecurityFilter).filter_by(name="rls_entry1")
+    ).one()
+    rv = admin_client.put(
+        f"/api/v1/rowlevelsecurity/{rls_entry1.id}",
+        json={"name": "rls_entry1"},
+    )
+    assert rv.status_code == 200
+
+
+@pytest.mark.usefixtures("create_dataset", "rls_filters")
+def test_model_view_rls_add_tables_required(admin_client):
+    rv = admin_client.post(
+        "/api/v1/rowlevelsecurity/",
+        json={
+            "name": "rls1",
+            "description": "Some description",
+            "filter_type": "Regular",
+            "tables": [],
+            "subjects": [_subject_for_role(security_manager.find_role("Alpha")).id],
+            "group_key": "group_key_1",
+            "clause": "client_id=1",
+        },
+    )
+    assert rv.status_code == 400
+    data = json.loads(rv.data.decode("utf-8"))
+    assert data["message"] == {"tables": ["Shorter than minimum length 1."]}
+
+
+@pytest.mark.usefixtures("load_energy_table_with_slice", "rls_filters")
+def test_rls_filter_alters_energy_query():
+    g.user = _get_user(username="alpha")
+    tbl = _get_table(name="energy_usage")
+    sql = tbl.get_query_str(QUERY_OBJ)
+    assert tbl.get_extra_cache_keys(QUERY_OBJ) == [1]
+    assert "value > 1" in sql
+
+
+@pytest.mark.usefixtures("load_energy_table_with_slice", "rls_filters")
+def test_rls_filter_doesnt_alter_energy_query():
+    g.user = _get_user(username="admin")
+    tbl = _get_table(name="energy_usage")
+    sql = tbl.get_query_str(QUERY_OBJ)
+    assert tbl.get_extra_cache_keys(QUERY_OBJ) == []
+    assert "value > 1" not in sql
+
+
+@pytest.mark.usefixtures("load_unicode_dashboard_with_slice", "rls_filters")
+def test_multiple_table_filter_alters_another_tables_query():
+    g.user = _get_user(username="alpha")
+    tbl = _get_table(name="unicode_test")
+    sql = tbl.get_query_str(QUERY_OBJ)
+    assert tbl.get_extra_cache_keys(QUERY_OBJ) == [1]
+    assert "value > 1" in sql
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_rls_filter_alters_gamma_birth_names_query():
+    g.user = _get_user(username="gamma")
+    tbl = _get_table(name="birth_names")
+    sql = tbl.get_query_str(QUERY_OBJ)
+
+    # establish that the filters are grouped together correctly with
+    # ANDs, ORs and parens in the correct place
+    normalized_sql = " ".join(
+        sql.replace("%%", "%").replace("`", "").replace('"', "").split()
+    )
+    column_prefix = r"(?:\w+\.)*"
+    name_column = rf"{column_prefix}name"
+    gender_column = rf"{column_prefix}gender"
+    name_ab_filter = (
+        rf"\(*{name_column}\s+like\s+'A%'\s+or\s+"
+        rf"{name_column}\s+like\s+'B%'\)*"
+    )
+    name_q_filter = rf"\(*{name_column}\s+like\s+'Q%'\)*"
+    # Filters in the same group can be returned in either order by the metadata DB.
+    name_filters = (
+        rf"(?:\(*{name_ab_filter}\s+OR\s+{name_q_filter}\)*|"
+        rf"\(*{name_q_filter}\s+OR\s+{name_ab_filter}\)*)"
+    )
+    base_filter = rf"\(*{gender_column}\s*=\s*'boy'\)*"
+    expected_filters = {
+        rf"WHERE\s+\(*{name_filters}\)*\s+AND\s+{base_filter}",
+        rf"WHERE\s+{base_filter}\s+AND\s+\(*{name_filters}\)*",
+    }
+    assert any(
+        re.search(expected_filter, normalized_sql, flags=re.IGNORECASE)
+        for expected_filter in expected_filters
+    ), normalized_sql
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_rls_filter_alters_no_role_user_birth_names_query():
+    g.user = _get_user(username="NoRlsRoleUser")
+    tbl = _get_table(name="birth_names")
+    sql = tbl.get_query_str(QUERY_OBJ)
+
+    # gamma's filters should not be present query
+    assert not NAMES_A_REGEX.search(sql)
+    assert not NAMES_B_REGEX.search(sql)
+    assert not NAMES_Q_REGEX.search(sql)
+    # base query should be present
+    assert BASE_FILTER_REGEX.search(sql)
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_rls_filter_doesnt_alter_admin_birth_names_query():
+    g.user = _get_user(username="admin")
+    tbl = _get_table(name="birth_names")
+    sql = tbl.get_query_str(QUERY_OBJ)
+
+    # no filters are applied for admin user
+    assert not NAMES_A_REGEX.search(sql)
+    assert not NAMES_B_REGEX.search(sql)
+    assert not NAMES_Q_REGEX.search(sql)
+    assert not BASE_FILTER_REGEX.search(sql)
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_get_rls_cache_key():
+    g.user = _get_user(username="admin")
+    tbl = _get_table(name="birth_names")
+    clauses = security_manager.get_rls_cache_key(tbl)
+    assert clauses == []
+
+    g.user = _get_user(username="gamma")
+    clauses = security_manager.get_rls_cache_key(tbl)
+    assert clauses == [
+        "name like 'A%' or name like 'B%'-name",
+        "name like 'Q%'-name",
+        "gender = 'boy'-gender",
+    ]
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_rls_filter_applies_to_virtual_dataset():
+    """
+    Test that RLS filters from underlying tables are applied to virtual
+    datasets.
+    """
+    # Get the physical birth_names table which has RLS filters
+    physical_table = _get_table(name="birth_names")
+
+    # Create a virtual dataset that queries the birth_names table
+    virtual_dataset = SqlaTable(
+        table_name="virtual_birth_names",
+        database=physical_table.database,
+        schema=physical_table.schema,
+        sql="SELECT * FROM birth_names",
+    )
+    db.session.add(virtual_dataset)
+    db.session.commit()
+
+    try:
+        # Test as gamma user who has RLS filters
+        g.user = _get_user(username="gamma")
+
+        # Get the SQL query for the virtual dataset
+        sql = virtual_dataset.get_query_str(QUERY_OBJ)
+
+        # Verify that RLS filters from the physical table are applied
+        # Gamma user should have the name filters (A%, B%, Q%) and gender filter
+        # Note: SQL uses uppercase LIKE and %% escaping
+        sql_lower = sql.lower()
+        assert "name like 'a%" in sql_lower or "name like 'q%" in sql_lower, (
+            f"RLS name filters not found in virtual dataset query: {sql}"
+        )
+        assert "gender = 'boy'" in sql_lower, (
+            f"RLS gender filter not found in virtual dataset query: {sql}"
+        )
+
+        # Test as admin user who has no RLS filters
+        g.user = _get_user(username="admin")
+        sql = virtual_dataset.get_query_str(QUERY_OBJ)
+
+        # Admin should not have RLS filters applied
+        assert not NAMES_A_REGEX.search(sql)
+        assert not NAMES_B_REGEX.search(sql)
+        assert not NAMES_Q_REGEX.search(sql)
+        assert not BASE_FILTER_REGEX.search(sql)
+
+    finally:
+        # Cleanup
+        db.session.delete(virtual_dataset)
+        db.session.commit()
+
+
+@pytest.mark.usefixtures(
+    "load_birth_names_dashboard_with_slices",
+    "load_energy_table_with_slice",
+    "rls_filters",
+)
+def test_rls_filter_applies_to_virtual_dataset_with_join():
+    """
+    Test that RLS filters are applied when virtual dataset joins
+    multiple tables.
+    """
+    # Get the physical tables
+    birth_names_table = _get_table(name="birth_names")
+    _get_table(name="energy_usage")  # Load the table for the test
+
+    # Create a virtual dataset with a JOIN query
+    virtual_dataset = SqlaTable(
+        table_name="virtual_joined",
+        database=birth_names_table.database,
+        schema=birth_names_table.schema,
+        sql="SELECT b.name, e.value FROM birth_names b JOIN energy_usage e ON 1=1",
+    )
+    db.session.add(virtual_dataset)
+    db.session.commit()
+
+    try:
+        # Test as gamma user who has RLS filters on both tables
+        g.user = _get_user(username="gamma")
+
+        # Get the SQL query for the virtual dataset
+        sql = virtual_dataset.get_query_str(QUERY_OBJ)
+
+        # Verify that RLS filters from both physical tables are applied
+        # birth_names filters
+        sql_lower = sql.lower()
+        assert "name like 'a%" in sql_lower or "name like 'q%" in sql_lower, (
+            f"birth_names RLS filters not found: {sql}"
+        )
+        assert "gender = 'boy'" in sql_lower, (
+            f"birth_names gender filter not found: {sql}"
+        )
+
+        # energy_usage filter
+        assert "value > 1" in sql_lower, f"energy_usage RLS filter not found: {sql}"
+
+    finally:
+        # Cleanup
+        db.session.delete(virtual_dataset)
+        db.session.commit()
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_rls_filter_applies_to_sqllab_adhoc_query():
+    """
+    Regression test for GH #33346: creating a chart directly from a SQL Lab
+    query -- without first saving it as a dataset -- must not bypass RLS.
+
+    "Create Chart" in SQL Lab builds an Explore request against a
+    ``<query_id>__query`` datasource, which the backend resolves to a
+    ``superset.models.sql_lab.Query`` row (see
+    ``DatasourceDAO.sources[DatasourceType.QUERY]``), not a ``SqlaTable``.
+    ``Query.is_rls_supported`` is (deliberately) ``False``, since a raw SQL
+    Lab query has no RLS rules of its own -- but that must not be confused
+    with the underlying-table RLS rewrite that ``get_from_clause`` applies
+    to any raw-SQL-backed datasource (virtual dataset *or* ad-hoc Query)
+    via ``apply_rls``/``get_predicates_for_table``. This test builds the
+    chart SQL for a ``Query`` the same way ``get_query_str_extended`` /
+    ``ChartDataCommand`` would, and asserts the RLS predicate on the
+    underlying physical table (``birth_names``) still ends up in it.
+    """
+    physical_table = _get_table(name="birth_names")
+
+    # An ad-hoc SQL Lab query, never saved as a dataset -- this is exactly
+    # what backs the `<query_id>__query` datasource used by "Create Chart".
+    ad_hoc_query = Query(
+        client_id=shortid()[:10],
+        database=physical_table.database,
+        sql="SELECT * FROM birth_names",
+        schema=physical_table.schema,
+        catalog=physical_table.catalog,
+        user_id=_get_user(username="gamma").id,
+    )
+
+    try:
+        # Restricted user: RLS predicates from the underlying birth_names
+        # table must be injected into the ad-hoc query's chart SQL.
+        g.user = _get_user(username="gamma")
+        sql = ad_hoc_query.get_query_str(QUERY_OBJ)
+        sql_lower = sql.lower()
+        assert "name like 'a%" in sql_lower or "name like 'q%" in sql_lower, (
+            f"RLS name filters not found in SQL Lab ad-hoc query chart SQL: {sql}"
+        )
+        assert "gender = 'boy'" in sql_lower, (
+            f"RLS gender filter not found in SQL Lab ad-hoc query chart SQL: {sql}"
+        )
+
+        # Unrestricted user: no RLS predicates should be added.
+        g.user = _get_user(username="admin")
+        sql = ad_hoc_query.get_query_str(QUERY_OBJ)
+        assert not NAMES_A_REGEX.search(sql)
+        assert not NAMES_B_REGEX.search(sql)
+        assert not NAMES_Q_REGEX.search(sql)
+        assert not BASE_FILTER_REGEX.search(sql)
+    finally:
+        db.session.rollback()
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices", "rls_filters")
+def test_rls_filter_in_sqllab_adhoc_query_cache_key():
+    """
+    Regression test for a cache-key gap adjacent to GH #33346.
+
+    A chart built from a SQL Lab ad-hoc query can never be *saved* as a
+    Slice (``CreateChartCommand.validate()`` rejects any
+    ``datasource_type != TABLE``), but it can be viewed by more than one
+    user via a shared Explore permalink, since ``check_query_access``
+    grants non-authors the same catalog/schema/``datasource_access`` checks
+    as any other datasource. If query-result caching is enabled (as
+    Superset's docs recommend via ``DATA_CACHE_CONFIG``/Redis for
+    production), two viewers with different RLS on the query's underlying
+    tables must not collide on the same cache entry.
+
+    ``SqlaTable.get_extra_cache_keys()`` already includes RLS predicates
+    from the underlying tables of a *virtual* dataset in its cache key via
+    ``collect_rls_predicates_for_sql()``. ``Query.get_extra_cache_keys()``
+    must do the same for ad-hoc SQL Lab queries.
+    """
+    physical_table = _get_table(name="birth_names")
+
+    ad_hoc_query = Query(
+        client_id=shortid()[:10],
+        database=physical_table.database,
+        sql="SELECT * FROM birth_names",
+        schema=physical_table.schema,
+        catalog=physical_table.catalog,
+        user_id=_get_user(username="admin").id,
+    )
+
+    try:
+        g.user = _get_user(username="gamma")
+        gamma_keys = ad_hoc_query.get_extra_cache_keys({})
+
+        g.user = _get_user(username="admin")
+        admin_keys = ad_hoc_query.get_extra_cache_keys({})
+
+        assert gamma_keys, (
+            "Expected the RLS-restricted viewer's extra cache keys to be "
+            "non-empty (predicates on birth_names should show up here)."
+        )
+        assert gamma_keys != admin_keys, (
+            f"Query.get_extra_cache_keys() must differ between an "
+            f"RLS-restricted viewer ({gamma_keys!r}) and an unrestricted "
+            f"one ({admin_keys!r}), or a cache hit from one viewer could "
+            f"be served to the other regardless of their own RLS."
+        )
+    finally:
+        db.session.rollback()
+
+
+# ===========================================================================
+# Tests: Row Level Security Create API
+# ===========================================================================
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+def test_create_api_invalid_subject_failure(admin_client):
+    payload = {
+        "name": "rls 1",
+        "clause": "1=1",
+        "filter_type": "Base",
+        "tables": [1],
+        "subjects": [999999],
+    }
+    rv = admin_client.post("/api/v1/rowlevelsecurity/", json=payload)
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+    assert status_code == 422
+    assert data["message"] == "[l'Subjects are invalid']"
+
+
+def test_create_api_invalid_table_failure(admin_client):
+    payload = {
+        "name": "rls 1",
+        "clause": "1=1",
+        "filter_type": "Base",
+        "tables": [999999],
+        "subjects": [1],
+    }
+    rv = admin_client.post("/api/v1/rowlevelsecurity/", json=payload)
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+    assert status_code == 422
+    assert data["message"] == "[l'Datasource does not exist']"
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+def test_create_api_post_success(admin_client):
+    table = db.session.query(SqlaTable).first()
+    subject = _subject_for_role(security_manager.find_role("Admin"))
+    payload = {
+        "name": "rls 1",
+        "clause": "1=1",
+        "filter_type": "Base",
+        "tables": [table.id],
+        "subjects": [subject.id],
+    }
+    rv = admin_client.post("/api/v1/rowlevelsecurity/", json=payload)
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+
+    assert status_code == 201
+
+    rls = (
+        db.session.query(RowLevelSecurityFilter)
+        .filter(RowLevelSecurityFilter.id == data["id"])
+        .one_or_none()
+    )
+
+    assert rls
+    assert rls.name == "rls 1"
+    assert rls.clause == "1=1"
+    assert rls.filter_type == "Base"
+    assert rls.tables[0].id == table.id
+    assert rls.subjects[0].id == subject.id
+
+    db.session.delete(rls)
+    db.session.commit()
+
+
+# ===========================================================================
+# Tests: Row Level Security Update API
+# ===========================================================================
+
+
+def test_update_api_invalid_id_failure(admin_client):
+    payload = {
+        "name": "rls 1",
+        "clause": "1=1",
+        "filter_type": "Base",
+        "tables": [1],
+        "subjects": [1],
+    }
+    rv = admin_client.put("/api/v1/rowlevelsecurity/99999999", json=payload)
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+    assert status_code == 404
+    assert data["message"] == "Not found"
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+def test_update_api_invalid_subject_failure(admin_client):
+    table = db.session.query(SqlaTable).first()
+
+    rls = RowLevelSecurityFilter(
+        name="rls test invalid role",
+        clause="1=1",
+        filter_type="Regular",
+        tables=[table],
+    )
+    db.session.add(rls)
+    db.session.commit()
+
+    payload = {
+        "subjects": [999999],
+    }
+    rv = admin_client.put(f"/api/v1/rowlevelsecurity/{rls.id}", json=payload)
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+    assert status_code == 422
+    assert data["message"] == "[l'Subjects are invalid']"
+
+    db.session.delete(rls)
+    db.session.commit()
+
+
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+def test_update_api_invalid_table_failure(admin_client):
+    table = db.session.query(SqlaTable).first()
+
+    rls = RowLevelSecurityFilter(
+        name="rls test invalid role",
+        clause="1=1",
+        filter_type="Regular",
+        tables=[table],
+    )
+    db.session.add(rls)
+    db.session.commit()
+
+    payload = {
+        "name": "rls 1",
+        "clause": "1=1",
+        "filter_type": "Base",
+        "tables": [999999],
+        "subjects": [1],
+    }
+    rv = admin_client.put(f"/api/v1/rowlevelsecurity/{rls.id}", json=payload)
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+    assert status_code == 422
+    assert data["message"] == "[l'Datasource does not exist']"
+
+    db.session.delete(rls)
+    db.session.commit()
+
+
+@pytest.mark.usefixtures(
+    "load_birth_names_dashboard_with_slices", "load_energy_table_with_slice"
+)
+def test_update_api_put_success(admin_client):
+    tables = db.session.query(SqlaTable).limit(2).all()
+    roles = db.session.query(security_manager.role_model).limit(2).all()
+    role_subjects = [_subject_for_role(role) for role in roles]
+
+    rls = RowLevelSecurityFilter(
+        name="rls 1",
+        clause="1=1",
+        filter_type="Regular",
+        tables=[tables[0]],
+        subjects=[role_subjects[0]],
+    )
+    db.session.add(rls)
+    db.session.commit()
+
+    payload = {
+        "name": "rls put success",
+        "clause": "2=2",
+        "filter_type": "Base",
+        "tables": [tables[1].id],
+        "subjects": [role_subjects[1].id],
+    }
+    rv = admin_client.put(f"/api/v1/rowlevelsecurity/{rls.id}", json=payload)
+    status_code, _data = rv.status_code, json.loads(rv.data.decode("utf-8"))  # noqa: F841
+
+    assert status_code == 200
+
+    rls = (
+        db.session.query(RowLevelSecurityFilter)
+        .filter(RowLevelSecurityFilter.id == rls.id)
+        .one_or_none()
+    )
+
+    assert rls.name == "rls put success"
+    assert rls.clause == "2=2"
+    assert rls.filter_type == "Base"
+    assert rls.tables[0].id == tables[1].id
+    assert rls.subjects[0].role_id == roles[1].id
+
+    db.session.delete(rls)
+    db.session.commit()
+
+
+# ===========================================================================
+# Tests: Row Level Security Delete API
+# ===========================================================================
+
+
+def test_delete_api_invalid_id_failure(admin_client):
+    ids_to_delete = rison.dumps([10000, 10001, 100002])
+    rv = admin_client.delete(f"/api/v1/rowlevelsecurity/?q={ids_to_delete}")
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+
+    assert status_code == 404
+    assert data["message"] == "Not found"
+
+
+@pytest.mark.usefixtures(
+    "load_birth_names_dashboard_with_slices", "load_energy_table_with_slice"
+)
+def test_delete_api_bulk_delete_success(admin_client):
+    tables = db.session.query(SqlaTable).limit(2).all()
+    roles = db.session.query(security_manager.role_model).limit(2).all()
+    role_subjects = [_subject_for_role(role) for role in roles]
+
+    rls_1 = RowLevelSecurityFilter(
+        name="rls 1",
+        clause="1=1",
+        filter_type="Regular",
+        tables=[tables[0]],
+        subjects=[role_subjects[0]],
+    )
+    rls_2 = RowLevelSecurityFilter(
+        name="rls 2",
+        clause="2=2",
+        filter_type="Base",
+        tables=[tables[1]],
+        subjects=[role_subjects[1]],
+    )
+    db.session.add_all([rls_1, rls_2])
+    db.session.commit()
+
+    ids_to_delete = rison.dumps([rls_1.id, rls_2.id])
+    rv = admin_client.delete(f"/api/v1/rowlevelsecurity/?q={ids_to_delete}")
+    status_code, data = rv.status_code, json.loads(rv.data.decode("utf-8"))
+
+    assert status_code == 200
+    assert data["message"] == "Deleted 2 rules"
+
+
+# ===========================================================================
+# Tests: Row Level Security with Related API
+# ===========================================================================
+
+
+@pytest.mark.usefixtures("load_birth_names_data", "load_energy_table_data")
+def test_rls_tables_related_api(admin_client):
+    params = rison.dumps({"page": 0, "page_size": 100})
+
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/tables?q={params}")
+    assert rv.status_code == 200
+    data = json.loads(rv.data.decode("utf-8"))
+    result = data["result"]
+
+    db_tables = db.session.query(SqlaTable).all()
+
+    db_table_names = {t.name for t in db_tables}
+    received_tables = {table["text"] for table in result}
+
+    assert data["count"] == len(db_tables)
+    assert len(result) == len(db_tables)
+    assert db_table_names == received_tables
+
+
+def test_rls_tables_related_api_with_filter_matching_birth(admin_client):
+    # Test with filter that should match 'birth_names'
+    params = rison.dumps({"filter": "birth", "page": 0, "page_size": 100})
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/tables?q={params}")
+    assert rv.status_code == 200
+    data = json.loads(rv.data.decode("utf-8"))
+    result = data["result"]
+    received_tables = {table["text"] for table in result}
+    # Should only return tables with 'birth' in the name
+    assert all("birth" in table_name.lower() for table_name in received_tables)
+    assert len(result) >= 1  # At least birth_names should be returned
+
+
+def test_rls_tables_related_api_with_filter_no_matches(admin_client):
+    # Test with filter that should match nothing
+    params = rison.dumps({"filter": "nonexistent", "page": 0, "page_size": 100})
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/tables?q={params}")
+    assert rv.status_code == 200
+    data = json.loads(rv.data.decode("utf-8"))
+    result = data["result"]
+    assert len(result) == 0
+    assert data["count"] == 0
+
+
+@mock.patch.dict(
+    "flask.current_app.config",
+    {
+        "SUBJECTS_RELATED_TYPES": [SubjectType.USER, SubjectType.GROUP],
+        "SUBJECTS_RELATED_TYPES_RLS": None,
+    },
+)
+def test_rls_subjects_related_api(admin_client):
+    params = rison.dumps({"page": 0, "page_size": 100})
+
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/subjects?q={params}")
+    assert rv.status_code == 200
+    data = json.loads(rv.data.decode("utf-8"))
+    result = data["result"]
+
+    assert data["count"] > 0
+    assert len(result) > 0
+    assert {subject["extra"]["type"] for subject in result} <= {
+        SubjectType.USER,
+        SubjectType.GROUP,
+    }
+
+
+@mock.patch.dict(
+    "flask.current_app.config",
+    {
+        "SUBJECTS_RELATED_TYPES": [SubjectType.USER],
+        "SUBJECTS_RELATED_TYPES_RLS": [SubjectType.ROLE],
+    },
+)
+def test_rls_subjects_related_api_entity_override_roles(admin_client):
+    params = rison.dumps({"page": 0, "page_size": 100})
+
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/subjects?q={params}")
+    assert rv.status_code == 200
+    data = json.loads(rv.data.decode("utf-8"))
+    result = data["result"]
+
+    assert data["count"] > 0
+    assert len(result) > 0
+    assert {subject["extra"]["type"] for subject in result} == {SubjectType.ROLE}
+
+
+@pytest.mark.usefixtures(
+    "load_birth_names_dashboard_with_slices", "load_energy_table_with_slice"
+)
+@mock.patch(
+    "superset.row_level_security.api.RLSRestApi.base_related_field_filters",
+    {"tables": [["table_name", filters.FilterStartsWith, "birth"]]},
+)
+def test_table_related_filter(admin_client):
+    params = rison.dumps({"page": 0, "page_size": 10})
+
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/tables?q={params}")
+    assert rv.status_code == 200
+    data = json.loads(rv.data.decode("utf-8"))
+    result = data["result"]
+    received_tables = {table["text"].split(".")[-1] for table in result}
+
+    assert data["count"] == 1
+    assert len(result) == 1
+    assert {"birth_names"} == received_tables
+
+
+def test_get_all_related_subjects_with_extra_filters(admin_client):
+    """
+    API: Test get filter related subjects with extra related query filters
+    """
+    params = rison.dumps({"page": 0, "page_size": 100})
+    rv = admin_client.get(f"/api/v1/rowlevelsecurity/related/subjects?q={params}")
+    assert rv.status_code == 200
+    response = json.loads(rv.data.decode("utf-8"))
+    assert response["count"] > 0
+
+
+# ===========================================================================
+# Tests: Guest Token Row Level Security
+# ===========================================================================
+
+
+@mock.patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    EMBEDDED_SUPERSET=True,
+)
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+def test_guest_rls_filter_alters_query():
+    g.user = _guest_user_with_rls()
+    tbl = _get_table(name="birth_names")
+    sql = tbl.get_query_str(QUERY_OBJ)
+
+    assert re.search(RLS_ALICE_REGEX, sql)
+
+
+@mock.patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    EMBEDDED_SUPERSET=True,
+)
+@pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+def test_guest_rls_filter_does_not_alter_unrelated_query():
+    g.user = _guest_user_with_rls(
+        rules=[
             {
                 "user": {},
                 "resources": [
