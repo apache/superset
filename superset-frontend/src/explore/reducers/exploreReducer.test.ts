@@ -21,7 +21,20 @@ import { QueryFormData } from '@superset-ui/core';
 import { sections, CustomControlItem } from '@superset-ui/chart-controls';
 import { getControlStateFromControlConfig } from 'src/explore/controlUtils';
 import exploreReducer, { ExploreState } from './exploreReducer';
-import { setControlValue, setStashFormData } from '../actions/exploreActions';
+import {
+  SLICE_UPDATED,
+  setControlValue,
+  setStashFormData,
+} from '../actions/exploreActions';
+import { canOverwriteSlice } from '../exploreUtils/canOverwriteSlice';
+
+jest.mock('src/utils/getBootstrapData', () =>
+  jest
+    .requireActual<typeof import('spec/helpers/mockBootstrapData')>(
+      'spec/helpers/mockBootstrapData',
+    )
+    .mockUserSubjectsBootstrapData([8]),
+);
 
 test('reset hiddenFormData on SET_STASH_FORM_DATA', () => {
   const initialState: ExploreState = {
@@ -122,4 +135,20 @@ test('SET_FIELD_VALUE clears the custom-shift date error when time_compare leave
     >[1],
   );
   expect(afterSwitch.controls.start_date_offset.validationErrors).toEqual([]);
+});
+
+test.each([
+  { name: 'API subject', editors: [{ id: 8, label: 'Alice' }] },
+  { name: 'select option', editors: [{ value: 8, label: 'Alice' }] },
+  { name: 'subject ID', editors: [8] },
+])('properties save preserves $name editorship in Redux', ({ editors }) => {
+  const state: ExploreState = { form_data: {} as QueryFormData, controls: {} };
+  const action = {
+    type: SLICE_UPDATED,
+    slice: { slice_name: 'Renamed', editors },
+  } as Parameters<typeof exploreReducer>[1];
+  const updated = exploreReducer(state, action);
+  expect(canOverwriteSlice({ slice: updated.slice })).toBe(true);
+  expect(updated.slice?.editors).toEqual([8]);
+  expect(updated.sliceName).toBe('Renamed');
 });
