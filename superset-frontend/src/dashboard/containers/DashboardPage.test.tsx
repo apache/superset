@@ -1462,7 +1462,7 @@ test('a version preview never saves its filters, even after it closes', async ()
   });
 });
 
-test.each([null, 'TAB-explicit'])(
+test.each([null, '', '   ', 'TAB-explicit'])(
   'preserves permalink tabs during SPA navigation with explicit tabs %s',
   async explicitTab => {
     mockGetUrlParam.mockImplementation((param: { name: string }) => {
@@ -1495,7 +1495,7 @@ test.each([null, 'TAB-explicit'])(
       await waitFor(() =>
         expect(hydrateDashboard).toHaveBeenCalledWith(
           expect.objectContaining({
-            activeTabs: [explicitTab ?? 'TAB-saved'],
+            activeTabs: [explicitTab?.trim() || 'TAB-saved'],
           }),
         ),
       );
