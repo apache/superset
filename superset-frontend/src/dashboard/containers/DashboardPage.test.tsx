@@ -1461,3 +1461,46 @@ test('a version preview never saves its filters, even after it closes', async ()
     });
   });
 });
+
+test.each([null, 'TAB-explicit'])(
+  'preserves permalink tabs during SPA navigation with explicit tabs %s',
+  async explicitTab => {
+    mockGetUrlParam.mockImplementation((param: { name: string }) => {
+      if (param.name === 'permalink_key') return 'saved-dashboard';
+      if (param.name === 'active_tabs') return explicitTab;
+      return null;
+    });
+    mockFetchPermalinkValue.mockResolvedValue({
+      dashboardId: '1',
+      state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
+    });
+
+    const { unmount } = render(
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug="1" />
+      </Suspense>,
+      {
+        useRedux: true,
+        useRouter: true,
+        initialState: {
+          dashboardInfo: { id: 2, metadata: {} },
+          dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
+          nativeFilters: { filters: {} },
+          dataMask: {},
+        },
+      },
+    );
+
+    try {
+      await waitFor(() =>
+        expect(hydrateDashboard).toHaveBeenCalledWith(
+          expect.objectContaining({
+            activeTabs: [explicitTab ?? 'TAB-saved'],
+          }),
+        ),
+      );
+    } finally {
+      unmount();
+    }
+  },
+);

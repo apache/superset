@@ -703,7 +703,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     userId,
   ]);
 
-  useSyncActiveTabsToUrl(readyToRender && hasDashboardInfoInitiated);
+  useSyncActiveTabsToUrl(readyToRender && hydratedDashboardId === id);
 
   if (error && !isUnavailableError) throw error; // caught in error boundary
 
