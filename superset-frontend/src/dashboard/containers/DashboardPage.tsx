@@ -101,6 +101,9 @@ import SyncDashboardState, {
   getDashboardContextLocalStorage,
 } from '../components/SyncDashboardState';
 import { AutoRefreshProvider } from '../contexts/AutoRefreshContext';
+import useSyncActiveTabsToUrl, {
+  parseActiveTabsParam,
+} from '../hooks/useSyncActiveTabsToUrl';
 import {
   DataMaskStateWithId,
   Filter,
@@ -426,6 +429,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
               []) as FilterConfigEntry[],
           }) ?? dataMask;
       }
+      // An explicit active_tabs param holds the latest tab state, so it takes
+      // precedence over the one stored in a permalink
+      const activeTabsFromUrl = parseActiveTabsParam(
+        getUrlParam(URL_PARAMS.activeTabs),
+      );
+      if (activeTabsFromUrl.length > 0) {
+        activeTabs = activeTabsFromUrl;
+      }
       if (isOldRison) {
         // Normalize legacy `currentState` → `filterState`. Pre-2021 URLs stored
         // per-filter selections under `currentState`; modern dataMask uses
@@ -691,6 +702,8 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     nativeFilters,
     userId,
   ]);
+
+  useSyncActiveTabsToUrl(readyToRender && hasDashboardInfoInitiated);
 
   if (error && !isUnavailableError) throw error; // caught in error boundary
 
