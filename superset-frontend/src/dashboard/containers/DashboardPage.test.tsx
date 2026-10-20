@@ -1483,7 +1483,7 @@ test.each([null, '', '   ', 'TAB-explicit'])(
         useRedux: true,
         useRouter: true,
         initialState: {
-          dashboardInfo: { id: 2, metadata: {} },
+          dashboardInfo: { id: 1, metadata: {} },
           dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
           nativeFilters: { filters: {} },
           dataMask: {},

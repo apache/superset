@@ -257,6 +257,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     dashboardId: number;
     suspended: boolean;
   } | null>(null);
+  // Id of the dashboard whose hydration (including any permalink lookup) has
+  // completed in this page instance. `dashboardInfo.id` alone can still belong
+  // to a previously viewed dashboard.
+  const [hydratedLoadId, setHydratedLoadId] = useState<number>();
 
   const currentDashboardDatasets = useSelector(
     (state: RootState) => state.dashboardInfo.semanticDatasets,
@@ -351,6 +355,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       } as unknown as Parameters<typeof hydrateDashboard>[0]),
     );
     dispatch(clearDashboardHistory());
+    setHydratedLoadId(dashboard!.id);
 
     // Scroll to anchor element if specified in permalink state
     if (anchor) {
@@ -703,7 +708,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     userId,
   ]);
 
-  useSyncActiveTabsToUrl(readyToRender && hydratedDashboardId === id);
+  useSyncActiveTabsToUrl(
+    readyToRender && hydratedLoadId === id && hydratedDashboardId === id,
+  );
 
   if (error && !isUnavailableError) throw error; // caught in error boundary
 
