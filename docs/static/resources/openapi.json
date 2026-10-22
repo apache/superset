@@ -10175,6 +10175,9 @@
             "type": "string"
           }
         },
+        "required": [
+          "client_id"
+        ],
         "type": "object"
       },
       "SupersetRoleApi.get": {
