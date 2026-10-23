@@ -93,6 +93,7 @@ from superset.commands.exceptions import TagForbiddenError
 from superset.commands.importers.exceptions import NoValidFilesFoundError
 from superset.commands.importers.v1.utils import get_contents_from_bundle
 from superset.commands.purge import PurgeArchivedCommand, SoftDeleteBinding
+from superset.connectors.sqla.models import BaseDatasource
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO, EmbeddedDashboardDAO
 from superset.dashboards.filter_scope import derive_json_metadata
@@ -303,6 +304,8 @@ CUSTOM_TAG_LIST_COLUMNS = BASE_LIST_COLUMNS + [
 # connection, and query construction. The identifying fields the dashboard
 # needs to render its charts are kept. This is a stricter version of the
 # narrowing DashboardDatasetSchema.post_dump already applies to guest users.
+# ``chart_display_labels`` is deliberately absent: it is authorized per member
+# chart when built and carries label strings only, never the dataset's schema.
 DASHBOARD_DATASET_INACCESSIBLE_FIELDS = (
     "sql",
     "select_star",
@@ -771,15 +774,23 @@ class DashboardRestApi(
               $ref: '#/components/responses/404'
         """
         try:
+            # Reuse the same permission decision for labels and metadata narrowing.
             # Every dataset here belongs to the dashboard, so a promiscuous
             # viewer of it may read them all.
             dashboard_grant = security_manager.has_promiscuous_dashboard_access(
                 DashboardDAO.get_by_id_or_slug(id_or_slug)
             )
-            datasets = DashboardDAO.get_datasets_for_dashboard(id_or_slug)
+            can_access_datasource = functools.cache(
+                (lambda _datasource: True)
+                if dashboard_grant
+                else security_manager.can_access_datasource
+            )
+            datasets = DashboardDAO.get_datasets_for_dashboard(
+                id_or_slug, can_access_datasource=can_access_datasource
+            )
             result = [
                 self._serialize_dashboard_dataset(
-                    datasource, payload, dashboard_grant=dashboard_grant
+                    datasource, payload, can_access_datasource=can_access_datasource
                 )
                 for datasource, payload in datasets
             ]
@@ -789,22 +800,20 @@ class DashboardRestApi(
 
     def _serialize_dashboard_dataset(
         self,
-        datasource: Any,
+        datasource: BaseDatasource | SemanticView,
         payload: dict[str, Any],
         *,
-        dashboard_grant: bool = False,
+        can_access_datasource: Callable[[BaseDatasource | SemanticView], bool]
+        | None = None,
     ) -> dict[str, Any]:
-        """Dump a member dataset, narrowed when the caller cannot access it.
-
-        :param dashboard_grant: Whether the dashboard grants its member
-            datasets to the caller (``VIEWER_PROMISCUOUS_MODE``)
-        """
+        """Dump a member dataset, narrowed when the caller cannot access it."""
         serialized = self.dashboard_dataset_schema.dump(payload)
         if isinstance(datasource, SemanticView):
             # Redux keys dashboard datasets by Slice.form_data["datasource"],
             # whereas SemanticView.uid is the provider's independent identity.
             serialized["uid"] = f"{datasource.id}__{datasource.type}"
-        if not (dashboard_grant or security_manager.can_access_datasource(datasource)):
+        access_check = can_access_datasource or security_manager.can_access_datasource
+        if not access_check(datasource):
             for key in DASHBOARD_DATASET_INACCESSIBLE_FIELDS:
                 serialized.pop(key, None)
         return serialized
