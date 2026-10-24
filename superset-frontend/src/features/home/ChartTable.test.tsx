@@ -270,7 +270,11 @@ const deleteChartFromCard = async (index: number) => {
 };
 
 test('notifies the Home activity feed after a chart delete succeeds', async () => {
-  fetchMock.delete('glob:*/api/v1/chart/1', { message: 'Chart deleted' });
+  fetchMock.delete(
+    'glob:*/api/v1/chart/1',
+    { message: 'Chart deleted' },
+    { name: 'delete-chart-1' },
+  );
   const onActivityRefresh = jest.fn();
 
   await renderChartTable({
@@ -281,6 +285,52 @@ test('notifies the Home activity feed after a chart delete succeeds', async () =
 
   expect(onActivityRefresh).not.toHaveBeenCalled();
   await deleteChartFromCard(1);
+
+  await waitFor(() => {
+    expect(onActivityRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+test('refreshes recent activity only after a Mine tab chart delete completes', async () => {
+  // Restore the full chart list the previous test replaced, and drop the
+  // earlier delete route so this test's deferred delete is the one matched.
+  fetchMock.removeRoute(chartsEndpoint);
+  fetchMock.removeRoute('delete-chart-1');
+  fetchMock.clearHistory();
+  fetchMock.get(
+    chartsEndpoint,
+    { result: mockCharts },
+    { name: chartsEndpoint },
+  );
+  let resolveDelete: (value: unknown) => void = () => {};
+  fetchMock.delete(
+    'glob:*/api/v1/chart/1',
+    () =>
+      new Promise(resolve => {
+        resolveDelete = resolve;
+      }),
+  );
+
+  const onActivityRefresh = jest.fn();
+  await renderChartTable({ ...mineTabProps, onActivityRefresh });
+  await userEvent.click(screen.getByText(/mine/i));
+  await waitFor(() => {
+    expect(screen.getAllByText(/cool chart/i)).toHaveLength(3);
+  });
+  onActivityRefresh.mockClear();
+
+  await deleteChartFromCard(1);
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls(/api\/v1\/chart\/1/, { method: 'DELETE' }),
+    ).toHaveLength(1);
+  });
+  expect(onActivityRefresh).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveDelete({ message: 'Chart deleted' });
+  });
 
   await waitFor(() => {
     expect(onActivityRefresh).toHaveBeenCalledTimes(1);
