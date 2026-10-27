@@ -375,6 +375,12 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const hydrateWithStateRef = useRef(hydrateWithState);
   hydrateWithStateRef.current = hydrateWithState;
 
+  // The marker belongs to a single load, so a new `idOrSlug` (even one that
+  // resolves to the same dashboard id) starts without it.
+  useEffect(() => {
+    setHydratedLoadId(undefined);
+  }, [idOrSlug]);
+
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
