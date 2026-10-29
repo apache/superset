@@ -22,9 +22,11 @@ from collections.abc import Callable
 from dataclasses import asdict
 from functools import wraps
 from typing import Any, ParamSpec
+from uuid import UUID, uuid4
 
-from flask import current_app, make_response, request, Response
-from flask_appbuilder.api import expose, protect, rison, safe
+from flask import Blueprint, current_app, make_response, redirect, render_template, request, Response, url_for
+from flask_appbuilder import AppBuilder
+from flask_appbuilder.api import BaseApi, expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import lazy_gettext as t, ngettext
@@ -33,7 +35,6 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import load_only, Query
 from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.transport import ProviderRequestError
-from superset_core.semantic_layers.layer import SemanticLayerAuthenticationRequiredError
 
 from superset import db, event_logger, security_manager
 from superset.commands.semantic_layer.create import (
@@ -71,7 +72,7 @@ from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
 from superset.daos.semantic_layer import SemanticLayerDAO
 from superset.databases.filters import DatabaseFilter
 from superset.datasets.schemas import get_delete_ids_schema
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import OAuth2RedirectError, SupersetSecurityException
 from superset.models.core import Database
 from superset.semantic_layers.access import is_semantic_layers_enabled
 from superset.semantic_layers.dimension_resolution import grain_preference
@@ -91,6 +92,7 @@ from superset.semantic_layers.schemas import (
 from superset.semantic_layers.transport import build_provider_transport
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
+from superset.utils.core import get_user_id
 from superset.views.base_api import (
     BaseSupersetApi,
     BaseSupersetModelRestApi,
@@ -98,6 +100,7 @@ from superset.views.base_api import (
     requires_json,
     statsd_metrics,
 )
+from superset.views.error_handling import handle_api_exception
 
 logger = logging.getLogger(__name__)
 
@@ -281,6 +284,7 @@ class SemanticViewRestApi(BaseSupersetModelRestApi):
     @protect()
     @_requires_semantic_layers
     @safe
+    @handle_api_exception
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.structure",
@@ -347,6 +351,8 @@ class SemanticViewRestApi(BaseSupersetModelRestApi):
                     view.implementation.get_metrics(), key=lambda m: m.name
                 )
             ]
+        except OAuth2RedirectError:
+            raise
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
@@ -827,6 +833,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
         "configuration_action": "write",
         "configuration_actions": "read",
         "semantic_layer_action": "read",
+        "oauth2_start": "read",
+        "oauth2_complete": "read",
         "runtime_schema": "read",
         # ``read`` (not the default ``can_views`` / ``can_connections``) so
         # these stay broadly accessible: ``SemanticLayer`` is in
@@ -941,3 +949,917 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     None,
                     transport=build_provider_transport(),
                     readiness=SemanticCredentialReadiness.UNRESOLVED,
+                )
+
+            actions = [
+                asdict(action)
+                for action in cls.get_configuration_actions(parsed_config)
+            ]
+
+        payload: dict[str, Any] = {"result": schema, "actions": actions}
+        if warning:
+            payload["warning"] = warning
+        resp = make_response(json.dumps(payload, sort_keys=False), 200)
+        resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        return resp
+
+    @expose(
+        "/type/<sl_type>/actions/<action_id>",
+        methods=("POST",),
+    )
+    @protect()
+    @safe
+    @handle_api_exception
+    @statsd_metrics
+    @requires_json
+    def configuration_action(
+        self,
+        sl_type: str,
+        action_id: str,
+    ) -> FlaskResponse:
+        """Start a configuration action before a semantic layer exists."""
+        cls = registry.get(sl_type)
+        if not cls:
+            return self.response_400(message=f"Unknown type: {sl_type}")
+
+        body = request.json or {}
+        configuration = body.get("configuration") or {}
+        if not isinstance(configuration, dict):
+            return self.response_400(message="Configuration must be an object")
+
+        if semantic_layer_uuid := body.get("semantic_layer_uuid"):
+            layer = SemanticLayerDAO.find_by_uuid(semantic_layer_uuid)
+            if not layer:
+                return self.response_404()
+            try:
+                layer.raise_for_access()
+            except SupersetSecurityException as ex:
+                return self.response(403, message=ex.message)
+            if layer.type != sl_type:
+                return self.response_400(
+                    message="Semantic layer type does not match the requested type"
+                )
+            try:
+                configuration = unmask_stored_configuration(
+                    layer.configuration,
+                    configuration,
+                    layer.type,
+                )
+            except SemanticLayerInvalidError as ex:
+                return self.response_400(message=str(ex))
+
+        tab_id = str(uuid4())
+        completion_url = self._oauth2_completion_url(tab_id)
+        with semantic_layer_context(sl_type):
+            parsed_config = _parse_partial_config(cls, configuration)
+            try:
+                result = cls.execute_configuration_action(
+                    action_id,
+                    parsed_config,
+                    completion_url,
+                )
+            except ValueError as ex:
+                return self.response_400(message=str(ex))
+
+        return self.response(200, result={**asdict(result), "tab_id": tab_id})
+
+    @expose("/<uuid>/actions", methods=("GET",))
+    @protect_read("SemanticLayer", "SemanticView")
+    @safe
+    @handle_api_exception
+    @statsd_metrics
+    def configuration_actions(self, uuid: str) -> FlaskResponse:
+        """Return configuration actions for an existing semantic layer."""
+        layer, error = self._action_layer(uuid, request.args.get("view_uuid"))
+        if error is not None:
+            return error
+        assert layer is not None
+
+        cls = registry.get(layer.type)
+        if not cls:
+            return self.response_400(message=f"Unknown type: {layer.type}")
+        configuration = layer.configuration
+        if isinstance(configuration, str):
+            configuration = json.loads(configuration)
+
+        with semantic_layer_context(layer.type, str(layer.uuid)):
+            parsed_config = _parse_partial_config(cls, configuration or {})
+            actions = [
+                asdict(action)
+                for action in cls.get_configuration_actions(parsed_config)
+            ]
+        return self.response(200, result=actions)
+
+    @expose("/<uuid>/actions/<action_id>", methods=("POST",))
+    @protect_read("SemanticLayer", "SemanticView")
+    @safe
+    @handle_api_exception
+    @statsd_metrics
+    def semantic_layer_action(
+        self,
+        uuid: str,
+        action_id: str,
+    ) -> FlaskResponse:
+        """Start a personal configuration action for an existing layer."""
+        layer, error = self._action_layer(uuid, request.args.get("view_uuid"))
+        if error is not None:
+            return error
+        assert layer is not None
+
+        cls = registry.get(layer.type)
+        if not cls:
+            return self.response_400(message=f"Unknown type: {layer.type}")
+        configuration = layer.configuration
+        if isinstance(configuration, str):
+            configuration = json.loads(configuration)
+
+        tab_id = str(uuid4())
+        completion_url = self._oauth2_completion_url(tab_id)
+        with semantic_layer_context(layer.type, str(layer.uuid)):
+            parsed_config = _parse_partial_config(cls, configuration or {})
+            try:
+                result = cls.execute_configuration_action(
+                    action_id,
+                    parsed_config,
+                    completion_url,
+                )
+            except ValueError as ex:
+                return self.response_400(message=str(ex))
+        return self.response(200, result={**asdict(result), "tab_id": tab_id})
+
+    @staticmethod
+    def _oauth2_completion_url(tab_id: str) -> str:
+        """Return the same-origin page that signals a completed connection."""
+        return url_for(
+            "SemanticLayerRestApi.oauth2_complete", tab_id=tab_id, _external=True
+        )
+
+    def _action_layer(
+        self, uuid: str, view_uuid: str | None = None
+    ) -> tuple[SemanticLayer | None, FlaskResponse | None]:
+        """Authorize a personal action using its originating data resource."""
+        if not is_feature_enabled("SEMANTIC_LAYERS"):
+            return None, self.response_404()
+        if get_user_id() is None:
+            return None, self.response_401()
+        layer = SemanticLayerDAO.find_by_uuid(uuid)
+        if layer is None:
+            return None, self.response_404()
+        try:
+            if view_uuid is None:
+                layer.raise_for_access()
+            else:
+                try:
+                    parsed_uuid = UUID(view_uuid)
+                except ValueError:
+                    return None, self.response_400(message="Invalid semantic view UUID")
+                view = (
+                    db.session.query(SemanticView)
+                    .filter(
+                        SemanticView.uuid == parsed_uuid,
+                        SemanticView.semantic_layer_uuid == layer.uuid,
+                    )
+                    .one_or_none()
+                )
+                if view is None:
+                    return None, self.response_404()
+                view.raise_for_access()
+        except SupersetSecurityException as ex:
+            return None, self.response(403, message=ex.message)
+        return layer, None
+
+    @expose("/<uuid>/oauth2/<action_id>", methods=("GET",))
+    @protect_read("SemanticLayer", "SemanticView")
+    @safe
+    @handle_api_exception
+    @statsd_metrics
+    def oauth2_start(self, uuid: str, action_id: str) -> FlaskResponse:
+        """Start a personal connection after an OAuth2 error link is clicked."""
+        layer, error = self._action_layer(uuid, request.args.get("view_uuid"))
+        if error is not None:
+            return error
+        assert layer is not None
+        try:
+            tab_id = str(UUID(request.args.get("tab_id", "")))
+        except ValueError:
+            return self.response_400(message="Invalid OAuth2 tab ID")
+        cls = registry.get(layer.type)
+        if cls is None:
+            return self.response_400(message=f"Unknown type: {layer.type}")
+        configuration = json.loads(layer.configuration or "{}")
+        with semantic_layer_context(layer.type, str(layer.uuid)):
+            parsed_config = _parse_partial_config(cls, configuration)
+            try:
+                result = cls.execute_configuration_action(
+                    action_id, parsed_config, self._oauth2_completion_url(tab_id)
+                )
+            except ValueError:
+                return self.response_400(message="Unable to start the connection")
+        return redirect(result.redirect_url)
+
+    @expose("/oauth2/complete/<uuid:tab_id>", methods=("GET",))
+    @protect_read("SemanticLayer", "SemanticView")
+    @safe
+    def oauth2_complete(self, tab_id: UUID) -> FlaskResponse:
+        """Notify the initiating tab without exposing credentials to the browser."""
+        if not is_feature_enabled("SEMANTIC_LAYERS"):
+            return self.response_404()
+        if get_user_id() is None:
+            return self.response_401()
+        return make_response(
+            render_template("superset/oauth2.html", tab_id=str(tab_id))
+        )
+
+    @expose("/<uuid>/schema/runtime", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @handle_api_exception
+    @statsd_metrics
+    def runtime_schema(self, uuid: str) -> FlaskResponse:
+        """Get runtime schema for a stored semantic layer.
+        ---
+        post:
+          summary: Get runtime schema for a semantic layer
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: uuid
+          requestBody:
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    runtime_data:
+                      type: object
+          responses:
+            200:
+              description: Runtime JSON Schema
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        layer = SemanticLayerDAO.find_by_uuid(uuid)
+        if not layer:
+            return self.response_404()
+
+        try:
+            layer.raise_for_access()
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message)
+
+        body = request.get_json(silent=True) or {}
+        runtime_data = body.get("runtime_data")
+
+        cls = registry.get(layer.type)
+        if not cls:
+            return self.response_400(message=f"Unknown type: {layer.type}")
+
+        try:
+            with semantic_layer_context(layer.type, str(layer.uuid)):
+                schema: dict[str, Any] = cls.get_runtime_schema(
+                    layer.implementation.configuration,  # type: ignore[attr-defined]
+                    runtime_data,
+                    transport=build_provider_transport(),
+                    readiness=credential_readiness(json.loads(layer.configuration)),
+                )
+        except OAuth2RedirectError:
+            raise
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message, errors=[ex.to_dict()])
+        except Exception as ex:  # pylint: disable=broad-except
+            log_provider_failure(
+                "Error fetching semantic layer runtime schema",
+                ex,
+                layer_uuid=layer.uuid,
+            )
+            return self.response_400(
+                message=provider_request_message(ex)
+                if isinstance(ex, ProviderRequestError)
+                else t("Unable to fetch semantic layer runtime schema.")
+            )
+
+        return self.response(200, result=schema)
+
+    @expose("/<uuid>/views", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @handle_api_exception
+    @statsd_metrics
+    def views(self, uuid: str) -> FlaskResponse:
+        """List available views from a semantic layer.
+        ---
+        post:
+          summary: List available views from a semantic layer
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: uuid
+          requestBody:
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    runtime_data:
+                      type: object
+          responses:
+            200:
+              description: Available views
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        layer = SemanticLayerDAO.find_by_uuid(uuid)
+        if not layer:
+            return self.response_404()
+
+        try:
+            layer.raise_for_access()
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message)
+
+        body = request.get_json(silent=True) or {}
+        runtime_data = body.get("runtime_data", {})
+
+        try:
+            views = layer.implementation.get_semantic_views(runtime_data)
+        except OAuth2RedirectError:
+            raise
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message, errors=[ex.to_dict()])
+        except Exception as ex:  # pylint: disable=broad-except
+            logger.error(
+                "Error fetching semantic views for layer %s: %s",
+                uuid,
+                str(ex),
+                exc_info=True,
+            )
+            return self.response_400(
+                message=t(
+                    "Unable to fetch semantic views. Check the layer configuration."
+                )
+            )
+
+        # Check which views already exist with the same runtime config
+        existing = SemanticLayerDAO.get_semantic_views(str(layer.uuid))
+        existing_keys: set[tuple[str, str]] = set()
+        for v in existing:
+            config = v.configuration
+            if isinstance(config, str):
+                config = json.loads(config)
+            existing_keys.add((v.name, json.dumps(config or {}, sort_keys=True)))
+        runtime_key = json.dumps(runtime_data or {}, sort_keys=True)
+
+        result = [
+            {
+                "name": v.name,
+                "already_added": (v.name, runtime_key) in existing_keys,
+            }
+            for v in sorted(views, key=lambda v: v.name)
+        ]
+        return self.response(200, result=result)
+
+    @expose("/", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @requires_json
+    def post(self) -> FlaskResponse:
+        """Create a semantic layer.
+        ---
+        post:
+          summary: Create a semantic layer
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    description:
+                      type: string
+                    type:
+                      type: string
+                    configuration:
+                      type: object
+                    cache_timeout:
+                      type: integer
+          responses:
+            201:
+              description: Semantic layer created
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        try:
+            item = self.add_model_schema.load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        try:
+            new_model = CreateSemanticLayerCommand(item).run()
+            return self.response(201, result={"uuid": str(new_model.uuid)})
+        except SemanticLayerInvalidError as ex:
+            return self.response_422(message=str(ex))
+        except SemanticLayerCreateFailedError as ex:
+            logger.error(
+                "Error creating semantic layer: %s",
+                str(ex),
+                exc_info=True,
+            )
+            return self.response_422(message=str(ex))
+
+    @expose("/<uuid>", methods=("PUT",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @requires_json
+    def put(self, uuid: str) -> FlaskResponse:
+        """Update a semantic layer.
+        ---
+        put:
+          summary: Update a semantic layer
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: uuid
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    description:
+                      type: string
+                    configuration:
+                      type: object
+                    cache_timeout:
+                      type: integer
+          responses:
+            200:
+              description: Semantic layer updated
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        try:
+            item = self.edit_model_schema.load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        try:
+            changed_model = UpdateSemanticLayerCommand(uuid, item).run()
+            return self.response(200, result={"uuid": str(changed_model.uuid)})
+        except SemanticLayerNotFoundError:
+            return self.response_404()
+        except SemanticLayerForbiddenError as ex:
+            return self.response(403, message=str(ex))
+        except SemanticLayerInvalidError as ex:
+            return self.response_422(message=str(ex))
+        except SemanticLayerUpdateFailedError as ex:
+            logger.error(
+                "Error updating semantic layer: %s",
+                str(ex),
+                exc_info=True,
+            )
+            return self.response_422(message=str(ex))
+
+    @expose("/<uuid>/clear_cache", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @requires_json
+    def clear_cache(self, uuid: str) -> FlaskResponse:
+        """Invalidate saved semantic-layer metadata without provider discovery.
+        ---
+        post:
+          summary: Clear a semantic layer's cache
+          parameters:
+          - in: path
+            name: uuid
+            required: true
+            schema:
+              type: string
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  additionalProperties: false
+          responses:
+            200:
+              description: Cache cleared; reload to fetch metadata
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        if request.get_json(silent=True) != {}:
+            return self.response_400(message="Expected an empty JSON object")
+        try:
+            ClearSemanticLayerCacheCommand(uuid).run()
+        except SemanticLayerNotFoundError:
+            return self.response_404()
+        except SemanticLayerForbiddenError as ex:
+            return self.response(403, message=str(ex))
+        except SemanticLayerUpdateFailedError as ex:
+            return self.response_422(message=str(ex))
+        return self.response(200, message="Cache cleared; reload to fetch metadata")
+
+    @expose("/<uuid>", methods=("DELETE",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    def delete(self, uuid: str) -> FlaskResponse:
+        """Delete a semantic layer.
+        ---
+        delete:
+          summary: Delete a semantic layer
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: uuid
+          responses:
+            200:
+              description: Semantic layer deleted
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              description: Semantic layer has dependent assets
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    required:
+                      - message
+                      - total
+                      - dependents
+                      - inaccessible_count
+                      - archived_count
+                    properties:
+                      message:
+                        type: string
+                      total:
+                        type: integer
+                      dependents:
+                        type: array
+                        maxItems: 20
+                        items:
+                          type: object
+                          required: [type, id, name, archived]
+                          properties:
+                            type:
+                              type: string
+                              enum: [chart, dashboard, alert, report]
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            archived:
+                              type: boolean
+                      inaccessible_count:
+                        type: integer
+                      archived_count:
+                        type: integer
+                        description: >-
+                          Archived dependents are named only to users who could
+                          restore them from Recently Archived; the others are
+                          included in inaccessible_count. The counts overlap and
+                          must not be added together.
+            422:
+              $ref: '#/components/responses/422'
+        """
+        try:
+            DeleteSemanticLayerCommand(uuid).run()
+            return self.response(200, message="OK")
+        except SemanticLayerNotFoundError:
+            return self.response_404()
+        except SemanticLayerForbiddenError as ex:
+            return self.response(403, message=str(ex))
+        except SemanticDeleteDependentsError as ex:
+            return self.response(
+                409,
+                message=str(ex),
+                total=ex.total,
+                dependents=ex.dependents,
+                inaccessible_count=ex.inaccessible_count,
+                archived_count=ex.archived_count,
+            )
+        except SemanticLayerDeleteFailedError as ex:
+            logger.error(
+                "Error deleting semantic layer: %s",
+                str(ex),
+                exc_info=True,
+            )
+            return self.response_422(message=str(ex))
+
+    @expose("/connections/", methods=("GET",))
+    @protect_read("Database", "SemanticLayer")
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @rison(get_list_schema)
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.connections",
+        log_to_statsd=False,
+    )
+    def connections(self, **kwargs: Any) -> FlaskResponse:
+        """List databases and semantic layers combined.
+        ---
+        get:
+          summary: List databases and semantic layers combined
+          parameters:
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_list_schema'
+          responses:
+            200:
+              description: Combined list of databases and semantic layers
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        args = kwargs.get("rison", {})
+        page = args.get("page", 0)
+        page_size = args.get("page_size", 25)
+        order_column = args.get("order_column", "changed_on")
+        order_direction = args.get("order_direction", "desc")
+        filters = args.get("filters", [])
+
+        source_type, name_filter = self._parse_connection_filters(filters)
+
+        all_items = self._fetch_connection_items(source_type, name_filter)
+
+        sort_key = self._get_connection_sort_key(order_column)
+        all_items.sort(key=sort_key, reverse=order_direction == "desc")  # type: ignore
+        total_count = len(all_items)
+
+        start = page * page_size
+        page_items = all_items[start : start + page_size]
+
+        result = [
+            self._serialize_database(obj)
+            if item_type == "database"
+            else self._serialize_semantic_layer(obj)
+            for item_type, obj in page_items
+        ]
+
+        return self.response(200, count=total_count, result=result)
+
+    @staticmethod
+    def _parse_connection_filters(
+        filters: list[dict[str, Any]],
+    ) -> tuple[str, str | None]:
+        """Parse filters into source_type and name_filter."""
+        source_type = "all"
+        name_filter = None
+        for f in filters:
+            if f.get("col") == "source_type":
+                source_type = f.get("value", "all")
+            elif f.get("col") == "database_name" and f.get("opr") == "ct":
+                name_filter = f.get("value")
+        return source_type, name_filter
+
+    @staticmethod
+    def _fetch_connection_items(
+        source_type: str,
+        name_filter: str | None,
+    ) -> list[tuple[str, Any]]:
+        """Fetch permitted sources using the same FAB identity as the route gate."""
+        db_items: list[tuple[str, Database]] = []
+        if source_type in ("all", "database") and security_manager.has_access(
+            "can_read", "Database"
+        ):
+            db_q: Query[Database] = db.session.query(Database).options(
+                load_only(
+                    Database.id,
+                    Database.uuid,
+                    Database.database_name,
+                    Database.sqlalchemy_uri,
+                    Database.encrypted_extra,
+                    Database.allow_run_async,
+                    Database.allow_dml,
+                    Database.allow_file_upload,
+                    Database.expose_in_sqllab,
+                    Database.changed_on,
+                    Database.changed_by_fk,
+                )
+            )
+            # Scope the database inventory exactly as DatabaseRestApi does via
+            # its ``base_filters`` (superset/databases/api.py): reaching this
+            # ``can_read``-gated endpoint must not expose databases the caller
+            # cannot access. The semantic-layer branch below is already
+            # access-filtered; this closes the same gap on the database branch.
+            # ``DatabaseFilter`` ignores its ``value`` argument (it reads
+            # ``security_manager``), so ``None`` matches DatabaseRestApi's
+            # ``lambda: []`` factory. It is ANDed with the name filter below, so
+            # the order is not load-bearing.
+            db_q = DatabaseFilter("id", SQLAInterface(Database)).apply(db_q, None)
+            if name_filter:
+                db_q = db_q.filter(Database.database_name.ilike(f"%{name_filter}%"))
+            db_items = [("database", obj) for obj in db_q.all()]
+
+        sl_items: list[tuple[str, SemanticLayer]] = []
+        if source_type in ("all", "semantic_layer") and security_manager.has_access(
+            "can_read", "SemanticLayer"
+        ):
+            sl_q = db.session.query(SemanticLayer).options(
+                load_only(
+                    SemanticLayer.uuid,
+                    SemanticLayer.name,
+                    SemanticLayer.type,
+                    SemanticLayer.description,
+                    SemanticLayer.changed_on,
+                    SemanticLayer.changed_by_fk,
+                    SemanticLayer.perm,
+                )
+            )
+            if not security_manager.can_access_all_datasources():
+                perms = security_manager.user_view_menu_names("datasource_access")
+                sl_q = sl_q.filter(SemanticLayer.perm.in_(perms))
+            if name_filter:
+                sl_q = sl_q.filter(SemanticLayer.name.ilike(f"%{name_filter}%"))
+            sl_items = [("semantic_layer", obj) for obj in sl_q.all()]
+
+        # TODO: move sort + pagination to SQL before GA.
+        return db_items + sl_items  # type: ignore
+
+    @staticmethod
+    def _get_connection_sort_key(order_column: str) -> Any:
+        """Return a sort key function for connection items."""
+
+        def _sort_key_changed_on(
+            item: tuple[str, Database | SemanticLayer],
+        ) -> float:
+            changed_on = item[1].changed_on
+            return changed_on.timestamp() if changed_on else 0.0
+
+        def _sort_key_name(
+            item: tuple[str, Database | SemanticLayer],
+        ) -> str:
+            obj = item[1]
+            raw = (
+                obj.database_name  # type: ignore[union-attr]
+                if item[0] == "database"
+                else obj.name
+            )
+            return raw.lower()
+
+        sort_key_map = {
+            "changed_on_delta_humanized": _sort_key_changed_on,
+            "database_name": _sort_key_name,
+        }
+        return sort_key_map.get(order_column, _sort_key_changed_on)
+
+    @staticmethod
+    def _serialize_database(obj: Database) -> dict[str, Any]:
+        changed_by = obj.changed_by
+        return {
+            "source_type": "database",
+            "id": obj.id,
+            "uuid": str(obj.uuid),
+            "database_name": obj.database_name,
+            "backend": obj.backend,
+            "engine_information": obj.engine_information,
+            "allow_run_async": obj.allow_run_async,
+            "allow_dml": obj.allow_dml,
+            "allow_file_upload": obj.allow_file_upload,
+            "expose_in_sqllab": obj.expose_in_sqllab,
+            "changed_on_delta_humanized": obj.changed_on_delta_humanized(),
+            "changed_by": {
+                "first_name": changed_by.first_name,
+                "last_name": changed_by.last_name,
+            }
+            if changed_by
+            else None,
+        }
+
+    @staticmethod
+    def _serialize_semantic_layer(obj: SemanticLayer) -> dict[str, Any]:
+        changed_by = obj.changed_by
+        sl_type = obj.type
+        cls = registry.get(sl_type)
+        type_name = cls.name if cls else sl_type  # type: ignore[attr-defined]
+        return {
+            "source_type": "semantic_layer",
+            "uuid": str(obj.uuid),
+            "database_name": obj.name,
+            "backend": type_name,
+            "sl_type": sl_type,
+            "description": obj.description,
+            "allow_run_async": None,
+            "allow_dml": None,
+            "allow_file_upload": None,
+            "expose_in_sqllab": None,
+            "changed_on_delta_humanized": obj.changed_on_delta_humanized(),
+            "changed_by": {
+                "first_name": changed_by.first_name,
+                "last_name": changed_by.last_name,
+            }
+            if changed_by
+            else None,
+        }
+
+    @expose("/", methods=("GET",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    def get_list(self) -> FlaskResponse:
+        """List all semantic layers.
+        ---
+        get:
+          summary: List all semantic layers
+          responses:
+            200:
+              description: A list of semantic layers
+            401:
+              $ref: '#/components/responses/401'
+        """
+        layers = SemanticLayerDAO.find_all()
+        result = [_serialize_layer(layer) for layer in layers]
+        return self.response(200, result=result)
+
+    @expose("/<uuid>", methods=("GET",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    def get(self, uuid: str) -> FlaskResponse:
+        """Get a single semantic layer.
+        ---
+        get:
+          summary: Get a semantic layer by UUID
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: uuid
+          responses:
+            200:
+              description: A semantic layer
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        layer = SemanticLayerDAO.find_by_uuid(uuid)
+        if not layer:
+            return self.response_404()
+        try:
+            layer.raise_for_access()
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message)
+
+        return self.response(200, result=_serialize_layer(layer))
