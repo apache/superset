@@ -24,7 +24,16 @@ from functools import wraps
 from typing import Any, ParamSpec
 from uuid import UUID, uuid4
 
-from flask import Blueprint, current_app, make_response, redirect, render_template, request, Response, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    Response,
+    url_for,
+)
 from flask_appbuilder import AppBuilder
 from flask_appbuilder.api import BaseApi, expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
@@ -63,7 +72,6 @@ from superset.commands.semantic_layer.exceptions import (
 )
 from superset.commands.semantic_layer.update import (
     ClearSemanticLayerCacheCommand,
-
     unmask_stored_configuration,
     UpdateSemanticLayerCommand,
     UpdateSemanticViewCommand,
