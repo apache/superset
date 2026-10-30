@@ -67,6 +67,7 @@ from superset.utils.core import (
     apply_max_row_limit,
     DatasourceType,
     FilterOperator,
+    get_user_id,
     parse_boolean_string,
     SqlExpressionType,
 )
@@ -131,6 +132,7 @@ def _column_values_cache_key(
     material: dict[str, Any] = dict(query)
     if isinstance(datasource, SemanticView):
         material["metadata_version"] = datasource.metadata_generation
+        material["semantic_layer_user"] = get_user_id()
         discriminator: tuple[str, str] | None = datasource.result_cache_discriminator
         if discriminator is not None:
             material["semantic_result_version"] = discriminator
@@ -196,7 +198,7 @@ def get_cached_column_values(
     the key partitions entries by effective RLS (the datasource's own rules and
     those of the tables its SQL reads) and, when per-user caching is enabled
     (``CACHE_QUERY_BY_USER``, ``CACHE_IMPERSONATION`` with impersonation, or the
-    database's ``per_user_caching``), by user. Neither partition is an access
+    database's ``per_user_caching``), and always for semantic views, by user. Neither partition is an access
     check; authorization still happens before any lookup. ``search`` must
     already be stripped, with ``None`` for "no search", so equal queries
     produce equal keys.
@@ -456,7 +458,9 @@ class DatasourceRestApi(BaseSupersetApi):
         # - ``uid`` / ``col`` / ``limit`` / ``denorm`` — basic query-shape
         #   isolation so different inputs never collide.
         # - ``semantic_result_version`` — opt-in producer guarantee, omitted
-        #   for SDK-default providers to preserve their legacy key bytes.
+        #   for SDK-default providers.
+        # - ``semantic_layer_user`` — personal OAuth grants can return different
+        #   values for each user, even when they have the same Superset access.
         force: bool = parse_boolean_string(request.args.get("force"))
         try:
             payload, cache_hit = get_cached_column_values(
