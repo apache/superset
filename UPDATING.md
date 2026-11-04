@@ -367,7 +367,8 @@ assists people when migrating to a new version.
   checkboxes previously had no effect on charts with a generic x-axis, and
   **Override time range** is checked by default when a source chart is picked,
   so existing layers that relied on the source chart's own saved time range
-  will start showing only the annotations inside the host's range. Uncheck
+  will start showing only the annotations inside the host's range (an
+  Interval layer keeps every interval that overlaps it). Uncheck
   **Override time range** or **Override time grain** on the layer to keep the
   source chart's own settings. Explicit `overrides` values sent through the
   chart data API (for example `{"time_range": "Last year"}`) are also applied.

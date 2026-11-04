@@ -87,6 +87,7 @@ from superset.utils.cache import generate_cache_key, set_and_log_cache
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
+    AnnotationType,
     DatasourceType,
     DTTM_ALIAS,
     error_msg_from_exception,
@@ -223,7 +224,7 @@ def _host_time_grain(host_query: QueryObject | None) -> str | None:
 
 
 def _apply_time_range(
-    query_context: QueryContext, time_range: str, time_column: Any
+    query_context: QueryContext, time_range: str, annotation_layer: dict[str, Any]
 ) -> None:
     """Run every query of an annotation source chart over ``time_range``.
 
@@ -233,10 +234,30 @@ def _apply_time_range(
     recomputed for charts on the legacy ``granularity`` path. A source query
     without a TEMPORAL_RANGE filter gets one on the layer's time column when
     that column belongs to the source dataset.
+
+    An Interval layer whose start (``timeColumn``) and end
+    (``intervalEndColumn``) columns both belong to the source dataset keeps
+    every interval that overlaps the range instead: its TEMPORAL_RANGE
+    filters are replaced by ``start < until`` and ``end >= since``, so an
+    interval that begins before the range and runs into it is not dropped.
     """
     column_names = query_context.datasource.column_names
+    time_column = annotation_layer.get("timeColumn")
+    end_column = annotation_layer.get("intervalEndColumn")
+    interval_columns = (
+        (time_column, end_column)
+        if annotation_layer.get("annotationType") == AnnotationType.INTERVAL
+        and isinstance(time_column, str)
+        and isinstance(end_column, str)
+        and time_column in column_names
+        and end_column in column_names
+        else None
+    )
     for query_object in query_context.queries:
         query_object.time_range = time_range
+        if interval_columns:
+            _apply_interval_overlap(query_object, *interval_columns)
+            continue
         temporal_filters = [
             flt
             for flt in query_object.filter
@@ -263,6 +284,43 @@ def _apply_time_range(
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
             time_range, extras=query_object.extras
         )
+
+
+def _apply_interval_overlap(
+    query_object: QueryObject, start_column: str, end_column: str
+) -> None:
+    """Filter an Interval source query on overlap with its ``time_range``.
+
+    Each bound becomes a one-sided TEMPORAL_RANGE filter, so the source
+    dataset's own date handling and the query's ``time_shift`` still apply.
+    ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
+    on the start column does not drop the intervals again.
+    """
+    since, until = get_since_until_from_time_range(
+        query_object.time_range, extras=query_object.extras
+    )
+    query_object.filter = [
+        flt
+        for flt in query_object.filter
+        if flt.get("op") != FilterOperator.TEMPORAL_RANGE
+    ]
+    if until:
+        query_object.filter.append(
+            {
+                "col": start_column,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": f" : {until}",
+            }
+        )
+    if since:
+        query_object.filter.append(
+            {
+                "col": end_column,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": f"{since} : ",
+            }
+        )
+    query_object.from_dttm = query_object.to_dttm = None
 
 
 def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
@@ -294,7 +352,7 @@ def _apply_annotation_overrides(
         overrides, "time_range", _host_time_range(host_query)
     )
     if isinstance(time_range, str) and time_range:
-        _apply_time_range(query_context, time_range, annotation_layer.get("timeColumn"))
+        _apply_time_range(query_context, time_range, annotation_layer)
     # The popover stores ``granularity`` next to ``time_grain_sqla``, but it
     # names the host dataset's time column, which the source dataset may not
     # have, so only the grain is applied.

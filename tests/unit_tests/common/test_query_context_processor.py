@@ -34,6 +34,7 @@ from superset.common.query_context_processor import (
     QueryContextProcessor,
 )
 from superset.common.query_object import QueryObject
+from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import QueryObjectValidationError
 from superset.superset_typing import AdhocColumn
@@ -3583,6 +3584,59 @@ def test_get_viz_annotation_data_skips_time_filter_on_unknown_column(
         column_names=["order_date"],
     )
     assert source.filter == []
+
+
+def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
+    app_context: Any,
+) -> None:
+    """An Interval layer keeps intervals that start before the range and end in it."""
+    source: QueryObject = _source_query()
+    source.from_dttm = datetime(2000, 1, 1)
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+        column_names=["order_date", "end_date", "status"],
+    )
+    assert source.time_range == HOST_RANGE
+    assert source.filter == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": " : 2005-01-01 00:00:00"},
+        {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "2004-01-01 00:00:00 : "},
+    ]
+    assert get_since_until_from_time_range(" : 2005-01-01 00:00:00") == (
+        None,
+        datetime(2005, 1, 1),
+    )
+    assert get_since_until_from_time_range("2004-01-01 00:00:00 : ") == (
+        datetime(2004, 1, 1),
+        None,
+    )
+    assert source.from_dttm is None
+    assert source.to_dttm is None
+
+
+def test_get_viz_annotation_data_interval_without_end_column_uses_range(
+    app_context: Any,
+) -> None:
+    """An Interval layer whose end column is not in the source filters on start."""
+    source: QueryObject = _source_query()
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+    )
+    assert source.filter == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": HOST_RANGE}
+    ]
+    assert source.from_dttm == datetime(2004, 1, 1)
 
 
 def test_get_viz_annotation_data_inherits_host_time_grain(app_context: Any) -> None:
