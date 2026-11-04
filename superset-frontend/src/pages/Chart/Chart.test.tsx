@@ -853,6 +853,9 @@ test('aborts in-flight request when a new request is made', async () => {
       name: 'provide authorization',
     });
     expect(link).toHaveAttribute('href', '/oauth2/start');
+    expect(
+      document.querySelector('.ant-alert-close-icon'),
+    ).not.toBeInTheDocument();
     expect(hydrateSpy).not.toHaveBeenCalled();
     expect(toastSpy).not.toHaveBeenCalled();
     expect(
