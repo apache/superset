@@ -46,6 +46,7 @@ import {
   requestDownloadReason,
   withDownloadReason,
 } from 'src/utils/downloadReason';
+import { FilterMetadata } from 'src/utils/exportFilterMetadata';
 import { URL_PARAMS } from 'src/constants';
 import {
   DISABLE_INPUT_OPERATORS,
@@ -104,6 +105,8 @@ interface BuildV1ChartDataPayloadParams {
   // Client-generated id for this query, sent as `client_id` so the backend can
   // register the running query and cancel it if the user hits Stop.
   clientId?: string;
+  /** How a CSV export includes the chart's applied filters. */
+  filterMetadata?: FilterMetadata;
 }
 
 interface ExportChartParams {
@@ -112,6 +115,8 @@ interface ExportChartParams {
   resultType?: string;
   force?: boolean;
   ownState?: JsonObject;
+  /** How a CSV export includes the chart's applied filters. */
+  filterMetadata?: FilterMetadata;
   onStartStreamingExport?:
     | ((params: {
         url: string | null;
@@ -311,6 +316,7 @@ export const buildV1ChartDataPayload = async ({
   setDataMask,
   ownState,
   clientId,
+  filterMetadata = FilterMetadata.None,
 }: BuildV1ChartDataPayloadParams): Promise<
   ReturnType<typeof buildQueryContext>
 > => {
@@ -340,6 +346,10 @@ export const buildV1ChartDataPayload = async ({
       },
     },
   );
+  if (filterMetadata !== FilterMetadata.None) {
+    // A request-level export option, sent beside the query context.
+    (payload as JsonObject).filter_metadata = filterMetadata;
+  }
   // Stamp each query with its forced-refresh nonce (its async task's UUID, from
   // the 202 `task_ids`, index-aligned to queries) for the synchronous read-back.
   if (queryForceNonces?.length && Array.isArray(payload.queries)) {
@@ -363,6 +373,7 @@ export const exportChart = async ({
   resultType = 'full',
   force = false,
   ownState = {},
+  filterMetadata = FilterMetadata.None,
   onStartStreamingExport = null,
 }: ExportChartParams): Promise<void> => {
   // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
@@ -385,6 +396,7 @@ export const exportChart = async ({
     resultFormat,
     resultType,
     ownState,
+    filterMetadata,
   });
 
   // Check if streaming export handler is provided (from dashboard Chart.jsx)

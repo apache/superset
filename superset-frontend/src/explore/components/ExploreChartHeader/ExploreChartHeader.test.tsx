@@ -1458,8 +1458,8 @@ test('Should export to CSV if canDownload=true', async () => {
       await userEvent.click(screen.getByLabelText('Menu actions trigger'));
       await userEvent.hover(await screen.findByText('Data Export Options'));
       await userEvent.hover(await screen.findByText('Export All Data'));
-      const exportCSVElement = await screen.findByText('Export to .CSV');
-      await userEvent.click(exportCSVElement);
+      await userEvent.hover(await screen.findByText('Export to .CSV'));
+      await userEvent.click(await screen.findByText('Without filter metadata'));
       expect(spyExportChart.mock.calls.length).toBe(1);
       spyExportChart.mockRestore();
     } finally {
@@ -1561,10 +1561,8 @@ test('Should export to pivoted CSV if canDownloadCSV=true and viz_type=pivot_tab
       await userEvent.click(screen.getByLabelText('Menu actions trigger'));
       await userEvent.hover(await screen.findByText('Data Export Options'));
       await userEvent.hover(await screen.findByText('Export All Data'));
-      const exportCSVElement = await screen.findByText(
-        'Export to pivoted .CSV',
-      );
-      await userEvent.click(exportCSVElement);
+      await userEvent.hover(await screen.findByText('Export to pivoted .CSV'));
+      await userEvent.click(await screen.findByText('Without filter metadata'));
       expect(spyExportChart.mock.calls.length).toBe(1);
     } finally {
       await restoreExportSpies();
