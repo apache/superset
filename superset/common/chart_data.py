@@ -50,3 +50,12 @@ class ChartDataResultType(StrEnum):
     def datasource_metadata(cls) -> set["ChartDataResultType"]:
         """Result types answered from datasource metadata, without selections."""
         return {cls.COLUMNS, cls.TIMEGRAINS}
+
+
+class ChartDataFilterMetadata(StrEnum):
+    """
+    How the filters applied to a chart are included in a data export
+    """
+
+    NONE = "none"
+    SEPARATE = "separate"
