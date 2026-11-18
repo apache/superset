@@ -492,7 +492,11 @@ const FiltersConfigForm = (
     [],
   );
 
-  const { controlItems = {}, mainControlItems = {} } = formFilter
+  const {
+    controlItems = {},
+    mainControlItems = {},
+    defaultControlValues = {},
+  } = formFilter
     ? getControlItemsMap({
         expanded,
         datasetId,
@@ -958,6 +962,9 @@ const FiltersConfigForm = (
             // Only a new, selection-free control can adopt the loaded format.
             // Saved controls and selections carried from another datasource
             // still require the explicit reset/reselection path.
+            // Keep selection-bearing fields aligned with the Start reset below.
+            // time_range has no member ID; columnsAllowlist is independently
+            // cleared/reseeded from this binding by seedGroupByAllowlist.
             if (
               !filterToEdit &&
               !customizationToEdit &&
@@ -1222,6 +1229,22 @@ const FiltersConfigForm = (
               <FormItem
                 hidden
                 name={['filters', filterId, 'semantic_selection_version']}
+                rules={[
+                  {
+                    validator: (_, value: unknown) =>
+                      !isRemoved &&
+                      hasDataset &&
+                      datasourceType === DatasourceType.SemanticView &&
+                      datasetDetails?.semantic_selection_version &&
+                      value !== datasetDetails.semantic_selection_version
+                        ? Promise.reject(
+                            new Error(
+                              t('Choose current semantic filter fields'),
+                            ),
+                          )
+                        : Promise.resolve(),
+                  },
+                ]}
                 initialValue={
                   (filterToEdit ?? customizationToEdit)?.targets?.[0]
                     ?.semantic_selection_version
@@ -1239,9 +1262,9 @@ const FiltersConfigForm = (
                     action={
                       <Button
                         onClick={() => {
+                          // Keep member-bearing fields aligned with the seed guard.
+                          // Reset also drops neutral time_range and UI choices.
                           setNativeFilterFieldValues(form, filterId, {
-                            semantic_selection_version:
-                              datasetDetails.semantic_selection_version,
                             column: undefined,
                             adhoc_filters: [],
                             time_range: undefined,
@@ -1253,14 +1276,12 @@ const FiltersConfigForm = (
                             defaultDataMask: {},
                             dependencies: [],
                             defaultValue: undefined,
-                            controlValues:
-                              itemTypeField === 'filter_select'
-                                ? {
-                                    operatorType:
-                                      SelectFilterOperatorType.Exact,
-                                  }
-                                : {},
+                            controlValues: defaultControlValues,
                           });
+                          form.setFieldValue(
+                            ['filters', filterId, 'semantic_selection_version'],
+                            datasetDetails.semantic_selection_version,
+                          );
                           setHasDefaultValue(false);
                           forceUpdate();
                           formChanged();
@@ -1488,7 +1509,6 @@ const FiltersConfigForm = (
                                 datasourceType: newDatasourceType,
                                 defaultDataMask: null,
                                 column: null,
-                                semantic_selection_version: undefined,
                                 // Columns are dataset-specific, so clear the
                                 // Group By allowlist when the dataset changes to
                                 // avoid stale entries. Clearing it to undefined
@@ -1505,6 +1525,14 @@ const FiltersConfigForm = (
                                     }
                                   : {}),
                               });
+                              form.setFieldValue(
+                                [
+                                  'filters',
+                                  filterId,
+                                  'semantic_selection_version',
+                                ],
+                                undefined,
+                              );
                             }
                             forceUpdate();
                             formChanged();
