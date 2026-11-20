@@ -35,7 +35,7 @@ from superset.common.tabular_query import (
     TabularQueryValidationError,
     validate_query_names,
 )
-from superset.connectors.sqla.models import BaseDatasource
+from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.daos.datasource import DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
 from superset.datasource.schemas import DatasourceQuerySchema
@@ -45,9 +45,11 @@ from superset.exceptions import (
     SupersetSecurityException,
 )
 from superset.extensions import cache_manager
+from superset.models.sql_lab import Query
 from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
+from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
     DatasourceType,
@@ -199,32 +201,33 @@ class DatasourceRestApi(BaseSupersetApi):
         #   RLS share a cache entry (intentional: they would see identical
         #   filtered values anyway), while users with different RLS, guest
         #   sessions with different guest-token RLS, and anonymous sessions
-        #   with no RLS each get their own partition. We deliberately do
-        #   NOT include the raw user id; doing so would defeat the
-        #   intended cross-user cache sharing without adding any real
-        #   security boundary beyond what the RLS fingerprint already
-        #   provides.
+        #   with no RLS each get their own partition.
+        # - ``impersonation_key`` — added when per-user caching is enabled
+        #   (``CACHE_QUERY_BY_USER``, ``CACHE_IMPERSONATION`` with
+        #   impersonation, or the database's ``per_user_caching``): an engine
+        #   that filters rows per user returns different values per user, so
+        #   the entry must be partitioned per user (#45898).
         # - ``changed_on`` — auto-busts cached entries when the dataset's
         #   underlying SQL is edited.
         # - ``uid`` / ``col`` / ``limit`` / ``denorm`` — basic query-shape
         #   isolation so different inputs never collide.
         force = parse_boolean_string(request.args.get("force"))
+        cache_material: dict[str, Any] = {
+            "uid": datasource.uid,
+            "col": column_name,
+            "limit": row_limit,
+            "denorm": denormalize_column,
+            "elements": array_elements,
+            "q": search,
+            "rls": security_manager.get_rls_cache_key(datasource),
+            "changed_on": str(getattr(datasource, "changed_on", "")),
+        }
+        if isinstance(datasource, (SqlaTable, Query)) and datasource.database:
+            add_impersonation_cache_key_if_needed(datasource.database, cache_material)
         cache_key = (
             "col_values:"
             + hashlib.sha256(
-                json.dumps(
-                    {
-                        "uid": datasource.uid,
-                        "col": column_name,
-                        "limit": row_limit,
-                        "denorm": denormalize_column,
-                        "elements": array_elements,
-                        "q": search,
-                        "rls": security_manager.get_rls_cache_key(datasource),
-                        "changed_on": str(getattr(datasource, "changed_on", "")),
-                    },
-                    sort_keys=True,
-                ).encode()
+                json.dumps(cache_material, sort_keys=True).encode()
             ).hexdigest()
         )
 

@@ -34,7 +34,11 @@ from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.conftest import with_feature_flags
-from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_USERNAME
+from tests.integration_tests.constants import (
+    ADMIN_USERNAME,
+    ALPHA_USERNAME,
+    GAMMA_USERNAME,
+)
 
 
 @contextmanager
@@ -509,6 +513,47 @@ class TestDatasourceApi(SupersetTestCase):
         get_rls_cache_key_mock.return_value = ["dept='B'"]
         self.client.get(url)
 
+        assert values_for_column_mock.call_count == 2
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    @patch("superset.models.helpers.ExploreMixin.values_for_column")
+    def test_get_column_values_cache_shared_across_users_by_default(
+        self, values_for_column_mock
+    ):
+        """Without per-user caching, users with the same RLS share one entry."""
+        values_for_column_mock.return_value = ["v"]
+        table = self.get_virtual_dataset()
+        url = f"api/v1/datasource/table/{table.id}/column/col2/values/"
+
+        self.login(ADMIN_USERNAME)
+        self.client.get(url)
+        self.logout()
+        self.login(ALPHA_USERNAME)
+        rv = self.client.get(url)
+
+        assert rv.headers.get("X-Cache-Status") == "HIT"
+        assert values_for_column_mock.call_count == 1
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    @with_feature_flags(CACHE_QUERY_BY_USER=True)
+    @patch("superset.models.helpers.ExploreMixin.values_for_column")
+    def test_get_column_values_cache_partitioned_per_user_when_enabled(
+        self, values_for_column_mock
+    ):
+        """An engine that filters rows per user returns different values per
+        user, so with per-user caching enabled one user must never be served
+        another user's cached values (#45898)."""
+        values_for_column_mock.return_value = ["v"]
+        table = self.get_virtual_dataset()
+        url = f"api/v1/datasource/table/{table.id}/column/col2/values/"
+
+        self.login(ADMIN_USERNAME)
+        self.client.get(url)
+        self.logout()
+        self.login(ALPHA_USERNAME)
+        rv = self.client.get(url)
+
+        assert rv.headers.get("X-Cache-Status") == "MISS"
         assert values_for_column_mock.call_count == 2
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
