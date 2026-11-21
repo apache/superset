@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { AdhocColumn, QueryMode, VizType } from '@superset-ui/core';
+import {
+  AdhocColumn,
+  QueryMode,
+  TimeGranularity,
+  VizType,
+} from '@superset-ui/core';
 import buildQuery, { buildQueryUncached } from '../src/buildQuery';
 import { TableChartFormData } from '../src/types';
 
@@ -2182,3 +2187,29 @@ describe('plugin-chart-ag-grid-table', () => {
     });
   });
 });
+
+test.each([
+  ['7__semantic_view', true],
+  ['11__table', false],
+])(
+  'marks the grained temporal column as a column reference only for semantic views: %s',
+  (datasource, isReference) => {
+    const [axis, ...rest] =
+      buildQueryUncached({
+        ...basicFormData,
+        datasource,
+        groupby: ['order_date', 'state'],
+        time_grain_sqla: TimeGranularity.MONTH,
+        temporal_columns_lookup: { order_date: true, state: false },
+      }).queries[0].columns ?? [];
+    expect(axis).toMatchObject({
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'order_date',
+      timeGrain: TimeGranularity.MONTH,
+    });
+    expect((axis as AdhocColumn).isColumnReference).toBe(
+      isReference ? true : undefined,
+    );
+    expect(rest).toEqual(['state']);
+  },
+);
