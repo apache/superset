@@ -40,7 +40,12 @@ from superset.canvas.definition.ops import (
     WidgetContentError,
 )
 from superset.canvas.definition.pending import PendingWidgetResolver
-from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    get_widget_types,
+    TYPE_TURNED_OFF,
+    widget_type_enabled,
+)
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import AddOp, Operation
 from superset.canvas.definition.scopes import resolve_scopes
@@ -92,17 +97,27 @@ class ApplyResult:
 def placement_issues(
     ops: list[Operation], resolver: WidgetResolver | None = None
 ) -> list[Issue]:
-    """Widgets being added by UUID that the current user may not place."""
+    """
+    Widgets being added that the current user may not place, or whose type the
+    host has turned off.
+    """
+    issues = [
+        Issue(pointer("ops", index, "widgetType"), TYPE_TURNED_OFF)
+        for index, op in enumerate(ops)
+        if isinstance(op, AddOp)
+        and op.widget_type is not None
+        and not widget_type_enabled(op.widget_type)
+    ]
     added = [
         (index, op.widget_id)
         for index, op in enumerate(ops)
         if isinstance(op, AddOp) and op.widget_id is not None
     ]
     if not added:
-        return []
+        return issues
     resolver = resolver or get_widget_resolver()
     allowed = resolver.placeable({widget_id for _, widget_id in added})
-    return [
+    issues += [
         Issue(
             pointer("ops", index, "widgetId"),
             "unknown widget, or no access to it",
@@ -110,6 +125,16 @@ def placement_issues(
         for index, widget_id in added
         if widget_id not in allowed
     ]
+    # Only for widgets the user may place, so a hidden one reads the same as
+    # one that doesn't exist.
+    types = resolver.widget_types(allowed) if allowed else {}
+    issues += [
+        Issue(pointer("ops", index, "widgetId"), TYPE_TURNED_OFF)
+        for index, widget_id in added
+        if (widget_type := types.get(widget_id)) is not None
+        and not widget_type_enabled(widget_type)
+    ]
+    return issues
 
 
 def apply_or_raise(
