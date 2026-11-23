@@ -168,7 +168,8 @@ const TitledBody = styled.div`
   min-height: 0;
 `;
 
-const Placeholder = styled.div`
+/** Where a widget that can't render would be. */
+export const WidgetPlaceholder = styled.div`
   ${({ theme }) => css`
     height: 100%;
     display: flex;
@@ -183,6 +184,32 @@ const Placeholder = styled.div`
     text-align: center;
   `}
 `;
+
+/**
+ * A widget under its title row, the name the canvas gives it. The widget host
+ * titles a saved widget with it too, so a widget reads the same on a canvas
+ * and on its own.
+ */
+export function TitledWidget({
+  title,
+  align = 'left',
+  children,
+}: {
+  title: string;
+  align?: 'left' | 'center' | 'right';
+  children: ReactNode;
+}) {
+  return (
+    <Titled>
+      <TitleRow $align={align}>
+        <WidgetTitle title={title} data-test="canvas-widget-title">
+          {title}
+        </WidgetTitle>
+      </TitleRow>
+      <TitledBody>{children}</TitledBody>
+    </Titled>
+  );
+}
 
 export interface CanvasGridProps {
   canvasId: number;
@@ -414,7 +441,7 @@ export default function CanvasGrid({
 
     if (widgetType === undefined) {
       return (
-        <Placeholder>
+        <WidgetPlaceholder>
           <span>{t('This widget is unavailable')}</span>
           {childIds.length > 0 && (
             <Stack>
@@ -423,7 +450,7 @@ export default function CanvasGrid({
               ))}
             </Stack>
           )}
-        </Placeholder>
+        </WidgetPlaceholder>
       );
     }
 
@@ -432,9 +459,9 @@ export default function CanvasGrid({
       // Its extension isn't loaded on this page, say: the type id means
       // nothing to a viewer.
       return (
-        <Placeholder>
+        <WidgetPlaceholder>
           <span>{t('This widget is unavailable')}</span>
-        </Placeholder>
+        </WidgetPlaceholder>
       );
     }
 
@@ -526,14 +553,9 @@ export default function CanvasGrid({
     // handles; see `CanvasGridSurface`.
     if (!title) return widget;
     return (
-      <Titled>
-        <TitleRow $align={display.titleAlign ?? 'left'}>
-          <WidgetTitle title={title} data-test="canvas-widget-title">
-            {title}
-          </WidgetTitle>
-        </TitleRow>
-        <TitledBody>{widget}</TitledBody>
-      </Titled>
+      <TitledWidget title={title} align={display.titleAlign ?? 'left'}>
+        {widget}
+      </TitledWidget>
     );
   }
 
