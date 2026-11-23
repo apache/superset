@@ -63,10 +63,7 @@ def kpis() -> Iterator[type[Kpis]]:
     Kpis.asked = []
     # Its bindings' dataset exists and the caller can read it.
     with (
-        patch(
-            "superset.commands.canvas.placement_data.get_widget_types",
-            return_value={KPIS: Kpis},
-        ),
+        patch.dict("superset.widgets.registry.registry", {KPIS: Kpis}),
         patch(
             "superset.commands.canvas.placement_data.unreadable_datasets",
             return_value=set(),
