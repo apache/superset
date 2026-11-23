@@ -67,7 +67,7 @@ def test_a_reader_runs_the_widgets_own_binding(
     with override_user(alice_user):
         data = GetWidgetDataCommand(widget.uuid, filters).run()
 
-    assert data == DATA
+    assert data == {"main": DATA}
     run_binding.assert_called_once_with(BINDING, filters)
 
 
@@ -144,7 +144,7 @@ def test_the_route_answers_the_datasets_envelope(
     client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     command = mocker.patch("superset.widgets.api.GetWidgetDataCommand")
-    command.return_value.run.return_value = DATA
+    command.return_value.run.return_value = {"main": DATA}
     mocker.patch("superset.extensions.security_manager.can_access", return_value=True)
 
     response = client.post(
@@ -185,7 +185,7 @@ def test_the_route_shows_the_query_only_to_who_may_view_queries(
     client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     command = mocker.patch("superset.widgets.api.GetWidgetDataCommand")
-    command.return_value.run.return_value = DATA
+    command.return_value.run.return_value = {"main": DATA}
     mocker.patch("superset.extensions.security_manager.can_access", return_value=False)
 
     response = client.post(URL.format(WIDGET), json={})
@@ -247,7 +247,7 @@ def test_the_route_keeps_the_filter_values_out_of_the_logs(
     client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     command = mocker.patch("superset.widgets.api.GetWidgetDataCommand")
-    command.return_value.run.return_value = DATA
+    command.return_value.run.return_value = {"main": DATA}
     collect = mocker.patch(
         "superset.utils.log.collect_request_payload", wraps=collect_request_payload
     )
