@@ -20,12 +20,15 @@ A placement's data, queried on the server from its stored ``dataBinding``.
 The binding always comes from the canvas (or draft) definition; a caller only
 adds runtime filters, which narrow the binding's own dataset. The canvas page,
 MCP tools and anything else reading a placement therefore run the same query.
-This stands in for SIP-231's ``build_queries`` until widgets declare their own.
+A data request runs every query the widget type builds from the props
+(``Widget.build_queries``, by default the ``dataBinding`` alone) and answers
+each as a dataset of its name; bindings stand in for SIP-231's
+``SemanticQuery`` until widgets query through it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
@@ -103,17 +106,39 @@ class PlacementData:
     coltypes: dict[str, int] = field(default_factory=dict)
 
 
+def datasets_payload(
+    datasets: Mapping[str, PlacementData], *, with_query: bool
+) -> dict[str, Any]:
+    """
+    A data request's answer: each dataset, by name, with its rows, and the
+    query that produced them when the caller may view queries.
+    """
+    answered: list[dict[str, Any]] = []
+    for name, data in datasets.items():
+        dataset: dict[str, Any] = {
+            "name": name,
+            "row_count": len(data.rows),
+            "inline_data": data.rows,
+            "coltypes": data.coltypes,
+        }
+        if data.query and with_query:
+            dataset["query"] = data.query
+            dataset["language"] = data.language
+        answered.append(dataset)
+    return {"result": {"datasets": answered}}
+
+
 def data_response(
     api: BaseApi,
-    run: Callable[[], PlacementData],
+    run: Callable[[], Mapping[str, PlacementData]],
     on_error: Callable[[CanvasQueryFailedError, int], None] | None = None,
 ) -> Response:
     """
-    A data endpoint's answer to ``run``, which runs a binding as
-    ``run_binding`` does and raises ``CanvasQueryFailedError`` when it fails:
-    its rows as the dataset ``main``, or that failure as ``canvas_query_error``
-    classifies it for the caller. ``on_error`` is told of each failure, with
-    the status it is answered with.
+    A data endpoint's answer to ``run``, which runs a widget's queries as
+    ``run_binding`` does and raises ``CanvasQueryFailedError`` for one that
+    fails: their datasets, or that failure as ``canvas_query_error`` classifies
+    it for the caller. One failing query fails them all. ``on_error`` is told
+    of each failure, with the status it is answered with.
     """
     # pylint: disable=import-outside-toplevel
     from flask import Response
@@ -123,7 +148,7 @@ def data_response(
     from superset.utils import json
 
     try:
-        data = run()
+        datasets = run()
     except CanvasQueryFailedError as ex:
         error = ex.error
         missing = error.reason == "missing_datasource"
@@ -132,22 +157,13 @@ def data_response(
         if missing:
             return api.response_404()
         return api.response(error.status, **error.rest_payload())
-    dataset: dict[str, Any] = {
-        "name": "main",
-        "row_count": len(data.rows),
-        "inline_data": data.rows,
-        "coltypes": data.coltypes,
-    }
     # Classic charts gate "View query" on the same permission.
-    if data.query and security_manager.can_access("can_view_query", "Dashboard"):
-        dataset["query"] = data.query
-        dataset["language"] = data.language
+    payload = datasets_payload(
+        datasets,
+        with_query=security_manager.can_access("can_view_query", "Dashboard"),
+    )
     return Response(
-        json.dumps(
-            {"result": {"datasets": [dataset]}},
-            default=json.json_int_dttm_ser,
-            ignore_nan=True,
-        ),
+        json.dumps(payload, default=json.json_int_dttm_ser, ignore_nan=True),
         status=200,
         mimetype="application/json",
     )
