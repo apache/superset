@@ -429,12 +429,14 @@ class WidgetRestApi(BaseSupersetModelRestApi):
         post:
           summary: Get a saved widget's data
           description: >-
-            Runs the query the widget's stored `dataBinding` describes, as the
-            caller, narrowed by `runtime_filters` on the binding's dataset,
-            without a canvas, and answers it as the dataset `main`, as a
-            placement's data is answered. Reading needs access to the widget
-            and to the binding's dataset. The dataset includes the query that
-            ran when the caller can view queries. This synchronous endpoint
+            Runs every query the widget's type builds from its stored props,
+            by default the `dataBinding` as the dataset `main`, as the caller,
+            each narrowed by `runtime_filters` on its dataset, without a
+            canvas, and answers each as a dataset of its name, as a
+            placement's data is answered. One failing query fails the request.
+            Reading needs access to the widget and to each query's dataset.
+            Each dataset includes the query that ran when the caller can view
+            queries. This synchronous endpoint
             stands in for the asynchronous one SIP-231 section 8 describes,
             which answers a manifest of Arrow datasets, or a task while the
             result isn't cached yet; its answer and its path may change when
