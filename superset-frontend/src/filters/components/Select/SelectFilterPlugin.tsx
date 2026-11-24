@@ -203,6 +203,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // hand still belong to the parent's previous selection, so the first option
   // is only picked once the re-scoped options have loaded.
   const awaitingCascadeReseedRef = useRef(false);
+  const emptyDefaultRef = useRef(false);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
     extraFormData: {},
     filterState,
@@ -275,6 +276,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
 
   const updateDataMask = useCallback(
     (values: SelectValue) => {
+      emptyDefaultRef.current = false;
       const emptyFilter =
         enableEmptyFilter && !inverseSelection && !values?.length;
 
@@ -507,7 +509,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       userClearedRef.current = false;
     }
 
-    if (filterState.value !== undefined) {
+    if (
+      filterState.value !== undefined &&
+      !(filterState.value === null && emptyDefaultRef.current)
+    ) {
       // Set the filter state value if it is defined
       updateDataMask(filterState.value);
       return;
@@ -530,6 +535,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           updateDataMask(firstItem);
         } else if (data.length === 0 && filterState.value === undefined) {
           updateDataMask(null);
+          emptyDefaultRef.current = true;
         }
       } else if (formData?.defaultValue) {
         // Handle defalut value case
