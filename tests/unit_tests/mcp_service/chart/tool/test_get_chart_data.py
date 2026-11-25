@@ -22,7 +22,7 @@ Tests for the get_chart_data request schema and chart type fallback handling.
 import importlib
 from contextlib import nullcontext
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -507,6 +507,56 @@ class TestChartDataValuePreservation:
 
         assert malicious_key in result.data[0]
         assert result.data[0][malicious_key] == "value"
+
+    @pytest.mark.parametrize("engine", ["openpyxl", "xlsxwriter"])
+    def test_excel_export_keeps_formula_like_text_for_both_writers(
+        self, engine: str
+    ) -> None:
+        """
+        Text that a writer would otherwise store as a formula or a link stays a
+        text cell holding the same text, so it reads back as it was exported.
+        """
+        import base64
+        import io
+
+        from openpyxl import load_workbook
+
+        from superset.mcp_service.chart.tool.get_chart_data import (
+            _create_excel_with_openpyxl,
+            _create_excel_with_xlsxwriter,
+        )
+
+        chart = cast(
+            Any,
+            SimpleNamespace(id=12, slice_name="Formula export", viz_type="table"),
+        )
+        exporter = (
+            _create_excel_with_openpyxl
+            if engine == "openpyxl"
+            else _create_excel_with_xlsxwriter
+        )
+        texts = [
+            '=HYPERLINK("http://x","y")',
+            "=1+1",
+            "{=1+1}",
+            "-122.4,37.8",
+            "http://example.com",
+        ]
+
+        encoded = exporter(
+            chart,
+            [{"=HDR()": text, "n": 3} for text in texts] + [{"=HDR()": None, "n": 3}],
+            ["=HDR()", "n"],
+        )
+        content = io.BytesIO(base64.b64decode(encoded))
+        sheet = load_workbook(content).active
+        cells = [row[0] for row in sheet.iter_rows()]
+
+        assert [cell.value for cell in cells] == ["=HDR()", *texts, None]
+        assert [cell.data_type for cell in cells[:-1]] == ["s"] * (len(texts) + 1)
+        assert [cell.hyperlink for cell in cells] == [None] * (len(texts) + 2)
+        assert [cell.data_type for cell in sheet["B"][1:]] == ["n"] * (len(texts) + 1)
+        assert pd.read_excel(content)["=HDR()"].tolist()[:-1] == texts
 
 
 class _AsyncContext:
