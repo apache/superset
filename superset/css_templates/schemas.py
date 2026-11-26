@@ -41,5 +41,5 @@ get_delete_ids_schema = {
 get_export_ids_schema = {
     "type": "array",
     "items": {"type": "integer"},
-    "example": [1],
+    "example": [1, 2, 3],
 }

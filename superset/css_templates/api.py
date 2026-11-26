@@ -15,8 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from collections import defaultdict
+from datetime import datetime
 from io import BytesIO
 from typing import Any
+from zipfile import ZipFile
 
 from flask import Response, send_file
 from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
@@ -29,7 +32,6 @@ from superset.commands.css.exceptions import (
     CssTemplateNotFoundError,
 )
 from superset.commands.css.export_css import ExportCssTemplatesCommand
-from superset.commands.export.models import METADATA_FILE_NAME
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.css_templates.filters import CssTemplateAllTextFilter
 from superset.css_templates.schemas import (
@@ -39,6 +41,8 @@ from superset.css_templates.schemas import (
 )
 from superset.extensions import event_logger
 from superset.models.core import CssTemplate
+from superset.utils.core import send_export_zip, write_zip_entry
+from superset.utils.file import get_filename
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
@@ -175,13 +179,13 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
     )
     @parse_rison(get_export_ids_schema)
     def export(self, **kwargs: Any) -> Response:
-        """Download a CSS template as a .css file.
+        """Download CSS templates as raw CSS.
         ---
         get:
-          summary: Download a CSS template as a .css file
+          summary: Download CSS templates as raw CSS
           description: >-
-            Exports a single CSS template. The `q` parameter must contain
-            exactly one id.
+            A single id returns one .css file; multiple ids return a ZIP
+            archive with one .css file per template.
           parameters:
           - in: query
             name: q
@@ -196,6 +200,9 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
                 text/css:
                   schema:
                     type: string
+                application/zip:
+                  schema:
+                    type: string
                     format: binary
             400:
               $ref: '#/components/responses/400'
@@ -207,28 +214,57 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         requested_ids = kwargs["rison"]
-        if len(requested_ids) != 1:
+        if not requested_ids:
             return self.response_400(
-                message="Exactly one CSS template id must be provided"
+                message="At least one CSS template id must be provided"
             )
 
         try:
-            file_name, file_content = next(
-                (name, content)
-                for name, content in ExportCssTemplatesCommand(requested_ids).run()
-                if name != METADATA_FILE_NAME
-            )
+            models = ExportCssTemplatesCommand(requested_ids).run()
         except CssTemplateNotFoundError:
             return self.response_404()
 
-        response = send_file(
-            BytesIO(file_content().encode()),
-            mimetype="text/css",
-            as_attachment=True,
-            download_name=file_name,
-            max_age=0,
-        )
-        response.cache_control.no_store = True
-        response.cache_control.no_cache = True
-        response.cache_control.must_revalidate = True
-        return response
+        if len(models) == 1:
+            model = models[0]
+            file_name = (
+                get_filename(model.template_name or "", model.id, skip_id=True) + ".css"
+            )
+            response = send_file(
+                BytesIO((model.css or "").encode()),
+                mimetype="text/css",
+                as_attachment=True,
+                download_name=file_name,
+                max_age=0,
+            )
+            # Exports are generated per request and must never be cached.
+            response.cache_control.no_store = True
+            response.cache_control.no_cache = True
+            response.cache_control.must_revalidate = True
+            return response
+
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"css_template_export_{timestamp}"
+        filename = f"{root}.zip"
+
+        buf = BytesIO()
+        with ZipFile(buf, "w") as bundle:
+            # Duplicate names are numbered browser-style ("name (1).css"). Every
+            # assigned filename is tracked so a numbered name can't collide with
+            # another template's own name.
+            used_names: set[str] = set()
+            seen_counts: dict[str, int] = defaultdict(int)
+            for model in models:
+                base_name = get_filename(
+                    model.template_name or "", model.id, skip_id=True
+                )
+                candidate = f"{base_name}.css"
+                while candidate in used_names:
+                    seen_counts[base_name] += 1
+                    candidate = f"{base_name} ({seen_counts[base_name]}).css"
+                used_names.add(candidate)
+                write_zip_entry(
+                    bundle, f"{root}/{candidate}", (model.css or "").encode()
+                )
+        buf.seek(0)
+
+        return send_export_zip(buf, filename)
