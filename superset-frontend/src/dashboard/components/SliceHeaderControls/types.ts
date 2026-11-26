@@ -17,6 +17,7 @@
  * under the License.
  */
 import { JsonObject, QueryData, QueryFormData } from '@superset-ui/core';
+import type { FullDataExportFormat } from 'src/components/FullDataExport';
 
 export interface SliceHeaderControlsProps {
   slice: {
@@ -52,12 +53,21 @@ export interface SliceHeaderControlsProps {
   logExploreChart?: (sliceId: number) => void;
   logEvent?: (eventName: string, eventData?: object) => void;
   toggleExpandSlice?: (sliceId: number) => void;
+<<<<<<< HEAD
   exportCSV?: (sliceId: number, filename?: string) => void;
   exportPivotCSV?: (sliceId: number, filename?: string) => void;
   exportFullCSV?: (sliceId: number, filename?: string) => void;
   exportXLSX?: (sliceId: number, filename?: string) => void;
   exportFullXLSX?: (sliceId: number, filename?: string) => void;
   exportFullData?: (sliceId: number) => void;
+=======
+  exportCSV?: (sliceId: number) => void;
+  exportPivotCSV?: (sliceId: number) => void;
+  exportFullCSV?: (sliceId: number) => void;
+  exportXLSX?: (sliceId: number) => void;
+  exportFullXLSX?: (sliceId: number) => void;
+  exportFullData?: (sliceId: number, format: FullDataExportFormat) => void;
+>>>>>>> 96b30f8881 (feat(export): offer uncapped exports as Excel too)
   handleToggleFullSize: () => void;
 
   addDangerToast: (message: string) => void;
