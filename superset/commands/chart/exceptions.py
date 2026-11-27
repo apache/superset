@@ -26,6 +26,7 @@ from superset.commands.exceptions import (
     ImportFailedError,
     UpdateFailedError,
 )
+from superset.errors import SupersetError
 
 
 class TimeRangeAmbiguousError(ValidationError):
@@ -159,7 +160,14 @@ class ChartForbiddenError(ForbiddenError):
 
 
 class ChartDataQueryFailedError(CommandException):
-    pass
+    def __init__(
+        self,
+        message: str = "",
+        exception: Exception | None = None,
+        errors: list[SupersetError] | None = None,
+    ) -> None:
+        super().__init__(message, exception)
+        self.errors = errors or []
 
 
 class ChartDataQueryValidationError(ChartDataQueryFailedError):

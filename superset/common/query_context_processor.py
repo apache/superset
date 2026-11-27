@@ -637,6 +637,9 @@ class QueryContextProcessor:
             "to_dttm": query_obj.to_dttm,
             "label_map": label_map,
             "warning": warning,
+            **(
+                {"errors": errors} if (errors := getattr(cache, "errors", None)) else {}
+            ),
         }
         payload_assembly_ns = max(0, time.perf_counter_ns() - payload_assembly_start_ns)
         phases["payload_assembly_ns"] = payload_assembly_ns

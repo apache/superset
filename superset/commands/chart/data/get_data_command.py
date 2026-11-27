@@ -29,6 +29,7 @@ from superset.commands.chart.exceptions import (
 from superset.common.chart_data import ChartDataResultType
 from superset.common.chart_data_timing import ChartDataExecutionResult
 from superset.common.query_context import QueryContext
+from superset.errors import SupersetError
 from superset.exceptions import (
     CacheLoadError,
     QueryObjectValidationMessage,
@@ -127,7 +128,10 @@ class ChartDataCommand(BaseCommand):
         message = _("Error: %(error)s", error=error)
         if isinstance(error, QueryObjectValidationMessage):
             raise ChartDataQueryValidationError(message) from error.cause
-        raise ChartDataQueryFailedError(message)
+        raise ChartDataQueryFailedError(
+            message,
+            errors=[SupersetError(**typed) for typed in query.get("errors") or []],
+        )
 
     def validate(self) -> None:
         self._query_context.raise_for_access()

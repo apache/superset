@@ -204,6 +204,8 @@ def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
         result.pop("stacktrace", None)
         if result.get("error"):
             result["error"] = sanitize_error_message(result["error"], required=True)
+        if result.get("errors"):
+            result["errors"] = sanitize_error_dicts(result["errors"], required=True)
 
 
 def sanitize_superset_error(

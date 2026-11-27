@@ -855,6 +855,69 @@ def test_get_data_response_redacts_a_real_engine_error_for_guests(
     )
 
 
+def test_get_data_response_returns_typed_errors_for_a_missing_column(
+    app: SupersetApp,
+    session: Session,
+) -> None:
+    import sqlite3
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(suffix=".db") as source:
+        with sqlite3.connect(source.name) as connection:
+            connection.execute("CREATE TABLE sales (region TEXT)")
+
+        SqlaTable.metadata.create_all(session.get_bind())
+        database = Database(
+            database_name="db", sqlalchemy_uri=f"sqlite:///{source.name}"
+        )
+        table = SqlaTable(
+            table_name="sales",
+            database=database,
+            columns=[
+                TableColumn(column_name="region", type="VARCHAR", groupby=True),
+                TableColumn(column_name="dropped_col", type="VARCHAR", groupby=True),
+            ],
+            metrics=[],
+        )
+        session.add(database)
+        session.add(table)
+        session.flush()
+
+        command = ChartDataCommand(
+            QueryContextFactory().create(
+                datasource={"type": "table", "id": table.id},
+                queries=[{"columns": ["dropped_col"], "metrics": [], "row_limit": 10}],
+                result_format=ChartDataResultFormat.JSON,
+                result_type=ChartDataResultType.FULL,
+            )
+        )
+        api = ChartDataRestApi()
+
+        with app.test_request_context("/api/v1/chart/data"):
+            authorized = api._get_data_response(command)
+        body = json.loads(authorized.get_data(as_text=True))
+        assert authorized.status_code == 400
+        assert "dropped_col" in body["message"]
+        assert [error["error_type"] for error in body["errors"]] == [
+            "COLUMN_DOES_NOT_EXIST_ERROR"
+        ]
+        assert body["errors"][0]["extra"]["issue_codes"]
+
+        with (
+            app.test_request_context("/api/v1/chart/data"),
+            patch(
+                "superset.security.SupersetSecurityManager.is_guest_user",
+                return_value=True,
+            ),
+        ):
+            guest = api._get_data_response(command)
+        assert guest.status_code == 400
+        assert "dropped_col" not in guest.get_data(as_text=True)
+        assert json.loads(guest.get_data(as_text=True))["message"] == str(
+            GENERIC_ERROR_MESSAGE
+        )
+
+
 def test_send_chart_response_pairs_each_timing_with_its_query(
     app: SupersetApp,
 ) -> None:

@@ -63,6 +63,7 @@ class QueryCacheManager:
         rejected_filter_columns: list[Column] | None = None,
         status: str | None = None,
         error_message: str | None = None,
+        errors: list[dict[str, Any]] | None = None,
         is_loaded: bool = False,
         stacktrace: str | None = None,
         is_cached: bool | None = None,
@@ -80,6 +81,7 @@ class QueryCacheManager:
         self.rejected_filter_columns = rejected_filter_columns or []
         self.status = status
         self.error_message = error_message
+        self.errors = errors or []
 
         self.is_loaded = is_loaded
         self.stacktrace = stacktrace
@@ -118,6 +120,7 @@ class QueryCacheManager:
             self.applied_filter_columns = query_result.applied_filter_columns
             self.rejected_filter_columns = query_result.rejected_filter_columns
             self.error_message = query_result.error_message
+            self.errors = query_result.errors
             self.df = query_result.df
             self.sql_rowcount = query_result.sql_rowcount
             self.semantic_cache_status = query_result.semantic_cache_status

@@ -90,6 +90,7 @@ from superset.utils.download_reason import check_download_reason
 from superset.utils.error_sanitization import (
     redact_sensitive_query_fields,
     sanitize_error_message,
+    sanitize_superset_errors,
 )
 from superset.utils.timing_metrics import (
     emit_pre_handler_timer,
@@ -859,8 +860,18 @@ class ChartDataRestApi(ChartRestApi):
                 result = command.execute(force_cached=force_cached)
         except ChartDataCacheLoadError as exc:
             return self.response_422(message=sanitize_error_message(exc.message))
+        except ChartDataQueryFailedError as exc:
+            message = sanitize_error_message(exc.message)
+            if not exc.errors:
+                return self.response_400(message=message)
+            return self.response(
+                400,
+                message=message,
+                errors=[
+                    error.to_dict() for error in sanitize_superset_errors(exc.errors)
+                ],
+            )
         except (
-            ChartDataQueryFailedError,
             SemanticLayerQueryRejectedError,
             QueryObjectValidationError,
         ) as exc:
