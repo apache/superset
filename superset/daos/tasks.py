@@ -426,6 +426,18 @@ class TaskDAO(BaseDAO[Task]):
         if not task:
             return None
 
+        # The worker changes status without the cancel lock: re-read the row under
+        # FOR UPDATE so the status checked here is current and the worker's
+        # conditional updates wait for (and then see) this transition.
+        db.session.flush()
+        task = (
+            db.session.query(Task)
+            .filter(Task.id == task.id)
+            .with_for_update()
+            .populate_existing()
+            .one()
+        )
+
         # Already aborting - idempotent success
         if task.status == TaskStatus.ABORTING.value:
             logger.info("Task %s is already aborting", task_uuid)
