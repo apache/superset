@@ -15632,6 +15632,9 @@ msgstr ""
 msgid "The dataset has been saved"
 msgstr ""
 
+msgid "The dataset may be out of sync with its source table. Open the dataset and use \"Sync columns from source\" to review what changed."
+msgstr ""
+
 msgid "The dataset uses a catalog that this connection does not allow. Use the connection's default catalog, or ask an administrator to enable access to the required catalog."
 msgstr ""
 
