@@ -382,6 +382,15 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
     """
     if not celery_task_id:
         return
+    # Refresh under the row lock so a concurrent subscription join committed
+    # since pickup is not overwritten by the whole-blob write below.
+    (
+        db.session.query(type(task))
+        .filter(type(task).id == task.id)
+        .with_for_update()
+        .populate_existing()
+        .one()
+    )
     task.update_framework_private({"celery_task_id": celery_task_id})
     # One-shot write at pickup, outside the lifecycle transaction below.
     db.session.commit()  # pylint: disable=consider-using-transaction
