@@ -23,6 +23,7 @@ import backoff
 import requests
 from flask import current_app
 from flask_babel import gettext as __
+from urllib3.exceptions import NewConnectionError
 
 from superset import feature_flag_manager
 from superset.reports.models import ReportRecipientType
@@ -57,6 +58,17 @@ def _sanitize_for_log(text: str) -> str:
     return text.translate(
         {c: f"\\x{c:02x}" for c in [*range(0x20), 0x7F] if c not in (0x09,)}
     )
+
+
+def _delivery_may_have_happened(ex: Exception) -> bool:
+    # Only retry when the POST provably never reached the target.
+    cause = ex.__cause__
+    if isinstance(cause, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(cause, requests.exceptions.ConnectionError) and cause.args:
+        reason = getattr(cause.args[0], "reason", cause.args[0])
+        return not isinstance(reason, NewConnectionError)
+    return True
 
 
 class WebhookNotification(BaseNotification):
@@ -189,6 +201,7 @@ class WebhookNotification(BaseNotification):
         # jitter sleeps (<=10s then <=20s). factor is kept at 10 so
         # legitimately-transient 5xx targets are not abandoned early.
         max_time=120,
+        giveup=_delivery_may_have_happened,
     )
     @statsd_gauge("reports.webhook.send")
     def send(self) -> None:

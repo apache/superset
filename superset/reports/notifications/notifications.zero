@@ -1,0 +1,16 @@
+superset/reports/notifications in apache/superset
+
+What must hold:
+
+1. Once any recipient of an execution may have received its notification, that window's content is never sent
+   again. The whole execution is not retried, and working-timeout recovery records ERROR without delivering
+   anything.
+2. A webhook post whose outcome is unknown (timeout or reset after the request was sent, or a 5xx reply) is
+   not sent again within the same execution, unless the payload carries a stable execution id the receiver can
+   use to drop duplicates.
+
+What we assume:
+
+3. SMTP, Slack, Teams and webhook endpoints may accept a message and still lose or delay the response. None of
+   them deduplicates on any key this code sends, so a send with an unknown outcome may or may not have been
+   delivered.
