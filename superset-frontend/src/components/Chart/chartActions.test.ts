@@ -32,6 +32,10 @@ import {
   AnnotationSourceType,
   AnnotationStyle,
 } from '@superset-ui/core';
+import {
+  MultiDatasetValidationError,
+  prepareMultiDatasetRequests,
+} from '@superset-ui/plugin-chart-echarts';
 import * as toastActions from 'src/components/MessageToasts/actions';
 import * as exploreUtils from 'src/explore/exploreUtils';
 import * as actions from 'src/components/Chart/chartAction';
@@ -87,6 +91,15 @@ jest.mock('@superset-ui/core', () => ({
   getChartBuildQueryRegistry: jest.fn(),
 }));
 
+jest.mock('@superset-ui/plugin-chart-echarts', () => ({
+  ...jest.requireActual('@superset-ui/plugin-chart-echarts'),
+  prepareMultiDatasetRequests: jest.fn(),
+}));
+
+const mockedPrepareMultiDatasetRequests =
+  prepareMultiDatasetRequests as jest.MockedFunction<
+    typeof prepareMultiDatasetRequests
+  >;
 const mockedGetChartMetadataRegistry =
   getChartMetadataRegistry as jest.MockedFunction<
     typeof getChartMetadataRegistry
@@ -887,4 +900,116 @@ test('exploreJSON aborts a query already running for a chart that turns out to h
   // rather than overwriting the access error.
   expect(pending.signal.aborted).toBe(true);
   expect(dispatchMock.mock.calls[0][0].type).toBe(actions.CHART_UPDATE_FAILED);
+});
+
+// Mixed Timeseries charts whose Query B has its own dataset are checked before
+// anything is sent to the backend.
+const multiDatasetFormData = {
+  viz_type: 'mixed_timeseries',
+  datasource: '1__table',
+  use_secondary_dataset: true,
+  datasource_b: '2__table',
+  slice_id: 11,
+} as unknown as QueryFormData;
+
+const runMultiDatasetExploreJSON = async (
+  dispatchMock: jest.Mock,
+): Promise<unknown[]> => {
+  mockedPrepareMultiDatasetRequests.mockClear();
+  const charts: Record<string, { queryController?: AbortController }> = {};
+  // Mimic the store: the controller stored by `chartUpdateStarted` is what
+  // tells `exploreJSON` the run is still the latest one for the chart.
+  dispatchMock.mockImplementation(action => {
+    if (action?.type === actions.CHART_UPDATE_STARTED) {
+      charts[action.key] = { queryController: action.queryController };
+    }
+  });
+  const getState = jest.fn(() => ({
+    charts,
+    explore: {},
+    datasources: {},
+    common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+  }));
+  return actions.exploreJSON(
+    multiDatasetFormData,
+    false,
+    undefined,
+    11,
+  )(
+    dispatchMock as unknown as actions.ChartThunkDispatch,
+    getState as unknown as () => actions.RootState,
+    undefined,
+  );
+};
+
+test('exploreJSON reports an incompatible Query B dataset as a chart error without querying', async () => {
+  mockedPrepareMultiDatasetRequests.mockRejectedValueOnce(
+    new MultiDatasetValidationError([
+      'Dataset B has no column "ds".',
+      'Time grain is not supported.',
+    ]),
+  );
+  const dispatchMock = jest.fn();
+  const buildPayloadSpy = jest.spyOn(exploreUtils, 'buildV1ChartDataPayload');
+
+  try {
+    const result = await runMultiDatasetExploreJSON(dispatchMock);
+
+    expect(result).toEqual([]);
+    expect(buildPayloadSpy).not.toHaveBeenCalled();
+    const failure = dispatchMock.mock.calls
+      .map(([action]) => action)
+      .find(action => action.type === actions.CHART_UPDATE_FAILED);
+    expect(failure).toBeDefined();
+    expect(failure.key).toBe(11);
+    expect(failure.queriesResponse[0].error).toBe(
+      'Dataset B has no column "ds". Time grain is not supported.',
+    );
+    expect(failure.queriesResponse[0].errors[0].error_type).toBe(
+      'GENERIC_COMMAND_ERROR',
+    );
+  } finally {
+    buildPayloadSpy.mockRestore();
+  }
+});
+
+test('exploreJSON reports a Query B dataset that cannot be loaded as a chart error', async () => {
+  mockedPrepareMultiDatasetRequests.mockRejectedValueOnce(
+    new Error('network down'),
+  );
+  const dispatchMock = jest.fn();
+  const buildPayloadSpy = jest.spyOn(exploreUtils, 'buildV1ChartDataPayload');
+
+  try {
+    await runMultiDatasetExploreJSON(dispatchMock);
+
+    expect(buildPayloadSpy).not.toHaveBeenCalled();
+    const failure = dispatchMock.mock.calls
+      .map(([action]) => action)
+      .find(action => action.type === actions.CHART_UPDATE_FAILED);
+    expect(failure.queriesResponse[0].error).toBe(
+      'Could not check the Query B dataset.',
+    );
+  } finally {
+    buildPayloadSpy.mockRestore();
+  }
+});
+
+test('exploreJSON queries the chart when the Query B dataset checks pass', async () => {
+  mockedPrepareMultiDatasetRequests.mockResolvedValueOnce(
+    {} as Awaited<ReturnType<typeof prepareMultiDatasetRequests>>,
+  );
+  const dispatchMock = jest.fn();
+  const buildPayloadSpy = jest
+    .spyOn(exploreUtils, 'buildV1ChartDataPayload')
+    .mockRejectedValue(new Error('stop after dispatch'));
+
+  try {
+    await runMultiDatasetExploreJSON(dispatchMock);
+
+    expect(mockedPrepareMultiDatasetRequests).toHaveBeenCalledTimes(1);
+    expect(buildPayloadSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    buildPayloadSpy.mockRestore();
+  }
 });
