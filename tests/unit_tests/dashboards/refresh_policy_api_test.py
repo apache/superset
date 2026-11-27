@@ -133,6 +133,56 @@ def error_codes(response: Any) -> list[tuple[str, str]]:
     return [(error["field"], error["code"]) for error in response.json["errors"]]
 
 
+@pytest.mark.parametrize("method", ["put", "copy", "post"])
+@pytest.mark.parametrize(
+    "limit, bound, enabled, rejected",
+    [
+        (0, 60, True, False),
+        (300, 60, True, True),
+        (300, 300, True, False),
+        (300, 1800, True, False),
+        (300, 60, False, False),
+    ],
+)
+def test_api_enforces_administrator_minimum(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    limit: int,
+    bound: int,
+    enabled: bool,
+    rejected: bool,
+) -> None:
+    """Apply the configured minimum on all three API write routes."""
+    from superset.extensions import feature_flag_manager
+
+    dashboard = make_dashboard({"auto_refresh_policy": VALID_POLICY})
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    policy = {"maximum_refresh_interval": bound}
+    metadata = {"auto_refresh_policy": policy}
+    if method == "post":
+        response = post(client, metadata)
+    else:
+        write = put if method == "put" else copy
+        response = write(client, dashboard, metadata)
+    if rejected:
+        assert response.status_code == 422
+        assert error_codes(response) == [(MAX, "invalid_boundary")]
+        assert put(client, dashboard, {}, dashboard_title="renamed").status_code == 200
+        assert stored(dashboard)["auto_refresh_policy"] == VALID_POLICY
+    else:
+        assert response.status_code == (201 if method == "post" else 200)
+        if method == "put":
+            assert stored(dashboard)["auto_refresh_policy"] == policy
+
+
 @pytest.mark.parametrize("policy", [{}, {"auto_refresh_policy": None}])
 @pytest.mark.parametrize("frequency", ["60", 60.5, -5, 45])
 def test_no_policy_behaves_as_before(

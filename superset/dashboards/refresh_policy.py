@@ -332,10 +332,12 @@ def check_refresh_policy(  # noqa: C901
     # an invalid switch counts as the default (allowed)
     allowed = policy.get("auto_refresh_allowed") is not False
     standard = get_standard_refresh_intervals()
-    check_list = (
-        not shape_only
-        and allowed
-        and not same_json_type_and_value(policy, stored_policy)
+    changed_policy = not shape_only and not same_json_type_and_value(
+        policy, stored_policy
+    )
+    check_list = changed_policy and allowed
+    refresh_limit = current_app.config.get(
+        "SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT", 0
     )
 
     valid: dict[str, int] = {}
@@ -348,6 +350,16 @@ def check_refresh_policy(  # noqa: C901
                 field,
                 "invalid_boundary",
                 __("Use a whole number of seconds."),
+            )
+        elif changed_policy and refresh_limit and seconds < refresh_limit:
+            add(
+                field,
+                "invalid_boundary",
+                __(
+                    "The interval must be at least the administrator's minimum "
+                    "of %(interval)s.",
+                    interval=_format_bound(refresh_limit),
+                ),
             )
         elif check_list and seconds not in standard:
             add(

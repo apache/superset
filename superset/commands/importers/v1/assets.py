@@ -16,10 +16,11 @@
 # under the License.
 from typing import Any, Optional
 
+from flask import current_app
 from marshmallow import Schema
 from marshmallow.exceptions import ValidationError
 
-from superset import db, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.annotation_layers.schemas import ImportV1AnnotationLayerSchema
 from superset.charts.schemas import ImportV1ChartSchema
 from superset.commands.annotation_layer.importers.v1.utils import (
@@ -49,6 +50,7 @@ from superset.commands.importers.v1.utils import (
 from superset.commands.query.importers.v1.utils import import_saved_query
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
+from superset.dashboards.refresh_policy import POLICY_KEY
 from superset.dashboards.schemas import ImportV1DashboardSchema
 from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
@@ -80,6 +82,27 @@ def _on_import_error(ex: Exception) -> None:
     """
     if isinstance(ex, (SemanticReferenceError, ImportFailedError, ForbiddenError)):
         raise ex
+    if (
+        isinstance(ex, CommandInvalidError)
+        and is_feature_enabled("AUTO_REFRESH_POLICY")
+        and current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
+    ):
+        policy_errors = {}
+        for filename, fields in ex.normalized_messages().items():
+            if not filename.startswith("dashboards/") or not isinstance(fields, dict):
+                continue
+            metadata_errors = fields.get("metadata")
+            if not isinstance(metadata_errors, dict):
+                continue
+            errors = {
+                field: messages
+                for field, messages in metadata_errors.items()
+                if field == POLICY_KEY or field.startswith(f"{POLICY_KEY}.")
+            }
+            if errors:
+                policy_errors[filename] = {"metadata": errors}
+        if policy_errors:
+            raise CommandInvalidError(str(ex), [ValidationError(policy_errors)]) from ex
     on_error(ex, catches=(Exception,), reraise=ImportFailedError)
 
 

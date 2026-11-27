@@ -133,6 +133,44 @@ def test_schema_checks_against_no_stored_policy(mocker: MockerFixture) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "endpoint, upload_key, bundle_type",
+    [
+        ("/api/v1/dashboard/import/", "formData", "Dashboard"),
+        ("/api/v1/assets/import/", "bundle", "assets"),
+    ],
+)
+def test_import_rejects_bound_below_administrator_minimum(
+    schema: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    endpoint: str,
+    upload_key: str,
+    bundle_type: str,
+) -> None:
+    """Both v1 import routes report the below-minimum policy field."""
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    response = client.post(
+        endpoint,
+        data={
+            upload_key: (
+                bundle(bundle_type, config({"minimum_refresh_interval": 60})),
+                "export.zip",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    extra = response.json["errors"][0]["extra"]
+    assert extra[FILE]["metadata"] == {
+        MIN: ["The interval must be at least the administrator's minimum of 5 minutes."]
+    }
+    assert db.session.query(Dashboard).count() == 0
+
+
 def test_dashboard_import_endpoint_rejects_an_invalid_policy(
     schema: Session, client: Any, full_api_access: None
 ) -> None:

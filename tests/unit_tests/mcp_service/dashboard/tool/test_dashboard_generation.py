@@ -30,6 +30,7 @@ from unittest.mock import Mock, patch
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
+from flask import current_app
 
 from superset import security_manager
 from superset.mcp_service.app import mcp
@@ -2588,13 +2589,34 @@ async def test_generate_dashboard_literal_less_than_storage_round_trip(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "limit, metadata, field",
+    [
+        (
+            0,
+            {
+                "auto_refresh_policy": {"auto_refresh_allowed": False},
+                "refresh_frequency": 60,
+            },
+            "refresh_frequency",
+        ),
+        (
+            300,
+            {"auto_refresh_policy": {"minimum_refresh_interval": 60}},
+            "auto_refresh_policy.minimum_refresh_interval",
+        ),
+    ],
+)
 async def test_generate_dashboard_rejects_invalid_refresh_policy(
-    mcp_server: FastMCP,
+    mcp_server: FastMCP, limit: int, metadata: dict[str, Any], field: str
 ) -> None:
     """Invalid policy metadata is rejected before creating the dashboard."""
     from superset.extensions import feature_flag_manager
 
     with (
+        patch.dict(
+            current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
+        ),
         patch.dict(feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}),
         patch("superset.db.session") as session,
         patch("superset.daos.dashboard.DashboardDAO.find_by_id") as find,
@@ -2609,14 +2631,11 @@ async def test_generate_dashboard_rejects_invalid_refresh_policy(
                 {
                     "request": {
                         "chart_ids": [1],
-                        "json_metadata_overrides": {
-                            "auto_refresh_policy": {"auto_refresh_allowed": False},
-                            "refresh_frequency": 60,
-                        },
+                        "json_metadata_overrides": metadata,
                     }
                 },
             )
-        assert "refresh_frequency" in result.structured_content["error"]
+        assert field in result.structured_content["error"]
         dashboard_cls.assert_not_called()
         session.add.assert_not_called()
 

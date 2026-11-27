@@ -15037,6 +15037,10 @@ msgstr ""
 msgid "The `%(operation)s` post-processing operation references a column or level that is not in the query result: %(name)s"
 msgstr ""
 
+#, python-format
+msgid "The administrator sets a minimum refresh interval of %s."
+msgstr ""
+
 msgid "The affected charts or dashboards changed. Review the updated impact and type DELETE again to continue."
 msgstr ""
 
@@ -15386,6 +15390,10 @@ msgid "The image URL of the icon to display for GeoJSON points. Note that the im
 msgstr ""
 
 msgid "The initial level (depth) of the tree. If set as -1 all nodes are expanded."
+msgstr ""
+
+#, python-format
+msgid "The interval must be at least the administrator's minimum of %(interval)s."
 msgstr ""
 
 msgid "The layer attribution"

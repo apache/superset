@@ -17,6 +17,7 @@
  * under the License.
  */
 import { RefObject, useEffect, useMemo, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { Alert } from '@apache-superset/core/components';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
@@ -30,6 +31,7 @@ import {
   Typography,
 } from '@superset-ui/core/components';
 import { ModalFormField } from 'src/components/Modal';
+import { RootState } from 'src/dashboard/types';
 import { RefreshFrequencySelect } from '../../RefreshFrequency/RefreshFrequencySelect';
 import {
   formatBound,
@@ -117,6 +119,14 @@ const RefreshSection = ({
   minimumRef,
   maximumRef,
 }: RefreshSectionProps) => {
+  const configuredLimit = useSelector(
+    (state: RootState) =>
+      state.dashboardInfo?.common?.conf
+        ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT ??
+      state.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
+  );
+  const refreshLimit =
+    policyEnabled && typeof configuredLimit === 'number' ? configuredLimit : 0;
   const policyOn = isPolicyOn(policy);
   const policyObject = isPlainObject(policy) ? policy : undefined;
   const allowed = isRefreshPolicyAllowed(policy);
@@ -247,6 +257,7 @@ const RefreshSection = ({
     const otherKey = key === MINIMUM_KEY ? MAXIMUM_KEY : MINIMUM_KEY;
     const bound = policyObject?.[key];
     const seconds = getBoundSeconds(bound);
+    const belowLimit = seconds !== null && seconds < refreshLimit;
     const otherSeconds = getBoundSeconds(policyObject?.[otherKey]);
     const isSet = bound !== undefined && bound !== null;
     const isStale =
@@ -268,9 +279,12 @@ const RefreshSection = ({
       { value: NO_LIMIT, label: t('No limit') },
       ...[
         ...standardOptions.filter(
-          option => option.value !== seconds && fitsOther(option.value),
+          option =>
+            option.value >= refreshLimit &&
+            option.value !== seconds &&
+            fitsOther(option.value),
         ),
-        ...(seconds !== null
+        ...(seconds !== null && !belowLimit
           ? [
               {
                 value: seconds,
@@ -303,6 +317,7 @@ const RefreshSection = ({
             ariaLabel={label}
             options={options}
             value={value}
+            labelRender={belowLimit ? () => formatBound(seconds) : undefined}
             sortComparator={() => 0}
             disabled={!policyObject || !allowed}
             onChange={(next: number | string) =>
@@ -374,6 +389,14 @@ const RefreshSection = ({
         <Col span={12}>{boundField(MINIMUM_KEY)}</Col>
         <Col span={12}>{boundField(MAXIMUM_KEY)}</Col>
       </Row>
+      {refreshLimit > 0 && (
+        <HelperText type="secondary">
+          {t(
+            'The administrator sets a minimum refresh interval of %s.',
+            formatBound(refreshLimit),
+          )}
+        </HelperText>
+      )}
       {policyObject && !allowed && (
         <HelperText type="secondary">
           {t(

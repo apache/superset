@@ -18,6 +18,7 @@ from io import BytesIO
 from typing import Any
 
 import pytest
+from flask import current_app
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -92,18 +93,32 @@ def history() -> list[dict[str, Any]]:
     return [{"dashboard_id": row.dashboard_id, **json.loads(row.json)} for row in rows]
 
 
-def test_v0_rejects_an_invalid_policy_before_writing(schema: Session) -> None:
+@pytest.mark.parametrize(
+    "limit, bound, message",
+    [
+        (0, 45, "45 seconds isn't a standard interval. Select one from the list."),
+        (
+            300,
+            60,
+            "The interval must be at least the administrator's minimum of 5 minutes.",
+        ),
+    ],
+)
+def test_v0_rejects_an_invalid_policy_before_writing(
+    schema: Session, mocker: MockerFixture, limit: int, bound: int, message: str
+) -> None:
     """Check v0 rejects an invalid policy before writing."""
-    bad = {"minimum_refresh_interval": 45}
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
+    )
+    bad = {"minimum_refresh_interval": bound}
     with pytest.raises(CommandInvalidError) as excinfo:
         ImportDashboardsCommand({FILE: export(bad, 10, with_dataset=True)}).run()
 
     assert excinfo.value.normalized_messages() == {
         FILE: {
             "json_metadata": {
-                "auto_refresh_policy.minimum_refresh_interval": [
-                    "45 seconds isn't a standard interval. Select one from the list."
-                ],
+                "auto_refresh_policy.minimum_refresh_interval": [message],
             }
         }
     }

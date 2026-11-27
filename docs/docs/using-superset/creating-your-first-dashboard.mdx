@@ -656,6 +656,9 @@ Operators can enable `AUTO_REFRESH_POLICY` in `FEATURE_FLAGS`; it defaults to
 `False`. With the flag enabled, dashboard editors can use **Dashboard properties
 → Refresh settings → Use a refresh policy** to allow or prohibit auto-refresh and
 select optional shortest and longest intervals from `DASHBOARD_AUTO_REFRESH_INTERVALS`.
+When `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` is positive, both bounds
+must be at least that many seconds when you change the policy. You can still
+save unrelated dashboard changes if a saved bound is below the minimum.
 The shortest interval must not exceed the longest. “Don't refresh” remains
 available. Policy dashboards use standard intervals only; Custom remains available
 on dashboards without a policy.

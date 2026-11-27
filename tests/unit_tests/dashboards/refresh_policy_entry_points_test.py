@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from flask import current_app
 from pytest_mock import MockerFixture
 
 from superset.extensions import feature_flag_manager
@@ -35,6 +36,59 @@ def enable_policy(mocker: MockerFixture) -> None:
     mocker.patch.dict(
         feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
     )
+
+
+def test_mcp_update_rejects_bound_below_administrator_minimum(
+    mocker: MockerFixture,
+) -> None:
+    """MCP update identifies the rejected policy field."""
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _validate_update_request,
+    )
+
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    request = UpdateDashboardRequest(
+        identifier=1,
+        json_metadata_overrides={
+            "auto_refresh_policy": {"maximum_refresh_interval": 60}
+        },
+    )
+    error = _validate_update_request(Dashboard(json_metadata="{}"), request)
+    assert error is not None
+    assert error.error_type == "InvalidRefreshPolicy"
+    assert error.error.startswith("auto_refresh_policy.maximum_refresh_interval:")
+
+
+def test_restore_rejects_bound_below_administrator_minimum(
+    mocker: MockerFixture,
+) -> None:
+    """Restore rejects a new below-minimum bound before reverting."""
+    from superset.commands.dashboard.exceptions import (
+        DashboardRefreshPolicyInvalidError,
+    )
+    from superset.versioning.restore import restore_version
+
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    dashboard = Dashboard(id=1, uuid=uuid4(), json_metadata="{}")
+    target = MagicMock(
+        json_metadata=json.dumps(
+            {"auto_refresh_policy": {"minimum_refresh_interval": 60}}
+        )
+    )
+    mocker.patch(
+        "superset.versioning.restore._find_target_version", return_value=target
+    )
+    with pytest.raises(DashboardRefreshPolicyInvalidError) as excinfo:
+        restore_version(Dashboard, dashboard.uuid, 1, entity=dashboard)
+    assert "json_metadata.auto_refresh_policy.minimum_refresh_interval" in (
+        excinfo.value.normalized_messages()
+    )
+    target.revert.assert_not_called()
 
 
 @pytest.mark.parametrize("enabled", [True, False])

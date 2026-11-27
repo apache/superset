@@ -136,6 +136,57 @@ const radioLabels = (groupName: string) =>
     .getAllByRole('radio')
     .map(radio => radio.closest('label')?.textContent);
 
+test.each([
+  ['Shortest interval', 0, true],
+  ['Longest interval', 0, true],
+  ['Shortest interval', 300, true],
+  ['Longest interval', 300, true],
+  ['Shortest interval', 300, false],
+  ['Longest interval', 300, false],
+])(
+  '%s options with administrator minimum %s and policy flag %s',
+  async (bound, limit, enabled) => {
+    render(
+      <RefreshSection
+        policyEnabled={enabled}
+        policy={enabled ? {} : undefined}
+        refreshFrequency={0}
+        onRefreshFrequencyChange={jest.fn()}
+        adminList={DEFAULT_LIST}
+      />,
+      {
+        useRedux: true,
+        initialState: {
+          common: {
+            conf: { SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: limit },
+          },
+        },
+      },
+    );
+    const minimum = screen.queryByText(
+      'The administrator sets a minimum refresh interval of 5 minutes.',
+    );
+    if (!enabled) {
+      expect(
+        screen.queryByRole('combobox', { name: bound }),
+      ).not.toBeInTheDocument();
+      expect(minimum).not.toBeInTheDocument();
+      return;
+    }
+    const options = await openOptions(bound);
+    expect(options).toEqual(
+      expect.arrayContaining(['5 minutes', '30 minutes']),
+    );
+    if (limit) {
+      expect(minimum).toBeInTheDocument();
+      expect(options).not.toContain('1 minute');
+    } else {
+      expect(minimum).not.toBeInTheDocument();
+      expect(options).toContain('1 minute');
+    }
+  },
+);
+
 test('policy off shows the existing Refresh frequency select with Custom', async () => {
   setup({ refresh_frequency: 45 });
   const policySwitch = await screen.findByRole('switch', {

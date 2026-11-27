@@ -52,6 +52,45 @@ def without(value: int) -> list[list[Any]]:
 
 
 @pytest.mark.parametrize(
+    "bound", ["minimum_refresh_interval", "maximum_refresh_interval"]
+)
+@pytest.mark.parametrize(
+    "limit, seconds, enabled, unchanged, rejected",
+    [
+        (0, 60, True, False, False),
+        (300, 60, True, False, True),
+        (300, 300, True, False, False),
+        (300, 1800, True, False, False),
+        (300, 60, False, False, False),
+        (300, 60, True, True, False),
+    ],
+)
+def test_administrator_minimum(
+    mocker: MockerFixture,
+    bound: str,
+    limit: int,
+    seconds: int,
+    enabled: bool,
+    unchanged: bool,
+    rejected: bool,
+) -> None:
+    """Check both changed bounds against the configured minimum."""
+    mocker.patch(
+        "superset.dashboards.refresh_policy.is_feature_enabled", return_value=enabled
+    )
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
+    )
+    policy = {bound: seconds}
+    errors = check_refresh_policy(
+        {POLICY: policy}, policy.copy() if unchanged else None
+    )
+    assert codes(errors) == (
+        [(f"{POLICY}.{bound}", "invalid_boundary")] if rejected else []
+    )
+
+
+@pytest.mark.parametrize(
     "intervals, expected",
     [
         (
