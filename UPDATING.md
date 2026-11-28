@@ -135,10 +135,13 @@ assists people when migrating to a new version.
   including the datetime column a Custom SQL x-axis reads; a temporal groupby
   of a table, pivot table or box plot is not one. A dashboard time range
   replaces the `TEMPORAL_RANGE` filter on that column, or else fills the chart's
-  unbounded time filter, or else is added as a filter on a temporal x-axis;
-  filters on other datetime columns keep their own ranges, also in Drill to
-  Detail and in time comparison queries, which compare the time column chosen
-  the same way. A time x-axis cross-filter's range replaces the ranges on the
+  unbounded time filter (or one already holding the range), or else is added as
+  a filter on a temporal x-axis; filters on other datetime columns keep their
+  own ranges, also in Drill to Detail. Time comparison queries compare the time
+  column chosen the same way and, when the query has a time range, keep other
+  datetime columns' ranges; without one (e.g. in Explore) they handle
+  `TEMPORAL_RANGE` filters as before, so a date-range comparison drops all of
+  them. A time x-axis cross-filter's range replaces the ranges on the
   cross-filtered column only. Without a time range, a chart with a temporal
   x-axis takes its time bounds only from a filter on that x-axis, no longer
   from another datetime column. Charts with no known time column still apply a

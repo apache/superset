@@ -39,6 +39,7 @@ from superset.models.core import Database
 from superset.models.slice import Slice
 from superset.semantic_layers.mapper import _get_time_filter, ValidatedQueryObject
 from superset.superset_typing import AdhocColumn
+from superset.utils import json as superset_json
 from superset.utils.cache import generate_cache_key
 from superset.utils.core import QueryObjectFilterClause
 
@@ -1923,3 +1924,262 @@ def test_custom_sql_axis_over_no_datetime_column_bounds_the_main_one(
 ) -> None:
     """An axis reading no datetime column keeps the main column's bound."""
     assert _custom_sql_axis_where("value / 10", [], shape) == _DS_2024
+
+
+_T = "2004-01-01 : 2005-01-01"
+_COUNT: dict[str, str] = {
+    "expressionType": "SQL",
+    "sqlExpression": "COUNT(*)",
+    "label": "count",
+}
+
+
+def _flt(col: str, val: str, **extra: Any) -> dict[str, Any]:
+    return {"col": col, "op": "TEMPORAL_RANGE", "val": val, **extra}
+
+
+def _axis(expression: str) -> dict[str, str]:
+    return {"columnType": "BASE_AXIS", "sqlExpression": expression, "label": "x"}
+
+
+def _custom(expression: str) -> dict[str, str]:
+    return {"expressionType": "SQL", "sqlExpression": expression, "label": "x"}
+
+
+def _physical(column: str) -> dict[str, str]:
+    return {"columnType": "BASE_AXIS", "sqlExpression": column, "label": column}
+
+
+def _dashboard(**form_data: Any) -> dict[str, Any]:
+    return {"extra_form_data": {"time_range": _T}, **form_data}
+
+
+_BUCKET = "2004-03-01 00:00:00 : 2004-04-01 00:00:00"
+
+# (query, form_data) shapes whose time range the factory rewrites.
+_REWRITE_SHAPES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+    "table": (
+        {
+            "columns": ["country"],
+            "filters": [
+                _flt("created_at", "No filter"),
+                _flt("updated_at", "2003-01-01 : 2004-06-01"),
+            ],
+        },
+        _dashboard(viz_type="table"),
+    ),
+    "table totals": (
+        {
+            "columns": [],
+            "filters": [
+                _flt("created_at", "No filter"),
+                _flt("updated_at", "2003-01-01 : 2004-06-01"),
+            ],
+        },
+        _dashboard(viz_type="table"),
+    ),
+    "categorical x-axis": (
+        {
+            "columns": [_physical("country")],
+            "filters": [
+                _flt("created_at", "No filter"),
+                _flt("updated_at", "2003-01-01 : 2004-06-01"),
+            ],
+        },
+        _dashboard(x_axis="country"),
+    ),
+    "temporal x-axis with its filter": (
+        {
+            "columns": [_physical("ds")],
+            "filters": [
+                _flt("ds", "No filter"),
+                _flt("created_at", "2003-01-01 : 2004-06-01"),
+            ],
+        },
+        _dashboard(x_axis="ds"),
+    ),
+    "temporal x-axis without its filter": (
+        {
+            "columns": [_physical("ds")],
+            "filters": [_flt("created_at", "2003-01-01 : 2004-06-01")],
+        },
+        _dashboard(x_axis="ds"),
+    ),
+    "custom sql one column": (
+        {"columns": [_axis("DATE(created_at)")], "filters": []},
+        _dashboard(x_axis=_custom("DATE(created_at)")),
+    ),
+    "custom sql one column, main unbounded": (
+        {"columns": [_axis("DATE(created_at)")], "filters": [_flt("ds", "No filter")]},
+        _dashboard(x_axis=_custom("DATE(created_at)")),
+    ),
+    "custom sql one column, main saved": (
+        {
+            "columns": [_axis("DATE(created_at)")],
+            "filters": [_flt("ds", "2003-01-01 : 2004-06-01")],
+        },
+        _dashboard(x_axis=_custom("DATE(created_at)")),
+    ),
+    "custom sql several columns": (
+        {
+            "columns": [_axis("COALESCE(created_at, ds)")],
+            "filters": [_flt("updated_at", "2000-01-01 : 2001-01-01")],
+        },
+        _dashboard(x_axis=_custom("COALESCE(created_at, ds)")),
+    ),
+    "custom sql no datetime column": (
+        {"columns": [_axis("value / 10")], "filters": []},
+        _dashboard(x_axis=_custom("value / 10")),
+    ),
+    "cross-filter": (
+        {
+            "columns": [_physical("created_at")],
+            "time_range": _BUCKET,
+            "filters": [
+                _flt("ds", "2000-01-01 : 2001-01-01"),
+                _flt("created_at", "Last year"),
+                _flt("ds", _BUCKET, isExtra=True),
+            ],
+        },
+        {
+            "x_axis": "created_at",
+            "extra_form_data": {
+                "filters": [_flt("ds", _BUCKET)],
+                "time_range": _BUCKET,
+            },
+        },
+    ),
+    "time column override": (
+        {
+            "columns": [_physical("ds")],
+            "granularity": "created_at",
+            "filters": [_flt("ds", "No filter")],
+        },
+        {
+            "x_axis": "ds",
+            "extra_form_data": {"granularity_sqla": "created_at", "time_range": _T},
+        },
+    ),
+    "drill to detail": (
+        {
+            "columns": ["country"],
+            "metrics": [],
+            "filters": [
+                _flt("ds", "No filter"),
+                _flt("created_at", "2003-01-01 : 2004-06-01"),
+            ],
+        },
+        _dashboard(x_axis="ds"),
+    ),
+    "drill to detail, custom sql axis": (
+        {"columns": ["country"], "metrics": [], "filters": [_flt("ds", "No filter")]},
+        _dashboard(x_axis=_custom("DATE(created_at)")),
+    ),
+}
+
+
+def _sync_and_rebuilt(
+    query: dict[str, Any], form_data: dict[str, Any]
+) -> list[tuple[list[dict[str, Any]], str, str | None]]:
+    """Build a query, then rebuild it as an async task does; describe both.
+
+    Each is described by its filters, its SQLite SQL and its cache key.
+    """
+    from superset.common.query_serialization import (
+        load_serialized_query,
+        serialize_query,
+    )
+
+    dataset = SqlaTable(
+        id=1,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            *(
+                TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+                for name in ("ds", "created_at", "updated_at")
+            ),
+            TableColumn(column_name="country", type="VARCHAR"),
+            TableColumn(column_name="value", type="INTEGER"),
+        ],
+        main_dttm_col="ds",
+    )
+    described: list[tuple[list[dict[str, Any]], str, str | None]] = []
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[{"metrics": [_COUNT], "time_range": _T, **deepcopy(query)}],
+            form_data=deepcopy(form_data),
+        )
+        rebuilt = load_serialized_query(
+            superset_json.loads(superset_json.dumps(serialize_query(context, 0)))
+        )
+        for each in (context, rebuilt):
+            query_object: QueryObject = each.queries[0]
+            query_object.validate()
+            described.append(
+                (
+                    [dict(flt) for flt in query_object.filter],
+                    dataset.get_query_str(query_object.to_dict()),
+                    each.query_cache_key(query_object),
+                )
+            )
+    return described
+
+
+@pytest.mark.parametrize("shape", list(_REWRITE_SHAPES))
+def test_async_rebuild_reproduces_the_time_range_rewrite(
+    app_context: None, shape: str
+) -> None:
+    """A query rebuilt from its serialized form gets the same filters, SQL and key."""
+    sync, rebuilt = _sync_and_rebuilt(*_REWRITE_SHAPES[shape])
+    assert rebuilt[0] == sync[0]
+    assert rebuilt[1] == sync[1]
+    assert rebuilt[2] == sync[2]
+
+
+@pytest.mark.parametrize(
+    ("shape", "kept"),
+    [
+        ("table", "updated_at >= '2003-01-01 00:00:00'"),
+        ("categorical x-axis", "updated_at >= '2003-01-01 00:00:00'"),
+    ],
+)
+def test_async_rebuild_keeps_another_columns_saved_range(
+    app_context: None, shape: str, kept: str
+) -> None:
+    """The range fills the unbounded time filter only, also when rebuilt."""
+    for _filters, sql, _key in _sync_and_rebuilt(*_REWRITE_SHAPES[shape]):
+        assert kept in sql
+        assert "updated_at >= '2004-01-01 00:00:00'" not in sql
+
+
+def test_async_rebuild_does_not_add_an_axis_bound(app_context: None) -> None:
+    """A range that filled the main column's time filter stays there when rebuilt."""
+    for _filters, sql, _key in _sync_and_rebuilt(
+        *_REWRITE_SHAPES["custom sql one column, main unbounded"]
+    ):
+        assert "ds >= '2004-01-01 00:00:00'" in sql
+        assert "created_at >=" not in sql
+
+
+def test_a_filter_holding_the_range_is_the_time_filter(app_context: None) -> None:
+    """A filter already holding the range takes it; others keep their own."""
+    shape: tuple[dict[str, Any], dict[str, Any]] = (
+        {
+            "columns": ["country"],
+            "filters": [
+                _flt("created_at", _T),
+                _flt("updated_at", "2003-01-01 : 2004-06-01"),
+            ],
+        },
+        _dashboard(viz_type="table"),
+    )
+    for filters, _sql, _key in _sync_and_rebuilt(*shape):
+        assert [(flt["col"], flt["val"]) for flt in filters] == [
+            ("created_at", _T),
+            ("updated_at", "2003-01-01 : 2004-06-01"),
+        ]

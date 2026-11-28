@@ -517,9 +517,9 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         time column (granularity) or x-axis, including a datetime column a
         Custom SQL x-axis reads, so other datetime columns keep their own
         ranges. Without such a filter and a time column, the range fills the
-        chart's unbounded ``TEMPORAL_RANGE`` filters, or else a filter added on a
-        temporal x-axis. When no such column is known, every ``TEMPORAL_RANGE``
-        filter takes the range.
+        chart's unbounded ``TEMPORAL_RANGE`` filters (or those already holding
+        it), or else a filter added on a temporal x-axis. When no such column is
+        known, every ``TEMPORAL_RANGE`` filter takes the range.
         """
         extra_form_data: object = (form_data or {}).get("extra_form_data")
         dashboard_time_override: bool = (
@@ -566,11 +566,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and not cross_filter_columns
             and not isinstance(granularity, str)
         ):
-            # An unbounded range is the chart's time filter awaiting a range.
+            # An unbounded range is the chart's time filter awaiting a range. A
+            # range it already holds marks it too, so that rebuilding the query
+            # from its rewritten filters (as async tasks do) targets it again.
             if unbounded := [
                 filter_object
                 for filter_object in temporal_filters
                 if _is_unbounded(filter_object.get("val"))
+                or filter_object.get("val") == query_object.time_range
             ]:
                 targets = unbounded
             elif (
