@@ -16,15 +16,22 @@
 # under the License.
 
 # pylint: disable=import-outside-toplevel
+import base64
+import gc
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
-from typing import Any, Callable
+from pathlib import Path
+from threading import Barrier, Event, Thread
+from typing import Any, Callable, Iterator
 
-import numpy
 import pandas as pd
 import pytest
+import sqlalchemy.exc
 from flask import current_app
+from flask_caching import Cache
+from freezegun import freeze_time
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 from sqlalchemy import (
@@ -35,9 +42,11 @@ from sqlalchemy import (
     select,
     Table as SqlalchemyTable,
 )
+from sqlalchemy.engine import Engine
 from sqlalchemy.engine.reflection import Inspector
-from sqlalchemy.engine.url import make_url
+from sqlalchemy.engine.url import make_url, URL
 from sqlalchemy.orm.session import Session
+from sqlalchemy.pool import QueuePool, SingletonThreadPool, StaticPool
 from sqlalchemy.sql import Select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -288,6 +297,25 @@ def test_dttm_sql_literal(
     assert SqlaTable(database=database).dttm_sql_literal(dttm, col) == result
 
 
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "postgresql://user:pass@host:notaport/db",
+        "not a SQLAlchemy URI",
+        "uninstalled_dialect://host/db",
+    ],
+)
+def test_connection_details_allow_uri_repair(app_context: None, uri: str) -> None:
+    """Broken saved connections serialize enough information for the URI editor."""
+    from superset.databases.schemas import DatabaseConnectionSchema
+
+    database = Database(database_name="db", sqlalchemy_uri=uri, extra="{}")
+    result = DatabaseConnectionSchema().dump(database)
+    assert result["parameters"] == {}
+    assert result["parameters_schema"] == {}
+    assert result["sqlalchemy_uri"] == uri
+
+
 def test_table_column_database() -> None:
     database = Database(database_name="db")
     assert TableColumn(database=database).database is database
@@ -348,6 +376,40 @@ def test_catalog_cache() -> None:
 
     assert database.catalog_cache_enabled
     assert database.catalog_cache_timeout == 10
+    assert not database.schema_cache_enabled
+    assert database.schema_cache_timeout is None
+
+
+@pytest.mark.parametrize("level", ["catalog", "schema", "table"])
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        (3600, 3600),
+        (0, 0),
+        ("3600", 3600),
+        ("0", 0),
+        (" 60", 60),
+        ("", None),
+        ("1h", None),
+        (None, None),
+    ],
+)
+def test_metadata_cache_timeout_legacy_values(
+    level: str, stored: object, expected: int | None
+) -> None:
+    """
+    Legacy string timeouts, stored by older database forms, are read as integers;
+    unparseable values fall back to the default timeout.
+    """
+    key = f"{level}_cache_timeout"
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="sqlite://",
+        extra=json.dumps({"metadata_cache_timeout": {key: stored}}),
+    )
+
+    assert getattr(database, f"{level}_cache_enabled")
+    assert getattr(database, key) == expected
 
 
 def test_get_default_catalog() -> None:
@@ -767,6 +829,301 @@ def test_engine_cache_evicted_on_update_and_delete(mocker: MockerFixture) -> Non
     # Both id=1 entries gone; id=2 entry untouched.
     assert not any(k[0] == 1 for k in _ENGINE_CACHE)
     assert any(k[0] == 2 for k in _ENGINE_CACHE)
+
+
+def test_engine_cache_eviction_survives_dispose_failure() -> None:
+    """
+    Evicted engines are disposed, and an engine that fails to dispose must not
+    interrupt the update or delete, nor keep the others from being disposed.
+    """
+    from unittest.mock import MagicMock
+
+    from superset.models.core import (
+        _ENGINE_CACHE,
+        _ENGINE_CACHE_LOCK,
+        _evict_engine_cache,
+    )
+
+    failing, healthy, other, shared = (
+        MagicMock(pool=MagicMock(spec=QueuePool)) for _ in range(4)
+    )
+    failing.dispose.side_effect = RuntimeError("boom")
+    # A single shared connection would be closed under its users by disposal.
+    shared.pool = MagicMock(spec=StaticPool)
+    with _ENGINE_CACHE_LOCK:
+        _ENGINE_CACHE.clear()
+        _ENGINE_CACHE[(1, "postgresql://old-host/db", "")] = failing
+        _ENGINE_CACHE[(1, "postgresql://new-host/db", "")] = healthy
+        _ENGINE_CACHE[(1, "postgresql://shared-host/db", "")] = shared
+        _ENGINE_CACHE[(2, "postgresql://other/db", "")] = other
+
+    db_instance = MagicMock()
+    db_instance.id = 1
+    try:
+        _evict_engine_cache(mapper=None, connection=None, target=db_instance)
+
+        failing.dispose.assert_called_once()
+        healthy.dispose.assert_called_once()
+        shared.dispose.assert_not_called()
+        other.dispose.assert_not_called()
+    finally:
+        _ENGINE_CACHE.clear()
+
+
+@pytest.mark.parametrize("poolclass", [StaticPool, SingletonThreadPool])
+def test_engine_cache_eviction_keeps_checked_out_connection_usable(
+    poolclass: type,
+) -> None:
+    """
+    Disposing a ``StaticPool`` or ``SingletonThreadPool`` closes its connections
+    even while they are checked out, which would break a query that is running
+    when the database is edited. Those engines are evicted without being
+    disposed.
+    """
+    from unittest.mock import MagicMock
+
+    from superset.models.core import _ENGINE_CACHE, _evict_engine_cache
+
+    engine = create_engine("sqlite://", poolclass=poolclass)
+    _ENGINE_CACHE.clear()
+    _ENGINE_CACHE[(1, "sqlite://", "")] = engine
+    try:
+        with engine.connect() as connection:
+            db_instance = MagicMock()
+            db_instance.id = 1
+            _evict_engine_cache(mapper=None, connection=None, target=db_instance)
+
+            assert _ENGINE_CACHE == {}
+            assert connection.execute(select(1)).scalar() == 1
+    finally:
+        _ENGINE_CACHE.clear()
+        engine.dispose()
+
+
+@pytest.fixture
+def duckdb_engine_cache() -> Iterator[None]:
+    """
+    Isolate the engine cache for tests that open a real DuckDB file. Garbage
+    collection is paused so that an engine or connection that is dropped
+    without being closed is not released by an incidental collection, which
+    keeps the tests deterministic.
+    """
+    from superset.models.core import _ENGINE_CACHE
+
+    pytest.importorskip("duckdb_engine")
+    _ENGINE_CACHE.clear()
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+        for engine in list(_ENGINE_CACHE.values()):
+            engine.dispose()
+        _ENGINE_CACHE.clear()
+
+
+@pytest.fixture
+def pooled_duckdb(mocker: MockerFixture, duckdb_engine_cache: None) -> None:
+    """
+    A DuckDB deployment whose ``DB_CONNECTION_MUTATOR`` swaps the default
+    ``NullPool`` for a real pool, so cached engines keep their connection open
+    between requests.
+    """
+
+    def mutator(
+        uri: Any, params: dict[str, Any], *_: Any
+    ) -> tuple[Any, dict[str, Any]]:
+        return uri, {**params, "poolclass": QueuePool, "pool_size": 1}
+
+    mocker.patch.dict(current_app.config, {"DB_CONNECTION_MUTATOR": mutator})
+
+
+def _duckdb_database(path: Path, threads: int) -> Database:
+    """A saved DuckDB database whose connection settings differ by ``threads``."""
+    database = Database(
+        database_name="duck",
+        sqlalchemy_uri=f"duckdb:///{path}",
+        extra=json.dumps(
+            {"engine_params": {"connect_args": {"config": {"threads": threads}}}}
+        ),
+    )
+    database.id = 1
+    return database
+
+
+def _query_duckdb(database: Database) -> None:
+    with database.get_sqla_engine() as engine, engine.connect() as connection:
+        connection.execute(select(1))
+
+
+@pytest.mark.usefixtures("pooled_duckdb")
+def test_engine_evicted_on_update_releases_pooled_connection(tmp_path: Path) -> None:
+    """
+    DuckDB allows one configuration per database file per process. A cached
+    engine whose pool holds an idle connection must therefore release it when
+    the database is explicitly evicted, or the edited configuration cannot be
+    opened until the discarded engine happens to be garbage collected.
+    """
+    from superset.models.core import _evict_engine_cache
+
+    path = tmp_path / "db.duckdb"
+    _query_duckdb(_duckdb_database(path, threads=1))
+
+    edited = _duckdb_database(path, threads=2)
+    _evict_engine_cache(mapper=None, connection=None, target=edited)
+
+    _query_duckdb(edited)
+
+
+def _saved_duckdb_database(session: Session, path: Path) -> Database:
+    """Persist a DuckDB ``Database`` and leave a committed row to edit."""
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    database = _duckdb_database(path, threads=1)
+    session.add(database)
+    session.commit()
+    return database
+
+
+@pytest.mark.usefixtures("pooled_duckdb")
+def test_engine_evicted_again_when_update_rolls_back(
+    session: Session, tmp_path: Path
+) -> None:
+    """
+    The update's eviction runs at flush, before the transaction is known to
+    commit. If the update then rolls back after an engine built from the edited
+    settings was cached, the committed settings must not be blocked by that
+    engine's pooled connection.
+    """
+    path = tmp_path / "db.duckdb"
+    database = _saved_duckdb_database(session, path)
+    _query_duckdb(database)
+
+    database.extra = _duckdb_database(path, threads=2).extra
+    session.flush()  # after_update evicts the engine for the committed settings
+    _query_duckdb(database)  # e.g. the permission sync after the edit
+
+    session.rollback()
+
+    _query_duckdb(_duckdb_database(path, threads=1))
+
+
+@pytest.mark.usefixtures("pooled_duckdb")
+def test_engine_not_evicted_by_rollback_after_commit(
+    session: Session, tmp_path: Path
+) -> None:
+    """
+    Only a rollback of the transaction that evicted the engines evicts them
+    again; an engine cached after the edit committed survives a later,
+    unrelated rollback.
+    """
+    from superset.models.core import _ENGINE_CACHE
+
+    path = tmp_path / "db.duckdb"
+    database = _saved_duckdb_database(session, path)
+
+    database.extra = _duckdb_database(path, threads=2).extra
+    session.commit()
+    _query_duckdb(database)
+    cached = dict(_ENGINE_CACHE)
+    assert cached
+
+    session.rollback()
+
+    assert _ENGINE_CACHE == cached
+
+
+@pytest.mark.usefixtures("pooled_duckdb")
+def test_engine_evicted_again_when_update_rolls_back_after_savepoint(
+    session: Session, tmp_path: Path
+) -> None:
+    """
+    Releasing a savepoint is not a commit of the update: the enclosing
+    transaction can still roll back, and must still evict the engine built from
+    the uncommitted settings.
+    """
+    path = tmp_path / "db.duckdb"
+    database = _saved_duckdb_database(session, path)
+    original_extra = database.extra
+
+    database.extra = _duckdb_database(path, threads=2).extra
+    session.flush()
+    _query_duckdb(database)
+
+    with session.begin_nested():
+        pass
+
+    session.rollback()
+
+    assert database.extra == original_extra
+    _query_duckdb(database)
+
+
+@pytest.mark.usefixtures("pooled_duckdb")
+def test_engine_not_evicted_by_rollback_after_savepoint_and_commit(
+    session: Session, tmp_path: Path
+) -> None:
+    """
+    A savepoint released before the outermost commit does not keep the
+    remembered evictions alive: after the commit, an unrelated rollback leaves
+    the cached engines alone.
+    """
+    from superset.models.core import _ENGINE_CACHE
+
+    path = tmp_path / "db.duckdb"
+    database = _saved_duckdb_database(session, path)
+
+    database.extra = _duckdb_database(path, threads=2).extra
+    session.flush()
+    with session.begin_nested():
+        pass
+    session.commit()
+    _query_duckdb(database)
+    cached = dict(_ENGINE_CACHE)
+    assert cached
+
+    session.rollback()
+
+    assert _ENGINE_CACHE == cached
+
+
+def test_engine_rollback_eviction_survives_dispose_failure(
+    session: Session, tmp_path: Path
+) -> None:
+    """A failure to dispose an engine never breaks the rollback."""
+    from unittest.mock import MagicMock
+
+    from superset.models.core import _ENGINE_CACHE
+
+    database = _saved_duckdb_database(session, tmp_path / "db.duckdb")
+    engine = MagicMock(pool=MagicMock(spec=QueuePool))
+    engine.dispose.side_effect = RuntimeError("boom")
+    _ENGINE_CACHE.clear()
+    try:
+        database.database_name = "renamed"
+        session.flush()
+        _ENGINE_CACHE[(database.id, "duckdb://", "")] = engine
+
+        session.rollback()
+
+        engine.dispose.assert_called_once()
+        assert _ENGINE_CACHE == {}
+    finally:
+        _ENGINE_CACHE.clear()
+
+
+@pytest.mark.usefixtures("duckdb_engine_cache")
+def test_has_view_closes_its_connection(tmp_path: Path) -> None:
+    """
+    With the default ``NullPool`` a connection is only closed once it is
+    released. ``has_view`` must release the connection it opens: otherwise the
+    DuckDB database stays open with its old configuration, and opening it again
+    with edited settings fails until the leaked connection is garbage collected.
+    """
+    path = tmp_path / "db.duckdb"
+    _duckdb_database(path, threads=1).has_view(Table("missing"))
+
+    _query_duckdb(_duckdb_database(path, threads=2))
 
 
 def test_get_sqla_engine_user_impersonation(mocker: MockerFixture) -> None:
@@ -2406,6 +2763,75 @@ def test_get_df_captures_description_after_fetch(mocker: MockerFixture) -> None:
     assert description == result_description
 
 
+def test_get_df_emits_warehouse_phase_timers(mocker: MockerFixture) -> None:
+    """Connect, execute, fetch and dataframe build are timed per engine."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+
+    cursor = mocker.MagicMock()
+    cursor.description = [("value", "BIGINT", None, None, None, None, None)]
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    mocker.patch.object(database.db_engine_spec, "execute")
+    mocker.patch.object(database.db_engine_spec, "fetch_data", return_value=[(1,)])
+    stats_logger_manager = mocker.patch(
+        "superset.utils.timing_metrics.stats_logger_manager"
+    )
+
+    database.get_df("SELECT 1")
+
+    timers = [
+        call.args[0] for call in stats_logger_manager.instance.timing.call_args_list
+    ]
+    assert timers == [
+        "database.connect.sqlite",
+        "database.execute.sqlite",
+        "database.fetch.sqlite",
+        "database.dataframe.sqlite",
+    ]
+
+
+def test_get_df_emits_connect_timer_when_connection_fails(
+    mocker: MockerFixture,
+) -> None:
+    """A failed connection attempt is still timed."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "get_raw_connection", side_effect=OSError("down"))
+    stats_logger_manager = mocker.patch(
+        "superset.utils.timing_metrics.stats_logger_manager"
+    )
+
+    with pytest.raises(OSError, match="down"):
+        database.get_df("SELECT 1")
+
+    timers = [
+        call.args[0] for call in stats_logger_manager.instance.timing.call_args_list
+    ]
+    assert timers == ["database.connect.sqlite"]
+
+
+def test_get_df_dataframe_timer_excludes_mutator(mocker: MockerFixture) -> None:
+    """The dataframe timer covers DataFrame construction only."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(
+        database,
+        "_execute_sql_with_mutation_and_logging",
+        return_value=(mocker.MagicMock(), [(1,)], [("value",)]),
+    )
+    mocker.patch.object(database, "load_into_dataframe", return_value=pd.DataFrame())
+    timed = mocker.patch("superset.models.core.timed")
+    seen_during_mutator: list[bool] = []
+
+    def mutator(df: pd.DataFrame) -> pd.DataFrame:
+        seen_during_mutator.append(timed.return_value.__exit__.called)
+        return df
+
+    database.get_df("SELECT 1", mutator=mutator)
+
+    assert seen_during_mutator == [True]
+
+
 def test_post_process_df_non_zero_based_index() -> None:
     """
     post_process_df must not raise when the DataFrame index doesn't contain 0
@@ -2415,7 +2841,7 @@ def test_post_process_df_non_zero_based_index() -> None:
     df = pd.DataFrame({"col": [None, [1, 2], [3, 4]]}, dtype=object)
     df = df[df["col"].notna()]  # index is now [1, 2], not [0, 1, 2]
     result = Database.post_process_df(df)
-    assert result["col"].dtype == numpy.object_
+    assert result["col"].dtype == "str"
     assert result["col"].iloc[0] == "[1, 2]"
     assert result["col"].iloc[1] == "[3, 4]"
 
@@ -2661,26 +3087,44 @@ def test_get_raw_connection_refreshes_a_token_rejected_at_login(
     connection.close.assert_called_once()
 
 
+@pytest.mark.parametrize("lookup", ["inspector", "schema"])
+@pytest.mark.parametrize("failure_phase", ["engine", "inspector"])
 def test_get_inspector_refreshes_a_token_rejected_at_login(
     app_context: None,
     mocker: MockerFixture,
+    lookup: str,
+    failure_phase: str,
 ) -> None:
     """Metadata (and the default schema chart data reads) log in the same way."""
     engine = mocker.MagicMock()
+    engine.dialect.default_schema_name = None
     database = _login_rejecting_database(mocker, engine)
     inspector = mocker.MagicMock()
+    inspector.default_schema_name = "public"
+    error = RuntimeError("token rejected")
     inspect = mocker.patch(
         "superset.models.core.sqla.inspect",
-        side_effect=[RuntimeError("token rejected"), inspector],
+        side_effect=[error, inspector] if failure_phase == "inspector" else [inspector],
     )
+    if failure_phase == "engine":
+        mocker.patch.object(database, "_get_sqla_engine", side_effect=[error, engine])
     refresh = mocker.patch(
         "superset.utils.oauth2.refresh_oauth2_token", return_value="new-token"
     )
 
-    with database.get_inspector() as result:
-        assert result is inspector
+    if lookup == "inspector":
+        with database.get_inspector() as result:
+            assert result is inspector
+    else:
+        from superset.db_engine_specs.base import (
+            BaseEngineSpec,
+            reuse_discovered_default_schema,
+        )
 
-    assert inspect.call_count == 2
+        with reuse_discovered_default_schema():
+            assert BaseEngineSpec.get_default_schema(database, None) == "public"
+
+    assert inspect.call_count == (2 if failure_phase == "inspector" else 1)
     refresh.assert_called_once()
 
 
@@ -2958,3 +3402,2997 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
     isolated_session.assert_not_called()
     start_dance.assert_called_once_with(database)
     engine.raw_connection.assert_not_called()
+
+
+def _catch_all_database() -> Database:
+    """A database on an engine with the catch-all rule and a mixed payload."""
+    return Database(
+        database_name="db",
+        sqlalchemy_uri="sqlite://",
+        encrypted_extra=json.dumps(
+            {
+                "api_key": "x",
+                "connect_args": {"timeout": 5},
+                "oauth2_client_info": {"secret": "s"},
+            }
+        ),
+    )
+
+
+def test_stored_sensitive_fields_catch_all_rule() -> None:
+    """
+    On an engine with the catch-all rule, only the stored string fields are listed,
+    labeled by key name unless the path has a declared label.
+    """
+    assert _catch_all_database().stored_sensitive_fields() == {
+        "$.api_key": "api_key",
+        "$.oauth2_client_info.secret": "OAuth2 client secret",
+    }
+
+
+def test_stored_sensitive_fields_only_stored_declared_fields() -> None:
+    """
+    A declared field is listed with its label only when it is stored.
+    """
+    database = Database(
+        database_name="druid",
+        sqlalchemy_uri="druid://localhost:8082/druid/v2/sql/",
+        encrypted_extra=json.dumps({"connect_args": {"scheme": "https"}}),
+    )
+    assert database.stored_sensitive_fields() == {}
+
+    database.encrypted_extra = json.dumps(
+        {"connect_args": {"scheme": "https", "jwt": "token"}}
+    )
+    assert database.stored_sensitive_fields() == {"$.connect_args.jwt": "JWT Token"}
+
+
+@pytest.mark.parametrize("encrypted_extra", [None, "", "{oops", "[1, 2]", '"x"', "{}"])
+def test_stored_sensitive_fields_missing_or_malformed(
+    encrypted_extra: str | None,
+) -> None:
+    """
+    A missing, empty or malformed `encrypted_extra` lists no sensitive fields.
+    """
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="sqlite://",
+        encrypted_extra=encrypted_extra,
+    )
+
+    assert database.stored_sensitive_fields() == {}
+
+
+def test_engine_information_keeps_declared_patterns() -> None:
+    """
+    The engine information of a database lists the engine's declared patterns,
+    whatever is stored.
+    """
+    assert _catch_all_database().engine_information[
+        "encrypted_extra_sensitive_fields"
+    ] == {
+        "$.*": "Encrypted Extra",
+        "$.embedded_credentials.password": "Embedded guest password",
+        "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",
+        "$.embedded_credentials.privatekey_pass": (
+            "Embedded guest private key passphrase"
+        ),
+        "$.oauth2_client_info.secret": "OAuth2 client secret",
+    }
+
+
+def _jwt(exp: int) -> str:
+    """An HS256-shaped token with the given ``exp`` and a fake, decodable signature."""
+    claims = json.dumps({"sub": "service-account", "exp": exp}).encode()
+    payload = base64.urlsafe_b64encode(claims).rstrip(b"=").decode()
+    return f"eyJhbGciOiJIUzI1NiJ9.{payload}.c2lnbmF0dXJlXYZabcde"
+
+
+@freeze_time("2026-11-05T12:00:00Z")
+def test_stored_secret_expirations() -> None:
+    """
+    Each stored sensitive JWT with an exp claim is listed with its expiry and
+    whether it has passed; other secrets, such as a PEM key, are not.
+    """
+    pem = (
+        "-----BEGIN PRIVATE KEY-----\n"
+        + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" * 20
+        + "\n-----END PRIVATE KEY-----\n"
+    )
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="sqlite://",
+        encrypted_extra=json.dumps(
+            {
+                "expiring": f"  {_jwt(1_794_312_000)}  ",
+                "expired": _jwt(1_762_257_600),
+                "private_key": pem,
+                "password": "hunter2",
+            }
+        ),
+    )
+
+    assert database.stored_secret_expirations() == {
+        "$.expired": {"expires_at": "2025-11-04T12:00:00+00:00", "expired": True},
+        "$.expiring": {"expires_at": "2026-11-10T12:00:00+00:00", "expired": False},
+    }
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra",
+    [None, "", "{oops", "[1, 2]", "{}", json.dumps({"password": "hunter2"})],
+)
+def test_stored_secret_expirations_none(encrypted_extra: str | None) -> None:
+    """
+    No stored JWT, or a missing or malformed `encrypted_extra`, gives no entries.
+    """
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="sqlite://",
+        encrypted_extra=encrypted_extra,
+    )
+
+    assert database.stored_secret_expirations() == {}
+
+
+def test_stored_secret_expirations_only_declared_fields() -> None:
+    """
+    A JWT outside the engine's declared sensitive paths is not listed.
+    """
+    database = Database(
+        database_name="druid",
+        sqlalchemy_uri="druid://localhost:8082/druid/v2/sql/",
+        encrypted_extra=json.dumps(
+            {"connect_args": {"scheme": _jwt(1_794_312_000), "jwt": "token"}}
+        ),
+    )
+
+    assert database.stored_secret_expirations() == {}
+
+
+def _embedded_snowflake_database(
+    *,
+    username: str = "embedded_svc",
+    password: str = "embedded_pw",  # noqa: S107
+) -> "Database":
+    """
+    A Snowflake connection carrying both an OAuth2 client and a guest credential.
+    """
+    from superset.models.core import Database
+
+    encrypted_extra: dict[str, Any] = {
+        "oauth2_client_info": {
+            "id": "client-id",
+            "secret": "client-secret",
+            "scope": "refresh_token",
+            "authorization_request_uri": "https://xy12345.snowflakecomputing.com/oauth/authorize",
+            "token_request_uri": "https://xy12345.snowflakecomputing.com/oauth/token-request",
+        },
+    }
+    if username or password:
+        encrypted_extra["embedded_credentials"] = {
+            "username": username,
+            "password": password,
+        }
+
+    return Database(
+        database_name="snowflake_db",
+        sqlalchemy_uri=(
+            "snowflake://svc_user:svc_pass@xy12345.us-east-2.aws/ANALYTICS_DB"
+            "?role=ANALYST&warehouse=COMPUTE_WH"
+        ),
+        impersonate_user=True,
+        encrypted_extra=json.dumps(encrypted_extra),
+    )
+
+
+def _become_guest(mocker: MockerFixture, username: str = "guest_user") -> None:
+    """
+    Install an embedded guest as the current principal.
+    """
+    from superset.security.guest_token import GuestToken, GuestUser
+
+    token: GuestToken = {
+        "user": {"username": username},
+        "resources": [],
+        "rls_rules": [],
+        "iat": 0,
+        "exp": 1,
+    }
+    guest = GuestUser(token=token, roles=[])
+    mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest",
+        return_value=guest,
+    )
+    mocker.patch("superset.models.core.get_username", return_value=guest.username)
+
+
+def _stub_driver_dependent_uri_validation(mocker: MockerFixture) -> None:
+    """
+    Make URI validation driver-agnostic for these tests.
+
+    ``validate_database_uri`` resolves the dialect to look up disallowed query
+    params, which needs ``snowflake-sqlalchemy`` installed. That is an optional
+    extra and is absent from the unit-test environment, and it has nothing to do
+    with which credential is selected, so it is stubbed rather than depended on.
+    """
+    mocker.patch("superset.db_engine_specs.base.BaseEngineSpec.validate_database_uri")
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_embedded_fallback_credential_is_used_for_a_guest(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that an embedded guest connects with the stored fallback credential.
+
+    The guest URL must carry the fallback username and password and must *not* carry
+    `authenticator=oauth`: skipping impersonation is the whole mechanism, because
+    Snowflake's `impersonate_user` sets that authenticator whether or not a per-user
+    token exists -- and a guest never has one.
+    """
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+
+    _embedded_snowflake_database()._get_sqla_engine(nullpool=False)
+
+    url = create_engine_mock.call_args[0][0]
+    assert url.username == "embedded_svc"
+    assert url.password == "embedded_pw"  # noqa: S105
+    assert "authenticator" not in url.query
+
+
+@pytest.mark.parametrize("passphrase", ["", "key-passphrase"])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_embedded_keypair_is_used_only_for_a_guest(
+    mocker: MockerFixture, passphrase: str
+) -> None:
+    """A guest uses the PEM key while a logged-in user stays on OAuth2."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from superset.models.core import _ENGINE_CACHE
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    encryption = (
+        serialization.BestAvailableEncryption(passphrase.encode())
+        if passphrase
+        else serialization.NoEncryption()
+    )
+    pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        encryption,
+    ).decode()
+    expected_der = private_key.private_bytes(
+        serialization.Encoding.DER,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra["embedded_credentials"] = {
+        "username": "embedded_svc",
+        "auth_method": "keypair",
+        "privatekey_body": pem,
+        "privatekey_pass": passphrase,
+    }
+    extra["auth_method"] = "keypair"
+    extra["auth_params"] = {"privatekey_body": "not-the-embedded-key"}
+    database.encrypted_extra = json.dumps(extra)
+    database.id = 1
+
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        side_effect=lambda *a, **kw: create_engine("sqlite://"),
+    )
+    _stub_driver_dependent_uri_validation(mocker)
+    _ENGINE_CACHE.clear()
+
+    _become_guest(mocker, username="ACCOUNTADMIN")
+    database._get_sqla_engine(nullpool=False)
+    guest_url = create_engine_mock.call_args[0][0]
+    guest_kwargs = create_engine_mock.call_args[1]
+    assert guest_url.username == "embedded_svc"
+    assert guest_url.password is None
+    assert "authenticator" not in guest_url.query
+    assert guest_kwargs["connect_args"]["private_key"] == expected_der
+
+    mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest",
+        return_value=None,
+    )
+    with current_app.test_request_context("/dashboard/"):
+        database._get_sqla_engine(nullpool=False)
+    user_url = create_engine_mock.call_args[0][0]
+    user_kwargs = create_engine_mock.call_args[1]
+    assert user_url.query["authenticator"] == "oauth"
+    assert "private_key" not in user_kwargs["connect_args"]
+    assert len(_ENGINE_CACHE) == 2
+    _ENGINE_CACHE.clear()
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"username": "   ", "password": "pw"},
+        {"username": " \t ", "auth_method": "keypair", "privatekey_body": "PEM"},
+        {"username": "embedded_svc", "auth_method": "keypair"},
+        {"auth_method": "keypair", "privatekey_body": "PEM"},
+        {"username": "embedded_svc", "auth_method": "keypair", "password": "pw"},
+        {"username": "embedded_svc", "auth_method": "unknown", "password": "pw"},
+    ],
+)
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_incomplete_embedded_keypair_is_ignored(
+    mocker: MockerFixture, credentials: dict[str, str]
+) -> None:
+    """An incomplete or unknown fallback method cannot authenticate a guest."""
+    _become_guest(mocker)
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra["embedded_credentials"] = credentials
+    database.encrypted_extra = json.dumps(extra)
+
+    assert database.get_embedded_fallback_credentials() is None
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_guest_username_from_the_token_never_reaches_the_connection(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that the guest token's own username claim cannot become the connection
+    identity.
+
+    Whoever mints the guest token controls its `username`. If the fallback path went
+    through impersonation, that claim would be used to connect -- so a token minted
+    with `ACCOUNTADMIN` would try to connect as `ACCOUNTADMIN`.
+    """
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    _become_guest(mocker, username="ACCOUNTADMIN")
+    _stub_driver_dependent_uri_validation(mocker)
+
+    _embedded_snowflake_database()._get_sqla_engine(nullpool=False)
+
+    url = create_engine_mock.call_args[0][0]
+    assert url.username == "embedded_svc"
+    assert "ACCOUNTADMIN" not in url.render_as_string(hide_password=False)
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_connection_mutator_receives_the_embedded_connection_identity(
+    mocker: MockerFixture,
+) -> None:
+    """A username-forwarding hook must retain the configured guest identity."""
+    from flask import current_app
+
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    _become_guest(mocker, username="ACCOUNTADMIN")
+    _stub_driver_dependent_uri_validation(mocker)
+    mutator = mocker.Mock(
+        side_effect=lambda url, kwargs, username, security_manager, source: (
+            url.set(username=username),
+            kwargs,
+        )
+    )
+    mocker.patch.dict(current_app.config, {"DB_CONNECTION_MUTATOR": mutator})
+
+    _embedded_snowflake_database()._get_sqla_engine(nullpool=False)
+
+    assert mutator.call_args.args[2] == "embedded_svc"
+    assert create_engine_mock.call_args.args[0].username == "embedded_svc"
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_embedded_fallback_credential_is_not_used_for_a_logged_in_user(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a logged-in user on the same connection never sees the credential.
+    """
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest",
+        return_value=None,
+    )
+    mocker.patch("superset.models.core.get_username", return_value="alice")
+    _stub_driver_dependent_uri_validation(mocker)
+
+    _embedded_snowflake_database()._get_sqla_engine(nullpool=False)
+
+    rendered = create_engine_mock.call_args[0][0].render_as_string(hide_password=False)
+    assert "embedded_svc" not in rendered
+    assert "embedded_pw" not in rendered
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_guest_and_admin_do_not_share_an_engine_cache_entry(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a guest and a logged-in user get distinct engines for one connection.
+
+    The engine cache is keyed on (database id, rendered URL, engine kwargs) with no
+    user component. Putting the fallback credential on the URL -- rather than into
+    `connect_args` -- is what keeps the two principals apart; routing it through
+    `connect_args` would reach the key only via `repr()` of a nested dict.
+    """
+    from superset.models.core import _ENGINE_CACHE
+
+    mocker.patch(
+        "superset.models.core.create_engine",
+        side_effect=lambda *a, **kw: create_engine("sqlite://"),
+    )
+    _ENGINE_CACHE.clear()
+    _stub_driver_dependent_uri_validation(mocker)
+
+    database = _embedded_snowflake_database()
+    database.id = 1
+
+    guest_patch = mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest"
+    )
+    mocker.patch("superset.models.core.get_username", return_value="alice")
+
+    _become_guest(mocker)
+    database._get_sqla_engine(nullpool=False)
+
+    guest_patch.return_value = None
+    mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest",
+        return_value=None,
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    urls = {key[1] for key in _ENGINE_CACHE}
+    assert len(_ENGINE_CACHE) == 2, _ENGINE_CACHE
+    assert any("embedded_svc" in url for url in urls)
+    assert any("svc_user" in url for url in urls)
+    _ENGINE_CACHE.clear()
+
+
+@pytest.mark.parametrize(
+    "username,password",
+    [("embedded_svc", ""), ("", "embedded_pw"), ("", "")],
+)
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_half_filled_embedded_credential_is_ignored(
+    mocker: MockerFixture,
+    username: str,
+    password: str,
+) -> None:
+    """
+    Test that an incomplete credential is ignored rather than half-applied.
+    """
+    _become_guest(mocker)
+
+    database = _embedded_snowflake_database(username=username, password=password)
+
+    assert database.get_embedded_fallback_credentials() is None
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=False, EMBEDDED_SUPERSET=True)
+def test_embedded_fallback_credential_requires_its_feature_flag(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that the kill switch works on an otherwise fully configured connection.
+    """
+    _become_guest(mocker)
+
+    assert _embedded_snowflake_database().get_embedded_fallback_credentials() is None
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=False)
+def test_embedded_fallback_credential_requires_embedded_superset(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that the credential is unreachable when embedding itself is disabled.
+
+    `get_current_guest_user_if_guest` is a bare isinstance check with no flag behind
+    it, so this is checked explicitly rather than inherited.
+    """
+    _become_guest(mocker)
+
+    assert _embedded_snowflake_database().get_embedded_fallback_credentials() is None
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_embedded_fallback_credential_requires_an_oauth2_connection(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that an ordinary connection does not grow a second identity.
+
+    Without this condition a plain username/password Snowflake connection with the
+    field filled in would silently route guests elsewhere, which is wider than the
+    feature's purpose: a fallback for the per-user OAuth2 flow.
+    """
+    from superset.models.core import Database
+
+    _become_guest(mocker)
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+
+    database = Database(
+        database_name="snowflake_db",
+        sqlalchemy_uri="snowflake://svc_user:svc_pass@xy12345/ANALYTICS_DB",
+        impersonate_user=True,
+        encrypted_extra=json.dumps(
+            {
+                "embedded_credentials": {
+                    "username": "embedded_svc",
+                    "password": "embedded_pw",
+                }
+            }
+        ),
+    )
+
+    assert database.get_embedded_fallback_credentials() is None
+
+    # Supplying only the missing OAuth2 client makes this connection eligible.
+    database.encrypted_extra = _embedded_snowflake_database().encrypted_extra
+    assert database.get_embedded_fallback_credentials() == {
+        "username": "embedded_svc",
+        "password": "embedded_pw",
+    }
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_embedded_fallback_credential_requires_engine_opt_in(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that an engine which has not opted in ignores the credential.
+    """
+    from superset.models.core import Database
+
+    _become_guest(mocker)
+
+    database = Database(
+        database_name="pg_db",
+        sqlalchemy_uri="postgresql://svc_user:svc_pass@localhost/db",
+        impersonate_user=True,
+        encrypted_extra=json.dumps(
+            {
+                "oauth2_client_info": {
+                    "id": "client-id",
+                    "secret": "client-secret",
+                    "scope": "refresh_token",
+                    "authorization_request_uri": "https://oauth.example/authorize",
+                    "token_request_uri": "https://oauth.example/token",
+                },
+                "embedded_credentials": {
+                    "username": "embedded_svc",
+                    "password": "embedded_pw",
+                },
+            }
+        ),
+    )
+
+    assert not database.db_engine_spec.supports_embedded_credential_fallback
+    assert database.get_embedded_fallback_credentials() is None
+
+    # The engine opt-in is the only condition preventing fallback here.
+    mocker.patch.object(
+        database.db_engine_spec, "supports_embedded_credential_fallback", True
+    )
+    assert database.get_embedded_fallback_credentials() == {
+        "username": "embedded_svc",
+        "password": "embedded_pw",
+    }
+
+
+@pytest.mark.parametrize(
+    "username,password",
+    [("embedded_svc", ""), ("", "embedded_pw"), ("", "")],
+)
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_guest_is_refused_rather_than_run_on_the_base_credential(
+    mocker: MockerFixture,
+    username: str,
+    password: str,
+) -> None:
+    """
+    Test that a guest with no applicable credential cannot reach the base one.
+
+    Falling through to the connection URL's own username and password is the
+    failure this feature exists to prevent: the embedded viewer would silently
+    query as whatever service account the connection was built with. Neither the
+    viewer nor the dashboard author can see that, so it is refused instead.
+    """
+    from superset.exceptions import SupersetErrorException
+
+    create_engine_mock = mocker.patch("superset.models.core.create_engine")
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+
+    database = _embedded_snowflake_database(username=username, password=password)
+
+    log_warning = mocker.patch("superset.models.core.logger.warning")
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=False)
+
+    assert excinfo.value.error.error_type == (
+        SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR
+    )
+    # A configuration problem, so monitoring must not count it as a server fault.
+    assert excinfo.value.status == 400
+    create_engine_mock.assert_not_called()
+    # The fix is for the administrator, so it goes to the server log.
+    reason = log_warning.call_args[0][-1]
+    assert "Embedded guest credentials" in reason
+
+
+@pytest.mark.parametrize("global_client", [False, True])
+@pytest.mark.parametrize("has_credentials", [False, True])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_embedded_fallback_does_not_change_service_account_connections(
+    mocker: MockerFixture, global_client: bool, has_credentials: bool
+) -> None:
+    """OAuth2 client configuration alone must not change a service-account query."""
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine", return_value=create_engine("sqlite://")
+    )
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+
+    database = (
+        _embedded_snowflake_database()
+        if has_credentials
+        else _embedded_snowflake_database(username="", password="")
+    )
+    database.impersonate_user = False
+    extra = database.get_encrypted_extra()
+    client = extra.pop("oauth2_client_info")
+    mocker.patch.dict(
+        current_app.config,
+        {"DATABASE_OAUTH2_CLIENTS": {"Snowflake": client} if global_client else {}},
+    )
+    if global_client:
+        database.encrypted_extra = json.dumps(extra)
+
+    assert not database.embedded_fallback_applies()
+    assert database.get_embedded_fallback_credentials() is None
+    database._get_sqla_engine(nullpool=False)
+    url = create_engine_mock.call_args[0][0]
+    assert url.username == "svc_user"
+    assert url.password == "svc_pass"  # noqa: S105
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=False, EMBEDDED_SUPERSET=True)
+def test_a_guest_is_not_refused_when_the_feature_flag_is_off(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that the refusal is scoped to deployments that opted in.
+
+    The flag is the whole opt-in: a deployment that has not turned it on keeps its
+    existing behaviour, including on connections this feature would otherwise have
+    an opinion about.
+    """
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+
+    _embedded_snowflake_database(username="", password="")._get_sqla_engine(
+        nullpool=False
+    )
+
+    create_engine_mock.assert_called_once()
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_logged_in_user_is_not_refused_when_no_credential_is_configured(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that the refusal applies to embedded guests only.
+
+    A logged-in user on an OAuth2 connection has their own per-user token path and
+    must keep it, whether or not a guest credential happens to be configured.
+    """
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest",
+        return_value=None,
+    )
+    _stub_driver_dependent_uri_validation(mocker)
+
+    _embedded_snowflake_database(username="", password="")._get_sqla_engine(
+        nullpool=False
+    )
+
+    create_engine_mock.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"username": "embedded_svc", "auth_method": "keypair"},
+        {"auth_method": "keypair", "privatekey_body": "PEM"},
+        {"username": "embedded_svc", "auth_method": "unknown", "password": "pw"},
+    ],
+)
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_guest_is_refused_for_an_incomplete_keypair_too(
+    mocker: MockerFixture,
+    credentials: dict[str, str],
+) -> None:
+    """
+    Test that the refusal covers every auth method, not just passwords.
+
+    An incomplete key pair -- or an auth method this version does not know -- is
+    ignored by the gate exactly as a half-filled password is, so it must reach the
+    same refusal rather than quietly connecting as the URL's own user.
+    """
+    from superset.exceptions import SupersetErrorException
+
+    create_engine_mock = mocker.patch("superset.models.core.create_engine")
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra["embedded_credentials"] = credentials
+    database.encrypted_extra = json.dumps(extra)
+
+    with pytest.raises(SupersetErrorException):
+        database._get_sqla_engine(nullpool=False)
+
+    create_engine_mock.assert_not_called()
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_an_engine_spec_can_change_how_the_credential_is_applied(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that applying the credential is the engine spec's decision, not the model's.
+
+    `Database._get_sqla_engine` owns *when* a fallback credential may be used and
+    delegates *how* it reaches the driver. That split is what lets an engine whose
+    driver does not take a username and password on the SQLAlchemy URL support the
+    fallback without the model learning anything about it -- and what keeps a
+    downstream fork's delta inside its own engine spec.
+    """
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    class CustomSnowflakeEngineSpec(SnowflakeEngineSpec):
+        @classmethod
+        def apply_embedded_credentials(
+            cls,
+            database: Database,
+            credentials: dict[str, str],
+            url: URL,
+            engine_kwargs: dict[str, Any],
+        ) -> tuple[URL, dict[str, Any]]:
+            engine_kwargs.setdefault("connect_args", {})["token"] = credentials[
+                "password"
+            ]
+            return (
+                URL.create(
+                    drivername=url.drivername,
+                    username="custom_svc",
+                    host=url.host,
+                    database=url.database,
+                    query=url.query,
+                ),
+                engine_kwargs,
+            )
+
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+
+    database = _embedded_snowflake_database()
+    database.get_db_engine_spec = mocker.MagicMock(
+        return_value=CustomSnowflakeEngineSpec
+    )
+
+    database._get_sqla_engine(nullpool=False)
+
+    url = create_engine_mock.call_args[0][0]
+    engine_kwargs = create_engine_mock.call_args[1]
+    assert url.username == "custom_svc"
+    assert url.password is None
+    assert engine_kwargs["connect_args"]["token"] == "embedded_pw"  # noqa: S105
+    # Still the fallback arm, not impersonation: the override replaces how the
+    # credential is applied, not the decision to skip the OAuth2 authenticator.
+    assert "authenticator" not in url.query
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_an_engine_spec_can_change_what_counts_as_a_credential(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that the credential's shape belongs to the engine spec too.
+
+    The canonical rule accepts a password or a PEM key pair, which covers the engines
+    in this repository. An engine whose driver authenticates some other way overrides
+    `validate_embedded_credentials` instead of widening the rule for everyone.
+    """
+    from superset.databases.utils import validated_embedded_credentials
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    class TokenCredentialEngineSpec(SnowflakeEngineSpec):
+        @classmethod
+        def validate_embedded_credentials(
+            cls, credentials: Any
+        ) -> dict[str, str] | None:
+            if isinstance(credentials, dict) and credentials.get("token"):
+                return {
+                    "username": credentials["username"],
+                    "token": credentials["token"],
+                }
+            return None
+
+    _become_guest(mocker)
+
+    credentials = {"username": "embedded_svc", "token": "t0ken"}
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra["embedded_credentials"] = credentials
+    database.encrypted_extra = json.dumps(extra)
+
+    # The canonical rule rejects this shape, so the gate alone cannot be what
+    # accepts it.
+    assert validated_embedded_credentials(credentials) is None
+
+    database.get_db_engine_spec = mocker.MagicMock(
+        return_value=TokenCredentialEngineSpec
+    )
+
+    assert database.get_embedded_fallback_credentials() == credentials
+
+
+@pytest.mark.parametrize("global_client", [False, True])
+@pytest.mark.parametrize("request_context", [False, True])
+@pytest.mark.parametrize("auth_method", ["password", "keypair"])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_restored_embedded_guest_uses_fallback_with_or_without_request_context(
+    mocker: MockerFixture, global_client: bool, request_context: bool, auth_method: str
+) -> None:
+    """A restored async guest must use the same identity as a synchronous guest."""
+    from flask import has_request_context
+
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+    from superset.security.guest_token import GuestToken, GuestUser
+    from superset.utils.core import override_user
+
+    token: GuestToken = {
+        "user": {"username": "ACCOUNTADMIN"},
+        "resources": [],
+        "rls_rules": [],
+        "iat": 0,
+        "exp": 1,
+    }
+    guest = GuestUser(token=token, roles=[])
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    client = extra.pop("oauth2_client_info")
+    if not global_client:
+        extra["oauth2_client_info"] = client
+    if auth_method == "keypair":
+        extra["embedded_credentials"] = {
+            "username": "embedded_svc",
+            "auth_method": "keypair",
+            "privatekey_body": "PEM",
+        }
+        mocker.patch.object(
+            SnowflakeEngineSpec, "_load_private_key", return_value=b"guest-key"
+        )
+    database.encrypted_extra = json.dumps(extra)
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DATABASE_OAUTH2_CLIENTS": {"Snowflake": client} if global_client else {},
+            "DATABASE_OAUTH2_REDIRECT_URI": None,
+            "SERVER_NAME": None,
+        },
+    )
+    _stub_driver_dependent_uri_validation(mocker)
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine", return_value=create_engine("sqlite://")
+    )
+    context = (
+        current_app.test_request_context("/dashboard/")
+        if request_context
+        else nullcontext()
+    )
+    with current_app.app_context(), context, override_user(guest):
+        assert has_request_context() == request_context
+        assert SnowflakeEngineSpec.is_oauth2_enabled() == (
+            global_client and request_context
+        )
+        database._get_sqla_engine(nullpool=False)
+
+    url = create_engine_mock.call_args[0][0]
+    connect_args = create_engine_mock.call_args[1]["connect_args"]
+    assert url.username == "embedded_svc"
+    assert "authenticator" not in url.query
+    assert "authenticator" not in connect_args
+    if auth_method == "keypair":
+        assert url.password is None
+        assert connect_args["private_key"] == b"guest-key"
+    else:
+        assert url.password == "embedded_pw"  # noqa: S105
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_async_embedded_guest_without_credentials_is_refused(
+    mocker: MockerFixture,
+) -> None:
+    """A globally configured async connection cannot fall back to its base user."""
+    from superset.exceptions import SupersetErrorException
+
+    database = _embedded_snowflake_database(username="", password="")
+    extra = database.get_encrypted_extra()
+    client = extra.pop("oauth2_client_info")
+    database.encrypted_extra = json.dumps(extra)
+    mocker.patch.dict(
+        current_app.config, {"DATABASE_OAUTH2_CLIENTS": {"Snowflake": client}}
+    )
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    create_engine_mock = mocker.patch("superset.models.core.create_engine")
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=False)
+    assert (
+        excinfo.value.error.error_type
+        == SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR
+    )
+    create_engine_mock.assert_not_called()
+
+
+def _promoted_snowflake_database(credential_survived: bool) -> "Database":
+    """
+    A connection as dashboard/chart import leaves it.
+
+    Bundles do not carry ``encrypted_extra``, so the copy keeps "Impersonate logged
+    in user" but loses its OAuth2 client and, usually, the embedded credential.
+    """
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra.pop("oauth2_client_info")
+    if not credential_survived:
+        extra.pop("embedded_credentials")
+    database.encrypted_extra = json.dumps(extra)
+    return database
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_guest_on_an_incomplete_oauth2_client_is_refused(
+    mocker: MockerFixture,
+) -> None:
+    """An incomplete client gets the refusal, not `get_oauth2_config()`'s raise."""
+    from superset.exceptions import SupersetErrorException
+
+    mocker.patch("superset.models.core.create_engine")
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    database = _promoted_snowflake_database(credential_survived=False)
+    database.encrypted_extra = json.dumps({"oauth2_client_info": {"id": "client"}})
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=False)
+
+    assert excinfo.value.status == 400
+
+
+@pytest.mark.parametrize("credential_survived", [False, True])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_guest_on_a_promoted_connection_is_refused_with_an_actionable_message(
+    mocker: MockerFixture, credential_survived: bool
+) -> None:
+    """
+    A guest on an impersonating connection with no OAuth2 client is refused.
+
+    Serving them through impersonation would run on whatever identity the engine
+    derives from the URL -- for Snowflake, the base account -- with no error or
+    warning.
+    """
+    from superset.exceptions import SupersetErrorException
+
+    create_engine_mock = mocker.patch("superset.models.core.create_engine")
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    database = _promoted_snowflake_database(credential_survived)
+
+    assert database.embedded_guest_missing_oauth2_client()
+    assert not database.embedded_fallback_applies()
+    log_warning = mocker.patch("superset.models.core.logger.warning")
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=False)
+
+    assert excinfo.value.error.error_type == (
+        SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR
+    )
+    assert excinfo.value.status == 400
+    create_engine_mock.assert_not_called()
+
+    # The administrator is told both ways to fix the connection.
+    log_warning.assert_called_once()
+    args = log_warning.call_args[0]
+    assert args[1:3] == (database.database_name, database.id)
+    reason = args[-1]
+    assert 'turn off "Impersonate logged in user"' in reason
+    assert "OAuth2 client information" in reason
+    assert "DATABASE_OAUTH2_CLIENTS" in reason
+    assert "add embedded guest credentials" in reason
+
+
+@pytest.mark.parametrize("missing", ["oauth2_client", "embedded_credentials"])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_refused_guest_sees_a_message_that_names_nothing_about_the_connection(
+    mocker: MockerFixture, missing: str
+) -> None:
+    """
+    The refusal reaches the embedded viewer intact, and says nothing sensitive.
+
+    Guest error responses are redacted to a generic "An error occurred while
+    fetching the data." unless the error type is one Superset authors itself, so
+    the refusal uses an allowlisted type with a fixed message. That message must
+    not name the connection, its engine, its authentication or its accounts.
+    """
+    from superset.exceptions import SupersetErrorException
+    from superset.utils.error_sanitization import sanitize_superset_error
+
+    mocker.patch("superset.models.core.create_engine")
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    if missing == "oauth2_client":
+        database = _promoted_snowflake_database(credential_survived=False)
+    else:
+        database = _embedded_snowflake_database(username="", password="")
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=False)
+
+    error = excinfo.value.error
+    assert sanitize_superset_error(error, required=True) is error
+    assert "isn't set up for embedded dashboards" in error.message
+    for detail in (
+        database.database_name,
+        "Snowflake",
+        "OAuth2",
+        "Impersonate",
+        "svc_user",
+        "xy12345",
+        "ANALYST",
+        "COMPUTE_WH",
+        "credential",
+    ):
+        assert detail.lower() not in error.message.lower()
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_logged_in_user_on_a_promoted_connection_is_not_refused(
+    mocker: MockerFixture,
+) -> None:
+    """The refusal is for embedded guests; logged-in users keep impersonation."""
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine", return_value=create_engine("sqlite://")
+    )
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    mocker.patch(
+        "superset.models.core.security_manager.get_current_guest_user_if_guest",
+        return_value=None,
+    )
+    _stub_driver_dependent_uri_validation(mocker)
+    database = _promoted_snowflake_database(credential_survived=False)
+
+    assert not database.embedded_guest_missing_oauth2_client()
+    database._get_sqla_engine(nullpool=False)
+
+    create_engine_mock.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "condition", ["impersonation_off", "flag_off", "engine_not_opted_in"]
+)
+def test_the_promoted_connection_refusal_needs_every_condition(
+    mocker: MockerFixture, condition: str
+) -> None:
+    """
+    Without any one condition the guest is not refused on this ground.
+
+    Impersonation off is an ordinary service-account connection; with the flag or
+    the engine opt-in off, the deployment never asked for this behaviour.
+    """
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    flags = {"EMBEDDED_CREDENTIAL_FALLBACK": condition != "flag_off"}
+    mocker.patch(
+        "superset.models.core.is_feature_enabled",
+        side_effect=lambda name: flags.get(name, True),
+    )
+    mocker.patch.object(
+        SnowflakeEngineSpec,
+        "supports_embedded_credential_fallback",
+        condition != "engine_not_opted_in",
+    )
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    _become_guest(mocker)
+    database = _promoted_snowflake_database(credential_survived=False)
+    database.impersonate_user = condition != "impersonation_off"
+
+    assert not database.embedded_guest_missing_oauth2_client()
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri",
+    ["postgresql://user:pass@host/db", "mysql://user:pass@host/db"],
+)
+def test_superset_owned_secure_extra_never_reaches_the_driver(
+    sqlalchemy_uri: str,
+) -> None:
+    """
+    Test that `oauth2_client_info` and `embedded_credentials` are never passed to
+    `create_engine`, whatever the engine's own handler copies across.
+
+    Engines like Postgres copy all of `encrypted_extra` into the engine kwargs, so
+    a connection switched to them from Snowflake used to fail every connect with
+    a `TypeError` -- a 500 on the very save that switched it.
+    """
+    database = Database(
+        database_name="switched",
+        sqlalchemy_uri=sqlalchemy_uri,
+        encrypted_extra=json.dumps(
+            {
+                "oauth2_client_info": {"id": "client", "secret": "s3cret"},
+                "embedded_credentials": {"username": "u", "password": "p"},
+                "sslmode": "require",
+            }
+        ),
+    )
+    params: dict[str, Any] = {}
+
+    database.update_params_from_encrypted_extra(params)
+
+    assert "oauth2_client_info" not in params
+    assert "embedded_credentials" not in params
+    assert params.get("sslmode") == "require"
+
+
+@pytest.mark.parametrize("guest", [True, False])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_rejected_fallback_credential_is_logged_for_admins(
+    mocker: MockerFixture, guest: bool
+) -> None:
+    """
+    Test that only a guest's fallback engine logs a rejected sign-in.
+
+    Viewers only see a generic error, so the log is how an administrator finds a
+    wrong password or key. It names the connection and the exception class, never
+    the driver's message, which can carry the username.
+    """
+    mocker.patch("superset.models.core._ENGINE_CACHE", {})
+    mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite:////nonexistent/dir/embedded.db"),
+    )
+    if guest:
+        _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    warning = mocker.patch("superset.models.core.logger.warning")
+
+    engine = _embedded_snowflake_database()._get_sqla_engine(nullpool=True)
+    with pytest.raises(sqlalchemy.exc.OperationalError):
+        engine.connect()
+
+    rejections = [call for call in warning.call_args_list if "rejected" in call.args[0]]
+    if guest:
+        assert len(rejections) == 1
+        assert rejections[0].args[3] == "OperationalError"
+        rendered = rejections[0].args[0] % rejections[0].args[1:]
+        assert "embedded_pw" not in rendered
+        assert "embedded_svc" not in rendered
+    else:
+        assert rejections == []
+
+
+@pytest.mark.parametrize("guest", [True, False])
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_rejected_fallback_credential_is_logged_on_the_raw_connection_path(
+    mocker: MockerFixture, guest: bool
+) -> None:
+    """
+    Chart data on a physical table connects through ``get_raw_connection``
+    (sc-127710). SQLAlchemy 2 doesn't dispatch ``handle_error`` for a failed
+    ``raw_connection()``, so that path must log the rejection itself, once.
+    """
+    mocker.patch("superset.models.core._ENGINE_CACHE", {})
+    mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite:////nonexistent/dir/embedded.db"),
+    )
+    if guest:
+        _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    warning = mocker.patch("superset.models.core.logger.warning")
+
+    with pytest.raises(Exception, match="unable to open database file"):
+        with _embedded_snowflake_database().get_raw_connection():
+            pass
+
+    rejections = [call for call in warning.call_args_list if "rejected" in call.args[0]]
+    if guest:
+        assert len(rejections) == 1
+        assert rejections[0].args[1] == "snowflake_db"
+        assert rejections[0].args[3] == "OperationalError"
+    else:
+        assert rejections == []
+
+
+def _encrypted_pem(passphrase: str) -> str:
+    """A freshly generated RSA private key, PEM-encoded under ``passphrase``."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(passphrase.encode()),
+        )
+        .decode()
+    )
+
+
+@pytest.mark.parametrize(
+    "body, passphrase, exception",
+    [
+        ("right", "wrong-passphrase", "ValueError"),
+        ("right", "", "TypeError"),
+        ("not a PEM key", "right-passphrase", "ValueError"),
+    ],
+)
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_an_unreadable_embedded_key_is_refused_like_a_rejected_sign_in(
+    mocker: MockerFixture, body: str, passphrase: str, exception: str
+) -> None:
+    """
+    A key pair is decoded before any engine exists, so its failure never reaches
+    the engine's ``handle_error`` listener. The engine spec refuses the
+    guest itself: logged once for administrators, naming only the error's class,
+    and a handled 400 with the fixed embedded refusal message -- not a 500.
+    """
+    from superset.exceptions import SupersetErrorException
+    from superset.utils.error_sanitization import (
+        GENERIC_ERROR_MESSAGE,
+        sanitize_superset_error,
+    )
+
+    pem = _encrypted_pem("right-passphrase") if body == "right" else body
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra["embedded_credentials"] = {
+        "username": "embedded_svc",
+        "auth_method": "keypair",
+        "privatekey_body": pem,
+        "privatekey_pass": passphrase,
+    }
+    database.encrypted_extra = json.dumps(extra)
+    database.id = 12
+
+    mocker.patch("superset.models.core._ENGINE_CACHE", {})
+    create_engine_mock = mocker.patch("superset.models.core.create_engine")
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    warning = mocker.patch("superset.models.core.logger.warning")
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=True)
+
+    assert excinfo.value.status == 400
+    assert excinfo.value.error.error_type == (
+        SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR
+    )
+    # An error type Superset authors survives redaction with its fixed message.
+    sanitized = sanitize_superset_error(excinfo.value.error, required=True).message
+    assert sanitized == excinfo.value.error.message
+    assert sanitized != str(GENERIC_ERROR_MESSAGE)
+    create_engine_mock.assert_not_called()
+
+    # Logged once, by the engine spec's refusal, naming only the error's class.
+    refusals = [call for call in warning.call_args_list if "Refused" in call.args[0]]
+    assert len(refusals) == 1
+    assert refusals[0].args[1:3] == ("snowflake_db", 12)
+    assert f"({exception})" in refusals[0].args[3]
+    assert not [call for call in warning.call_args_list if "rejected" in call.args[0]]
+    rendered = refusals[0].args[0] % refusals[0].args[1:]
+    for secret in (pem, passphrase, "embedded_svc"):
+        if secret:
+            assert secret not in rendered
+            assert secret not in str(excinfo.value.error.message)
+
+
+def test_a_rejection_reported_by_two_paths_is_logged_once(
+    mocker: MockerFixture,
+) -> None:
+    """The engine event and the raw path can both see one failure; log it once."""
+    import sqlite3
+
+    from superset.models.core import _log_embedded_rejection
+
+    warning = mocker.patch("superset.models.core.logger.warning")
+    original = sqlite3.OperationalError("unable to open database file")
+    wrapped = sqlalchemy.exc.OperationalError("connect", {}, original)
+
+    _log_embedded_rejection(12, "snowflake_db", original, wrapped)
+    _log_embedded_rejection(12, "snowflake_db", original)
+    _log_embedded_rejection(12, "snowflake_db", wrapped)
+
+    warning.assert_called_once()
+    assert warning.call_args.args[3] == "OperationalError"
+
+
+def test_a_credential_kept_while_the_fallback_was_off_applies_when_it_returns(
+    mocker: MockerFixture,
+) -> None:
+    """
+    sc-130270 / OEF-REG-07: turning the fallback off leaves a stored credential
+    inert, not deleted, so turning it back on restores it unchanged.
+    """
+    flags = {"EMBEDDED_CREDENTIAL_FALLBACK": False, "EMBEDDED_SUPERSET": True}
+    mocker.patch(
+        "superset.models.core.is_feature_enabled",
+        side_effect=lambda name: flags.get(name, False),
+    )
+    _become_guest(mocker)
+    database = _embedded_snowflake_database()
+
+    assert database.get_embedded_fallback_credentials() is None
+
+    flags["EMBEDDED_CREDENTIAL_FALLBACK"] = True
+
+    assert database.get_embedded_fallback_credentials() == {
+        "username": "embedded_svc",
+        "password": "embedded_pw",
+    }
+
+
+@pytest.mark.parametrize(
+    "blank",
+    [
+        pytest.param({"id": "", "secret": ""}, id="blank-id-and-secret"),
+        pytest.param({"secret": "   "}, id="whitespace-secret"),
+        pytest.param({"id": ""}, id="blank-id"),
+    ],
+)
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_blank_oauth2_client_does_not_open_the_embedded_gate(
+    mocker: MockerFixture, blank: dict[str, str]
+) -> None:
+    """
+    sc-127897: an OAuth2 client block with a blank id or secret is no client. The
+    fallback credential must not apply, and the guest gets the "no OAuth2 client
+    information" refusal rather than the one that points the administrator at a
+    missing embedded credential.
+    """
+    from superset.exceptions import SupersetErrorException
+
+    create_engine_mock = mocker.patch("superset.models.core.create_engine")
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    _become_guest(mocker)
+    _stub_driver_dependent_uri_validation(mocker)
+    database = _embedded_snowflake_database()
+    extra = database.get_encrypted_extra()
+    extra["oauth2_client_info"].update(blank)
+    database.encrypted_extra = json.dumps(extra)
+
+    assert not database.embedded_fallback_applies()
+    assert database.get_embedded_fallback_credentials() is None
+    assert database.embedded_guest_missing_oauth2_client()
+    log_warning = mocker.patch("superset.models.core.logger.warning")
+    with pytest.raises(SupersetErrorException) as excinfo:
+        database._get_sqla_engine(nullpool=False)
+
+    assert excinfo.value.error.error_type == (
+        SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR
+    )
+    # The viewer's message is fixed; the reason goes to the server log.
+    reason = log_warning.call_args[0][-1]
+    assert "no usable OAuth2 client information" in reason
+    assert "no complete embedded guest credential" not in reason
+    create_engine_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "client_info, configured",
+    [
+        ({"id": "client", "secret": "secret"}, True),
+        ({"id": "client", "secret": "XXXXXXXXXX"}, True),
+        ({"id": "client", "secret": ""}, False),
+        ({"id": " ", "secret": "secret"}, False),
+        ({"id": "client"}, False),
+        ({"id": "client", "secret": None}, False),
+        ({}, False),
+        (None, False),
+        ("client", False),
+    ],
+)
+def test_oauth2_client_info_configured(client_info: Any, configured: bool) -> None:
+    from superset.utils.oauth2 import oauth2_client_info_configured
+
+    assert oauth2_client_info_configured(client_info) is configured
+
+
+def test_compile_sqla_query_offset_before_limit_for_trino(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``compile_sqla_query`` must emit OFFSET before LIMIT for Trino/Presto even
+    when the underlying SQLAlchemy driver compiles paginated queries in the
+    ANSI ``LIMIT ... OFFSET`` order (as PyHive's Presto/Trino dialects do).
+
+    We drive a Trino ``Database`` but back it with a SQLite engine, whose
+    dialect emits ANSI ordering — standing in for a driver that lacks the
+    OFFSET-before-LIMIT override. The fix must reorder the compiled SQL so it
+    is valid Trino.
+    """
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine
+
+    from superset.models.core import Database
+
+    database = Database(
+        database_name="trino_db",
+        sqlalchemy_uri="trino://user@localhost:8080/catalog",
+    )
+    # SQLite compiles `LIMIT x OFFSET y` (ANSI order), mimicking PyHive.
+    ansi_engine = create_engine("sqlite://")
+
+    @contextmanager
+    def _get_engine(catalog=None, schema=None, **kwargs):
+        yield ansi_engine
+
+    mocker.patch.object(database, "get_sqla_engine", new=_get_engine)
+
+    # Sanity: the engine spec resolves to Trino, which requires the reorder.
+    assert database.db_engine_spec.offset_before_limit is True
+
+    tbl = SqlalchemyTable("t", MetaData(), Column("a", Integer))
+    qry = select(tbl.c.a).limit(50).offset(50)
+
+    sql = database.compile_sqla_query(qry)
+
+    upper = sql.upper()
+    assert "OFFSET" in upper
+    assert "LIMIT" in upper
+    assert upper.rfind("OFFSET") < upper.rfind("LIMIT"), (
+        f"OFFSET must precede LIMIT for Trino, got: {sql!r}"
+    )
+
+
+@pytest.mark.parametrize("entry_point", ["schema", "access"])
+@pytest.mark.parametrize("database_state", ["transient", "persistent", "detached"])
+def test_transient_query_read_does_not_dirty_database(
+    session: Session,
+    app_context: None,
+    mocker: MockerFixture,
+    entry_point: str,
+    database_state: str,
+) -> None:
+    """Read-only schema and access probes must not mutate the query backref."""
+    from sqlalchemy import inspect
+
+    from superset import security_manager
+    from superset.models.sql_lab import Query
+
+    Database.metadata.create_all(session.get_bind())
+    database = Database(database_name="analytic", sqlalchemy_uri="sqlite://")
+    if database_state != "transient":
+        session.add(database)
+        session.flush()
+    if database_state == "detached":
+        session.expunge(database)
+    assert getattr(inspect(database), database_state)
+    resolve = mocker.patch.object(
+        database, "get_default_schema_for_query", return_value="main"
+    )
+    mocker.patch.object(security_manager, "can_access_database", return_value=True)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+
+    if entry_point == "schema":
+        assert database.resolve_query_default_schema("SELECT 1", None, None) == "main"
+        probe = resolve.call_args.args[0]
+        assert probe.database is database
+        assert inspect(probe).transient
+    else:
+        security_manager.raise_for_access(database=database, sql="SELECT 1")
+
+    assert database not in session.dirty
+    assert not inspect(database).attrs.queries.history.has_changes()
+    session.flush()
+    assert session.query(Query).count() == 0
+
+
+@pytest.fixture
+def shared_default_schema_cache(
+    app_context: None, mocker: MockerFixture
+) -> Iterator[Cache]:
+    """Isolate the shared schema store from the process-local engine cache."""
+    from superset.extensions import cache_manager
+    from superset.models.core import _retire_cached_engines
+
+    cache = Cache(config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(current_app._get_current_object())
+    mocker.patch.object(cache_manager, "_cache", cache)
+    mocker.patch("superset.models.core.security_manager.find_user", return_value=None)
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_FLIGHTS", {}, create=True)
+    _retire_cached_engines(987654)
+    _retire_cached_engines(987655)
+    yield cache
+    _retire_cached_engines(987654)
+    _retire_cached_engines(987655)
+    cache.clear()
+
+
+@pytest.fixture
+def wait_for_default_schema_cache_workers(mocker: MockerFixture) -> Callable[[], None]:
+    """Join cache workers before inspecting their best-effort publications."""
+    start = mocker.spy(Thread, "start")
+
+    def wait() -> None:
+        """Wait for completion, not the request's bounded cache I/O budget."""
+        for call in start.call_args_list:
+            worker = call.args[0]
+            if worker.name == "default-schema-cache":
+                worker.join(timeout=10)
+                assert not worker.is_alive()
+
+    return wait
+
+
+@pytest.mark.parametrize("entry_point", ["schema", "query_schema", "search_path"])
+def test_default_schema_shared_cache_survives_worker_restart(
+    shared_default_schema_cache: Cache, mocker: MockerFixture, entry_point: str
+) -> None:
+    """A cold dialect reads discovery made by another worker without connecting."""
+    from superset.db_engine_specs.base import reuse_discovered_default_schema
+    from superset.models.core import _retire_cached_engines
+
+    @reuse_discovered_default_schema()
+    def lookup(database: Database) -> str | None:
+        """Exercise each base-spec schema entry point used by key collectors."""
+        if entry_point == "query_schema":
+            return database.resolve_query_default_schema(
+                "SELECT * FROM physical", None, None
+            )
+        if entry_point == "search_path":
+            schemas, _ = database.get_search_path(None, ["physical"])
+            return schemas[0] if schemas else None
+        return database.get_default_schema(None)
+
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    assert lookup(database) == "main"
+    _retire_cached_engines(database.id)
+    fresh_database = Database(
+        id=database.id, database_name="analytic", sqlalchemy_uri="sqlite://"
+    )
+    with fresh_database.get_sqla_engine() as engine:
+        assert engine.dialect.default_schema_name is None
+        connect = mocker.patch.object(
+            engine,
+            "raw_connection",
+            side_effect=ConnectionError("database unreachable"),
+        )
+    assert lookup(fresh_database) == "main"
+    connect.assert_not_called()
+    # Reading shared discovery must not pretend SQLAlchemy initialized the dialect.
+    assert engine.dialect.default_schema_name is None
+
+
+@pytest.mark.parametrize(
+    "identity", ["uri", "engine_params", "mutator", "database_id", "catalog"]
+)
+def test_default_schema_shared_cache_separates_engine_identity(
+    shared_default_schema_cache: Cache,
+    wait_for_default_schema_cache_workers: Callable[[], None],
+    mocker: MockerFixture,
+    tmp_path: Path,
+    identity: str,
+) -> None:
+    """Never reuse discovery across catalogs, connections, or effective kwargs."""
+    from superset.models.core import _retire_cached_engines
+
+    cache = shared_default_schema_cache
+    write = mocker.spy(cache, "add")
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    assert database.get_default_schema_from_engine(None) == "main"
+    wait_for_default_schema_cache_workers()
+    write.assert_called_once()
+    key = write.call_args.args[0]
+    assert cache.get(key)["schema"] == "main"
+    assert write.call_args.kwargs["timeout"] > 0
+    _retire_cached_engines(database.id)
+    catalog = None
+    if identity == "uri":
+        database.sqlalchemy_uri = f"sqlite:///{tmp_path / 'other.db'}"
+    elif identity == "engine_params":
+        database.extra = json.dumps(
+            {"engine_params": {"connect_args": {"timeout": 42}}}
+        )
+    elif identity == "mutator":
+
+        def mutate(
+            url: URL, kwargs: dict[str, Any], *args: Any
+        ) -> tuple[URL, dict[str, Any]]:
+            """Change the effective connection without changing the stored URI."""
+            kwargs["connect_args"]["timeout"] = 42
+            return url, kwargs
+
+        mocker.patch.dict(current_app.config, {"DB_CONNECTION_MUTATOR": mutate})
+    elif identity == "database_id":
+        database.id = 987655
+    else:
+        catalog = "other"
+    with database.get_sqla_engine(catalog=catalog) as engine:
+        assert engine.dialect.default_schema_name is None
+        error = ConnectionError("new database unreachable")
+        mocker.patch.object(engine, "raw_connection", side_effect=error)
+    with pytest.raises(ConnectionError) as raised:
+        database.get_default_schema_from_engine(catalog)
+    assert raised.value is error
+    assert cache.get(key)["schema"] == "main"
+    assert write.call_count == 1
+
+
+@pytest.mark.parametrize("operation", ["get", "add"])
+def test_default_schema_shared_cache_failure_falls_back(
+    shared_default_schema_cache: Cache, mocker: MockerFixture, operation: str
+) -> None:
+    """A cache outage cannot replace discovery or the local dialect fallback."""
+    cache = shared_default_schema_cache
+    failed = mocker.patch.object(
+        cache, operation, side_effect=ConnectionError("cache unreachable")
+    )
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    assert database.get_default_schema_from_engine(None) == "main"
+    failed.assert_called_once()
+    with database.get_sqla_engine() as engine:
+        connect = mocker.patch.object(
+            engine,
+            "raw_connection",
+            side_effect=ConnectionError("database unreachable"),
+        )
+    assert database.get_default_schema_from_engine(None) == "main"
+    connect.assert_not_called()
+
+
+def test_default_schema_private_engine_is_not_shared(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Per-call session SQL is not represented by a reusable engine identity."""
+    cache = shared_default_schema_cache
+    write = mocker.spy(cache, "add")
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(
+        database.db_engine_spec, "get_prequeries", return_value=["SELECT 1"]
+    )
+    assert database.get_default_schema_from_engine(None) == "main"
+    write.assert_not_called()
+    error = ConnectionError("private database unreachable")
+    mocker.patch("sqlalchemy.engine.Engine.raw_connection", side_effect=error)
+    with pytest.raises(ConnectionError) as raised:
+        database.get_default_schema_from_engine(None)
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("already_discovered", [False, True])
+def test_default_schema_warm_engine_rate_limits_publication(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    already_discovered: bool,
+) -> None:
+    """Warm lookups publish at most once per engine per renewal interval."""
+    clock = mocker.patch("superset.models.core.monotonic", return_value=0)
+    cache = shared_default_schema_cache
+    write = mocker.spy(cache, "add")
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        if already_discovered:
+            assert sqlalchemy.inspect(engine).default_schema_name == "main"
+    for _ in range(5):
+        assert database.get_default_schema_from_engine(None) == "main"
+    write.assert_called_once()
+    key = write.call_args.args[0]
+    # A missing entry must not bypass the per-engine rate limit.
+    cache.delete(key)
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert cache.get(key) is None
+    write.assert_called_once()
+    clock.return_value = 1800
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert cache.get(key)["schema"] == "main"
+    assert write.call_count == 2
+
+
+def test_default_schema_tunnel_does_not_publish_ephemeral_identity(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Random local tunnel ports must not leave one shared key per lookup."""
+    from superset.databases.ssh_tunnel.models import SSHTunnel
+    from superset.extensions.ssh import SSHManager
+
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    database.ssh_tunnel = SSHTunnel(server_address="gateway", server_port=22)
+    manager = mocker.patch("superset.models.core.ssh_manager_factory").instance
+    # Use the real URL rewriter, but SQLite engines to avoid a live SSH/DB service.
+    manager.build_sqla_url.side_effect = SSHManager.build_sqla_url.__get__(manager)
+    engines = [create_engine("sqlite://"), create_engine("sqlite://")]
+    build = mocker.patch("superset.models.core.create_engine", side_effect=engines)
+    write = mocker.spy(shared_default_schema_cache, "add")
+    read = mocker.spy(shared_default_schema_cache, "get")
+    for port in (40001, 40002):
+        server = mocker.Mock(
+            local_bind_address=("127.0.0.1", port), local_bind_port=port
+        )
+        manager.create_tunnel.return_value = nullcontext(server)
+        assert database.get_default_schema_from_engine(None) == "main"
+    assert [call.args[0].port for call in build.call_args_list] == [40001, 40002]
+    read.assert_not_called()
+    write.assert_not_called()
+
+
+@pytest.mark.parametrize("recycle_pool", [False, True])
+@pytest.mark.parametrize("elapsed", [1800, 3600, 3 * 24 * 3600])
+def test_default_schema_each_worker_preserves_newer_discovery(
+    shared_default_schema_cache: Cache,
+    wait_for_default_schema_cache_workers: Callable[[], None],
+    mocker: MockerFixture,
+    elapsed: int,
+    recycle_pool: bool,
+) -> None:
+    """Old engines, including recycled pools, cannot replace newer discovery."""
+    from superset.models.core import _retire_cached_engines
+
+    wall_clock = mocker.patch("superset.models.core.time.time", return_value=1000)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as old_engine:
+        mocker.patch.object(
+            old_engine.dialect, "_get_default_schema_name", return_value="old"
+        )
+        sqlalchemy.inspect(old_engine)
+    _retire_cached_engines(database.id)
+    wall_clock.return_value = 1000 + elapsed
+    with database.get_sqla_engine() as new_engine:
+        mocker.patch.object(
+            new_engine.dialect, "_get_default_schema_name", return_value="new"
+        )
+        sqlalchemy.inspect(new_engine)
+    if recycle_pool:
+        old_engine.dispose()
+        sqlalchemy.inspect(old_engine)
+    write = mocker.spy(shared_default_schema_cache, "add")
+    fallback_write = mocker.spy(shared_default_schema_cache, "set")
+    assert database.get_default_schema_from_engine(None) == "new"
+    wait_for_default_schema_cache_workers()
+    key = (write.call_args or fallback_write.call_args).args[0]
+    mocker.patch.object(
+        database, "get_sqla_engine", return_value=nullcontext(old_engine)
+    )
+    assert database.get_default_schema_from_engine(None) == "old"
+    wait_for_default_schema_cache_workers()
+    assert shared_default_schema_cache.get(key) == {
+        "schema": "new",
+        "discovered_at": 1000 + elapsed,
+    }
+    assert write.call_count == 2
+    fallback_write.assert_not_called()
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+@pytest.mark.parametrize("cached_schema", ["other", ""])
+def test_default_schema_existing_publication_is_not_retried(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    cached_schema: str,
+    supports_add: bool,
+) -> None:
+    """Replace another worker's differing value, then rate-limit publication."""
+    clock = mocker.patch("superset.models.core.monotonic", return_value=0)
+    cache = shared_default_schema_cache
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    real_add = cache.add
+
+    def publish_from_other_worker(key: str, schema: str, timeout: int) -> bool:
+        """Populate the shared key before this worker's first add attempt."""
+        if cache.get(key) is None:
+            assert real_add(key, cached_schema, timeout=timeout)
+        if not supports_add:
+            raise NotImplementedError
+        return real_add(key, schema, timeout=timeout)
+
+    write = mocker.patch.object(cache, "add", side_effect=publish_from_other_worker)
+    for _ in range(50):
+        assert database.get_default_schema_from_engine(None) == "main"
+    write.assert_called_once()
+    key = write.call_args.args[0]
+    assert cache.get(key)["schema"] == "main"
+    clock.return_value = 60
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert write.call_count == 1
+    assert cache.get(key)["schema"] == "main"
+    clock.return_value = 1800
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert cache.get(key)["schema"] == "main"
+    assert write.call_count == 2
+    cache.delete(key)
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert cache.get(key) is None
+    assert write.call_count == 2
+
+
+def test_default_schema_concurrent_lookups_share_inflight_publication(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Concurrent warm lookups skip cache I/O while publication is in flight."""
+    mocker.patch("superset.models.core.monotonic", return_value=0)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    engine: Engine
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    app_context = current_app.app_context
+    entered = Event()
+    release = Event()
+    real_add = shared_default_schema_cache.add
+
+    def slow_add(key: str, schema: str, timeout: int) -> bool:
+        """Hold the first cache call until the concurrent lookup has returned."""
+        if write.call_count == 1:
+            entered.set()
+            assert release.wait(timeout=10)
+        return real_add(key, schema, timeout=timeout)
+
+    def lookup() -> str | None:
+        """Use a thread-local app context for the shared cache proxy."""
+        with app_context():
+            return database.get_default_schema_from_engine(None)
+
+    write = mocker.patch.object(
+        shared_default_schema_cache, "add", side_effect=slow_add
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(lookup)
+        try:
+            assert entered.wait(timeout=5)
+            second = executor.submit(lookup)
+            assert second.result(timeout=5) == "main"
+            assert write.call_count == 1
+        finally:
+            release.set()
+        assert first.result(timeout=5) == "main"
+    assert write.call_count == 1
+
+
+@pytest.mark.parametrize("request_count", [1, 2, 8])
+def test_default_schema_concurrent_cold_engines_use_shared_cache(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    request_count: int,
+) -> None:
+    """All cold requests reuse shared discovery when the database is unreachable."""
+    from superset.models.core import (
+        _DefaultSchemaCacheFlight,
+        _reserve_default_schema_cache_flight,
+        _retire_cached_engines,
+    )
+
+    # Test overlap rather than scheduler speed; timeouts only guard against deadlocks.
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_WAIT", 30)
+    joined = Event()
+    reservations = 0
+
+    def reserve(
+        cache_key: str | None, deadline: float, publication_key: str | None
+    ) -> tuple[_DefaultSchemaCacheFlight | None, bool]:
+        """Keep the read pending until every request has selected its flight."""
+        nonlocal reservations
+        flight = _reserve_default_schema_cache_flight(
+            cache_key, deadline, publication_key
+        )
+        # The caller holds the cache I/O condition, serializing this counter.
+        reservations += 1
+        if reservations == request_count:
+            joined.set()
+        return flight
+
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    assert database.get_default_schema_from_engine(None) == "main"
+    _retire_cached_engines(database.id)
+    with database.get_sqla_engine() as engine:
+        assert engine.dialect.default_schema_name is None
+        connect = mocker.patch.object(
+            engine,
+            "raw_connection",
+            side_effect=ConnectionError("database unreachable"),
+        )
+    real_get = shared_default_schema_cache.get
+
+    def slow_get(key: str) -> str | None:
+        """Require all requests to overlap the same unfinished cache read."""
+        assert joined.wait(timeout=10)
+        return real_get(key)
+
+    mocker.patch(
+        "superset.models.core._reserve_default_schema_cache_flight", side_effect=reserve
+    )
+    read = mocker.patch.object(shared_default_schema_cache, "get", side_effect=slow_get)
+    barrier = Barrier(request_count)
+    app_context = current_app.app_context
+
+    def lookup() -> str | None:
+        """Start independent request contexts on the same cold engine."""
+        with app_context():
+            barrier.wait(timeout=10)
+            return database.get_default_schema_from_engine(None)
+
+    with ThreadPoolExecutor(max_workers=request_count) as executor:
+        requests = [executor.submit(lookup) for _ in range(request_count)]
+        assert [request.result(timeout=15) for request in requests] == [
+            "main"
+        ] * request_count
+    read.assert_called_once()
+    connect.assert_not_called()
+    assert engine.dialect.default_schema_name is None
+
+
+@pytest.mark.parametrize("pending_operation", ["read", "publish", "same_key_publish"])
+def test_default_schema_read_is_independent_of_unrelated_cache_io(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    pending_operation: str,
+) -> None:
+    """Neither unrelated reads nor publications consume a cold read's budget."""
+    from superset.models.core import (
+        _publish_default_schema_if_due,
+        _read_default_schema,
+    )
+
+    # Ordering, not the 200 ms production budget, proves I/O independence.
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_WAIT", 30)
+    cache = shared_default_schema_cache
+    cache.set("first", "first_schema")
+    cache.set("second", "second_schema")
+    entered = Event()
+    release = Event()
+    app_context = current_app.app_context
+    real_get = cache.get
+    real_add = cache.add
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        pass
+
+    def slow_get(key: str) -> str | None:
+        """Hold the first read while allowing the second entry to return."""
+        if key == "first":
+            entered.set()
+            assert release.wait(timeout=15)
+        return real_get(key)
+
+    def slow_add(key: str, value: str, timeout: int) -> bool:
+        """Hold publication while a cold request needs shared discovery."""
+        entered.set()
+        assert release.wait(timeout=15)
+        return real_add(key, value, timeout=timeout)
+
+    read = mocker.patch.object(cache, "get", side_effect=slow_get)
+    if pending_operation != "read":
+        cache.delete("first")
+        mocker.patch.object(cache, "add", side_effect=slow_add)
+
+    def first_lookup() -> str | None:
+        """Simulate another cache read or a best-effort publication."""
+        with app_context():
+            if pending_operation == "read":
+                return _read_default_schema("first")
+            _publish_default_schema_if_due(engine, "first", "first_schema")
+            return None
+
+    def second_lookup() -> str | None:
+        """Read from a separate request without waiting on publication."""
+        with app_context():
+            return _read_default_schema(
+                "first" if pending_operation == "same_key_publish" else "second"
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(first_lookup)
+        try:
+            assert entered.wait(timeout=10)
+            second = executor.submit(second_lookup)
+            expected = (
+                None if pending_operation == "same_key_publish" else "second_schema"
+            )
+            assert second.result(timeout=10) == expected
+        finally:
+            release.set()
+        assert first.result(timeout=10) == (
+            "first_schema" if pending_operation == "read" else None
+        )
+        assert second.result(timeout=10) == expected
+    if pending_operation == "same_key_publish":
+        read.assert_not_called()
+    else:
+        read.assert_any_call("second")
+        assert read.call_count == (2 if pending_operation == "read" else 1)
+
+
+@pytest.mark.parametrize("operation", ["get", "add", "set", "fallback_set"])
+def test_default_schema_hung_cache_is_bounded_and_single_flight(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    operation: str,
+) -> None:
+    """A hung cache costs one bounded wait and at most one background thread."""
+    from time import monotonic as real_monotonic
+
+    from superset.models.core import _retire_cached_engines
+
+    cache = shared_default_schema_cache
+    clock = mocker.patch("superset.models.core.monotonic", return_value=0)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        # A get hang must exercise a dialect that has never connected.
+        assert engine.dialect.default_schema_name is None
+        if operation != "get":
+            sqlalchemy.inspect(engine)
+    if operation == "set":
+        mocker.patch.object(cache, "add", return_value=False)
+        mocker.patch.object(cache, "get", return_value="main")
+    elif operation == "fallback_set":
+        mocker.patch.object(cache, "add", side_effect=NotImplementedError)
+    entered = Event()
+    release = Event()
+    finished = Event()
+    actual_operation = "set" if operation == "fallback_set" else operation
+
+    def hang(*args: Any, **kwargs: Any) -> None:
+        """Hold cache I/O until cleanup, without holding a request thread."""
+        entered.set()
+        release.wait()
+        finished.set()
+
+    blocked = mocker.patch.object(cache, actual_operation, side_effect=hang)
+    app_context = current_app.app_context
+
+    def lookup() -> str | None:
+        """Simulate a request with its own app context."""
+        with app_context():
+            started = real_monotonic()
+            schema = database.get_default_schema_from_engine(None)
+            assert real_monotonic() - started < 1
+            return schema
+
+    def health() -> int:
+        """Serve health on the same request worker while cache I/O is hung."""
+        with app_context(), current_app.test_client() as client:
+            return client.get("/health").status_code
+
+    # Future timeouts allow scheduling slack; lookup measures its own elapsed time.
+    # Start the simulated request pool before spying on cache worker creation.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(lambda: None).result(timeout=10)
+        start = mocker.spy(Thread, "start")
+        try:
+            first = executor.submit(lookup)
+            assert entered.wait(timeout=10)
+            assert first.result(timeout=10) == "main"
+            assert executor.submit(health).result(timeout=10) == 200
+            for elapsed in (60, 120, 3600):
+                clock.return_value = elapsed
+                assert executor.submit(lookup).result(timeout=10) == "main"
+                # Recreated engines must not duplicate the occupied identity's I/O.
+                _retire_cached_engines(database.id)
+                assert executor.submit(lookup).result(timeout=10) == "main"
+            assert blocked.call_count == 1
+            assert start.call_count == 1
+            assert start.call_args.args[0].daemon
+        finally:
+            release.set()
+            assert finished.wait(timeout=10)
+            # Let the cache operation finish before fixtures restore the backend.
+            for call in start.call_args_list:
+                call.args[0].join(timeout=10)
+                assert not call.args[0].is_alive()
+
+
+def test_default_schema_exhausted_cache_budget_does_not_start_io(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Scheduling delay cannot start another operation after the wait budget."""
+    from superset.models.core import _read_default_schema
+
+    read = mocker.spy(shared_default_schema_cache, "get")
+    start = mocker.spy(Thread, "start")
+    clock = mocker.patch("superset.models.core.time.monotonic", side_effect=[0, 1])
+    assert _read_default_schema("uncached") is None
+    mocker.stop(clock)
+    read.assert_not_called()
+    start.assert_not_called()
+
+
+def test_default_schema_cache_worker_start_failure_releases_slot(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """A failed background start neither breaks discovery nor poisons the slot."""
+    from superset.models.core import _read_default_schema
+
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    start = mocker.patch.object(Thread, "start", side_effect=RuntimeError)
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert start.call_count == 2  # Cold read, then publication after local discovery.
+    mocker.stop(start)
+    shared_default_schema_cache.set("recovered", "main")
+    assert _read_default_schema("recovered") == "main"
+
+
+def test_default_schema_unsuccessful_publication_retries(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """A false cache write result is retried after the backoff, not every lookup."""
+    clock = mocker.patch("superset.models.core.monotonic", return_value=0)
+    cache = shared_default_schema_cache
+    real_add = cache.add
+    write = mocker.patch.object(cache, "add", return_value=False)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    assert database.get_default_schema_from_engine(None) == "main"
+    key = write.call_args.args[0]
+    assert cache.get(key) is None
+    write.side_effect = real_add
+    assert database.get_default_schema_from_engine(None) == "main"
+    write.assert_called_once()
+    clock.return_value = 60
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert cache.get(key)["schema"] == "main"
+    assert write.call_count == 2
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert write.call_count == 2
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+@pytest.mark.parametrize("new_schema", ["main", "s_new"])
+def test_default_schema_publication_cannot_overwrite_interleaved_discovery(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    supports_add: bool,
+    new_schema: str,
+) -> None:
+    """A newer publication between the old worker's read and write must win."""
+    from superset.models.core import _publish_default_schema
+
+    cache = shared_default_schema_cache
+    cache.set("interleaved", {"schema": "main", "discovered_at": 900})
+    read = cache.get
+    interleaved = False
+    if not supports_add:
+        mocker.patch.object(cache, "add", side_effect=NotImplementedError)
+
+    def publish_after_read(key: str) -> Any:
+        """Let another worker publish after the stale snapshot is captured."""
+        nonlocal interleaved
+        snapshot = read(key)
+        if not interleaved:
+            interleaved = True
+            assert _publish_default_schema(key, new_schema, 1010, 3600) == new_schema
+        return snapshot
+
+    mocker.patch.object(cache, "get", side_effect=publish_after_read)
+    result = _publish_default_schema("interleaved", "main", 1000, 3600)
+
+    assert read("interleaved") == {"schema": new_schema, "discovered_at": 1010}
+    assert result is None  # Failed CAS must not correct a retained read to old data.
+
+
+def test_default_schema_redis_creation_sets_expiry_atomically(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """Creating an entry must not expire a newer value in a separate command."""
+    from flask_caching.backends.rediscache import RedisCache
+
+    from superset.extensions import cache_manager
+    from superset.models.core import _publish_default_schema
+
+    backend = RedisCache(key_prefix="prefix:")
+    mocker.patch.object(
+        type(cache_manager.cache),
+        "cache",
+        new_callable=mocker.PropertyMock,
+        return_value=backend,
+    )
+    client = mocker.patch.object(backend, "_write_client")
+    client.set.return_value = True
+
+    assert _publish_default_schema("key", "main", 1000, 3600) == "main"
+    client.set.assert_called_once_with(
+        "prefix:key",
+        backend.serializer.dumps({"schema": "main", "discovered_at": 1000}),
+        nx=True,
+        ex=3600,
+    )
+    client.setnx.assert_not_called()
+    client.expire.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["success", "changed", "conflict"])
+def test_default_schema_redis_replacement_is_conditional(
+    app_context: None, mocker: MockerFixture, outcome: str
+) -> None:
+    """Redis replacement uses the primary and detects changes before EXEC."""
+    from flask_caching.backends.rediscache import RedisCache
+    from redis.exceptions import WatchError
+
+    from superset.extensions import cache_manager
+    from superset.models.core import _replace_default_schema
+
+    backend = RedisCache(key_prefix="prefix:")
+    mocker.patch.object(
+        type(cache_manager.cache),
+        "cache",
+        new_callable=mocker.PropertyMock,
+        return_value=backend,
+    )
+    client = mocker.patch.object(backend, "_write_client")
+    pipe = client.pipeline.return_value.__enter__.return_value
+    expected = {"schema": "main", "discovered_at": 1000}
+    value = {"schema": "s_new", "discovered_at": 1010}
+    pipe.get.return_value = backend.serializer.dumps(
+        value if outcome == "changed" else expected
+    )
+    if outcome == "conflict":
+        pipe.execute.side_effect = WatchError
+
+    assert _replace_default_schema("key", value, expected, 3600) is (
+        outcome == "success"
+    )
+    pipe.watch.assert_called_once_with("prefix:key")
+    pipe.get.assert_called_once_with("prefix:key")
+    if outcome == "changed":
+        pipe.multi.assert_not_called()
+        pipe.set.assert_not_called()
+    else:
+        pipe.multi.assert_called_once_with()
+        pipe.set.assert_called_once_with(
+            "prefix:key", backend.serializer.dumps(value), ex=3600
+        )
+        pipe.execute.assert_called_once_with()
+
+
+@pytest.mark.parametrize("expected", [None, {"schema": "main", "discovered_at": 1000}])
+@pytest.mark.parametrize("replaced", [False, True])
+def test_default_schema_backend_native_compare_and_set(
+    app_context: None, mocker: MockerFixture, expected: Any, replaced: bool
+) -> None:
+    """Backends exposing atomic replacement receive the exact observed value."""
+    from superset.extensions import cache_manager
+    from superset.models.core import _replace_default_schema
+
+    backend = mocker.Mock()
+    mocker.patch.object(
+        type(cache_manager.cache),
+        "cache",
+        new_callable=mocker.PropertyMock,
+        return_value=backend,
+    )
+    value = {"schema": "s_new", "discovered_at": 1010}
+    backend.compare_and_set.return_value = replaced
+    assert _replace_default_schema("key", value, expected, 3600) is replaced
+    backend.compare_and_set.assert_called_once_with(
+        "key", value, expected, timeout=3600
+    )
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+@pytest.mark.parametrize(
+    "shared_value", [None, {"schema": "main", "discovered_at": 1000}]
+)
+def test_default_schema_backend_without_atomic_replacement_skips_renewal(
+    app_context: None, mocker: MockerFixture, supports_add: bool, shared_value: Any
+) -> None:
+    """A backend lacking CAS must not silently fall back to an unconditional set."""
+    from superset.extensions import cache_manager
+    from superset.models.core import _publish_default_schema
+
+    backend = mocker.Mock(spec=["add", "get", "set"])
+    backend.add.return_value = False
+    backend.get.return_value = shared_value
+    if not supports_add:
+        backend.add.side_effect = NotImplementedError
+    mocker.patch.object(
+        type(cache_manager.cache),
+        "cache",
+        new_callable=mocker.PropertyMock,
+        return_value=backend,
+    )
+
+    assert _publish_default_schema("key", "s_new", 1010, 3600) is None
+    backend.set.assert_not_called()
+
+
+def test_default_schema_filesystem_cache_does_not_publish(
+    app_context: None, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """FileSystemCache's non-atomic add cannot publish a shared discovery."""
+    from flask_caching.backends.filesystemcache import FileSystemCache
+
+    from superset.extensions import cache_manager
+    from superset.models.core import _publish_default_schema
+
+    backend = FileSystemCache(str(tmp_path))
+    mocker.patch.object(
+        type(cache_manager.cache),
+        "cache",
+        new_callable=mocker.PropertyMock,
+        return_value=backend,
+    )
+    add = mocker.spy(backend, "add")
+    assert _publish_default_schema("key", "main", 1000, 3600) is None
+    add.assert_not_called()
+    assert backend.get("key") is None
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+@pytest.mark.parametrize("publish_old_first", [False, True])
+def test_default_schema_older_worker_cannot_replace_newer_discovery(
+    shared_default_schema_cache: Cache,
+    wait_for_default_schema_cache_workers: Callable[[], None],
+    mocker: MockerFixture,
+    supports_add: bool,
+    publish_old_first: bool,
+) -> None:
+    """Renewal must not resurrect discovery superseded by a restarted worker."""
+    from superset.models.core import _retire_cached_engines
+
+    cache = shared_default_schema_cache
+    wall_clock = mocker.patch("superset.models.core.time.time", return_value=1000)
+    clock = mocker.patch("superset.models.core.monotonic", return_value=0)
+    if not supports_add:
+        mocker.patch.object(cache, "add", side_effect=NotImplementedError)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as old_engine:
+        mocker.patch.object(
+            old_engine.dialect, "_get_default_schema_name", return_value="s_old"
+        )
+        assert sqlalchemy.inspect(old_engine).default_schema_name == "s_old"
+    if publish_old_first:
+        assert database.get_default_schema_from_engine(None) == "s_old"
+        wait_for_default_schema_cache_workers()
+
+    _retire_cached_engines(database.id)
+    wall_clock.return_value = 1010
+    with database.get_sqla_engine() as new_engine:
+        mocker.patch.object(
+            new_engine.dialect, "_get_default_schema_name", return_value="s_new"
+        )
+        assert sqlalchemy.inspect(new_engine).default_schema_name == "s_new"
+    assert database.get_default_schema_from_engine(None) == "s_new"
+    wait_for_default_schema_cache_workers()
+
+    # An old worker can first collect a cache key after the newer publication.
+    get_engine = mocker.patch.object(
+        database, "get_sqla_engine", return_value=nullcontext(old_engine)
+    )
+    for elapsed in (1800, 3600, 5400):
+        clock.return_value = elapsed
+        wall_clock.return_value = 1000 + elapsed
+        assert database.get_default_schema_from_engine(None) == "s_old"
+        wait_for_default_schema_cache_workers()
+    mocker.stop(get_engine)
+
+    _retire_cached_engines(database.id)
+    connect = mocker.patch(
+        "sqlalchemy.engine.Engine.raw_connection",
+        side_effect=ConnectionError("database unreachable"),
+    )
+    assert database.get_default_schema_from_engine(None) == "s_new"
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+@pytest.mark.parametrize("shared_schema", ["main", "s_new"])
+def test_default_schema_renewal_preserves_newer_timestamp_and_retained_result(
+    shared_default_schema_cache: Cache,
+    wait_for_default_schema_cache_workers: Callable[[], None],
+    mocker: MockerFixture,
+    supports_add: bool,
+    shared_schema: str,
+) -> None:
+    """Old discovery cannot roll back timestamps or contradict newer retained reads."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _DefaultSchemaCacheFlight,
+        _read_default_schema,
+    )
+    from superset.utils import cache as cache_util
+
+    mocker.patch("superset.models.core.time.time", return_value=1000)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    key = cache_util.generate_cache_key(
+        {
+            "database_id": database.id,
+            "catalog": None,
+            "engine": engine.get_execution_options()["superset_engine_identity"],
+        },
+        key_prefix="database_default_schema:",
+    )
+    cache = shared_default_schema_cache
+    discovery = {"schema": shared_schema, "discovered_at": 1010}
+    cache.set(key, discovery)
+    write = mocker.spy(cache, "set")
+    if not supports_add:
+        mocker.patch.object(cache, "add", side_effect=NotImplementedError)
+    mocker.patch("superset.models.core.time.monotonic", return_value=1)
+    pending = _DefaultSchemaCacheFlight(key, 0.2, result="main", expires_at=60.25)
+    pending.completed.set()
+    _DEFAULT_SCHEMA_CACHE_FLIGHTS[key] = pending
+
+    assert _read_default_schema(key) == "main"
+    assert database.get_default_schema_from_engine(None) == "main"
+    wait_for_default_schema_cache_workers()
+    assert cache.get(key) == discovery
+    for _ in range(8):
+        assert _read_default_schema(key) == shared_schema
+    assert pending.expires_at == 60.25
+    if shared_schema != "main":
+        # Rejecting a contradictory renewal must not prolong the newer entry's TTL.
+        write.assert_not_called()
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+@pytest.mark.parametrize("elapsed", [1800, 3599.5])
+def test_default_schema_delayed_publication_uses_full_lifetime(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    supports_add: bool,
+    elapsed: float,
+) -> None:
+    """Discovery is useful even when an engine predates the shared entry's TTL."""
+    clock = mocker.patch("superset.models.core.monotonic", return_value=0)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    if not supports_add:
+        mocker.patch.object(
+            shared_default_schema_cache, "add", side_effect=NotImplementedError
+        )
+    normalize = mocker.spy(shared_default_schema_cache.cache, "_normalize_timeout")
+    clock.return_value = elapsed
+    assert database.get_default_schema_from_engine(None) == "main"
+    normalize.assert_called_once_with(3600)
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+def test_default_schema_long_lived_engine_renews_shared_discovery(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    supports_add: bool,
+) -> None:
+    """Active engines keep discovery available to workers restarted in an outage."""
+    from superset.models.core import _retire_cached_engines
+
+    cache = shared_default_schema_cache
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_TIMEOUT", 60)
+    clock = mocker.patch("superset.models.core.monotonic", return_value=1000)
+    cache_clock = mocker.patch("cachelib.simple.time", return_value=1000)
+    if not supports_add:
+        mocker.patch.object(cache, "add", side_effect=NotImplementedError)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    # Discovery can precede the first cache-key request by more than the TTL.
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    for elapsed in (61, 91, 121):
+        clock.return_value = cache_clock.return_value = 1000 + elapsed
+        assert database.get_default_schema_from_engine(None) == "main"
+    # No healthy lookup in the restarted worker may mask an expired shared entry.
+    _retire_cached_engines(database.id)
+    clock.return_value = cache_clock.return_value = 1152
+    connect = mocker.patch(
+        "sqlalchemy.engine.Engine.raw_connection",
+        side_effect=ConnectionError("database unreachable"),
+    )
+    assert database.get_default_schema_from_engine(None) == "main"
+    connect.assert_not_called()
+    # Without further publication, discovery must still expire and fail closed.
+    clock.return_value = cache_clock.return_value = 1182
+    with pytest.raises(ConnectionError, match="database unreachable"):
+        database.get_default_schema_from_engine(None)
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+def test_default_schema_renewal_replaces_a_differing_shared_value(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    supports_add: bool,
+) -> None:
+    """The live engine replaces contradictory shared discovery on publication."""
+    from superset.utils import cache as cache_util
+
+    cache = shared_default_schema_cache
+    clock = mocker.patch("superset.models.core.monotonic", return_value=1000)
+    cache_clock = mocker.patch("cachelib.simple.time", return_value=1000)
+    if not supports_add:
+        mocker.patch.object(cache, "add", side_effect=NotImplementedError)
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    key = cache_util.generate_cache_key(
+        {
+            "database_id": database.id,
+            "catalog": None,
+            "engine": engine.get_execution_options()["superset_engine_identity"],
+        },
+        key_prefix="database_default_schema:",
+    )
+    cache.set(key, "stale", timeout=3600)
+    for elapsed in (0, 1800):
+        clock.return_value = cache_clock.return_value = 1000 + elapsed
+        assert database.get_default_schema_from_engine(None) == "main"
+        assert cache.get(key)["schema"] == "main"
+    # Subsequent renewals must continue publishing the live schema.
+    clock.return_value = cache_clock.return_value = 1000 + 3600
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert cache.get(key)["schema"] == "main"
+
+
+@pytest.mark.parametrize("operation", ["get", "add"])
+def test_default_schema_cache_outage_does_not_flood_warning_log(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    operation: str,
+) -> None:
+    """Repeated cache-key collection during a cache outage stays below warning."""
+    failed = mocker.patch.object(
+        shared_default_schema_cache,
+        operation,
+        side_effect=ConnectionError("cache unreachable"),
+    )
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+        engine.dialect.default_schema_name = None
+    mocker.patch(
+        "superset.models.core.sqla.inspect",
+        return_value=mocker.Mock(default_schema_name="main"),
+    )
+    with caplog.at_level("DEBUG", logger="superset.models.core"):
+        for _ in range(40):
+            assert database.get_default_schema_from_engine(None) == "main"
+    # A failed read is retried per lookup; a failed write backs off.
+    assert failed.call_count == (40 if operation == "get" else 1)
+    messages = [
+        record
+        for record in caplog.records
+        if "the default schema cache" in record.message
+    ]
+    assert len(messages) == failed.call_count
+    assert all(record.levelname == "DEBUG" for record in messages)
+
+
+@pytest.mark.parametrize("key_count", [2, 3])
+def test_default_schema_concurrent_keys_have_independent_budgets(
+    shared_default_schema_cache: Cache, mocker: MockerFixture, key_count: int
+) -> None:
+    """Every database can read its cached schema within one network round trip."""
+    from superset.models.core import (
+        _DefaultSchemaCacheFlight,
+        _reserve_default_schema_cache_flight,
+        _retire_cached_engines,
+    )
+
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_WAIT", 10)
+    joined = Event()
+    reads_started = Barrier(key_count)
+    reservations = 0
+
+    def reserve(
+        cache_key: str | None, deadline: float, publication_key: str | None
+    ) -> tuple[_DefaultSchemaCacheFlight | None, bool]:
+        """Keep reads in flight until all eight requests have reserved their slots."""
+        nonlocal reservations
+        flight = _reserve_default_schema_cache_flight(
+            cache_key, deadline, publication_key
+        )
+        # The caller holds the cache I/O condition while reserving each slot.
+        reservations += 1
+        if reservations == 8:
+            joined.set()
+        return flight
+
+    databases = [
+        Database(
+            id=987654 + index, database_name="analytic", sqlalchemy_uri="sqlite://"
+        )
+        for index in range(key_count)
+    ]
+    connections = []
+    for index, database in enumerate(databases):
+        with database.get_sqla_engine() as engine:
+            sqlalchemy.inspect(engine)
+            engine.dialect.default_schema_name = f"schema_{index}"
+        assert database.get_default_schema_from_engine(None) == f"schema_{index}"
+        _retire_cached_engines(database.id)
+        with database.get_sqla_engine() as engine:
+            connections.append(
+                mocker.patch.object(
+                    engine,
+                    "raw_connection",
+                    side_effect=ConnectionError("database unreachable"),
+                )
+            )
+    real_get = shared_default_schema_cache.get
+
+    def slow_get(key: str) -> str | None:
+        """Require overlapping reads, without racing a 200 ms wall-clock budget."""
+        assert joined.wait(timeout=5)
+        reads_started.wait(timeout=5)
+        return real_get(key)
+
+    mocker.patch(
+        "superset.models.core._reserve_default_schema_cache_flight", side_effect=reserve
+    )
+
+    read = mocker.patch.object(shared_default_schema_cache, "get", side_effect=slow_get)
+    barrier = Barrier(8)
+    app_context = current_app.app_context
+
+    def lookup(index: int) -> str | None:
+        """Simulate eight simultaneous cold requests spread across databases."""
+        with app_context():
+            barrier.wait(timeout=5)
+            return databases[index % key_count].get_default_schema_from_engine(None)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            requests = [executor.submit(lookup, index) for index in range(8)]
+            assert [request.result(timeout=15) for request in requests] == [
+                f"schema_{index % key_count}" for index in range(8)
+            ]
+        assert read.call_count == key_count
+        for connect in connections:
+            connect.assert_not_called()
+    finally:
+        for database in databases:
+            _retire_cached_engines(database.id)
+
+
+def test_default_schema_late_read_is_available_to_next_lookup(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """A bounded-out request must not discard its eventual successful cache read."""
+    from superset.models.core import _read_default_schema
+
+    shared_default_schema_cache.set("slow", "public")
+    real_get = shared_default_schema_cache.get
+
+    def slow_get(key: str) -> str | None:
+        """Finish after the request has exhausted its 200 ms budget."""
+        Event().wait(0.25)
+        return real_get(key)
+
+    read = mocker.patch.object(shared_default_schema_cache, "get", side_effect=slow_get)
+    start = mocker.spy(Thread, "start")
+    assert _read_default_schema("slow") is None
+    start.call_args.args[0].join(timeout=1)
+    assert not start.call_args.args[0].is_alive()
+    assert _read_default_schema("slow") == "public"
+    read.assert_called_once()
+
+
+def test_default_schema_busy_publication_does_not_wait_or_start_io(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """A warm engine must skip publication immediately while cache I/O is busy."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_IO_CONDITION,
+        _read_default_schema,
+        _run_default_schema_cache_operation,
+    )
+
+    entered = Event()
+    release = Event()
+    app_context = current_app.app_context
+
+    def blocked_read(key: str) -> str | None:
+        """Keep an unrelated cache flight occupied until cleanup."""
+        entered.set()
+        assert release.wait(timeout=5)
+        return None
+
+    def lookup() -> str | None:
+        """Start the occupied cache flight in a separate request."""
+        with app_context():
+            return _read_default_schema("busy")
+
+    mocker.patch.object(shared_default_schema_cache, "get", side_effect=blocked_read)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(lookup)
+        try:
+            assert entered.wait(timeout=1)
+            wait = mocker.spy(_DEFAULT_SCHEMA_CACHE_IO_CONDITION, "wait_for")
+            publish = mocker.Mock(return_value=None)
+            start = mocker.spy(Thread, "start")
+            assert _run_default_schema_cache_operation(publish) is None
+            wait.assert_not_called()
+            start.assert_not_called()
+            publish.assert_not_called()
+        finally:
+            release.set()
+        assert pending.result(timeout=1) is None
+
+
+def test_default_schema_joiner_uses_original_flight_deadline(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Joining near expiry cannot prolong a hung flight by a fresh full budget."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_IO_CONDITION,
+        _read_default_schema,
+    )
+
+    entered = Event()
+    release = Event()
+    app_context = current_app.app_context
+    clock = mocker.patch("superset.models.core.time.monotonic", return_value=0)
+
+    def blocked_read(key: str) -> str | None:
+        """Leave the first flight incomplete while another request joins it."""
+        entered.set()
+        assert release.wait(timeout=5)
+        return None
+
+    def lookup() -> str | None:
+        """Start a cache read with a known original deadline of 200 ms."""
+        with app_context():
+            return _read_default_schema("deadline")
+
+    mocker.patch.object(shared_default_schema_cache, "get", side_effect=blocked_read)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(lookup)
+        try:
+            assert entered.wait(timeout=1)
+            clock.return_value = 0.15
+            wait = mocker.patch.object(
+                _DEFAULT_SCHEMA_CACHE_IO_CONDITION, "wait_for", return_value=False
+            )
+            assert _read_default_schema("deadline") is None
+            assert wait.call_count == 1
+            assert wait.call_args.kwargs["timeout"] == pytest.approx(0.05)
+        finally:
+            release.set()
+        assert pending.result(timeout=1) is None
+
+
+@pytest.mark.parametrize("elapsed", [0.25, 61])
+def test_default_schema_late_result_is_retained_until_expiry(
+    shared_default_schema_cache: Cache, mocker: MockerFixture, elapsed: float
+) -> None:
+    """A retained late result is reusable but cannot outlive the retry interval."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _DefaultSchemaCacheFlight,
+        _read_default_schema,
+    )
+
+    pending = _DefaultSchemaCacheFlight("retained", 0.2, result="old", expires_at=60.25)
+    pending.completed.set()
+    _DEFAULT_SCHEMA_CACHE_FLIGHTS["retained"] = pending
+    shared_default_schema_cache.set("retained", "fresh")
+    mocker.patch("superset.models.core.time.monotonic", return_value=elapsed)
+    read = mocker.spy(shared_default_schema_cache, "get")
+    assert _read_default_schema("retained") == ("old" if elapsed < 60 else "fresh")
+    assert read.call_count == (0 if elapsed < 60 else 1)
+    assert _read_default_schema("retained") == ("old" if elapsed < 60 else "fresh")
+    assert read.call_count == (0 if elapsed < 60 else 2)
+
+
+def test_default_schema_flight_limit_bounds_hung_distinct_keys(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Independent deadlines must not allow unbounded hung workers across keys."""
+    from time import monotonic as real_monotonic
+
+    from superset.models.core import _read_default_schema
+
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_MAX_FLIGHTS", 2)
+    entered = {key: Event() for key in ("first", "second")}
+    release = Event()
+    app_context = current_app.app_context
+
+    def blocked_read(key: str) -> str | None:
+        """Leave both admitted cache operations hung through multiple retries."""
+        if key in entered:
+            entered[key].set()
+            assert release.wait(timeout=10)
+        return None
+
+    def lookup(key: str) -> str | None:
+        """Use a separate application context for each cold request."""
+        with app_context():
+            started = real_monotonic()
+            schema = _read_default_schema(key)
+            assert real_monotonic() - started < 1
+            return schema
+
+    read = mocker.patch.object(
+        shared_default_schema_cache, "get", side_effect=blocked_read
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        # Future timeouts allow scheduling slack; lookup measures elapsed time.
+        # Exclude request-pool startup from the cache-worker count.
+        ready = Barrier(3)
+        workers = [executor.submit(ready.wait, timeout=5) for _ in range(2)]
+        ready.wait(timeout=5)
+        for worker in workers:
+            worker.result(timeout=10)
+        start = mocker.spy(Thread, "start")
+        requests = [executor.submit(lookup, key) for key in entered]
+        try:
+            for event in entered.values():
+                assert event.wait(timeout=10)
+            for request in requests:
+                assert request.result(timeout=10) is None
+            for index in range(5):
+                assert _read_default_schema(f"additional-{index}") is None
+            assert read.call_count == 2
+            assert start.call_count == 2
+            with current_app.test_client() as client:
+                assert client.get("/health").status_code == 200
+        finally:
+            release.set()
+            for call in start.call_args_list:
+                call.args[0].join(timeout=10)
+                assert not call.args[0].is_alive()
+
+
+def test_default_schema_completed_results_do_not_starve_other_keys(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """Evict completed late results before refusing a flight for a new identity."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _DefaultSchemaCacheFlight,
+        _read_default_schema,
+    )
+
+    mocker.patch("superset.models.core._DEFAULT_SCHEMA_CACHE_MAX_FLIGHTS", 1)
+    pending = _DefaultSchemaCacheFlight("old", 0.2, result="old_schema")
+    pending.completed.set()
+    _DEFAULT_SCHEMA_CACHE_FLIGHTS["old"] = pending
+    shared_default_schema_cache.set("new", "new_schema")
+    assert _read_default_schema("new") == "new_schema"
+    assert not _DEFAULT_SCHEMA_CACHE_FLIGHTS
+
+
+@pytest.mark.parametrize("delay", [0.25, 0.4])
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_default_schema_late_read_serves_every_retry_until_expiry(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    delay: float,
+    concurrent: bool,
+) -> None:
+    """A stopped database must not make retries consume a slow cache read once."""
+    from superset.models.core import _DEFAULT_SCHEMA_CACHE_FLIGHTS
+
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        assert engine.dialect.default_schema_name is None
+
+    def slow_get(key: str) -> str:
+        """Return shared discovery after the request's cache budget is exhausted."""
+        Event().wait(delay)
+        return "public"
+
+    read = mocker.patch.object(shared_default_schema_cache, "get", side_effect=slow_get)
+    connect = mocker.patch.object(
+        engine, "raw_connection", side_effect=ConnectionError("database unreachable")
+    )
+    start = mocker.spy(Thread, "start")
+    with pytest.raises(ConnectionError, match="database unreachable"):
+        database.get_default_schema_from_engine(None)
+    start.call_args.args[0].join(timeout=2)
+    assert not start.call_args.args[0].is_alive()
+    pending = next(iter(_DEFAULT_SCHEMA_CACHE_FLIGHTS.values()))
+    assert pending.completed.is_set()
+    app_context = current_app.app_context
+
+    def lookup() -> str | None:
+        """Give every retry its own request context."""
+        with app_context():
+            return database.get_default_schema_from_engine(None)
+
+    connect.reset_mock()
+    if concurrent:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            requests = [executor.submit(lookup) for _ in range(8)]
+            assert [request.result(timeout=2) for request in requests] == ["public"] * 8
+    else:
+        assert [lookup() for _ in range(4)] == ["public"] * 4
+    read.assert_called_once()
+    connect.assert_not_called()
+    # The retained result is bounded by its original expiry, not a sliding TTL.
+    mocker.patch("superset.models.core.time.monotonic", return_value=pending.expires_at)
+    with pytest.raises(ConnectionError, match="database unreachable"):
+        lookup()
+    start.call_args.args[0].join(timeout=2)
+    assert not start.call_args.args[0].is_alive()
+    assert read.call_count == 2
+
+
+@pytest.mark.parametrize("supports_add", [False, True])
+def test_default_schema_live_publication_replaces_retained_late_read(
+    shared_default_schema_cache: Cache,
+    mocker: MockerFixture,
+    supports_add: bool,
+) -> None:
+    """A retained read cannot hide a live schema correction until its expiry."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _DefaultSchemaCacheFlight,
+        _read_default_schema,
+    )
+    from superset.utils import cache as cache_util
+
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        sqlalchemy.inspect(engine)
+    key = cache_util.generate_cache_key(
+        {
+            "database_id": database.id,
+            "catalog": None,
+            "engine": engine.get_execution_options()["superset_engine_identity"],
+        },
+        key_prefix="database_default_schema:",
+    )
+    mocker.patch("superset.models.core.time.monotonic", return_value=1)
+    pending = _DefaultSchemaCacheFlight(key, 0.2, result="s_old", expires_at=60.25)
+    pending.completed.set()
+    _DEFAULT_SCHEMA_CACHE_FLIGHTS[key] = pending
+    shared_default_schema_cache.set(key, "s_old")
+    if not supports_add:
+        mocker.patch.object(
+            shared_default_schema_cache, "add", side_effect=NotImplementedError
+        )
+    assert _read_default_schema(key) == "s_old"
+    assert database.get_default_schema_from_engine(None) == "main"
+    assert shared_default_schema_cache.get(key)["schema"] == "main"
+    for _ in range(8):
+        assert _read_default_schema(key) == "main"
+    assert pending.expires_at == 60.25
