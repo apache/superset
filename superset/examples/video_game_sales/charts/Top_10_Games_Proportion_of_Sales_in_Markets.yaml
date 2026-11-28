@@ -31,7 +31,7 @@ params:
     sqlExpression: null
     subject: rank
   annotation_layers: []
-  bar_stacked: true
+  stack: Stack
   bottom_margin: auto
   color_scheme: supersetColors
   columns: []

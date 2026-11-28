@@ -88,7 +88,8 @@ params:
   show_controls: false
   show_legend: true
   slice_id: 2395
-  stacked_style: stream
+  stack: Stream
+  opacity: 0.7
   time_grain_sqla: P1D
   time_range: No filter
   url_params: {}

@@ -22,7 +22,7 @@ description: null
 params:
   adhoc_filters: []
   annotation_layers: []
-  bar_stacked: true
+  stack: Stack
   bottom_margin: auto
   color_scheme: supersetColors
   columns: []
