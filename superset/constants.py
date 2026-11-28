@@ -203,6 +203,7 @@ MODEL_API_RW_METHOD_PERMISSION_MAP = {
     "copy_dash": "write",
     "get_connection": "write",
     "encrypted_extra_hints": "write",
+    "upload_formats": "upload",
     "upload_metadata": "upload",
     "slack_channels": "write",
     "put_filters": "write",
