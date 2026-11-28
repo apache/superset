@@ -63,6 +63,9 @@ def without(value: int) -> list[list[Any]]:
         (300, 1800, True, False, False),
         (300, 60, False, False, False),
         (300, 60, True, True, False),
+        (10000, 10, True, False, False),
+        (60000, 30, True, False, True),
+        (60000, 60, True, False, False),
     ],
 )
 def test_administrator_minimum(
@@ -88,6 +91,23 @@ def test_administrator_minimum(
     assert codes(errors) == (
         [(f"{POLICY}.{bound}", "invalid_boundary")] if rejected else []
     )
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_administrator_minimum_when_toggling_auto_refresh(
+    mocker: MockerFixture, allowed: bool
+) -> None:
+    """Recheck a stale bound when enabling auto-refresh."""
+    mocker.patch(
+        "superset.dashboards.refresh_policy.is_feature_enabled", return_value=True
+    )
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    policy = {"minimum_refresh_interval": 60, "auto_refresh_allowed": allowed}
+    stored = {**policy, "auto_refresh_allowed": not allowed}
+    errors = check_refresh_policy({POLICY: policy, "refresh_frequency": 0}, stored)
+    assert codes(errors) == ([(MIN, "invalid_boundary")] if allowed else [])
 
 
 @pytest.mark.parametrize(

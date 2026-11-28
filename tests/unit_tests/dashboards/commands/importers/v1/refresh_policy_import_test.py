@@ -188,6 +188,29 @@ def test_dashboard_import_endpoint_rejects_an_invalid_policy(
     assert history() == []
 
 
+def test_assets_import_reports_both_invalid_bounds_with_no_administrator_minimum(
+    schema: Session, client: Any, full_api_access: None, mocker: MockerFixture
+) -> None:
+    """The asset bundle returns policy field errors even with no admin minimum."""
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 0}
+    )
+    policy = {"minimum_refresh_interval": 3600, "maximum_refresh_interval": 1800}
+    response = client.post(
+        "/api/v1/assets/import/",
+        data={"bundle": (bundle("assets", config(policy)), "export.zip")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 422
+    extra = response.json["errors"][0]["extra"]
+    assert set(extra[FILE]["metadata"]) == {
+        MIN,
+        "auto_refresh_policy.maximum_refresh_interval",
+    }
+    assert db.session.query(Dashboard).count() == 0
+
+
 def test_assets_import_endpoint_rejects_an_invalid_policy(
     schema: Session, client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
@@ -199,8 +222,8 @@ def test_assets_import_endpoint_rejects_an_invalid_policy(
         content_type="multipart/form-data",
     )
 
-    # A follow-up fix changes the generic assets error mapping to 422.
-    assert response.status_code == 500
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"][FILE]["metadata"] == {MIN: [BAD_MESSAGE]}
     assert validate.call_count == 1
     assert db.session.query(Dashboard).count() == 0
     assert history() == []

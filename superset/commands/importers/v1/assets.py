@@ -16,7 +16,6 @@
 # under the License.
 from typing import Any, Optional
 
-from flask import current_app
 from marshmallow import Schema
 from marshmallow.exceptions import ValidationError
 
@@ -82,10 +81,8 @@ def _on_import_error(ex: Exception) -> None:
     """
     if isinstance(ex, (SemanticReferenceError, ImportFailedError, ForbiddenError)):
         raise ex
-    if (
-        isinstance(ex, CommandInvalidError)
-        and is_feature_enabled("AUTO_REFRESH_POLICY")
-        and current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
+    if isinstance(ex, CommandInvalidError) and is_feature_enabled(
+        "AUTO_REFRESH_POLICY"
     ):
         policy_errors = {}
         for filename, fields in ex.normalized_messages().items():

@@ -141,6 +141,8 @@ test.each([
   ['Longest interval', 0, true],
   ['Shortest interval', 300, true],
   ['Longest interval', 300, true],
+  ['Shortest interval', 300000, true],
+  ['Longest interval', 300000, true],
   ['Shortest interval', 300, false],
   ['Longest interval', 300, false],
 ])(

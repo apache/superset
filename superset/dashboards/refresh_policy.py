@@ -87,6 +87,12 @@ def _to_seconds(value: Any) -> float | None:
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
+def _normalize_refresh_limit_seconds(value: Any) -> float:
+    """Read the administrator minimum using the refresh frequency limit rules."""
+    seconds = _to_seconds(value) or 0
+    return seconds / 1000 if seconds >= 1000 and seconds % 1000 == 0 else seconds
+
+
 def get_standard_refresh_intervals() -> list[float]:
     """
     Positive whole seconds from ``DASHBOARD_AUTO_REFRESH_INTERVALS``.
@@ -298,6 +304,8 @@ def check_refresh_policy(  # noqa: C901
     Returns one error per field (the first failing rule wins); an empty list
     means valid. Without a policy nothing is checked. With the feature flag off
     only the shape of a policy that differs from ``stored_policy`` is checked.
+    With the flag on, changed policies that allow auto-refresh are checked
+    against the standard interval list and the administrator minimum.
     """
     shape_only = not is_feature_enabled("AUTO_REFRESH_POLICY")
     policy = metadata.get(POLICY_KEY)
@@ -336,8 +344,8 @@ def check_refresh_policy(  # noqa: C901
         policy, stored_policy
     )
     check_list = changed_policy and allowed
-    refresh_limit = current_app.config.get(
-        "SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT", 0
+    refresh_limit = _normalize_refresh_limit_seconds(
+        current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
     )
 
     valid: dict[str, int] = {}
@@ -351,14 +359,14 @@ def check_refresh_policy(  # noqa: C901
                 "invalid_boundary",
                 __("Use a whole number of seconds."),
             )
-        elif changed_policy and refresh_limit and seconds < refresh_limit:
+        elif check_list and seconds < refresh_limit:
             add(
                 field,
                 "invalid_boundary",
                 __(
                     "The interval must be at least the administrator's minimum "
                     "of %(interval)s.",
-                    interval=_format_bound(refresh_limit),
+                    interval=_format_bound(math.ceil(refresh_limit)),
                 ),
             )
         elif check_list and seconds not in standard:

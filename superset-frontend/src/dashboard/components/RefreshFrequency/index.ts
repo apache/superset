@@ -26,6 +26,7 @@ export {
   getAllowedRefreshOptions,
   getEffectiveRefreshFrequency,
   validateRefreshFrequency,
+  normalizeRefreshLimitSeconds,
   getRefreshWarningMessage,
 } from './RefreshFrequencySelect';
 export type { RefreshFrequencyOption } from './RefreshFrequencySelect';

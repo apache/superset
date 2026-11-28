@@ -210,7 +210,7 @@ export const getCustomValue = (
     ? frequency.toString()
     : '';
 
-const normalizeRefreshLimitSeconds = (
+export const normalizeRefreshLimitSeconds = (
   refreshLimit?: number,
 ): number | undefined => {
   if (!refreshLimit || refreshLimit <= 0) {

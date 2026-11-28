@@ -42,6 +42,7 @@ import {
   isPlainObject,
   MAXIMUM_KEY,
   MINIMUM_KEY,
+  normalizeRefreshLimitSeconds,
   POLICY_KEY,
   RefreshBoundKey,
 } from '../../RefreshFrequency';
@@ -125,8 +126,11 @@ const RefreshSection = ({
         ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT ??
       state.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
   );
-  const refreshLimit =
-    policyEnabled && typeof configuredLimit === 'number' ? configuredLimit : 0;
+  const refreshLimit = policyEnabled
+    ? (normalizeRefreshLimitSeconds(
+        typeof configuredLimit === 'number' ? configuredLimit : undefined,
+      ) ?? 0)
+    : 0;
   const policyOn = isPolicyOn(policy);
   const policyObject = isPlainObject(policy) ? policy : undefined;
   const allowed = isRefreshPolicyAllowed(policy);
