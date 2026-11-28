@@ -6112,7 +6112,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     ),
                 ]
             return any(
-                perm and self.can_access(permission, perm) for permission, perm in perms
+                perm and self.can_access_catalog_scoped(database, permission, perm)
+                for permission, perm in perms
             ) or self.is_editor(datasource_)
 
         denied: set[Table] = set()

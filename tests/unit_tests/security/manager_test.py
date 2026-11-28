@@ -6708,6 +6708,7 @@ def _write_target_scoping_sm_and_query(
     database.get_default_schema_for_query.return_value = default_schema
     database.db_engine_spec.supports_catalog = default_catalog is not None
     database.db_engine_spec.get_catalog_from_engine_params.return_value = None
+    database.db_engine_spec.case_insensitive_catalogs = False
     if engine is not None:
         database.db_engine_spec.engine = engine
     query = mocker.MagicMock(
@@ -7290,6 +7291,7 @@ def _corpus_sm_and_query(
         default_catalog is not None if supports_catalog is None else supports_catalog
     )
     database.db_engine_spec.get_catalog_from_engine_params.return_value = None
+    database.db_engine_spec.case_insensitive_catalogs = False
     database.db_engine_spec.engine = engine
     query = mocker.MagicMock(
         database=database,
