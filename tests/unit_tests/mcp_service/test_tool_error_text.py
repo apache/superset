@@ -22,7 +22,7 @@ function that takes an exception argument, is scanned. Any expression that
 turns the exception into text (``str(exc)``, ``repr(exc)``, ``f"{exc}"``,
 ``"%s" % exc``, ``exc.args``, ``exc.message``, ``exc.normalized_messages()``,
 ``bounded_exception_message(exc)`` and similar) is a finding, unless it is
-passed only to a server-side logger, used in a ``raise`` or a comparison, or
+passed only to a server-side logger, used in a comparison, or
 the handler is listed in ``HOST_MESSAGE_HANDLERS``.
 
 Failures go through ``superset.mcp_service.utils.tool_errors`` instead, whose
@@ -116,6 +116,51 @@ SERVER_SIDE_MODULES: dict[str, str] = {
 # (path relative to superset/mcp_service, enclosing function, caught types)
 # -> why the exception text is a host-owned message for the caller.
 HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
+    (
+        "dashboard_scope_sql.py",
+        "scope_execute_sql_request",
+        "SupersetSecurityException",
+    ): "access-denied message written by security_manager.raise_for_access",
+    (
+        "dashboard_scope.py",
+        "intersect_time_ranges",
+        "ValueError",
+    ): "host date parser validation of the caller's time range",
+    (
+        "dashboard/tool/manage_native_filters.py",
+        "_validate_update_type_compat",
+        "ValueError",
+    ): "native-filter type field validation of the caller's update",
+    (
+        "chart/schemas.py",
+        "validate_roles_and_outputs",
+        "ValueError",
+    ): "Bullet output-reference validation of the caller's order_by",
+    (
+        "chart/plugins/gantt.py",
+        "canonical_column",
+        "AmbiguousDatasetReferenceError",
+    ): "host resolver names the caller's ambiguous physical column",
+    (
+        "chart/plugins/gantt.py",
+        "canonical_metric",
+        "AmbiguousDatasetReferenceError",
+    ): "host resolver names the caller's ambiguous saved metric",
+    (
+        "chart/plugins/gantt.py",
+        "build_query_dicts",
+        "ValueError",
+    ): "host Gantt query-field validation before any database query",
+    (
+        "semantic_layer/tool/get_table.py",
+        "_resolve_external_view",
+        "SupersetSecurityException",
+    ): "access-denied message written by security_manager.raise_for_access",
+    (
+        "server.py",
+        "_create_auth_provider",
+        "Exception",
+    ): "startup-only operator guidance includes the exception class name, not its text",
     ("dataset/tool/query_dataset.py", "_query_dataset", "ValueError"): (
         "text is returned only for a ValueError raised in "
         "superset.utils.date_parser, which describes the caller's time_range; "
@@ -467,29 +512,6 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
 }
 
 
-# Handlers converted to the tool_errors helpers in a separate change. The
-# stale-entry test does not report these, so either change can land first;
-# remove an entry once its handler is converted.
-PENDING_HANDLERS: dict[tuple[str, str, str], str] = {
-    key: "get_table moves to public_query_error in its own change"
-    for key in (
-        (
-            "semantic_layer/tool/get_table.py",
-            "_resolve_external_view",
-            "SupersetSecurityException",
-        ),
-        ("semantic_layer/tool/get_table.py", "_resolve_external_view", "ValueError"),
-        ("semantic_layer/tool/get_table.py", "_get_table", "OAuth2Error"),
-        (
-            "semantic_layer/tool/get_table.py",
-            "_get_table",
-            "(CommandException, SupersetException)",
-        ),
-        ("semantic_layer/tool/get_table.py", "_get_table", "SQLAlchemyError"),
-    )
-}
-
-
 @dataclass(frozen=True)
 class Finding:
     path: str
@@ -592,7 +614,7 @@ def _is_pruned(node: ast.AST) -> bool:
     """Whether nothing under ``node`` can reach a client."""
     if isinstance(
         node,
-        (ast.Raise, ast.Compare, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda),
+        (ast.Compare, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda),
     ):
         return True
     if isinstance(node, ast.Call):
@@ -742,7 +764,6 @@ def test_mcp_service_sends_no_exception_text_to_clients() -> None:
         str(finding)
         for finding in scan_mcp_service()
         if finding.key not in HOST_MESSAGE_HANDLERS
-        and finding.key not in PENDING_HANDLERS
     ]
     assert not unexpected, (
         "Exception text reaches an MCP client (tool response or ctx log "
@@ -773,6 +794,8 @@ _HANDLER_TEMPLATE = (
         'await ctx.warning(f"Failed: {e}")',
         'await ctx.error("Failed: %s: %s" % (type(e).__name__, e))',
         'return Error(error=f"Failed to get info: {str(e)}")',
+        'raise ToolError(f"Failed: {e}") from e',
+        "raise ToolError(str(e)) from e",
         "return Error(error=str(e))",
         "return Error(error=e.message)",
         "return Error(error=str(e.normalized_messages()))",
@@ -789,11 +812,12 @@ def test_scanner_flags_exception_text(body: str) -> None:
 @pytest.mark.parametrize(
     "body",
     [
+        "raise",
+        'raise ToolError("Failed") from e',
         'logger.error("Failed: %s", e)',
         'logger.exception("Failed: %s" % (str(e),))',
         'await report_tool_error(ctx, "Failed to get info", e, identifier=1)',
         'return internal_error_response(Error, "Failed to get info", e)',
-        'raise ToolError(f"Failed: {e}") from e',
         'if "application context" in str(e):\n            pass',
         "if isinstance(e, KeyError):\n            pass",
         'await ctx.error("Failed to get info")',

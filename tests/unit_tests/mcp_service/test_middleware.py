@@ -3534,3 +3534,37 @@ class TestToolResultCompatibilityIsErrorFlag:
         )
 
         assert result.structured_content is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True])
+async def test_middleware_redacts_using_worker_guest_context(guest: bool) -> None:
+    """Worker guest identity controls output even without Flask guest state."""
+    from superset.mcp_service.auth import _mcp_guest_var
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    context = MagicMock()
+    context.message.name = "list_charts"
+    context.method = "tools/call"
+    token = _mcp_guest_var.set(guest)
+    try:
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+            patch("superset.mcp_service.middleware.logger"),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=False,
+            ),
+            pytest.raises(ToolError) as raised,
+        ):
+            await GlobalErrorHandlerMiddleware().on_message(
+                context,
+                AsyncMock(side_effect=SupersetException("host validation guidance")),
+            )
+        text = str(raised.value)
+        assert ("host validation guidance" in text) is not guest
+        if guest:
+            assert str(GENERIC_ERROR_MESSAGE) in text
+    finally:
+        _mcp_guest_var.reset(token)

@@ -1393,6 +1393,10 @@ because they may be intentional content.
 
 ### Error Sanitization
 
+When dashboard-scoped SQL cannot resolve its default catalog or schema, the
+tool refuses the query with a fixed message and logs the exception server-side.
+Driver hostnames, SQL statements, and parameters are not included in that refusal.
+
 The `GlobalErrorHandlerMiddleware` automatically redacts sensitive information from all error messages before they reach the LLM client. The following are replaced with generic messages:
 
 - **Database connection strings** — replaced with a generic connection error message
