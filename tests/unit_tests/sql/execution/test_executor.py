@@ -255,28 +255,36 @@ def test_execute_delete_without_permission(
 # =============================================================================
 
 
-# A single statement that the parser classifies as one non-mutating SELECT,
-# but whose regenerated (round-tripped) text re-parses into several
-# statements, the trailing one mutating. The doubled quote inside the
-# generated interval literal collapses to a single quote on output, which
-# closes the string early and exposes the rest of the text as its own
-# statements.
-_REGENERATION_SPLITS_INTO_MUTATION = "SELECT INTERVAL '1'' ; DROP TABLE users; --' DAY"
+# A mutator that rewrites the validated text into something that runs an extra
+# mutating statement. ``SQL_QUERY_MUTATOR`` is a config hook that rewrites the
+# query *after* the up-front statement-type gate has already validated the
+# parsed script, so the text that reaches the engine can carry a mutating
+# statement the gate never saw. This is the validated-vs-executed gap the
+# re-check in ``build_statement_blocks`` is meant to close, and (unlike a
+# parser round-trip quirk) it is deterministic across parser versions.
+def _appends_mutation(sql: str, **kwargs: Any) -> str:
+    return sql + "; DROP TABLE users"
 
 
 def test_build_statement_blocks_revalidates_regenerated_sql(
+    mocker: MockerFixture,
     app_context: None,
 ) -> None:
     """The statement-type gate must hold on the text that is actually executed.
 
     The up-front gate validates the parsed script, but execution runs the
-    regenerated blocks. When regeneration turns one validated non-mutating
-    statement into text that executes additional mutating statements, and the
+    assembled blocks. When a mutator rewrites one validated non-mutating
+    statement into text that runs an additional mutating statement, and the
     database does not allow DML, building the blocks must reject it so
     validation and execution agree.
     """
     from superset.exceptions import SupersetDMLNotAllowedException
     from superset.sql.execution.executor import build_statement_blocks
+
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_QUERY_MUTATOR": _appends_mutation, "MUTATE_AFTER_SPLIT": False},
+    )
 
     database = Database(
         database_name="pg_no_dml",
@@ -284,7 +292,7 @@ def test_build_statement_blocks_revalidates_regenerated_sql(
         allow_dml=False,
     )
     engine = database.db_engine_spec.engine
-    parsed_script = SQLScript(_REGENERATION_SPLITS_INTO_MUTATION, engine=engine)
+    parsed_script = SQLScript("SELECT 1 AS n", engine=engine)
 
     # Precondition: the up-front gate sees a single non-mutating statement and
     # would let this through.
@@ -318,10 +326,16 @@ def test_build_statement_blocks_allows_benign_regenerated_sql(
 
 
 def test_build_statement_blocks_revalidation_respects_allow_dml(
+    mocker: MockerFixture,
     app_context: None,
 ) -> None:
-    """When DML is allowed the regenerated-text re-check does not fire."""
+    """When DML is allowed the executed-text re-check does not fire."""
     from superset.sql.execution.executor import build_statement_blocks
+
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_QUERY_MUTATOR": _appends_mutation, "MUTATE_AFTER_SPLIT": False},
+    )
 
     database = Database(
         database_name="pg_with_dml",
@@ -329,7 +343,7 @@ def test_build_statement_blocks_revalidation_respects_allow_dml(
         allow_dml=True,
     )
     engine = database.db_engine_spec.engine
-    parsed_script = SQLScript(_REGENERATION_SPLITS_INTO_MUTATION, engine=engine)
+    parsed_script = SQLScript("SELECT 1 AS n", engine=engine)
 
     # Does not raise; blocks are returned for execution as before.
     _script, blocks = build_statement_blocks(
@@ -339,6 +353,7 @@ def test_build_statement_blocks_revalidation_respects_allow_dml(
 
 
 def test_build_statement_blocks_revalidates_ctas_wrapped_sql(
+    mocker: MockerFixture,
     app_context: None,
 ) -> None:
     """The re-check must still fire when the validated script is already mutating.
@@ -346,13 +361,19 @@ def test_build_statement_blocks_revalidates_ctas_wrapped_sql(
     SQL Lab rewrites an approved ``SELECT`` into ``CREATE TABLE AS SELECT``
     before the blocks are built, so the validated script is already mutating by
     the time it reaches ``build_statement_blocks``. A plain "is anything
-    mutating" check would then skip the re-check entirely. Here the wrapped
-    SELECT regenerates into text that re-parses into an extra statement beyond
-    the single expected CREATE, so building the blocks must still reject it.
+    mutating" check would then skip the re-check entirely. Here a mutator
+    appends an extra statement beyond the single expected CREATE, so the count
+    of mutating statements in the executed text exceeds what was validated and
+    building the blocks must still reject it.
     """
     from superset.exceptions import SupersetDMLNotAllowedException
     from superset.sql.execution.executor import build_statement_blocks
     from superset.sql.parse import CTASMethod, Table
+
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_QUERY_MUTATOR": _appends_mutation, "MUTATE_AFTER_SPLIT": False},
+    )
 
     database = Database(
         database_name="pg_no_dml_ctas",
@@ -360,7 +381,7 @@ def test_build_statement_blocks_revalidates_ctas_wrapped_sql(
         allow_dml=False,
     )
     engine = database.db_engine_spec.engine
-    parsed_script = SQLScript(_REGENERATION_SPLITS_INTO_MUTATION, engine=engine)
+    parsed_script = SQLScript("SELECT 1 AS n", engine=engine)
 
     # Mirror sql_lab.apply_ctas: wrap the last statement in CREATE TABLE AS.
     parsed_script.statements[-1] = parsed_script.statements[-1].as_create_table(  # type: ignore
