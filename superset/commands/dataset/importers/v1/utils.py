@@ -523,6 +523,34 @@ def drop_unusable_partition_transforms(
             column["partition_transform_is_monotonic"] = False
 
 
+def _raise_for_file_upload_access(database: Database, schema: str | None) -> None:
+    """Apply the file-upload route's controls before an import loads inline data.
+
+    When a dataset import carries an inline ``data`` URI, ``load_data`` writes
+    its contents into the target database as a physical table
+    (``df.to_sql(..., if_exists="replace")``). That is the same write the
+    file-upload route performs, so the same controls are applied here for
+    consistency between the two paths:
+
+    * the ``can_upload`` permission on the ``Database`` view, and
+    * the connection's ``allow_file_upload`` flag together with its
+      ``schemas_allowed_for_file_upload`` list, via the shared
+      ``schema_allows_file_upload`` helper.
+
+    The existing checks are reused unchanged; no new configuration is added.
+    """
+    # Deferred import: ``views.database.validators`` pulls in the views package,
+    # which the importer package is loaded ahead of during app init.
+    from superset.views.database.validators import (  # noqa: PLC0415
+        schema_allows_file_upload,
+    )
+
+    if not security_manager.can_access("can_upload", "Database"):
+        raise DatasetAccessDeniedError()
+    if not schema_allows_file_upload(database, schema):
+        raise DatasetAccessDeniedError()
+
+
 def import_dataset(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
@@ -966,6 +994,14 @@ def import_dataset(  # noqa: C901
     # to every target database on every single dataset, and a major
     # contributor to bulk imports timing out.
     if data_uri:
+        if not ignore_permissions:
+            # Loading inline data writes a physical table into the target
+            # database via ``df.to_sql(..., if_exists="replace")`` -- the same
+            # operation the file-upload route performs. Apply that route's
+            # controls here before the write, for consistency between the two
+            # paths. Trusted imports (e.g. example loading) carry curated
+            # configs and skip these, like the access checks above.
+            _raise_for_file_upload_access(dataset.database, dataset.schema)
         try:
             table_exists = dataset.database.has_table(
                 Table(dataset.table_name, dataset.schema, dataset.catalog),
