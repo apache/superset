@@ -143,11 +143,12 @@ assists people when migrating to a new version.
   x-axis takes its time bounds only from a filter on that x-axis, no longer
   from another datetime column. Charts with no known time column still apply a
   time range to every `TEMPORAL_RANGE` filter. A Custom SQL x-axis that reads
-  a datetime column takes the dashboard range on that column and is no longer
-  bounded on the dataset's main datetime column, whose saved range is kept;
-  queries on a dataset partitioned by the main datetime column lose partition
-  pruning for these charts. Other Custom SQL x-axes without a Time Column are
-  still bounded on the main datetime column.
+  exactly one datetime column takes the dashboard range on that column and is
+  no longer bounded on the dataset's main datetime column, whose saved range
+  is kept; queries on a dataset partitioned by the main datetime column lose
+  partition pruning for these charts. A Custom SQL x-axis that reads several
+  datetime columns, or none, is still bounded on the main datetime column
+  without a Time Column, as before.
 
 - Semantic-view column pickers only offer saved dimensions, including for older metadata without feature declarations. `ADHOC_COLUMN_EXPRESSIONS` remains importable but is reserved and grants no capability. Providers must use recognized SDK enum members; raw-string declarations are ignored. SQL dataset expression controls are unchanged.
 

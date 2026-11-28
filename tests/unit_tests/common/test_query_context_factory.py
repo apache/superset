@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -1822,3 +1823,103 @@ def test_stored_query_with_an_x_axis_key_is_accepted() -> None:
         ("ds", "2024-01-01 : 2025-01-01"),
         ("created_at", "Last year"),
     ]
+
+
+def _custom_sql_axis_where(
+    expression: str, filters: list[dict[str, Any]], shape: str
+) -> str:
+    """Return the WHERE clause of a chart or Drill to Detail query on SQLite."""
+    axis: dict[str, str] = {"sqlExpression": expression, "label": "x"}
+    query: dict[str, Any] = {
+        "time_range": "2024-01-01 : 2025-01-01",
+        "filters": filters,
+        **(
+            {
+                "columns": [{"columnType": "BASE_AXIS", **axis}],
+                "metrics": [
+                    {
+                        "expressionType": "SQL",
+                        "sqlExpression": "COUNT(*)",
+                        "label": "count",
+                    }
+                ],
+            }
+            if shape == "chart"
+            else {"columns": ["country"], "metrics": []}
+        ),
+    }
+    dataset = SqlaTable(
+        id=1,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            *(
+                TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+                for name in ("ds", "created_at", "shipped_at")
+            ),
+            TableColumn(column_name="country", type="VARCHAR"),
+        ],
+        main_dttm_col="ds",
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[query],
+            form_data={"x_axis": {"expressionType": "SQL", **axis}},
+        )
+    query_object: QueryObject = context.queries[0]
+    sql: str = dataset.get_query_str(query_object.to_dict())
+    match = re.search(r"WHERE(.*?)(?:GROUP BY|ORDER BY|LIMIT|$)", sql, re.S)
+    return " ".join(match.group(1).split()) if match else ""
+
+
+_DS_2024 = "ds >= '2024-01-01 00:00:00' AND ds < '2025-01-01 00:00:00'"
+
+
+@pytest.mark.parametrize("shape", ["chart", "drill"])
+@pytest.mark.parametrize(
+    "expression",
+    ["COALESCE(created_at, ds)", "julianday(created_at) - julianday(ds)"],
+)
+def test_custom_sql_axis_over_several_datetime_columns_bounds_the_main_one(
+    app_context: None, expression: str, shape: str
+) -> None:
+    """An axis reading several datetime columns keeps the main column's bound."""
+    assert _custom_sql_axis_where(expression, [], shape) == _DS_2024
+
+
+@pytest.mark.parametrize("shape", ["chart", "drill"])
+def test_custom_sql_axis_over_several_datetime_columns_keeps_other_ranges(
+    app_context: None, shape: str
+) -> None:
+    """The range does not replace a saved range on a third datetime column."""
+    saved: dict[str, Any] = {
+        "col": "shipped_at",
+        "op": "TEMPORAL_RANGE",
+        "val": "2000-01-01 : 2001-01-01",
+    }
+    assert _custom_sql_axis_where("COALESCE(created_at, ds)", [saved], shape) == (
+        f"{_DS_2024} AND shipped_at >= '2000-01-01 00:00:00'"
+        " AND shipped_at < '2001-01-01 00:00:00'"
+    )
+
+
+@pytest.mark.parametrize("shape", ["chart", "drill"])
+def test_custom_sql_axis_over_one_datetime_column_bounds_that_column(
+    app_context: None, shape: str
+) -> None:
+    """An axis reading one datetime column takes the range on it alone."""
+    assert _custom_sql_axis_where("DATE(created_at)", [], shape) == (
+        "created_at >= '2024-01-01 00:00:00' AND created_at < '2025-01-01 00:00:00'"
+    )
+
+
+@pytest.mark.parametrize("shape", ["chart", "drill"])
+def test_custom_sql_axis_over_no_datetime_column_bounds_the_main_one(
+    app_context: None, shape: str
+) -> None:
+    """An axis reading no datetime column keeps the main column's bound."""
+    assert _custom_sql_axis_where("value / 10", [], shape) == _DS_2024

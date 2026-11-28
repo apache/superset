@@ -114,6 +114,14 @@ def get_axis_temporal_columns(
     return tuple(dict.fromkeys(name for name in names if name in temporal_columns))
 
 
+def get_axis_temporal_column(
+    axis: object, temporal_columns: Collection[str]
+) -> str | None:
+    """Return the one datetime column an x-axis reads, if it reads exactly one."""
+    columns: tuple[str, ...] = get_axis_temporal_columns(axis, temporal_columns)
+    return columns[0] if len(columns) == 1 else None
+
+
 def get_temporal_column_names(datasource: object) -> set[str]:
     """Return the names of a datasource's datetime columns."""
     columns: object = getattr(datasource, "columns", None)

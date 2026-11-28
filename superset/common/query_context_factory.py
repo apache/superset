@@ -25,6 +25,7 @@ from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import (
+    get_axis_temporal_column,
     get_axis_temporal_columns,
     get_column_identifiers,
     get_temporal_column_names,
@@ -337,8 +338,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and bool(query_object.from_dttm or query_object.to_dttm)
             and (bool(query_object.time_range) or not other_temporal_filters)
             and main_dttm_col in temporal_columns
-            # An expression reading a datetime column takes the range on it.
-            and not get_axis_temporal_columns(x_axis, temporal_columns)
+            # An expression reading one datetime column takes the range on it.
+            and get_axis_temporal_column(x_axis, temporal_columns) is None
         )
         if should_infer_filter_granularity:
             # The inferred column supplies the time-filter subject. It must not be
@@ -572,14 +573,15 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 if _is_unbounded(filter_object.get("val"))
             ]:
                 targets = unbounded
-            elif len(axis_columns) == 1:
+            elif (
+                axis_column := get_axis_temporal_column(x_axis, axis_columns)
+            ) is not None:
                 axis_filter: QueryObjectFilterClause = {
-                    "col": axis_columns[0],
+                    "col": axis_column,
                     "op": "TEMPORAL_RANGE",
                     "val": None,
                 }
-                # Time comparison shifts only the first temporal range, so the
-                # x-axis range goes first.
+                # The x-axis range is listed ahead of the chart's own filters.
                 query_object.filter.insert(0, axis_filter)
                 targets = [axis_filter]
             else:
