@@ -1725,10 +1725,48 @@ def test_time_range_bounds_the_column_under_a_custom_sql_x_axis() -> None:
         },
         {"x_axis": {"expressionType": "SQL", **axis}},
     )
-    assert query.granularity == "ds"
+    assert query.granularity is None
     assert [(flt["col"], flt["val"]) for flt in query.filter] == [
         ("created_at", "2024-01-01 : 2025-01-01"),
     ]
+
+
+_DASHBOARD_RANGE = "2004-01-01 : 2005-01-01"
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        (
+            [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "2003-01-01 : 2004-06-01"}],
+            [("created_at", _DASHBOARD_RANGE), ("ds", "2003-01-01 : 2004-06-01")],
+        ),
+        (
+            [{"col": "created_at", "op": "TEMPORAL_RANGE", "val": "No filter"}],
+            [("created_at", _DASHBOARD_RANGE)],
+        ),
+        ([], [("created_at", _DASHBOARD_RANGE)]),
+    ],
+)
+def test_custom_sql_axis_is_not_bounded_on_the_main_datetime_column(
+    filters: list[dict[str, Any]], expected: list[tuple[str, str]]
+) -> None:
+    """The main datetime column keeps its saved range; the axis column takes ours."""
+    axis: dict[str, str] = {"sqlExpression": "DATE(created_at)", "label": "day"}
+    query = _create(
+        {
+            "columns": [{"columnType": "BASE_AXIS", **axis}],
+            "time_range": _DASHBOARD_RANGE,
+            "filters": filters,
+        },
+        {"x_axis": {"expressionType": "SQL", **axis}},
+    )
+    assert query.granularity is None
+    assert (query.from_dttm, query.to_dttm) == (
+        datetime(2004, 1, 1),
+        datetime(2005, 1, 1),
+    )
+    assert [(flt["col"], flt["val"]) for flt in query.filter] == expected
 
 
 def test_cross_filter_range_lands_on_the_cross_filtered_column() -> None:
