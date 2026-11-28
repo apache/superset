@@ -49,6 +49,7 @@ import {
   getValue,
   handleFilterOptionHelper,
   hasOption,
+  hasSingleValueChanged,
   isLabeledValue,
   isNewOption,
   isObject,
@@ -853,7 +854,12 @@ const Select = forwardRef(
           ),
         );
         if (isSingleMode) {
-          handleOnChange(selectValue, selectValue ? options[0] : undefined);
+          handleOnChange(
+            selectValue,
+            selectValue !== undefined && selectValue !== null
+              ? options[0]
+              : undefined,
+          );
         } else {
           handleOnChange(array, options);
         }
@@ -914,8 +920,15 @@ const Select = forwardRef(
       const pastedText = e.clipboardData.getData('text');
       if (isSingleMode) {
         const value = getPastedTextValue(pastedText);
-        if (value) {
+        if (value !== undefined) {
+          const valueChanged = hasSingleValueChanged(
+            value,
+            selectValue as RawValue | AntdLabeledValue,
+          );
           setSelectValue(value);
+          if (valueChanged) {
+            fireOnChange();
+          }
         }
       } else {
         // Superset's prop is the array form; antd receives the function form
@@ -957,19 +970,24 @@ const Select = forwardRef(
           setSelectOptions(updatedOptions);
           setVisibleOptions(updatedOptions);
         }
-        if (labelInValue) {
-          setSelectValue(previous => [
-            ...((previous || []) as AntdLabeledValue[]),
-            ...(values as AntdLabeledValue[]),
-          ]);
-        } else {
-          setSelectValue(previous => [
-            ...((previous || []) as string[]),
-            ...(values as string[]),
-          ]);
+        const newValues = values.filter(
+          value => !hasOption(getValue(value), selectValue),
+        );
+        if (newValues.length > 0) {
+          if (labelInValue) {
+            setSelectValue(previous => [
+              ...((previous || []) as AntdLabeledValue[]),
+              ...(newValues as AntdLabeledValue[]),
+            ]);
+          } else {
+            setSelectValue(previous => [
+              ...((previous || []) as string[]),
+              ...(newValues as string[]),
+            ]);
+          }
+          fireOnChange();
         }
       }
-      fireOnChange();
     };
 
     return (
