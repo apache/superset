@@ -99,6 +99,7 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
+    get_axis_temporal_column,
     get_axis_temporal_columns,
     get_column_identifiers,
     get_since_until_from_query_object,
@@ -2255,6 +2256,28 @@ WEEK_GRAINS = (
 )
 
 
+def _compared_axis_column(
+    query_object: QueryObject, temporal_columns: set[str]
+) -> str | None:
+    """Return the datetime column a Custom SQL x-axis is compared on, if any.
+
+    It is the one datetime column the axis reads, when the main query bounds it
+    with a temporal filter. Otherwise the comparison falls back to the axis
+    label, which a non-datetime label turns into the main datetime column.
+    """
+    base_axes = get_base_axis_columns(query_object.columns)
+    column: str | None = (
+        get_axis_temporal_column(base_axes[0], temporal_columns) if base_axes else None
+    )
+    if column is not None and any(
+        flt.get("op") == FilterOperator.TEMPORAL_RANGE
+        and column in get_column_identifiers(flt.get("col"))
+        for flt in query_object.filter
+    ):
+        return column
+    return None
+
+
 def _carries_compared_range(
     flt: QueryObjectFilterClause, query_object: QueryObject, temporal_col: str | None
 ) -> bool:
@@ -3569,7 +3592,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
                 x_axis_label = get_x_axis_label(query_object.columns)
                 query_object_clone.granularity = (
-                    query_object_clone.granularity or x_axis_label
+                    query_object_clone.granularity
+                    or _compared_axis_column(
+                        query_object, get_temporal_column_names(self)
+                    )
+                    or x_axis_label
                 )
 
             except (ValidationError, ValueError) as ex:

@@ -3996,3 +3996,157 @@ def test_get_temporal_column_for_filter_keeps_the_first_filter_fallback(
     assert (
         datasource._get_temporal_column_for_filter(query_object, None) == "created_at"
     )
+
+
+class _ComparisonQueriedError(Exception):
+    """Stops a time comparison once its query has been built."""
+
+
+def _where_conditions(sql: str) -> set[str]:
+    """Return the conditions of a query's WHERE clause, ignoring their order."""
+    import re
+
+    match = re.search(r"WHERE(.*?)(?:GROUP BY|ORDER BY|LIMIT|$)", sql, re.S)
+    return set(" ".join(match.group(1).split()).split(" AND ")) if match else set()
+
+
+def _main_and_comparison_where(
+    axis: str, offset: str, filters: list[dict[str, Any]]
+) -> tuple[set[str], set[str]]:
+    """Build a chart with a time comparison and return both WHERE clauses on SQLite.
+
+    ``order_date`` is the main datetime column; ``axis`` is the x-axis SQL, or
+    a column name for a physical x-axis.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import TableColumn
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        id=1,
+        table_name="orders",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="order_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="ship_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="value", type="INTEGER"),
+        ],
+        main_dttm_col="order_date",
+    )
+    physical: bool = axis in {"order_date", "ship_date"}
+    label: str = axis if physical else "x"
+    x_axis: dict[str, str] = {"sqlExpression": axis, "label": label}
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [{"columnType": "BASE_AXIS", **x_axis}],
+                    "metrics": [
+                        {
+                            "expressionType": "SQL",
+                            "sqlExpression": "COUNT(*)",
+                            "label": "count",
+                        }
+                    ],
+                    "time_range": "2004-01-01 : 2005-01-01",
+                    "time_offsets": [offset],
+                    "filters": [dict(flt) for flt in filters],
+                }
+            ],
+            form_data={
+                "x_axis": axis if physical else {"expressionType": "SQL", **x_axis}
+            },
+        )
+    query_object = context.queries[0]
+    main: set[str] = _where_conditions(dataset.get_query_str(query_object.to_dict()))
+    comparison: list[set[str]] = []
+
+    def fake_query(query_obj: dict[str, Any]) -> Any:
+        comparison.append(
+            _where_conditions(dataset.get_query_str(cast(Any, query_obj)))
+        )
+        raise _ComparisonQueriedError
+
+    index: pd.Series = (
+        pd.Series([1, 2])
+        if axis == "value / 10"
+        else pd.Series(pd.to_datetime(["2004-01-01", "2004-02-01"]))
+    )
+    with (
+        patch.object(dataset, "query", fake_query),
+        patch("superset.models.helpers.feature_flag_manager") as flags,
+        patch(
+            "superset.common.utils.query_cache_manager.QueryCacheManager"
+        ) as cache_manager,
+    ):
+        flags.is_feature_enabled.return_value = True
+        cache_manager.get.return_value = MagicMock(is_loaded=False)
+        with pytest.raises(_ComparisonQueriedError):
+            dataset.processing_time_offsets(
+                pd.DataFrame({label: index, "count": [1, 2]}), query_object
+            )
+    return main, comparison[0]
+
+
+def _bounds(column: str, start: str, end: str) -> set[str]:
+    return {f"{column} >= '{start} 00:00:00'", f"{column} < '{end} 00:00:00'"}
+
+
+_SAVED_ORDER_DATE: dict[str, Any] = {
+    "col": "order_date",
+    "op": "TEMPORAL_RANGE",
+    "val": "2003-01-01 : 2004-06-01",
+}
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+@pytest.mark.parametrize("saved", [[], [_SAVED_ORDER_DATE]])
+def test_comparison_on_a_custom_sql_axis_bounds_the_column_it_reads(
+    app_context: None, offset: str, saved: list[dict[str, Any]]
+) -> None:
+    """The comparison is bounded like the main query, on the axis's column."""
+    kept: set[str] = (
+        _bounds("order_date", "2003-01-01", "2004-06-01") if saved else set()
+    )
+    main, comparison = _main_and_comparison_where("DATE(ship_date)", offset, saved)
+    assert main == _bounds("ship_date", "2004-01-01", "2005-01-01") | kept
+    assert comparison == _bounds("ship_date", "2003-01-01", "2004-01-01") | kept
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+@pytest.mark.parametrize(
+    ("axis", "column"),
+    [
+        ("ship_date", "ship_date"),
+        ("COALESCE(ship_date, order_date)", "order_date"),
+        ("value / 10", "order_date"),
+    ],
+)
+def test_comparison_on_other_axes_is_unchanged(
+    app_context: None, offset: str, axis: str, column: str
+) -> None:
+    """Physical, multi-column and non-datetime axes compare as before."""
+    main, comparison = _main_and_comparison_where(axis, offset, [])
+    assert main == _bounds(column, "2004-01-01", "2005-01-01")
+    assert comparison == _bounds(column, "2003-01-01", "2004-01-01")
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+def test_comparison_follows_the_range_filling_an_unbounded_filter(
+    app_context: None, offset: str
+) -> None:
+    """When the range fills another column's time filter, both queries use it."""
+    unbounded: dict[str, Any] = {
+        "col": "order_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "No filter",
+    }
+    main, comparison = _main_and_comparison_where(
+        "DATE(ship_date)", offset, [unbounded]
+    )
+    assert main == _bounds("order_date", "2004-01-01", "2005-01-01")
+    assert comparison == _bounds("order_date", "2003-01-01", "2004-01-01")
