@@ -1585,7 +1585,8 @@ def test_time_range_bounds_a_custom_sql_x_axis_on_another_column() -> None:
         [{"col": "created_at", "op": "TEMPORAL_RANGE", "val": "No filter"}],
         {"expressionType": "SQL", **axis},
     )
-    assert query.granularity == "ds"
+    # The main datetime column is not bounded as well.
+    assert query.granularity is None
     assert [(flt["col"], flt["val"]) for flt in query.filter] == [
         ("created_at", "2024-01-01 : 2025-01-01"),
     ]
