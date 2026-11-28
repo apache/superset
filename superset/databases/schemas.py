@@ -1795,6 +1795,25 @@ class DelimitedListField(fields.List):
             ) from exc
 
 
+class UploadFormatSchema(Schema):
+    """Public metadata for a registered file upload format."""
+
+    id = fields.String(metadata={"description": "Format ID used in upload requests"})
+    name = fields.String(metadata={"description": "Display name of the format"})
+    extensions = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Allowed lowercase suffixes without dots; empty if disabled"
+        },
+    )
+
+
+class UploadFormatsResponseSchema(Schema):
+    """Response containing registered file upload formats."""
+
+    result = fields.List(fields.Nested(UploadFormatSchema))
+
+
 class BaseUploadFilePostSchemaMixin(Schema):
     @validates("file")
     def validate_file_extension(self, file: FileStorage, **kwargs: Any) -> None:

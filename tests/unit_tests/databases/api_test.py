@@ -4455,3 +4455,56 @@ def test_connection_parses_encrypted_extra_once(
     paths.assert_called_once()
     expirations.assert_called_once()
     assert paths.call_args.args[0] is expirations.call_args.args[0]
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=False)
+def test_upload_formats_catalog(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture
+) -> None:
+    """Built-ins are discoverable without extensions, using the configured policy."""
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "CSV_EXTENSIONS": {"csv", "tsv"},
+            "EXCEL_EXTENSIONS": {"xlsx"},
+            "COLUMNAR_EXTENSIONS": {"zip", "parquet"},
+            "ALLOWED_EXTENSIONS": {"CSV", "parquet"},
+        },
+    )
+    response = client.get("/api/v1/database/upload_formats/")
+    assert response.status_code == 200
+    assert response.json == {
+        "result": [
+            {"id": "csv", "name": "CSV", "extensions": ["csv"]},
+            {"id": "excel", "name": "Excel", "extensions": []},
+            {"id": "columnar", "name": "Columnar", "extensions": ["parquet"]},
+        ]
+    }
+
+
+def test_upload_formats_requires_upload_permission(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture
+) -> None:
+    """Database read access alone does not grant format discovery."""
+    from superset import security_manager
+
+    def can_read_only(permission_name: str, view_name: str) -> bool:
+        """Grant read access while refusing the upload capability."""
+        return permission_name == "can_read"
+
+    mocker.patch.object(security_manager, "is_item_public", side_effect=can_read_only)
+    access = mocker.patch.object(
+        security_manager, "has_access", side_effect=can_read_only
+    )
+    catalog = mocker.patch("superset.databases.api.get_upload_formats")
+    response = client.get("/api/v1/database/upload_formats/")
+    assert response.status_code == 403
+    access.assert_any_call("can_upload", "Database")
+    catalog.assert_not_called()
+
+
+def test_upload_formats_requires_login(client: FlaskClient) -> None:
+    """Anonymous requests cannot discover upload formats."""
+    response = client.get("/api/v1/database/upload_formats/")
+    assert response.status_code == 401
