@@ -23,7 +23,7 @@ import {
   TimeGranularity,
 } from '@superset-ui/core';
 
-export type CalendarGranularity = 'min' | 'hour' | 'day' | 'week' | 'month';
+export type CalendarGranularity = 'min' | 'hour' | 'day' | 'week' | 'month' | 'year';
 
 const GRANULARITY_MAP: Record<CalendarGranularity, TimeGranularity> = {
   min: TimeGranularity.MINUTE,
@@ -31,6 +31,7 @@ const GRANULARITY_MAP: Record<CalendarGranularity, TimeGranularity> = {
   day: TimeGranularity.DAY,
   week: TimeGranularity.WEEK,
   month: TimeGranularity.MONTH,
+  year: TimeGranularity.YEAR,
 };
 
 const pad = (n: number) => String(n).padStart(2, '0');

@@ -148,6 +148,12 @@ export default styled(Calendar)`
       fill: ${theme.colorBorder};
     }
 
+    .superset-legacy-chart-calendar.calendar-has-selection
+      .graph-subdomain-group
+      rect:not(.highlight):not(.highlight-now) {
+      opacity: 0.3;
+    }
+
     .cal-heatmap-container .graph-subdomain-group rect:hover {
       stroke: ${theme.colorBgElevated};
       stroke-width: 1px;
@@ -160,6 +166,11 @@ export default styled(Calendar)`
 
     .cal-heatmap-container .hover_cursor:hover {
       cursor: pointer;
+    }
+
+    .cal-heatmap-container .graph-label.calendar-selected-domain {
+      fill: ${theme.colorText};
+      font-weight: ${theme.fontWeightStrong};
     }
 
     .cal-heatmap-container .qi {
