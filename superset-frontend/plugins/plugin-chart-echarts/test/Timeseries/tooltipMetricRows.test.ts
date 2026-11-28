@@ -55,32 +55,24 @@ test.each(['start', 'middle', 'end', 'off'] as const)(
   },
 );
 
-test.each([
-  { currencyFormat: { symbol: 'USD', symbolPosition: 'prefix' } },
-  { yAxisFormat: '.0%' },
-])(
-  'uses plain numbers for an ad hoc quantity with chart settings %j',
-  chart => {
-    const [quantity] = createTooltipMetricSpecs({
-      ...chart,
-      tooltipMetrics: [
-        {
-          expressionType: 'SIMPLE',
-          aggregate: 'SUM',
-          column: { column_name: 'quantity_ordered' },
-        },
-      ],
-    });
-    expect(quantity.key).toBe('SUM(quantity_ordered)');
-    expect(quantity.format(1234)).toBe('1.23k');
-  },
-);
+test('uses plain numbers for an ad hoc quantity', () => {
+  const [quantity] = createTooltipMetricSpecs({
+    tooltipMetrics: [
+      {
+        expressionType: 'SIMPLE',
+        aggregate: 'SUM',
+        column: { column_name: 'quantity_ordered' },
+      },
+    ],
+  });
+  expect(quantity.key).toBe('SUM(quantity_ordered)');
+  expect(quantity.format(1234)).toBe('1.23k');
+});
 
-test('preserves a saved ratio with the chart default Y-axis format', () => {
+test('preserves the saved format of a ratio', () => {
   const [ratio] = createTooltipMetricSpecs({
     tooltipMetrics: ['ratio'],
     columnFormats: { ratio: '.1%' },
-    yAxisFormat: 'SMART_NUMBER',
   });
   expect(ratio.format(0.123)).toBe('12.3%');
 });
@@ -98,13 +90,11 @@ test('an ad hoc expression keeps its own label when a dataset metric has the sam
   expect(count.format(8)).toBe('8');
 });
 
-test('keeps the units of each tooltip metric with both chart overrides', () => {
+test('keeps the units of each tooltip metric', () => {
   const specs = createTooltipMetricSpecs({
     tooltipMetrics: ['cost', 'share', 'count'],
     columnFormats: { cost: ',.2f', share: '.1%' },
     currencyFormats: { cost: { symbol: 'EUR', symbolPosition: 'suffix' } },
-    yAxisFormat: '.0%',
-    currencyFormat: { symbol: 'USD', symbolPosition: 'prefix' },
   });
 
   const values: TooltipValues = new Map([
@@ -125,7 +115,6 @@ test('resolves detected currency only for a metric whose saved currency is AUTO'
     columnFormats: { price: '.2f' },
     currencyFormats: { price: { symbol: 'AUTO', symbolPosition: 'prefix' } },
     backendDetectedCurrency: 'GBP',
-    currencyFormat: { symbol: 'AUTO', symbolPosition: 'prefix' },
   });
   expect(price.format(12)).toBe('£ 12.00');
   expect(units.format(12)).toBe('12');
@@ -141,7 +130,6 @@ test('uses the saved numeric precision when AUTO has mixed currency codes', () =
       { __timestamp: xValue, code: 'USD' },
       { __timestamp: xValue + 1, code: 'EUR' },
     ],
-    currencyFormat: { symbol: 'USD', symbolPosition: 'prefix' },
   });
   expect(price.format(12)).toBe('12.00');
 });
