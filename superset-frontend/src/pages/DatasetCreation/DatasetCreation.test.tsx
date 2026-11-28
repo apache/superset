@@ -184,6 +184,21 @@ test('single-table creation submits the selected schema and keeps the existing e
   });
 });
 
+test('renders a blank state AddDataset', async () => {
+  render(<AddDataset />, { useRedux: true, useRouter: true });
+
+  const blankeStateImgs = screen.getAllByRole('img', { name: /empty/i });
+
+  // Header
+  expect(await screen.findByText(/new dataset/i)).toBeVisible();
+  // Left panel
+  expect(blankeStateImgs[0]).toBeVisible();
+  // Footer
+  expect(screen.getByText(/Cancel/i)).toBeVisible();
+
+  expect(blankeStateImgs.length).toBe(2);
+});
+
 test('schema-less table selection submits a null schema', async () => {
   setItem(LocalStorageKeys.Database, {
     ...database,
