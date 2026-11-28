@@ -29,7 +29,7 @@ import {
   type TooltipTruncationMode,
   truncateLabel,
 } from '@superset-ui/core';
-import { format as echartsFormat } from 'echarts/core';
+import { sanitizeHtml } from '../utils/series';
 
 export type TooltipMetricSpec = {
   key: string;
@@ -45,10 +45,6 @@ export type CreateTooltipMetricSpecsOptions = {
   columnFormats?: Record<string, string>;
   currencyFormats?: Record<string, Currency>;
   tooltipTruncation?: TooltipTruncationMode;
-  // transformProps also passes the plotted axis options. Tooltip-only
-  // metrics have independent units, so neither option formats these rows.
-  yAxisFormat?: string;
-  currencyFormat?: Currency;
   backendDetectedCurrency?: string | null;
   data?: TimeseriesDataRecord[];
   currencyCodeColumn?: string;
@@ -56,7 +52,7 @@ export type CreateTooltipMetricSpecsOptions = {
 
 /**
  * Creates the display metadata and formatter for each tooltip-only metric.
- * Metric keys remain the raw query labels so they match `tooltipValues`, while
+ * Metric keys remain the raw query labels so they match tooltipValues, while
  * display labels use the datasource's verbose names when available.
  */
 export function createTooltipMetricSpecs({
@@ -71,8 +67,6 @@ export function createTooltipMetricSpecs({
 }: CreateTooltipMetricSpecsOptions): TooltipMetricSpec[] {
   return tooltipMetrics.map(metric => {
     const key = getMetricLabel(metric);
-    // Saved formats belong to dataset metrics. An ad hoc expression can
-    // have the same label as a saved metric while measuring something else.
     const saved = isSavedMetric(metric);
     const d3Format =
       saved && Object.hasOwn(columnFormats, key)
@@ -111,16 +105,11 @@ export function getTooltipMetricRows(
   xValue: unknown,
 ): string[][] {
   const xKey = String(xValue);
-
   const rows: string[][] = [];
   for (const { key, label, format } of metricSpecs) {
     const value = tooltipValues.get(key)?.get(seriesKey)?.get(xKey);
     if (typeof value === 'number' && Number.isFinite(value)) {
-      // tooltipHtml treats cells as HTML, so insert labels and numbers as text.
-      rows.push([
-        echartsFormat.encodeHTML(label),
-        echartsFormat.encodeHTML(format(value)),
-      ]);
+      rows.push([sanitizeHtml(label), sanitizeHtml(format(value))]);
     }
   }
   return rows;
