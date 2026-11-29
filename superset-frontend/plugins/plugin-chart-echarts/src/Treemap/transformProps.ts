@@ -428,6 +428,9 @@ export default function transformProps(
   const labelProps = {
     color: theme.colorText,
   };
+  // Group cells: a light background like a header, so the group name
+  // (dark text) and the value-colored leaves stand out.
+  const GROUP_BG_COLOR = theme.colorFillSecondary;
   const getNodeColor = (treeNode: TreeNode, name: string) => {
     if (!useColorMetric) {
       return colorFn(name, sliceId);
@@ -438,9 +441,6 @@ export default function transformProps(
       ? GROUP_BG_COLOR
       : getDivergingColor(treeNode.secondaryValue, range, colorConvention);
   };
-  // Group cells: a light background like a header, so the group name
-  // (dark text) and the value-colored leaves stand out.
-  const GROUP_BG_COLOR = theme.colorFillSecondary;
   const traverse = (treeNodes: TreeNode[], path: string[]): TreemapNodeItem[] =>
     treeNodes.map(treeNode => {
       const { name: nodeName, value, groupBy } = treeNode;
@@ -471,7 +471,7 @@ export default function transformProps(
               secondaryValue: treeNode.secondaryValue,
             }),
             // white text reads well on the saturated value colors
-            label: { color: '#fff' },
+            label: { color: theme.colorWhite },
           }),
       };
       if (treeNode.children?.length) {
