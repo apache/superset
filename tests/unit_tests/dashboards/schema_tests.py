@@ -25,10 +25,12 @@ from superset.dashboards.permalink.schemas import DashboardPermalinkStateSchema
 from superset.dashboards.schemas import (
     DashboardCopySchema,
     DashboardDatasetSchema,
+    DashboardGetResponseSchema,
     DashboardPostSchema,
     DashboardPutSchema,
     ImportV1DashboardSchema,
 )
+from superset.utils import json
 
 GUEST_RESTRICTED_FIELDS = [
     "editors",
@@ -220,6 +222,140 @@ def test_permalink_state_schema_still_rejects_non_string_entries() -> None:
     with pytest.raises(ValidationError) as exc_info:
         schema.load({"activeTabs": ["TAB-abc", 42]})
     assert "activeTabs" in exc_info.value.messages
+
+
+# --- localized_native_filter_names (SIP-161 follow-up) -----------------------
+
+
+class _FakeDashboard:
+    """Minimal stand-in exposing only what the resolver reads."""
+
+    def __init__(self, json_metadata: str | None) -> None:
+        self.json_metadata = json_metadata
+
+
+def _dashboard_with_filters(filters: list[dict[str, Any]]) -> _FakeDashboard:
+    return _FakeDashboard(json.dumps({"native_filter_configuration": filters}))
+
+
+def _resolve(obj: _FakeDashboard) -> dict[str, str] | None:
+    return DashboardGetResponseSchema().get_localized_native_filter_names(obj)
+
+
+def test_localized_native_filter_names_none_when_feature_disabled(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.dashboards.schemas.is_asset_translation_enabled",
+        return_value=False,
+    )
+    translate_many = mocker.patch(
+        "superset.dashboards.schemas.translate_many",
+    )
+    obj = _dashboard_with_filters([{"id": "NATIVE_FILTER-1", "name": "Region"}])
+
+    assert _resolve(obj) is None
+    # The hook must not even be consulted when the feature is off.
+    translate_many.assert_not_called()
+
+
+def test_localized_native_filter_names_maps_by_id_and_dedupes(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.dashboards.schemas.is_asset_translation_enabled",
+        return_value=True,
+    )
+    # One canonical name is reused across two filters; it must be looked up once
+    # and applied to both ids.
+    translate_many = mocker.patch(
+        "superset.dashboards.schemas.translate_many",
+        return_value={"Region": "Région", "Sales": "Ventes"},
+    )
+    obj = _dashboard_with_filters(
+        [
+            {"id": "NATIVE_FILTER-1", "name": "Region"},
+            {"id": "NATIVE_FILTER-2", "name": "Sales"},
+            {"id": "NATIVE_FILTER-3", "name": "Region"},
+        ]
+    )
+
+    result = _resolve(obj)
+
+    assert result == {
+        "NATIVE_FILTER-1": "Région",
+        "NATIVE_FILTER-2": "Ventes",
+        "NATIVE_FILTER-3": "Région",
+    }
+    # Deduplicated: two distinct canonical names reach the hook, not three.
+    (looked_up,), _ = translate_many.call_args
+    assert sorted(looked_up) == ["Region", "Sales"]
+
+
+def test_localized_native_filter_names_excludes_untranslated(
+    mocker: MockerFixture,
+) -> None:
+    """A value the hook returns unchanged is already what json_metadata shows,
+    so it must not bloat the map (and the map is None when nothing translates)."""
+    mocker.patch(
+        "superset.dashboards.schemas.is_asset_translation_enabled",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.dashboards.schemas.translate_many",
+        return_value={"Region": "Région", "Sales": "Sales"},
+    )
+    obj = _dashboard_with_filters(
+        [
+            {"id": "NATIVE_FILTER-1", "name": "Region"},
+            {"id": "NATIVE_FILTER-2", "name": "Sales"},
+        ]
+    )
+
+    assert _resolve(obj) == {
+        "NATIVE_FILTER-1": "Région",
+    }
+
+
+def test_localized_native_filter_names_none_when_nothing_translates(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.dashboards.schemas.is_asset_translation_enabled",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.dashboards.schemas.translate_many",
+        return_value={"Region": "Region"},
+    )
+    obj = _dashboard_with_filters([{"id": "NATIVE_FILTER-1", "name": "Region"}])
+
+    assert _resolve(obj) is None
+
+
+@pytest.mark.parametrize(
+    "json_metadata",
+    [
+        None,
+        "{ not valid json",
+        json.dumps([1, 2, 3]),  # not a dict
+        json.dumps({"native_filter_configuration": "oops"}),  # not a list
+        json.dumps({"native_filter_configuration": []}),  # empty
+        json.dumps(
+            {"native_filter_configuration": [{"id": "NATIVE_FILTER-1"}]}
+        ),  # no name
+    ],
+)
+def test_localized_native_filter_names_tolerates_bad_metadata(
+    mocker: MockerFixture, json_metadata: str | None
+) -> None:
+    mocker.patch(
+        "superset.dashboards.schemas.is_asset_translation_enabled",
+        return_value=True,
+    )
+    mocker.patch("superset.dashboards.schemas.translate_many", return_value={})
+
+    assert _resolve(_FakeDashboard(json_metadata)) is None
 
 
 @pytest.mark.parametrize("replace_metadata", [None, False, True])

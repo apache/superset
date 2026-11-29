@@ -49,6 +49,11 @@ export const NameRow = ({
 
   const isCustomization = isChartCustomization(filter);
 
+  // Prefer the locale-resolved name for display (SIP-161); the canonical
+  // `name` stays what the config modal edits and what identity keys off.
+  const displayName =
+    (filter as { localizedName?: string | null }).localizedName || filter.name;
+
   return (
     <Row
       css={(theme: SupersetTheme) => css`
@@ -72,8 +77,8 @@ export const NameRow = ({
             `}
           />
         )}
-        <TooltipWithTruncation title={elementsTruncated ? filter.name : null}>
-          <FilterName ref={filterNameRef}>{filter.name}</FilterName>
+        <TooltipWithTruncation title={elementsTruncated ? displayName : null}>
+          <FilterName ref={filterNameRef}>{displayName}</FilterName>
         </TooltipWithTruncation>
       </InternalRow>
       {canEdit && (
