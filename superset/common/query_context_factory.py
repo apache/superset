@@ -339,7 +339,10 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and (bool(query_object.time_range) or not other_temporal_filters)
             and main_dttm_col in temporal_columns
             # An expression reading one datetime column takes the range on it.
-            and get_axis_temporal_column(x_axis, temporal_columns) is None
+            and (
+                get_axis_temporal_column(x_axis, temporal_columns) is None
+                or bool(getattr(datasource, "always_filter_main_dttm", False))
+            )
         )
         if should_infer_filter_granularity:
             # The inferred column supplies the time-filter subject. It must not be

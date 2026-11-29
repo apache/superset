@@ -92,7 +92,7 @@ def get_column_identifiers(column: object) -> tuple[str, ...]:
 # Quoted names are length-bounded so an unterminated opener cannot make the scan
 # rescan the rest of the expression from every opener (quadratic backtracking).
 _SQL_IDENTIFIER = re.compile(
-    r'"([^"]{1,255})"|`([^`]{1,255})`|\[([^\]]{1,255})\]|([A-Za-z_]\w{0,254})'
+    r'"([^"]{1,255})"|`([^`]{1,255})`|\[([^\[\]]{1,255})\]|([A-Za-z_]\w{0,254})'
 )
 
 

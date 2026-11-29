@@ -230,7 +230,7 @@ def test__since_until_from_adhoc_filters(dummy_query_object):
 @pytest.mark.parametrize("opener", ['"', "`", "["])
 def test_axis_columns_scan_an_unterminated_quote_in_linear_time(opener: str) -> None:
     """A client-supplied axis with unterminated quotes does not stall the scan."""
-    axis: AdhocColumn = {"label": "day", "sqlExpression": opener * 40_000 + " ds"}
+    axis: AdhocColumn = {"label": "day", "sqlExpression": opener * 1_000_000 + " ds"}
     started: float = time.perf_counter()
     assert get_axis_temporal_columns(axis, {"ds"}) == ("ds",)
     assert time.perf_counter() - started < 1

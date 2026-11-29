@@ -2269,13 +2269,21 @@ def _compared_axis_column(
     column: str | None = (
         get_axis_temporal_column(base_axes[0], temporal_columns) if base_axes else None
     )
-    if column is not None and any(
-        flt.get("op") == FilterOperator.TEMPORAL_RANGE
-        and column in get_column_identifiers(flt.get("col"))
+    ranges = [
+        flt
         for flt in query_object.filter
+        if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+    ]
+    if column is None or any(
+        column in get_column_identifiers(flt.get("col")) for flt in ranges
     ):
         return column
-    return None
+    # The main query's range filled another column's filter: compare on it.
+    time_range = query_object.time_range
+    filled = [
+        flt.get("col") for flt in ranges if time_range and flt.get("val") == time_range
+    ]
+    return next((col for col in filled if isinstance(col, str)), None)
 
 
 def _carries_compared_range(
