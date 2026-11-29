@@ -24,7 +24,6 @@ import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from pytz import timezone
-
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -595,3 +594,32 @@ def test_csv_report_attachment_extension(
     assert email_content.data == {
         f"test report.{expected_extension}": attachment,
     }
+
+
+def test_email_notification_embedded_data_float_format() -> None:
+    """Float formatting in email tables preserves full precision."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.email import EmailNotification
+
+    content = NotificationContent(
+        name="test float alert",
+        embedded_data=pd.DataFrame(
+            {
+                "big_float": [12345678901234.56],
+                "small_float": [0.1234567891],
+                "simple_float": [1.5],
+            }
+        ),
+        description="Float test",
+    )
+    recipient = ReportRecipients(
+        type=ReportRecipientType.EMAIL,
+        recipient_config_json='{"target": "test@example.com"}',
+    )
+    notification = EmailNotification(recipient=recipient, content=content)
+    body = notification._get_content().body
+
+    assert "12345678901234.56" in body
+    assert "0.1234567891" in body
+    assert "1.5" in body
