@@ -50,6 +50,8 @@ export type EchartsTreemapFormData = QueryFormData & {
   colorConvention?: EchartsTreemapColorConvention;
   /** Used when labelType is Template. Variables: {name}, {size}, {color}. */
   labelTemplate?: string | null;
+  /** Show the size-weighted average of the color metric in group headers. */
+  showGroupAverage?: boolean;
 };
 
 export enum EchartsTreemapLabelType {
@@ -83,6 +85,7 @@ export const DEFAULT_FORM_DATA: Partial<EchartsTreemapFormData> = {
   colorRange: 5,
   colorConvention: EchartsTreemapColorConvention.Kr,
   labelTemplate: null,
+  showGroupAverage: false,
 };
 export interface TreemapSeriesCallbackDataParams extends CallbackDataParams {
   treePathInfo?: TreePathInfo[];

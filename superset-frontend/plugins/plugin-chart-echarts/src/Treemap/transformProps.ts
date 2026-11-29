@@ -27,6 +27,7 @@ import {
   getValueFormatter,
   tooltipHtml,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import type { TreemapSeriesNodeItemOption } from 'echarts/types/src/chart/treemap/TreemapSeries';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { TreemapSeriesOption } from 'echarts/charts';
@@ -68,6 +69,8 @@ const COLOR_LEGEND_HEIGHT = 24;
  */
 type TreemapNodeItem = TreemapSeriesNodeItemOption & {
   secondaryValue?: number;
+  /** Size-weighted average of the color metric over the leaves below. */
+  groupAverage?: number;
 };
 
 function getColorValue(
@@ -77,6 +80,45 @@ function getColorValue(
   return typeof data?.secondaryValue === 'number'
     ? data.secondaryValue
     : undefined;
+}
+
+function getGroupAverage(
+  params: TreemapSeriesCallbackDataParams,
+): number | undefined {
+  const data = params.data as TreemapNodeItem | undefined;
+  return typeof data?.groupAverage === 'number' ? data.groupAverage : undefined;
+}
+
+/**
+ * Size-weighted average of the color metric over all leaves under a node:
+ * sum(size * color) / sum(size). Undefined when the size sum is 0.
+ * The summed `secondaryValue` of a group node is not used, because a sum
+ * has no meaning for ratio metrics such as a price change.
+ */
+export function getWeightedAverage(treeNode: TreeNode): number | undefined {
+  let sizeSum = 0;
+  let weightedSum = 0;
+  const visit = (node: TreeNode) => {
+    if (node.children?.length) {
+      node.children.forEach(visit);
+      return;
+    }
+    if (Number.isFinite(node.value) && Number.isFinite(node.secondaryValue)) {
+      sizeSum += node.value;
+      weightedSum += node.value * node.secondaryValue;
+    }
+  };
+  visit(treeNode);
+  return sizeSum === 0 ? undefined : weightedSum / sizeSum;
+}
+
+/** Group header with the weighted average, e.g. "Semiconductor  +2.45". */
+export function formatGroupHeader(
+  name: string,
+  average: number,
+  colorFormatter: ValueFormatter,
+): string {
+  return `${name}  ${formatSigned(colorFormatter, average)}`;
 }
 
 /**
@@ -180,6 +222,13 @@ export function formatTooltip({
       formatSigned(colorFormatter ?? numberFormatter, colorValue),
     ]);
   }
+  const groupAverage = getGroupAverage(params);
+  if (colorMetricLabel && groupAverage !== undefined) {
+    rows.push([
+      `${colorMetricLabel} (${t('weighted average')})`,
+      formatSigned(colorFormatter ?? numberFormatter, groupAverage),
+    ]);
+  }
   return tooltipHtml(rows, treePath.join(' ▸ '));
 }
 
@@ -225,6 +274,7 @@ export default function transformProps(
     colorRange,
     colorConvention = EchartsTreemapColorConvention.Kr,
     labelTemplate,
+    showGroupAverage,
   }: EchartsTreemapFormData = {
     ...DEFAULT_TREEMAP_FORM_DATA,
     ...formData,
@@ -260,6 +310,17 @@ export default function transformProps(
       labelTemplate,
       colorFormatter,
     });
+
+  // Group average header: only meaningful with a color metric.
+  const showAverage = useColorMetric && Boolean(showGroupAverage);
+  const upperLabelFormatter = showAverage
+    ? (params: TreemapSeriesCallbackDataParams) => {
+        const average = getGroupAverage(params);
+        return average === undefined
+          ? formatter(params)
+          : formatGroupHeader(params.name ?? '', average, colorFormatter);
+      }
+    : formatter;
 
   const columnsLabelMap = new Map<string, string[]>();
   const metricLabel = getMetricLabel(metric);
@@ -316,8 +377,12 @@ export default function transformProps(
           }),
       };
       if (treeNode.children?.length) {
+        const groupAverage = showAverage
+          ? getWeightedAverage(treeNode)
+          : undefined;
         item = {
           ...item,
+          ...(groupAverage !== undefined && { groupAverage }),
           children: traverse(treeNode.children, newPath),
         };
       } else {
@@ -410,7 +475,7 @@ export default function transformProps(
       upperLabel: {
         ...labelProps,
         show: showUpperLabels,
-        formatter,
+        formatter: upperLabelFormatter,
         textBorderColor: 'transparent',
         fontSize: LABEL_FONTSIZE,
       },

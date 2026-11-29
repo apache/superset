@@ -37,6 +37,7 @@ const {
   dateFormat,
   colorRange,
   colorConvention,
+  showGroupAverage,
 } = DEFAULT_FORM_DATA;
 
 const hasColorMetric = ({ controls }: ControlPanelsContainerProps) =>
@@ -98,6 +99,22 @@ const config: ControlPanelConfig = {
                 ],
               ],
               description: t('Colors used for positive and negative values.'),
+              visibility: hasColorMetric,
+            },
+          },
+        ],
+        [
+          {
+            name: 'show_group_average',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show group average'),
+              renderTrigger: true,
+              default: showGroupAverage,
+              description: t(
+                'Show the average of the color metric, weighted by the ' +
+                  'size metric, next to each group name in the header.',
+              ),
               visibility: hasColorMetric,
             },
           },
