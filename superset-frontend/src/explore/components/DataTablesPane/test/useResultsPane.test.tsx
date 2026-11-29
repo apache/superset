@@ -38,11 +38,8 @@ beforeAll(() => {
   setupAGGridModules();
 });
 
-beforeEach(() => {
-  mockedGetChartDataRequest.mockReset();
-});
-
 test('reuses queriesResponse from Redux and skips the results API call (v1 charts)', async () => {
+  mockedGetChartDataRequest.mockReset();
   const props = createResultsPaneOnDashboardProps({
     sliceId: 201,
     queriesResponse: [
@@ -63,6 +60,7 @@ test('reuses queriesResponse from Redux and skips the results API call (v1 chart
 });
 
 test('falls back to the results API for legacy charts without a typed queriesResponse', async () => {
+  mockedGetChartDataRequest.mockReset();
   mockedGetChartDataRequest.mockResolvedValue({
     json: {
       result: [
@@ -84,6 +82,7 @@ test('falls back to the results API for legacy charts without a typed queriesRes
 });
 
 test('falls back to the results API when queriesResponse has no colnames', async () => {
+  mockedGetChartDataRequest.mockReset();
   mockedGetChartDataRequest.mockResolvedValue({
     json: {
       result: [
@@ -108,6 +107,7 @@ test('falls back to the results API when queriesResponse has no colnames', async
 });
 
 test('falls back to the API when queriesResponse has colnames but not the full v1 shape', async () => {
+  mockedGetChartDataRequest.mockReset();
   mockedGetChartDataRequest.mockResolvedValue({
     json: {
       result: [
@@ -133,6 +133,7 @@ test('falls back to the API when queriesResponse has colnames but not the full v
 });
 
 test('reuse path honors the effective row limit (slices Redux data, no extra query)', async () => {
+  mockedGetChartDataRequest.mockReset();
   const props = createResultsPaneOnDashboardProps({
     sliceId: 204,
     rowLimit: 2,
@@ -168,6 +169,7 @@ test('reuse path honors the effective row limit (slices Redux data, no extra que
 });
 
 test("warns about this pane's own row limit, not the chart's, when the pane's selector is what caps the result", async () => {
+  mockedGetChartDataRequest.mockReset();
   // chart row_limit (2000) is well above this pane's default 1000-row
   // selector, so the selector - not the chart - is what truncates here.
   const props = createResultsPaneOnDashboardProps({
@@ -199,6 +201,7 @@ test("warns about this pane's own row limit, not the chart's, when the pane's se
 });
 
 test('renders an empty (0 rows) result from reused data without an API call', async () => {
+  mockedGetChartDataRequest.mockReset();
   const props = createResultsPaneOnDashboardProps({
     sliceId: 205,
     queriesResponse: [
@@ -213,6 +216,7 @@ test('renders an empty (0 rows) result from reused data without an API call', as
 });
 
 test('clears the force-query flag when reusing Redux data', async () => {
+  mockedGetChartDataRequest.mockReset();
   const props = createResultsPaneOnDashboardProps({
     sliceId: 206,
     queryForce: true,

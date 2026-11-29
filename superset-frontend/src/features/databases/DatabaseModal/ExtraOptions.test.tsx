@@ -113,11 +113,8 @@ const renderComponent = (dbProps = defaultDb, extension = undefined) =>
     { useRedux: true },
   );
 
-beforeEach(() => {
-  jest.clearAllMocks();
-});
-
 test('renders all main panels', () => {
+  jest.clearAllMocks();
   renderComponent();
 
   expect(screen.getByText(t('SQL Lab'))).toBeInTheDocument();
@@ -127,6 +124,7 @@ test('renders all main panels', () => {
 });
 
 test('calls onInputChange when "Expose database in SQL Lab" checkbox is clicked', () => {
+  jest.clearAllMocks();
   renderComponent();
   const sqlLabText = screen.getByText(t('SQL Lab'));
   fireEvent.click(sqlLabText);
@@ -137,6 +135,7 @@ test('calls onInputChange when "Expose database in SQL Lab" checkbox is clicked'
 });
 
 test('calls onExtraInputChange when "Enable query cost estimation" checkbox is clicked', () => {
+  jest.clearAllMocks();
   renderComponent();
   const sqlLabText = screen.getByText(t('SQL Lab'));
   fireEvent.click(sqlLabText);
@@ -146,6 +145,7 @@ test('calls onExtraInputChange when "Enable query cost estimation" checkbox is c
 });
 
 test('calls onExtraEditorChange when metadata_params json editor changes', async () => {
+  jest.clearAllMocks();
   renderComponent();
 
   // Click to open the editor tab/section
@@ -190,6 +190,7 @@ test('calls onExtraEditorChange when metadata_params json editor changes', async
 });
 
 test('calls onTextChange when server certificate textarea is changed', () => {
+  jest.clearAllMocks();
   renderComponent();
   // Click to open the security tab/section
   const securityHeader = screen.getByText(t('Security'));
@@ -201,6 +202,7 @@ test('calls onTextChange when server certificate textarea is changed', () => {
 });
 
 test('handles input change for schema cache timeout', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -210,6 +212,7 @@ test('handles input change for schema cache timeout', () => {
 });
 
 test('schema cache timeout input has min=0 to prevent negative values', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -218,6 +221,7 @@ test('schema cache timeout input has min=0 to prevent negative values', () => {
 });
 
 test('schema cache timeout rejects negative values', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -229,6 +233,7 @@ test('schema cache timeout rejects negative values', () => {
 });
 
 test('handles input change for table cache timeout', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -238,6 +243,7 @@ test('handles input change for table cache timeout', () => {
 });
 
 test('table cache timeout input has min=0 to prevent negative values', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -246,6 +252,7 @@ test('table cache timeout input has min=0 to prevent negative values', () => {
 });
 
 test('table cache timeout rejects negative values', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -257,6 +264,7 @@ test('table cache timeout rejects negative values', () => {
 });
 
 test('chart cache timeout input has min=-1', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -265,6 +273,7 @@ test('chart cache timeout input has min=-1', () => {
 });
 
 test('chart cache timeout allows -1 (bypass cache)', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -276,6 +285,7 @@ test('chart cache timeout allows -1 (bypass cache)', () => {
 });
 
 test('chart cache timeout rejects values less than -1', () => {
+  jest.clearAllMocks();
   renderComponent();
   const performanceHeader = screen.getByText(t('Performance'));
   fireEvent.click(performanceHeader);
@@ -287,6 +297,7 @@ test('chart cache timeout rejects values less than -1', () => {
 });
 
 test('renders the collaps tab correctly and resets to default tab after closing', () => {
+  jest.clearAllMocks();
   const { rerender } = renderComponent();
   const sqlLabTab = screen.getByRole('tab', {
     name: /SQL Lab./i,
@@ -315,6 +326,7 @@ test('renders the collaps tab correctly and resets to default tab after closing'
 });
 
 test('all collapse panels should expand when clicking anywhere on the header', () => {
+  jest.clearAllMocks();
   renderComponent();
   const allPanelTabs = screen.getAllByRole('tab');
   expect(allPanelTabs.length).toBeGreaterThanOrEqual(4); // At least 4 main panels

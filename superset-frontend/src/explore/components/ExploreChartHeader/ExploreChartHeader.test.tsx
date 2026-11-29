@@ -237,7 +237,7 @@ const openShareSubmenu = async () => {
 
 jest.setTimeout(15000); // ✅ Applies to all tests in this suite
 
-beforeEach(() => {
+function setupChartHeaderCase() {
   jest.clearAllMocks();
 
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
@@ -247,7 +247,7 @@ beforeEach(() => {
     handleSaveAndCloseModal: jest.fn(),
     triggerManualSave: jest.fn(),
   });
-});
+}
 
 test.each<{
   name: string;
@@ -358,6 +358,7 @@ test.each<{
     newChart = false,
     canWrite = true,
   }) => {
+    setupChartHeaderCase();
     const bootstrap = bootstrapData.default();
     const bootstrapSpy = jest.spyOn(bootstrapData, 'default').mockReturnValue({
       ...bootstrap,
@@ -406,6 +407,7 @@ test.each<{
 );
 
 test('Cancelling changes to the properties should reset previous properties', async () => {
+  setupChartHeaderCase();
   const props = createProps();
   render(<ExploreHeader {...props} />, {
     useRedux: true,
@@ -449,6 +451,7 @@ test('Cancelling changes to the properties should reset previous properties', as
 });
 
 test('renders the metadata bar when saved', async () => {
+  setupChartHeaderCase();
   const props = createProps({ showTitlePanelItems: true });
   render(<ExploreHeader {...props} />, { useRedux: true });
   expect(await screen.findByText('Added to 1 dashboard')).toBeInTheDocument();
@@ -458,6 +461,7 @@ test('renders the metadata bar when saved', async () => {
 });
 
 test('renders the chart name as a screen-reader page heading', async () => {
+  setupChartHeaderCase();
   const props = createProps();
   render(<ExploreHeader {...props} />, { useRedux: true });
   expect(
@@ -469,6 +473,7 @@ test('renders the chart name as a screen-reader page heading', async () => {
 });
 
 test('Changes "Added to X dashboards" to plural when more than 1 dashboard', async () => {
+  setupChartHeaderCase();
   const props = createProps({ showTitlePanelItems: true });
   render(
     <ExploreHeader
@@ -487,6 +492,7 @@ test('Changes "Added to X dashboards" to plural when more than 1 dashboard', asy
 });
 
 test('does not render the metadata bar when not saved', async () => {
+  setupChartHeaderCase();
   const props = createProps({ showTitlePanelItems: true, slice: null });
   render(<ExploreHeader {...props} />, { useRedux: true });
   await waitFor(() =>
@@ -495,6 +501,7 @@ test('does not render the metadata bar when not saved', async () => {
 });
 
 test('does not show unsaved changes for new charts on initial load', async () => {
+  setupChartHeaderCase();
   const props = createProps({
     slice: null,
     sliceName: '',
@@ -522,6 +529,7 @@ test('does not show unsaved changes for new charts on initial load', async () =>
 });
 
 test('shows unsaved changes for new charts when user makes changes', async () => {
+  setupChartHeaderCase();
   const initialFormData = {
     viz_type: VizType.Histogram,
     datasource: '49__table',
@@ -571,6 +579,7 @@ test('shows unsaved changes for new charts when user makes changes', async () =>
   });
 });
 test('shows unsaved changes for existing charts when form data differs from saved', async () => {
+  setupChartHeaderCase();
   const savedFormData = {
     viz_type: VizType.Histogram,
     datasource: '49__table',
@@ -600,6 +609,7 @@ test('shows unsaved changes for existing charts when form data differs from save
 });
 
 test('does not show unsaved changes for existing charts when form data matches saved', async () => {
+  setupChartHeaderCase();
   const baseFormData = {
     viz_type: VizType.Histogram,
     datasource: '49__table',
@@ -637,6 +647,7 @@ test('does not show unsaved changes for existing charts when form data matches s
 });
 
 test('treats chart states of the same chart as in place transitions', async () => {
+  setupChartHeaderCase();
   const formData = {
     viz_type: VizType.Histogram,
     datasource: '49__table',
@@ -664,6 +675,7 @@ test('treats chart states of the same chart as in place transitions', async () =
 });
 
 test('Save chart', async () => {
+  setupChartHeaderCase();
   const setSaveChartModalVisibilitySpy = jest.spyOn(
     saveModalActions,
     'setSaveChartModalVisibility',
@@ -700,6 +712,7 @@ test('Save chart', async () => {
 });
 
 test('Save disabled', async () => {
+  setupChartHeaderCase();
   const triggerManualSave = jest.fn();
 
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
@@ -725,6 +738,7 @@ test('Save disabled', async () => {
 });
 
 test('should render UnsavedChangesModal when showModal is true', async () => {
+  setupChartHeaderCase();
   const props = createProps();
 
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
@@ -747,6 +761,7 @@ test('should render UnsavedChangesModal when showModal is true', async () => {
 });
 
 test('should call handleSaveAndCloseModal when clicking Save in UnsavedChangesModal', async () => {
+  setupChartHeaderCase();
   const handleSaveAndCloseModal = jest.fn();
 
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
@@ -771,6 +786,7 @@ test('should call handleSaveAndCloseModal when clicking Save in UnsavedChangesMo
 });
 
 test('should call handleConfirmNavigation when clicking Discard in UnsavedChangesModal', async () => {
+  setupChartHeaderCase();
   const handleConfirmNavigation = jest.fn();
 
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
@@ -795,6 +811,7 @@ test('should call handleConfirmNavigation when clicking Discard in UnsavedChange
 });
 
 test('should call setShowModal(false) when clicking close button in UnsavedChangesModal', async () => {
+  setupChartHeaderCase();
   const setShowModal = jest.fn();
 
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
@@ -818,6 +835,7 @@ test('should call setShowModal(false) when clicking close button in UnsavedChang
 });
 
 test('renders Matrixify tag when matrixify is enabled', async () => {
+  setupChartHeaderCase();
   const props = createProps({
     formData: {
       ...createProps().chart.latestQueryFormData,
@@ -833,6 +851,7 @@ test('renders Matrixify tag when matrixify is enabled', async () => {
 });
 
 test('does not render Matrixify tag when matrixify is disabled', async () => {
+  setupChartHeaderCase();
   const props = createProps({
     formData: {
       ...createProps().chart.latestQueryFormData,
@@ -853,20 +872,7 @@ const originalClipboard = Object.getOwnPropertyDescriptor(
 );
 const originalFeatureFlags = window.featureFlags;
 
-afterEach(() => {
-  if (originalClipboard) {
-    Object.defineProperty(navigator, 'clipboard', originalClipboard);
-  } else {
-    Reflect.deleteProperty(navigator, 'clipboard');
-  }
-  window.featureFlags = originalFeatureFlags;
-  fetchMock.removeRoutes({
-    names: ['permalink-create', 'chart-data-query'],
-  });
-  fetchMock.clearHistory();
-});
-
-beforeEach(() => {
+function setupAdditionalActions() {
   (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
     showModal: false,
     setShowModal: jest.fn(),
@@ -874,7 +880,19 @@ beforeEach(() => {
     handleSaveAndCloseModal: jest.fn(),
     triggerManualSave: jest.fn(),
   });
-});
+  return () => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+    window.featureFlags = originalFeatureFlags;
+    fetchMock.removeRoutes({
+      names: ['permalink-create', 'chart-data-query'],
+    });
+    fetchMock.clearHistory();
+  };
+}
 
 test.each(
   ['semantic_view', 'table', 'query'].flatMap(type =>
@@ -883,359 +901,462 @@ test.each(
 )(
   'Explore SQL Lab action respects datasource $type (saved=$saved)',
   async ({ type, saved }) => {
-    const props = createProps(saved ? {} : { slice: null });
-    props.chart.latestQueryFormData = {
-      ...props.chart.latestQueryFormData,
-      datasource: `49__${type}`,
-      slice_id: saved ? 318 : undefined,
-    };
-    render(<ExploreHeader {...props} />, { useRedux: true });
-    await userEvent.click(await screen.findByLabelText('Menu actions trigger'));
-    expect(await screen.findByText('View query')).toBeInTheDocument();
-    if (type === 'semantic_view') {
-      expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
-    } else {
-      expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+    const restoreAdditionalActions = setupAdditionalActions();
+    try {
+      const props = createProps(saved ? {} : { slice: null });
+      props.chart.latestQueryFormData = {
+        ...props.chart.latestQueryFormData,
+        datasource: `49__${type}`,
+        slice_id: saved ? 318 : undefined,
+      };
+      render(<ExploreHeader {...props} />, { useRedux: true });
+      await userEvent.click(
+        await screen.findByLabelText('Menu actions trigger'),
+      );
+      expect(await screen.findByText('View query')).toBeInTheDocument();
+      if (type === 'semantic_view') {
+        expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
+      } else {
+        expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+      }
+    } finally {
+      restoreAdditionalActions();
     }
   },
 );
 
 test('Should render a button', async () => {
-  const props = createProps();
-  render(<ExploreHeader {...props} />, { useRedux: true });
-  expect(
-    await screen.findByLabelText('Menu actions trigger'),
-  ).toBeInTheDocument();
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, { useRedux: true });
+    expect(
+      await screen.findByLabelText('Menu actions trigger'),
+    ).toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should open a menu', async () => {
-  const props = createProps();
-  render(<ExploreHeader {...props} />, {
-    useRedux: true,
-    initialState: EDIT_PROPERTIES_INITIAL_STATE,
-  });
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, {
+      useRedux: true,
+      initialState: EDIT_PROPERTIES_INITIAL_STATE,
+    });
 
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
 
-  expect(await screen.findByText('Edit chart properties')).toBeInTheDocument();
-  expect(screen.getByText('Data Export Options')).toBeInTheDocument();
-  expect(screen.getByText('Share')).toBeInTheDocument();
-  expect(screen.getByText('View query')).toBeInTheDocument();
-  expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Edit chart properties'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Data Export Options')).toBeInTheDocument();
+    expect(screen.getByText('Share')).toBeInTheDocument();
+    expect(screen.getByText('View query')).toBeInTheDocument();
+    expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
 
-  expect(screen.queryByText('Set up an email report')).not.toBeInTheDocument();
-  expect(screen.queryByText('Manage email report')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Set up an email report'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Manage email report')).not.toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should open all data download submenu', async () => {
-  const props = createProps();
-  render(<ExploreHeader {...props} />, {
-    useRedux: true,
-  });
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, {
+      useRedux: true,
+    });
 
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
 
-  await userEvent.hover(await screen.findByText('Data Export Options'));
-  await userEvent.hover(await screen.findByText('Export All Data'));
+    await userEvent.hover(await screen.findByText('Data Export Options'));
+    await userEvent.hover(await screen.findByText('Export All Data'));
 
-  expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
-  expect(await screen.findByText('Export to .JSON')).toBeInTheDocument();
-  expect(await screen.findByText('Export to Excel')).toBeInTheDocument();
-  expect(
-    await screen.findByText('Export screenshot (jpeg)'),
-  ).toBeInTheDocument();
+    expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
+    expect(await screen.findByText('Export to .JSON')).toBeInTheDocument();
+    expect(await screen.findByText('Export to Excel')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Export screenshot (jpeg)'),
+    ).toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should open current view data download submenu', async () => {
-  const props = createProps();
-  props.chart.latestQueryFormData.viz_type = VizType.Table;
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    props.chart.latestQueryFormData.viz_type = VizType.Table;
 
-  // Force-enable EXPORT_CURRENT_VIEW for this viz in this test
-  const registry = getChartMetadataRegistry();
-  const getSpy = jest.spyOn(registry, 'get').mockReturnValue({
-    behaviors: ['EXPORT_CURRENT_VIEW'],
-  } as any);
+    // Force-enable EXPORT_CURRENT_VIEW for this viz in this test
+    const registry = getChartMetadataRegistry();
+    const getSpy = jest.spyOn(registry, 'get').mockReturnValue({
+      behaviors: ['EXPORT_CURRENT_VIEW'],
+    } as any);
 
-  render(<ExploreHeader {...props} />, { useRedux: true });
+    render(<ExploreHeader {...props} />, { useRedux: true });
 
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-  await userEvent.hover(await screen.findByText('Data Export Options'));
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    await userEvent.hover(await screen.findByText('Data Export Options'));
 
-  // Now the submenu should exist
-  await userEvent.hover(await screen.findByText('Export Current View'));
+    // Now the submenu should exist
+    await userEvent.hover(await screen.findByText('Export Current View'));
 
-  expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
-  expect(await screen.findByText('Export to .JSON')).toBeInTheDocument();
-  expect(
-    await screen.findByText(/Export to (Excel|\.XLSX)/i),
-  ).toBeInTheDocument();
-  expect(
-    await screen.findByText('Export screenshot (jpeg)'),
-  ).toBeInTheDocument();
+    expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
+    expect(await screen.findByText('Export to .JSON')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Export to (Excel|\.XLSX)/i),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText('Export screenshot (jpeg)'),
+    ).toBeInTheDocument();
 
-  getSpy.mockRestore();
+    getSpy.mockRestore();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should open share submenu', async () => {
-  const props = createProps();
-  render(<ExploreHeader {...props} />, {
-    useRedux: true,
-  });
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, {
+      useRedux: true,
+    });
 
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
 
-  expect(
-    screen.queryByText('Copy permalink to clipboard'),
-  ).not.toBeInTheDocument();
-  expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
-  expect(screen.queryByText('Share chart by email')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Copy permalink to clipboard'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
+    expect(screen.queryByText('Share chart by email')).not.toBeInTheDocument();
 
-  expect(screen.getByText('Share')).toBeInTheDocument();
-  await userEvent.hover(screen.getByText('Share'));
-  expect(
-    await screen.findByText('Copy permalink to clipboard'),
-  ).toBeInTheDocument();
-  expect(await screen.findByText('Embed code')).toBeInTheDocument();
-  expect(await screen.findByText('Share chart by email')).toBeInTheDocument();
+    expect(screen.getByText('Share')).toBeInTheDocument();
+    await userEvent.hover(screen.getByText('Share'));
+    expect(
+      await screen.findByText('Copy permalink to clipboard'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Embed code')).toBeInTheDocument();
+    expect(await screen.findByText('Share chart by email')).toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Copy permalink requests a permalink with the chart state, copies it, and shows a success toast', async () => {
-  fetchMock.post(
-    PERMALINK_ENDPOINT,
-    { key: 'k1', url: PERMALINK_URL },
-    { name: 'permalink-create' },
-  );
-  const writeText = stubClipboard();
-  const store = createShareStore();
-  render(<ExploreHeader {...createProps()} />, { store });
-
-  await openShareSubmenu();
-  await userEvent.click(await screen.findByText('Copy permalink to clipboard'));
-
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(PERMALINK_URL));
-  await waitFor(() =>
-    expect(toastsOfType(store, ToastType.Success)).toEqual([
-      expect.objectContaining({ text: 'Copied to clipboard!' }),
-    ]),
-  );
-  const [body] = permalinkRequestBodies();
-  expect(body.formData.datasource).toBe('49__table');
-  expect(body.chartState).toEqual(SEEDED_CHART_STATE);
-  expect(toastsOfType(store, ToastType.Danger)).toHaveLength(0);
-});
-
-test('Copy permalink shows a danger toast and copies nothing when the permalink request fails', async () => {
-  fetchMock.post(PERMALINK_ENDPOINT, 500, { name: 'permalink-create' });
-  const writeText = stubClipboard();
-  const store = createShareStore();
-  render(<ExploreHeader {...createProps()} />, { store });
-
-  await openShareSubmenu();
-  await userEvent.click(await screen.findByText('Copy permalink to clipboard'));
-
-  await waitFor(() =>
-    expect(toastsOfType(store, ToastType.Danger)).toEqual([
-      expect.objectContaining({ text: SHARE_ERROR_TEXT }),
-    ]),
-  );
-  expect(writeText).not.toHaveBeenCalled();
-  expect(toastsOfType(store, ToastType.Success)).toHaveLength(0);
-});
-
-test('Copy permalink shows a danger toast without calling the API when there is no datasource', async () => {
-  fetchMock.post(
-    PERMALINK_ENDPOINT,
-    { key: 'k1', url: PERMALINK_URL },
-    { name: 'permalink-create' },
-  );
-  const writeText = stubClipboard();
-  const store = createShareStore();
-  const props = createProps();
-  props.chart.latestQueryFormData = {
-    ...props.chart.latestQueryFormData,
-    datasource: undefined,
-  } as unknown as typeof props.chart.latestQueryFormData;
-  render(<ExploreHeader {...props} />, { store });
-
-  await openShareSubmenu();
-  await userEvent.click(await screen.findByText('Copy permalink to clipboard'));
-
-  await waitFor(() =>
-    expect(toastsOfType(store, ToastType.Danger)).toEqual([
-      expect.objectContaining({ text: SHARE_ERROR_TEXT }),
-    ]),
-  );
-  expect(permalinkRequestBodies()).toHaveLength(0);
-  expect(writeText).not.toHaveBeenCalled();
-});
-
-test('Share chart by email opens a mailto link containing the permalink', async () => {
-  fetchMock.post(
-    PERMALINK_ENDPOINT,
-    { key: 'k1', url: PERMALINK_URL },
-    { name: 'permalink-create' },
-  );
-  await stubMailtoLocation(async mockedLocation => {
-    render(<ExploreHeader {...createProps()} />, {
-      store: createShareStore(),
-    });
-
-    await openShareSubmenu();
-    await userEvent.click(await screen.findByText('Share chart by email'));
-
-    await waitFor(() => expect(mockedLocation.href).not.toBe(''));
-    expect(mockedLocation.href.startsWith('mailto:?Subject=')).toBe(true);
-    expect(decodeURIComponent(mockedLocation.href)).toContain(
-      `Check out this chart: ${PERMALINK_URL}`,
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(
+      PERMALINK_ENDPOINT,
+      { key: 'k1', url: PERMALINK_URL },
+      { name: 'permalink-create' },
     );
-  });
-});
-
-test('Share chart by email shows a danger toast and no mailto link when the permalink request fails', async () => {
-  fetchMock.post(PERMALINK_ENDPOINT, 500, { name: 'permalink-create' });
-  await stubMailtoLocation(async mockedLocation => {
+    const writeText = stubClipboard();
     const store = createShareStore();
     render(<ExploreHeader {...createProps()} />, { store });
 
     await openShareSubmenu();
-    await userEvent.click(await screen.findByText('Share chart by email'));
+    await userEvent.click(
+      await screen.findByText('Copy permalink to clipboard'),
+    );
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(PERMALINK_URL));
+    await waitFor(() =>
+      expect(toastsOfType(store, ToastType.Success)).toEqual([
+        expect.objectContaining({ text: 'Copied to clipboard!' }),
+      ]),
+    );
+    const [body] = permalinkRequestBodies();
+    expect(body.formData.datasource).toBe('49__table');
+    expect(body.chartState).toEqual(SEEDED_CHART_STATE);
+    expect(toastsOfType(store, ToastType.Danger)).toHaveLength(0);
+  } finally {
+    restoreAdditionalActions();
+  }
+});
+
+test('Copy permalink shows a danger toast and copies nothing when the permalink request fails', async () => {
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(PERMALINK_ENDPOINT, 500, { name: 'permalink-create' });
+    const writeText = stubClipboard();
+    const store = createShareStore();
+    render(<ExploreHeader {...createProps()} />, { store });
+
+    await openShareSubmenu();
+    await userEvent.click(
+      await screen.findByText('Copy permalink to clipboard'),
+    );
 
     await waitFor(() =>
       expect(toastsOfType(store, ToastType.Danger)).toEqual([
         expect.objectContaining({ text: SHARE_ERROR_TEXT }),
       ]),
     );
-    expect(mockedLocation.href).toBe('');
-  });
+    expect(writeText).not.toHaveBeenCalled();
+    expect(toastsOfType(store, ToastType.Success)).toHaveLength(0);
+  } finally {
+    restoreAdditionalActions();
+  }
+});
+
+test('Copy permalink shows a danger toast without calling the API when there is no datasource', async () => {
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(
+      PERMALINK_ENDPOINT,
+      { key: 'k1', url: PERMALINK_URL },
+      { name: 'permalink-create' },
+    );
+    const writeText = stubClipboard();
+    const store = createShareStore();
+    const props = createProps();
+    props.chart.latestQueryFormData = {
+      ...props.chart.latestQueryFormData,
+      datasource: undefined,
+    } as unknown as typeof props.chart.latestQueryFormData;
+    render(<ExploreHeader {...props} />, { store });
+
+    await openShareSubmenu();
+    await userEvent.click(
+      await screen.findByText('Copy permalink to clipboard'),
+    );
+
+    await waitFor(() =>
+      expect(toastsOfType(store, ToastType.Danger)).toEqual([
+        expect.objectContaining({ text: SHARE_ERROR_TEXT }),
+      ]),
+    );
+    expect(permalinkRequestBodies()).toHaveLength(0);
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    restoreAdditionalActions();
+  }
+});
+
+test('Share chart by email opens a mailto link containing the permalink', async () => {
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(
+      PERMALINK_ENDPOINT,
+      { key: 'k1', url: PERMALINK_URL },
+      { name: 'permalink-create' },
+    );
+    await stubMailtoLocation(async mockedLocation => {
+      render(<ExploreHeader {...createProps()} />, {
+        store: createShareStore(),
+      });
+
+      await openShareSubmenu();
+      await userEvent.click(await screen.findByText('Share chart by email'));
+
+      await waitFor(() => expect(mockedLocation.href).not.toBe(''));
+      expect(mockedLocation.href.startsWith('mailto:?Subject=')).toBe(true);
+      expect(decodeURIComponent(mockedLocation.href)).toContain(
+        `Check out this chart: ${PERMALINK_URL}`,
+      );
+    });
+  } finally {
+    restoreAdditionalActions();
+  }
+});
+
+test('Share chart by email shows a danger toast and no mailto link when the permalink request fails', async () => {
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(PERMALINK_ENDPOINT, 500, { name: 'permalink-create' });
+    await stubMailtoLocation(async mockedLocation => {
+      const store = createShareStore();
+      render(<ExploreHeader {...createProps()} />, { store });
+
+      await openShareSubmenu();
+      await userEvent.click(await screen.findByText('Share chart by email'));
+
+      await waitFor(() =>
+        expect(toastsOfType(store, ToastType.Danger)).toEqual([
+          expect.objectContaining({ text: SHARE_ERROR_TEXT }),
+        ]),
+      );
+      expect(mockedLocation.href).toBe('');
+    });
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Embed code opens a modal whose textarea holds the chart iframe', async () => {
-  fetchMock.post(
-    PERMALINK_ENDPOINT,
-    { key: 'k1', url: PERMALINK_URL },
-    { name: 'permalink-create' },
-  );
-  render(<ExploreHeader {...createProps()} />, { store: createShareStore() });
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(
+      PERMALINK_ENDPOINT,
+      { key: 'k1', url: PERMALINK_URL },
+      { name: 'permalink-create' },
+    );
+    render(<ExploreHeader {...createProps()} />, { store: createShareStore() });
 
-  await openShareSubmenu();
-  await userEvent.click(await screen.findByTestId('embed-code-button'));
+    await openShareSubmenu();
+    await userEvent.click(await screen.findByTestId('embed-code-button'));
 
-  const textarea = await screen.findByTestId('embed-code-textarea');
-  await waitFor(() =>
-    expect((textarea as HTMLTextAreaElement).value).toContain('<iframe'),
-  );
-  expect((textarea as HTMLTextAreaElement).value).toContain(
-    `src="${PERMALINK_URL}?standalone=1&height=400"`,
-  );
+    const textarea = await screen.findByTestId('embed-code-textarea');
+    await waitFor(() =>
+      expect((textarea as HTMLTextAreaElement).value).toContain('<iframe'),
+    );
+    expect((textarea as HTMLTextAreaElement).value).toContain(
+      `src="${PERMALINK_URL}?standalone=1&height=400"`,
+    );
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Embed code is not offered when the EmbeddableCharts feature flag is off', async () => {
-  window.featureFlags = { [FeatureFlag.EmbeddableCharts]: false };
-  render(<ExploreHeader {...createProps()} />, { store: createShareStore() });
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    window.featureFlags = { [FeatureFlag.EmbeddableCharts]: false };
+    render(<ExploreHeader {...createProps()} />, { store: createShareStore() });
 
-  await openShareSubmenu();
+    await openShareSubmenu();
 
-  expect(
-    await screen.findByText('Copy permalink to clipboard'),
-  ).toBeInTheDocument();
-  expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
+    expect(
+      await screen.findByText('Copy permalink to clipboard'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('View query renders the generated SQL and Close dismisses the modal', async () => {
-  fetchMock.post(
-    CHART_DATA_ENDPOINT,
-    { result: [{ query: 'SELECT age FROM survey', language: 'sql' }] },
-    { name: 'chart-data-query' },
-  );
-  // The rendered chart's query form data diverges from the saved slice, so
-  // the request must carry the rendered values to match.
-  const props = createProps();
-  props.chart.latestQueryFormData = {
-    ...props.chart.latestQueryFormData,
-    time_range: 'Last week',
-    row_limit: 123,
-  };
-  render(<ExploreHeader {...props} />, { store: createShareStore() });
-
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-  await userEvent.click(screen.getByText('View query'));
-
-  const dialog = await screen.findByRole('dialog');
-  await waitFor(() =>
-    expect(dialog).toHaveTextContent('SELECT age FROM survey'),
-  );
-
-  const [chartDataCall] = fetchMock.callHistory.calls('chart-data-query');
-  const requestBody = JSON.parse(String(chartDataCall.options?.body));
-  const { latestQueryFormData } = props.chart;
-  expect(props.slice?.form_data?.time_range).not.toBe('Last week');
-  expect(requestBody).toMatchObject({
-    result_type: 'query',
-    datasource: { id: 49, type: 'table' },
-    form_data: {
-      viz_type: latestQueryFormData.viz_type,
-      datasource: latestQueryFormData.datasource,
-      slice_id: latestQueryFormData.slice_id,
-      all_columns_x: latestQueryFormData.all_columns_x,
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    fetchMock.post(
+      CHART_DATA_ENDPOINT,
+      { result: [{ query: 'SELECT age FROM survey', language: 'sql' }] },
+      { name: 'chart-data-query' },
+    );
+    // The rendered chart's query form data diverges from the saved slice, so
+    // the request must carry the rendered values to match.
+    const props = createProps();
+    props.chart.latestQueryFormData = {
+      ...props.chart.latestQueryFormData,
       time_range: 'Last week',
       row_limit: 123,
-    },
-  });
+    };
+    render(<ExploreHeader {...props} />, { store: createShareStore() });
 
-  await userEvent.click(within(dialog).getByRole('button', { name: /close/i }));
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    await userEvent.click(screen.getByText('View query'));
 
-  await waitFor(() =>
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
-  );
-  expect(screen.queryByText(/SELECT age FROM survey/)).not.toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent('SELECT age FROM survey'),
+    );
+
+    const [chartDataCall] = fetchMock.callHistory.calls('chart-data-query');
+    const requestBody = JSON.parse(String(chartDataCall.options?.body));
+    const { latestQueryFormData } = props.chart;
+    expect(props.slice?.form_data?.time_range).not.toBe('Last week');
+    expect(requestBody).toMatchObject({
+      result_type: 'query',
+      datasource: { id: 49, type: 'table' },
+      form_data: {
+        viz_type: latestQueryFormData.viz_type,
+        datasource: latestQueryFormData.datasource,
+        slice_id: latestQueryFormData.slice_id,
+        all_columns_x: latestQueryFormData.all_columns_x,
+        time_range: 'Last week',
+        row_limit: 123,
+      },
+    });
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: /close/i }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText(/SELECT age FROM survey/),
+    ).not.toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should call onOpenPropertiesModal when click on "Edit chart properties"', async () => {
-  const props = createProps();
-  render(<ExploreHeader {...props} />, {
-    useRedux: true,
-    initialState: EDIT_PROPERTIES_INITIAL_STATE,
-  });
-  expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(0);
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-  await userEvent.click(
-    screen.getByRole('menuitem', { name: 'Edit chart properties' }),
-  );
-  expect(await screen.findByText('Edit chart properties')).toBeInTheDocument();
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, {
+      useRedux: true,
+      initialState: EDIT_PROPERTIES_INITIAL_STATE,
+    });
+    expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(0);
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    await userEvent.click(
+      screen.getByRole('menuitem', { name: 'Edit chart properties' }),
+    );
+    expect(
+      await screen.findByText('Edit chart properties'),
+    ).toBeInTheDocument();
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should call getChartDataRequest when click on "View query"', async () => {
-  const props = createProps();
-  const getChartDataRequest = jest.spyOn(chartAction, 'getChartDataRequest');
-  render(<ExploreHeader {...props} />, {
-    useRedux: true,
-  });
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    const getChartDataRequest = jest.spyOn(chartAction, 'getChartDataRequest');
+    render(<ExploreHeader {...props} />, {
+      useRedux: true,
+    });
 
-  expect(getChartDataRequest).toHaveBeenCalledTimes(0);
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-  expect(getChartDataRequest).toHaveBeenCalledTimes(0);
+    expect(getChartDataRequest).toHaveBeenCalledTimes(0);
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    expect(getChartDataRequest).toHaveBeenCalledTimes(0);
 
-  const menuItem = screen.getByText('View query').parentElement!;
-  await userEvent.click(menuItem);
+    const menuItem = screen.getByText('View query').parentElement!;
+    await userEvent.click(menuItem);
 
-  await waitFor(() => expect(getChartDataRequest).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getChartDataRequest).toHaveBeenCalledTimes(1));
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 test('Should call onOpenInEditor when click on "Run in SQL Lab"', async () => {
-  const props = createProps();
-  render(<ExploreHeader {...props} />, {
-    useRedux: true,
-  });
-  expect(await screen.findByText('Save')).toBeInTheDocument();
+  const restoreAdditionalActions = setupAdditionalActions();
+  try {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, {
+      useRedux: true,
+    });
+    expect(await screen.findByText('Save')).toBeInTheDocument();
 
-  expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(0);
-  await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-  expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(0);
+    expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(0);
+    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+    expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(0);
 
-  await userEvent.click(
-    screen.getByRole('menuitem', { name: 'Run in SQL Lab' }),
-  );
-  expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(1);
+    await userEvent.click(
+      screen.getByRole('menuitem', { name: 'Run in SQL Lab' }),
+    );
+    expect(props.actions.redirectSQLLab).toHaveBeenCalledTimes(1);
+  } finally {
+    restoreAdditionalActions();
+  }
 });
 
 let spyDownloadAsImage: jest.SpyInstance;
@@ -1261,190 +1382,256 @@ function setupExportSpies() {
 }
 
 test('Should call downloadAsImage when click on "Export screenshot (jpeg)"', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-      initialState: { explore: { can_export_image: true } },
-    });
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+        initialState: { explore: { can_export_image: true } },
+      });
 
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
 
-    const downloadAsImageElement = await screen.findByText(
-      'Export screenshot (jpeg)',
-    );
-    await userEvent.click(downloadAsImageElement);
+      const downloadAsImageElement = await screen.findByText(
+        'Export screenshot (jpeg)',
+      );
+      await userEvent.click(downloadAsImageElement);
 
-    await waitFor(() => {
-      expect(spyDownloadAsImage.mock.calls.length).toBe(1);
-    });
+      await waitFor(() => {
+        expect(spyDownloadAsImage.mock.calls.length).toBe(1);
+      });
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should not export to CSV if canDownload=false', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportCSVElement = await screen.findByText('Export to .CSV');
-    await userEvent.click(exportCSVElement);
-    expect(spyExportChart.mock.calls.length).toBe(0);
-    spyExportChart.mockRestore();
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportCSVElement = await screen.findByText('Export to .CSV');
+      await userEvent.click(exportCSVElement);
+      expect(spyExportChart.mock.calls.length).toBe(0);
+      spyExportChart.mockRestore();
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should export to CSV if canDownload=true', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    props.canDownload = true;
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      props.canDownload = true;
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
 
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportCSVElement = await screen.findByText('Export to .CSV');
-    await userEvent.click(exportCSVElement);
-    expect(spyExportChart.mock.calls.length).toBe(1);
-    spyExportChart.mockRestore();
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportCSVElement = await screen.findByText('Export to .CSV');
+      await userEvent.click(exportCSVElement);
+      expect(spyExportChart.mock.calls.length).toBe(1);
+      spyExportChart.mockRestore();
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should not export to JSON if canDownload=false', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportJsonElement = await screen.findByText('Export to .JSON');
-    await userEvent.click(exportJsonElement);
-    expect(spyExportChart.mock.calls.length).toBe(0);
-    spyExportChart.mockRestore();
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportJsonElement = await screen.findByText('Export to .JSON');
+      await userEvent.click(exportJsonElement);
+      expect(spyExportChart.mock.calls.length).toBe(0);
+      spyExportChart.mockRestore();
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should export to JSON if canDownload=true', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    props.canDownload = true;
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      props.canDownload = true;
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
 
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportJsonElement = await screen.findByText('Export to .JSON');
-    await userEvent.click(exportJsonElement);
-    expect(spyExportChart.mock.calls.length).toBe(1);
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportJsonElement = await screen.findByText('Export to .JSON');
+      await userEvent.click(exportJsonElement);
+      expect(spyExportChart.mock.calls.length).toBe(1);
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should not export to pivoted CSV if canDownloadCSV=false and viz_type=pivot_table_v2', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    props.chart.latestQueryFormData.viz_type = VizType.PivotTable;
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      props.chart.latestQueryFormData.viz_type = VizType.PivotTable;
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
 
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportCSVElement = await screen.findByText('Export to pivoted .CSV');
-    await userEvent.click(exportCSVElement);
-    expect(spyExportChart.mock.calls.length).toBe(0);
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportCSVElement = await screen.findByText(
+        'Export to pivoted .CSV',
+      );
+      await userEvent.click(exportCSVElement);
+      expect(spyExportChart.mock.calls.length).toBe(0);
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should export to pivoted CSV if canDownloadCSV=true and viz_type=pivot_table_v2', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    props.canDownload = true;
-    props.chart.latestQueryFormData.viz_type = VizType.PivotTable;
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      props.canDownload = true;
+      props.chart.latestQueryFormData.viz_type = VizType.PivotTable;
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
 
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportCSVElement = await screen.findByText('Export to pivoted .CSV');
-    await userEvent.click(exportCSVElement);
-    expect(spyExportChart.mock.calls.length).toBe(1);
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportCSVElement = await screen.findByText(
+        'Export to pivoted .CSV',
+      );
+      await userEvent.click(exportCSVElement);
+      expect(spyExportChart.mock.calls.length).toBe(1);
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should not export to Excel if canDownload=false', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportExcelElement = await screen.findByText('Export to Excel');
-    await userEvent.click(exportExcelElement);
-    expect(spyExportChart.mock.calls.length).toBe(0);
-    spyExportChart.mockRestore();
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportExcelElement = await screen.findByText('Export to Excel');
+      await userEvent.click(exportExcelElement);
+      expect(spyExportChart.mock.calls.length).toBe(0);
+      spyExportChart.mockRestore();
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 test('Should export to Excel if canDownload=true', async () => {
-  const restoreExportSpies = setupExportSpies();
+  const restoreAdditionalActions = setupAdditionalActions();
   try {
-    const props = createProps();
-    props.canDownload = true;
-    render(<ExploreHeader {...props} />, {
-      useRedux: true,
-    });
-    await userEvent.click(screen.getByLabelText('Menu actions trigger'));
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    const exportExcelElement = await screen.findByText('Export to Excel');
-    await userEvent.click(exportExcelElement);
-    expect(spyExportChart.mock.calls.length).toBe(1);
+    const restoreExportSpies = setupExportSpies();
+    try {
+      const props = createProps();
+      props.canDownload = true;
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+      });
+      await userEvent.click(screen.getByLabelText('Menu actions trigger'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      const exportExcelElement = await screen.findByText('Export to Excel');
+      await userEvent.click(exportExcelElement);
+      expect(spyExportChart.mock.calls.length).toBe(1);
+    } finally {
+      await restoreExportSpies();
+    }
   } finally {
-    await restoreExportSpies();
+    restoreAdditionalActions();
   }
 });
 
 describe('Current View', () => {
+  beforeEach(() => {
+    setupAdditionalActions();
+  });
+
+  afterEach(() => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+    window.featureFlags = originalFeatureFlags;
+    fetchMock.removeRoutes({
+      names: ['permalink-create', 'chart-data-query'],
+    });
+    fetchMock.clearHistory();
+  });
+
   let spyDownloadAsImage: jest.SpyInstance;
   let spyExportChart: jest.SpyInstance;
 

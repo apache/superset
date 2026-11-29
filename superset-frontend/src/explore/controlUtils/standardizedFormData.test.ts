@@ -241,7 +241,7 @@ const sourceMockStore = {
   },
 };
 
-beforeAll(() => {
+function registerSourceAndTargetPanels() {
   // dashboardId is not a control, it's just context, so exclude it from control definitions
   const publicControlFields = publicControls.filter(c => c !== 'dashboardId');
 
@@ -288,9 +288,10 @@ beforeAll(() => {
       },
     ],
   });
-});
+}
 
 test('should avoid to overlap', () => {
+  registerSourceAndTargetPanels();
   const sharedControlsSet = new Set(Object.keys(sharedKey));
   const publicControlsSet = new Set(publicControls);
   expect(
@@ -458,7 +459,7 @@ test('should inherit standardizedFormData and memorizedFormData is LIFO', () => 
   ).toEqual(['target_viz', 'source_viz']);
 });
 
-beforeAll(() => {
+function registerBigNumberAndTablePanels() {
   getChartControlPanelRegistry().registerValue(
     VizType.BigNumberTotal,
     new BigNumberTotalChartPlugin().controlPanel,
@@ -467,9 +468,10 @@ beforeAll(() => {
     'table',
     new TableChartPlugin().controlPanel,
   );
-});
+}
 
 test('get and has', () => {
+  registerBigNumberAndTablePanels();
   // table -> bigNumberTotal
   const sfd = new StandardizedFormData(tableVizFormData);
   const { formData: bntFormData } = sfd.transform(
