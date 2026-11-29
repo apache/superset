@@ -769,6 +769,7 @@ def test_review_instant_inherited_factory_uses_sql_period(
     assert previous_end - previous_start == main_end - main_start
 
 
+@pytest.mark.parametrize("offsets", [None])
 @pytest.mark.parametrize(
     "grain,zone,time_range,gap,holes,full_range",
     [
@@ -785,6 +786,30 @@ def test_review_instant_inherited_factory_uses_sql_period(
             None,
             "2024-04-01T00:00:00+08:00 : 2024-07-01",
             pd.DateOffset(months=3),
+            [],
+            False,
+        ),
+        (
+            "P3M",
+            None,
+            "2024-01-01T00:00:00+08:00 : 2024-04-01T00:00:00+08:00",
+            pd.DateOffset(months=3),
+            [],
+            False,
+        ),
+        (
+            "P1M",
+            None,
+            "2024-04-01T00:00:00+08:00 : 2024-05-01T00:00:00+08:00",
+            pd.DateOffset(months=1),
+            [],
+            False,
+        ),
+        (
+            "PT0.5H",
+            None,
+            "2024-04-01T00:00:00+08:00 : 2024-04-02",
+            pd.Timedelta(hours=32),
             [],
             False,
         ),
@@ -830,17 +855,19 @@ def test_review_inherited_pairs_sql_buckets_exactly(
     gap: pd.Timedelta | pd.DateOffset,
     holes: list[str],
     full_range: bool,
+    offsets: list[str] | None,
 ) -> None:
     """Assert paired values and comparison-only timestamps against raw SQL buckets."""
     table, _ = _dataset('{"timezone": "' + zone + '"}' if zone else None)
     start, end = get_since_until(time_range)
+    offsets = offsets or ["inherit"]
     query = QueryObject(
         datasource=table,
         granularity="ts",
         time_range=time_range,
         from_dttm=start,
         to_dttm=end,
-        time_offsets=["inherit"],
+        time_offsets=offsets,
         time_compare_full_range=full_range,
         columns=["__timestamp"],
         is_timeseries=True,
@@ -888,8 +915,9 @@ def test_review_inherited_pairs_sql_buckets_exactly(
         current = dict(
             zip(raw_frames[0]["__timestamp"], raw_frames[0].value, strict=True)
         )
+        previous_frame = raw_frames[offsets.index("inherit") + 1]
         previous = dict(
-            zip(raw_frames[1]["__timestamp"], raw_frames[1].value, strict=True)
+            zip(previous_frame["__timestamp"], previous_frame.value, strict=True)
         )
         stamps = set(current)
         if full_range:
@@ -917,6 +945,61 @@ def test_review_inherited_pairs_sql_buckets_exactly(
             expected.sort_values(order).reset_index(drop=True),
             check_dtype=False,
         )
+
+
+@pytest.mark.parametrize(
+    "grain,zone,time_range,gap",
+    [
+        (
+            "PT1H",
+            "Europe/Berlin",
+            "2024-10-26T00:00:00+08:00 : 2024-11-01",
+            pd.Timedelta(days=6, hours=7),
+        ),
+        (
+            "P1D",
+            "America/New_York",
+            "2024-03-11T00:00:00-04:00 : 2024-03-18T00:00:00-04:00",
+            pd.Timedelta(days=7),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "offsets", [["1 week ago", "inherit"], ["inherit", "1 week ago"]]
+)
+def test_review_inherited_pairing_survives_other_offsets(
+    app: Flask,
+    grain: str,
+    zone: str,
+    time_range: str,
+    gap: pd.Timedelta,
+    offsets: list[str],
+) -> None:
+    """Other offset joins preserve the SQL bucket identities needed by inherit."""
+    test_review_inherited_pairs_sql_buckets_exactly(
+        app, grain, zone, time_range, gap, [], False, offsets
+    )
+
+
+def test_review_plain_offset_normalization_skips_sql_bucket_metadata(
+    app: Flask,
+) -> None:
+    """Ordinary comparisons do not retain per-row inherited alignment data."""
+    table, _ = _dataset()
+    query = QueryObject(
+        datasource=table,
+        granularity="ts",
+        columns=["__timestamp"],
+        metrics=[],
+        inner_from_dttm=datetime(2024, 4, 1),
+        inner_to_dttm=datetime(2024, 4, 2),
+    )
+    frame = pd.DataFrame(
+        {"__timestamp": pd.date_range("2024-04-01", periods=48, freq="h")}
+    )
+    with app.app_context():
+        result = table.normalize_df(frame, query)
+    assert "_sql_time_columns" not in result.attrs
 
 
 def test_review_date_scope_aware_offsets_survive_reparse() -> None:

@@ -3264,6 +3264,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         sql_shifted_temporal_labels: set[str] | None = None,
         *,
         keep_exact_integers: bool = False,
+        retain_sql_buckets: bool = False,
     ) -> pd.DataFrame:
         """
         Normalize the dataframe by converting datetime columns and ensuring
@@ -3275,6 +3276,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         :param keep_exact_integers: leave nullable integer dimension columns holding
             values beyond ``JS_MAX_INTEGER`` as exact Python integers instead of
             rounding them to float64; only for frames that are not processed further
+        :param retain_sql_buckets: retain raw temporal columns for inherited comparisons
         :return: Normalized dataframe
         """
         # Only discovery's internal opt-in (exactly True) restores raw columns.
@@ -3335,10 +3337,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 if hasattr(col, "datetime_format") and col.datetime_format:
                     format_map[col.column_name] = col.datetime_format
 
-        if (
-            "inherit" in query_object.time_offsets
-            or query_object.inner_from_dttm is not None
-        ):
+        if "inherit" in query_object.time_offsets or retain_sql_buckets:
             self._retain_sql_time_columns(df, dttm_cols)
 
         normalize_dttm_col(
@@ -3776,10 +3775,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             else:
                 # 1. normalize df, set dttm column
+                normalization_options = (
+                    {"retain_sql_buckets": True} if offset in alignment_offsets else {}
+                )
                 offset_metrics_df = self.normalize_df(
                     offset_metrics_df,
                     query_object_clone,
                     result.sql_shifted_temporal_labels,
+                    **normalization_options,
                 )
 
                 # 2. rename extra query columns
@@ -3871,6 +3874,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             TimeGrain.YEAR: 12,
         }
         if months := calendar_months.get(grain):
+            midpoint_delta = (start - previous_start) / 2
+            start += midpoint_delta
+            previous_start += midpoint_delta
             current_month = start.year * 12 + (start.month - 1) // months * months
             previous_month = (
                 previous_start.year * 12 + (previous_start.month - 1) // months * months
@@ -3893,7 +3899,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
             return f"{(current_week - previous_week).days} days ago"
         try:
-            width = pd.Timedelta(grain)
+            width = (
+                pd.Timedelta(minutes=30)
+                if grain == TimeGrain.HALF_HOUR
+                else pd.Timedelta(grain)
+            )
             current_bucket = pd.Timestamp(start).floor(width)
             previous_bucket = pd.Timestamp(previous_start).floor(width)
             seconds = (current_bucket - previous_bucket).total_seconds()
@@ -4396,6 +4406,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     [col for col in original_columns if col in df.columns]
                     + [col for col in df.columns if col not in original_columns]
                 ]
+
+            if not inherited_buckets and display_metadata:
+                df.attrs["_sql_time_columns"] = display_metadata
 
         return df
 
