@@ -30,6 +30,20 @@ const PDF_DOWNLOAD_FAILED_MESSAGE = t(
   'PDF download failed, please refresh and try again.',
 );
 
+// MapLibre and Mapbox draw the attribution toggle and logo with
+// percent-encoded SVG data URIs in their CSS. dom-to-pdf inlines computed
+// styles into an SVG data URI without escaping `%`, so those icons decode into
+// a raw `<` inside a style attribute, the SVG fails to parse and the whole
+// export is rejected. The map control buttons have the same icons but are
+// already dropped by dom-to-pdf, which skips every <button>. The control
+// container itself has to stay: deck.gl mounts its canvas inside it.
+const MAP_CONTROL_CLASS_NAMES = [
+  'maplibregl-ctrl-attrib',
+  'maplibregl-ctrl-logo',
+  'mapboxgl-ctrl-attrib',
+  'mapboxgl-ctrl-logo',
+];
+
 /**
  * generate a consistent file stem from a description and date
  *
@@ -85,7 +99,7 @@ export default function downloadAsPdf(
       filename: `${generateFileStem(description)}.pdf`,
       image: { type: 'jpeg', quality: 1 },
       html2canvas: { scale: 2 },
-      excludeClassNames: ['header-controls'],
+      excludeClassNames: ['header-controls', ...MAP_CONTROL_CLASS_NAMES],
     };
     return domToPdf(elementToPrint, options)
       .then(() => {
