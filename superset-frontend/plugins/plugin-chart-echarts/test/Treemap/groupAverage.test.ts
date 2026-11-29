@@ -51,7 +51,7 @@ const getProps = (
     height: 600,
     queriesData: [{ data }],
     theme: supersetTheme,
-  }) as EchartsTreemapChartProps;
+  }) as unknown as EchartsTreemapChartProps;
 
 const getSeries = (result: ReturnType<typeof transformProps>) =>
   (result.echartOptions.series as any[])[0];

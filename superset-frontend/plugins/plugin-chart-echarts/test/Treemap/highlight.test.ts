@@ -17,6 +17,7 @@
  * under the License.
  */
 import { ChartProps } from '@superset-ui/core';
+import { Comparator } from '@superset-ui/chart-controls';
 import { supersetTheme } from '@apache-superset/core/theme';
 import { EchartsTreemapChartProps } from '../../src/Treemap/types';
 import transformProps, {
@@ -53,7 +54,7 @@ const getProps = (
     queriesData: [{ data }],
     theme: supersetTheme,
     ...extra,
-  }) as EchartsTreemapChartProps;
+  }) as unknown as EchartsTreemapChartProps;
 
 const getNodes = (result: ReturnType<typeof transformProps>) => {
   const [root] = (result.echartOptions.series as any[])[0].data;
@@ -80,14 +81,22 @@ const highlightedNames = (result: ReturnType<typeof transformProps>) =>
 
 describe('Treemap highlight condition (highlight_condition)', () => {
   test('compares values with each operator, including equal values', () => {
-    expect(matchesHighlightCondition(3, '≥', 3)).toBe(true);
-    expect(matchesHighlightCondition(3, '>', 3)).toBe(false);
-    expect(matchesHighlightCondition(3, '≤', 3)).toBe(true);
-    expect(matchesHighlightCondition(3, '<', 3)).toBe(false);
-    expect(matchesHighlightCondition(3, '=', 3)).toBe(true);
-    expect(matchesHighlightCondition(2.9, '≥', 3)).toBe(false);
-    expect(matchesHighlightCondition(undefined, '≥', 3)).toBe(false);
-    expect(matchesHighlightCondition(NaN, '≥', 3)).toBe(false);
+    expect(matchesHighlightCondition(3, Comparator.GreaterOrEqual, 3)).toBe(
+      true,
+    );
+    expect(matchesHighlightCondition(3, Comparator.GreaterThan, 3)).toBe(false);
+    expect(matchesHighlightCondition(3, Comparator.LessOrEqual, 3)).toBe(true);
+    expect(matchesHighlightCondition(3, Comparator.LessThan, 3)).toBe(false);
+    expect(matchesHighlightCondition(3, Comparator.Equal, 3)).toBe(true);
+    expect(matchesHighlightCondition(2.9, Comparator.GreaterOrEqual, 3)).toBe(
+      false,
+    );
+    expect(
+      matchesHighlightCondition(undefined, Comparator.GreaterOrEqual, 3),
+    ).toBe(false);
+    expect(matchesHighlightCondition(NaN, Comparator.GreaterOrEqual, 3)).toBe(
+      false,
+    );
   });
 
   test('parses the threshold', () => {
