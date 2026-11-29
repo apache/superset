@@ -496,6 +496,15 @@ export default function transformProps(
   // derived comparison row from a base row whose dimension value happens to read like
   // the offset, and it is gone from `labelMap` by the time the formatters run.
   const derivedComparisonSeries = new Set<string>();
+  // Metrics picked for the tooltip that aren't plotted. Their columns are
+  // queried alongside the plotted metrics, but are only shown in the tooltip.
+  // Raw labels are kept because they match the data's column names and the
+  // keys of the tooltip value lookup.
+  const tooltipOnlyMetrics = getTooltipOnlyMetrics({
+    plottedMetrics: metrics,
+    tooltipMetrics,
+  });
+  const tooltipOnlyMetricLabels = tooltipOnlyMetrics.map(getMetricLabel);
   // The `<metric>, <offset>` labels `renameOperator` generates when more than one
   // metric (displayed or sort-only) is pivoted with an actual-values comparison.
   const sortOnlyMetrics = extractExtraMetrics(chartProps.rawFormData);
@@ -531,7 +540,11 @@ export default function transformProps(
       // offset never leads the entry; a leading offset-like part is then a
       // hidden metric that happens to share the offset's label
       sortOnlyMetrics.length === 0 &&
-      timeCompare.includes(entry[1][0])
+      timeCompare.includes(entry[1][0]) &&
+      // a tooltip-only metric labelled like the offset keeps its own label:
+      // `renameOperator` never renames a comparison column to a label that
+      // collides with a metric's, so the entry is that metric's own column
+      !tooltipOnlyMetricLabels.includes(entry[1][0])
     ) {
       derivedComparisonSeries.add(entry[0]);
       entry[1].shift();
@@ -627,15 +640,6 @@ export default function transformProps(
       ? getMetricLabel(size)
       : undefined;
   const extraMetrics = extractExtraMetrics(chartProps.rawFormData);
-  // Metrics picked for the tooltip that aren't plotted. Their columns are
-  // queried alongside the plotted metrics, but are only shown in the tooltip.
-  // Raw labels are kept because they match the data's column names and the
-  // keys of the tooltip value lookup.
-  const tooltipOnlyMetrics = getTooltipOnlyMetrics({
-    plottedMetrics: metrics,
-    tooltipMetrics,
-  });
-  const tooltipOnlyMetricLabels = tooltipOnlyMetrics.map(getMetricLabel);
   const timeCompareOffsets = ensureIsArray(timeCompare).map(String);
   // Whether a data column holds values of the metric with the given raw
   // label: its own column (renamed to its verbose name when one is set, see

@@ -387,6 +387,55 @@ test('matches several plotted metrics renamed to `<metric>, <offset>`', () => {
   ]);
 });
 
+test('hides a tooltip-only metric labelled like the time offset', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: [
+        {
+          expressionType: 'SQL',
+          sqlExpression: 'SUM(profit)',
+          label: '1 year ago',
+        },
+      ],
+      groupby: ['state'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+    },
+    // renameOperator keeps `rev__1 year ago` rather than rename it to the
+    // tooltip metric's label, so `1 year ago, CA` is the tooltip metric's own
+    // column
+    data: [
+      {
+        ds: X,
+        'rev, CA': 10,
+        'rev__1 year ago, CA': 8,
+        '1 year ago, CA': 333,
+        '1 year ago__1 year ago, CA': 222,
+      },
+    ],
+    labelMap: {
+      'rev, CA': ['rev', 'CA'],
+      'rev__1 year ago, CA': ['rev__1 year ago', 'CA'],
+      '1 year ago, CA': ['1 year ago', 'CA'],
+      '1 year ago__1 year ago, CA': ['1 year ago__1 year ago', 'CA'],
+    },
+  });
+
+  const rows = tooltipRows(transformed, [
+    { seriesName: 'rev, CA', value: [X, 10] },
+    { seriesName: 'rev__1 year ago, CA', value: [X, 8] },
+  ]);
+
+  expect(seriesNames(transformed)).toEqual(['rev, CA', 'rev__1 year ago, CA']);
+  expect(rows).toEqual([
+    ['rev, CA', '10'],
+    ['1 year ago', '333'],
+    ['rev__1 year ago, CA', '8'],
+    ['1 year ago', '222'],
+  ]);
+});
+
 test('skips missing tooltip values and keeps zeros', () => {
   const transformed = transform({
     formData: {
