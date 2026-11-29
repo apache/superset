@@ -1262,8 +1262,6 @@ export default function transformProps(
     verboseMap,
     columnFormats,
     currencyFormats,
-    yAxisFormat,
-    currencyFormat,
     backendDetectedCurrency,
     data,
     currencyCodeColumn,
