@@ -117,13 +117,17 @@ export function getWeightedAverage(treeNode: TreeNode): number | undefined {
   return sizeSum === 0 ? undefined : weightedSum / sizeSum;
 }
 
+/**
+ * Group average with a sign and two decimals (e.g. "+0.60", "-2.39"),
+ * independent of the number format used for the cell labels.
+ */
+export function formatGroupAverage(average: number): string {
+  return formatSigned(getNumberFormatter('.2f'), average);
+}
+
 /** Group header with the weighted average, e.g. "Semiconductor  +2.45". */
-export function formatGroupHeader(
-  name: string,
-  average: number,
-  colorFormatter: ValueFormatter,
-): string {
-  return `${name}  ${formatSigned(colorFormatter, average)}`;
+export function formatGroupHeader(name: string, average: number): string {
+  return `${name}  ${formatGroupAverage(average)}`;
 }
 
 /**
@@ -286,7 +290,7 @@ export function formatTooltip({
   if (colorMetricLabel && groupAverage !== undefined) {
     rows.push([
       `${colorMetricLabel} (${t('weighted average')})`,
-      formatSigned(colorFormatter ?? numberFormatter, groupAverage),
+      formatGroupAverage(groupAverage),
     ]);
   }
   return tooltipHtml(rows, treePath.join(' ▸ '));
@@ -389,7 +393,7 @@ export default function transformProps(
         const average = getGroupAverage(params);
         return average === undefined
           ? formatter(params)
-          : formatGroupHeader(params.name ?? '', average, colorFormatter);
+          : formatGroupHeader(params.name ?? '', average);
       }
     : formatter;
 

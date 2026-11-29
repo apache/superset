@@ -16,10 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps, getNumberFormatter } from '@superset-ui/core';
+import { ChartProps } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
 import { EchartsTreemapChartProps } from '../../src/Treemap/types';
 import transformProps, {
+  formatGroupAverage,
   formatGroupHeader,
   getWeightedAverage,
 } from '../../src/Treemap/transformProps';
@@ -85,9 +86,34 @@ describe('Treemap group average header (show_group_average)', () => {
       })),
     });
     expect(average).toBeCloseTo(1370 / 560, 10);
-    expect(
-      formatGroupHeader('Semi', average!, getNumberFormatter('SMART_NUMBER')),
-    ).toBe('Semi  +2.45');
+    expect(formatGroupHeader('Semi', average!)).toBe('Semi  +2.45');
+  });
+
+  test('formats the average with a sign and two decimals', () => {
+    expect(formatGroupAverage(0.60178)).toBe('+0.60');
+    expect(formatGroupAverage(2.5263)).toBe('+2.53');
+    expect(formatGroupAverage(-2.3912)).toBe('-2.39');
+    expect(formatGroupAverage(0)).toBe('0.00');
+    expect(formatGroupAverage(1234.5)).toBe('+1234.50');
+  });
+
+  test('keeps the number format of the cell labels', () => {
+    // a cell label of a leaf still uses number_format (SMART_NUMBER)
+    const result = transformProps(
+      getProps({
+        show_group_average: true,
+        label_type: 'template',
+        label_template: '{name} {color}',
+      }),
+    );
+    const semi = getGroups(result).Semi;
+    const hynix = semi.children.find((leaf: any) => leaf.name === 'Hynix');
+    const label = getSeries(result).label.formatter({
+      name: hynix.name,
+      value: hynix.value,
+      data: hynix,
+    });
+    expect(label).toBe('Hynix +4');
   });
 
   test('shows the weighted average next to the group name', () => {
@@ -96,7 +122,7 @@ describe('Treemap group average header (show_group_average)', () => {
     expect(groups.Semi.groupAverage).toBeCloseTo(1370 / 560, 10);
     expect(groups.Bank.groupAverage).toBeCloseTo(0.5, 10);
     expect(upperLabel(result, groups.Semi)).toBe('Semi  +2.45');
-    expect(upperLabel(result, groups.Bank)).toBe('Bank  +0.5');
+    expect(upperLabel(result, groups.Bank)).toBe('Bank  +0.50');
     // the group cell value (size) is still the plain sum
     expect(groups.Semi.value).toBe(560);
   });
