@@ -39,7 +39,7 @@
 - **기간별 비교(확장 1)**: `(현재 값 - 과거 값) ÷ 과거 값 × 100`. 예: 종가가 오늘 71,400원, 어제 70,000원이면 "1 day ago" 기준 +2.0%. 과거 값이 없거나 0이면 중립색으로 칠하고 칸 글자·툴팁에 값을 쓰지 않는다. 증감률은 색 범위(`color_range`)와 같은 % 단위로 비교한다.
   - 쿼리: Superset의 기존 기간 비교 방식(「Big Number with Time Period Comparison」 차트와 같음)을 따라 쿼리에 `time_offsets: ["1 day ago"]`를 넣는다. 백엔드(`superset/models/helpers.py`의 `processing_time_offsets`)가 같은 쿼리를 시간 범위만 옮겨 한 번 더 실행하고, groupby 열(업종, 종목)을 기준으로 결과를 붙여 `<지표>__1 day ago` 열로 돌려준다.
   - 그래서 **시작과 끝이 모두 있는 시간 범위 필터**가 필요하다(없으면 백엔드가 "An enclosed time range ... must be specified" 오류를 낸다). 하루치를 보려면 시간 범위를 하루(예: `2026-11-28 ≤ trade_date < 2026-11-29`)로 둔다.
-- **그룹 평균 머리글(확장 2)**: `Σ(크기 × 색 값) ÷ Σ(크기)`. 예: 삼성전자(400, +2.0), SK하이닉스(150, +4.0), 한미반도체(10, -3.0)이면 `(800 + 600 - 30) ÷ 560 = +2.45`(단순 평균 +1.0이 아님). 그룹 노드의 `secondaryValue`는 자식 합계라서 쓰지 않고, 잎들로부터 다시 계산한다. groupby가 여러 단계면 각 그룹 수준에서 그 아래 모든 잎을 기준으로 계산한다. 크기 합이 0이면 평균을 표시하지 않는다. 숫자 형식은 잎 칸과 같은 `formatSigned(colorFormatter, 값)`.
+- **그룹 평균 머리글(확장 2)**: `Σ(크기 × 색 값) ÷ Σ(크기)`. 예: 삼성전자(400, +2.0), SK하이닉스(150, +4.0), 한미반도체(10, -3.0)이면 `(800 + 600 - 30) ÷ 560 = +2.45`(단순 평균 +1.0이 아님). 그룹 노드의 `secondaryValue`는 자식 합계라서 쓰지 않고, 잎들로부터 다시 계산한다. groupby가 여러 단계면 각 그룹 수준에서 그 아래 모든 잎을 기준으로 계산한다. 크기 합이 0이면 평균을 표시하지 않는다. 머리글과 그룹 툴팁의 평균은 Number format과 상관없이 부호를 붙인 소수 둘째 자리로 고정한다(`formatGroupAverage`, d3 형식 `.2f`. 예: `+0.60`, `+2.53`, `-2.39`). 잎 칸 글자는 지금처럼 Number format을 따른다.
 - **조건 강조 테두리(확장 3)**: 대상은 차트가 이미 조회하는 두 지표(크기 지표, 색 기준 지표) 중 하나, 연산자는 `>`, `≥`, `<`, `≤`, `=`(표 차트 조건부 서식의 `Comparator` 값 재사용), 기준값은 숫자. 잎(종목) 칸만 강조하고, 기준값이 비어 있으면 아무 칸도 강조하지 않는다. 교차 필터로 선택되지 않아 흐리게 그려지는 칸은 기존 스타일을 그대로 쓴다. 확장 1을 함께 쓰면 "색 기준 지표"는 증감률을 뜻한다.
 
 ## 2) 자료구조
@@ -85,7 +85,8 @@
 | | `formatLabelTemplate` (새 함수) | 자리표시자 치환 |
 | | `formatTooltip` | 색 지표 값 줄 추가. 확장 2를 켜면 그룹 툴팁에 가중 평균 줄 추가 |
 | | `getWeightedAverage(treeNode)` (새 함수) | 확장 2. 노드 아래 잎들의 크기 가중 평균. 크기 합 0이면 `undefined` |
-| | `formatGroupHeader(name, average, formatter)` (새 함수) | 확장 2. "이름  +평균" 머리글 글자 |
+| | `formatGroupAverage(average)` (새 함수) | 확장 2. 평균을 부호 + 소수 둘째 자리로(`+0.60`). 머리글과 그룹 툴팁에서 쓴다 |
+| | `formatGroupHeader(name, average)` (새 함수) | 확장 2. "이름  +평균" 머리글 글자 |
 | | `upperLabelFormatter` (`transformProps` 안) | 확장 2. 머리글 전용 formatter. 옵션이 꺼져 있으면 칸 글자와 같은 `formatter`를 그대로 쓴다 |
 | | `parseHighlightThreshold(value)` (새 함수) | 확장 3. 기준값을 숫자로. 비었거나 숫자가 아니면 `undefined` |
 | | `matchesHighlightCondition(value, operator, threshold)` (새 함수) | 확장 3. `값 <연산자> 기준값` 판정 |
@@ -164,7 +165,7 @@ Explore(차트 편집 화면)의 트리맵 설정 패널.
 - **남은 한계**
   - 색 범위가 고정값이다. 데이터 범위에 맞춰 자동으로 정하는 방식은 확장 단계에서 선택지로 추가할 수 있다.
   - 상위 그룹은 회색으로만 칠한다. 크기 가중 평균은 확장 2(그룹 평균 머리글)에서 글자로 보여 준다.
-  - 그룹 평균은 잎 칸과 같은 숫자 형식(`SMART_NUMBER`)을 따르므로 1보다 작은 값은 `+0.6018`처럼 자릿수가 길게 나온다. Number format을 바꾸면 크기 지표 형식도 함께 바뀐다.
+  - 그룹 평균은 소수 둘째 자리로 고정이라, 값이 아주 작거나(예: 0.004 → `0.00`) 아주 큰 지표에는 맞지 않을 수 있다. 처음에는 잎 칸과 같은 Number format(`SMART_NUMBER`)을 따랐는데 1보다 작은 값이 `+0.6018`처럼 길게 나와서 고정했다.
   - 확장 1은 시작과 끝이 있는 시간 범위 필터가 필요하고, 범위 전체를 합한 값(예: `SUM(close)`)끼리 비교한다. 하루치 등락률을 보려면 시간 범위를 하루로 둬야 한다.
   - 팀 예시 데이터(`stock_market`)에는 날짜 열이 없어, 확장 1을 시연하려면 날짜별 데이터(위 `stock_daily` 같은)가 필요하다.
 - **목업(`team9/plan/stock-treemap.html`)과 다른 점**
@@ -198,7 +199,7 @@ Explore(차트 편집 화면)의 트리맵 설정 패널.
 | `colorUtils.test.ts` (새 파일) | 0·NaN은 회색, kr/us 증가·감소색, 범위 초과 고정, 중간 값 보간, 잘못된 범위 처리 |
 | `transformProps.test.ts` | 색 기준 지표 없으면 기존 범주색·범례 없음, 있으면 잎 색·그룹 회색·범례, color_range·us 적용, 툴팁에 색 지표, label_template 치환 |
 | `buildQuery.test.ts` | `secondary_metric`이 쿼리 metrics에 들어가는지 |
-| `groupAverage.test.ts` (새 파일, 8개) | 확장 2. 가중 평균 계산(목업 예시 수치 → +2.45), 머리글 글자, 옵션이 꺼지면 머리글이 기존과 같음(Template 포함), 색 기준 지표가 없으면 동작 안 함, 크기 합 0, 다단계 groupby, 그룹 툴팁 |
+| `groupAverage.test.ts` (새 파일, 10개) | 확장 2. 가중 평균 계산(목업 예시 수치 → +2.45), 평균 형식(소수 둘째 자리 `+0.60`, `-2.39`, `0.00`), 잎 칸 글자 형식은 그대로인지, 머리글 글자, 옵션이 꺼지면 머리글이 기존과 같음(Template 포함), 색 기준 지표가 없으면 동작 안 함, 크기 합 0, 다단계 groupby, 그룹 툴팁 |
 | `highlight.test.ts` (새 파일, 8개) | 확장 3. 연산자별 판정과 경계값(같을 때), 기준값 해석, 조건을 만족하는 칸만 테두리, 크기 지표 조건, 조건 없음·기준값 비었음·색 기준 지표 없음이면 기존과 같음, 교차 필터 스타일 유지 |
 | `timeCompare.test.ts` (새 파일, 9개) | 확장 1. `time_compare`나 색 기준 지표가 없으면 쿼리가 확장 전 `buildQuery`와 완전히 같음, 있으면 `time_offsets`만 추가됨, 증감률 계산(71,400/70,000 → +2.0 등), 과거 값 없음·0이면 중립색·값 없음, 그룹 평균에서 제외 |
 
@@ -217,7 +218,7 @@ npx jest plugins/plugin-chart-echarts/test/Treemap
 - eslint: 오류 없음(단, Windows 경로 문제로 `transformProps.ts`, `types.ts`는 타입 기반 규칙이 실행되지 않았다. CI(리눅스)에서 다시 확인한다.)
 
 결과(확장 1~3 추가 후, 2026-11-29, Windows 로컬):
-- jest: 테스트 묶음 6개, 테스트 43개 모두 통과(기존 18개는 수정 없이 통과, 새로 25개)
+- jest: 테스트 묶음 6개, 테스트 45개 모두 통과(기존 18개는 수정 없이 통과, 새로 27개)
 - 타입 검사 `npx tsc -b plugins/plugin-chart-echarts`: 오류 없음. 이 명령은 `test/` 폴더를 검사하지 않아, 새 테스트 파일은 개발 서버(`npm run dev-server`)의 타입 검사로 확인했다. 처음에 형 변환 오류가 나와 고쳤다.
-- eslint: 트리맵 `src/`, `test/` 폴더에서 새로 생긴 오류 없음. 남은 오류는 `team9/main`에 원래 있던 것(`buildQuery.ts`의 `sort_by_metric`·`row_limit` camelcase 3건, `transformProps.ts`의 `GROUP_BG_COLOR` 정의 순서 1건과 `'#fff'` 색 1건)과, 수정하지 않은 파일의 Windows 줄바꿈(CRLF) prettier 오류다. `transformProps.ts`, `types.ts`는 Windows 경로 문제로 타입 기반 규칙을 끄고(`--parser-options project:null`) 실행했다. 타입 기반 규칙은 CI(리눅스)에서 확인해야 한다.
-- 화면 확인: 로컬 Superset에서 새 옵션을 쓰지 않는 차트 두 개(색 기준 지표 없음/있음)를 `team9/main`과 이 브랜치에서 각각 캡처해 비교했고, 픽셀까지 같았다.
+- eslint: 트리맵 `src/`, `test/` 폴더에서 새로 생긴 오류 없음. `team9/main`에 원래 있던 `transformProps.ts`의 오류 2건(`GROUP_BG_COLOR` 정의 순서, `'#fff'` 색)은 고쳤다(정의를 사용 위치 앞으로 옮김, 테마 토큰 `theme.colorWhite`로 바꿈. 값이 같은 `#fff`라 화면은 같다). 남은 오류는 원래 있던 `buildQuery.ts`의 `sort_by_metric`·`row_limit` camelcase 3건, 수정하지 않은 `stories/Treemap.stories.tsx`의 의존성 규칙 1건, 그리고 Windows 작업 폴더의 줄바꿈(CRLF) prettier 오류다(저장소에는 LF로 저장된다). `transformProps.ts`, `types.ts`는 Windows 경로 문제로 타입 기반 규칙을 끄고(`--parser-options project:null`) 실행했다. 타입 기반 규칙은 CI(리눅스)에서 확인해야 한다.
+- 화면 확인: 로컬 Superset에서 새 옵션을 쓰지 않는 차트 두 개(색 기준 지표 없음/있음)를 `team9/main`과 이 브랜치에서 각각 캡처해 비교했고, 픽셀까지 같았다. 평균 형식 고정과 eslint 수정 뒤에도 다시 비교해 같았고, 그룹 평균을 쓰지 않는 조건 강조 차트도 수정 전 캡처와 픽셀까지 같았다.
