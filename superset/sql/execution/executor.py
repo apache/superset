@@ -136,6 +136,37 @@ def _has_executable_statements(sql: str, engine: str) -> bool:
         return True
 
 
+def _check_regenerated_blocks(
+    blocks: list[str],
+    engine: str,
+    validated_mutation_count: int,
+    tolerate_parse_errors: bool,
+) -> None:
+    """
+    Reject blocks that re-parse into more mutating statements than validated.
+
+    :raises SupersetDMLNotAllowedException: if the blocks hold more mutating
+        statements than ``validated_mutation_count``, or if a block cannot be
+        re-parsed and ``tolerate_parse_errors`` is false
+    """
+    regenerated_mutation_count = 0
+    for block in blocks:
+        try:
+            reparsed = SQLScript(block, engine=engine)
+        except SupersetParseError as ex:
+            if tolerate_parse_errors:
+                # Mirror `_has_executable_statements`: the engine is the
+                # authority on operator mutator output.
+                continue
+            # Otherwise the block was regenerated from an already parsed
+            # script, so a re-parse failure means the executed text cannot be
+            # verified against the gate; fail closed.
+            raise SupersetDMLNotAllowedException() from ex
+        regenerated_mutation_count += reparsed.mutation_count()
+    if regenerated_mutation_count > validated_mutation_count:
+        raise SupersetDMLNotAllowedException()
+
+
 def build_statement_blocks(
     parsed_script: SQLScript,
     db_engine_spec: type[BaseEngineSpec],
@@ -160,21 +191,25 @@ def build_statement_blocks(
     :raises SupersetDMLNotAllowedException: if regenerating the parsed script
         into the text that will actually be executed introduces a mutating
         statement that the up-front statement-type gate never saw, while the
-        database does not allow DML
+        database does not allow DML, or if a regenerated block cannot be
+        re-parsed for that check
     """
-    # The statement-type gate the caller runs validates the *parsed* script,
-    # but the engine executes the regenerated text assembled below. Remember
-    # how many statements the validated script mutates so the post-build
-    # re-check only fires when regeneration *adds* a mutating statement beyond
-    # what was validated. A legitimately rewritten script (an approved CTAS
-    # whose last statement became a CREATE) keeps the same mutation count and
-    # is still allowed through, while regeneration that re-opens a literal and
-    # exposes an extra mutating statement raises the count and is rejected.
-    validated_mutation_count = parsed_script.mutation_count()
+    # The caller's statement-type gate validated `parsed_script`, but the engine
+    # executes the regenerated blocks built below. Record how many statements
+    # were validated as mutating (an approved CTAS legitimately has one) so the
+    # re-check only rejects regeneration that *adds* a mutating statement.
+    validated_mutation_count = (
+        0 if database.allow_dml else parsed_script.mutation_count()
+    )
 
     blocks: list[str]
+    # Only this branch embeds raw `SQL_QUERY_MUTATOR` output in the blocks
+    # without re-parsing it; that operator-supplied text may legitimately be
+    # SQL our parser cannot model.
+    blocks_hold_raw_mutator_output = False
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
+            blocks_hold_raw_mutator_output = True
             # These engines never actually execute statements individually, so
             # the per-block mutation call at execution time (whose `is_split` is
             # always `False` here) would never fire. Mutate each statement here,
@@ -212,31 +247,17 @@ def build_statement_blocks(
             for statement in parsed_script.statements
         ]
 
-    # Keep validation and execution in agreement: the gate above ran on the
-    # parsed script, but `blocks` holds the regenerated text that is actually
-    # sent to the engine. Regeneration can round-trip a validated statement
-    # into text that re-parses into additional statements (for example a
-    # doubled quote collapsed inside a generated literal re-opens the string
-    # and exposes trailing statements), so re-count the mutating statements in
-    # the generated blocks and reject when that total exceeds what was
-    # validated. Counting (rather than a plain "is anything mutating" check)
-    # keeps the re-check engaged even when the validated script was already
-    # mutating -- an approved CTAS still passes with its one expected mutation,
-    # but a CTAS whose regenerated text re-parses into an *extra* statement is
-    # rejected. Only engaged when DML is disallowed, so any allow_dml path is
-    # untouched.
+    # Re-check the text actually sent to the engine: regeneration can turn a
+    # validated statement into text that re-parses into extra statements (e.g.
+    # a collapsed doubled quote re-opening a literal). Skipped when DML is
+    # allowed.
     if not database.allow_dml:
-        regenerated_mutation_count = 0
-        for block in blocks:
-            try:
-                reparsed = SQLScript(block, engine=db_engine_spec.engine)
-            except SupersetParseError:
-                # The engine is the authority on SQL our parser cannot model;
-                # mirror `_has_executable_statements` and do not block here.
-                continue
-            regenerated_mutation_count += reparsed.mutation_count()
-        if regenerated_mutation_count > validated_mutation_count:
-            raise SupersetDMLNotAllowedException()
+        _check_regenerated_blocks(
+            blocks,
+            db_engine_spec.engine,
+            validated_mutation_count,
+            tolerate_parse_errors=blocks_hold_raw_mutator_output,
+        )
 
     return parsed_script, blocks
 

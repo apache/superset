@@ -303,6 +303,65 @@ def test_build_statement_blocks_revalidates_regenerated_sql(
         build_statement_blocks(parsed_script, database.db_engine_spec, database)
 
 
+def test_build_statement_blocks_rejects_unparseable_regenerated_sql(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """A regenerated block that cannot be re-parsed fails closed without DML."""
+    from superset.exceptions import SupersetDMLNotAllowedException, SupersetParseError
+    from superset.sql.execution import executor
+
+    database = Database(
+        database_name="pg_no_dml_unparseable",
+        sqlalchemy_uri="postgresql://localhost/test",
+        allow_dml=False,
+    )
+    parsed_script = SQLScript("SELECT 1 AS n", engine=database.db_engine_spec.engine)
+
+    # Skip the whole-script re-parse so only the post-build re-check parses.
+    mocker.patch.dict(current_app.config, {"MUTATE_AFTER_SPLIT": True})
+    # Simulate the regenerated block text failing to re-parse.
+    mocker.patch.object(
+        executor,
+        "SQLScript",
+        side_effect=SupersetParseError("SELECT 1 AS n"),
+    )
+
+    with pytest.raises(SupersetDMLNotAllowedException):
+        executor.build_statement_blocks(
+            parsed_script, database.db_engine_spec, database
+        )
+
+
+def test_build_statement_blocks_tolerates_unparseable_mutator_output(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """Raw mutator output in a joined block is left to the engine to judge."""
+    from superset.exceptions import SupersetParseError
+    from superset.sql.execution import executor
+
+    database = Database(
+        database_name="pg_no_dml_joined_mutator",
+        sqlalchemy_uri="postgresql://localhost/test",
+        allow_dml=False,
+    )
+    parsed_script = SQLScript("SELECT 1 AS n", engine=database.db_engine_spec.engine)
+
+    mocker.patch.dict(current_app.config, {"MUTATE_AFTER_SPLIT": True})
+    mocker.patch.object(database.db_engine_spec, "run_multiple_statements_as_one", True)
+    mocker.patch.object(
+        executor,
+        "SQLScript",
+        side_effect=SupersetParseError("SELECT 1 AS n"),
+    )
+
+    _script, blocks = executor.build_statement_blocks(
+        parsed_script, database.db_engine_spec, database
+    )
+    assert blocks
+
+
 def test_build_statement_blocks_allows_benign_regenerated_sql(
     app_context: None,
 ) -> None:
@@ -391,7 +450,7 @@ def test_build_statement_blocks_revalidates_ctas_wrapped_sql(
 
     # Precondition: the wrapped script is now already mutating (one CREATE),
     # so the boolean short-circuit would have let it through.
-    assert sum(s.is_mutating() for s in parsed_script.statements) == 1
+    assert parsed_script.mutation_count() == 1
 
     with pytest.raises(SupersetDMLNotAllowedException):
         build_statement_blocks(parsed_script, database.db_engine_spec, database)
