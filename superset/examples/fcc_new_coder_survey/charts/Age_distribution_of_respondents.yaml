@@ -27,13 +27,12 @@ params:
   datasource: 42__table
   groupby: []
   label_colors: {}
-  link_length: '25'
+  bins: 20
   row_limit: 10000
   slice_id: 1380
   url_params: {}
   viz_type: histogram_v2
   x_axis_title: age
-  y_axis_title: count
 query_context: null
 slice_name: Age distribution of respondents
 uuid: 5f1ea868-604e-f69d-a241-5daa83ff33be

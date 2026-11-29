@@ -20,6 +20,12 @@ certified_by: null
 dataset_uuid: 69e9de42-fe7f-4948-946a-f7913227aee8
 description: null
 params:
+  adhoc_filters:
+  - clause: WHERE
+    comparator: '1970-01-01 : now'
+    expressionType: SIMPLE
+    operator: TEMPORAL_RANGE
+    subject: year
   compare_lag: '10'
   compare_suffix: o10Y
   country_fieldtype: cca3
@@ -31,12 +37,13 @@ params:
   markup_type: markdown
   metrics:
   - sum__SP_POP_TOTL
-  num_period_compare: '10'
+  time_compare:
+  - 10 years ago
+  comparison_type: ratio
   row_limit: 50000
   show_bubbles: true
-  since: '1960-01-01'
-  time_range: '2014-01-01 : 2014-01-02'
-  until: '2014-01-02'
+  time_range: '1970-01-01 : now'
+  truncateYAxis: true
   viz_type: echarts_timeseries_line
 query_context: null
 slice_name: Growth Rate

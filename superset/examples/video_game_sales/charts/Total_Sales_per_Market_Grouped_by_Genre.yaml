@@ -28,9 +28,8 @@ params:
   columns: []
   contribution: false
   datasource: 21__table
-  x_axis: year
-  groupby:
-  - genre
+  x_axis: genre
+  groupby: []
   label_colors:
     '0': '#1FA8C9'
     '1': '#454E7C'
@@ -176,9 +175,11 @@ params:
     preselect_filters: '{"1389": {"platform": ["PS", "PS2", "PS3", "PS4"], "genre":
       null, "__time_range": "No filter"}}'
   viz_type: echarts_timeseries_bar
-  x_axis_label: Genre
-  x_ticks_layout: flat
+  x_axis_title: Genre
+  xAxisLabelRotation: 45
+  x_axis_title_margin: 70
   y_axis_format: SMART_NUMBER
+  y_axis_title: Units Sold (M)
 query_context: null
 slice_name: Total Sales per Market (Grouped by Genre)
 uuid: d8bf948e-46fd-4380-9f9c-a950c34bcc92

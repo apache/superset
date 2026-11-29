@@ -35,11 +35,10 @@ params:
   bottom_margin: auto
   color_scheme: supersetColors
   columns: []
-  contribution: true
+  contributionMode: row
   datasource: 21__table
-  x_axis: year
-  groupby:
-  - name
+  x_axis: name
+  groupby: []
   label_colors: {}
   metrics:
   - aggregate: SUM
@@ -128,7 +127,7 @@ params:
   time_range: No filter
   url_params: {}
   viz_type: echarts_timeseries_bar
-  x_ticks_layout: staggered
+  xAxisLabelRotation: 45
   y_axis_format: SMART_NUMBER
 query_context: null
 slice_name: 'Top 10 Games: Proportion of Sales in Markets'

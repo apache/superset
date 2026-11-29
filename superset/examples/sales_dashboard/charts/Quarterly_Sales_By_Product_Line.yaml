@@ -78,14 +78,14 @@ params:
   time_range: No filter
   url_params: {}
   viz_type: echarts_timeseries_bar
-  x_axis_format: '%m/%d/%Y'
-  x_axis_label: Quarter starting
-  x_ticks_layout: 45°
+  x_axis_title: Quarter starting
+  xAxisLabelRotation: 35
+  x_axis_title_margin: 50
   y_axis_bounds:
   - null
   - null
   y_axis_format: null
-  y_axis_label: Revenue ($)
+  y_axis_title: Revenue ($)
 query_context: null
 slice_name: Quarterly Sales (By Product Line)
 uuid: db9609e4-9b78-4a32-87a7-4d9e19d51cd8
