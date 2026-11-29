@@ -960,12 +960,32 @@ test('recenters a top half-donut with percentages when the chart size is unknown
   expect(series[0].radius).toEqual(['30%', '70%']);
 });
 
-test('lets ECharts center the total when the chart size is unknown', () => {
+test('anchors the total on the pie origin when the chart size is unknown', () => {
   const donutGraphic = getGraphic(
     transformProps(getUnsizedAngleChartProps(true, 360, 90)),
   );
-  expect(donutGraphic).toMatchObject({ left: 'center', top: 'middle' });
+  expect(donutGraphic).toMatchObject({
+    type: 'group',
+    left: '50%',
+    top: '50%',
+    bounding: 'raw',
+  });
   expect(donutGraphic).not.toHaveProperty('x');
+
+  // The text is centered on the group's origin, not offset by its own size.
+  const halfDonutGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 180, 180)),
+  ) as unknown as {
+    left: string;
+    top: string;
+    children: ReturnType<typeof getGraphic>[];
+  };
+  expect(halfDonutGraphic).toMatchObject({ left: '50%', top: '67.5%' });
+  expect(halfDonutGraphic.children[0]).toMatchObject({
+    type: 'text',
+    style: { align: 'center', verticalAlign: 'middle' },
+  });
+  expect(halfDonutGraphic.children[0]).not.toHaveProperty('left');
 
   const pieGraphic = getGraphic(
     transformProps(getUnsizedAngleChartProps(false, 360, 90)),
@@ -974,7 +994,14 @@ test('lets ECharts center the total when the chart size is unknown', () => {
   expect(pieGraphic.style.verticalAlign).toBe('top');
 });
 
-test('getPieLayout has no total anchor when the chart size is unknown', () => {
+test('clamps the percentage total anchor for narrow arcs when the chart size is unknown', () => {
+  const graphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 20, 100)),
+  );
+  expect(graphic).toMatchObject({ left: '50%', top: '70.23%' });
+});
+
+test('getPieLayout returns a percentage total anchor when the chart size is unknown', () => {
   const layout = getPieLayout({
     width: null,
     height: null,
@@ -987,7 +1014,7 @@ test('getPieLayout has no total anchor when the chart size is unknown', () => {
   });
   expect(layout.center).toEqual(['50%', '50%']);
   expect(layout.radius).toEqual(['30%', '70%']);
-  expect(layout.totalAnchor).toBeNull();
+  expect(layout.totalAnchor).toEqual({ left: '50%', top: '50%' });
 });
 
 const getDynamicTotalChartProps = ({
