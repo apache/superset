@@ -457,6 +457,17 @@ test('renders the metadata bar when saved', async () => {
   expect(await screen.findByText('2 days ago')).toBeInTheDocument();
 });
 
+test('renders the chart name as a screen-reader page heading', async () => {
+  const props = createProps();
+  render(<ExploreHeader {...props} />, { useRedux: true });
+  expect(
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Age distribution of respondents',
+    }),
+  ).toBeInTheDocument();
+});
+
 test('Changes "Added to X dashboards" to plural when more than 1 dashboard', async () => {
   const props = createProps({ showTitlePanelItems: true });
   render(
@@ -559,7 +570,6 @@ test('shows unsaved changes for new charts when user makes changes', async () =>
     );
   });
 });
-
 test('shows unsaved changes for existing charts when form data differs from saved', async () => {
   const savedFormData = {
     viz_type: VizType.Histogram,
