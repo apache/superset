@@ -226,13 +226,18 @@ def TRANSLATION_BATCH_HOOK(default_texts, locale, **kwargs):
 
 ## What gets translated
 
-| Surface | Field |
-| --- | --- |
-| Chart / dashboard list & cards | `slice_name` / `dashboard_title` |
-| Dashboard view header & chart panel titles | `dashboard_title` / `slice_name` |
-| Home page "Recents" cards | recent-activity item titles |
-| SQL-templated content via `{{ i18n(...) }}` | any wrapped string |
+| Surface | Field | Hook context |
+| --- | --- | --- |
+| Chart / dashboard list & cards | `slice_name` / `dashboard_title` | `model_name="Slice"` / `"Dashboard"` |
+| Dashboard view header & chart panel titles | `dashboard_title` / `slice_name` | `model_name="Slice"` / `"Dashboard"` |
+| Dashboard native filter names (filter bar & filter cards) | `native_filter_configuration[].name` | `model_name="NativeFilter"`, `field_name="name"` |
+| Home page "Recents" cards | recent-activity item titles | — |
+| SQL-templated content via `{{ i18n(...) }}` | any wrapped string | `model_name="template"`, `field_name="i18n"` |
 
-Editing flows (the chart/dashboard Properties modals, inline title editing)
-always operate on the **canonical** name, so a save can never overwrite the
-stored name with a translation.
+Editing flows (the chart/dashboard Properties modals, inline title editing, and
+the native filters configuration modal) always operate on the **canonical**
+name, so a save can never overwrite the stored name with a translation. Native
+filter names are resolved for display only: the dashboard API returns a
+`localized_native_filter_names` map (filter id → translated name) alongside the
+unchanged `json_metadata`, and cross-filter identity continues to key off the
+canonical name.

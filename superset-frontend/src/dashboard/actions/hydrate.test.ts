@@ -646,4 +646,71 @@ test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
     'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
   });
   expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
+// SIP-161: native filter names are resolved server-side and delivered as a
+// localized_native_filter_names map keyed by filter id. Hydrate overlays them
+// onto a display-only `localizedName`, never touching the canonical `name`
+// (which edits, saves and cross-filter identity keys still use).
+const nativeFilter = (id: string, name: string) => ({
+  id,
+  name,
+  filterType: 'filter_select',
+  type: 'NATIVE_FILTER',
+  targets: [],
+  scope: { rootPath: ['ROOT_ID'], excluded: [] },
+  controlValues: {},
+  defaultDataMask: {},
+  cascadeParentIds: [],
+  description: '',
+});
+
+const nativeFilterMetadata = {
+  native_filter_configuration: [
+    nativeFilter('NATIVE_FILTER-1', 'Region'),
+    nativeFilter('NATIVE_FILTER-2', 'Sales'),
+  ],
+};
+
+const hydrateDashboardObject = (dashboard: Record<string, unknown>) => {
+  const dispatch = jest.fn((action: unknown) => action);
+  const getState = () =>
+    ({
+      user: { roles: {}, userId: 1 },
+      common: { conf: {} },
+      dashboardState: {},
+    }) as any;
+  return (
+    hydrateDashboard({
+      history: { replace: jest.fn() },
+      dashboard,
+      charts: [],
+      dataMask: {},
+      activeTabs: null,
+      chartStates: null,
+    } as any) as any
+  )(dispatch, getState);
+};
+
+test('overlays localized native filter names without touching canonical names', () => {
+  const action = hydrateDashboardObject({
+    ...buildDashboard(flatTabsPositionData, undefined, nativeFilterMetadata),
+    localized_native_filter_names: { 'NATIVE_FILTER-1': 'Région' },
+  });
+
+  const { filters } = action.data.nativeFilters;
+  // Translated filter: display name overlaid, canonical name preserved.
+  expect(filters['NATIVE_FILTER-1'].localizedName).toBe('Région');
+  expect(filters['NATIVE_FILTER-1'].name).toBe('Region');
+  // Untranslated filter: no localizedName, canonical name intact.
+  expect(filters['NATIVE_FILTER-2'].localizedName).toBeUndefined();
+  expect(filters['NATIVE_FILTER-2'].name).toBe('Sales');
+});
+
+test('leaves native filters unchanged when no localized map is delivered', () => {
+  const action = hydrateDashboardObject(
+    buildDashboard(flatTabsPositionData, undefined, nativeFilterMetadata),
+  );
+
+  const { filters } = action.data.nativeFilters;
+  expect(filters['NATIVE_FILTER-1'].localizedName).toBeUndefined();
+  expect(filters['NATIVE_FILTER-1'].name).toBe('Region');
 });
