@@ -237,6 +237,29 @@ test('matches the raw-named pivoted columns of verbose-named metrics', () => {
   ]);
 });
 
+test('truncates a tooltip-only metric label with the chart tooltip truncation', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      tooltipTruncation: 'middle',
+    },
+    data: [{ ds: X, rev: 10, profit: 3 }],
+    verboseMap: {
+      profit: 'Profit from orders shipped by the regional centers',
+    },
+  });
+
+  const rows = tooltipRows(transformed, [
+    { seriesName: 'rev', value: [X, 10] },
+  ]);
+
+  expect(rows).toEqual([
+    ['rev', '10'],
+    ['Profit from orders s…he regional centers', '3'],
+  ]);
+});
+
 test('keeps tooltip-only rows beneath their plotted row in a stacked tooltip', () => {
   const transformed = transform({
     formData: {
