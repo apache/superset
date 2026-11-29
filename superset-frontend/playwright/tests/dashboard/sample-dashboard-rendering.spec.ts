@@ -29,18 +29,27 @@ import { sliceIdFromChartDataUrl } from './dashboard-test-helpers';
 
 interface SampleDashboard {
   title: string;
-  charts: { name: string; tab?: string }[];
+  charts: { name: string; screenshot?: string; tab?: string }[];
 }
 
 const SAMPLE_DASHBOARDS: SampleDashboard[] = [
   {
     title: "World Bank's Data",
-    charts: [{ name: "World's Population" }, { name: 'Box plot' }],
+    charts: [
+      {
+        name: "World's Population",
+        screenshot: 'worlds-population.png',
+      },
+      { name: 'Box plot', screenshot: 'box-plot.png' },
+    ],
   },
   {
     title: 'USA Births Names',
     charts: [
-      { name: 'Genders by State' },
+      {
+        name: 'Genders by State',
+        screenshot: 'genders-by-state.png',
+      },
       { name: 'Top 10 Girl Name Share' },
       { name: 'Top 10 Boy Name Share' },
       { name: 'Participants' },
@@ -124,7 +133,7 @@ for (const sample of SAMPLE_DASHBOARDS) {
     await dashboard.gotoById(dashboardSummary!.id);
     await dashboard.waitForLoad();
 
-    for (const { name: chartName, tab } of sample.charts) {
+    for (const { name: chartName, screenshot, tab } of sample.charts) {
       const chartResult = chartsByName.get(chartName)!;
       expect(
         chartResult.form_data,
@@ -156,6 +165,14 @@ for (const sample of SAMPLE_DASHBOARDS) {
         [200, 202],
         `"${chartName}" chart-data response should be accepted, got ${status}`,
       ).toContain(status);
+
+      if (screenshot) {
+        await expect(chart).toHaveScreenshot(screenshot, {
+          animations: 'disabled',
+          caret: 'hide',
+          maxDiffPixelRatio: 0.01,
+        });
+      }
     }
   });
 }
