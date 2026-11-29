@@ -153,6 +153,50 @@ test.each(['Sum', 'Average'])(
   },
 );
 
+test('series limit applies to the row dimensions', () => {
+  const [query] = buildQuery({
+    ...formData,
+    transposePivot: false,
+    series_limit: 10,
+  }).queries;
+
+  expect(query.series_limit).toBe(10);
+  expect(query.series_columns).toEqual(['row1', 'row2']);
+});
+
+test('series limit follows Transpose pivot and keeps time grain handling', () => {
+  const [query] = buildQuery({ ...formData, series_limit: 10 }).queries;
+
+  // transposePivot swaps the axes, so the displayed rows are `groupbyColumns`
+  expect(query.series_columns).toEqual([
+    {
+      columnType: 'BASE_AXIS',
+      expressionType: 'SQL',
+      label: 'col1',
+      sqlExpression: 'col1',
+      timeGrain: 'P1M',
+    },
+    'col2',
+  ]);
+});
+
+test('no series columns are sent without a series limit', () => {
+  const [query] = buildQuery({ ...formData, series_limit: 0 }).queries;
+
+  expect(query.series_columns).toBeUndefined();
+});
+
+test('no series columns are sent when there are no row dimensions', () => {
+  const [query] = buildQuery({
+    ...formData,
+    transposePivot: false,
+    groupbyRows: [],
+    series_limit: 10,
+  }).queries;
+
+  expect(query.series_columns).toBeUndefined();
+});
+
 test('pivot hides the Series limit control for semantic views', () => {
   const control = controlPanel.controlPanelSections
     .flatMap(section => section?.controlSetRows ?? [])
