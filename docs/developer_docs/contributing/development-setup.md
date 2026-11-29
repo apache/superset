@@ -73,7 +73,7 @@ Note that:
   [docker-compose.yml](https://github.com/apache/superset/blob/master/docker-compose.yml)
 - The local repository is mounted within the services, meaning updating
   the code on the host will be reflected in the docker images
-- Superset is served at `http://localhost:8088/` (direct Flask app) or `http://localhost/` (via the `nginx` reverse proxy on port `80`, which routes frontend assets to the webpack dev server on port `9000`)
+- Superset is served at `http://localhost:9000/` (the webpack dev server, with hot reloading), and also at `http://localhost:8088/` (Flask directly) or `http://localhost/` (the `nginx` reverse proxy on port `80`)
 - You can login with admin/admin
 
 :::note
