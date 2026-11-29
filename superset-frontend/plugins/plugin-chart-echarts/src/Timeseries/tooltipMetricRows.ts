@@ -18,18 +18,18 @@
  */
 
 import {
-  buildCustomFormatters,
+  type Currency,
   CurrencyFormatter,
-  getCustomFormatter,
   getMetricLabel,
   getNumberFormatter,
+  isSavedMetric,
+  type QueryFormMetric,
   resolveAutoCurrency,
+  type TimeseriesDataRecord,
+  type TooltipTruncationMode,
+  truncateLabel,
 } from '@superset-ui/core';
-import type {
-  Currency,
-  QueryFormMetric,
-  TimeseriesDataRecord,
-} from '@superset-ui/core';
+import { sanitizeHtml } from '../utils/series';
 
 export type TooltipMetricSpec = {
   key: string;
@@ -44,8 +44,7 @@ export type CreateTooltipMetricSpecsOptions = {
   verboseMap?: Record<string, string>;
   columnFormats?: Record<string, string>;
   currencyFormats?: Record<string, Currency>;
-  yAxisFormat?: string;
-  currencyFormat?: Currency;
+  tooltipTruncation?: TooltipTruncationMode;
   backendDetectedCurrency?: string | null;
   data?: TimeseriesDataRecord[];
   currencyCodeColumn?: string;
@@ -53,7 +52,7 @@ export type CreateTooltipMetricSpecsOptions = {
 
 /**
  * Creates the display metadata and formatter for each tooltip-only metric.
- * Metric keys remain the raw query labels so they match `tooltipValues`, while
+ * Metric keys remain the raw query labels so they match tooltipValues, while
  * display labels use the datasource's verbose names when available.
  */
 export function createTooltipMetricSpecs({
@@ -61,43 +60,36 @@ export function createTooltipMetricSpecs({
   verboseMap = {},
   columnFormats = {},
   currencyFormats = {},
-  yAxisFormat,
-  currencyFormat,
+  tooltipTruncation,
   backendDetectedCurrency,
   data,
   currencyCodeColumn,
 }: CreateTooltipMetricSpecsOptions): TooltipMetricSpec[] {
-  const resolvedCurrency = resolveAutoCurrency(
-    currencyFormat,
-    backendDetectedCurrency,
-    data,
-    currencyCodeColumn,
-  );
-  const defaultFormatter = resolvedCurrency?.symbol
-    ? new CurrencyFormatter({
-        d3Format: yAxisFormat,
-        currency: resolvedCurrency,
-      })
-    : getNumberFormatter(yAxisFormat);
-  const customFormatters = buildCustomFormatters(
-    tooltipMetrics,
-    currencyFormats,
-    columnFormats,
-    yAxisFormat,
-    resolvedCurrency,
-    data,
-    currencyCodeColumn,
-  );
-
   return tooltipMetrics.map(metric => {
     const key = getMetricLabel(metric);
-    const formatter =
-      getCustomFormatter(customFormatters, [metric], key) ?? defaultFormatter;
+    const saved = isSavedMetric(metric);
+    const d3Format =
+      saved && Object.hasOwn(columnFormats, key)
+        ? columnFormats[key]
+        : undefined;
+    const currency =
+      saved && Object.hasOwn(currencyFormats, key)
+        ? resolveAutoCurrency(
+            currencyFormats[key],
+            backendDetectedCurrency,
+            data,
+            currencyCodeColumn,
+          )
+        : undefined;
 
+    const displayLabel =
+      saved && Object.hasOwn(verboseMap, key) ? verboseMap[key] || key : key;
     return {
       key,
-      label: verboseMap[key] ?? key,
-      format: value => formatter(value),
+      label: truncateLabel(displayLabel, tooltipTruncation),
+      format: currency?.symbol
+        ? new CurrencyFormatter({ d3Format, currency })
+        : getNumberFormatter(d3Format),
     };
   });
 }
@@ -113,11 +105,12 @@ export function getTooltipMetricRows(
   xValue: unknown,
 ): string[][] {
   const xKey = String(xValue);
-
-  return metricSpecs.flatMap(spec => {
-    const value = tooltipValues.get(spec.key)?.get(seriesKey)?.get(xKey);
-    return typeof value === 'number' && Number.isFinite(value)
-      ? [[spec.label, spec.format(value)]]
-      : [];
-  });
+  const rows: string[][] = [];
+  for (const { key, label, format } of metricSpecs) {
+    const value = tooltipValues.get(key)?.get(seriesKey)?.get(xKey);
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      rows.push([sanitizeHtml(label), sanitizeHtml(format(value))]);
+    }
+  }
+  return rows;
 }
