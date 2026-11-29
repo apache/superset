@@ -25,7 +25,6 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import { CALENDAR_TOOLTIP_CLASS } from '../src/tooltip';
-import { convertUTCTimestampToLocal } from '../src/utils';
 
 interface MockCalHeatMapConfig {
   itemSelector: Element;
@@ -309,9 +308,9 @@ test('Calendar provides a timezone-safe date formatter to CalHeatMap', () => {
     throw new Error('Expected Calendar to configure a date formatter');
   }
 
-  const localDate = new Date(convertUTCTimestampToLocal(Date.UTC(2024, 0, 1)));
+  const utcDate = new Date(Date.UTC(2024, 0, 1));
 
-  expect(mockDateFormatter(localDate, '%Y-%m-%d')).toBe('2024-01-01');
+  expect(mockDateFormatter(utcDate, '%Y-%m-%d')).toBe('2024-01-01');
 });
 
 test('Calendar value labels leave days without data blank', () => {

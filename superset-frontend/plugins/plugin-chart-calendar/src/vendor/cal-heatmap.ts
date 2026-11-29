@@ -4,7 +4,7 @@
  * - tuning tooltips
  * - supporting multi-colors scales
  * - legend format
- * - UTC handling
+ * - UTC calendar grid and formatting
  */
 
 /* eslint-disable */
@@ -231,11 +231,11 @@ var CalHeatMap = function () {
 
     // Formatting of the domain label
     // @default: null, will use the formatting according to domain type
-    // Accept a string used as specifier by d3.time.format()
+    // Accept a string used as specifier by d3.time.format.utc()
     // or a function
     //
     // Refer to https://github.com/mbostock/d3/wiki/Time-Formatting
-    // for accepted date formatting used by d3.time.format()
+    // for accepted date formatting used by d3.time.format.utc()
     domainLabelFormat: null,
 
     // Formatting of the title displayed when hovering a subDomain cell
@@ -246,20 +246,20 @@ var CalHeatMap = function () {
 
     // Formatting of the {date} used in subDomainTitleFormat
     // @default: null, will use the formatting according to subDomain type
-    // Accept a string used as specifier by d3.time.format()
+    // Accept a string used as specifier by d3.time.format.utc()
     // or a function
     //
     // Refer to https://github.com/mbostock/d3/wiki/Time-Formatting
-    // for accepted date formatting used by d3.time.format()
+    // for accepted date formatting used by d3.time.format.utc()
     subDomainDateFormat: null,
 
     // Formatting of the text inside each subDomain cell
     // @default: null, no text
-    // Accept a string used as specifier by d3.time.format()
+    // Accept a string used as specifier by d3.time.format.utc()
     // or a function
     //
     // Refer to https://github.com/mbostock/d3/wiki/Time-Formatting
-    // for accepted date formatting used by d3.time.format()
+    // for accepted date formatting used by d3.time.format.utc()
     subDomainTextFormat: null,
 
     // Formatting of the title displayed when hovering a legend cell
@@ -305,25 +305,7 @@ var CalHeatMap = function () {
     // Takes the fetched "data" object as argument, must return a json object
     // formatted like {timestamp:count, timestamp2:count2},
     afterLoadData: function (timestamps) {
-      // Use the DST-aware timezone offset for each individual timestamp so that
-      // every data point is shifted by its own local offset (not a fixed
-      // standard-time offset). This prevents data from landing in phantom hours
-      // during DST transitions and keeps the offset consistent with what
-      // getFormattedUTCTime undoes when formatting the tooltip.
-      //
-      // Around DST transitions two distinct UTC timestamps can shift to the
-      // same adjusted key (e.g. the "spring forward" hour that doesn't exist
-      // locally). Accumulate values on collision so no datapoints are silently
-      // dropped in hourly/minutely views.
-      let results = {};
-      for (let timestamp in timestamps) {
-        const value = timestamps[timestamp];
-        const ts = parseInt(timestamp, 10);
-        const offset = new Date(ts * 1000).getTimezoneOffset() * 60;
-        const adjustedTs = ts + offset;
-        results[adjustedTs] = (results[adjustedTs] || 0) + value;
-      }
-      return results;
+      return timestamps;
     },
 
     // Callback triggered after calling and completing update().
@@ -361,10 +343,10 @@ var CalHeatMap = function () {
       },
       position: {
         x: function (d) {
-          return Math.floor(d.getMinutes() / self._domainType.min.row(d));
+          return Math.floor(d.getUTCMinutes() / self._domainType.min.row(d));
         },
         y: function (d) {
-          return d.getMinutes() % self._domainType.min.row(d);
+          return d.getUTCMinutes() % self._domainType.min.row(d);
         },
       },
       format: {
@@ -374,11 +356,13 @@ var CalHeatMap = function () {
       },
       extractUnit: function (d) {
         return new Date(
-          d.getFullYear(),
-          d.getMonth(),
-          d.getDate(),
-          d.getHours(),
-          d.getMinutes(),
+          Date.UTC(
+            d.getUTCFullYear(),
+            d.getUTCMonth(),
+            d.getUTCDate(),
+            d.getUTCHours(),
+            d.getUTCMinutes(),
+          ),
         ).getTime();
       },
     },
@@ -424,34 +408,34 @@ var CalHeatMap = function () {
           if (self.options.domain === 'month') {
             if (self.options.colLimit > 0 || self.options.rowLimit > 0) {
               return Math.floor(
-                (d.getHours() + (d.getDate() - 1) * 24) /
+                (d.getUTCHours() + (d.getUTCDate() - 1) * 24) /
                   self._domainType.hour.row(d),
               );
             }
             return (
-              Math.floor(d.getHours() / self._domainType.hour.row(d)) +
-              (d.getDate() - 1) * 4
+              Math.floor(d.getUTCHours() / self._domainType.hour.row(d)) +
+              (d.getUTCDate() - 1) * 4
             );
           } else if (self.options.domain === 'week') {
             if (self.options.colLimit > 0 || self.options.rowLimit > 0) {
               return Math.floor(
-                (d.getHours() + self.getWeekDay(d) * 24) /
+                (d.getUTCHours() + self.getWeekDay(d) * 24) /
                   self._domainType.hour.row(d),
               );
             }
             return (
-              Math.floor(d.getHours() / self._domainType.hour.row(d)) +
+              Math.floor(d.getUTCHours() / self._domainType.hour.row(d)) +
               self.getWeekDay(d) * 4
             );
           }
-          return Math.floor(d.getHours() / self._domainType.hour.row(d));
+          return Math.floor(d.getUTCHours() / self._domainType.hour.row(d));
         },
         y: function (d) {
-          var p = d.getHours();
+          var p = d.getUTCHours();
           if (self.options.colLimit > 0 || self.options.rowLimit > 0) {
             switch (self.options.domain) {
               case 'month':
-                p += (d.getDate() - 1) * 24;
+                p += (d.getUTCDate() - 1) * 24;
                 break;
               case 'week':
                 p += self.getWeekDay(d) * 24;
@@ -468,10 +452,12 @@ var CalHeatMap = function () {
       },
       extractUnit: function (d) {
         return new Date(
-          d.getFullYear(),
-          d.getMonth(),
-          d.getDate(),
-          d.getHours(),
+          Date.UTC(
+            d.getUTCFullYear(),
+            d.getUTCMonth(),
+            d.getUTCDate(),
+            d.getUTCHours(),
+          ),
         ).getTime();
       },
     },
@@ -501,15 +487,21 @@ var CalHeatMap = function () {
             return self.options.domainDynamicDimension &&
               !self.options.verticalOrientation
               ? self.getWeekNumber(
-                  new Date(d.getFullYear(), d.getMonth() + 1, 0),
+                  new Date(
+                    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+                  ),
                 ) -
                   self.getWeekNumber(d) +
                   1
               : 6;
           case 'year':
             return self.options.domainDynamicDimension
-              ? self.getWeekNumber(new Date(d.getFullYear(), 11, 31)) -
-                  self.getWeekNumber(new Date(d.getFullYear(), 0)) +
+              ? self.getWeekNumber(
+                  new Date(Date.UTC(d.getUTCFullYear(), 11, 31)),
+                ) -
+                  self.getWeekNumber(
+                    new Date(Date.UTC(d.getUTCFullYear(), 0)),
+                  ) +
                   1
               : 54;
         }
@@ -531,12 +523,14 @@ var CalHeatMap = function () {
             case 'month':
               if (self.options.colLimit > 0 || self.options.rowLimit > 0) {
                 return Math.floor(
-                  (d.getDate() - 1) / self._domainType.day.row(d),
+                  (d.getUTCDate() - 1) / self._domainType.day.row(d),
                 );
               }
               return (
                 self.getWeekNumber(d) -
-                self.getWeekNumber(new Date(d.getFullYear(), d.getMonth()))
+                self.getWeekNumber(
+                  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth())),
+                )
               );
             case 'year':
               if (self.options.colLimit > 0 || self.options.rowLimit > 0) {
@@ -558,7 +552,7 @@ var CalHeatMap = function () {
                 p = self.getWeekDay(d);
                 break;
               case 'month':
-                p = d.getDate() - 1;
+                p = d.getUTCDate() - 1;
                 break;
             }
           }
@@ -571,7 +565,9 @@ var CalHeatMap = function () {
         connector: 'on',
       },
       extractUnit: function (d) {
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        return new Date(
+          Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+        ).getTime();
       },
     },
     week: {
@@ -589,7 +585,9 @@ var CalHeatMap = function () {
             // block is rendered one column narrower than its own content.
             return self.options.domainDynamicDimension
               ? self.getWeekNumber(
-                  new Date(d.getFullYear(), d.getMonth() + 1, 0),
+                  new Date(
+                    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+                  ),
                 ) -
                   self.getWeekNumber(d) +
                   1
@@ -629,13 +627,15 @@ var CalHeatMap = function () {
         connector: 'in',
       },
       extractUnit: function (d) {
-        var dt = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        var dt = new Date(
+          Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+        );
         // According to ISO-8601, week number computation are based on week starting on Monday
-        var weekDay = dt.getDay() - (self.options.weekStartOnMonday ? 1 : 0);
+        var weekDay = dt.getUTCDay() - (self.options.weekStartOnMonday ? 1 : 0);
         if (weekDay < 0) {
           weekDay = 6;
         }
-        dt.setDate(dt.getDate() - weekDay);
+        dt.setUTCDate(dt.getUTCDate() - weekDay);
         return dt.getTime();
       },
     },
@@ -653,10 +653,10 @@ var CalHeatMap = function () {
       },
       position: {
         x: function (d) {
-          return Math.floor(d.getMonth() / self._domainType.month.row(d));
+          return Math.floor(d.getUTCMonth() / self._domainType.month.row(d));
         },
         y: function (d) {
-          return d.getMonth() % self._domainType.month.row(d);
+          return d.getUTCMonth() % self._domainType.month.row(d);
         },
       },
       format: {
@@ -665,7 +665,9 @@ var CalHeatMap = function () {
         connector: 'in',
       },
       extractUnit: function (d) {
-        return new Date(d.getFullYear(), d.getMonth()).getTime();
+        return new Date(
+          Date.UTC(d.getUTCFullYear(), d.getUTCMonth()),
+        ).getTime();
       },
     },
     year: {
@@ -691,7 +693,7 @@ var CalHeatMap = function () {
         connector: 'in',
       },
       extractUnit: function (d) {
-        return new Date(d.getFullYear()).getTime();
+        return new Date(Date.UTC(d.getUTCFullYear(), 0)).getTime();
       },
     },
   };
@@ -755,10 +757,6 @@ var CalHeatMap = function () {
   this.domainPosition = new DomainPosition();
   this.Legend = null;
   this.legendScale = null;
-
-  // List of domains that are skipped because of DST
-  // All times belonging to these domains should be re-assigned to the previous domain
-  this.DSTDomain = [];
 
   /**
    * Display the graph for the first time
@@ -973,19 +971,19 @@ var CalHeatMap = function () {
         var date = new Date(d);
         switch (options.domain) {
           case 'hour':
-            classname += ' h_' + date.getHours();
+            classname += ' h_' + date.getUTCHours();
           /* falls through */
           case 'day':
-            classname += ' d_' + date.getDate() + ' dy_' + date.getDay();
+            classname += ' d_' + date.getUTCDate() + ' dy_' + date.getUTCDay();
           /* falls through */
           case 'week':
             classname += ' w_' + self.getWeekNumber(date);
           /* falls through */
           case 'month':
-            classname += ' m_' + (date.getMonth() + 1);
+            classname += ' m_' + (date.getUTCMonth() + 1);
           /* falls through */
           case 'year':
-            classname += ' y_' + date.getFullYear();
+            classname += ' y_' + date.getUTCFullYear();
         }
         return classname;
       });
@@ -2010,7 +2008,7 @@ CalHeatMap.prototype = {
       return this.options.dateFormatter(d, format);
     }
 
-    var f = d3.time.format(format);
+    var f = d3.time.format.utc(format);
     return f(d);
   },
 
@@ -2340,38 +2338,38 @@ CalHeatMap.prototype = {
       case 'x_min':
       case 'min':
         return (
-          dateA.getFullYear() === dateB.getFullYear() &&
-          dateA.getMonth() === dateB.getMonth() &&
-          dateA.getDate() === dateB.getDate() &&
-          dateA.getHours() === dateB.getHours() &&
-          dateA.getMinutes() === dateB.getMinutes()
+          dateA.getUTCFullYear() === dateB.getUTCFullYear() &&
+          dateA.getUTCMonth() === dateB.getUTCMonth() &&
+          dateA.getUTCDate() === dateB.getUTCDate() &&
+          dateA.getUTCHours() === dateB.getUTCHours() &&
+          dateA.getUTCMinutes() === dateB.getUTCMinutes()
         );
       case 'x_hour':
       case 'hour':
         return (
-          dateA.getFullYear() === dateB.getFullYear() &&
-          dateA.getMonth() === dateB.getMonth() &&
-          dateA.getDate() === dateB.getDate() &&
-          dateA.getHours() === dateB.getHours()
+          dateA.getUTCFullYear() === dateB.getUTCFullYear() &&
+          dateA.getUTCMonth() === dateB.getUTCMonth() &&
+          dateA.getUTCDate() === dateB.getUTCDate() &&
+          dateA.getUTCHours() === dateB.getUTCHours()
         );
       case 'x_day':
       case 'day':
         return (
-          dateA.getFullYear() === dateB.getFullYear() &&
-          dateA.getMonth() === dateB.getMonth() &&
-          dateA.getDate() === dateB.getDate()
+          dateA.getUTCFullYear() === dateB.getUTCFullYear() &&
+          dateA.getUTCMonth() === dateB.getUTCMonth() &&
+          dateA.getUTCDate() === dateB.getUTCDate()
         );
       case 'x_week':
       case 'week':
         return (
-          dateA.getFullYear() === dateB.getFullYear() &&
+          dateA.getUTCFullYear() === dateB.getUTCFullYear() &&
           this.getWeekNumber(dateA) === this.getWeekNumber(dateB)
         );
       case 'x_month':
       case 'month':
         return (
-          dateA.getFullYear() === dateB.getFullYear() &&
-          dateA.getMonth() === dateB.getMonth()
+          dateA.getUTCFullYear() === dateB.getUTCFullYear() &&
+          dateA.getUTCMonth() === dateB.getUTCMonth()
         );
       default:
         return false;
@@ -2401,32 +2399,40 @@ CalHeatMap.prototype = {
         case 'x_min':
         case 'min':
           return new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate(),
-            date.getHours(),
-            date.getMinutes(),
+            Date.UTC(
+              date.getUTCFullYear(),
+              date.getUTCMonth(),
+              date.getUTCDate(),
+              date.getUTCHours(),
+              date.getUTCMinutes(),
+            ),
           ).getTime();
         case 'x_hour':
         case 'hour':
           return new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate(),
-            date.getHours(),
+            Date.UTC(
+              date.getUTCFullYear(),
+              date.getUTCMonth(),
+              date.getUTCDate(),
+              date.getUTCHours(),
+            ),
           ).getTime();
         case 'x_day':
         case 'day':
           return new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate(),
+            Date.UTC(
+              date.getUTCFullYear(),
+              date.getUTCMonth(),
+              date.getUTCDate(),
+            ),
           ).getTime();
         case 'x_week':
         case 'week':
         case 'x_month':
         case 'month':
-          return new Date(date.getFullYear(), date.getMonth()).getTime();
+          return new Date(
+            Date.UTC(date.getUTCFullYear(), date.getUTCMonth()),
+          ).getTime();
         default:
           return date.getTime();
       }
@@ -2447,7 +2453,7 @@ CalHeatMap.prototype = {
    * @param  Date
    * @return  int Day of the year [1,366]
    */
-  getDayOfYear: d3.time.format('%j'),
+  getDayOfYear: d3.time.format.utc('%j'),
 
   /**
    * Return the week number of the year
@@ -2459,8 +2465,8 @@ CalHeatMap.prototype = {
 
     var f =
       this.options.weekStartOnMonday === true
-        ? d3.time.format('%W')
-        : d3.time.format('%U');
+        ? d3.time.format.utc('%W')
+        : d3.time.format.utc('%U');
     return f(d);
   },
 
@@ -2487,7 +2493,7 @@ CalHeatMap.prototype = {
   getDayCountInMonth: function (d) {
     'use strict';
 
-    return this.getEndOfMonth(d).getDate();
+    return this.getEndOfMonth(d).getUTCDate();
   },
 
   /**
@@ -2502,7 +2508,9 @@ CalHeatMap.prototype = {
     if (typeof d === 'number') {
       d = new Date(d);
     }
-    return new Date(d.getFullYear(), 1, 29).getMonth() === 1 ? 366 : 365;
+    return new Date(Date.UTC(d.getUTCFullYear(), 1, 29)).getUTCMonth() === 1
+      ? 366
+      : 365;
   },
 
   /**
@@ -2518,9 +2526,9 @@ CalHeatMap.prototype = {
     'use strict';
 
     if (this.options.weekStartOnMonday === false) {
-      return d.getDay();
+      return d.getUTCDay();
     }
-    return d.getDay() === 0 ? 6 : d.getDay() - 1;
+    return d.getUTCDay() === 0 ? 6 : d.getUTCDay() - 1;
   },
 
   /**
@@ -2534,7 +2542,7 @@ CalHeatMap.prototype = {
     if (typeof d === 'number') {
       d = new Date(d);
     }
-    return new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
   },
 
   /**
@@ -2550,19 +2558,19 @@ CalHeatMap.prototype = {
     var d = new Date(date);
     switch (step) {
       case 'hour':
-        d.setHours(d.getHours() + count);
+        d.setUTCHours(d.getUTCHours() + count);
         break;
       case 'day':
-        d.setHours(d.getHours() + count * 24);
+        d.setUTCHours(d.getUTCHours() + count * 24);
         break;
       case 'week':
-        d.setHours(d.getHours() + count * 24 * 7);
+        d.setUTCHours(d.getUTCHours() + count * 24 * 7);
         break;
       case 'month':
-        d.setMonth(d.getMonth() + count);
+        d.setUTCMonth(d.getUTCMonth() + count);
         break;
       case 'year':
-        d.setFullYear(d.getFullYear() + count);
+        d.setUTCFullYear(d.getUTCFullYear() + count);
     }
 
     return new Date(d);
@@ -2583,23 +2591,27 @@ CalHeatMap.prototype = {
     'use strict';
 
     var start = new Date(
-      d.getFullYear(),
-      d.getMonth(),
-      d.getDate(),
-      d.getHours(),
+      Date.UTC(
+        d.getUTCFullYear(),
+        d.getUTCMonth(),
+        d.getUTCDate(),
+        d.getUTCHours(),
+      ),
     );
     var stop = null;
     if (range instanceof Date) {
       stop = new Date(
-        range.getFullYear(),
-        range.getMonth(),
-        range.getDate(),
-        range.getHours(),
+        Date.UTC(
+          range.getUTCFullYear(),
+          range.getUTCMonth(),
+          range.getUTCDate(),
+          range.getUTCHours(),
+        ),
       );
     } else {
       stop = new Date(+start + range * 1000 * 60);
     }
-    return d3.time.minutes(Math.min(start, stop), Math.max(start, stop));
+    return d3.time.minutes.utc(Math.min(start, stop), Math.max(start, stop));
   },
 
   /**
@@ -2613,46 +2625,29 @@ CalHeatMap.prototype = {
     'use strict';
 
     var start = new Date(
-      d.getFullYear(),
-      d.getMonth(),
-      d.getDate(),
-      d.getHours(),
+      Date.UTC(
+        d.getUTCFullYear(),
+        d.getUTCMonth(),
+        d.getUTCDate(),
+        d.getUTCHours(),
+      ),
     );
     var stop = null;
     if (range instanceof Date) {
       stop = new Date(
-        range.getFullYear(),
-        range.getMonth(),
-        range.getDate(),
-        range.getHours(),
+        Date.UTC(
+          range.getUTCFullYear(),
+          range.getUTCMonth(),
+          range.getUTCDate(),
+          range.getUTCHours(),
+        ),
       );
     } else {
       stop = new Date(start);
-      stop.setHours(stop.getHours() + range);
+      stop.setUTCHours(stop.getUTCHours() + range);
     }
 
-    var domains = d3.time.hours(Math.min(start, stop), Math.max(start, stop));
-
-    // Passing from DST to standard time
-    // If there are 25 hours, let's compress the duplicate hours
-    var i = 0;
-    var total = domains.length;
-    for (i = 0; i < total; i += 1) {
-      if (i > 0 && domains[i].getHours() === domains[i - 1].getHours()) {
-        this.DSTDomain.push(domains[i].getTime());
-        domains.splice(i, 1);
-        break;
-      }
-    }
-
-    // d3.time.hours is returning more hours than needed when changing
-    // from DST to standard time, because there is really 2 hours between
-    // 1am and 2am!
-    if (typeof range === 'number' && domains.length > Math.abs(range)) {
-      domains.splice(domains.length - 1, 1);
-    }
-
-    return domains;
+    return d3.time.hours.utc(Math.min(start, stop), Math.max(start, stop));
   },
 
   /**
@@ -2665,16 +2660,24 @@ CalHeatMap.prototype = {
   getDayDomain: function (d, range) {
     'use strict';
 
-    var start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    var start = new Date(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+    );
     var stop = null;
     if (range instanceof Date) {
-      stop = new Date(range.getFullYear(), range.getMonth(), range.getDate());
+      stop = new Date(
+        Date.UTC(
+          range.getUTCFullYear(),
+          range.getUTCMonth(),
+          range.getUTCDate(),
+        ),
+      );
     } else {
       stop = new Date(start);
-      stop = new Date(stop.setDate(stop.getDate() + parseInt(range, 10)));
+      stop = new Date(stop.setUTCDate(stop.getUTCDate() + parseInt(range, 10)));
     }
 
-    return d3.time.days(Math.min(start, stop), Math.max(start, stop));
+    return d3.time.days.utc(Math.min(start, stop), Math.max(start, stop));
   },
 
   /**
@@ -2691,21 +2694,29 @@ CalHeatMap.prototype = {
 
     if (this.options.weekStartOnMonday === false) {
       weekStart = new Date(
-        d.getFullYear(),
-        d.getMonth(),
-        d.getDate() - d.getDay(),
+        Date.UTC(
+          d.getUTCFullYear(),
+          d.getUTCMonth(),
+          d.getUTCDate() - d.getUTCDay(),
+        ),
       );
     } else {
-      if (d.getDay() === 1) {
-        weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-      } else if (d.getDay() === 0) {
-        weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-        weekStart.setDate(weekStart.getDate() - 6);
+      if (d.getUTCDay() === 1) {
+        weekStart = new Date(
+          Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+        );
+      } else if (d.getUTCDay() === 0) {
+        weekStart = new Date(
+          Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+        );
+        weekStart.setUTCDate(weekStart.getUTCDate() - 6);
       } else {
         weekStart = new Date(
-          d.getFullYear(),
-          d.getMonth(),
-          d.getDate() - d.getDay() + 1,
+          Date.UTC(
+            d.getUTCFullYear(),
+            d.getUTCMonth(),
+            d.getUTCDate() - d.getUTCDay() + 1,
+          ),
         );
       }
     }
@@ -2714,12 +2725,18 @@ CalHeatMap.prototype = {
 
     var stop = range;
     if (typeof range !== 'object') {
-      stop = new Date(endDate.setDate(endDate.getDate() + range * 7));
+      stop = new Date(endDate.setUTCDate(endDate.getUTCDate() + range * 7));
     }
 
     return this.options.weekStartOnMonday === true
-      ? d3.time.mondays(Math.min(weekStart, stop), Math.max(weekStart, stop))
-      : d3.time.sundays(Math.min(weekStart, stop), Math.max(weekStart, stop));
+      ? d3.time.mondays.utc(
+          Math.min(weekStart, stop),
+          Math.max(weekStart, stop),
+        )
+      : d3.time.sundays.utc(
+          Math.min(weekStart, stop),
+          Math.max(weekStart, stop),
+        );
   },
 
   /**
@@ -2732,16 +2749,16 @@ CalHeatMap.prototype = {
   getMonthDomain: function (d, range) {
     'use strict';
 
-    var start = new Date(d.getFullYear(), d.getMonth());
+    var start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth()));
     var stop = null;
     if (range instanceof Date) {
-      stop = new Date(range.getFullYear(), range.getMonth());
+      stop = new Date(Date.UTC(range.getUTCFullYear(), range.getUTCMonth()));
     } else {
       stop = new Date(start);
-      stop = stop.setMonth(stop.getMonth() + range);
+      stop = stop.setUTCMonth(stop.getUTCMonth() + range);
     }
 
-    return d3.time.months(Math.min(start, stop), Math.max(start, stop));
+    return d3.time.months.utc(Math.min(start, stop), Math.max(start, stop));
   },
 
   /**
@@ -2754,15 +2771,15 @@ CalHeatMap.prototype = {
   getYearDomain: function (d, range) {
     'use strict';
 
-    var start = new Date(d.getFullYear(), 0);
+    var start = new Date(Date.UTC(d.getUTCFullYear(), 0));
     var stop = null;
     if (range instanceof Date) {
-      stop = new Date(range.getFullYear(), 0);
+      stop = new Date(Date.UTC(range.getUTCFullYear(), 0));
     } else {
-      stop = new Date(d.getFullYear() + range, 0);
+      stop = new Date(Date.UTC(d.getUTCFullYear() + range, 0));
     }
 
-    return d3.time.years(Math.min(start, stop), Math.max(start, stop));
+    return d3.time.years.utc(Math.min(start, stop), Math.max(start, stop));
   },
 
   /**
@@ -2785,18 +2802,7 @@ CalHeatMap.prototype = {
 
     switch (this.options.domain) {
       case 'hour':
-        var domains = this.getHourDomain(date, range);
-
-        // Case where an hour is missing, when passing from standard time to DST
-        // Missing hour is perfectly acceptabl in subDomain, but not in domains
-        if (typeof range === 'number' && domains.length < range) {
-          if (range > 0) {
-            domains.push(this.getHourDomain(domains[domains.length - 1], 2)[1]);
-          } else {
-            domains.shift(this.getHourDomain(domains[0], -2)[0]);
-          }
-        }
-        return domains;
+        return this.getHourDomain(date, range);
       case 'day':
         return this.getDayDomain(date, range);
       case 'week':
@@ -2865,10 +2871,12 @@ CalHeatMap.prototype = {
      */
     var computeWeekSubDomainSize = function (date, domain) {
       if (domain === 'month') {
-        var endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0);
+        var endOfMonth = new Date(
+          Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+        );
         var endWeekNb = parent.getWeekNumber(endOfMonth);
         var startWeekNb = parent.getWeekNumber(
-          new Date(date.getFullYear(), date.getMonth()),
+          new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth())),
         );
 
         if (startWeekNb > endWeekNb) {
@@ -2878,7 +2886,9 @@ CalHeatMap.prototype = {
 
         return endWeekNb - startWeekNb + 1;
       } else if (domain === 'year') {
-        return parent.getWeekNumber(new Date(date.getFullYear(), 11, 31));
+        return parent.getWeekNumber(
+          new Date(Date.UTC(date.getUTCFullYear(), 11, 31)),
+        );
       }
     };
 
@@ -3094,16 +3104,6 @@ CalHeatMap.prototype = {
     for (var d in data) {
       var date = new Date(d * 1000);
       var domainUnit = this.getDomain(date)[0].getTime();
-      // The current data belongs to a domain that was compressed
-      // Compress the data for the two duplicate hours into the same hour
-      if (this.DSTDomain.indexOf(domainUnit) >= 0) {
-        // Re-assign all data to the first or the second duplicate hours
-        // depending on which is visible
-        if (this._domains.has(domainUnit - 3600 * 1000)) {
-          domainUnit -= 3600 * 1000;
-        }
-      }
-
       // Skip if data is not relevant to current domain
       if (
         isNaN(d) ||

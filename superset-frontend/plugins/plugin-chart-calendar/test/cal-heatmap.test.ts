@@ -42,7 +42,7 @@ const CalHeatMap = CalHeatMapImport as unknown as new () => CalHeatMapInstance;
 
 test('CalHeatMap delegates string date formats to the configured formatter', () => {
   const calendar = new CalHeatMap();
-  const date = new Date(2024, 0, 1);
+  const date = new Date(Date.UTC(2024, 0, 1));
   const dateFormatter = jest.fn<string, [Date, string]>(() => 'Январь');
   calendar.options.dateFormatter = dateFormatter;
 
@@ -52,7 +52,7 @@ test('CalHeatMap delegates string date formats to the configured formatter', () 
 
 test('CalHeatMap preserves functional formatters over the configured formatter', () => {
   const calendar = new CalHeatMap();
-  const date = new Date(2024, 0, 1);
+  const date = new Date(Date.UTC(2024, 0, 1));
   const dateFormatter = jest.fn<string, [Date, string]>(() => 'localized');
   const functionalFormat = jest.fn<string, [Date]>(() => 'custom');
   calendar.options.dateFormatter = dateFormatter;
@@ -64,9 +64,28 @@ test('CalHeatMap preserves functional formatters over the configured formatter',
 
 test('CalHeatMap keeps the D3 formatter fallback', () => {
   const calendar = new CalHeatMap();
-  const date = new Date(2024, 0, 1);
+  const date = new Date(Date.UTC(2024, 0, 1));
 
   expect(calendar.formatDate(date, '%B')).toBe('January');
+});
+
+test.each([
+  ['spring forward', Date.UTC(2024, 2, 10), 2],
+  ['fall back', Date.UTC(2024, 10, 3), 1],
+] as const)('keeps all 24 UTC hours during %s', (_, start, hour) => {
+  const calendar = new CalHeatMap();
+  calendar.options.domain = 'day';
+  calendar.options.subDomain = 'hour';
+
+  const hours = calendar
+    .getSubDomain(new Date(start))
+    .map(date => date.getTime());
+  const millisecondsPerHour = 3_600_000;
+  expect(hours).toHaveLength(24);
+  expect(hours.slice(hour, hour + 2)).toEqual([
+    start + hour * millisecondsPerHour,
+    start + (hour + 1) * millisecondsPerHour,
+  ]);
 });
 
 test('cell tooltip HTML escapes creator-controlled formatter output', () => {
@@ -120,12 +139,18 @@ test('Month/Week domain gives every cell in a block a distinct, non-negative pos
 
   // May 2026 borrows 2026-04-27 as its first cell; May's own last week
   // (2026-05-25) must not resolve to the same on-screen column.
-  const mayPositions = positionsForMonthBlock(calendar, new Date(2026, 4, 1));
+  const mayPositions = positionsForMonthBlock(
+    calendar,
+    new Date(Date.UTC(2026, 4, 1)),
+  );
   expect(new Set(mayPositions).size).toBe(mayPositions.length);
 
   // June 2026's 1st falls on a Monday (the week-start day), so the
   // block has no borrowed cell. Its own first week must stay within
   // the block instead of resolving to a negative position.
-  const junePositions = positionsForMonthBlock(calendar, new Date(2026, 5, 1));
+  const junePositions = positionsForMonthBlock(
+    calendar,
+    new Date(Date.UTC(2026, 5, 1)),
+  );
   expect(Math.min(...junePositions)).toBeGreaterThanOrEqual(0);
 });

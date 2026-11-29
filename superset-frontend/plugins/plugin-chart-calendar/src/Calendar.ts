@@ -26,11 +26,7 @@ import {
 import { SupersetTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import CalHeatMapImport from './vendor/cal-heatmap';
-import {
-  convertLocalTimestampToUTC,
-  convertUTCTimestampToLocal,
-  getFormattedUTCTime,
-} from './utils';
+import { getFormattedUTCTime } from './utils';
 import {
   CalendarGranularity,
   getCrossFilterDataMask,
@@ -174,7 +170,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       );
     }
     for (let timestamp = firstCell.getTime(); timestamp < end;) {
-      dates.push(new Date(convertUTCTimestampToLocal(timestamp)));
+      dates.push(new Date(timestamp));
       const [, next] = getTemporalRange(timestamp, granularity).split(' : ');
       timestamp = Date.parse(`${next}Z`);
     }
@@ -185,12 +181,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
   const updateDomainLabels = () => {
     const enabled = canCrossFilter && domainGranularityValue !== undefined;
     const isSelected = (timestamp: number) =>
-      enabled &&
-      isCellSelected(
-        selection,
-        convertLocalTimestampToUTC(timestamp),
-        domainGranularityValue,
-      );
+      enabled && isCellSelected(selection, timestamp, domainGranularityValue);
     container
       .selectAll<SVGTextElement, number>('.graph-label')
       .classed('hover_cursor', enabled)
@@ -210,7 +201,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
     if (!canCrossFilter || !setDataMask || !bucketGranularity) {
       return;
     }
-    const timestamp = convertLocalTimestampToUTC(date.getTime());
+    const timestamp = date.getTime();
     if (!Number.isFinite(timestamp)) {
       return;
     }
@@ -292,7 +283,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
     const cal = new CalHeatMap();
     instances.push(cal);
     cal.init({
-      start: convertUTCTimestampToLocal(data.start),
+      start: data.start,
       data: timestamps,
       itemSelector: calContainer.node(),
       legendVerticalPosition: 'top',
