@@ -411,7 +411,7 @@ test('labels the rendered chart with its name without hiding its content', () =>
   render(
     <Chart
       {...baseProps}
-      formData={{ ...baseProps.formData, slice_name: 'Revenue by region' }}
+      sliceName="Revenue by region"
       chartStatus="rendered"
       queriesResponse={previousResponse}
     />,

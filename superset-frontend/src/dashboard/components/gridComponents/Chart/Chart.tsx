@@ -929,6 +929,7 @@ const Chart = (props: ChartProps) => {
           timeout={timeout}
           triggerQuery={chart.triggerQuery && !waitingForTemporalMetadata}
           vizType={slice.viz_type}
+          sliceName={displayName || undefined}
           setControlValue={props.setControlValue ?? NOOP}
           datasetsStatus={
             datasetsStatus as 'loading' | 'error' | 'complete' | undefined

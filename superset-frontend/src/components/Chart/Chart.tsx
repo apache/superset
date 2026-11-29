@@ -65,6 +65,8 @@ export interface ChartProps {
   setControlValue?: (name: string, value: unknown) => void;
   timeout?: number;
   vizType: string;
+  /** Name of the chart, used as the accessible name of its region */
+  sliceName?: string;
   triggerRender?: boolean;
   force?: boolean;
   isFiltersInitialized?: boolean;
@@ -210,6 +212,7 @@ function Chart({
     onQuery,
     annotationData,
     vizType,
+    sliceName,
     latestQueryFormData,
     triggerQuery,
     postTransformProps,
@@ -506,10 +509,10 @@ function Chart({
     !!dashboardId &&
     !chartFetchesOwnData &&
     canDrawPreviousResponse;
-  // Accessible name of the chart region: the chart's name when the form data
-  // carries it, otherwise the name of its chart type.
+  // Accessible name of the chart region: the chart's name when the caller
+  // supplies it, otherwise the name of its chart type (unsaved charts).
   const chartLabel =
-    (formData.slice_name as string | undefined) ||
+    sliceName ||
     getChartMetadataRegistry().get(formData.viz_type || vizType)?.name ||
     formData.viz_type ||
     vizType;
