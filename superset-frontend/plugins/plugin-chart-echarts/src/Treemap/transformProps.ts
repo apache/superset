@@ -166,6 +166,22 @@ export function matchesHighlightCondition(
 }
 
 /**
+ * % change from a previous value: (current - previous) / previous * 100.
+ * NaN when either value is missing or the previous value is 0; such cells
+ * get the neutral color and no color value in labels and tooltips.
+ */
+export function getPercentChange(current: unknown, previous: unknown): number {
+  if (
+    typeof current !== 'number' ||
+    typeof previous !== 'number' ||
+    previous === 0
+  ) {
+    return NaN;
+  }
+  return ((current - previous) / previous) * 100;
+}
+
+/**
  * Fills a label template.
  * Variables: {name} (cell name), {size} (size metric), {color} (color
  * metric, empty when there is none). `\n` means a new line.
@@ -322,6 +338,7 @@ export default function transformProps(
     highlightCondition,
     highlightOperator,
     highlightThreshold,
+    timeCompare,
   }: EchartsTreemapFormData = {
     ...DEFAULT_TREEMAP_FORM_DATA,
     ...formData,
@@ -343,9 +360,16 @@ export default function transformProps(
   // Color metric: when set, leaf color follows its value (diverging around 0)
   // instead of the categorical color of its name.
   const useColorMetric = Boolean(secondaryMetric);
-  const colorMetricLabel = secondaryMetric
+  const colorMetricName = secondaryMetric
     ? getMetricLabel(secondaryMetric)
     : undefined;
+  // Time comparison: the color value becomes the % change of the color
+  // metric from the shifted time range (`<metric>__<time shift>` column).
+  const timeShift = useColorMetric && timeCompare ? timeCompare : undefined;
+  const colorMetricLabel =
+    colorMetricName && timeShift
+      ? `${colorMetricName} (${t('%% change vs %s', timeShift)})`
+      : colorMetricName;
   const range = normalizeColorRange(colorRange);
   const colorFormatter = getNumberFormatter(numberFormat);
 
@@ -387,12 +411,20 @@ export default function transformProps(
   const columnsLabelMap = new Map<string, string[]>();
   const metricLabel = getMetricLabel(metric);
   const groupbyLabels = groupby.map(getColumnLabel);
-  const treeData = treeBuilder(
-    data,
-    groupbyLabels,
-    metricLabel,
-    colorMetricLabel,
-  );
+  const treeData = timeShift
+    ? treeBuilder(
+        data.map(row => ({
+          ...row,
+          [colorMetricName!]: getPercentChange(
+            row[colorMetricName!],
+            row[`${colorMetricName}__${timeShift}`],
+          ),
+        })),
+        groupbyLabels,
+        metricLabel,
+        colorMetricName,
+      )
+    : treeBuilder(data, groupbyLabels, metricLabel, colorMetricName);
   const labelProps = {
     color: theme.colorText,
   };
@@ -434,7 +466,10 @@ export default function transformProps(
         },
         ...(useColorMetric &&
           !treeNode.children?.length && {
-            secondaryValue: treeNode.secondaryValue,
+            // NaN (no previous value in a time comparison) shows no value
+            ...(Number.isFinite(treeNode.secondaryValue) && {
+              secondaryValue: treeNode.secondaryValue,
+            }),
             // white text reads well on the saturated value colors
             label: { color: '#fff' },
           }),

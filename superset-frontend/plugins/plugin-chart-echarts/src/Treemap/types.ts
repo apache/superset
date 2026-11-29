@@ -59,6 +59,11 @@ export type EchartsTreemapFormData = QueryFormData & {
   highlightOperator?: EchartsTreemapHighlightOperator;
   /** Value the highlight condition compares against. */
   highlightThreshold?: number | string | null;
+  /**
+   * Time shift such as '1 day ago'. When set with a color metric, the color
+   * is the % change of the color metric from the shifted time range.
+   */
+  timeCompare?: string | null;
 };
 
 export enum EchartsTreemapLabelType {
@@ -111,6 +116,7 @@ export const DEFAULT_FORM_DATA: Partial<EchartsTreemapFormData> = {
   highlightCondition: null,
   highlightOperator: Comparator.GreaterOrEqual,
   highlightThreshold: null,
+  timeCompare: null,
 };
 export interface TreemapSeriesCallbackDataParams extends CallbackDataParams {
   treePathInfo?: TreePathInfo[];

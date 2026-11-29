@@ -61,6 +61,30 @@ const config: ControlPanelConfig = {
         ['groupby'],
         ['metric'],
         ['secondary_metric'],
+        [
+          {
+            name: 'time_compare',
+            config: {
+              type: 'SelectControl',
+              label: t('Color: compare with'),
+              clearable: true,
+              default: null,
+              placeholder: t('No comparison'),
+              choices: [
+                ['1 day ago', t('1 day ago')],
+                ['1 week ago', t('1 week ago')],
+                ['1 month ago', t('1 month ago')],
+              ],
+              description: t(
+                '[optional] Color the cells by the % change of the color ' +
+                  'metric from the same metric in a shifted time range, ' +
+                  'e.g. the close price against 1 day ago. Needs a time ' +
+                  'range filter with both start and end.',
+              ),
+              visibility: hasColorMetric,
+            },
+          },
+        ],
         ['row_limit'],
         ['sort_by_metric'],
         ['adhoc_filters'],
