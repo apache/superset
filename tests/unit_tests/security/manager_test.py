@@ -6707,6 +6707,7 @@ def _write_target_scoping_sm_and_query(
     database.get_default_catalog.return_value = default_catalog
     database.get_default_schema_for_query.return_value = default_schema
     database.db_engine_spec.supports_catalog = default_catalog is not None
+    database.db_engine_spec.case_insensitive_catalogs = False
     database.db_engine_spec.get_catalog_from_engine_params.return_value = None
     if engine is not None:
         database.db_engine_spec.engine = engine
@@ -7289,6 +7290,7 @@ def _corpus_sm_and_query(
     database.db_engine_spec.supports_catalog = (
         default_catalog is not None if supports_catalog is None else supports_catalog
     )
+    database.db_engine_spec.case_insensitive_catalogs = False
     database.db_engine_spec.get_catalog_from_engine_params.return_value = None
     database.db_engine_spec.engine = engine
     query = mocker.MagicMock(
@@ -7951,42 +7953,43 @@ class _PlainSubclassManager(SupersetSecurityManager):
     """
 
 
-@pytest.mark.parametrize(
-    "sm_class",
-    [_EarlyReturnManager, _CustomSecurityManager],
-)
 def test_sql_lab_validation_custom_raise_for_access_keeps_its_semantics(
     mocker: MockerFixture,
     app_context: None,
-    sm_class: type[SupersetSecurityManager],
 ) -> None:
     """
-    A ``SupersetSecurityManager`` subclass that overrides ``raise_for_access``
-    keeps its own semantics: the write or DDL target check adds no refusal on
-    top of it.
+    A ``SupersetSecurityManager`` subclass whose ``raise_for_access`` override
+    does not call through to the built-in check keeps its own semantics: the
+    write or DDL target check adds no refusal on top of it.
     """
     from superset.sqllab.validators import CanAccessQueryValidatorImpl
 
     sm, query = _write_target_scoping_sm_and_query(
-        mocker, "INSERT INTO public.denied VALUES (1)", sm_class=sm_class
+        mocker, "INSERT INTO public.denied VALUES (1)", sm_class=_EarlyReturnManager
     )
     mocker.patch("superset.sqllab.validators.security_manager", sm)
 
     CanAccessQueryValidatorImpl().validate(query)
 
 
-def test_sql_lab_validation_subclass_without_override_checks_write_targets(
+@pytest.mark.parametrize(
+    "sm_class",
+    [_PlainSubclassManager, _CustomSecurityManager],
+)
+def test_sql_lab_validation_subclass_calling_builtin_checks_write_targets(
     mocker: MockerFixture,
     app_context: None,
+    sm_class: type[SupersetSecurityManager],
 ) -> None:
     """
     A ``SupersetSecurityManager`` subclass that does not override
-    ``raise_for_access`` keeps the write or DDL target check.
+    ``raise_for_access``, or whose override calls through to the built-in
+    check, keeps the write or DDL target check.
     """
     from superset.sqllab.validators import CanAccessQueryValidatorImpl
 
     sm, query = _write_target_scoping_sm_and_query(
-        mocker, "INSERT INTO public.denied VALUES (1)", sm_class=_PlainSubclassManager
+        mocker, "INSERT INTO public.denied VALUES (1)", sm_class=sm_class
     )
     mocker.patch("superset.sqllab.validators.security_manager", sm)
 

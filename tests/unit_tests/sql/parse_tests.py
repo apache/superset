@@ -10144,3 +10144,69 @@ def test_get_write_target_tables_exact_default_schema(
         SQLScript(sql, engine).get_write_target_tables(default_schema=default_schema)
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # ``SHOW`` has no write or DDL target.
+        ("SHOW TABLES", "mysql", set()),
+        # ``SELECT ... INTO`` a variable creates no table.
+        ("SELECT 1 INTO @v; DELETE FROM s.t", "mssql", {Table("t", "s")}),
+        # A T-SQL global temporary table is a session object.
+        ("CREATE TABLE ##g (a INT); INSERT INTO ##g VALUES (1)", "mssql", set()),
+        # A ``DELETE`` target that names no ``USING`` source is kept as is.
+        (
+            "DELETE FROM s.t1 USING s.t2 WHERE t1.a = t2.a",
+            "postgresql",
+            {Table("t1", "s")},
+        ),
+        # A ``DELETE`` target naming more than one ``USING`` source is kept.
+        (
+            "DELETE FROM t1 USING s.t1, u.t1 WHERE true",
+            "postgresql",
+            {Table("t1")},
+        ),
+        # A function source in ``USING`` / ``FROM`` has no name to resolve by.
+        (
+            "DELETE FROM s.t USING generate_series(1, 3) g",
+            "postgresql",
+            {Table("t", "s")},
+        ),
+        (
+            "UPDATE a SET c = 1 FROM s.t1 a CROSS APPLY fn(a.x)",
+            "mssql",
+            {Table("t1", "s")},
+        ),
+        # MySQL multi-table ``UPDATE``: an assignment to a tuple or variable is
+        # not a column, and a table assigned twice is returned once.
+        ("UPDATE s.t1 JOIN s.t2 ON t1.a = t2.a SET (a, b) = (1, 2)", "mysql", set()),
+        (
+            "UPDATE s.t1 JOIN s.t2 ON t1.a = t2.a SET t1.a = 1, t1.b = 2, @x = 3",
+            "mysql",
+            {Table("t1", "s")},
+        ),
+    ],
+)
+def test_get_write_target_tables_edge_cases(
+    sql: str,
+    engine: str,
+    expected: set[Table],
+) -> None:
+    """
+    Check write targets of statements whose parsed form holds nodes that are
+    not plain tables or columns.
+    """
+    assert SQLScript(sql, engine).get_write_target_tables() == expected
+
+
+def test_kusto_statement_has_no_write_targets() -> None:
+    """
+    Check that a statement class without a parser model of write targets
+    reports none, and no created or removed table.
+    """
+    statement = KustoKQLStatement(".drop table T", "kustokql")
+
+    assert statement.get_write_target_tables() == set()
+    assert statement.get_created_table_keys(set()) == set()
+    assert statement.get_removed_table_keys() == set()

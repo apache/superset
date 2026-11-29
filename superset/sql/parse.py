@@ -2142,7 +2142,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             nodes = [statement.this]
         keys: set[TableKey] = set()
         for node in map(_unwrap_schema, nodes):
-            if isinstance(node, exp.Table) and node.name:
+            if isinstance(node, exp.Table) and node.name:  # pragma: no branch
                 keys |= self._reference_keys(node, defaults)
         return keys
 
@@ -2158,7 +2158,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         node = _unwrap_schema(node)
         if not isinstance(node, exp.Table) or not node.name:
-            return set()
+            return set()  # pragma: no cover
         if (
             temporary
             and not node.db
@@ -4742,7 +4742,7 @@ def _update_target_nodes(
             unqualified = True
             continue
         if not isinstance(qualifier, exp.Identifier):
-            continue
+            continue  # pragma: no cover
         matches = _find_sources(qualifier, sources, dialect)
         if (
             len(matches) == 1
@@ -4785,7 +4785,7 @@ def _create_existing_object_nodes(statement: exp.Create) -> list[exp.Expression]
         if isinstance(index, exp.Index):
             table = index.args.get("table")
             return [table] if table is not None else []
-        return []
+        return []  # pragma: no cover
     # CREATE OR REPLACE TABLE / VIEW <t>: ``t`` is replaced when it already
     # exists, so it is a candidate target (possibly wrapped in a column-list
     # Schema). A temporary object only ever replaces a temporary object.
