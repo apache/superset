@@ -26,8 +26,13 @@ import {
   D3_FORMAT_OPTIONS,
   D3_TIME_FORMAT_OPTIONS,
   getStandardizedControls,
+  Comparator,
 } from '@superset-ui/chart-controls';
-import { DEFAULT_FORM_DATA, EchartsTreemapColorConvention } from './types';
+import {
+  DEFAULT_FORM_DATA,
+  EchartsTreemapColorConvention,
+  EchartsTreemapHighlightTarget,
+} from './types';
 
 const {
   labelType,
@@ -38,10 +43,14 @@ const {
   colorRange,
   colorConvention,
   showGroupAverage,
+  highlightOperator,
 } = DEFAULT_FORM_DATA;
 
 const hasColorMetric = ({ controls }: ControlPanelsContainerProps) =>
   Boolean(controls?.secondary_metric?.value);
+
+const hasHighlightCondition = (props: ControlPanelsContainerProps) =>
+  hasColorMetric(props) && Boolean(props.controls?.highlight_condition?.value);
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -116,6 +125,61 @@ const config: ControlPanelConfig = {
                   'size metric, next to each group name in the header.',
               ),
               visibility: hasColorMetric,
+            },
+          },
+        ],
+        [
+          {
+            name: 'highlight_condition',
+            config: {
+              type: 'SelectControl',
+              label: t('Highlight condition'),
+              renderTrigger: true,
+              clearable: true,
+              default: null,
+              placeholder: t('No highlight'),
+              choices: [
+                [EchartsTreemapHighlightTarget.Size, t('Size metric')],
+                [EchartsTreemapHighlightTarget.Color, t('Color metric')],
+              ],
+              description: t(
+                'Draw a thick border around the cells whose metric value ' +
+                  'matches the condition below, like the conditional ' +
+                  'formatting of the table chart.',
+              ),
+              visibility: hasColorMetric,
+            },
+          },
+          {
+            name: 'highlight_operator',
+            config: {
+              type: 'SelectControl',
+              label: t('Operator'),
+              renderTrigger: true,
+              clearable: false,
+              default: highlightOperator,
+              choices: [
+                Comparator.GreaterThan,
+                Comparator.GreaterOrEqual,
+                Comparator.LessThan,
+                Comparator.LessOrEqual,
+                Comparator.Equal,
+              ].map(operator => [operator, operator]),
+              visibility: hasHighlightCondition,
+            },
+          },
+          {
+            name: 'highlight_threshold',
+            config: {
+              type: 'TextControl',
+              isFloat: true,
+              label: t('Threshold'),
+              renderTrigger: true,
+              description: t(
+                'Use the same unit as the chosen metric. ' +
+                  'Nothing is highlighted while this is empty.',
+              ),
+              visibility: hasHighlightCondition,
             },
           },
         ],

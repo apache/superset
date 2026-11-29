@@ -28,6 +28,7 @@ import {
   tooltipHtml,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import { Comparator } from '@superset-ui/chart-controls';
 import type { TreemapSeriesNodeItemOption } from 'echarts/types/src/chart/treemap/TreemapSeries';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { TreemapSeriesOption } from 'echarts/charts';
@@ -36,6 +37,8 @@ import {
   EchartsTreemapChartProps,
   EchartsTreemapColorConvention,
   EchartsTreemapFormData,
+  EchartsTreemapHighlightOperator,
+  EchartsTreemapHighlightTarget,
   EchartsTreemapLabelType,
   TreemapSeriesCallbackDataParams,
   TreemapTransformedProps,
@@ -53,6 +56,8 @@ import { getDefaultTooltip } from '../utils/tooltip';
 import { Refs } from '../types';
 import { treeBuilder, TreeNode } from '../utils/treeBuilder';
 import {
+  HIGHLIGHT_BORDER_COLOR,
+  HIGHLIGHT_BORDER_WIDTH,
   NEUTRAL_COLOR,
   formatSigned,
   getConventionColors,
@@ -119,6 +124,45 @@ export function formatGroupHeader(
   colorFormatter: ValueFormatter,
 ): string {
   return `${name}  ${formatSigned(colorFormatter, average)}`;
+}
+
+/**
+ * Threshold of the highlight condition as a number, or undefined when it is
+ * empty or not a number (then nothing is highlighted).
+ */
+export function parseHighlightThreshold(
+  threshold: number | string | null | undefined,
+): number | undefined {
+  if (threshold === null || threshold === undefined || threshold === '') {
+    return undefined;
+  }
+  const value = Number(threshold);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/** Whether a value matches the highlight condition `value <operator> threshold`. */
+export function matchesHighlightCondition(
+  value: number | undefined,
+  operator: EchartsTreemapHighlightOperator | undefined,
+  threshold: number,
+): boolean {
+  if (value === undefined || !Number.isFinite(value)) {
+    return false;
+  }
+  switch (operator) {
+    case Comparator.GreaterThan:
+      return value > threshold;
+    case Comparator.GreaterOrEqual:
+      return value >= threshold;
+    case Comparator.LessThan:
+      return value < threshold;
+    case Comparator.LessOrEqual:
+      return value <= threshold;
+    case Comparator.Equal:
+      return value === threshold;
+    default:
+      return false;
+  }
 }
 
 /**
@@ -275,6 +319,9 @@ export default function transformProps(
     colorConvention = EchartsTreemapColorConvention.Kr,
     labelTemplate,
     showGroupAverage,
+    highlightCondition,
+    highlightOperator,
+    highlightThreshold,
   }: EchartsTreemapFormData = {
     ...DEFAULT_TREEMAP_FORM_DATA,
     ...formData,
@@ -322,6 +369,21 @@ export default function transformProps(
       }
     : formatter;
 
+  // Highlight condition: only with a color metric, and only on leaf cells.
+  const threshold = parseHighlightThreshold(highlightThreshold);
+  const highlightTarget =
+    useColorMetric && threshold !== undefined ? highlightCondition : undefined;
+  const isHighlighted = (treeNode: TreeNode) => {
+    if (!highlightTarget || treeNode.children?.length) {
+      return false;
+    }
+    const value =
+      highlightTarget === EchartsTreemapHighlightTarget.Size
+        ? treeNode.value
+        : treeNode.secondaryValue;
+    return matchesHighlightCondition(value, highlightOperator, threshold!);
+  };
+
   const columnsLabelMap = new Map<string, string[]>();
   const metricLabel = getMetricLabel(metric);
   const groupbyLabels = groupby.map(getColumnLabel);
@@ -357,6 +419,7 @@ export default function transformProps(
         }),
       });
       const newPath = path.concat(name);
+      const highlighted = isHighlighted(treeNode);
       let item: TreemapNodeItem = {
         name,
         value,
@@ -364,9 +427,9 @@ export default function transformProps(
         // used with categorical colors.
         ...(!useColorMetric && { colorSaturation: COLOR_SATURATION }),
         itemStyle: {
-          borderColor: BORDER_COLOR,
+          borderColor: highlighted ? HIGHLIGHT_BORDER_COLOR : BORDER_COLOR,
           color: getNodeColor(treeNode, name),
-          borderWidth: BORDER_WIDTH,
+          borderWidth: highlighted ? HIGHLIGHT_BORDER_WIDTH : BORDER_WIDTH,
           gapWidth: GAP_WIDTH,
         },
         ...(useColorMetric &&
