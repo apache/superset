@@ -23,6 +23,7 @@ import {
   QueryFormData,
   QueryFormMetric,
 } from '@superset-ui/core';
+import { Comparator } from '@superset-ui/chart-controls';
 import type { CallbackDataParams } from 'echarts/types/src/util/types';
 import {
   BaseTransformedProps,
@@ -50,6 +51,19 @@ export type EchartsTreemapFormData = QueryFormData & {
   colorConvention?: EchartsTreemapColorConvention;
   /** Used when labelType is Template. Variables: {name}, {size}, {color}. */
   labelTemplate?: string | null;
+  /** Show the size-weighted average of the color metric in group headers. */
+  showGroupAverage?: boolean;
+  /** Metric checked by the highlight condition. null means no highlight. */
+  highlightCondition?: EchartsTreemapHighlightTarget | null;
+  /** Comparison operator of the highlight condition. */
+  highlightOperator?: EchartsTreemapHighlightOperator;
+  /** Value the highlight condition compares against. */
+  highlightThreshold?: number | string | null;
+  /**
+   * Time shift such as '1 day ago'. When set with a color metric, the color
+   * is the % change of the color metric from the shifted time range.
+   */
+  timeCompare?: string | null;
 };
 
 export enum EchartsTreemapLabelType {
@@ -65,6 +79,21 @@ export enum EchartsTreemapColorConvention {
   /** increase green, decrease red */
   Us = 'us',
 }
+
+export enum EchartsTreemapHighlightTarget {
+  /** the size metric (`metric`) */
+  Size = 'size',
+  /** the color metric (`secondary_metric`) */
+  Color = 'color',
+}
+
+/** Same operator values as the table chart's conditional formatting. */
+export type EchartsTreemapHighlightOperator =
+  | Comparator.GreaterThan
+  | Comparator.GreaterOrEqual
+  | Comparator.LessThan
+  | Comparator.LessOrEqual
+  | Comparator.Equal;
 
 export interface EchartsTreemapChartProps extends ChartProps<EchartsTreemapFormData> {
   formData: EchartsTreemapFormData;
@@ -83,6 +112,11 @@ export const DEFAULT_FORM_DATA: Partial<EchartsTreemapFormData> = {
   colorRange: 5,
   colorConvention: EchartsTreemapColorConvention.Kr,
   labelTemplate: null,
+  showGroupAverage: false,
+  highlightCondition: null,
+  highlightOperator: Comparator.GreaterOrEqual,
+  highlightThreshold: null,
+  timeCompare: null,
 };
 export interface TreemapSeriesCallbackDataParams extends CallbackDataParams {
   treePathInfo?: TreePathInfo[];

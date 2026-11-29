@@ -27,6 +27,10 @@ const US_DECREASE = '#de3c40';
 
 export const DEFAULT_COLOR_RANGE = 5;
 
+/** Border of cells that match the highlight condition (team mockup). */
+export const HIGHLIGHT_BORDER_COLOR = '#FCC700';
+export const HIGHLIGHT_BORDER_WIDTH = 3;
+
 /**
  * Colors for increase / decrease, per convention.
  * - kr: increase red, decrease blue (Korean stock market style)

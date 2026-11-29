@@ -18,23 +18,43 @@
  */
 import {
   buildQueryContext,
+  ComparisonType,
+  ensureIsArray,
   QueryFormData,
   QueryFormOrderBy,
 } from '@superset-ui/core';
+import { isTimeComparison } from '@superset-ui/chart-controls';
 import { buildColumnsOrderBy, applyOrderBy } from '../utils/orderby';
 
 export default function buildQuery(formData: QueryFormData) {
   const { metric, sort_by_metric, groupby = [], row_limit } = formData;
+  const { secondary_metric: colorMetric, time_compare: timeCompare } = formData;
   const orderby: QueryFormOrderBy[] = [];
   if (sort_by_metric && metric) {
     orderby.push([metric, false]);
   }
   orderby.push(...buildColumnsOrderBy(groupby));
 
-  return buildQueryContext(formData, baseQueryObject => [
-    {
+  return buildQueryContext(formData, baseQueryObject => {
+    const queryObject = {
       ...baseQueryObject,
       ...applyOrderBy(orderby, row_limit),
-    },
-  ]);
+    };
+    // Time comparison of the color metric, in the same way as the
+    // "Big Number with Time Period Comparison" chart: the backend runs the
+    // query again with the shifted time range and joins the result on the
+    // groupby columns as `<metric>__<time shift>`. The % change is computed
+    // in transformProps, so no post-processing is added here.
+    if (
+      colorMetric &&
+      timeCompare &&
+      isTimeComparison(
+        { ...formData, comparison_type: ComparisonType.Values },
+        queryObject,
+      )
+    ) {
+      return [{ ...queryObject, time_offsets: ensureIsArray(timeCompare) }];
+    }
+    return [queryObject];
+  });
 }

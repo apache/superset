@@ -27,6 +27,8 @@ import {
   getValueFormatter,
   tooltipHtml,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
+import { Comparator } from '@superset-ui/chart-controls';
 import type { TreemapSeriesNodeItemOption } from 'echarts/types/src/chart/treemap/TreemapSeries';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { TreemapSeriesOption } from 'echarts/charts';
@@ -35,6 +37,8 @@ import {
   EchartsTreemapChartProps,
   EchartsTreemapColorConvention,
   EchartsTreemapFormData,
+  EchartsTreemapHighlightOperator,
+  EchartsTreemapHighlightTarget,
   EchartsTreemapLabelType,
   TreemapSeriesCallbackDataParams,
   TreemapTransformedProps,
@@ -52,6 +56,8 @@ import { getDefaultTooltip } from '../utils/tooltip';
 import { Refs } from '../types';
 import { treeBuilder, TreeNode } from '../utils/treeBuilder';
 import {
+  HIGHLIGHT_BORDER_COLOR,
+  HIGHLIGHT_BORDER_WIDTH,
   NEUTRAL_COLOR,
   formatSigned,
   getConventionColors,
@@ -68,6 +74,8 @@ const COLOR_LEGEND_HEIGHT = 24;
  */
 type TreemapNodeItem = TreemapSeriesNodeItemOption & {
   secondaryValue?: number;
+  /** Size-weighted average of the color metric over the leaves below. */
+  groupAverage?: number;
 };
 
 function getColorValue(
@@ -77,6 +85,104 @@ function getColorValue(
   return typeof data?.secondaryValue === 'number'
     ? data.secondaryValue
     : undefined;
+}
+
+function getGroupAverage(
+  params: TreemapSeriesCallbackDataParams,
+): number | undefined {
+  const data = params.data as TreemapNodeItem | undefined;
+  return typeof data?.groupAverage === 'number' ? data.groupAverage : undefined;
+}
+
+/**
+ * Size-weighted average of the color metric over all leaves under a node:
+ * sum(size * color) / sum(size). Undefined when the size sum is 0.
+ * The summed `secondaryValue` of a group node is not used, because a sum
+ * has no meaning for ratio metrics such as a price change.
+ */
+export function getWeightedAverage(treeNode: TreeNode): number | undefined {
+  let sizeSum = 0;
+  let weightedSum = 0;
+  const visit = (node: TreeNode) => {
+    if (node.children?.length) {
+      node.children.forEach(visit);
+      return;
+    }
+    if (Number.isFinite(node.value) && Number.isFinite(node.secondaryValue)) {
+      sizeSum += node.value;
+      weightedSum += node.value * node.secondaryValue;
+    }
+  };
+  visit(treeNode);
+  return sizeSum === 0 ? undefined : weightedSum / sizeSum;
+}
+
+/**
+ * Group average with a sign and two decimals (e.g. "+0.60", "-2.39"),
+ * independent of the number format used for the cell labels.
+ */
+export function formatGroupAverage(average: number): string {
+  return formatSigned(getNumberFormatter('.2f'), average);
+}
+
+/** Group header with the weighted average, e.g. "Semiconductor  +2.45". */
+export function formatGroupHeader(name: string, average: number): string {
+  return `${name}  ${formatGroupAverage(average)}`;
+}
+
+/**
+ * Threshold of the highlight condition as a number, or undefined when it is
+ * empty or not a number (then nothing is highlighted).
+ */
+export function parseHighlightThreshold(
+  threshold: number | string | null | undefined,
+): number | undefined {
+  if (threshold === null || threshold === undefined || threshold === '') {
+    return undefined;
+  }
+  const value = Number(threshold);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/** Whether a value matches the highlight condition `value <operator> threshold`. */
+export function matchesHighlightCondition(
+  value: number | undefined,
+  operator: EchartsTreemapHighlightOperator | undefined,
+  threshold: number,
+): boolean {
+  if (value === undefined || !Number.isFinite(value)) {
+    return false;
+  }
+  switch (operator) {
+    case Comparator.GreaterThan:
+      return value > threshold;
+    case Comparator.GreaterOrEqual:
+      return value >= threshold;
+    case Comparator.LessThan:
+      return value < threshold;
+    case Comparator.LessOrEqual:
+      return value <= threshold;
+    case Comparator.Equal:
+      return value === threshold;
+    default:
+      return false;
+  }
+}
+
+/**
+ * % change from a previous value: (current - previous) / previous * 100.
+ * NaN when either value is missing or the previous value is 0; such cells
+ * get the neutral color and no color value in labels and tooltips.
+ */
+export function getPercentChange(current: unknown, previous: unknown): number {
+  if (
+    typeof current !== 'number' ||
+    typeof previous !== 'number' ||
+    previous === 0
+  ) {
+    return NaN;
+  }
+  return ((current - previous) / previous) * 100;
 }
 
 /**
@@ -180,6 +286,13 @@ export function formatTooltip({
       formatSigned(colorFormatter ?? numberFormatter, colorValue),
     ]);
   }
+  const groupAverage = getGroupAverage(params);
+  if (colorMetricLabel && groupAverage !== undefined) {
+    rows.push([
+      `${colorMetricLabel} (${t('weighted average')})`,
+      formatGroupAverage(groupAverage),
+    ]);
+  }
   return tooltipHtml(rows, treePath.join(' ▸ '));
 }
 
@@ -225,6 +338,11 @@ export default function transformProps(
     colorRange,
     colorConvention = EchartsTreemapColorConvention.Kr,
     labelTemplate,
+    showGroupAverage,
+    highlightCondition,
+    highlightOperator,
+    highlightThreshold,
+    timeCompare,
   }: EchartsTreemapFormData = {
     ...DEFAULT_TREEMAP_FORM_DATA,
     ...formData,
@@ -246,9 +364,16 @@ export default function transformProps(
   // Color metric: when set, leaf color follows its value (diverging around 0)
   // instead of the categorical color of its name.
   const useColorMetric = Boolean(secondaryMetric);
-  const colorMetricLabel = secondaryMetric
+  const colorMetricName = secondaryMetric
     ? getMetricLabel(secondaryMetric)
     : undefined;
+  // Time comparison: the color value becomes the % change of the color
+  // metric from the shifted time range (`<metric>__<time shift>` column).
+  const timeShift = useColorMetric && timeCompare ? timeCompare : undefined;
+  const colorMetricLabel =
+    colorMetricName && timeShift
+      ? `${colorMetricName} (${t('%% change vs %s', timeShift)})`
+      : colorMetricName;
   const range = normalizeColorRange(colorRange);
   const colorFormatter = getNumberFormatter(numberFormat);
 
@@ -261,18 +386,55 @@ export default function transformProps(
       colorFormatter,
     });
 
+  // Group average header: only meaningful with a color metric.
+  const showAverage = useColorMetric && Boolean(showGroupAverage);
+  const upperLabelFormatter = showAverage
+    ? (params: TreemapSeriesCallbackDataParams) => {
+        const average = getGroupAverage(params);
+        return average === undefined
+          ? formatter(params)
+          : formatGroupHeader(params.name ?? '', average);
+      }
+    : formatter;
+
+  // Highlight condition: only with a color metric, and only on leaf cells.
+  const threshold = parseHighlightThreshold(highlightThreshold);
+  const highlightTarget =
+    useColorMetric && threshold !== undefined ? highlightCondition : undefined;
+  const isHighlighted = (treeNode: TreeNode) => {
+    if (!highlightTarget || treeNode.children?.length) {
+      return false;
+    }
+    const value =
+      highlightTarget === EchartsTreemapHighlightTarget.Size
+        ? treeNode.value
+        : treeNode.secondaryValue;
+    return matchesHighlightCondition(value, highlightOperator, threshold!);
+  };
+
   const columnsLabelMap = new Map<string, string[]>();
   const metricLabel = getMetricLabel(metric);
   const groupbyLabels = groupby.map(getColumnLabel);
-  const treeData = treeBuilder(
-    data,
-    groupbyLabels,
-    metricLabel,
-    colorMetricLabel,
-  );
+  const treeData = timeShift
+    ? treeBuilder(
+        data.map(row => ({
+          ...row,
+          [colorMetricName!]: getPercentChange(
+            row[colorMetricName!],
+            row[`${colorMetricName}__${timeShift}`],
+          ),
+        })),
+        groupbyLabels,
+        metricLabel,
+        colorMetricName,
+      )
+    : treeBuilder(data, groupbyLabels, metricLabel, colorMetricName);
   const labelProps = {
     color: theme.colorText,
   };
+  // Group cells: a light background like a header, so the group name
+  // (dark text) and the value-colored leaves stand out.
+  const GROUP_BG_COLOR = theme.colorFillSecondary;
   const getNodeColor = (treeNode: TreeNode, name: string) => {
     if (!useColorMetric) {
       return colorFn(name, sliceId);
@@ -283,9 +445,6 @@ export default function transformProps(
       ? GROUP_BG_COLOR
       : getDivergingColor(treeNode.secondaryValue, range, colorConvention);
   };
-  // Group cells: a light background like a header, so the group name
-  // (dark text) and the value-colored leaves stand out.
-  const GROUP_BG_COLOR = theme.colorFillSecondary;
   const traverse = (treeNodes: TreeNode[], path: string[]): TreemapNodeItem[] =>
     treeNodes.map(treeNode => {
       const { name: nodeName, value, groupBy } = treeNode;
@@ -296,6 +455,7 @@ export default function transformProps(
         }),
       });
       const newPath = path.concat(name);
+      const highlighted = isHighlighted(treeNode);
       let item: TreemapNodeItem = {
         name,
         value,
@@ -303,21 +463,28 @@ export default function transformProps(
         // used with categorical colors.
         ...(!useColorMetric && { colorSaturation: COLOR_SATURATION }),
         itemStyle: {
-          borderColor: BORDER_COLOR,
+          borderColor: highlighted ? HIGHLIGHT_BORDER_COLOR : BORDER_COLOR,
           color: getNodeColor(treeNode, name),
-          borderWidth: BORDER_WIDTH,
+          borderWidth: highlighted ? HIGHLIGHT_BORDER_WIDTH : BORDER_WIDTH,
           gapWidth: GAP_WIDTH,
         },
         ...(useColorMetric &&
           !treeNode.children?.length && {
-            secondaryValue: treeNode.secondaryValue,
+            // NaN (no previous value in a time comparison) shows no value
+            ...(Number.isFinite(treeNode.secondaryValue) && {
+              secondaryValue: treeNode.secondaryValue,
+            }),
             // white text reads well on the saturated value colors
-            label: { color: '#fff' },
+            label: { color: theme.colorWhite },
           }),
       };
       if (treeNode.children?.length) {
+        const groupAverage = showAverage
+          ? getWeightedAverage(treeNode)
+          : undefined;
         item = {
           ...item,
+          ...(groupAverage !== undefined && { groupAverage }),
           children: traverse(treeNode.children, newPath),
         };
       } else {
@@ -410,7 +577,7 @@ export default function transformProps(
       upperLabel: {
         ...labelProps,
         show: showUpperLabels,
-        formatter,
+        formatter: upperLabelFormatter,
         textBorderColor: 'transparent',
         fontSize: LABEL_FONTSIZE,
       },
