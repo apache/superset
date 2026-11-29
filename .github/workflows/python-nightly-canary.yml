@@ -80,7 +80,7 @@ jobs:
   notify-on-failure:
     needs: unit-tests-next
     if: failure()
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     permissions:
       contents: read
       issues: write
