@@ -1,0 +1,20 @@
+series:
+  id: "sample_sales"
+  name: "Sample Sales"
+  metric: "sales"
+  days: 120
+  seed: 42
+
+detect:
+  method: "robust_zscore"
+  window: 14
+  threshold: 3.5
+  direction: "both"
+  min_points: 7
+
+database:
+  host: "localhost"
+  port: 5432
+  name: "anomaly"
+  user: "YOUR_DB_USER"
+  password: "YOUR_DB_PASSWORD"
