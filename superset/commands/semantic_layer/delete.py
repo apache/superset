@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from functools import partial
 from typing import cast
+from uuid import UUID
 
 import sqlalchemy as sa
 from flask_appbuilder.models.sqla.interface import SQLAInterface
@@ -31,6 +32,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.semantic_layer.exceptions import (
     SemanticDeleteDependentsError,
     SemanticLayerDeleteFailedError,
+    SemanticLayerDeleteViewsExistFailedError,
     SemanticLayerForbiddenError,
     SemanticLayerNotFoundError,
     SemanticViewDeleteFailedError,
@@ -304,6 +306,18 @@ def _dependent_assets(
     )
 
 
+def _layer_view_count(layer_uuid: UUID) -> int:
+    """Count the layer's views from the table, whatever state they are in."""
+    views: sa.Table = SemanticView.__table__  # pylint: disable=no-member
+    return int(
+        db.session.execute(
+            sa.select(sa.func.count())
+            .select_from(views)
+            .where(views.c.semantic_layer_uuid == layer_uuid)
+        ).scalar_one()
+    )
+
+
 def _raise_for_dependents(view_ids: sa.Select) -> None:
     """Best-effort guard; a concurrent chart write can still orphan a view."""
     total: int
@@ -345,11 +359,12 @@ class DeleteSemanticLayerCommand(BaseCommand):
 
         if not current_user_can_modify_object(self._model):
             raise SemanticLayerForbiddenError()
-        _raise_for_dependents(
-            sa.select(SemanticView.id).where(
-                SemanticView.semantic_layer_uuid == self._model.uuid
-            )
-        )
+        # Like a database with datasets, a layer cannot be deleted while it
+        # contains views; their dependents are checked when each view is
+        # deleted. If a view is added after this check, the restrictive foreign
+        # key makes the layer delete fail, so no view is deleted with its layer.
+        if view_count := _layer_view_count(self._model.uuid):
+            raise SemanticLayerDeleteViewsExistFailedError(view_count)
 
 
 class DeleteSemanticViewCommand(BaseCommand):

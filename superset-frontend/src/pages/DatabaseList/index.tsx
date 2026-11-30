@@ -75,9 +75,6 @@ import { DatabaseObject } from 'src/features/databases/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
-import SemanticDeleteBlockers, {
-  SemanticDeleteError,
-} from 'src/features/semanticLayers/SemanticDeleteBlockers';
 import type User from 'src/types/User';
 import {
   databaseLabel,
@@ -134,7 +131,7 @@ type ResolvedSemanticLayerDeletePreview = Exclude<
   { status: 'loading' }
 >;
 
-function SemanticLayerCascadeWarning({
+function SemanticLayerViewsNotice({
   preview,
 }: {
   preview: ResolvedSemanticLayerDeletePreview;
@@ -143,7 +140,7 @@ function SemanticLayerCascadeWarning({
     return (
       <p>
         {t(
-          'Deleting this semantic layer also permanently deletes any semantic views it contains. This cannot be undone. The affected views could not be listed.',
+          'A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed.',
         )}
       </p>
     );
@@ -151,13 +148,12 @@ function SemanticLayerCascadeWarning({
 
   // A reachable layer always has all of its views counted (the layer's perm
   // and its views' perms travel together), so zero means genuinely empty —
-  // never access-filtered. An honest empty message keeps the destructive
-  // warning credible for the layers where it matters.
+  // never access-filtered.
   if (preview.dependentViewCount === 0) {
     return (
       <p>
         {t(
-          'This semantic layer has no dependent semantic views. This cannot be undone.',
+          'This semantic layer contains no semantic views. This cannot be undone.',
         )}
       </p>
     );
@@ -170,15 +166,15 @@ function SemanticLayerCascadeWarning({
     <>
       <p>
         {tn(
-          'This will also permanently delete its %s semantic view. This cannot be undone.',
-          'This will also permanently delete its %s semantic views. This cannot be undone.',
+          'This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first.',
+          'This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first.',
           preview.dependentViewCount,
           preview.dependentViewCount,
         )}
       </p>
       {listedViewCount > 0 && (
         <>
-          <h4>{t('Affected semantic views')}</h4>
+          <h4>{t('Semantic views in this layer')}</h4>
           <List
             split={false}
             size="small"
@@ -436,12 +432,13 @@ function DatabaseList({
   const [slCurrentlyEditing, setSlCurrentlyEditing] = useState<string | null>(
     null,
   );
-  const [slDeleteError, setSLDeleteError] =
-    useState<SemanticDeleteError | null>(null);
   const [slDeleting, setSLDeleting] = useState(false);
   const slDeleteRequest = useRef(0);
   const [slDeletePreview, setSlDeletePreview] =
     useState<SemanticLayerDeletePreview | null>(null);
+  const layerStillHasViews =
+    slDeletePreview?.status === 'loaded' &&
+    slDeletePreview.dependentViewCount > 0;
 
   const [allowUploads, setAllowUploads] = useState<boolean>(false);
   const isAdmin = isUserAdmin(fullUser);
@@ -490,17 +487,16 @@ function DatabaseList({
     [],
   );
 
-  // Deleting a semantic layer cascade-deletes its semantic views, so the
-  // confirmation must say what else is about to be destroyed. If the lookup
-  // fails the modal still opens, with an uncounted warning: the count is an
-  // aid, not a gate on deleting. The generation counter drops stale
+  // A semantic layer cannot be deleted while it contains semantic views, so
+  // the confirmation lists them and blocks the delete, as the database dialog
+  // does for datasets. If the lookup fails the modal still opens: the server
+  // refuses the delete if views remain. The generation counter drops stale
   // resolutions -- without it a slow lookup could reopen a modal the user
   // already dismissed, or replace a newer row's modal with an older one.
   const slDeleteLookupRef = useRef(0);
   const openSemanticLayerDeleteModal = useCallback((item: ConnectionItem) => {
     slDeleteLookupRef.current += 1;
     slDeleteRequest.current += 1;
-    setSLDeleteError(null);
     setSLDeleting(false);
     const lookupId = slDeleteLookupRef.current;
     setSlDeletePreview({ status: 'loading', item });
@@ -821,17 +817,13 @@ function DatabaseList({
     } catch (error) {
       const parsed = await getClientErrorObject(error);
       if (request !== slDeleteRequest.current) return;
-      if (parsed.status === 409) {
-        setSLDeleteError(parsed);
-      } else {
-        addDangerToast(
-          t(
-            'There was an issue deleting %s: %s',
-            item.database_name,
-            parsed.error,
-          ),
-        );
-      }
+      addDangerToast(
+        t(
+          'There was an issue deleting %s: %s',
+          item.database_name,
+          parsed.error,
+        ),
+      );
     } finally {
       if (request === slDeleteRequest.current) setSLDeleting(false);
     }
@@ -1251,10 +1243,7 @@ function DatabaseList({
                 {t('Are you sure you want to delete')}{' '}
                 <b>{slDeletePreview.item.database_name}</b>?
               </p>
-              <SemanticLayerCascadeWarning preview={slDeletePreview} />
-              {slDeleteError && (
-                <SemanticDeleteBlockers error={slDeleteError} />
-              )}
+              <SemanticLayerViewsNotice preview={slDeletePreview} />
             </>
           }
           onConfirm={() => {
@@ -1265,6 +1254,8 @@ function DatabaseList({
             setSlDeletePreview(null);
           }}
           open
+          disablePrimaryButton={layerStillHasViews}
+          disableConfirmationInput={layerStillHasViews}
           title={
             <ModalTitleWithIcon
               icon={<Icons.DeleteOutlined />}

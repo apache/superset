@@ -157,7 +157,13 @@ provisioning is outside this workflow.
 
 ## Deleting semantic sources
 
-Deleting a semantic view, multiple views, or a semantic layer returns HTTP 409
+A semantic layer cannot be deleted while it contains any semantic view, the
+same way a database cannot be deleted while it has datasets. The delete returns
+HTTP 422 with the number of remaining views; delete the views first. The
+database enforces the same rule, so a view added while the layer is being
+deleted makes the delete fail instead of being removed with the layer.
+
+Deleting a semantic view or multiple views returns HTTP 409
 while any affected view is used by a live chart, a live dashboard containing
 that chart or targeting the view in a native filter or display control, or an
 active alert or report schedule. The response includes `total` dependent assets,

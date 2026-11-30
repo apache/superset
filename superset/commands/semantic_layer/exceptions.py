@@ -70,6 +70,25 @@ class SemanticLayerDeleteFailedError(DeleteFailedError):
     message = _("Semantic layer could not be deleted.")
 
 
+class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
+    """A semantic layer still contains semantic views, so it cannot be deleted."""
+
+    status = 422
+
+    def __init__(self, view_count: int) -> None:
+        self.view_count: int = view_count
+        super().__init__(
+            ngettext(
+                "This semantic layer still contains %(count)s semantic view. "
+                "Delete it before deleting the semantic layer.",
+                "This semantic layer still contains %(count)s semantic views. "
+                "Delete them before deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            )
+        )
+
+
 class SemanticViewCreateFailedError(CreateFailedError):
     message = _("Semantic view could not be created.")
 
