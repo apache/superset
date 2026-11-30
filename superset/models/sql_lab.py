@@ -55,6 +55,7 @@ from superset_core.queries.models import (
 
 from superset import security_manager
 from superset.db_engine_specs.base import reuse_discovered_default_schema
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetException,
     SupersetParseError,
@@ -80,6 +81,7 @@ from superset.utils import json
 from superset.utils.core import (
     GenericDataType,
     get_column_name,
+    get_user_id,
     LongText,
     MediumText,
     QueryStatus,
@@ -336,6 +338,22 @@ class Query(
 
         :raises SupersetSecurityException: If the user cannot access the resource
         """
+
+        # Scope result retrieval to the user who ran the query, consistent with
+        # the visibility filter that ``QueryFilter`` applies to the query list
+        # and detail endpoints (``superset/queries/filters.py``): a user without
+        # the ``all_query_access`` permission only reaches their own queries. The
+        # per-table dataset and database checks below still apply to everyone.
+        if self.user_id != get_user_id() and not (
+            security_manager.can_access_all_queries()
+        ):
+            raise SupersetSecurityException(
+                SupersetError(
+                    error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                    message=__("Cannot access the query"),
+                    level=ErrorLevel.ERROR,
+                )
+            )
 
         security_manager.raise_for_access(query=self, force_dataset_match=True)
 
