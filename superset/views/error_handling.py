@@ -37,10 +37,7 @@ from flask_wtf.csrf import CSRFError
 from sqlalchemy import exc
 from werkzeug.exceptions import HTTPException
 
-from superset.commands.database.exceptions import (
-    DatabaseTestConnectionFailedError,
-    DatabaseTestConnectionUnexpectedError,
-)
+from superset.commands.database.exceptions import DatabaseTestConnectionFailedError
 from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -133,10 +130,7 @@ def log_superset_error_exception(
     so it's downgraded the same way.
     """
     if (
-        isinstance(
-            ex,
-            (DatabaseTestConnectionFailedError, DatabaseTestConnectionUnexpectedError),
-        )
+        isinstance(ex, DatabaseTestConnectionFailedError)
         or isinstance(ex, OAuth2RedirectError)
         or (
             isinstance(ex, SupersetErrorsException)
