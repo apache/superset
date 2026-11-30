@@ -281,6 +281,36 @@ def test_window_read_selects_its_ordering_but_sums_only_its_metrics(
     assert result.df.to_dict("records") == [{"m": 7}]
 
 
+def test_window_read_sorted_by_a_time_grained_axis_adds_no_metric(
+    app_context: None,
+) -> None:
+    """A semantic table's time-grained axis is an ad hoc column named after its
+    dimension; sorting by it must not turn the dimension into a metric."""
+    datasource = MagicMock()
+    datasource.get_query_result.return_value = _result(
+        pd.DataFrame({"order_date": ["2024-01-01"], "m": [3]})
+    )
+    query = _window_query(datasource)
+    query.columns = [
+        cast(
+            Any,
+            {
+                "label": "order_date",
+                "sqlExpression": "order_date",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+                "expressionType": "SQL",
+                "isColumnReference": True,
+            },
+        )
+    ]
+    query.orderby = [("order_date", True)]
+
+    _processor(datasource).get_query_result(query)
+
+    assert datasource.get_query_result.call_args.args[0].metrics == ["m"]
+
+
 def test_empty_window_sums_to_zero(app_context: None) -> None:
     datasource = MagicMock()
     datasource.get_query_result.return_value = _result(pd.DataFrame())

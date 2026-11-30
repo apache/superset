@@ -921,9 +921,11 @@ class QueryContextProcessor:
         window.is_window_totals = False
         # Select the metrics the window is ordered by, so the provider orders
         # the same rows the pages show; only the percentage metrics are summed.
-        selected = set(query_object.metric_names) | set(
-            get_column_names_from_columns(query_object.columns)
-        )
+        # Every grouping column counts by its label, ad hoc ones included (a
+        # time-grained axis is an ad hoc column named after its dimension).
+        selected = set(query_object.metric_names) | {
+            get_column_name(column) for column in query_object.columns
+        }
         window.metrics = [
             *(query_object.metrics or []),
             *(
