@@ -953,7 +953,11 @@ class QueryContextProcessor:
                     form_data,
                     cast("BaseDatasource | Query | None", self._qc_datasource),
                     source_columns=[str(column) for column in columns],
-                    keep_unformatted_numeric=is_xlsx,
+                    # ``to_csv`` applies a configured ``float_format`` to the
+                    # numbers it writes, so unformatted columns stay numbers.
+                    keep_unformatted_numeric=(
+                        is_xlsx or "float_format" in current_app.config["CSV_EXPORT"]
+                    ),
                     formatted_positions=formatted_positions,
                     decimal=current_app.config["CSV_EXPORT"].get("decimal", "."),
                 )

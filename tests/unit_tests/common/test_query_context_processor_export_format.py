@@ -819,3 +819,148 @@ def test_unconfigured_table_metric_matches_report(
     assert download_cells["amount"].tolist() == ["1.23M"]
     assert report_cells["amount"].tolist() == ["1.23M"]
     assert download_cells["id"].tolist() == ["1234567.5"]
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_xlsx_download_keeps_unconfigured_table_metric_numeric(
+    app_context: None, viz_type: str
+) -> None:
+    # The SMART_NUMBER default is a CSV concern: in XLSX an unconfigured metric
+    # stays a number cell, so Excel can still sum it and no digits are lost.
+    processor = _make_processor(
+        ChartDataResultFormat.XLSX, {"viz_type": viz_type, "metrics": ["amount"]}
+    )
+    df = pd.DataFrame({"amount": [1234567.5]})
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert _read_xlsx_raw_cell(result, row=2, col=1) == (1234567.5, "n")
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_report_metrics_sharing_a_verbose_name_keep_their_formats(
+    app_context: None,
+) -> None:
+    # A report re-reads the serialized CSV, whose headers are verbose labels;
+    # table() resolves formats from the query's own column names, so two
+    # metrics labelled "Total" are each formatted with their own config.
+    import csv as csv_module
+
+    from superset.charts.client_processing import apply_client_processing
+
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue", "share"],
+        "column_config": {
+            "revenue": {"d3NumberFormat": ",.2f"},
+            "share": {"d3NumberFormat": ".1%"},
+        },
+    }
+    processor = _make_processor(
+        ChartDataResultFormat.CSV,
+        form_data,
+        {"verbose_map": {"revenue": "Total", "share": "Total"}},
+        result_type=ChartDataResultType.POST_PROCESSED,
+    )
+    df = pd.DataFrame({"revenue": [1234.5], "share": [0.125]})
+
+    raw = processor.get_data(df, [GenericDataType.NUMERIC, GenericDataType.NUMERIC])
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.CSV,
+                "data": raw,
+                "colnames": ["revenue", "share"],
+            }
+        ]
+    }
+    data = apply_client_processing(result, form_data, None)["queries"][0]["data"]
+
+    rows = list(csv_module.reader(io.StringIO(data)))
+    assert rows[1] == ["1,234.50", "12.5%"]
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_csv_float_format_applies_to_unconfigured_columns(
+    app_context: None, mocker
+) -> None:
+    # With ``CSV_EXPORT["float_format"]`` set, an unconfigured column is left to
+    # ``to_csv``, which applies it exactly as with the flag off.
+    from flask import current_app
+
+    mocker.patch.dict(current_app.config["CSV_EXPORT"], {"float_format": "%.2f"})
+    processor = _make_processor(ChartDataResultFormat.CSV, {})
+    df = pd.DataFrame({"amount": [19.7999992, 1e-07]})
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    cells = pd.read_csv(io.StringIO(_csv_text(result)), dtype=str)
+    assert cells["amount"].tolist() == ["19.80", "0.00"]
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_unconfigured_numeric_column_matches_between_download_and_report(
+    app_context: None,
+) -> None:
+    # A non-metric numeric column takes the fixed-point fallback on both routes,
+    # not ``1e-07`` from a report and ``0.0000001`` from a download.
+    from superset.charts.client_processing import apply_client_processing
+
+    form_data = {"viz_type": "table", "metrics": ["amount"]}
+    df = pd.DataFrame({"amount": [5.0], "ratio": [1e-07]})
+    coltypes = [GenericDataType.NUMERIC, GenericDataType.NUMERIC]
+
+    download = _make_processor(ChartDataResultFormat.CSV, form_data).get_data(
+        df.copy(), coltypes
+    )
+    report_raw = _make_processor(
+        ChartDataResultFormat.CSV,
+        form_data,
+        result_type=ChartDataResultType.POST_PROCESSED,
+    ).get_data(df.copy(), coltypes)
+    report = apply_client_processing(
+        {
+            "queries": [
+                {
+                    "result_format": ChartDataResultFormat.CSV,
+                    "data": report_raw,
+                    "colnames": ["amount", "ratio"],
+                }
+            ]
+        },
+        form_data,
+        None,
+    )["queries"][0]["data"]
+
+    download_cells = pd.read_csv(io.StringIO(_csv_text(download)), dtype=str)
+    report_cells = pd.read_csv(io.StringIO(report), dtype=str)
+    assert download_cells["ratio"].tolist() == ["0.0000001"]
+    assert report_cells["ratio"].tolist() == ["0.0000001"]
+
+
+@pytest.mark.parametrize(
+    ("currency", "expected"),
+    [("XOF", "-1,234.50 F CFA"), ("XCG", "-1,234.50 Cg.")],
+)
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_suffix_currency_with_space_or_dot_is_not_formula_quoted(
+    app_context: None, currency: str, expected: str
+) -> None:
+    processor = _make_processor(
+        ChartDataResultFormat.CSV,
+        {
+            "column_config": {
+                "amount": {
+                    "d3NumberFormat": ",.2f",
+                    "currencyFormat": {"symbol": currency, "symbolPosition": "suffix"},
+                }
+            }
+        },
+    )
+    df = pd.DataFrame({"amount": [-1234.5]})
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    cells = pd.read_csv(io.StringIO(_csv_text(result)), dtype=str)
+    assert cells["amount"].tolist() == [expected]

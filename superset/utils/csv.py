@@ -66,12 +66,13 @@ def _is_negative_number(value: str) -> bool:
 # The shape of a negative number as the export number formatter renders it: a
 # sign, an optional ``$``, digits with ``,``/``.`` separators, an optional
 # exponent, an optional SI or percent suffix and an optional trailing currency
-# symbol (``-1,234.50``, ``-12.5%``, ``-$0.13``, ``-1.23M``, ``-1,234.50 €``).
+# symbol (``-1,234.50``, ``-12.5%``, ``-$0.13``, ``-1.23M``, ``-1,234.50 €``),
+# which may hold a narrow no-break space or a dot (``F\u202fCFA``, ``Cg.``).
 # Nothing that shape holds an operator, a reference or a function call, so a
 # spreadsheet reads it as a number or as text, never as a formula.
 _FORMATTED_NEGATIVE_NUMBER = re.compile(
     r"-\$?\d[\d,.]*(?:e[+-]?\d+)?[%yzafpnµmkMGBTPEZY]?"
-    r"(?: [^\s\d=+\-@|(){}\[\]<>!&*/^,;:\"'\\%.]{1,5})?"
+    r"(?: (?:[^\s\d=+\-@|(){}\[\]<>!&*/^,;:\"'\\%.]|[\u202f.]){1,5})?"
 )
 
 
