@@ -436,9 +436,11 @@ def _editor_update_chart(mocker: MockerFixture) -> MagicMock:
 def test_update_chart_editor_query_context_foreign_datasource_is_rejected(
     mocker: MockerFixture,
 ) -> None:
-    """An ordinary editor update (no ``query_context_generation``) must keep the
-    stored query context bound to the chart's datasource, like the background
-    save does: otherwise the saved context runs against another datasource."""
+    """Reject an editor update whose query context targets another datasource.
+
+    The background save (``query_context_generation``) already had this check;
+    without it the stored context would run against an unrelated datasource.
+    """
     chart: MagicMock = _editor_update_chart(mocker)
     update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
 
@@ -489,8 +491,7 @@ def test_update_chart_editor_query_context_follows_datasource_change(
     query_context_datasource: dict[str, object],
     allowed: bool,
 ) -> None:
-    """When the same update changes the datasource, the query context must
-    target the new datasource, not the one the chart is leaving."""
+    """Bind the query context to the datasource this update switches to."""
     chart: MagicMock = _editor_update_chart(mocker)
     datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
     datasource.name = "my_semantic_view"

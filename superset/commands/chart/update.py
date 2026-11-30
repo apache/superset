@@ -237,8 +237,9 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self, exceptions: list[ValidationError]
     ) -> None:
         """
-        Ensure a submitted query context targets the chart's effective
-        datasource: the one this update selects, or else the chart's own.
+        Ensure a submitted query context targets the effective datasource.
+
+        That is the datasource this update selects, or else the chart's own.
         """
         if not self._model:
             return
