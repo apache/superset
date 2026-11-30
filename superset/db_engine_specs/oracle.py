@@ -16,13 +16,18 @@
 # under the License.
 import re
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Optional, TYPE_CHECKING
 
 from sqlalchemy import types
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.utils.core import GenericDataType
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine.reflection import Inspector
+
+    from superset.models.core import Database
 
 
 class OracleEngineSpec(BaseEngineSpec):
@@ -106,6 +111,15 @@ class OracleEngineSpec(BaseEngineSpec):
         TimeGrain.QUARTER: "TRUNC(CAST({col} as DATE), 'Q')",
         TimeGrain.YEAR: "TRUNC(CAST({col} as DATE), 'YEAR')",
     }
+
+    @classmethod
+    def get_materialized_view_names(
+        cls,
+        database: "Database",
+        inspector: "Inspector",
+        schema: str | None,
+    ) -> set[str]:
+        return set(inspector.get_materialized_view_names(schema))
 
     @classmethod
     def convert_dttm(
