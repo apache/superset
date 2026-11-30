@@ -41,10 +41,12 @@ jest.mock('@superset-ui/core/components', () => ({
     options,
     value,
     onChange,
+    placeholder,
   }: {
     options: { value: string; label: string }[];
     value: string[];
     onChange: (value: string[]) => void;
+    placeholder: string;
   }) => (
     <>
       <select
@@ -64,6 +66,7 @@ jest.mock('@superset-ui/core/components', () => ({
         ))}
       </select>
       <output data-test="selection">{JSON.stringify(value)}</output>
+      <output data-test="placeholder">{placeholder}</output>
     </>
   ),
 }));
@@ -192,6 +195,25 @@ test('lists and publishes the values of a semantic view dimension', async () => 
     column: 'region',
     values: ['north'],
   });
+});
+
+test('says why an outdated semantic view selection has no options', async () => {
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    response: new Response(),
+    json: { result: [], suggestions_status: 'unavailable_versioned_view' },
+  });
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{ semanticViewId: 4, column: 'region' }}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByTestId('placeholder')).toHaveTextContent(
+      'the semantic view has changed',
+    ),
+  );
 });
 
 test('preserves selection on prop edits and applies defaults on a new source', () => {

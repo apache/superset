@@ -79,7 +79,13 @@ function FilterSelect({
     draftToken ?? null,
     versionUuid ?? null,
   ]);
-  const [fetched, setFetched] = useState<{ key: string; values: string[] }>({
+  const [fetched, setFetched] = useState<{
+    key: string;
+    values: string[];
+    // A versioned semantic view answers an outdated selection version with
+    // no options rather than an error.
+    unavailable?: boolean;
+  }>({
     key: optionsKey,
     values: [],
   });
@@ -100,6 +106,8 @@ function FilterSelect({
           setFetched({
             key: optionsKey,
             values: strings(json?.result).filter(value => value !== 'null'),
+            unavailable:
+              json?.suggestions_status === 'unavailable_versioned_view',
           });
         }
       })
@@ -167,7 +175,11 @@ function FilterSelect({
         ariaLabel={column || t('Filter')}
         mode="multiple"
         allowClear
-        placeholder={t('All')}
+        placeholder={
+          fetched.key === optionsKey && fetched.unavailable
+            ? t('Options unavailable: the semantic view has changed')
+            : t('All')
+        }
         options={options}
         value={selected}
         onChange={value => {
