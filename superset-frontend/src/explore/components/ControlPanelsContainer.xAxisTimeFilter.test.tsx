@@ -198,3 +198,25 @@ test('a filter on the declined x-axis clears the declined x-axis', async () => {
   });
   expect(screen.queryByText(PROMPT_TITLE)).not.toBeInTheDocument();
 });
+
+test("a dashboard's filter on the declined x-axis keeps the declined x-axis", async () => {
+  const props = getProps('ds', 'ds', [
+    {
+      clause: 'WHERE',
+      expressionType: 'SIMPLE',
+      operator: 'TEMPORAL_RANGE',
+      subject: 'ds',
+      comparator: '2004-03-01T00:00:00 : 2004-04-01T00:00:00',
+      isExtra: true,
+    },
+  ]);
+  render(<ControlPanelsContainer {...props} />, { useRedux: true });
+
+  expect(
+    await screen.findAllByTestId('collapsible-control-panel-header'),
+  ).not.toHaveLength(0);
+  expect(screen.queryByText(PROMPT_TITLE)).not.toBeInTheDocument();
+  expect(
+    calledFor(props.actions.setControlValue, 'x_axis_time_filter_declined'),
+  ).toEqual([]);
+});

@@ -1201,6 +1201,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
     append_filters: list[QueryObjectFilterClause] | None,
     datasource: Any,
     chart_form_data: dict[str, Any] | None,
+    append_adhoc_filters: list[AdhocFilterClause] | None = None,
 ) -> tuple[list[AdhocFilterClause], AdhocFilterClause | None, bool]:
     """Return the temporal adhoc filters a time range applies to.
 
@@ -1211,6 +1212,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
 
     :param chart_form_data: the chart's form data when ``form_data`` is a
         query of a chart data request, which lacks the x-axis
+    :param append_adhoc_filters: the dashboard's adhoc filters appended as extra
     :returns: the targets, the time filter an override re-subjects, and whether
         the targets are scoped (otherwise every target is re-subjected)
     """
@@ -1221,6 +1223,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
         get_chart_time_scope,
         get_column_identifiers,
         get_column_types,
+        get_own_filter_columns,
         get_time_column_filter,
         select_time_range_filters,
     )
@@ -1230,11 +1233,18 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
     chart_filters: object = (
         chart_extra.get("filters") if isinstance(chart_extra, dict) else None
     )
+    chart_adhoc_filters: object = (
+        chart_extra.get("adhoc_filters") if isinstance(chart_extra, dict) else None
+    )
     chart["extra_form_data"] = {
         "filters": [
             *(append_filters if isinstance(append_filters, list) else []),
             *(chart_filters if isinstance(chart_filters, list) else []),
-        ]
+        ],
+        "adhoc_filters": [
+            *(append_adhoc_filters if isinstance(append_adhoc_filters, list) else []),
+            *(chart_adhoc_filters if isinstance(chart_adhoc_filters, list) else []),
+        ],
     }
     time_column: object = (
         granularity_sqla_override
@@ -1254,7 +1264,14 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
         time_column if isinstance(time_column, str) else None,
         datasource,
         chart.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
-        {name for names in identifiers for name in names},
+        get_own_filter_columns(
+            (
+                (subject, bool(filter_.get("isExtra")))
+                for filter_, subject in zip(temporal_filters, subjects, strict=True)
+                if subject is not None
+            ),
+            chart["extra_form_data"],
+        ),
     )
     indices, _inserts = select_time_range_filters(
         identifiers, scope, time_range or NO_TIME_RANGE
@@ -1360,6 +1377,7 @@ def merge_extra_form_data(  # noqa: C901
         append_filters,
         datasource,
         chart_form_data,
+        append_adhoc_filters,
     )
     for temporal_filter in targets:
         _update_existing_temporal_filter(

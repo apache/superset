@@ -27,6 +27,7 @@ import pytest
 from superset.common.utils.time_range_utils import (
     get_column_identifiers,
     get_column_types,
+    get_own_filter_columns,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
@@ -737,6 +738,43 @@ def test_resolve_axis_column_doubts_sql_keywords_that_name_columns(
     ) == ("created_at")
 
 
+_CROSS_DS = {"filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "2004 : 2005"}]}
+
+
+@pytest.mark.parametrize(
+    ("filters", "extra_form_data", "expected"),
+    [
+        # a cross-filter appended as extra is not the chart's own filter
+        ([("updated_at", False), ("ds", True)], _CROSS_DS, {"updated_at"}),
+        # a saved filter on the cross-filtered column is
+        ([("ds", False), ("ds", True)], _CROSS_DS, {"ds"}),
+        # rebuilt: the rewrite marked the saved filter extra, one is still own
+        ([("ds", True), ("ds", True)], _CROSS_DS, {"ds"}),
+        # an appended adhoc filter is not own either
+        (
+            [("ds", True)],
+            {
+                "adhoc_filters": [
+                    {
+                        "expressionType": "SIMPLE",
+                        "operator": "TEMPORAL_RANGE",
+                        "subject": "ds",
+                    }
+                ]
+            },
+            set(),
+        ),
+        # an extra filter the dashboard did not append counts (none to subtract)
+        ([("ds", True)], None, {"ds"}),
+    ],
+)
+def test_own_filter_columns_exclude_what_the_dashboard_appends(
+    filters: list[tuple[str, bool]], extra_form_data: object, expected: set[str]
+) -> None:
+    """Only the chart's own temporal filters answer its declined x-axis."""
+    assert get_own_filter_columns(filters, extra_form_data) == expected
+
+
 def _explore_dataset() -> object:
     from types import SimpleNamespace
 
@@ -811,6 +849,22 @@ def _adhoc_time_filter(subject: str) -> dict[str, str]:
             },
             {
                 "known": True,
+                "columns": ["created_at", "ds"],
+                "time_column": None,
+                "axis_time_column": "created_at",
+            },
+        ),
+        # a dashboard's extra filter on the declined x-axis is not its own
+        (
+            {
+                "x_axis": "created_at",
+                "x_axis_time_filter_declined": "created_at",
+                "adhoc_filters": [
+                    {**_adhoc_time_filter("created_at"), "isExtra": True}
+                ],
+            },
+            {
+                "known": False,
                 "columns": ["created_at", "ds"],
                 "time_column": None,
                 "axis_time_column": "created_at",

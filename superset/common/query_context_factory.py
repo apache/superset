@@ -28,6 +28,7 @@ from superset.common.utils.time_range_utils import (
     get_chart_time_scope,
     get_column_identifiers,
     get_column_types,
+    get_own_filter_columns,
     get_time_column_filter,
     get_usable_axis_column,
     select_time_range_filters,
@@ -349,12 +350,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 x_axis,
                 get_column_types(datasource),
                 (form_data or {}).get("x_axis_time_filter_declined"),
-                {
-                    identifier
-                    for filter_ in query_object.filter
-                    if filter_["op"] == "TEMPORAL_RANGE"
-                    for identifier in get_column_identifiers(filter_["col"])
-                },
+                get_own_filter_columns(
+                    (
+                        (filter_["col"], bool(filter_.get("isExtra")))
+                        for filter_ in query_object.filter
+                        if filter_["op"] == "TEMPORAL_RANGE"
+                    ),
+                    (form_data or {}).get("extra_form_data"),
+                ),
             )
             is None
         )
@@ -550,6 +553,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         identifiers: list[tuple[str, ...]] = [
             get_column_identifiers(f["col"]) for f in temporal_filters
         ]
+        # Recorded for the time comparison, which sees the rewritten filters.
+        query_object.time_range_filter_columns = frozenset(
+            get_own_filter_columns(
+                ((f["col"], bool(f.get("isExtra"))) for f in temporal_filters),
+                extra,
+            )
+        )
         scope = get_chart_time_scope(
             form_data,
             time_range,
@@ -559,7 +569,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             else None,
             datasource,
             form_data.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
-            {name for names in identifiers for name in names},
+            query_object.time_range_filter_columns,
         )
         indices, inserts = select_time_range_filters(identifiers, scope, time_range)
         targets: list[QueryObjectFilterClause] = [temporal_filters[i] for i in indices]

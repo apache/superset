@@ -334,13 +334,18 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const canRecordDeclinedXAxis = Boolean(
     props.controls.x_axis_time_filter_declined,
   );
-  const hasXAxisTimeFilter = Boolean(
-    adhoc_filters?.some(
+  const xAxisTimeFilters =
+    adhoc_filters?.filter(
       filter =>
         filter.expressionType === 'SIMPLE' &&
         filter.operator === Operators.TemporalRange &&
         filter.subject === x_axis,
-    ),
+    ) ?? [];
+  const hasXAxisTimeFilter = xAxisTimeFilters.length > 0;
+  // A dashboard's filter (a cross-filter appended as extra) is not the
+  // chart's own, so it does not answer the offer to add one.
+  const hasOwnXAxisTimeFilter = xAxisTimeFilters.some(
+    filter => !filter.isExtra,
   );
 
   const previousXAxis = usePrevious(x_axis);
@@ -416,10 +421,10 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       ((previousXAxis !== undefined &&
         x_axis !== previousXAxis &&
         declinedXAxis !== x_axis) ||
-        (declinedXAxis === x_axis && hasXAxisTimeFilter))
+        (declinedXAxis === x_axis && hasOwnXAxisTimeFilter))
     ) {
-      // A new x-axis is offered its time filter again, and a filter added on
-      // the declined x-axis answers the offer.
+      // A new x-axis is offered its time filter again, and a filter of the
+      // chart's own added on the declined x-axis answers the offer.
       setControlValue('x_axis_time_filter_declined', undefined, undefined, {
         programmatic: true,
       });
@@ -427,7 +432,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   }, [
     canRecordDeclinedXAxis,
     declinedXAxis,
-    hasXAxisTimeFilter,
+    hasOwnXAxisTimeFilter,
     previousXAxis,
     setControlValue,
     x_axis,

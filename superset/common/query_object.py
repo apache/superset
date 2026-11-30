@@ -225,11 +225,13 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         # Where a time range lands (#39681), set by the query context factory:
         # the chart's form data x-axis and the x-axis whose filter its author
         # declined, whether ``granularity`` was inferred rather than chosen,
-        # and the identifiers of the filters that took ``time_range``.
+        # the identifiers of the filters that took ``time_range``, and the
+        # columns of the chart's own temporal filters (not a dashboard's).
         self.x_axis: Column | None = None
         self.x_axis_time_filter_declined: str | None = None
         self.granularity_inferred: bool = False
         self.time_range_targets: frozenset[str] | None = None
+        self.time_range_filter_columns: frozenset[str] | None = None
         self._rename_deprecated_fields(kwargs)
         self._move_deprecated_extra_fields(kwargs)
 

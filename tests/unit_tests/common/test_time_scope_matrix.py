@@ -260,9 +260,13 @@ class Case:
 
     @property
     def axis_column(self) -> str | None:
-        """The usable x-axis column: a declined x-axis with its own filter counts."""
+        """The usable x-axis column: a declined x-axis with its own filter counts.
+
+        Its own filter is one the chart saved: a cross-filter the dashboard
+        appends on that column does not count.
+        """
         if self.axis.declined and self.axis.value in {
-            flt["col"] for flt in self.query()["filters"]
+            flt["col"] for flt in self.query()["filters"] if not flt.get("isExtra")
         }:
             return self.axis.value
         return self.axis.axis_column
@@ -724,6 +728,13 @@ ROWS: list[Row] = [
     ("M5d filtered", "created_at declined", "none",
      [("created_at", NF), ("updated_at", R2)], "native", False,
      [("created_at", R), ("updated_at", R2)], None, {}),
+    # a cross-filter on a declined x-axis is not its own filter: every time
+    # filter takes the bucket, as every one takes a plain dashboard range
+    ("M5d cross", "created_at declined", "none", [("updated_at", R2)], "sunburst",
+     False, [("updated_at", B), ("created_at", B)], None, {}),
+    ("M5d filtered cross", "created_at declined", "none",
+     [("created_at", NF), ("updated_at", R2)], "sunburst", False,
+     [("created_at", B), ("updated_at", R2), ("created_at", B)], None, {}),
     ("M5u", "created_at", "none", [("updated_at", R2)], "native", False,
      [("created_at", R), ("updated_at", R2)], None, {}),
     ("M6", "categorical", "none", [("created_at", NF), ("updated_at", R2)],

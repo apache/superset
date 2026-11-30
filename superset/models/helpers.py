@@ -2283,6 +2283,23 @@ def _is_compared(flt: QueryObjectFilterClause, query_object: QueryObject) -> boo
     )
 
 
+def _own_filter_columns(query_object: QueryObject) -> frozenset[str]:
+    """The columns of the chart's own temporal filters, as the factory found them.
+
+    Without that record, those of every temporal filter.
+    """
+    # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
+    recorded: object = getattr(query_object, "time_range_filter_columns", None)
+    if isinstance(recorded, frozenset):
+        return recorded
+    return frozenset(
+        identifier
+        for flt in query_object.filter
+        if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+        for identifier in get_column_identifiers(flt["col"])
+    )
+
+
 def _compared_axis_column(
     query_object: QueryObject, column_types: dict[str, bool]
 ) -> str | None:
@@ -2297,12 +2314,7 @@ def _compared_axis_column(
         getattr(query_object, "x_axis", None),
         column_types,
         getattr(query_object, "x_axis_time_filter_declined", None),
-        {
-            identifier
-            for flt in query_object.filter
-            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
-            for identifier in get_column_identifiers(flt["col"])
-        },
+        _own_filter_columns(query_object),
     )
     if column is not None and any(
         _is_compared(flt, query_object) and column in get_column_identifiers(flt["col"])

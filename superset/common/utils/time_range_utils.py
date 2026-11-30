@@ -16,7 +16,8 @@
 # under the License.
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -70,7 +71,14 @@ def get_time_range_from_filters(
             x_axis,
             column_types or {},
             declined,
-            {c for f in temporal_filters for c in get_column_identifiers(f.get("col"))},
+            # Without a time range nothing is rewritten yet: extra filters are
+            # the dashboard's, not the chart's own.
+            {
+                c
+                for f in temporal_filters
+                if not f.get("isExtra")
+                for c in get_column_identifiers(f.get("col"))
+            },
         )
         if base_axes
         else None
@@ -436,6 +444,44 @@ def _token_columns(
     return names
 
 
+def get_own_filter_columns(
+    filters: Iterable[tuple[object, bool]], extra_form_data: object
+) -> set[str]:
+    """Return the columns of a chart's own ``TEMPORAL_RANGE`` filters.
+
+    Those are its filters but the ones a dashboard appends: for each temporal
+    filter of ``extra_form_data`` (a cross-filter), one extra filter on the
+    same column is not the chart's own. ``extra_form_data`` is an input the
+    time range rewrite never changes, so the columns are the same when a query
+    is rebuilt from its rewritten filters, which the rewrite may mark extra.
+
+    :param filters: the column and the ``isExtra`` flag of each of the chart's
+        ``TEMPORAL_RANGE`` filters
+    :param extra_form_data: the dashboard's extra form data, if any
+    """
+    appended: Counter[tuple[str, ...]] = Counter()
+    if isinstance(extra_form_data, Mapping):
+        for key, column_key, operator_key in (
+            ("filters", "col", "op"),
+            ("adhoc_filters", "subject", "operator"),
+        ):
+            entries: object = extra_form_data.get(key)
+            for entry in entries if isinstance(entries, list) else []:
+                if (
+                    isinstance(entry, Mapping)
+                    and entry.get(operator_key) == FilterOperator.TEMPORAL_RANGE
+                ):
+                    appended[get_column_identifiers(entry.get(column_key))] += 1
+    columns: set[str] = set()
+    for column, is_extra in filters:
+        identifiers: tuple[str, ...] = get_column_identifiers(column)
+        if is_extra and appended[identifiers] > 0:
+            appended[identifiers] -= 1
+        else:
+            columns.update(identifiers)
+    return columns
+
+
 def get_usable_axis_column(
     axis: object,
     column_types: Mapping[str, bool],
@@ -447,7 +493,8 @@ def get_usable_axis_column(
     ``declined`` is the ``x_axis_time_filter_declined`` form data value: the
     x-axis for which the author answered No when Explore offered to add it to
     the filters list. The answer no longer matters once the chart has a
-    ``TEMPORAL_RANGE`` filter on the x-axis, among ``filter_columns``.
+    ``TEMPORAL_RANGE`` filter of its own on the x-axis, among
+    ``filter_columns`` (see ``get_own_filter_columns``).
     """
     axis_column: str | None = resolve_axis_column(axis, column_types)
     axis_names: tuple[str, ...] = (
@@ -621,6 +668,8 @@ def get_explore_time_scope(
         if isinstance(filter_, Mapping)
         and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE
         and filter_.get("expressionType") == "SIMPLE"
+        # Explore appends the dashboard's filters as extra: not the chart's own.
+        and not filter_.get("isExtra")
         for identifier in get_column_identifiers(filter_.get("subject"))
     }
     subject: object = form_data.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT)
