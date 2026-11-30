@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -256,53 +257,31 @@ def test_get_url_params(test_client, login_as_admin, chart_id):
     }
 
 
-def test_granularity_sqla_override_updates_temporal_range_filter_subject(
-    test_client, login_as_admin, chart_id, admin_id, dataset
-):
-    """
-    Test that extra_form_data.granularity_sqla overrides TEMPORAL_RANGE filter subject.
+def _temporal_filter(subject: str, comparator: str) -> dict[str, str]:
+    return {
+        "clause": "WHERE",
+        "comparator": comparator,
+        "expressionType": "SIMPLE",
+        "operator": "TEMPORAL_RANGE",
+        "subject": subject,
+    }
 
-    The flow is:
-    1. Chart has TEMPORAL_RANGE adhoc filters on various columns
-    2. Dashboard applies Time Column native filter selecting 'year' via extra_form_data
-    3. Explore API processes form_data through merge_extra_filters/merge_extra_form_data
-    4. All TEMPORAL_RANGE filter subjects should be updated to 'year'
-    """
 
+def _explore_with_time_column_override(
+    test_client, chart_id, admin_id, dataset, adhoc_filters, key
+) -> dict[str, Any]:
+    """Return Explore's form data for a chart under a Time Column override."""
     form_data_with_temporal_filter = {
         "datasource": f"{dataset.id}__{dataset.type}",
         "viz_type": "country_map",
         "time_range": "Last week",
-        "adhoc_filters": [
-            {
-                "clause": "WHERE",
-                "comparator": "No filter",
-                "expressionType": "SIMPLE",
-                "operator": "TEMPORAL_RANGE",
-                "subject": "some_other_time_col",
-            },
-            {
-                "clause": "WHERE",
-                "comparator": "foo",
-                "expressionType": "SIMPLE",
-                "operator": "==",
-                "subject": "non_temporal_col",
-            },
-            {
-                "clause": "WHERE",
-                "comparator": "Last year",
-                "expressionType": "SIMPLE",
-                "operator": "TEMPORAL_RANGE",
-                "subject": "another_time_col",
-            },
-        ],
+        "adhoc_filters": adhoc_filters,
         "extra_form_data": {
             "granularity_sqla": "year",
             "time_range": "Last month",
         },
     }
-
-    test_form_data_key = f"test_granularity_override_key_{chart_id}_{dataset.id}"
+    test_form_data_key = f"{key}_{chart_id}_{dataset.id}"
     entry: TemporaryExploreState = {
         "owner": admin_id,
         "datasource_id": dataset.id,
@@ -311,38 +290,92 @@ def test_granularity_sqla_override_updates_temporal_range_filter_subject(
         "form_data": json.dumps(form_data_with_temporal_filter),
     }
     cache_manager.explore_form_data_cache.set(test_form_data_key, entry)
-
     try:
         resp = test_client.get(
             f"api/v1/explore/?form_data_key={test_form_data_key}"
             f"&datasource_id={dataset.id}&datasource_type={dataset.type}"
         )
         assert resp.status_code == 200
-
-        data = json.loads(resp.data.decode("utf-8"))
-        result = data.get("result")
-        form_data = result["form_data"]
-
-        adhoc_filters = form_data.get("adhoc_filters", [])
-        temporal_range_filters = [
-            f
-            for f in adhoc_filters
-            if f.get("operator") == "TEMPORAL_RANGE"
-            and f.get("expressionType") == "SIMPLE"
-        ]
-
-        assert len(temporal_range_filters) == 2, "Expected two TEMPORAL_RANGE filters"
-        for temporal_filter in temporal_range_filters:
-            assert temporal_filter["subject"] == "year", (
-                "Time Column native filter (granularity_sqla) should override "
-                "TEMPORAL_RANGE filter subject for all matching filters"
-            )
-
-        non_temporal_filters = [f for f in adhoc_filters if f.get("operator") == "=="]
-        assert len(non_temporal_filters) == 1
-        assert non_temporal_filters[0]["subject"] == "non_temporal_col"
-
-        assert form_data["time_range"] == "Last month"
-        assert form_data.get("granularity") == "year"
+        return json.loads(resp.data.decode("utf-8"))["result"]["form_data"]
     finally:
         cache_manager.explore_form_data_cache.delete(test_form_data_key)
+
+
+def _filter_subjects(form_data: dict[str, Any]) -> list[tuple[str, str, Any]]:
+    return [
+        (f["operator"], f["subject"], f.get("comparator"))
+        for f in form_data.get("adhoc_filters", [])
+        if f.get("expressionType") == "SIMPLE"
+    ]
+
+
+def test_granularity_sqla_override_updates_temporal_range_filter_subject(
+    test_client, login_as_admin, chart_id, admin_id, dataset
+):
+    """
+    A Time Column override re-subjects the chart's time filter only.
+
+    The flow is:
+    1. Chart has TEMPORAL_RANGE adhoc filters on columns other than the
+       dataset's datetime column ``year``, and no x-axis
+    2. Dashboard applies Time Column native filter selecting 'year' via extra_form_data
+    3. Explore API processes form_data through merge_extra_filters/merge_extra_form_data
+    4. The chart's time filter, the one the override replaces (an x-axis filter,
+       else a filter on the Time Column, else the first TEMPORAL_RANGE filter;
+       see get_time_column_filter), takes the subject 'year' and the dashboard
+       range; the other TEMPORAL_RANGE filter keeps its own subject and range
+    """
+    form_data = _explore_with_time_column_override(
+        test_client,
+        chart_id,
+        admin_id,
+        dataset,
+        [
+            _temporal_filter("some_other_time_col", "No filter"),
+            {
+                "clause": "WHERE",
+                "comparator": "foo",
+                "expressionType": "SIMPLE",
+                "operator": "==",
+                "subject": "non_temporal_col",
+            },
+            _temporal_filter("another_time_col", "Last year"),
+        ],
+        "test_granularity_override_key",
+    )
+
+    assert _filter_subjects(form_data) == [
+        ("TEMPORAL_RANGE", "year", "Last month"),
+        ("==", "non_temporal_col", "foo"),
+        ("TEMPORAL_RANGE", "another_time_col", "Last year"),
+    ]
+    assert form_data["time_range"] == "Last month"
+    assert form_data.get("granularity") == "year"
+
+
+def test_granularity_sqla_override_replaces_the_time_column_filter(
+    test_client, login_as_admin, chart_id, admin_id, dataset
+):
+    """
+    A filter on the Time Column itself is the chart's time filter.
+
+    It takes the dashboard range, and the first TEMPORAL_RANGE filter, on
+    another column, keeps its own subject and range.
+    """
+    form_data = _explore_with_time_column_override(
+        test_client,
+        chart_id,
+        admin_id,
+        dataset,
+        [
+            _temporal_filter("another_time_col", "Last year"),
+            _temporal_filter("year", "No filter"),
+        ],
+        "test_granularity_override_time_column_key",
+    )
+
+    assert _filter_subjects(form_data) == [
+        ("TEMPORAL_RANGE", "another_time_col", "Last year"),
+        ("TEMPORAL_RANGE", "year", "Last month"),
+    ]
+    assert form_data.get("granularity") == "year"
