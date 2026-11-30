@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 
@@ -32,6 +32,8 @@ from superset.superset_typing import Column
 from superset.utils.core import (
     FilterOperator,
     get_base_axis_columns,
+    get_x_axis_label,
+    is_adhoc_column,
 )
 from superset.utils.date_parser import get_since_until
 
@@ -40,14 +42,16 @@ def get_time_range_from_filters(
     time_range: str | None,
     filters: Sequence[Mapping[str, object]] | None,
     columns: list[Column] | None,
-    temporal_columns: Collection[str] | None = None,
+    x_axis: object = None,
+    column_types: Mapping[str, bool] | None = None,
+    declined: object = None,
 ) -> str:
     """Select the original range expression without evaluating relative dates.
 
-    The x-axis takes the range that targets it, by label, then by expression,
-    then by a datetime column its expression reads. A temporal x-axis without
-    one has no range. Without an x-axis, or with one that reads none of
-    ``temporal_columns``, the first temporal range is used.
+    An x-axis whose datetime column is known (see ``get_usable_axis_column``)
+    takes the range of a filter on it, by label, expression or that column,
+    and has no range without one. Otherwise the filter on the x-axis label is
+    used, else the first temporal range.
     """
     if time_range is not None:
         return time_range
@@ -60,19 +64,28 @@ def get_time_range_from_filters(
     if not temporal_filters:
         return NO_TIME_RANGE
     base_axes: list[Column] = get_base_axis_columns(columns)
-    if not base_axes:
-        return cast(str, temporal_filters[0].get("val"))
-    axis_columns: tuple[str, ...] = (
-        get_axis_temporal_columns(base_axes[0], temporal_columns)
-        if temporal_columns is not None
-        else ()
+    axis_column: str | None = (
+        get_usable_axis_column(x_axis, column_types or {}, declined)
+        if base_axes
+        else None
     )
-    for identifier in (*get_column_identifiers(base_axes[0]), *axis_columns):
+    if axis_column is None:
+        x_axis_label: str | None = get_x_axis_label(columns)
+        return cast(
+            str,
+            next(
+                (f for f in temporal_filters if f.get("col") == x_axis_label),
+                temporal_filters[0],
+            ).get("val"),
+        )
+    for identifier in (
+        *get_column_identifiers(base_axes[0]),
+        *get_column_identifiers(x_axis),
+        axis_column,
+    ):
         for filter_ in temporal_filters:
             if identifier in get_column_identifiers(filter_.get("col")):
                 return cast(str, filter_.get("val"))
-    if temporal_columns is not None and not axis_columns:
-        return cast(str, temporal_filters[0].get("val"))
     return NO_TIME_RANGE
 
 
@@ -80,13 +93,27 @@ def get_column_identifiers(column: object) -> tuple[str, ...]:
     """Return the names a column is referenced by: its label, then expression."""
     if isinstance(column, str):
         return (column,)
-    if isinstance(column, Mapping):
+    if is_adhoc_column(column):  # type: ignore[arg-type]
         return tuple(
             value
             for key in ("label", "sqlExpression")
-            if isinstance(value := column.get(key), str) and value
+            if isinstance(value := cast(Mapping[str, object], column).get(key), str)
+            and value
         )
     return ()
+
+
+def get_column_types(datasource: object) -> dict[str, bool]:
+    """Map a datasource's column names to whether each is a datetime column."""
+    columns: object = getattr(datasource, "columns", None)
+    return {
+        column["column_name"] if isinstance(column, dict) else column.column_name: bool(
+            column.get("is_dttm")
+            if isinstance(column, dict)
+            else getattr(column, "is_dttm", False)
+        )
+        for column in (columns if isinstance(columns, (list, tuple)) else [])
+    }
 
 
 # Quoted names are length-bounded so an unterminated opener cannot make the scan
@@ -94,46 +121,77 @@ def get_column_identifiers(column: object) -> tuple[str, ...]:
 _SQL_IDENTIFIER = re.compile(
     r'"([^"]{1,255})"|`([^`]{1,255})`|\[([^\[\]]{1,255})\]|([A-Za-z_]\w{0,254})'
 )
+# A string literal, with doubled quotes as escapes; bounded like the names.
+_STRING_LITERAL = re.compile(r"'(?:[^']|''){0,4096}'")
+# Text that makes the columns an expression reads uncertain.
+_DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "--", "/*")
 
 
-def get_axis_temporal_columns(
-    axis: object, temporal_columns: Collection[str]
-) -> tuple[str, ...]:
-    """Return the datetime columns an x-axis reads: itself, or those its SQL names."""
+def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str | None:
+    """Return the one datetime column an x-axis is or reads, or None on any doubt.
+
+    A physical x-axis is its own column. A Custom SQL x-axis reads the dataset
+    columns named in its expression outside string literals: quoted names
+    exactly, unquoted names ignoring case. Jinja, comments, an unterminated
+    literal, an unknown quoted name, an unquoted name matching several columns,
+    or a second datetime column all mean no axis column.
+    """
     if isinstance(axis, str):
-        return (axis,) if axis in temporal_columns else ()
-    expression: object = (
-        axis.get("sqlExpression") if isinstance(axis, Mapping) else None
-    )
+        return axis if column_types.get(axis) else None
+    if not is_adhoc_column(axis):  # type: ignore[arg-type]
+        return None
+    expression: object = cast(Mapping[str, object], axis).get("sqlExpression")
     if not isinstance(expression, str):
-        return ()
-    names: list[str] = [
-        next(group for group in match.groups() if group)
-        for match in _SQL_IDENTIFIER.finditer(expression)
-    ]
-    return tuple(dict.fromkeys(name for name in names if name in temporal_columns))
+        return None
+    if expression in column_types:
+        return expression if column_types[expression] else None
+    if any(token in expression for token in _DOUBTFUL_SQL):
+        return None
+    expression = _STRING_LITERAL.sub(" ", expression)
+    if "'" in expression:
+        return None
+    found: set[str] | None = _read_datetime_columns(expression, column_types)
+    return next(iter(found)) if found and len(found) == 1 else None
 
 
-def get_axis_temporal_column(
-    axis: object, temporal_columns: Collection[str]
+def _read_datetime_columns(
+    expression: str, column_types: Mapping[str, bool]
+) -> set[str] | None:
+    """Return the datetime columns an expression names, or None on any doubt."""
+    by_fold: dict[str, list[str]] = {}
+    for column_name in column_types:
+        by_fold.setdefault(column_name.casefold(), []).append(column_name)
+    found: set[str] = set()
+    for match in _SQL_IDENTIFIER.finditer(expression):
+        *quoted_names, bare = match.groups()
+        quoted: str | None = next((name for name in quoted_names if name), None)
+        if quoted is not None and quoted not in column_types:
+            return None
+        names: list[str] = [quoted] if quoted else by_fold.get(bare.casefold(), [])
+        if len(names) > 1:
+            return None
+        if names and column_types[names[0]]:
+            found.add(names[0])
+    return found
+
+
+def get_usable_axis_column(
+    axis: object, column_types: Mapping[str, bool], declined: object = None
 ) -> str | None:
-    """Return the one datetime column an x-axis reads, if it reads exactly one."""
-    columns: tuple[str, ...] = get_axis_temporal_columns(axis, temporal_columns)
-    return columns[0] if len(columns) == 1 else None
+    """Return the x-axis datetime column, unless its author declined its filter.
 
-
-def get_temporal_column_names(datasource: object) -> set[str]:
-    """Return the names of a datasource's datetime columns."""
-    columns: object = getattr(datasource, "columns", None)
-    return {
-        column["column_name"] if isinstance(column, dict) else column.column_name
-        for column in (columns if isinstance(columns, (list, tuple)) else [])
-        if (
-            column.get("is_dttm")
-            if isinstance(column, dict)
-            else getattr(column, "is_dttm", False)
-        )
-    }
+    ``declined`` is the ``x_axis_time_filter_declined`` form data value: the
+    x-axis for which the author answered No when Explore offered to add it to
+    the filters list.
+    """
+    axis_column: str | None = resolve_axis_column(axis, column_types)
+    if (
+        axis_column is not None
+        and declined is not None
+        and (declined in (axis_column, *get_column_identifiers(axis)))
+    ):
+        return None
+    return axis_column
 
 
 def get_since_until_from_time_range(

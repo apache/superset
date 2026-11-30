@@ -25,10 +25,9 @@ from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import (
-    get_axis_temporal_column,
-    get_axis_temporal_columns,
     get_column_identifiers,
-    get_temporal_column_names,
+    get_column_types,
+    get_usable_axis_column,
 )
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
@@ -153,10 +152,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                     # The chart's x-axis is read from the form data; an
                     # ``x_axis`` key in a stored query dict is ignored.
                     x_axis=(form_data or {}).get("x_axis"),
+                    x_axis_time_filter_declined=(form_data or {}).get(
+                        "x_axis_time_filter_declined"
+                    ),
                     **{
                         key: value
                         for key, value in query_obj.items()
-                        if key != "x_axis"
+                        if key not in ("x_axis", "x_axis_time_filter_declined")
                     },
                 ),
             )
@@ -340,7 +342,12 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and main_dttm_col in temporal_columns
             # An expression reading one datetime column takes the range on it.
             and (
-                get_axis_temporal_column(x_axis, temporal_columns) is None
+                get_usable_axis_column(
+                    x_axis,
+                    get_column_types(datasource),
+                    (form_data or {}).get("x_axis_time_filter_declined"),
+                )
+                is None
                 or bool(getattr(datasource, "always_filter_main_dttm", False))
             )
         )
@@ -551,9 +558,12 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         }
         granularity: object = getattr(query_object, "granularity", None)
         x_axis: object = (form_data or {}).get("x_axis")
-        axis_columns: tuple[str, ...] = get_axis_temporal_columns(
-            x_axis, get_temporal_column_names(datasource)
+        axis_column: str | None = get_usable_axis_column(
+            x_axis,
+            get_column_types(datasource),
+            (form_data or {}).get("x_axis_time_filter_declined"),
         )
+        axis_columns: tuple[str, ...] = (axis_column,) if axis_column else ()
         time_columns: set[str] = cross_filter_columns or {
             *get_column_identifiers(granularity),
             *get_column_identifiers(x_axis),
@@ -579,9 +589,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 or filter_object.get("val") == query_object.time_range
             ]:
                 targets = unbounded
-            elif (
-                axis_column := get_axis_temporal_column(x_axis, axis_columns)
-            ) is not None:
+            elif axis_column is not None:
                 axis_filter: QueryObjectFilterClause = {
                     "col": axis_column,
                     "op": "TEMPORAL_RANGE",

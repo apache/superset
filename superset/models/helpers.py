@@ -99,13 +99,12 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
-    get_axis_temporal_column,
-    get_axis_temporal_columns,
     get_column_identifiers,
+    get_column_types,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
-    get_temporal_column_names,
+    resolve_axis_column,
 )
 from superset.connectors.sqla.partition_mapping import (
     build_mirrored_predicates,
@@ -2257,7 +2256,7 @@ WEEK_GRAINS = (
 
 
 def _compared_axis_column(
-    query_object: QueryObject, temporal_columns: set[str]
+    query_object: QueryObject, column_types: dict[str, bool]
 ) -> str | None:
     """Return the datetime column a Custom SQL x-axis is compared on, if any.
 
@@ -2267,7 +2266,7 @@ def _compared_axis_column(
     """
     base_axes = get_base_axis_columns(query_object.columns)
     column: str | None = (
-        get_axis_temporal_column(base_axes[0], temporal_columns) if base_axes else None
+        resolve_axis_column(base_axes[0], column_types) if base_axes else None
     )
     ranges = [
         flt
@@ -3601,9 +3600,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 x_axis_label = get_x_axis_label(query_object.columns)
                 query_object_clone.granularity = (
                     query_object_clone.granularity
-                    or _compared_axis_column(
-                        query_object, get_temporal_column_names(self)
-                    )
+                    or _compared_axis_column(query_object, get_column_types(self))
                     or x_axis_label
                 )
 
@@ -3920,7 +3917,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 for axis in base_axes[:1]
                 for identifier in (
                     *get_column_identifiers(axis),
-                    *get_axis_temporal_columns(axis, get_temporal_column_names(self)),
+                    *(
+                        column
+                        for column in (
+                            resolve_axis_column(axis, get_column_types(self)),
+                        )
+                        if column
+                    ),
                 )
             ),
         }

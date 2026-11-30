@@ -16,16 +16,19 @@
 # under the License.
 import time
 from datetime import datetime
+from typing import Any
 from unittest import mock
 
 import pytest
 
 from superset.common.utils.time_range_utils import (
-    get_axis_temporal_columns,
+    get_column_identifiers,
+    get_column_types,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
     get_time_range_from_filters,
+    resolve_axis_column,
 )
 from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
@@ -101,7 +104,10 @@ def test_time_range_selection_ignores_other_columns_for_axis() -> None:
     filters: list[dict[str, object]] = [
         {"col": "created_at", "op": "TEMPORAL_RANGE", "val": "2000 : 2001"},
     ]
-    assert get_time_range_from_filters(None, filters, [axis]) == NO_TIME_RANGE
+    assert (
+        get_time_range_from_filters(None, filters, [axis], "ds", _COLUMNS)
+        == NO_TIME_RANGE
+    )
 
 
 def test_time_range_selection_matches_axis_expression() -> None:
@@ -115,7 +121,12 @@ def test_time_range_selection_matches_axis_expression() -> None:
         {"col": "other", "op": "TEMPORAL_RANGE", "val": "2000 : 2001"},
         {"col": "dttm", "op": "TEMPORAL_RANGE", "val": "2001 : 2002"},
     ]
-    assert get_time_range_from_filters(None, filters, [axis]) == "2001 : 2002"
+    assert (
+        get_time_range_from_filters(
+            None, filters, [axis], dict(axis), {"dttm": True, "other": True}
+        )
+        == "2001 : 2002"
+    )
 
 
 def test_time_range_selection_matches_adhoc_filter_column() -> None:
@@ -133,7 +144,10 @@ def test_time_range_selection_matches_adhoc_filter_column() -> None:
             "val": "2001 : 2002",
         },
     ]
-    assert get_time_range_from_filters(None, filters, [axis]) == "2001 : 2002"
+    assert (
+        get_time_range_from_filters(None, filters, [axis], "ds", _COLUMNS)
+        == "2001 : 2002"
+    )
 
 
 def test_time_range_selection_matches_the_column_a_custom_sql_axis_reads() -> None:
@@ -147,13 +161,13 @@ def test_time_range_selection_matches_the_column_a_custom_sql_axis_reads() -> No
         {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2000 : 2001"},
         {"col": "created_at", "op": "TEMPORAL_RANGE", "val": "2001 : 2002"},
     ]
-    temporal_columns: set[str] = {"ds", "created_at"}
+    x_axis = {"label": "day", "sqlExpression": 'DATE("created_at")'}
     assert (
-        get_time_range_from_filters(None, filters, [axis], temporal_columns)
+        get_time_range_from_filters(None, filters, [axis], x_axis, _COLUMNS)
         == "2001 : 2002"
     )
     assert (
-        get_time_range_from_filters(None, filters[:1], [axis], temporal_columns)
+        get_time_range_from_filters(None, filters[:1], [axis], x_axis, _COLUMNS)
         == NO_TIME_RANGE
     )
 
@@ -227,23 +241,157 @@ def test__since_until_from_adhoc_filters(dummy_query_object):
     )
 
 
-@pytest.mark.parametrize("opener", ['"', "`", "["])
-def test_axis_columns_scan_an_unterminated_quote_in_linear_time(opener: str) -> None:
-    """A client-supplied axis with unterminated quotes does not stall the scan."""
+@pytest.mark.parametrize("opener", ['"', "`", "[", "'"])
+def test_axis_column_scan_is_linear_on_unterminated_quotes(opener: str) -> None:
+    """A client-supplied axis with a run of quote characters does not stall."""
     axis: AdhocColumn = {"label": "day", "sqlExpression": opener * 1_000_000 + " ds"}
     started: float = time.perf_counter()
-    assert get_axis_temporal_columns(axis, {"ds"}) == ("ds",)
+    resolve_axis_column(axis, {"ds": True})
     assert time.perf_counter() - started < 1
 
 
-def test_axis_columns_read_quoted_names() -> None:
-    """Quoted, backticked and bracketed names resolve to their datetime columns."""
-    axis: AdhocColumn = {
-        "label": "day",
-        "sqlExpression": 'COALESCE("ds", `created_at`, [shipped at], country)',
+def _sql(expression: str) -> dict[str, str]:
+    return {"label": "x", "sqlExpression": expression}
+
+
+def _base(label: str, expression: str | None = None) -> dict[str, str]:
+    return {
+        "columnType": "BASE_AXIS",
+        "label": label,
+        "sqlExpression": expression or label,
     }
-    assert get_axis_temporal_columns(axis, {"ds", "created_at", "shipped at"}) == (
-        "ds",
-        "created_at",
-        "shipped at",
+
+
+_COLUMNS: dict[str, bool] = {
+    "ds": True,
+    "created_at": True,
+    "updated_at": True,
+    "country": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("axis", "columns", "expected"),
+    [
+        ("created_at", _COLUMNS, "created_at"),
+        ("country", _COLUMNS, None),
+        ("missing", _COLUMNS, None),
+        (_sql("created_at"), _COLUMNS, "created_at"),
+        (_sql("DATE(created_at)"), _COLUMNS, "created_at"),
+        (_sql('DATE("created_at")'), _COLUMNS, "created_at"),
+        (_sql("`created_at` + 1"), _COLUMNS, "created_at"),
+        (_sql("[shipped at]"), {"shipped at": True}, "shipped at"),
+        # P1b: unquoted names match the dataset's columns ignoring case
+        (
+            _sql("date(created_at)"),
+            {"DS": True, "CREATED_AT": True},
+            "CREATED_AT",
+        ),
+        # string literals are not column names
+        (
+            _sql("COALESCE(created_at, 'ds')"),
+            _COLUMNS,
+            "created_at",
+        ),
+        (
+            _sql("DATE_TRUNC('month', created_at)"),
+            {**_COLUMNS, "month": True},
+            "created_at",
+        ),
+        (_sql("value / 10"), _COLUMNS, None),
+        (_sql("COALESCE(created_at, ds)"), _COLUMNS, None),
+        # any doubt is no axis column
+        (_sql("DATE(created_at) {{ '' }}"), _COLUMNS, None),
+        (_sql("{% if 1 %}created_at{% endif %}"), _COLUMNS, None),
+        (_sql("DATE(created_at) -- day"), _COLUMNS, None),
+        (_sql("DATE(created_at /* day */)"), _COLUMNS, None),
+        (_sql("DATE('x, created_at)"), _COLUMNS, None),
+        (_sql('DATE("CreatedAt")'), _COLUMNS, None),
+        (
+            _sql("date(created_at)"),
+            {"created_at": True, "CREATED_AT": True},
+            None,
+        ),
+        (
+            _sql("date(created_at)"),
+            {"created_at": True, "date": True},
+            None,
+        ),
+        ({"sqlExpression": "created_at"}, _COLUMNS, None),
+        (None, _COLUMNS, None),
+    ],
+)  # fmt: skip
+def test_resolve_axis_column(
+    axis: object, columns: dict[str, bool], expected: str | None
+) -> None:
+    """The x-axis datetime column is found only when there is no doubt."""
+    assert resolve_axis_column(axis, columns) == expected
+
+
+def test_column_identifiers_accept_only_names_and_adhoc_columns() -> None:
+    """A filter column is a name or an adhoc column, anything else names nothing."""
+    assert get_column_identifiers("ds") == ("ds",)
+    assert get_column_identifiers(_sql("ds")) == ("x", "ds")
+    assert get_column_identifiers({"label": "x"}) == ()
+    assert get_column_identifiers(1) == ()
+
+
+def test_column_types_map_names_to_datetime_flags() -> None:
+    """Columns of a model or of a serialized datasource map to their datetime flag."""
+    from types import SimpleNamespace
+
+    model = SimpleNamespace(
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="country", is_dttm=False),
+        ]
+    )
+    assert get_column_types(model) == {"ds": True, "country": False}
+    assert get_column_types(
+        SimpleNamespace(columns=[{"column_name": "ds", "is_dttm": True}])
+    ) == {"ds": True}
+    assert get_column_types(None) == {}
+
+
+_FILTERS: list[dict[str, object]] = [
+    {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2000 : 2001"},
+    {"col": "created_at", "op": "TEMPORAL_RANGE", "val": "2001 : 2002"},
+]
+
+
+@pytest.mark.parametrize(
+    ("columns", "x_axis", "declined", "expected"),
+    [
+        # no x-axis: the first range (master)
+        (["country"], None, None, "2000 : 2001"),
+        # a temporal x-axis takes its own range, else none
+        ([_base("created_at")],
+         "created_at", None, "2001 : 2002"),
+        ([_base("updated_at")],
+         "updated_at", None, NO_TIME_RANGE),
+        # a declined, doubtful or two-column axis, or a table groupby: master
+        ([_base("updated_at")],
+         "updated_at", "updated_at", "2000 : 2001"),
+        ([_base("x", "COALESCE(created_at, ds)")],
+         _sql("COALESCE(created_at, ds)"), None, "2000 : 2001"),
+        ([_base("created_at")],
+         None, None, "2001 : 2002"),
+        ([_base("updated_at")],
+         None, None, "2000 : 2001"),
+    ],
+)  # fmt: skip
+def test_time_range_selection_without_a_range(
+    columns: list[Any], x_axis: object, declined: str | None, expected: str
+) -> None:
+    """Without a time range, a known x-axis column takes only its own range."""
+    assert (
+        get_time_range_from_filters(
+            None,
+            _FILTERS,
+            columns,
+            x_axis,
+            _COLUMNS,
+            declined,
+        )
+        == expected
     )
