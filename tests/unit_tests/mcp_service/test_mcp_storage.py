@@ -347,6 +347,8 @@ def test_create_redis_store_ssl_verification_can_be_disabled(
     context = _ssl_context(client)
     assert context.verify_mode == ssl.CERT_NONE
     assert context.check_hostname is False
+    # redis-py 5 does not disable hostname checking implicitly for CERT_NONE.
+    assert client.connection_pool.connection_kwargs["ssl_check_hostname"] is False
     assert "MCP Redis TLS certificate verification is disabled" in caplog.text
 
 

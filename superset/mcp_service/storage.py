@@ -78,9 +78,11 @@ def _ssl_kwargs(store_config: Dict[str, Any]) -> dict[str, Any]:
         "ssl": True,
         "ssl_cert_reqs": cert_reqs,
         "ssl_ca_certs": store_config.get("CACHE_REDIS_SSL_CA_CERTS"),
-        # Only an explicit False skips the hostname check; None keeps it on.
+        # Only explicit False skips hostname checks when verification is enabled.
+        # CERT_NONE must disable them explicitly for redis-py 5 compatibility.
         "ssl_check_hostname": (
-            store_config.get("CACHE_REDIS_SSL_CHECK_HOSTNAME") is not False
+            cert_reqs != "none"
+            and store_config.get("CACHE_REDIS_SSL_CHECK_HOSTNAME") is not False
         ),
     }
 
