@@ -1,0 +1,863 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Generated cases for where a time range lands (#39681).
+
+Every combination of x-axis kind, Time Column, saved ``TEMPORAL_RANGE``
+filters, range source and the "Always filter main datetime column" flag is
+checked against the invariants of the time scope and against master's rules
+(``master_time_range_rules``). A difference from master must be explained by
+the whitelist, which mirrors the #39681 entry in UPDATING.md.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Iterator
+from copy import deepcopy
+from dataclasses import dataclass, field
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from superset.common.query_context import QueryContext
+from superset.common.query_context_factory import QueryContextFactory
+from superset.common.query_object import QueryObject
+from superset.common.query_serialization import (
+    load_serialized_query,
+    serialize_query,
+)
+from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.exceptions import QueryObjectValidationError
+from superset.models.core import Database
+from superset.utils import json
+from superset.utils.date_parser import is_no_time_range
+from tests.unit_tests.common import master_time_range_rules as master
+
+R = "2004-01-01 : 2005-01-01"
+R2 = "2000-01-01 : 2001-01-01"
+R3 = "2002-01-01 : 2003-01-01"
+B = "2004-03-01 00:00:00 : 2004-04-01 00:00:00"
+NF = "No filter"
+TR = "TEMPORAL_RANGE"
+COUNT: dict[str, str] = {
+    "expressionType": "SQL",
+    "sqlExpression": "COUNT(*)",
+    "label": "count",
+}
+LOWER: dict[str, str] = {
+    "ds": "ds",
+    "created_at": "created_at",
+    "updated_at": "updated_at",
+}
+UPPER: dict[str, str] = {
+    "ds": "DS",
+    "created_at": "CREATED_AT",
+    "updated_at": "UPDATED_AT",
+}
+
+
+@dataclass(frozen=True)
+class Axis:
+    """An x-axis kind and the datetime column the rules must read from it."""
+
+    kind: str  # "none", "physical" or "sql"
+    value: str | None = None  # column name or SQL expression
+    axis_column: str | None = None  # the expected usable axis column
+    declined: bool = False
+    upper: bool = False
+    extra_datetime: tuple[str, ...] = ()
+
+    @property
+    def names(self) -> dict[str, str]:
+        return UPPER if self.upper else LOWER
+
+    def form_data(self) -> dict[str, Any]:
+        if self.kind == "none":
+            return {}
+        x_axis: Any = (
+            self.value
+            if self.kind == "physical"
+            else {"expressionType": "SQL", "sqlExpression": self.value, "label": "x"}
+        )
+        form_data: dict[str, Any] = {"x_axis": x_axis}
+        if self.declined:
+            form_data["x_axis_time_filter_declined"] = self.value
+        return form_data
+
+    def columns(self) -> list[Any]:
+        if self.kind == "none":
+            return ["country"]
+        label = self.value if self.kind == "physical" else "x"
+        return [
+            {
+                "columnType": "BASE_AXIS",
+                "expressionType": "SQL",
+                "sqlExpression": self.value,
+                "label": label,
+            }
+        ]
+
+    @property
+    def datetime_index(self) -> bool:
+        return (
+            self.kind == "sql"
+            or self.axis_column is not None
+            or bool(self.kind == "physical" and self.value in self.names.values())
+        )
+
+
+AXES: dict[str, Axis] = {
+    "none": Axis("none"),
+    "categorical": Axis("physical", "country"),
+    "ds": Axis("physical", "ds", axis_column="ds"),
+    "created_at": Axis("physical", "created_at", axis_column="created_at"),
+    "created_at declined": Axis("physical", "created_at", declined=True),
+    "DATE(created_at)": Axis("sql", "DATE(created_at)", axis_column="created_at"),
+    "date(created_at) upper": Axis(
+        "sql", "date(created_at)", axis_column="CREATED_AT", upper=True
+    ),
+    "COALESCE(created_at, ds)": Axis("sql", "COALESCE(created_at, ds)"),
+    "value / 10": Axis("sql", "value / 10"),
+    "jinja": Axis("sql", "DATE(created_at) {{ '' }}"),
+}
+TIME_COLUMNS: dict[str, tuple[str, ...]] = {
+    "none": ("none", "explicit", "legacy granularity_sqla", "legacy fallback"),
+}
+SOURCES: tuple[str, ...] = ("none", "native", "cross ds", "sunburst", "no filter")
+FILTER_STATES: list[tuple[str | None, str | None, str | None]] = list(
+    itertools.product((None, NF, R2), (None, NF, R2), (None, NF, R2))
+)
+
+
+@dataclass
+class Case:
+    """One generated chart query."""
+
+    axis: Axis
+    time_column: str
+    states: tuple[str | None, str | None, str | None]
+    source: str
+    always: bool
+    range_value: str = R
+    order: tuple[str, ...] = ("ds", "created_at", "updated_at")
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def names(self) -> dict[str, str]:
+        return self.axis.names
+
+    @property
+    def time_range(self) -> str | None:
+        return {
+            "none": None,
+            "native": self.range_value,
+            "cross ds": B,
+            "sunburst": B,
+            "no filter": NF,
+        }[self.source]
+
+    @property
+    def cross_column(self) -> str | None:
+        return {"cross ds": "ds", "sunburst": "created_at"}.get(self.source)
+
+    def dataset(self) -> SqlaTable:
+        names = self.names
+        return SqlaTable(
+            id=1,
+            table_name="events",
+            database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+            columns=[
+                *(
+                    TableColumn(column_name=names[key], type="DATETIME", is_dttm=True)
+                    for key in ("ds", "created_at", "updated_at")
+                ),
+                *(
+                    TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+                    for name in self.axis.extra_datetime
+                ),
+                TableColumn(column_name="country", type="VARCHAR"),
+                TableColumn(column_name="value", type="INTEGER"),
+            ],
+            main_dttm_col=names["ds"],
+            always_filter_main_dttm=self.always,
+        )
+
+    def saved_filters(self) -> list[dict[str, Any]]:
+        values = dict(zip(("ds", "created_at", "updated_at"), self.states, strict=True))
+        return [
+            {"col": self.names[key], "op": TR, "val": values[key]}
+            for key in self.order
+            if values[key] is not None
+        ]
+
+    def query(self, drill: bool = False) -> dict[str, Any]:
+        filters = self.saved_filters()
+        if self.cross_column:
+            filters.append(
+                {
+                    "col": self.names[self.cross_column],
+                    "op": TR,
+                    "val": B,
+                    "isExtra": True,
+                }
+            )
+        query: dict[str, Any] = {
+            "columns": [] if drill else self.axis.columns(),
+            "metrics": [] if drill else [COUNT],
+            "filters": filters,
+        }
+        if self.time_range is not None:
+            query["time_range"] = self.time_range
+        if self.time_column == "explicit":
+            query["granularity"] = self.names["created_at"]
+        if self.time_column.startswith("legacy") and not drill:
+            query["is_timeseries"] = True
+        query.update(self.extra.get("query", {}))
+        return query
+
+    def form_data(self, drill: bool = False) -> dict[str, Any]:
+        form_data: dict[str, Any] = self.axis.form_data()
+        if self.time_column == "legacy granularity_sqla" and not drill:
+            form_data["granularity_sqla"] = self.names["ds"]
+        extra: dict[str, Any] = {}
+        if self.source == "native":
+            extra["time_range"] = self.range_value
+        elif self.cross_column:
+            extra["time_range"] = B
+            extra["filters"] = [
+                {"col": self.names[self.cross_column], "op": TR, "val": B}
+            ]
+        if extra:
+            form_data["extra_form_data"] = extra
+        return form_data
+
+    @property
+    def explicit_time_column(self) -> str | None:
+        if self.time_column == "explicit":
+            return self.names["created_at"]
+        if self.time_column == "legacy granularity_sqla":
+            return self.names["ds"]
+        return None
+
+    def scope(self) -> set[str] | None:
+        """The chart's time columns per the rules, or None when unknown."""
+        axis_column = self.axis.axis_column
+        if self.explicit_time_column is None and axis_column is None:
+            return None
+        names = self.names
+        scope = {names["ds"], *(c for c in (axis_column,) if c)}
+        if self.explicit_time_column:
+            scope.add(self.explicit_time_column)
+        if self.axis.kind == "physical" and self.axis.value:
+            scope.add(self.axis.value)
+        if self.cross_column:
+            scope.add(names[self.cross_column])
+        return scope
+
+    def __str__(self) -> str:
+        return (
+            f"{self.axis.value or self.axis.kind}|{self.time_column}|"
+            f"{self.states}|{self.source}|always={self.always}"
+        )
+
+
+def generated_cases(axis: str, source: str, always: bool) -> Iterator[Case]:
+    for time_column in TIME_COLUMNS.get(axis, ("none", "explicit")):
+        for states in FILTER_STATES:
+            yield Case(AXES[axis], time_column, states, source, always)
+
+
+def _patched(dataset: SqlaTable) -> Any:
+    return patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    )
+
+
+def create(case: Case, drill: bool = False) -> QueryContext:
+    """Build the chart's query context as the chart data endpoint does."""
+    with _patched(case.dataset()):
+        return QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[case.query(drill)],
+            form_data=case.form_data(drill),
+        )
+
+
+def describe(context: QueryContext) -> dict[str, Any]:
+    """What a query is made of: everything its SQL and cache key depend on."""
+    query_object: QueryObject = context.queries[0]
+    try:
+        query_object.validate()
+        key: str | None = context.query_cache_key(query_object)
+    except QueryObjectValidationError as ex:
+        key = f"invalid: {ex}"
+    return {
+        "query": json.dumps(query_object.to_dict(), sort_keys=True, default=str),
+        "targets": getattr(query_object, "time_range_targets", "unrecorded"),
+        "key": key,
+    }
+
+
+def rebuilt(case: Case, context: QueryContext) -> list[QueryContext]:
+    """The query rebuilt from what a run leaves behind: async and raw restore."""
+    with _patched(context.datasource):  # type: ignore[arg-type]
+        from_json = load_serialized_query(
+            json.loads(json.dumps(serialize_query(context, 0)))
+        )
+        from_raw = QueryContextFactory().create(
+            **deepcopy(context.cache_values), form_data=deepcopy(context.form_data)
+        )
+    return [from_json, from_raw]
+
+
+def master_query_object(case: Case, drill: bool = False) -> QueryObject:
+    """The same query processed by master's rules."""
+    with (
+        _patched(case.dataset()),
+        patch.object(
+            QueryContextFactory,
+            "_process_query_object",
+            new=lambda self, datasource, form_data, query_object: query_object,
+        ),
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[case.query(drill)],
+            form_data=case.form_data(drill),
+        )
+    query_object: QueryObject = context.queries[0]
+    query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
+        master.get_time_range_from_filters(
+            case.time_range, query_object.filter, query_object.columns
+        ),
+        query_object.time_shift,
+        query_object.extras,
+    )
+    form_data = case.form_data(drill)
+    master.apply_granularity(query_object, form_data, context.datasource)
+    master.apply_filters(query_object, form_data)
+    return query_object
+
+
+def identifiers(column: object) -> tuple[str, ...]:
+    if isinstance(column, str):
+        return (column,)
+    if isinstance(column, dict):
+        return tuple(
+            value for key in ("label", "sqlExpression") if (value := column.get(key))
+        )
+    return ()
+
+
+def unbounded(value: object) -> bool:
+    return value is None or (isinstance(value, str) and is_no_time_range(value))
+
+
+def bounded_columns(query_object: QueryObject, dataset: SqlaTable) -> set[str]:
+    """The datetime columns the query's SQL bounds."""
+    datetime_columns = {c.column_name for c in dataset.columns if c.is_dttm}
+    bounded: set[str] = set()
+    if (granularity := query_object.granularity) and (
+        query_object.from_dttm or query_object.to_dttm
+    ):
+        granularity = (
+            granularity
+            if granularity in datetime_columns
+            else dataset.main_dttm_col or granularity
+        )
+        bounded.add(granularity)
+        if dataset.always_filter_main_dttm and dataset.main_dttm_col:
+            bounded.add(dataset.main_dttm_col)
+    for flt in query_object.filter:
+        if flt["op"] == TR and not unbounded(flt.get("val")):
+            bounded.update(identifiers(flt["col"]))
+    return bounded
+
+
+def explain(case: Case, ours: QueryObject, theirs: QueryObject) -> set[str]:  # noqa: C901
+    """Return the whitelist entries explaining how ours differs from master's.
+
+    W1 a filter on a datetime column outside the scope keeps its value.
+    W2 a filter is added on the temporal x-axis column.
+    W3 a filter is added on the main datetime column (always-filter datasets).
+    W4 the main datetime column is not inferred for a Custom SQL x-axis that
+       reads exactly one datetime column.
+    W7 without a time range, a temporal x-axis takes its bounds only from its
+       own filter.
+    """
+    fired: set[str] = set()
+    scope = case.scope()
+    main = case.names["ds"]
+    axis_column = case.axis.axis_column
+    input_filters = case.query()["filters"]
+    if ours.granularity != theirs.granularity:
+        if not (
+            case.axis.kind == "sql"
+            and axis_column is not None
+            and theirs.granularity == main
+            and ours.granularity is None
+        ):
+            raise AssertionError(
+                f"granularity {ours.granularity!r} != master {theirs.granularity!r}"
+            )
+        fired.add("W4")
+    filters = list(ours.filter)
+    has_input = {c for f in input_filters for c in identifiers(f["col"])}
+    for column, entry in ((axis_column, "W2"), (main, "W3")):
+        added = next(
+            (
+                f
+                for f in filters
+                if column
+                and column not in has_input
+                and f["col"] == column
+                and f["op"] == TR
+            ),
+            None,
+        )
+        if added is not None:
+            filters.remove(added)
+            fired.add(entry)
+    if "W4" in fired:
+        filters = [f for f in filters if not (f["op"] == TR and f["col"] == main)]
+    assert len(filters) == len(theirs.filter), (
+        f"filters {filters} != master {theirs.filter}"
+    )
+    for mine, master_filter in zip(filters, theirs.filter, strict=True):
+        if mine == master_filter:
+            continue
+        if not (
+            scope is not None
+            and mine["op"] == TR
+            and not set(identifiers(mine["col"])) & scope
+            and mine in input_filters
+            and master_filter["val"] == case.time_range
+        ):
+            raise AssertionError(f"filter {mine} != master {master_filter}")
+        fired.add("W1")
+    assert ours.columns == theirs.columns, "columns differ from master"
+    if (ours.from_dttm, ours.to_dttm) != (theirs.from_dttm, theirs.to_dttm):
+        if case.time_range is not None or axis_column is None:
+            raise AssertionError(
+                f"bounds {ours.from_dttm}..{ours.to_dttm} != master "
+                f"{theirs.from_dttm}..{theirs.to_dttm}"
+            )
+        fired.add("W7")
+    return fired
+
+
+def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
+    """Return every invariant the case violates, and the rewritten columns."""
+    violations: list[str] = []
+    context = create(case)
+    query_object: QueryObject = context.queries[0]
+    sync = describe(context)
+    try:
+        for restored in rebuilt(case, context):
+            if describe(restored) != sync:
+                violations.append("I2 rebuild differs")
+    except Exception as ex:  # noqa: BLE001
+        violations.append(f"I2 rebuild raised {ex!r}")
+    time_range = case.time_range
+    input_filters = case.query()["filters"]
+    for flt in query_object.filter:
+        if (
+            flt["op"] == TR
+            and time_range is not None
+            and flt.get("val") != time_range
+            and flt not in input_filters
+        ):
+            violations.append(f"I8 non-target filter changed: {flt}")
+    targets = getattr(query_object, "time_range_targets", "unrecorded")
+    rewritten = frozenset(
+        c
+        for flt in query_object.filter
+        if flt["op"] == TR and flt not in input_filters
+        for c in identifiers(flt["col"])
+    )
+    if time_range is not None and (
+        targets == "unrecorded" or not rewritten <= frozenset(targets or ())
+    ):
+        violations.append(f"targets {targets} do not cover {sorted(rewritten)}")
+    dataset = context.datasource
+    if (
+        case.axis.kind == "sql"
+        and case.axis.axis_column
+        and time_range is not None
+        and not unbounded(time_range)
+        and case.explicit_time_column is None
+        and case.axis.axis_column not in bounded_columns(query_object, dataset)  # type: ignore[arg-type]
+    ):
+        violations.append("I7 axis column unbounded")
+    if not case.time_column.startswith("legacy"):
+        drill = create(case, drill=True).queries[0]
+        if drill.filter != query_object.filter:
+            violations.append(f"drill {drill.filter} != chart {query_object.filter}")
+    try:
+        explain(case, query_object, master_query_object(case))
+    except AssertionError as ex:
+        violations.append(f"oracle: {ex}")
+    if time_range is not None and not unbounded(time_range):
+        violations.extend(
+            check_comparison(case, query_object, dataset)  # type: ignore[arg-type]
+        )
+    return [f"{case}: {violation}" for violation in violations], rewritten
+
+
+def compared(flt: Any, query_object: QueryObject) -> bool:
+    targets = getattr(query_object, "time_range_targets", None)
+    return flt["op"] == TR and (
+        targets is None or bool(set(targets) & set(identifiers(flt["col"])))
+    )
+
+
+def check_comparison(
+    case: Case, query_object: QueryObject, dataset: SqlaTable
+) -> list[str]:
+    """I5: the comparison bounds exactly the columns the main query bounds."""
+    violations: list[str] = []
+    main_bounds = bounded_columns(query_object, dataset)
+    for offset in ("1 year ago", "2003-01-01 : 2004-01-01"):
+        with patch("superset.models.helpers.feature_flag_manager") as flags:
+            flags.is_feature_enabled.return_value = True
+            try:
+                clone = dataset._offset_query_object(
+                    query_object,
+                    offset,
+                    query_object.from_dttm,
+                    query_object.to_dttm,
+                    case.axis.datetime_index,
+                )
+            except QueryObjectValidationError:
+                if main_bounds:
+                    violations.append(f"I5 {offset}: no comparison column")
+                continue
+            except AttributeError as ex:
+                violations.append(f"I5 {offset}: {ex}")
+                continue
+        if bounded_columns(clone, dataset) != main_bounds:
+            violations.append(
+                f"I5 {offset}: bounds {sorted(bounded_columns(clone, dataset))}"
+                f" != main {sorted(main_bounds)}"
+            )
+        kept = [f for f in query_object.filter if not compared(f, query_object)]
+        if [f for f in clone.filter if not compared(f, query_object)] != kept:
+            violations.append(f"I5 {offset}: other filters changed")
+    return violations
+
+
+GROUPS: list[tuple[str, str, bool]] = list(
+    itertools.product(AXES, SOURCES, (False, True))
+)
+# Groups that are red on head 16231fe2cb (every group but these); each flips as
+# the rules land.
+HEAD_GREEN: set[tuple[str, str, bool]] = {
+    ("none", "none", False),
+    ("none", "none", True),
+    ("categorical", "none", False),
+    ("categorical", "none", True),
+    ("created_at", "none", False),
+    ("created_at", "none", True),
+    ("DATE(created_at)", "none", False),
+    ("date(created_at) upper", "none", False),
+    ("date(created_at) upper", "none", True),
+    ("value / 10", "none", False),
+    ("value / 10", "none", True),
+}
+HEAD_RED: set[tuple[str, str, bool]] = set(GROUPS) - HEAD_GREEN
+
+
+@pytest.mark.parametrize(
+    ("axis", "source", "always"),
+    [
+        pytest.param(
+            *group,
+            id="-".join(map(str, group)),
+            marks=[pytest.mark.xfail(strict=True)] if group in HEAD_RED else [],
+        )
+        for group in GROUPS
+    ],
+)
+def test_generated_cases_hold_the_invariants(
+    app_context: None, axis: str, source: str, always: bool
+) -> None:
+    """Every generated case meets I1, I2, I5, I7, I8, drill parity and the oracle."""
+    violations: list[str] = []
+    by_presence: dict[tuple[Any, ...], set[frozenset[str]]] = {}
+    for case in generated_cases(axis, source, always):
+        case_violations, rewritten = check_case(case)
+        violations.extend(case_violations)
+        presence = (case.time_column, *(state is None for state in case.states))
+        by_presence.setdefault(presence, set()).add(rewritten)
+    violations.extend(
+        f"I1 {presence}: targets vary with values: {sorted(map(sorted, variants))}"
+        for presence, variants in by_presence.items()
+        if len(variants) > 1
+    )
+    assert not violations, "\n".join(violations[:8]) + f"\n({len(violations)} total)"
+
+
+# Section 3 rows of the plan: (id, axis, time column, saved filters, source,
+# always-filter, expected (column, value) filters, expected granularity).
+Row = tuple[
+    str,
+    str,
+    str,
+    list[tuple[str, str]],
+    str,
+    bool,
+    list[tuple[str, str]],
+    str | None,
+    dict[str, Any],
+]
+ROWS: list[Row] = [
+    ("M1", "ds", "none", [("ds", NF), ("created_at", R2)], "native", False,
+     [("ds", R), ("created_at", R2)], None, {}),
+    ("M2", "created_at", "none", [("ds", NF)], "native", False,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("M2d", "created_at declined", "none", [("ds", NF)], "native", False,
+     [("ds", R)], None, {}),
+    ("M3", "created_at", "none", [("ds", R2)], "native", False,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("M4", "ds", "none", [("created_at", R)], "native", False,
+     [("ds", R), ("created_at", R)], None, {}),
+    ("M5", "created_at", "none", [], "native", False, [("created_at", R)], None, {}),
+    ("M5d", "created_at declined", "none", [], "native", False, [], None, {}),
+    ("M5u", "created_at", "none", [("updated_at", R2)], "native", False,
+     [("created_at", R), ("updated_at", R2)], None, {}),
+    ("M6", "categorical", "none", [("created_at", NF), ("updated_at", R2)],
+     "native", False, [("created_at", R), ("updated_at", R)], None, {}),
+    ("M7 totals", "none", "none", [("ds", NF), ("updated_at", R2)], "native",
+     False, [("ds", R), ("updated_at", R)], None, {}),
+    ("M9", "none", "none", [("ds", NF)], "native", False, [("ds", R)], None, {}),
+    ("M10", "ds", "explicit", [("ds", NF), ("updated_at", R2)], "native", False,
+     [("updated_at", R2)], "created_at", {}),
+    ("M11m", "none", "legacy fallback", [("ds", NF), ("created_at", R2)],
+     "native", False, [("ds", R), ("created_at", R)], "ds", {}),
+    ("M12", "DATE(created_at)", "none", [], "native", False,
+     [("created_at", R)], None, {}),
+    ("M12a", "DATE(created_at)", "none", [("created_at", NF)], "native", False,
+     [("created_at", R)], None, {}),
+    ("M12b", "date(created_at) upper", "none", [("CREATED_AT", NF)], "native",
+     False, [("CREATED_AT", R)], None, {}),
+    ("M12c jinja", "jinja", "none", [("ds", NF), ("created_at", R2)], "native",
+     False, [("created_at", R)], "ds", {}),
+    ("M13", "DATE(created_at)", "none", [("ds", NF)], "native", False,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("M14", "DATE(created_at)", "none", [("ds", R2)], "native", False,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("M15", "COALESCE(created_at, ds)", "none",
+     [("created_at", R2), ("updated_at", R3)], "native", False,
+     [("created_at", R), ("updated_at", R)], "ds", {}),
+    ("M16", "value / 10", "none", [("updated_at", R2)], "native", False,
+     [("updated_at", R)], "ds", {}),
+    ("M17", "DATE(created_at)", "none", [], "native", True,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("M18", "created_at", "none", [("ds", NF)], "native", True,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("M18n", "created_at", "none", [], "native", True,
+     [("created_at", R), ("ds", R)], None, {}),
+    ("X2", "created_at", "none", [("created_at", NF)], "cross ds", False,
+     [("created_at", B), ("ds", B)], None, {}),
+    ("M19s", "ds", "none", [("ds", NF), ("updated_at", R2)], "sunburst", False,
+     [("ds", B), ("updated_at", R2), ("created_at", B)], None, {}),
+    ("M19c", "categorical", "none", [("ds", NF), ("updated_at", R2)], "cross ds",
+     False, [("ds", B), ("updated_at", B), ("ds", B)], None, {}),
+    ("M24", "created_at", "none",
+     [("ds", R2), ("created_at", R3), ("updated_at", R2)], "no filter", False,
+     [("ds", NF), ("created_at", NF), ("updated_at", R2)], None, {}),
+    ("M2s", "created_at", "none", [("ds", "Last week")], "native", False,
+     [("created_at", "Last year"), ("ds", "Last year")], None,
+     {"range": "Last year"}),
+    ("M8", "none", "none", [("created_at", "Last week"), ("updated_at", "Last month")],
+     "native", False, [("created_at", "Last week"), ("updated_at", "Last week")],
+     None, {"range": "Last week"}),
+    ("M8 flip", "none", "none",
+     [("created_at", "Last week"), ("updated_at", "Last month")], "native", False,
+     [("created_at", "Last year"), ("updated_at", "Last year")], None,
+     {"range": "Last year"}),
+    ("M11", "none", "none", [("ds", R3), ("created_at", R2)], "native", False,
+     [("created_at", R2)], "ds",
+     {"query": {"granularity": "ds", "is_timeseries": True}}),
+    ("M19", "created_at", "none", [("ds", R2), ("created_at", "Last year")],
+     "cross ds", False, [("ds", B), ("created_at", B), ("ds", B)], None, {}),
+    ("M19u", "created_at", "none",
+     [("ds", R2), ("created_at", "Last year"), ("updated_at", R3)], "cross ds", False,
+     [("ds", B), ("created_at", B), ("updated_at", R3), ("ds", B)], None, {}),
+]  # fmt: skip
+# Rows red on head 16231fe2cb.
+HEAD_RED_ROWS: set[str] = {
+    "M11m",
+    "M12b",
+    "M12c jinja",
+    "M13",
+    "M14",
+    "M15",
+    "M16",
+    "M17",
+    "M18",
+    "M18n",
+    "M19",
+    "M19c",
+    "M19s",
+    "M19u",
+    "M2",
+    "M24",
+    "M2s",
+    "M3",
+    "M4",
+    "M5d",
+    "M6",
+    "M7 totals",
+    "M8",
+    "X2",
+}
+HEAD_RED_INVARIANT_ROWS: set[str] = {row[0] for row in ROWS}
+
+
+def row_case(row: Row) -> Case:
+    _id, axis, time_column, saved, source, always, _expected, _granularity, more = row
+    case = Case(
+        AXES[axis],
+        time_column,
+        (None, None, None),
+        source,
+        always,
+        range_value=more.get("range", R),
+    )
+    case.extra["query"] = {
+        "filters": [{"col": col, "op": TR, "val": val} for col, val in saved]
+        + case.query()["filters"],
+        **more.get("query", {}),
+    }
+    return case
+
+
+def _row_params(red: set[str]) -> list[Any]:
+    return [
+        pytest.param(
+            row,
+            id=row[0],
+            marks=[pytest.mark.xfail(strict=True)] if row[0] in red else [],
+        )
+        for row in ROWS
+    ]
+
+
+@pytest.mark.parametrize("row", _row_params(HEAD_RED_ROWS))
+def test_plan_rows(app_context: None, row: Row) -> None:
+    """Each section 3 row of the plan gets its target filters and granularity."""
+    query_object = create(row_case(row)).queries[0]
+    assert [
+        (flt["col"], flt["val"]) for flt in query_object.filter if flt["op"] == TR
+    ] == row[6]
+    assert query_object.granularity == row[7]
+
+
+@pytest.mark.parametrize("row", _row_params(HEAD_RED_INVARIANT_ROWS))
+def test_plan_rows_hold_the_invariants(app_context: None, row: Row) -> None:
+    """Each section 3 row also meets every invariant of the generated cases."""
+    assert check_case(row_case(row))[0] == []
+
+
+WHITELIST_CASES: dict[str, Case] = {
+    "W1": row_case(ROWS[0]),  # M1: created_at keeps its saved range
+    "W2": row_case(next(row for row in ROWS if row[0] == "M5")),
+    "W3": row_case(next(row for row in ROWS if row[0] == "M18n")),
+    "W4": row_case(next(row for row in ROWS if row[0] == "M12")),
+    "W7": Case(AXES["created_at"], "none", (R2, None, None), "none", False),
+}
+
+
+# Entries red on head 16231fe2cb (W7 is head's own change).
+HEAD_RED_ENTRIES: set[str] = {"W1", "W2", "W3", "W4"}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param(
+            entry,
+            marks=[pytest.mark.xfail(strict=True)] if entry in HEAD_RED_ENTRIES else [],
+        )
+        for entry in WHITELIST_CASES
+    ],
+)
+def test_every_factory_whitelist_entry_fires(app_context: None, entry: str) -> None:
+    """Each whitelist entry explains a real difference from master."""
+    case = WHITELIST_CASES[entry]
+    fired = explain(case, create(case).queries[0], master_query_object(case))
+    assert entry in fired
+    assert check_case(case)[0] == []
+
+
+@pytest.mark.xfail(strict=True)
+def test_comparison_whitelist_fires_without_an_axis_bound(app_context: None) -> None:
+    """W5: with a declined axis filter, the comparison clone bounds no axis label."""
+    from superset.utils.core import get_x_axis_label
+
+    case = row_case(next(row for row in ROWS if row[0] == "M5d"))
+    context = create(case)
+    query_object = context.queries[0]
+    dataset = context.datasource
+    with patch("superset.models.helpers.feature_flag_manager") as flags:
+        flags.is_feature_enabled.return_value = False
+        clone = dataset._offset_query_object(  # type: ignore[attr-defined]
+            query_object,
+            "1 year ago",
+            query_object.from_dttm,
+            query_object.to_dttm,
+            True,
+        )
+    master_granularity = query_object.granularity or get_x_axis_label(
+        query_object.columns
+    )
+    assert master_granularity == "created_at"
+    assert clone.granularity is None
+    assert bounded_columns(clone, dataset) == bounded_columns(  # type: ignore[arg-type]
+        query_object,
+        dataset,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.xfail(strict=True)
+def test_dashboard_context_stamps_only_targets(app_context: None) -> None:
+    """W6: the server-side dashboard range marks only the filters it fills."""
+    from superset.charts.data.dashboard_filter_context import (
+        apply_dashboard_filter_context,
+    )
+
+    case = Case(AXES["ds"], "none", (NF, NF, None), "none", False)
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [case.query()],
+        "form_data": case.form_data(),
+    }
+    apply_dashboard_filter_context(query_context, {"time_range": R})
+    with _patched(case.dataset()):
+        context = QueryContextFactory().create(
+            datasource=query_context["datasource"],
+            queries=query_context["queries"],
+            form_data=query_context["form_data"],
+        )
+    assert context.queries[0].filter == [
+        {"col": "ds", "op": TR, "val": R, "isExtra": True},
+        {"col": "created_at", "op": TR, "val": NF},
+    ]
