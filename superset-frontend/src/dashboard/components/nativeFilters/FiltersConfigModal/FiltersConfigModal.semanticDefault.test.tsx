@@ -958,7 +958,7 @@ test('an untouched legacy select filter whose column the view no longer offers i
   );
   await screen.findByRole('button', { name: 'Start field selection' });
   await openColumnOptions();
-  // The column select has dropped the missing column by now.
+  // Wait until the column select has dropped the missing column.
   await waitFor(() => expect(selectedColumn()).toBeNull());
   expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
 });
