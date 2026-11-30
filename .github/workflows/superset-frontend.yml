@@ -208,7 +208,7 @@ jobs:
       - name: Build Storybook and Run Tests
         run: |
           docker run --rm -e CI=true $TAG bash -c \
-          "npx playwright install --with-deps chromium && npm run test-storybook"
+          "npx playwright install --with-deps --only-shell chromium && npm run test-storybook"
 
   # Chromatic used to live in its own workflow and build a second copy of the
   # CI image (about 50 s on a warm layer cache, 7 minutes after a lockfile
