@@ -199,7 +199,6 @@ def _get_canvas_data_impl(
             node_id,
             props,
             widget_id=widget_id or None,
-            canvas_draft_token=draft_token or None,
         )
         failed: dict[str, str] | None = None
         try:

@@ -403,11 +403,9 @@ def test_preview_runs_an_extension_widget_types_own_queries() -> None:
     ):
         result, image = _preview_widget_impl(7, "chart", False, "tok")
 
-    # The tool reads no saved version of a canvas, so it names none.
-    assert [
-        (r.canvas_id, r.placement_id, r.canvas_draft_token, r.canvas_version)
-        for r in asked
-    ] == [("7", "chart", "tok", None)]
+    assert [(r.canvas_id, r.placement_id, dict(r.props)) for r in asked] == [
+        ("7", "chart", {})
+    ]
     revenue, deals = result["datasets"]
     assert revenue["name"] == "revenue"
     assert revenue["row_count"] == 12

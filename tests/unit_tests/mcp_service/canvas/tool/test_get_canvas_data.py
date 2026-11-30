@@ -344,10 +344,10 @@ def test_a_widget_type_that_fails_to_build_its_queries_is_reported(
     assert run.call_count == 1
 
 
-def test_a_widget_type_learns_the_placement_comes_from_the_callers_draft(
+def test_a_widget_type_gets_the_props_the_callers_draft_holds(
     kpis: type[Kpis],
 ) -> None:
-    draft = MagicMock(canvas_id=7, definition=_with_kpis("revenue"))
+    draft = MagicMock(canvas_id=7, definition=_with_kpis("revenue", "deals"))
     # The tool reads a draft only for the canvas it belongs to.
     draft.canvas.id, draft.canvas.title = 7, "Sales"
     draft.resolver.return_value.widgets.return_value = {}
@@ -361,10 +361,9 @@ def test_a_widget_type_learns_the_placement_comes_from_the_callers_draft(
         dao.find_by_id.return_value = MagicMock(id=7, title="Sales")
         _get_canvas_data_impl(7, "tok", ["board"], 50, 20, None)
 
-    # The tool reads no saved version of a canvas, so it names none.
-    assert [
-        (r.canvas_id, r.canvas_draft_token, r.canvas_version) for r in kpis.asked
-    ] == [("7", "tok", None)]
+    assert [(r.canvas_id, r.placement_id, dict(r.props)) for r in kpis.asked] == [
+        ("7", "board", {"kpis": ["revenue", "deals"]})
+    ]
 
 
 def test_dataset_rows_are_trimmed_to_fit_the_response_budget() -> None:

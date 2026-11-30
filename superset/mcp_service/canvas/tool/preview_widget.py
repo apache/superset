@@ -304,7 +304,6 @@ def _preview_widget_impl(
         placement_id,
         props,
         widget_id=widget_id or None,
-        canvas_draft_token=draft_token if source.draft else None,
     )
     try:
         rows = _with_rows(
