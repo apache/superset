@@ -149,8 +149,9 @@ const TEXT_BASED_VISUALIZATION_TYPES = [
 type NativeFilterOption = { value: string; label: string; disabled?: boolean };
 
 // Report filter values are fetched as dataset queries, so filters on a
-// semantic view are not offered. One already saved on the report stays
-// listed, disabled, so its row keeps a readable name.
+// semantic view are not offered. One already saved on the report keeps its
+// saved values (report runs still apply them); it stays listed, disabled, so
+// its row keeps a readable name.
 const isSemanticViewFilter = (filter: NativeFilterObject): boolean =>
   (filter.targets ?? []).some(
     target => target.datasourceType === DatasourceType.SemanticView,
@@ -168,7 +169,7 @@ const toNativeFilterOptions = (
       ? [
           {
             value: filter.id,
-            label: t('%s (not supported in reports)', filter.name),
+            label: t('%s (semantic view, values not editable)', filter.name),
             disabled: true,
           },
         ]
@@ -1013,10 +1014,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const addNativeFilterOptions = (nativeFilters: NativeFilterObject[]) => {
     nativeFilterData.map(nativeFilter => {
       if (!nativeFilter.nativeFilterId) return;
-      const filter = nativeFilters.filter(
+      const filter = nativeFilters.find(
         f => f.id === nativeFilter.nativeFilterId,
-      )[0];
-      if (isSemanticViewFilter(filter)) return;
+      );
+      if (!filter || isSemanticViewFilter(filter)) return;
 
       const { datasetId } = filter.targets[0];
       const filterName = filter.name;
@@ -1807,8 +1808,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     // find specific filter tied to the selected filter
     const filters = Object.values(tabNativeFilters).flatMap(arr => arr ?? []);
-    const filter = filters.filter(f => f.id === nativeFilterId)[0];
-    if (isSemanticViewFilter(filter)) return;
+    const filter = filters.find(f => f.id === nativeFilterId);
+    if (!filter || isSemanticViewFilter(filter)) return;
 
     const { filterType, adhoc_filters: adhocFilters } = filter;
     const filterAlreadyExist = nativeFilterData.some(

@@ -4027,7 +4027,7 @@ test('semantic view filters are not offered in the report filter picker', async 
   expect(screen.queryByText(/Semantic Country/)).not.toBeInTheDocument();
 });
 
-test('a saved semantic view filter is labelled unsupported and fetches no values', async () => {
+test('a saved semantic view filter is labelled read-only and fetches no values', async () => {
   mockGetChartDataRequest.mockReset();
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(
@@ -4058,11 +4058,16 @@ test('a saved semantic view filter is labelled unsupported and fetches no values
   await waitFor(() => {
     expect(
       within(selectContainer).getByTitle(
-        'Semantic Country (not supported in reports)',
+        'Semantic Country (semantic view, values not editable)',
       ),
     ).toBeInTheDocument();
   });
   expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+  fireEvent.mouseDown(filterSelect);
+  const option = await screen.findByRole('option', {
+    name: 'Semantic Country (semantic view, values not editable)',
+  });
+  expect(option).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('selecting filter triggers chart data request with correct params', async () => {

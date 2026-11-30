@@ -116,13 +116,16 @@ def test_get_eligible_native_filters_skips_missing_column() -> None:
 
 
 def test_get_eligible_native_filters_skips_semantic_view_targets() -> None:
-    """The warm-up builds dataset queries only, so a semantic-view target is
-    skipped even when its numeric id matches a dataset's."""
+    """Skip semantic-view targets, even one sharing a dataset's numeric id."""
     dataset_filter: dict[str, Any] = _filter_config(
         filter_id="dataset",
         targets=[{"datasetId": 10, "datasourceType": "table", "column": {"name": "a"}}],
     )
     legacy_filter: dict[str, Any] = _filter_config(filter_id="legacy")
+    null_type_filter: dict[str, Any] = _filter_config(
+        filter_id="null-type",
+        targets=[{"datasetId": 10, "datasourceType": None, "column": {"name": "a"}}],
+    )
     metadata: dict[str, Any] = {
         "native_filter_configuration": [
             _filter_config(
@@ -137,6 +140,7 @@ def test_get_eligible_native_filters_skips_semantic_view_targets() -> None:
             ),
             dataset_filter,
             legacy_filter,
+            null_type_filter,
         ]
     }
 
@@ -144,7 +148,7 @@ def test_get_eligible_native_filters_skips_semantic_view_targets() -> None:
         _dashboard(json.dumps(metadata))
     )
 
-    assert result == [dataset_filter, legacy_filter]
+    assert result == [dataset_filter, legacy_filter, null_type_filter]
 
 
 def test_build_native_filter_option_form_data_skips_semantic_view_target() -> None:
