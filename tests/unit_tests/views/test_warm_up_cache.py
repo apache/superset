@@ -77,7 +77,7 @@ def test_warm_up_cache_matches_database_and_table(
     assert response.status_code == 200
     assert response.get_json() == [{"slice_id": chart.id}]
     command.assert_called_once_with(chart, None, None)
-    command.return_value.run.assert_called_once_with(skip_disabled=True)
+    command.return_value.run.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
