@@ -997,6 +997,48 @@ def test_pivot_df_single_row_null_mix_values_strings():
     )
 
 
+def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
+    """https://preset-inc.sentry.io/issues/7874953952/ (SUPERSET-PYTHON-1D8M)
+
+    A literal "NULL" string alongside real numbers in the same metric column
+    is harmless as long as every pivot cell has at most one source row: the
+    pass-through "no-op" sum above keeps it as-is (see
+    ``test_pivot_df_single_row_null_mix_values_strings``). It stops being a
+    no-op the moment two source rows land in the same (row, column) cell --
+    pandas then genuinely reduces the group, and object-dtype sum/min/max
+    combine values pairwise with +/</>, raising ``TypeError: can only
+    concatenate str ... to str`` the moment it reaches past the leading
+    string to add a number. Coercing the metric column before aggregating
+    keeps this from reaching ``pivot_table`` at all.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": ["girl", "girl", "boy"],
+            "state": ["CA", "CA", "CA"],
+            "SUM(num)": ["NULL", 100, 50],
+            "MAX(num)": [5, 6, 7],
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender", "state"],
+        columns=[],
+        metrics=["SUM(num)", "MAX(num)"],
+        aggfunc="Sum",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=False,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+
+    # the "NULL" literal is coerced to missing and skipped, not summed with 0
+    assert pivoted.loc[("girl", "CA"), ("SUM(num)",)] == 100
+    assert pivoted.loc[("girl", "CA"), ("MAX(num)",)] == 11
+    assert pivoted.loc[("boy", "CA"), ("SUM(num)",)] == 50
+
+
 def test_pivot_df_single_row_null_mix_values_numbers():
     """
     Pivot table when a single column and 2 metrics are selected.

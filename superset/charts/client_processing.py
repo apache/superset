@@ -516,6 +516,31 @@ def _apply_show_values_as(  # pylint: disable=too-many-arguments
     return numeric / denominator.replace(0, np.nan)
 
 
+def _numeric_guarded(
+    reducer: Callable[[pd.Series], Any],
+) -> Callable[[pd.Series], Any]:
+    """Wrap a numeric pivot reducer to tolerate a mixed-type metric column.
+
+    A metric cell can hold a non-numeric literal (e.g. a stray "NULL" string
+    from the source data) beside real numbers. A single-value group needs no
+    reduction and keeps that literal, the same as any other pass-through
+    value. A multi-value group that mixes types cannot be reduced
+    arithmetically -- pandas' object-dtype sum/min/max/etc. combines values
+    pairwise with +/</>, and raises as soon as a ``str`` meets a number
+    (SUPERSET-PYTHON-1D8M: ``TypeError: can only concatenate str ... to
+    str``). Coerce those groups to numeric first, turning anything that
+    doesn't parse into NaN, so the aggregation behaves the way it would for
+    an all-numeric column.
+    """
+
+    def reduce(series: pd.Series) -> Any:
+        if len(series) > 1 and series.dtype == object:
+            series = pd.to_numeric(series, errors="coerce")
+        return reducer(series)
+
+    return reduce
+
+
 def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-statements, too-many-branches  # noqa: C901
     df: pd.DataFrame,
     rows: list[str],
@@ -576,11 +601,29 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
 
     # pivot data; we'll compute totals and subtotals later
     if rows or columns:
+        pivot_aggfunc: Any = pivot_v2_aggfunc_map[aggfunc]
+        if (
+            aggfunc not in _SERIES_ONLY_SUMMARY_REDUCERS
+            and aggfunc != CURRENCY_CONTEXT_AGGREGATION
+        ):
+            # Count/List Unique Values/First/Last and the currency-context
+            # pass all want the raw values, not a numeric reduction; guard
+            # only the aggfuncs that actually combine cells arithmetically,
+            # and only the metric columns that could hold a stray
+            # non-numeric literal in the first place.
+            pivot_aggfunc = {
+                metric: (
+                    _numeric_guarded(pivot_aggfunc)
+                    if df[metric].dtype == object
+                    else pivot_aggfunc
+                )
+                for metric in metrics
+            }
         df = df.pivot_table(
             index=rows,
             columns=columns,
             values=metrics,
-            aggfunc=pivot_v2_aggfunc_map[aggfunc],
+            aggfunc=pivot_aggfunc,
             margins=False,
         )
     else:
