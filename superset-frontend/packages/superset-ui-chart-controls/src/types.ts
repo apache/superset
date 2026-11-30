@@ -25,6 +25,7 @@ import type {
   CurrencyFormatter,
   Currency,
   DatasourceType,
+  DataRecord,
   DataRecordValue,
   JsonObject,
   JsonValue,
@@ -566,6 +567,19 @@ export enum PercentDenominator {
   Max = 'max',
 }
 
+export enum ConditionJoin {
+  And = 'AND',
+  Or = 'OR',
+}
+
+export type FormattingCondition = {
+  column?: string;
+  operator?: Comparator;
+  targetValue?: number | string;
+  targetValueLeft?: number;
+  targetValueRight?: number;
+};
+
 export type ConditionalFormattingConfig = {
   operator?: Comparator;
   targetValue?: number | string;
@@ -586,6 +600,8 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  additionalCondition?: FormattingCondition;
+  conditionJoin?: ConditionJoin;
 };
 
 export type ColorFormatters = {
@@ -597,6 +613,7 @@ export type ColorFormatters = {
   getColorFromValue: (
     value: number | string | boolean | null,
   ) => string | undefined;
+  getColorFromRow?: (row: DataRecord) => string | undefined;
 }[];
 
 export type ResolvedColorFormatterResult = {
