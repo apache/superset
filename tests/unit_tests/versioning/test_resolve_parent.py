@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import Column, event, ForeignKeyConstraint, Integer
+from sqlalchemy import Column, event, ForeignKey, ForeignKeyConstraint, Integer
 from sqlalchemy.orm import declarative_base, relationship
 from sqlalchemy.orm.session import Session
 
@@ -151,5 +151,32 @@ def test_parent_behind_a_multi_column_key_is_not_guessed(session: Session) -> No
         parent = relationship(Parent)
 
     child = Child(parent_a=1, parent_b=2)
+
+    assert resolve_parent(session, child, {Child: ("parent", Parent)}) is None
+
+
+def test_key_that_is_not_the_parent_primary_key_is_not_followed(
+    session: Session,
+) -> None:
+    """``get`` looks up by primary key, so a foreign key to another column
+    would find the wrong row: the child below points at the parent whose
+    ``code`` is 1, which is the row with ``id`` 2."""
+    base = declarative_base()
+
+    class Parent(base):  # type: ignore[misc, valid-type]
+        __tablename__ = "coded_parent"
+        id = Column(Integer, primary_key=True)
+        code = Column(Integer, unique=True)
+
+    class Child(base):  # type: ignore[misc, valid-type]
+        __tablename__ = "coded_child"
+        id = Column(Integer, primary_key=True)
+        parent_code = Column(Integer, ForeignKey("coded_parent.code"))
+        parent = relationship(Parent)
+
+    base.metadata.create_all(session.get_bind())
+    session.add_all([Parent(id=1, code=2), Parent(id=2, code=1)])
+    session.flush()
+    child = Child(parent_code=1)
 
     assert resolve_parent(session, child, {Child: ("parent", Parent)}) is None

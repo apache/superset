@@ -102,14 +102,18 @@ def _parent_by_foreign_key(
     session: Session, child: Any, parent_attr: str, parent_cls: type
 ) -> Any | None:
     mapper = sa.inspect(type(child))
-    local_columns = list(mapper.relationships[parent_attr].local_columns)
-    if len(local_columns) != 1:
+    pairs = list(mapper.relationships[parent_attr].local_remote_pairs)
+    parent_key = sa.inspect(parent_cls).primary_key
+    # ``get`` looks the parent up by primary key, so only a single-column key
+    # that points at the parent's single-column primary key can be followed.
+    if len(pairs) != 1 or len(parent_key) != 1 or pairs[0][1] is not parent_key[0]:
         return None
-    parent_id = getattr(child, mapper.get_property_by_column(local_columns[0]).key)
+    parent_id = getattr(child, mapper.get_property_by_column(pairs[0][0]).key)
     if parent_id is None:
         return None
     # The parent is already in the identity map on the save paths, so ``get``
-    # normally issues no query. No autoflush: this runs during a flush.
+    # issues no query; an expired parent costs one refresh SELECT. No
+    # autoflush: this runs during a flush.
     with session.no_autoflush:
         return session.get(parent_cls, parent_id)
 

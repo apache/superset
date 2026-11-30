@@ -81,9 +81,13 @@ def _normalize_for_compare(target: Any, col_name: str, value: Any) -> Any:
     return normalizer(value) if normalizer is not None else value
 
 
-def _has_dirty_versioned_children(target: Any, session: Any, uow: Any) -> bool:
+def _has_dirty_versioned_children(
+    target: Any, session: sa_orm.Session, uow: Any
+) -> bool:
     """Return ``True`` when *uow* contains an operation for a versioned
-    child of *target* (e.g. a ``TableColumn`` whose ``table`` is *target*).
+    child of *target* (e.g. a ``TableColumn`` whose ``table`` is *target*,
+    or whose ``table_id`` points at it when the relationship isn't set, as
+    for a row added by foreign key).
 
     Used by :meth:`SkipUnmodifiedPlugin._is_no_op_update` so a parent
     UPDATE that was force-flagged by
