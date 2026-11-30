@@ -1075,6 +1075,59 @@ test('a re-pointed control cannot save while the view structure is loading', asy
   ).toBe('member-id-v1');
 });
 
+test('two blocked controls re-enable Save when their shared structure load completes', async () => {
+  let releaseStructure: () => void = () => {};
+  const pending = new Promise<void>(resolve => {
+    releaseStructure = resolve;
+  });
+  // An unversioned view: once loaded, nothing needs reselection.
+  fetchMock.get(structureRoute(VIEW_ID), () =>
+    pending.then(() => ({
+      result: {
+        name: VIEW_NAME,
+        semantic_selection_version: null,
+        dimensions: semanticViewDimensions,
+        metrics: [],
+      },
+    })),
+  );
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const grain = (id: string, name: string): Filter => ({
+    ...savedSemanticFilter(id, name, 7, DatasourceType.Table, 'unused'),
+    filterType: 'filter_timegrain',
+    targets: [{ datasetId: 7, datasourceType: DatasourceType.Table }],
+  });
+  const first = grain('NATIVE_FILTER-grain-a', 'Grain A');
+  const second = grain('NATIVE_FILTER-grain-b', 'Grain B');
+  renderModal(mixedState([first, second]), {
+    ...props,
+    onSave,
+    createNewOnOpen: false,
+    initialFilterId: first.id,
+  });
+  await chooseDatasource(VIEW_NAME);
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getByText('Grain B'),
+  );
+  // Both forms stay mounted; the second datasource field belongs to Grain B.
+  const fields = await screen.findAllByTestId(
+    'filters-config-modal__datasource-input',
+  );
+  await userEvent.click(
+    within(fields[1]).getByRole('combobox', { name: /^datasource/i }),
+  );
+  await pickOpenOption(VIEW_NAME);
+  await waitForDatasourceRequest(VIEW_ID);
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+  act(() => releaseStructure());
+  // No further edit: both blocks lift together and Save must come back.
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+});
+
 test('Start restores plugin checkbox defaults instead of blanking them', async () => {
   mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
   const legacy = savedOnView('NATIVE_FILTER-checkbox');
