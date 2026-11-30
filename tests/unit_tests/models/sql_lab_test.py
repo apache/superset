@@ -294,8 +294,13 @@ def test_adhoc_column_to_sqla_skips_time_grain_for_non_temporal_column() -> None
 
 
 @pytest.fixture
-def snowflake_query() -> Query:
+def snowflake_query(mocker: MockerFixture) -> Query:
     """Expose exact lowercase result names without a SqlaTable relationship."""
+    # The Snowflake dialect is an optional extra, not part of 7.0's test
+    # requirements, and the virtual-dataset RLS path asks the database for its
+    # default schema, which would otherwise open a connection.
+    pytest.importorskip("snowflake.sqlalchemy")
+    mocker.patch.object(Database, "get_default_schema", return_value="schema")
     query = Query(
         database=Database(
             database_name="snowflake",
