@@ -570,6 +570,23 @@ def test_dashboard_report_unmodelled_url_param_fails_closed(
     screenshot_mock.assert_not_called()
 
 
+def add_select_filter(dashboard: Dashboard) -> None:
+    """Put the ``NATIVE_FILTER-name`` filter the stored values point at on the
+    dashboard, so the report doesn't warn that the filter was deleted."""
+    metadata = json.loads(dashboard.json_metadata)
+    metadata["native_filter_configuration"].append(
+        {
+            "id": "NATIVE_FILTER-name",
+            "type": "NATIVE_FILTER",
+            "filterType": "filter_select",
+            "targets": [{"column": {"name": "name"}}],
+            "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+        }
+    )
+    dashboard.json_metadata = json.dumps(metadata)
+    db.session.commit()
+
+
 def stored_select_filter(value: str) -> dict[str, Any]:
     return {
         "nativeFilters": [
@@ -597,6 +614,7 @@ def test_dashboard_report_own_filter_value_replaces_the_stored_data_mask(
     stored "Last year" data mask, so the "Last 30 days" default gets checked."""
     screenshot_mock.return_value = SCREENSHOT_FILE
     scope_to_every_chart(dashboard_report.dashboard)
+    add_select_filter(dashboard_report.dashboard)
     dashboard_report.extra_json = json.dumps(
         {
             "dashboard": {
@@ -680,6 +698,7 @@ def test_dashboard_report_own_quoted_value_decodes_and_sends(
     """A stored value rison quotes decodes on the page and here alike."""
     screenshot_mock.return_value = SCREENSHOT_FILE
     scope_to_every_chart(dashboard_report.dashboard)
+    add_select_filter(dashboard_report.dashboard)
     dashboard_report.extra_json = json.dumps({"dashboard": stored_select_filter("a<b")})
     db.session.commit()
 
