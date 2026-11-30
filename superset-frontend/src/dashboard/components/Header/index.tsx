@@ -33,6 +33,7 @@ import { t } from '@apache-superset/core/translation';
 import { Global } from '@emotion/react';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { bindActionCreators } from 'redux';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from 'src/logger/LogUtils';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -102,7 +103,7 @@ import { useChartIds } from '../../util/charts/useChartIds';
 import { useDashboardMetadataBar } from './useDashboardMetadataBar';
 import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
-import AutoRefreshIndicator from '../AutoRefreshIndicator';
+import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
 import { RefreshButton } from '../RefreshButton';
 
 type DashboardPropertiesUpdate = {
@@ -272,6 +273,8 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     maxUndoHistoryExceeded,
     editMode,
     lastModifiedTime,
+    localizedTitle,
+    localizedTitleFor,
   } = useSelector(
     (state: HeaderRootState) => ({
       expandedSlices: state.dashboardState.expandedSlices ?? {},
@@ -287,6 +290,8 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       maxUndoHistoryExceeded: !!state.dashboardState.maxUndoHistoryExceeded,
       editMode: !!state.dashboardState.editMode,
       lastModifiedTime: state.lastModifiedTime ?? 0,
+      localizedTitle: state.dashboardState.localizedTitle,
+      localizedTitleFor: state.dashboardState.localizedTitleFor,
     }),
     shallowEqual,
   );
@@ -619,14 +624,29 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
 
   const editableTitleProps = useMemo(
     () => ({
-      title: dashboardTitle,
+      // Editing operates on the canonical title; display localizes.
+      // The translation belongs to the title it was resolved for. After a
+      // rename it is stale, so fall back to the canonical title until a reload
+      // supplies a fresh one -- and it becomes valid again if the rename is
+      // undone.
+      title:
+        editMode || localizedTitleFor !== dashboardTitle
+          ? dashboardTitle
+          : (localizedTitle ?? dashboardTitle),
       canEdit: userCanEdit && editMode,
       onSave: handleChangeText,
       placeholder: t('Add the name of the dashboard'),
       label: t('Dashboard title'),
       showTooltip: false,
     }),
-    [dashboardTitle, editMode, handleChangeText, userCanEdit],
+    [
+      dashboardTitle,
+      localizedTitle,
+      localizedTitleFor,
+      editMode,
+      handleChangeText,
+      userCanEdit,
+    ],
   );
 
   const certifiedBadgeProps = useMemo(
@@ -862,6 +882,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       data-test-id={dashboardInfo.id}
       className="dashboard-header-container"
     >
+      <VisuallyHidden as="h1">
+        {editableTitleProps.title || t('Dashboard')}
+      </VisuallyHidden>
       <PageHeaderWithActions
         editableTitleProps={editableTitleProps}
         certificatiedBadgeProps={certifiedBadgeProps}
