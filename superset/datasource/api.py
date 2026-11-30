@@ -65,6 +65,24 @@ logger = logging.getLogger(__name__)
 SEARCH_CACHE_TIMEOUT = 60
 
 
+def _column_values_cache_key(
+    datasource: BaseDatasource, material: dict[str, Any]
+) -> str:
+    """
+    Hash the column-values cache ``material`` into a cache key.
+
+    An engine that filters rows per user returns different values per user, so
+    when per-user caching is enabled the entry is partitioned per user;
+    without it every user with the same RLS shares one entry (#45898).
+    """
+    if isinstance(datasource, (SqlaTable, Query)) and datasource.database:
+        add_impersonation_cache_key_if_needed(datasource.database, material)
+    return (
+        "col_values:"
+        + hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+    )
+
+
 class _HttpError(Exception):
     """Carries an HTTP status out of the shared resolve helper."""
 
@@ -222,14 +240,7 @@ class DatasourceRestApi(BaseSupersetApi):
             "rls": security_manager.get_rls_cache_key(datasource),
             "changed_on": str(getattr(datasource, "changed_on", "")),
         }
-        if isinstance(datasource, (SqlaTable, Query)) and datasource.database:
-            add_impersonation_cache_key_if_needed(datasource.database, cache_material)
-        cache_key = (
-            "col_values:"
-            + hashlib.sha256(
-                json.dumps(cache_material, sort_keys=True).encode()
-            ).hexdigest()
-        )
+        cache_key = _column_values_cache_key(datasource, cache_material)
 
         if (
             not force
