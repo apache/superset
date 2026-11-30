@@ -108,6 +108,26 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
     assert "direct them to their workspace admin" in instructions
 
 
+def test_get_default_instructions_describe_non_destructive_update_chart() -> None:
+    """update_chart guidance matches merge-on-update semantics."""
+    instructions = get_default_instructions()
+
+    assert "requires the full" not in instructions
+    assert "Omitted settings keep their saved values" in instructions
+    assert "add_columns" in instructions
+    assert "Changing chart_type keeps only" in instructions
+
+
+def test_get_default_instructions_read_form_data_before_write() -> None:
+    """The edit workflow asks for form_data, which is not returned by default."""
+    instructions = get_default_instructions()
+
+    assert "Read before you write" in instructions
+    assert '"form_data"]' in instructions
+    assert "_response_truncated" in instructions
+    assert "Do NOT pass form_data\n   back as config" in instructions
+
+
 def _mock_flask_config(app_name: str) -> MagicMock:
     """Return a Flask app mock whose config.get() returns correct types per key."""
     mock = MagicMock()
