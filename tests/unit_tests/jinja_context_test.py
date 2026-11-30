@@ -4208,3 +4208,87 @@ def test_get_time_filter_in_an_async_worker_returns_the_applied_range() -> None:
         assert cache.get_time_filter("created_at").time_range == (
             "2000-01-01 : 2001-01-01"
         )
+
+
+def _samples_g_form_data() -> dict[str, Any]:
+    """What the samples endpoint exposes on ``g``: the processed drill query."""
+    body = _time_scope_request_body()
+    return {
+        "datasource": body["datasource"],
+        "queries": [{**body["queries"][0], "columns": [], "metrics": []}],
+        "form_data": body["form_data"],
+    }
+
+
+def test_get_time_filter_in_a_form_posted_export_returns_the_applied_range() -> None:
+    """CSV/XLSX exports post the request as form data: the macro reads it too."""
+    database, table = _time_scope_table()
+    with current_app.test_request_context(
+        method="POST", data={"form_data": json.dumps(_time_scope_request_body())}
+    ):
+        cache = ExtraCache(database=database, table=table)
+        assert cache.get_time_filter("created_at").time_range == (
+            "2000-01-01 : 2001-01-01"
+        )
+
+
+def test_get_time_filter_in_a_drill_returns_the_applied_range() -> None:
+    """Drill to Detail: the samples body has no chart form data, ``g`` does."""
+    database, table = _time_scope_table()
+    body = _time_scope_request_body()
+    samples_payload = {
+        **body["form_data"],
+        "time_range": body["queries"][0]["time_range"],
+        "filters": body["queries"][0]["filters"],
+    }
+    with current_app.test_request_context(method="POST", json=samples_payload):
+        g.form_data = _samples_g_form_data()
+        cache = ExtraCache(database=database, table=table)
+        assert cache.get_time_filter("created_at").time_range == (
+            "2000-01-01 : 2001-01-01"
+        )
+
+
+def test_get_time_filter_for_a_saved_chart_in_dashboard_context() -> None:
+    """A saved chart read with a dashboard context exposes its query on ``g``."""
+    database, table = _time_scope_table()
+    with current_app.test_request_context(method="GET"):
+        g.form_data = _time_scope_request_body()
+        cache = ExtraCache(database=database, table=table)
+        assert cache.get_time_filter("created_at").time_range == (
+            "2000-01-01 : 2001-01-01"
+        )
+
+
+def test_get_time_filter_follows_a_dashboard_time_column_override() -> None:
+    """The time filter the override replaces is no longer the chart's own range."""
+    database, table = _time_scope_table()
+    body: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [
+            {
+                "filters": [
+                    {
+                        "col": "created_at",
+                        "op": "TEMPORAL_RANGE",
+                        "val": "2000-01-01 : 2001-01-01",
+                    }
+                ],
+                "granularity": "ds",
+                "time_range": "2004-01-01 : 2005-01-01",
+            }
+        ],
+        "form_data": {
+            "viz_type": "table",
+            "extra_form_data": {
+                "time_range": "2004-01-01 : 2005-01-01",
+                "granularity_sqla": "ds",
+            },
+        },
+    }
+    with current_app.test_request_context(json=body):
+        cache = ExtraCache(database=database, table=table)
+        # The query drops the created_at filter and bounds ds instead.
+        assert cache.get_time_filter("created_at").time_range == (
+            "2004-01-01 : 2005-01-01"
+        )

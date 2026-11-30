@@ -108,17 +108,13 @@ def _chart_form_data() -> dict[str, Any] | None:
 
     The macros read the first query, which lacks the chart's x-axis; this form
     data scopes a dashboard time range to the chart's time columns, as the query
-    context factory does. Async workers keep the request body on ``g``.
+    context factory does.
     """
     # pylint: disable=import-outside-toplevel
-    from superset.views.utils import get_request_json_body
+    from superset.views.utils import get_chart_data_request
 
-    body: object = (
-        get_request_json_body()
-        if has_request_context()
-        else getattr(g, "form_data", None)
-    )
-    form_data: object = body.get("form_data") if isinstance(body, dict) else None
+    body: dict[str, Any] | None = get_chart_data_request()
+    form_data: object = body.get("form_data") if body else None
     return form_data if isinstance(form_data, dict) else None
 
 

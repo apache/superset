@@ -1336,6 +1336,11 @@ def merge_extra_form_data(  # noqa: C901
                 )
 
     granularity_sqla_override = extra_form_data.get("granularity_sqla")
+    if granularity_sqla_override is None and chart_form_data:
+        # A query of a chart data request: the override is the chart's.
+        chart_extra: object = chart_form_data.get("extra_form_data")
+        if isinstance(chart_extra, dict):
+            granularity_sqla_override = chart_extra.get("granularity_sqla")
     time_range = form_data.get("time_range")
     chart_has_granularity_sqla = bool(form_data.get("granularity_sqla"))
 
