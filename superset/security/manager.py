@@ -3185,26 +3185,35 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         return view is not None and not self.get_guest_rls_filters(view)
 
     @staticmethod
-    def guest_queryable_chart_members(chart: "Slice") -> set[str]:
-        """Return the plain member names a guest may request for ``chart``.
+    def guest_queryable_chart_members(
+        chart: "Slice",
+    ) -> tuple[set[str], set[str]]:
+        """Return the plain column and metric names a guest may request.
 
-        The guest chart-data check admits only columns and metrics saved under
-        these chart params (see ``_columns_metrics_modified``), so labels for
-        any other saved name would describe a member the guest cannot query.
+        The guest chart-data check admits only columns saved under the column
+        params and metrics saved under the metric params of ``chart`` (see
+        ``_columns_metrics_modified``), each in its own role. A label for any
+        other name, or for a name in the other role, would describe a member
+        the guest cannot query.
 
         :param chart: A saved chart
-        :returns: Member names saved under the guest-requestable params
+        :returns: Requestable column names, then requestable metric names
         """
-        keys: tuple[str, ...] = _STORED_METRIC_PARAMS + _STORED_COLUMN_PARAMS
-        if _is_tree_mode_chart(chart):
-            keys += ("tree_metrics", "tree_columns")
+        is_tree_mode: bool = _is_tree_mode_chart(chart)
         params: dict[str, Any] = chart.params_dict
-        return {
-            item
-            for key in keys
-            for item in _ensure_list(params.get(key))
-            if isinstance(item, str)
-        }
+
+        def names(keys: tuple[str, ...]) -> set[str]:
+            return {
+                item
+                for key in keys
+                for item in _ensure_list(params.get(key))
+                if isinstance(item, str)
+            }
+
+        return (
+            names(_STORED_COLUMN_PARAMS + (("tree_columns",) if is_tree_mode else ())),
+            names(_STORED_METRIC_PARAMS + (("tree_metrics",) if is_tree_mode else ())),
+        )
 
     def get_dashboard_access_error_object(  # pylint: disable=invalid-name
         self,

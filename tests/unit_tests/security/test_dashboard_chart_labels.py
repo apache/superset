@@ -102,28 +102,28 @@ def test_semantic_chart_labels_fail_closed_under_guest_allowlist(
     [
         pytest.param(
             {"metrics": ["revenue"], "groupby": ["CUSTOMERS.REGION"]},
-            {"revenue", "CUSTOMERS.REGION"},
+            ({"CUSTOMERS.REGION"}, {"revenue"}),
             id="list-controls",
         ),
         pytest.param(
-            {"metric": "revenue", "x_axis": "order_date"},
-            {"revenue", "order_date"},
+            {"metric": "revenue", "x_axis": "order_date", "x": "margin"},
+            ({"order_date"}, {"revenue", "margin"}),
             id="scalar-controls",
         ),
         pytest.param(
             {"metrics": ["revenue"], "metric_2": "margin", "metrics_b": ["cost"]},
-            {"revenue"},
+            (set(), {"revenue"}),
             id="controls-guests-cannot-request",
         ),
         pytest.param(
             {"metrics": [{"expressionType": "SQL", "sqlExpression": "1"}]},
-            set(),
+            (set(), set()),
             id="adhoc",
         ),
     ],
 )
 def test_guest_queryable_chart_members_follow_guest_tamper_check(
-    params: dict[str, object], expected: set[str]
+    params: dict[str, object], expected: tuple[set[str], set[str]]
 ) -> None:
     """Only names the guest chart-data check admits are queryable members."""
     chart: Slice = Slice(

@@ -217,44 +217,78 @@ def _dataset_display_labels(
     )
 
 
-def _saved_semantic_member_references(chart: Slice) -> set[str]:
-    """Return the member names a semantic chart's saved display controls name.
+def _saved_semantic_member_references(chart: Slice) -> tuple[set[str], set[str]]:
+    """Return the dimension and metric names a semantic chart's display names.
 
     Uses the same editor-controlled display controls as dataset labels, so the
     viewer-writable query context cannot add members. Only plain names and
     exact column references count; adhoc expressions name no member.
+
+    :returns: Names in dimension controls, then names in metric controls
     """
     # pylint: disable=protected-access
     columns, metrics = SqlaTable._slice_display_references(chart)
-    names: set[str] = {
-        reference for reference in (*columns, *metrics) if isinstance(reference, str)
+    dimension_names: set[str] = {
+        reference for reference in columns if isinstance(reference, str)
     }
-    names.update(
+    dimension_names.update(
         name
         for reference in columns
         if isinstance(reference, dict) and (name := _physical_display_column(reference))
     )
-    return names
+    metric_names: set[str] = {
+        reference for reference in metrics if isinstance(reference, str)
+    }
+    return dimension_names, metric_names
 
 
-def _semantic_view_display_labels(view: SemanticView) -> dict[str, str]:
-    """Map a semantic view's member names to their configured labels.
+def _semantic_view_display_labels(
+    view: SemanticView,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Index a semantic view's configured dimension and metric labels.
 
-    Mirrors the view's full-access ``verbose_map``: a dimension shadows a
-    same-named metric, even when only the metric has a configured label.
-    Members without a configured label are omitted so the client keeps its
-    raw-name fallback.
+    Mirrors the view's full-access ``verbose_map``, where a dimension shadows a
+    same-named metric: such a metric gets no entry, even when only it has a
+    configured label. Members without a configured label are omitted so the
+    client keeps its raw-name fallback.
+
+    :returns: Dimension labels, then metric labels, each keyed by member name
     """
-    labels: dict[str, str] = {
+    dimension_names: set[str] = set()
+    dimension_labels: dict[str, str] = {}
+    for column in view.columns:
+        dimension_names.add(column.column_name)
+        if label := _configured_display_label(column.verbose_name):
+            dimension_labels[column.column_name] = label
+    metric_labels: dict[str, str] = {
         metric.metric_name: label
         for metric in view.metrics
-        if (label := _configured_display_label(metric.verbose_name))
+        if metric.metric_name not in dimension_names
+        and (label := _configured_display_label(metric.verbose_name))
     }
-    for column in view.columns:
-        if label := _configured_display_label(column.verbose_name):
-            labels[column.column_name] = label
-        else:
-            labels.pop(column.column_name, None)
+    return dimension_labels, metric_labels
+
+
+def _semantic_chart_labels(
+    references: dict[str, tuple[set[str], set[str]]],
+    member_labels: tuple[dict[str, str], dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """Label each chart's dimension and metric names from their own kind only.
+
+    :param references: Chart ID to its labelled dimension and metric names
+    :param member_labels: The view's dimension labels, then metric labels
+    :returns: Chart ID to raw member name to label, omitting empty charts
+    """
+    labels: dict[str, dict[str, str]] = {}
+    for chart_id, kinds in references.items():
+        chart_labels: dict[str, str] = {
+            name: kind_labels[name]
+            for kind_names, kind_labels in zip(kinds, member_labels, strict=True)
+            for name in sorted(kind_names)
+            if name in kind_labels
+        }
+        if chart_labels:
+            labels[chart_id] = chart_labels
     return labels
 
 
@@ -805,7 +839,10 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         if not security_manager.is_guest_user():
             return payload
 
-        references: dict[str, set[str]] = {}
+        # Dimension and metric names stay apart: a guest may request a name
+        # only in the role the chart saves it in, so each is labelled only as
+        # that kind of member.
+        references: dict[str, tuple[set[str], set[str]]] = {}
         for chart in sorted(slices, key=lambda slc: slc.id or 0):
             if (
                 chart.id is None
@@ -813,10 +850,13 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 or chart.datasource_id != view.id
             ):
                 continue
-            names: set[str] = _saved_semantic_member_references(
-                chart
-            ) & security_manager.guest_queryable_chart_members(chart)
-            if names and access.allows(chart, datasource_access=False):
+            displayed = _saved_semantic_member_references(chart)
+            requestable = security_manager.guest_queryable_chart_members(chart)
+            names: tuple[set[str], set[str]] = (
+                displayed[0] & requestable[0],
+                displayed[1] & requestable[1],
+            )
+            if any(names) and access.allows(chart, datasource_access=False):
                 references[str(chart.id)] = names
         if not references:
             return payload
@@ -832,18 +872,7 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             )
             return payload
 
-        labels = {
-            chart_id: chart_labels
-            for chart_id, names in references.items()
-            if (
-                chart_labels := {
-                    name: member_labels[name]
-                    for name in sorted(names)
-                    if name in member_labels
-                }
-            )
-        }
-        if labels:
+        if labels := _semantic_chart_labels(references, member_labels):
             payload["chart_display_labels"] = labels
         return payload
 

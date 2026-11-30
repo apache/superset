@@ -2187,6 +2187,33 @@ def test_dashboard_datasets_guest_labels_only_members_guest_may_request(
     }
 
 
+def test_dashboard_datasets_guest_labels_members_only_in_their_saved_role(
+    semantic_view: SemanticView,
+) -> None:
+    """A name saved in the other member role is not requestable, so unlabelled.
+
+    ``x`` is a metric control and ``groupby`` a column control. A dimension
+    saved under ``x`` and a metric saved under ``groupby`` cannot be requested
+    in those roles, so neither gets a label.
+    """
+    chart: Slice = _semantic_chart(
+        12,
+        semantic_view,
+        metrics=["revenue"],
+        groupby=["category", "order_count"],
+        x="order_date",
+    )
+    chart.viz_type = "echarts_timeseries_bar"
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
 def test_semantic_member_references_use_exact_column_references() -> None:
     """Exact column references and dotted names count; adhoc items do not."""
     chart: Slice = Slice(
@@ -2212,11 +2239,10 @@ def test_semantic_member_references_use_exact_column_references() -> None:
             }
         ),
     )
-    assert _saved_semantic_member_references(chart) == {
-        "order_date",
-        "CUSTOMERS.REGION",
-        "revenue",
-    }
+    assert _saved_semantic_member_references(chart) == (
+        {"order_date", "CUSTOMERS.REGION"},
+        {"revenue"},
+    )
 
 
 def test_semantic_view_display_labels_mirror_verbose_map_precedence() -> None:
@@ -2226,12 +2252,16 @@ def test_semantic_view_display_labels_mirror_verbose_map_precedence() -> None:
         MagicMock(metric_name="shared", verbose_name="Metric label"),
         MagicMock(metric_name="labelled", verbose_name="Shared both"),
         MagicMock(metric_name="plain", verbose_name=None),
+        MagicMock(metric_name="revenue", verbose_name="Revenue"),
     ]
     view.columns = [
         MagicMock(column_name="shared", verbose_name=None),
         MagicMock(column_name="labelled", verbose_name="Dimension label"),
     ]
-    assert _semantic_view_display_labels(view) == {"labelled": "Dimension label"}
+    assert _semantic_view_display_labels(view) == (
+        {"labelled": "Dimension label"},
+        {"revenue": "Revenue"},
+    )
 
 
 def test_dashboard_datasets_guest_semantic_provider_failure_keeps_identity(
