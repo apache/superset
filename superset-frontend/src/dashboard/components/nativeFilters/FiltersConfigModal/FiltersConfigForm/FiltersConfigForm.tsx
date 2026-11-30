@@ -708,11 +708,11 @@ const FiltersConfigForm = (
     !initialTarget ||
     initialTarget.datasetId !== datasetId ||
     (initialTarget.datasourceType || DatasourceType.Table) !== datasourceType ||
-    // Only a column the editor chose counts: the column select itself clears
-    // a saved column the view no longer offers, without touching the field.
-    (form.isFieldTouched(['filters', filterId, 'column']) &&
-      (formFilter?.column ?? undefined) !==
-        (initialTarget.column?.name ?? undefined)) ||
+    // Only a different chosen column counts. The column select clears a saved
+    // column the view no longer offers; an empty column is not a new selection
+    // (and a control that needs one is held by its required rule).
+    (formFilter?.column != null &&
+      formFilter.column !== initialTarget.column?.name) ||
     (formFilter?.semantic_selection_version ?? undefined) !==
       (initialTarget.semantic_selection_version ?? undefined);
   const selectionVersionStale =

@@ -963,6 +963,35 @@ test('an untouched legacy select filter whose column the view no longer offers i
   expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
 });
 
+test('a legacy filter whose column changed stays blocked after remove and restore', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [savedOnView('NATIVE_FILTER-remove-restore')],
+    ),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  await openColumnOptions();
+  await pickOpenOption('Orders.amount');
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  const firstTab = within(
+    screen.getByTestId('filter-title-container'),
+  ).getAllByRole('tab')[0];
+  await userEvent.click(
+    within(firstTab).getByRole('button', { name: /remove filter/i }),
+  );
+  await userEvent.click(await screen.findByTestId('restore-filter-button'));
+  // The restored form remounts its fields, but the chosen column still differs.
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+});
+
 test('a current-version saved semantic filter saves after its column changes', async () => {
   mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
   const onSave = jest.fn().mockResolvedValue(undefined);
