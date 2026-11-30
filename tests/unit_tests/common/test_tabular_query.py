@@ -189,7 +189,7 @@ def test_validate_query_names_reports_unknown_names() -> None:
 
 def test_validate_query_names_says_a_metric_is_not_a_filter_column() -> None:
     """A metric named as a filter column is known, so it isn't called unknown."""
-    errors = validate_query_names(
+    errors: list[str] = validate_query_names(
         {"revenue"},
         {"region"},
         filters=[{"col": "revenue"}, {"col": "bogus_col"}, {"col": "region"}],
