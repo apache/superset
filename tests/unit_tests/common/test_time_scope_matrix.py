@@ -464,7 +464,7 @@ def explain(case: Case, ours: QueryObject, theirs: QueryObject) -> set[str]:  # 
 
 
 def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
-    """Return every invariant the case violates, and the rewritten columns."""
+    """Return every invariant the case violates, and the case's target columns."""
     violations: list[str] = []
     context = create(case)
     query_object: QueryObject = context.queries[0]
@@ -518,7 +518,10 @@ def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
         violations.extend(
             check_comparison(case, query_object, dataset)  # type: ignore[arg-type]
         )
-    return [f"{case}: {violation}" for violation in violations], rewritten
+    recorded: frozenset[str] = (
+        rewritten if targets == "unrecorded" else frozenset(targets or ())
+    )
+    return [f"{case}: {violation}" for violation in violations], recorded
 
 
 def compared(flt: Any, query_object: QueryObject) -> bool:
@@ -566,22 +569,12 @@ def check_comparison(
 GROUPS: list[tuple[str, str, bool]] = list(
     itertools.product(AXES, SOURCES, (False, True))
 )
-# Groups that are red on head 16231fe2cb (every group but these); each flips as
-# the rules land.
-HEAD_GREEN: set[tuple[str, str, bool]] = {
-    ("none", "none", False),
-    ("none", "none", True),
-    ("categorical", "none", False),
-    ("categorical", "none", True),
-    ("created_at", "none", False),
-    ("created_at", "none", True),
-    ("DATE(created_at)", "none", False),
-    ("date(created_at) upper", "none", False),
-    ("date(created_at) upper", "none", True),
-    ("value / 10", "none", False),
-    ("value / 10", "none", True),
+# Red until the comparison clone is built by ``_offset_query_object``: the
+# groups with a bounded range check comparison parity (I5).
+BOUNDED_SOURCES: tuple[str, ...] = ("native", "cross ds", "sunburst")
+HEAD_RED: set[tuple[str, str, bool]] = {
+    group for group in GROUPS if group[1] in BOUNDED_SOURCES
 }
-HEAD_RED: set[tuple[str, str, bool]] = set(GROUPS) - HEAD_GREEN
 
 
 @pytest.mark.parametrize(
@@ -702,34 +695,11 @@ ROWS: list[Row] = [
      [("ds", R2), ("created_at", "Last year"), ("updated_at", R3)], "cross ds", False,
      [("ds", B), ("created_at", B), ("updated_at", R3), ("ds", B)], None, {}),
 ]  # fmt: skip
-# Rows red on head 16231fe2cb.
-HEAD_RED_ROWS: set[str] = {
-    "M11m",
-    "M12b",
-    "M12c jinja",
-    "M13",
-    "M14",
-    "M15",
-    "M16",
-    "M17",
-    "M18",
-    "M18n",
-    "M19",
-    "M19c",
-    "M19s",
-    "M19u",
-    "M2",
-    "M24",
-    "M2s",
-    "M3",
-    "M4",
-    "M5d",
-    "M6",
-    "M7 totals",
-    "M8",
-    "X2",
+HEAD_RED_ROWS: set[str] = set()
+# Red until comparison parity (I5) holds, like the generated groups.
+HEAD_RED_INVARIANT_ROWS: set[str] = {
+    row[0] for row in ROWS if row[4] in BOUNDED_SOURCES
 }
-HEAD_RED_INVARIANT_ROWS: set[str] = {row[0] for row in ROWS}
 
 
 def row_case(row: Row) -> Case:
@@ -786,7 +756,7 @@ WHITELIST_CASES: dict[str, Case] = {
 }
 
 
-# Entries red on head 16231fe2cb (W7 is head's own change).
+# Entries whose cases are red until comparison parity (I5) holds.
 HEAD_RED_ENTRIES: set[str] = {"W1", "W2", "W3", "W4"}
 
 

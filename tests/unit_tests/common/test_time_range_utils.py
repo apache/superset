@@ -28,7 +28,10 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
     get_time_range_from_filters,
+    get_time_scope,
     resolve_axis_column,
+    select_time_range_filters,
+    TimeScope,
 )
 from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
@@ -395,3 +398,72 @@ def test_time_range_selection_without_a_range(
         )
         == expected
     )
+
+
+def _scope(
+    x_axis: object = None,
+    declined: str | None = None,
+    time_column: str | None = None,
+    always: bool = False,
+    cross: tuple[str, ...] = (),
+) -> TimeScope:
+    return get_time_scope(x_axis, declined, time_column, _COLUMNS, "ds", always, cross)
+
+
+@pytest.mark.parametrize(
+    ("scope", "columns"),
+    [
+        (_scope(), None),
+        (_scope("country"), None),
+        (_scope("created_at", declined="created_at"), None),
+        (_scope(_sql("COALESCE(created_at, ds)")), None),
+        (_scope("created_at"), {"created_at", "ds"}),
+        (
+            _scope(_sql("DATE(created_at)")),
+            {"x", "DATE(created_at)", "created_at", "ds"},
+        ),
+        (_scope("country", time_column="updated_at"), {"country", "updated_at", "ds"}),
+        (
+            _scope("created_at", cross=("updated_at",)),
+            {"created_at", "ds", "updated_at"},
+        ),
+    ],
+)  # fmt: skip
+def test_time_scope_columns(scope: TimeScope, columns: set[str] | None) -> None:
+    """A chart's time columns are known only with a Time Column or axis column."""
+    assert scope.columns == (None if columns is None else frozenset(columns))
+
+
+@pytest.mark.parametrize(
+    ("scope", "time_range", "targets", "inserts"),
+    [
+        # unknown scope: every range, nothing added
+        (_scope(), "Last year", [0, 1, 2], []),
+        # the x-axis and main columns take it; a missing axis filter is added
+        (_scope("created_at"), "Last year", [0], ["created_at"]),
+        (_scope("ds"), "Last year", [0], []),
+        (_scope("updated_at"), "Last year", [0, 2], []),
+        # always-filter datasets add the main column as well
+        (_scope("created_at", always=True), "Last year", [0], ["created_at"]),
+        # a Time Column bounds by granularity: nothing is added
+        (_scope("created_at", time_column="created_at"), "Last year", [0], []),
+        # a 'No filter' range adds nothing
+        (_scope("created_at"), "No filter", [0], []),
+    ],
+)
+def test_select_time_range_filters(
+    scope: TimeScope, time_range: str, targets: list[int], inserts: list[str]
+) -> None:
+    """Targets are chosen by column identity, never by the filters' values."""
+    identifiers = [("ds",), ("country",), ("updated_at",)]
+    assert select_time_range_filters(identifiers, scope, time_range) == (
+        targets,
+        inserts,
+    )
+
+
+def test_always_filter_adds_the_main_column_without_a_filter_on_it() -> None:
+    """On always-filter datasets the main column gets a filter it lacks."""
+    assert select_time_range_filters(
+        [("updated_at",)], _scope("created_at", always=True), "Last year"
+    ) == ([], ["created_at", "ds"])

@@ -27,7 +27,9 @@ from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import (
     get_column_identifiers,
     get_column_types,
+    get_time_scope,
     get_usable_axis_column,
+    select_time_range_filters,
 )
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
@@ -341,21 +343,19 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and (bool(query_object.time_range) or not other_temporal_filters)
             and main_dttm_col in temporal_columns
             # An expression reading one datetime column takes the range on it.
-            and (
-                get_usable_axis_column(
-                    x_axis,
-                    get_column_types(datasource),
-                    (form_data or {}).get("x_axis_time_filter_declined"),
-                )
-                is None
-                or bool(getattr(datasource, "always_filter_main_dttm", False))
+            and get_usable_axis_column(
+                x_axis,
+                get_column_types(datasource),
+                (form_data or {}).get("x_axis_time_filter_declined"),
             )
+            is None
         )
         if should_infer_filter_granularity:
             # The inferred column supplies the time-filter subject. It must not be
             # treated as an explicitly selected granularity, which would rewrite
             # the x-axis or remove an independent temporal filter below.
             query_object.granularity = main_dttm_col
+            query_object.granularity_inferred = True
             # Drop any TEMPORAL_RANGE filter already targeting the same column
             # (e.g. left over from when it was the physical x-axis) so helpers.py
             # doesn't emit the same WHERE condition twice: once from this
@@ -399,7 +399,6 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 for candidate in (
                     (form_data or {}).get("granularity"),
                     (form_data or {}).get("granularity_sqla"),
-                    getattr(datasource, "main_dttm_col", None),
                 )
             )
             query_object.granularity = next(
@@ -410,6 +409,10 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 ),
                 None,
             )
+            if query_object.granularity is None and main_dttm_col in temporal_columns:
+                # The main datetime column is a fallback, not the chart's choice.
+                query_object.granularity = main_dttm_col
+                query_object.granularity_inferred = True
             # Inferring a legacy time column must not remove an independent
             # temporal filter as an explicit granularity override would.
             return
@@ -520,88 +523,71 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         form_data: dict[str, Any] | None = None,
         datasource: Explorable | None = None,
     ) -> None:
-        """Apply the time range, retaining the source of dashboard overrides.
+        """Apply the time range to the chart's time columns (see ``TimeScope``).
 
-        A cross-filter's range replaces the ``TEMPORAL_RANGE`` filters on the
-        column it was issued for. Any other range replaces those on the chart's
-        time column (granularity) or x-axis, including a datetime column a
-        Custom SQL x-axis reads, so other datetime columns keep their own
-        ranges. Without such a filter and a time column, the range fills the
-        chart's unbounded ``TEMPORAL_RANGE`` filters (or those already holding
-        it), or else a filter added on a temporal x-axis. When no such column is
-        known, every ``TEMPORAL_RANGE`` filter takes the range.
+        The targets are chosen by column identity from inputs this rewrite never
+        changes, so applying it again to its own output (as rebuilding a query
+        from ``cache_values`` does) selects the same filters. They are recorded
+        on the query object for the time comparison. A dashboard range marks
+        the unbounded targets it fills as extra, retaining their provenance.
         """
-        extra_form_data: object = (form_data or {}).get("extra_form_data")
-        dashboard_time_override: bool = (
-            isinstance(extra_form_data, dict)
-            and "time_range" in extra_form_data
-            and extra_form_data["time_range"] == query_object.time_range
-        )
-        if not query_object.time_range:
+        query_object.time_range_targets = None
+        if not (time_range := query_object.time_range):
             return
+        form_data = form_data or {}
+        extra_form_data: object = form_data.get("extra_form_data")
+        extra: dict[str, Any] = (
+            extra_form_data if isinstance(extra_form_data, dict) else {}
+        )
+        dashboard_time_override: bool = extra.get("time_range", object()) == time_range
+        cross_filter_columns: set[str] = {
+            identifier
+            for filter_object in extra.get("filters") or []
+            if isinstance(filter_object, dict)
+            and filter_object.get("op") == "TEMPORAL_RANGE"
+            and filter_object.get("val") == time_range
+            for identifier in get_column_identifiers(filter_object.get("col"))
+        }
+        granularity: object = getattr(query_object, "granularity", None)
+        scope = get_time_scope(
+            form_data.get("x_axis"),
+            form_data.get("x_axis_time_filter_declined"),
+            granularity
+            if isinstance(granularity, str)
+            and not getattr(query_object, "granularity_inferred", False)
+            else None,
+            get_column_types(datasource),
+            getattr(datasource, "main_dttm_col", None),
+            bool(getattr(datasource, "always_filter_main_dttm", False)),
+            cross_filter_columns,
+        )
         temporal_filters: list[QueryObjectFilterClause] = [
             filter_object
             for filter_object in query_object.filter
             if filter_object["op"] == "TEMPORAL_RANGE"
         ]
-        cross_filter_columns: set[str] = {
-            identifier
-            for filter_object in (
-                extra_form_data.get("filters") or []
-                if isinstance(extra_form_data, dict)
-                else []
-            )
-            if isinstance(filter_object, dict)
-            and filter_object.get("op") == "TEMPORAL_RANGE"
-            and filter_object.get("val") == query_object.time_range
-            for identifier in get_column_identifiers(filter_object.get("col"))
-        }
-        granularity: object = getattr(query_object, "granularity", None)
-        x_axis: object = (form_data or {}).get("x_axis")
-        axis_column: str | None = get_usable_axis_column(
-            x_axis,
-            get_column_types(datasource),
-            (form_data or {}).get("x_axis_time_filter_declined"),
+        indices, inserts = select_time_range_filters(
+            [get_column_identifiers(f["col"]) for f in temporal_filters],
+            scope,
+            time_range,
         )
-        axis_columns: tuple[str, ...] = (axis_column,) if axis_column else ()
-        time_columns: set[str] = cross_filter_columns or {
-            *get_column_identifiers(granularity),
-            *get_column_identifiers(x_axis),
-            *axis_columns,
-        }
-        targets: list[QueryObjectFilterClause] = [
-            filter_object
-            for filter_object in temporal_filters
-            if time_columns.intersection(get_column_identifiers(filter_object["col"]))
-        ]
-        if (
-            not targets
-            and not cross_filter_columns
-            and not isinstance(granularity, str)
-        ):
-            # An unbounded range is the chart's time filter awaiting a range. A
-            # range it already holds marks it too, so that rebuilding the query
-            # from its rewritten filters (as async tasks do) targets it again.
-            if unbounded := [
-                filter_object
-                for filter_object in temporal_filters
-                if _is_unbounded(filter_object.get("val"))
-                or filter_object.get("val") == query_object.time_range
-            ]:
-                targets = unbounded
-            elif axis_column is not None:
-                axis_filter: QueryObjectFilterClause = {
-                    "col": axis_column,
-                    "op": "TEMPORAL_RANGE",
-                    "val": None,
-                }
-                # The x-axis range is listed ahead of the chart's own filters.
-                query_object.filter.insert(0, axis_filter)
-                targets = [axis_filter]
-            else:
-                targets = temporal_filters
+        targets: list[QueryObjectFilterClause] = [temporal_filters[i] for i in indices]
+        for position, column in enumerate(inserts):
+            added: QueryObjectFilterClause = {
+                "col": column,
+                "op": "TEMPORAL_RANGE",
+                "val": None,
+            }
+            # Listed first, ahead of the chart's own filters.
+            query_object.filter.insert(position, added)
+            targets.append(added)
         for filter_object in targets:
             was_unbounded: bool = _is_unbounded(filter_object.get("val"))
-            filter_object["val"] = query_object.time_range
+            filter_object["val"] = time_range
             if dashboard_time_override and was_unbounded:
                 filter_object["isExtra"] = True
+        query_object.time_range_targets = frozenset(
+            identifier
+            for filter_object in targets
+            for identifier in get_column_identifiers(filter_object["col"])
+        )

@@ -1742,7 +1742,7 @@ _DASHBOARD_RANGE = "2004-01-01 : 2005-01-01"
     [
         (
             [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "2003-01-01 : 2004-06-01"}],
-            [("created_at", _DASHBOARD_RANGE), ("ds", "2003-01-01 : 2004-06-01")],
+            [("created_at", _DASHBOARD_RANGE), ("ds", _DASHBOARD_RANGE)],
         ),
         (
             [{"col": "created_at", "op": "TEMPORAL_RANGE", "val": "No filter"}],
@@ -1770,38 +1770,6 @@ def test_custom_sql_axis_is_not_bounded_on_the_main_datetime_column(
         datetime(2005, 1, 1),
     )
     assert [(flt["col"], flt["val"]) for flt in query.filter] == expected
-
-
-def test_cross_filter_range_lands_on_the_cross_filtered_column() -> None:
-    """A clicked time bucket replaces ranges on its column, not the target's axis."""
-    bucket = "2024-03-01 00:00:00 : 2024-04-01 00:00:00"
-    cross_filter: dict[str, Any] = {"col": "ds", "op": "TEMPORAL_RANGE", "val": bucket}
-    query = _create(
-        {
-            "columns": [
-                {
-                    "columnType": "BASE_AXIS",
-                    "label": "created_at",
-                    "sqlExpression": "created_at",
-                }
-            ],
-            "time_range": bucket,
-            "filters": [
-                {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2020-01-01 : 2021-01-01"},
-                {"col": "created_at", "op": "TEMPORAL_RANGE", "val": "Last year"},
-                {**cross_filter, "isExtra": True},
-            ],
-        },
-        {
-            "x_axis": "created_at",
-            "extra_form_data": {"filters": [cross_filter], "time_range": bucket},
-        },
-    )
-    assert [(flt["col"], flt["val"]) for flt in query.filter] == [
-        ("ds", bucket),
-        ("created_at", "Last year"),
-        ("ds", bucket),
-    ]
 
 
 def test_stored_query_with_an_x_axis_key_is_accepted() -> None:
@@ -1893,18 +1861,18 @@ def test_custom_sql_axis_over_several_datetime_columns_bounds_the_main_one(
 
 
 @pytest.mark.parametrize("shape", ["chart", "drill"])
-def test_custom_sql_axis_over_several_datetime_columns_keeps_other_ranges(
+def test_custom_sql_axis_over_several_datetime_columns_is_bounded_as_master(
     app_context: None, shape: str
 ) -> None:
-    """The range does not replace a saved range on a third datetime column."""
+    """An axis reading two datetime columns has no known one: ranges as master."""
     saved: dict[str, Any] = {
         "col": "shipped_at",
         "op": "TEMPORAL_RANGE",
         "val": "2000-01-01 : 2001-01-01",
     }
     assert _custom_sql_axis_where("COALESCE(created_at, ds)", [saved], shape) == (
-        f"{_DS_2024} AND shipped_at >= '2000-01-01 00:00:00'"
-        " AND shipped_at < '2001-01-01 00:00:00'"
+        f"{_DS_2024} AND shipped_at >= '2024-01-01 00:00:00'"
+        " AND shipped_at < '2025-01-01 00:00:00'"
     )
 
 
@@ -2141,45 +2109,19 @@ def test_async_rebuild_reproduces_the_time_range_rewrite(
     assert rebuilt[2] == sync[2]
 
 
-@pytest.mark.parametrize(
-    ("shape", "kept"),
-    [
-        ("table", "updated_at >= '2003-01-01 00:00:00'"),
-        ("categorical x-axis", "updated_at >= '2003-01-01 00:00:00'"),
-    ],
-)
-def test_async_rebuild_keeps_another_columns_saved_range(
-    app_context: None, shape: str, kept: str
+@pytest.mark.parametrize("shape", ["table", "categorical x-axis"])
+def test_async_rebuild_without_a_time_column_bounds_every_range(
+    app_context: None, shape: str
 ) -> None:
-    """The range fills the unbounded time filter only, also when rebuilt."""
+    """Without a known time column every range takes it, also when rebuilt."""
     for _filters, sql, _key in _sync_and_rebuilt(*_REWRITE_SHAPES[shape]):
-        assert kept in sql
-        assert "updated_at >= '2004-01-01 00:00:00'" not in sql
+        assert "updated_at >= '2004-01-01 00:00:00'" in sql
 
 
-def test_async_rebuild_does_not_add_an_axis_bound(app_context: None) -> None:
-    """A range that filled the main column's time filter stays there when rebuilt."""
+def test_async_rebuild_bounds_the_axis_and_main_columns(app_context: None) -> None:
+    """The axis column gets a filter and the main column's takes the range too."""
     for _filters, sql, _key in _sync_and_rebuilt(
         *_REWRITE_SHAPES["custom sql one column, main unbounded"]
     ):
         assert "ds >= '2004-01-01 00:00:00'" in sql
-        assert "created_at >=" not in sql
-
-
-def test_a_filter_holding_the_range_is_the_time_filter(app_context: None) -> None:
-    """A filter already holding the range takes it; others keep their own."""
-    shape: tuple[dict[str, Any], dict[str, Any]] = (
-        {
-            "columns": ["country"],
-            "filters": [
-                _flt("created_at", _T),
-                _flt("updated_at", "2003-01-01 : 2004-06-01"),
-            ],
-        },
-        _dashboard(viz_type="table"),
-    )
-    for filters, _sql, _key in _sync_and_rebuilt(*shape):
-        assert [(flt["col"], flt["val"]) for flt in filters] == [
-            ("created_at", _T),
-            ("updated_at", "2003-01-01 : 2004-06-01"),
-        ]
+        assert "created_at >= '2004-01-01 00:00:00'" in sql

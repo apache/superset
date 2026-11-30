@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
@@ -35,7 +36,7 @@ from superset.utils.core import (
     get_x_axis_label,
     is_adhoc_column,
 )
-from superset.utils.date_parser import get_since_until
+from superset.utils.date_parser import get_since_until, is_no_time_range
 
 
 def get_time_range_from_filters(
@@ -49,9 +50,9 @@ def get_time_range_from_filters(
     """Select the original range expression without evaluating relative dates.
 
     An x-axis whose datetime column is known (see ``get_usable_axis_column``)
-    takes the range of a filter on it, by label, expression or that column,
-    and has no range without one. Otherwise the filter on the x-axis label is
-    used, else the first temporal range.
+    takes the range of a filter on it, by its label, its form data identifiers
+    or that column, and has no range without one. Otherwise the filter on the
+    x-axis label is used, else the first temporal range.
     """
     if time_range is not None:
         return time_range
@@ -69,8 +70,8 @@ def get_time_range_from_filters(
         if base_axes
         else None
     )
+    x_axis_label: str | None = get_x_axis_label(columns)
     if axis_column is None:
-        x_axis_label: str | None = get_x_axis_label(columns)
         return cast(
             str,
             next(
@@ -78,8 +79,10 @@ def get_time_range_from_filters(
                 temporal_filters[0],
             ).get("val"),
         )
+    # The label and the form data x-axis, not the base axis expression, which a
+    # Time Column override swaps in place.
     for identifier in (
-        *get_column_identifiers(base_axes[0]),
+        *(name for name in (x_axis_label,) if name),
         *get_column_identifiers(x_axis),
         axis_column,
     ):
@@ -192,6 +195,96 @@ def get_usable_axis_column(
     ):
         return None
     return axis_column
+
+
+@dataclass(frozen=True)
+class TimeScope:
+    """The time columns of a chart: where a time range lands (#39681).
+
+    ``columns`` is None when the chart has no known time column, in which case
+    every ``TEMPORAL_RANGE`` filter takes the range, as before.
+    """
+
+    columns: frozenset[str] | None
+    axis_column: str | None = None
+    axis_identifiers: tuple[str, ...] = ()
+    main_column: str | None = None
+    insert_axis: bool = False
+    insert_main: bool = False
+
+
+def get_time_scope(  # pylint: disable=too-many-arguments
+    x_axis: object,
+    declined: object,
+    time_column: str | None,
+    column_types: Mapping[str, bool],
+    main_dttm_col: str | None,
+    always_filter_main_dttm: bool,
+    cross_filter_columns: Collection[str] = (),
+) -> TimeScope:
+    """Return a chart's time scope from inputs a time range rewrite never changes.
+
+    The time columns are the explicit Time Column, the x-axis (and the datetime
+    column it is or reads, unless its author declined its filter), the
+    dataset's main datetime column and the cross-filtered columns. They are
+    known only with a Time Column or an x-axis datetime column.
+    """
+    axis_column: str | None = get_usable_axis_column(x_axis, column_types, declined)
+    main_column: str | None = (
+        main_dttm_col if main_dttm_col and column_types.get(main_dttm_col) else None
+    )
+    if time_column is None and axis_column is None:
+        return TimeScope(None, main_column=main_column)
+    axis_identifiers: tuple[str, ...] = get_column_identifiers(x_axis)
+    columns: set[str] = {
+        *axis_identifiers,
+        *cross_filter_columns,
+        *(c for c in (time_column, axis_column, main_column) if c),
+    }
+    insert_axis: bool = time_column is None and axis_column is not None
+    return TimeScope(
+        frozenset(columns),
+        axis_column,
+        axis_identifiers,
+        main_column,
+        insert_axis=insert_axis,
+        insert_main=insert_axis
+        and always_filter_main_dttm
+        and main_column is not None
+        and main_column != axis_column,
+    )
+
+
+def select_time_range_filters(
+    identifiers: Sequence[tuple[str, ...]], scope: TimeScope, time_range: str
+) -> tuple[list[int], list[str]]:
+    """Select which ``TEMPORAL_RANGE`` filters take a time range, by column only.
+
+    :param identifiers: the column identifiers of each ``TEMPORAL_RANGE`` filter
+    :returns: the indices of the filters that take the range, and the columns
+        that get a new filter: a temporal x-axis without a filter of its own,
+        then the main datetime column on "Always filter main datetime column"
+        datasets
+    """
+    if scope.columns is None:
+        return list(range(len(identifiers))), []
+    columns: frozenset[str] = scope.columns
+    targets: list[int] = [
+        index for index, names in enumerate(identifiers) if columns.intersection(names)
+    ]
+    if is_no_time_range(time_range):
+        return targets, []
+    present: set[str] = {name for names in identifiers for name in names}
+    inserts: list[str] = []
+    if (
+        scope.insert_axis
+        and scope.axis_column is not None
+        and not present.intersection({scope.axis_column, *scope.axis_identifiers})
+    ):
+        inserts.append(scope.axis_column)
+    if scope.insert_main and scope.main_column and scope.main_column not in present:
+        inserts.append(scope.main_column)
+    return targets, inserts
 
 
 def get_since_until_from_time_range(
