@@ -208,8 +208,16 @@ def test_restore_allows_snapshot_of_soft_deleted_dataset(
     capture_session: Session,
 ) -> None:
     """A soft-deleted dataset is restorable from trash, so it is not missing:
-    the chart restore proceeds, and its permission fields follow the restored
-    dataset rather than keeping the previous one."""
+    for an editor who can reach it the chart restore proceeds, and its
+    permission fields follow the restored dataset rather than keeping the
+    previous one.
+
+    The restore resolves the snapshot's dataset the same way the write path
+    does (past the soft-delete visibility filter) to re-run the datasource
+    access check, so ``raise_for_access`` is stubbed here to stand in for the
+    editor's grant; the deny-without-grant case is covered by the integration
+    test ``test_restore_denied_when_snapshot_datasource_archived``.
+    """
     from tests.unit_tests.charts.semantic_view_chart_filter_test import (
         _apply_chart_filter,
     )
@@ -239,7 +247,10 @@ def test_restore_allows_snapshot_of_soft_deleted_dataset(
     assert chart.uuid is not None
     chart_uuid: UUID = chart.uuid
 
-    with patch.object(security_manager, "raise_for_editorship"):
+    with (
+        patch.object(security_manager, "raise_for_editorship"),
+        patch.object(security_manager, "raise_for_access"),
+    ):
         RestoreChartVersionCommand(chart_uuid, trashed_version).run()
 
     capture_session.expire_all()

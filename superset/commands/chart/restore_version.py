@@ -27,10 +27,14 @@ from superset.commands.chart.exceptions import (
     ChartNotFoundError,
     ChartUpdateFailedError,
 )
-from superset.commands.chart.utils import raise_for_chart_datasource_access
+from superset.commands.chart.utils import (
+    raise_for_chart_datasource_access,
+    raise_for_saved_query_ownership,
+)
 from superset.commands.utils import get_datasource_by_id
 from superset.commands.version_restore import BaseRestoreVersionCommand
 from superset.exceptions import SupersetSecurityException
+from superset.extensions import db
 from superset.models.slice import Slice
 from superset.versioning.queries import resolve_version
 from superset.versioning.restore import lock_snapshot_datasource
@@ -71,26 +75,47 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
         A chart reads whatever data source its stored ``datasource_id`` /
         ``datasource_type`` name, and a restore can swap those for an earlier
         snapshot's. The editor is re-authorized against the snapshot's data
-        source with the same binding check ``UpdateChartCommand`` applies, so
-        a restore cannot bind the chart to a data source an equivalent update
-        would refuse. Editor-legitimate restores (the editor holds the grant)
-        are unaffected; ``_lock_dependencies`` already refuses a snapshot whose
-        data source no longer exists.
+        source with the same binding checks ``UpdateChartCommand`` applies, in
+        the same order: saved-query ownership first, then the datasource-access
+        grant. A restore therefore cannot bind the chart to a data source an
+        equivalent update would refuse. Editor-legitimate restores (the editor
+        holds the grant) are unaffected.
+
+        The data source is resolved the way the restore write path resolves it
+        (``lock_snapshot_datasource`` reads under ``skip_visibility_filter``),
+        so the row authorized here is the exact row the write path binds,
+        including an archived (soft-deleted) data source the visibility-filtered
+        lookup would hide. When that resolution finds nothing, there is no
+        bindable data source to authorize and ``_lock_dependencies`` refuses the
+        restore on the same unfiltered read, so the restore cannot proceed.
         """
+        # pylint: disable=import-outside-toplevel
+        from superset.daos.datasource import DatasourceDAO
+        from superset.models.helpers import skip_visibility_filter
+
         snapshot = self._resolve_target_version(entity)
         if snapshot is None:
             return
         if snapshot.datasource_id is None or not snapshot.datasource_type:
             return
+        src_class = DatasourceDAO.sources.get(snapshot.datasource_type)
+        lookup_scope = (
+            skip_visibility_filter(db.session, src_class)
+            if src_class is not None
+            else skip_visibility_filter(db.session)
+        )
         try:
-            datasource = get_datasource_by_id(
-                snapshot.datasource_id, snapshot.datasource_type
-            )
+            with lookup_scope:
+                datasource = get_datasource_by_id(
+                    snapshot.datasource_id, snapshot.datasource_type
+                )
         except ValidationError:
-            # The snapshot names a data source that no longer resolves; the
-            # restore write path reports that separately. Not an access grant.
+            # Resolving as the write path does still found nothing bindable;
+            # ``_lock_dependencies`` refuses the restore on the same read, so
+            # leave that refusal to stand rather than mask it here.
             return
         try:
+            raise_for_saved_query_ownership(datasource)
             raise_for_chart_datasource_access(datasource)
         except SupersetSecurityException as ex:
             raise self.forbidden_exc() from ex

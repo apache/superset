@@ -700,6 +700,8 @@ class TestChartRestoreDataAccess(SupersetTestCase):
 
     PROBE = "restore_access_probe_chart"
     ROLE = "restore_chart_dataaccess_editor"
+    SOURCE_PREFIX = "restore_access_probe_src_"
+    SAVED_QUERY_LABEL = "restore_access_probe_saved_query"
 
     @pytest.fixture(autouse=True)
     def _load_data(self, load_birth_names_dashboard_with_slices):  # noqa: PT004, F811
@@ -710,10 +712,31 @@ class TestChartRestoreDataAccess(SupersetTestCase):
         super().tearDown()
 
     def _drop_probe_and_role(self) -> None:
+        from superset.models.helpers import skip_visibility_filter
+        from superset.models.sql_lab import SavedQuery
+
         db.session.rollback()
         for chart in db.session.query(Slice).filter_by(slice_name=self.PROBE).all():
             chart.editors = []
             db.session.delete(chart)
+        db.session.commit()
+        # Probe data sources may be soft-deleted by a test, so read them past
+        # the visibility filter to clean them up.
+        with skip_visibility_filter(db.session, SqlaTable):
+            probe_sources = (
+                db.session.query(SqlaTable)
+                .filter(SqlaTable.table_name.like(f"{self.SOURCE_PREFIX}%"))
+                .all()
+            )
+        for source in probe_sources:
+            db.session.delete(source)
+        for saved_query in (
+            db.session.query(SavedQuery)
+            .filter(SavedQuery.label == self.SAVED_QUERY_LABEL)
+            .all()
+        ):
+            db.session.delete(saved_query)
+        db.session.commit()
         if (user := security_manager.find_user(self.ROLE)) is not None:
             user.roles = []
             db.session.delete(user)
@@ -721,6 +744,119 @@ class TestChartRestoreDataAccess(SupersetTestCase):
         if (role := security_manager.find_role(self.ROLE)) is not None:
             db.session.delete(role)
             db.session.commit()
+
+    def _make_source(self, suffix: str) -> Any:
+        """Create and persist a probe ``SqlaTable`` on the examples database.
+
+        Its ``datasource_access`` permission view-menu is materialized on
+        insert, so :meth:`_grant_source_access` can reference it afterwards.
+        """
+        from superset.utils.core import get_example_default_schema
+        from superset.utils.database import get_example_database
+
+        source = SqlaTable(
+            table_name=f"{self.SOURCE_PREFIX}{suffix}",
+            schema=get_example_default_schema(),
+            database=get_example_database(),
+            sql="SELECT 1 AS one",
+        )
+        db.session.add(source)
+        db.session.commit()
+        return source
+
+    def _grant_source_access(self, source: Any) -> None:
+        role = security_manager.find_role(self.ROLE)
+        pvm = security_manager.find_permission_view_menu(
+            "datasource_access", source.perm
+        )
+        assert pvm is not None
+        security_manager.add_permission_role(role, pvm)
+        db.session.commit()
+
+    def _grant_all_data_access(self) -> None:
+        role = security_manager.find_role(self.ROLE)
+        for perm_name in ("all_datasource_access", "all_database_access"):
+            security_manager.add_permission_role(
+                role,
+                security_manager.find_permission_view_menu(perm_name, perm_name),
+            )
+        db.session.commit()
+
+    def _rebound_chart_history(
+        self, snapshot_source: Any, live_source: Any
+    ) -> tuple[Any, str]:
+        """Bind a chart to ``snapshot_source``, then rebind it to
+        ``live_source``.
+
+        The earliest (insert) version therefore carries ``snapshot_source``
+        while the live row carries ``live_source`` — so a re-check of the live
+        binding and a re-check of the snapshot binding reach different
+        datasources.
+        """
+        from superset.daos.version import derive_version_uuid
+
+        # The probe data sources are created by the caller before this runs, so
+        # leftover cleanup happens in tearDown, not here (it would delete them).
+        _persist_fixture_state()
+        chart = Slice(
+            slice_name=self.PROBE,
+            datasource_id=snapshot_source.id,
+            datasource_type="table",
+            datasource_name=snapshot_source.table_name,
+            viz_type="table",
+        )
+        db.session.add(chart)
+        db.session.commit()  # insert version bound to snapshot_source
+        entity_uuid = chart.uuid
+        entity_id = chart.id
+
+        chart.datasource_id = live_source.id
+        chart.datasource_name = live_source.table_name
+        db.session.commit()  # live row rebound to live_source
+
+        ver_cls = version_class(Slice)
+        earliest_tx = (
+            db.session.query(ver_cls.transaction_id)
+            .filter(ver_cls.id == entity_id, ver_cls.uuid == entity_uuid)
+            .order_by(ver_cls.transaction_id.asc())
+            .first()
+        )
+        assert earliest_tx is not None
+        return entity_uuid, str(derive_version_uuid(entity_uuid, earliest_tx[0]))
+
+    def _single_source_chart_history(
+        self, source: Any, datasource_type: str = "table"
+    ) -> tuple[Any, str]:
+        """Bind a chart to ``source`` and give its history a second version."""
+        from superset.daos.version import derive_version_uuid
+
+        # The caller creates ``source`` before this runs; leftover cleanup is in
+        # tearDown, not here (it would delete the source we are about to bind).
+        _persist_fixture_state()
+        chart = Slice(
+            slice_name=self.PROBE,
+            datasource_id=source.id,
+            datasource_type=datasource_type,
+            datasource_name=getattr(source, "name", str(source.id)),
+            viz_type="table",
+        )
+        db.session.add(chart)
+        db.session.commit()  # insert version
+        entity_uuid = chart.uuid
+        entity_id = chart.id
+
+        chart.description = "a later edit, to give the history a second row"
+        db.session.commit()
+
+        ver_cls = version_class(Slice)
+        earliest_tx = (
+            db.session.query(ver_cls.transaction_id)
+            .filter(ver_cls.id == entity_id, ver_cls.uuid == entity_uuid)
+            .order_by(ver_cls.transaction_id.asc())
+            .first()
+        )
+        assert earliest_tx is not None
+        return entity_uuid, str(derive_version_uuid(entity_uuid, earliest_tx[0]))
 
     def _build_chart_history(self) -> tuple[Any, str]:
         """Create a chart bound to ``birth_names`` plus one later edit.
@@ -824,3 +960,106 @@ class TestChartRestoreDataAccess(SupersetTestCase):
         with override_user(admin):
             result = RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
         assert result.entity.uuid == entity_uuid
+
+    def test_restore_denied_when_snapshot_datasource_forbidden(self) -> None:
+        """The re-check authorizes the data source the SNAPSHOT names, not the
+        one the live chart currently carries.
+
+        The live row is bound to a source the editor can reach; the snapshot is
+        bound to a different source the editor cannot. The restore must be
+        refused on the snapshot's binding, exactly as the update PUT of that
+        binding would be — a re-check that only looked at the live binding
+        would wrongly allow it.
+        """
+        from superset.commands.chart.exceptions import ChartForbiddenError
+        from superset.commands.chart.utils import raise_for_chart_datasource_access
+        from superset.utils.core import override_user
+
+        live_source = self._make_source("live")
+        snapshot_source = self._make_source("snapshot")
+        entity_uuid, version_uuid = self._rebound_chart_history(
+            snapshot_source=snapshot_source, live_source=live_source
+        )
+        editor = self._make_editor_without_access(entity_uuid)
+        self._grant_source_access(live_source)  # the live binding only
+
+        # Precondition: the editor can reach the live binding, so the restore's
+        # only possible reason to refuse is the snapshot's binding.
+        with override_user(editor):
+            raise_for_chart_datasource_access(live_source)
+
+        with override_user(editor):
+            with pytest.raises(ChartForbiddenError):
+                RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()
+
+    def test_restore_denied_when_snapshot_datasource_archived(self) -> None:
+        """An archived (soft-deleted) data source the editor cannot reach is
+        still authorized, not skipped.
+
+        The restore write path reads and binds the snapshot's data source past
+        the soft-delete visibility filter, so the access re-check resolves it
+        the same way. An editor without a grant to the archived source is
+        refused; the visibility-filtered lookup would instead have hidden the
+        source and skipped the check.
+        """
+        from superset.commands.chart.exceptions import ChartForbiddenError
+        from superset.utils.core import override_user
+
+        source = self._make_source("archived")
+        entity_uuid, version_uuid = self._single_source_chart_history(source)
+        editor = self._make_editor_without_access(entity_uuid)
+
+        # Archive the data source: the visibility-filtered lookup now hides it,
+        # but the restore write path still reads and binds it.
+        archived = db.session.query(SqlaTable).filter_by(id=source.id).one()
+        archived.deleted_at = datetime.now(timezone.utc)
+        db.session.commit()
+
+        with override_user(editor):
+            with pytest.raises(ChartForbiddenError):
+                RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()
+
+    def test_restore_denied_when_snapshot_bound_to_other_users_saved_query(
+        self,
+    ) -> None:
+        """Saved-query ownership is re-checked before the datasource grant,
+        mirroring UpdateChartCommand's ordering.
+
+        The snapshot is bound to another user's saved query. The editor holds
+        the data-access grant, so the datasource-access check alone would pass;
+        the restore must still be refused because the editor is not the saved
+        query's creator — the same refusal the update PUT applies.
+        """
+        from superset.commands.chart.exceptions import ChartForbiddenError
+        from superset.models.sql_lab import SavedQuery
+        from superset.utils.core import get_example_default_schema, override_user
+        from superset.utils.database import get_example_database
+
+        self._drop_probe_and_role()  # defensive: clear any leftover
+        admin = self.get_user(ADMIN_USERNAME)
+        example_db = get_example_database()
+        saved_query = SavedQuery(
+            db_id=example_db.id,
+            label=self.SAVED_QUERY_LABEL,
+            schema=get_example_default_schema(),
+            sql="SELECT 1 AS one",
+            created_by=admin,
+            user=admin,
+        )
+        db.session.add(saved_query)
+        db.session.commit()
+
+        entity_uuid, version_uuid = self._single_source_chart_history(
+            saved_query, datasource_type="saved_query"
+        )
+        editor = self._make_editor_without_access(entity_uuid)
+        # Grant broad data access so the datasource-access check would pass;
+        # the only remaining refusal is the saved-query ownership re-check.
+        self._grant_all_data_access()
+
+        with override_user(editor):
+            with pytest.raises(ChartForbiddenError):
+                RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()
