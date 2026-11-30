@@ -992,6 +992,8 @@ def _generate_dashboard_request(stack: ExitStack) -> dict[str, object]:
             ),
         )
     )
+    # The helper starts a patch that its own module's autouse fixture stops.
+    stack.callback(patch.stopall)
     generation._setup_generate_dashboard_mocks(
         session,
         find_by_id,
