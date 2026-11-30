@@ -23,12 +23,10 @@ import { Disposable } from '../models';
 /**
  * The host side of the `dashboard` namespace.
  *
- * Two of the three members read the store, so they answer for whatever
- * dashboard is on screen and need no registration. `save` cannot: the save
- * the host's own Save button performs is a callback built inside the
- * dashboard header, not a plain action this module could dispatch, so the
- * header hands it over while it is mounted. That is the same arrangement SQL
- * Lab uses for editor handles.
+ * `hasUnsavedChanges` and its event read the store. `save` cannot: the Save
+ * button's save is a callback built inside the dashboard header, not an
+ * action this module could dispatch, so the header lends it while mounted --
+ * the same arrangement SQL Lab uses for editor handles.
  */
 
 /** The save the dashboard header is currently offering, if one is mounted. */
@@ -37,11 +35,9 @@ let saveHandle: (() => void) | undefined;
 /**
  * Lets the dashboard header lend its save to the namespace.
  *
- * Called from the header while it is mounted in edit mode. Disposing the
- * registration withdraws the handle, but only if it is still the one that was
- * registered: the header re-registers whenever its callback identity changes,
- * and the effect cleaning up the previous registration runs after the new one
- * has been made.
+ * Disposing withdraws the handle only if it is still the registered one: the
+ * header re-registers when its callback identity changes, and React cleans
+ * up the previous registration *after* the new one is made.
  *
  * @param handle The header's own save.
  * @returns A Disposable that withdraws this handle.
@@ -62,14 +58,9 @@ const hasUnsavedChanges: typeof dashboardApi.hasUnsavedChanges = () =>
   unsavedChanges();
 
 /**
- * Subscribes to the store rather than to the action that sets the flag.
- *
- * `hasUnsavedChanges` is written by more than one action -- editing sets it,
- * saving clears it, hydration resets it, and making a refresh frequency
- * persistent raises it -- so listening for a single action type would miss
- * transitions a subscriber has to see. Comparing the derived value across
- * store updates catches every path, and fires only when the answer actually
- * changed.
+ * Subscribes to the store, not to the action that sets the flag: editing,
+ * saving, hydration and a persistent refresh frequency all write
+ * `hasUnsavedChanges`, so watching one action type would miss transitions.
  */
 const onDidChangeUnsavedChanges: typeof dashboardApi.onDidChangeUnsavedChanges =
   (listener, thisArgs?: any) => {

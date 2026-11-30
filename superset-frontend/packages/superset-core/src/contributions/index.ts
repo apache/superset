@@ -53,33 +53,27 @@ export type DashboardLocation =
   /** Inside the dashboard's own overflow ("...") menu. */
   | 'headerActions'
   /**
-   * The row of actions shown while the dashboard is in edit mode, after the
-   * host's own Discard and Save. The view is given nothing: an action that
-   * needs the author's current edits committed before it can act on them
-   * reads `dashboard.hasUnsavedChanges()` and calls `dashboard.save()`,
-   * because whether there is anything to save, and the saving itself, are
-   * the host's to know and to do.
+   * The row of actions shown in edit mode, after the host's own Discard and
+   * Save. Given no props: to commit the author's edits first, read
+   * `dashboard.hasUnsavedChanges()` and call `dashboard.save()`.
    */
   | 'editActions'
   /**
-   * Between the dashboard header and the chart grid, full width -- the
-   * dashboard's twin of `explore.panel`, and the shape a banner wants. A
-   * side panel belongs in `sidebar`: in the flow here its height pushes the
-   * charts down the page.
+   * Between the dashboard header and the chart grid, full width -- the shape
+   * a banner wants. A side panel belongs in `sidebar`, where its height does
+   * not push the charts down the page.
    */
   | 'panel'
   /**
-   * A column down the right-hand side of the dashboard, beside the chart
-   * grid. The column takes no width when nothing is contributed to it, so a
-   * dashboard with no extensions is laid out exactly as before.
+   * A column down the right-hand side, beside the chart grid. It takes no
+   * width when nothing is contributed to it.
    */
   | 'sidebar'
   /** Inside an individual chart's overflow ("...") menu. */
   | 'chartActions'
   /**
-   * Beside a chart's name on the dashboard, where a list view puts the same
-   * kind of mark: something belonging to the chart rather than to the
-   * actions you can take on it.
+   * Beside a chart's name on the dashboard: something belonging to the chart
+   * rather than to the actions you can take on it.
    */
   | 'chartNameCell';
 
@@ -97,32 +91,22 @@ export type ExploreLocation =
  */
 export type ListViewLocation =
   /**
-   * Beside an item's name, in the name cell. Preferred over a column of its
-   * own for anything usually absent: an empty column costs every reader width
-   * on every row.
+   * Beside an item's name. Preferred over a column of its own for anything
+   * usually absent, which would cost every row width to show nothing.
    */
   | 'nameCell'
   /**
-   * Beside the item's own status, on a list that shows one.
-   *
-   * Where what is contributed is itself a statement of state, it belongs
-   * with the host's: a reader looking for "what is going on with this row"
-   * then finds both in one place rather than at opposite ends of it. Only
-   * the dashboard list has such a column today; elsewhere `nameCell` is
-   * where a tag goes.
+   * Beside the item's own status, on a list that shows one -- only the
+   * dashboard list today. For a contribution that is itself a statement of
+   * state; elsewhere `nameCell` is where a tag goes.
    */
   | 'statusCell'
   /** In the row's group of action buttons. */
   | 'actions'
   /**
-   * Inside the confirmation shown before an item is deleted, under the
-   * host's own description of what deleting it will do.
-   *
-   * For a consequence the host cannot know about. The host words the
-   * confirmation from what it can see -- whether the delete will be held,
-   * whether the item can be recovered afterwards -- and an extension may
-   * have a further one to add, which the reader needs before they confirm
-   * rather than after.
+   * Inside the delete confirmation, under the host's own description of what
+   * deleting will do -- for a consequence the host cannot know about, which
+   * the reader needs before they confirm rather than after.
    */
   | 'deleteConfirmation';
 
@@ -135,15 +119,12 @@ export type ListViewScope = 'chart' | 'dashboard' | 'dataset';
  * Valid locations within the navigation bar.
  *
  * The right-hand end is the only one: the left-hand side is the navigation
- * itself, which an extension reaches by contributing a page rather than a
- * view, so that the entry and the screen it opens stay one declaration.
+ * itself, which an extension reaches by contributing a page.
  */
 export type NavbarLocation =
   /**
    * The right-hand end of the navigation bar, ahead of the host's own
-   * controls. Visible on every page, so what goes here should be a single
-   * compact control -- a status indicator, a trigger for a panel the
-   * extension owns -- rather than anything that needs room.
+   * controls. Visible on every page, so keep it to one compact control.
    */
   'right';
 
@@ -153,18 +134,12 @@ export type NavbarLocation =
 export type HomeLocation =
   /**
    * A full-width collapsible section of the Home page, after the host's own.
-   * The view's `name` is the section's heading, so it is read by someone who
-   * has not opened the section yet; the component is rendered when they do.
+   * The view's `name` is the heading; the component renders when opened.
    */
   | 'section'
   /**
-   * The same, but above the host's own sections.
-   *
-   * For work that is waiting on the reader rather than a view of what already
-   * exists -- the one thing on the page that someone else is blocked on.
-   * Below the host's sections it sits under Recents, Dashboards, Charts and
-   * Saved queries, which is off the bottom of most windows. A contribution
-   * that is merely another way to browse belongs in `section`.
+   * The same, above the host's own sections. For work waiting on the reader;
+   * anything that is merely another way to browse belongs in `section`.
    */
   | 'sectionPrimary';
 

@@ -578,11 +578,6 @@ function ChartList(props: ChartListProps) {
             trailing={
               <>
                 {description && <InfoTooltip tooltip={description} />}
-                {/* Beside the name rather than in a column of its own:
-                    anything an extension shows here is absent for most rows
-                    most of the time, and an always-empty column costs every
-                    reader width. `trailing` keeps it clear of the title's
-                    ellipsis, which is what the wrapper used to do. */}
                 <ViewListExtension
                   viewId={ViewLocations.listView.chart.nameCell}
                   viewProps={{ assetId: id }}

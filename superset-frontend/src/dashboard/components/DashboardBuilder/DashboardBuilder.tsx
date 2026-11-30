@@ -267,20 +267,18 @@ const VersionHistoryColumn = styled.div<{
   `}
 `;
 
-// The column's own id, which only the host uses. A contribution reaches this
-// column by registering at `dashboard.sidebar`; nothing is expected to find
-// the element and render into it.
+// Host-only. Contributions arrive by registering at `dashboard.sidebar`,
+// not by finding this element and portaling into it.
 const EXTENSION_SIDEBAR_COLUMN_ID = 'superset-dashboard-extension-sidebar';
 
 /**
  * The column extensions contribute a dashboard-side panel into.
  *
- * `&:empty` is load-bearing: without it the column is still laid out when no
- * extension contributes anything, and a zero-width-but-present element over
- * the right-hand edge of the grid intercepts clicks meant for the charts
- * underneath it. Its height stops at the bottom of the viewport rather than
- * running a full `100vh` from below the header, which would push its last
- * rows -- buttons, usually -- off the bottom of the screen.
+ * `&:empty` is load-bearing: laid out with nothing in it, the column still
+ * covers the right-hand edge of the grid and swallows clicks meant for the
+ * charts under it. The height stops at the viewport bottom rather than
+ * running `100vh` from below the header, which would push its last rows off
+ * the screen.
  */
 const ExtensionSidebarColumn = styled.div`
   grid-column: 3;
@@ -290,11 +288,9 @@ const ExtensionSidebarColumn = styled.div`
   align-self: start;
   height: calc(100vh - ${MAIN_HEADER_HEIGHT}px);
   z-index: 99;
-  /* DashboardWrapper declares two tracks (auto 1fr), so this is an implicit
-     third one, sized to its content. Capped, because the chart area is the
-     1fr beside it: without a limit a wide contribution takes the width it
-     asks for and the grid gives it up, which on a narrow dashboard squeezes
-     the charts rather than the panel. */
+  /* An implicit third track (DashboardWrapper declares two: auto 1fr),
+     sized to its content -- so capped, or a wide contribution takes the
+     width it asks for out of the chart area beside it. */
   max-width: min(400px, 33vw);
   overflow-x: hidden;
 
@@ -1009,18 +1005,9 @@ const DashboardBuilder = () => {
       </StyledHeader>
       <StyledContent fullSizeChartId={fullSizeChartId}>
         <VisuallyHidden as="h2">{t('Dashboard content')}</VisuallyHidden>
-        {/*
-          Full width, above the grid: a banner contributed here reads across
-          the dashboard, and in the sidebar column it would instead widen that
-          column to its own content and squeeze the charts.
-
-          Not in a capture. A report or thumbnail is rendered by a headless
-          browser signed in as a real user, so without this guard an editor
-          with a draft of their own has whatever they are told about it drawn
-          into the PNG and emailed to the recipients -- frequently viewers,
-          who see no workflow UI at all. `standalone=3` is the mode core
-          added for exactly that distinction.
-        */}
+        {/* Not in a capture: a report or thumbnail is rendered by a headless
+            browser signed in as a real user, so an unguarded slot draws one
+            editor's workflow UI into a PNG emailed to everyone else. */}
         {!isReport && (
           <ViewListExtension viewId={ViewLocations.dashboard.panel} />
         )}
@@ -1127,11 +1114,8 @@ const DashboardBuilder = () => {
           </StyledDashboardContent>
         </DashboardContentWrapper>
       </StyledContent>
-      {/* Guarded like `dashboard.panel` above: a report renders this
-          dashboard to a PNG that is emailed to recipients, and a full-height
-          contributed column would be captured in it and squeeze the chart
-          grid. The column itself goes with it, so a report lays out no track
-          for it at all. */}
+      {/* Guarded like `dashboard.panel` above, the column included, so a
+          report lays out no track for it at all. */}
       {!isReport && (
         <ExtensionSidebarColumn id={EXTENSION_SIDEBAR_COLUMN_ID}>
           <ViewListExtension viewId={ViewLocations.dashboard.sidebar} />

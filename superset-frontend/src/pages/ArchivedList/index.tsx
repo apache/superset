@@ -452,13 +452,9 @@ function ArchivedListBody({
               >
                 <span>{name}</span>
               </Tooltip>
-              {/* The same location the type's own list view renders, because
-                  this is a row for the same asset, identified by the same
-                  key: an extension that marks up asset rows wants both lists
-                  and should not have to register twice to get them. What
-                  differs is the asset's state, and `archived` is how the row
-                  says so -- the location cannot, and the contributed
-                  component has no other way to tell the lists apart. */}
+              {/* The live list's own location, so an extension marking up
+                  asset rows need not register twice. `archived` is the only
+                  way the component can tell the two lists apart. */}
               <ViewListExtension
                 viewId={ViewLocations.listView[type].nameCell}
                 viewProps={{ assetId: original.id, archived: true }}

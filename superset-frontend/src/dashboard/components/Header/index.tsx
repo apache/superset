@@ -521,12 +521,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     dashboardInfo.description,
   ]);
 
-  // Lends the header's own Save to the `dashboard` namespace while the
-  // dashboard is being edited, so an extension contributing an action beside
-  // Save can commit the author's current edits before acting on them -- it
-  // cannot save them itself. Scoped to edit mode: outside it there is no Save
-  // on screen, and `dashboard.save()` should mean exactly what pressing that
-  // button means.
+  // Lends this header's own Save to the `dashboard` namespace, so an
+  // extension can commit the author's edits before acting on them. Scoped to
+  // edit mode, where `dashboard.save()` means what pressing Save means.
   useEffect(() => {
     if (!editMode) return undefined;
     const registration = registerDashboardSaveHandle(overwriteDashboard);
@@ -711,8 +708,6 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
-      // Anything an extension contributes beside the title. Renders nothing
-      // when no extension contributes here, which is the usual case.
       <ViewListExtension
         key="dashboard-header-extension"
         viewId={ViewLocations.dashboard.header}
@@ -810,13 +805,6 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                   <Icons.SaveOutlined iconSize="m" />
                   {t('Save')}
                 </Button>
-                {/*
-                  Anything an extension contributes beside Save while editing.
-                  Nothing is handed down: an action that has to capture the
-                  current edits before it can act on them reads
-                  `dashboard.hasUnsavedChanges()` and calls `dashboard.save()`,
-                  which the effect above lends to the namespace while editing.
-                */}
                 <ViewListExtension
                   viewId={ViewLocations.dashboard.editActions}
                 />

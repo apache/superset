@@ -513,8 +513,7 @@ const SliceHeaderControls = (
     animationDuration: '0s',
   };
 
-  // Subscribed, not read once: an extension registers after this menu has
-  // already rendered for the first time.
+  // Subscribed, not read once: an extension may register later.
   const contributedItems = useViews(ViewLocations.dashboard.chartActions);
 
   const newMenuItems: MenuItem[] = [
@@ -780,17 +779,11 @@ const SliceHeaderControls = (
     });
   }
 
-  // Items contributed by extensions go last, behind a divider, so it stays
-  // clear where the chart's own actions end. The contributed component is the
-  // item's label, which is how it owns its own click handling without this
-  // menu knowing what it does.
+  // The contributed component is the item's label, so it owns its own click
+  // handling without this menu knowing what it does.
   if (contributedItems?.length) {
     newMenuItems.push({ type: 'divider' });
     contributedItems.forEach(view => {
-      // This menu is drawn once per chart, so the item has to say which one
-      // it is on -- the same `assetId` `dashboard.chartNameCell` passes.
-      // Without it a contributed action is identical in every chart's menu
-      // and cannot act on any of them.
       newMenuItems.push({
         key: view.id,
         label: resolveView(view.id, { assetId: props.slice.slice_id }),

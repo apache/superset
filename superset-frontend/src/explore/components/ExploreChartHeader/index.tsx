@@ -370,7 +370,6 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
           <Tag name="Matrixified" color="purple" />
         )}
         {metadataBar}
-        {/* Anything an extension contributes beside the chart title. */}
         <ViewListExtension viewId={ViewLocations.explore.header} />
       </div>
     ),

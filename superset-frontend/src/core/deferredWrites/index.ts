@@ -20,23 +20,15 @@
 /**
  * @fileoverview Host side of the deferred-write contract.
  *
- * `isDeferredWrite` answers after the fact: a response came back `202`, so
- * the write did not reach the asset. That covers every save path, and it is
- * not enough on its own, because some of the host's wording is chosen
- * *before* the request goes out. A delete dialog has to promise either "this
- * dashboard will be moved to Recently Archived" or "this needs review before
- * it is removed", and it has to pick one while the dashboard is still there.
+ * `isDeferredWrite` answers after the fact. That is not enough on its own,
+ * because some of the host's wording is chosen *before* the request goes
+ * out: a delete dialog must promise either "moved to Recently Archived" or
+ * "needs review before it is removed" while the asset is still there.
  *
- * The host cannot work that out. Whether a write will be held is the
- * deferring party's rule and may depend on the asset's history rather than
- * its current state -- a dashboard that has never been published is not
- * reviewed, which is a fact about its past. So the host asks, through an
- * oracle an extension registers, and takes "no" for an answer when nothing
- * is registered.
- *
- * Asking is what keeps the extension's name out of the host: core learns
- * that a write will be held without learning who holds it, or that the
- * holder exists at all when none is registered.
+ * Whether a write will be held is the deferring party's rule, so the host
+ * asks an oracle an extension registers and takes "no" for an answer when
+ * nothing is registered -- which is what keeps the extension's name out of
+ * core.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -51,13 +43,10 @@ type DeferredWrite = api.DeferredWrite;
 type DeferralOracle = api.DeferralOracle;
 
 /**
- * One oracle at a time.
- *
- * Two extensions deferring writes to the same asset is not a case the host
- * can resolve: their answers would have to be combined, and "either would
- * hold it" and "both would hold it" are different promises to make in a
- * dialog. A second registration is refused rather than silently winning, so
- * the deployment finds out at startup instead of through wrong copy.
+ * One oracle at a time. Two extensions deferring the same write is not a
+ * case the host can resolve, so a second registration is refused rather than
+ * silently winning -- the deployment finds out at startup, not through wrong
+ * copy in a dialog.
  */
 let oracle: DeferralOracle | undefined;
 
@@ -66,14 +55,10 @@ const deferredEmitter = createEventEmitter<DeferredWrite>();
 /**
  * Fires when the registered oracle arrives or goes away.
  *
- * Extensions register after the host has rendered, so anything that asked
- * the oracle once at mount asked before there was one. Without this the
- * answer taken on that first render is the only answer the surface ever
- * has: `useDeferral` returns all-false for the life of the page, and a
- * delete dialog words itself as though nothing were held.
- *
- * Internal. Extensions do not need to know when their own oracle lands,
- * and the host surfaces that care reach it through `useDeferral`.
+ * Extensions register after the host has rendered, so a surface that asked
+ * once at mount asked before there was an oracle -- and without this would
+ * keep that all-false answer for the life of the page. Internal; host
+ * surfaces reach it through `useDeferral`.
  */
 const oracleEmitter = createEventEmitter<void>();
 
@@ -98,14 +83,10 @@ export function registerDeferralOracle(next: DeferralOracle): Disposable {
 /**
  * Would a write to each of these assets be held?
  *
- * Keyed by id as a string, because a caller holding numeric ids and a caller
- * holding slugs both index the result the same way.
- *
- * With no oracle registered every answer is `false`, which is the reading
- * that matches an install with no such extension: writes apply. A failing
- * oracle gets the same answer rather than an exception -- a list page that
- * cannot reach the extension still has to render, and the wording it falls
- * back to describes what the host itself does.
+ * Keyed by id as a string, so callers holding numeric ids and callers
+ * holding slugs index the result the same way. All-false with no oracle
+ * registered, and the same when one fails rather than an exception: a list
+ * page that cannot reach the extension still has to render.
  */
 export async function wouldDefer(
   assetType: string,
@@ -117,9 +98,8 @@ export async function wouldDefer(
   }
   try {
     const answered = await oracle.wouldDefer(assetType, assetIds);
-    // Merged over `none` so an id the oracle did not answer for reads as
-    // "not deferred" rather than `undefined`, which a caller would have to
-    // special-case at every use.
+    // Merged over `none` so an unanswered id reads as "not deferred" rather
+    // than `undefined` at every use site.
     return { ...none, ...answered };
   } catch (error) {
     logging.warn('A deferral oracle failed; treating writes as applied', error);
@@ -130,11 +110,9 @@ export async function wouldDefer(
 /**
  * Ask whether the host may go ahead with something a person just asked for.
  *
- * Awaited before the host acts, so whoever holds the rule can put its own
- * question to the person first. `true` when nothing is registered, when the
- * oracle does not implement it, or when it throws: the server refuses a
- * write it will not accept, and a holder that is broken must not be able to
- * lock an editor shut.
+ * `true` when nothing is registered, when the oracle does not implement it,
+ * or when it throws: the server refuses a write it will not accept anyway,
+ * so a broken holder must not be able to lock an editor shut.
  */
 export async function mayProceed(
   intent: 'edit' | 'write',
@@ -145,8 +123,7 @@ export async function mayProceed(
     return true;
   }
   try {
-    // Only an explicit `false` stops the host, so an oracle that answers
-    // nothing at all is read the same as one that is not there.
+    // Only an explicit `false` stops the host.
     return (await oracle.mayProceed(intent, assetType, assetId)) !== false;
   } catch (error) {
     logging.warn('A deferral oracle failed; letting the action proceed', error);
@@ -157,20 +134,11 @@ export async function mayProceed(
 /**
  * What should be hydrated for this asset instead of the live one?
  *
- * `wouldDefer` answers a question a button asks. This answers the one a page
- * asks as it opens: the person may be holding a version of their own, and
- * hydrating the published asset over it shows them a state of their own work
- * they did not leave it in -- and then saves on top of it.
- *
- * `null` means hydrate the live asset, and it is the answer for every way of
- * not getting one: nothing registered, an oracle that does not answer this
- * question, an oracle that throws, an oracle that answers `undefined`. That
- * is deliberate. The host's own behaviour -- open what the server sent -- is
- * correct in all four cases, so there is nothing for a caller to handle and
- * no second code path for it to get wrong.
- *
- * The payload is `unknown`: its shape belongs to the asset type, and the
- * caller casts to the shape it already hydrates.
+ * `null` means hydrate the live asset, and is the answer for every way of
+ * not getting one -- nothing registered, unimplemented, thrown, `undefined`
+ * -- because opening what the server sent is correct in all four, leaving
+ * callers no second code path to get wrong. The payload is `unknown`: its
+ * shape belongs to the asset type.
  */
 export async function heldVersion(
   assetType: string,
@@ -180,9 +148,7 @@ export async function heldVersion(
     return null;
   }
   try {
-    // `?? null` so an oracle that answers `undefined` reads as "nothing
-    // held", the same normalisation `wouldDefer` does by merging over
-    // all-false: one absent answer, one meaning.
+    // `?? null` so `undefined` reads as "nothing held".
     return (await oracle.heldVersion(assetType, assetId)) ?? null;
   } catch (error) {
     logging.warn('A deferral oracle failed; treating nothing as held', error);
@@ -196,11 +162,9 @@ export function hasDeferralOracle(): boolean {
 }
 
 /**
- * Tell any listening surface that a write was deferred.
- *
- * Called by the host's save paths once their own state is settled. A listener
- * reads the store to decide what to do, so announcing mid-sequence publishes
- * a half-applied state.
+ * Tell any listening surface that a write was deferred. Called once the save
+ * path's own state is settled: a listener reads the store, so announcing
+ * mid-sequence publishes a half-applied state.
  */
 export function announceDeferred(write: DeferredWrite): void {
   deferredEmitter.fire(write);
@@ -209,13 +173,9 @@ export function announceDeferred(write: DeferredWrite): void {
 export const onDeferred = deferredEmitter.subscribe;
 
 /**
- * Previous answers may now be wrong.
- *
- * A deferral is only one of the events that changes what `wouldDefer` would
- * say. Approving a change makes every later write to that asset governed,
- * discarding one may make it exempt again, and a deployment may turn its rule
- * off -- none of which the host can see. So the party holding the rule says
- * so, and every surface that asked earlier asks again.
+ * Previous answers may now be wrong. Approving or discarding a change, or
+ * turning a rule off, are all invisible to the host, so the party holding
+ * the rule says so and surfaces that asked earlier ask again.
  */
 const invalidationEmitter = createEventEmitter<void>();
 
@@ -226,21 +186,14 @@ export function invalidateDeferrals(): void {
 export const onDeferralsInvalidated = invalidationEmitter.subscribe;
 
 /**
- * Ask the oracle for a set of rows.
+ * Ask the oracle for a set of rows: one request for the whole page, not one
+ * per row. Re-asks when the ids change, when a write is deferred anywhere,
+ * and when the rule-holder says earlier answers have moved on.
  *
- * One request for the whole page, not one per row: a list page needs an
- * answer for every row it draws, and asking per row turns a page render into
- * a burst of requests.
- *
- * Re-asks when the ids change, when a write is deferred anywhere, and when
- * the party holding the rule says previous answers have moved on.
- *
- * With nothing registered this touches no state at all and answers all-false
- * from the first render, rather than answering empty and then correcting
- * itself once the ids arrive. The correction would re-render the surface
- * around it for no change in answer, which is enough to clear a controlled
- * input -- a confirmation dialog asking the reader to type DELETE loses what
- * they have typed.
+ * With nothing registered it touches no state and answers all-false from the
+ * first render. Answering empty and correcting later would re-render the
+ * surface for no change in answer, which is enough to clear a controlled
+ * input -- a dialog asking the reader to type DELETE loses what they typed.
  */
 export function useDeferral(
   assetType: string,
@@ -324,9 +277,6 @@ const read: api.DeferredWriteReader = response => {
 export const deferredWrites: api.DeferredWritesApi = {
   read,
   announce: announceDeferred,
-  // Both return a `Disposable`, as every other namespace does: an extension
-  // that cannot withdraw an oracle cannot re-register one, so reloading it
-  // would leave the first registration in place and refuse the second.
   onDidDefer: onDeferred,
   registerOracle: registerDeferralOracle,
   wouldDefer,
