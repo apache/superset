@@ -187,11 +187,10 @@ def _resolve_user(user_id: int | None, guest_token: "GuestToken | None") -> User
 def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
     """Whether ``df`` has the shape only a window-totals query produces.
 
-    One row of sums, without the page's grouping columns, holding every column
-    the page's ``contribution`` rules divide.
+    One row of sums whose every column is one of the page's metrics -- so no
+    grouping column of any kind (ad hoc, temporal) -- holding every column the
+    page's ``contribution`` rules divide.
     """
-    from superset.utils.core import get_column_names_from_columns
-
     divided = {
         column
         for rule in page.post_processing or []
@@ -200,7 +199,7 @@ def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
     }
     return (
         len(df.index) == 1
-        and not set(df.columns) & set(get_column_names_from_columns(page.columns))
+        and set(df.columns) <= set(page.metric_names)
         and divided <= set(df.columns)
     )
 
