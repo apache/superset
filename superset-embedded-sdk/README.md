@@ -308,7 +308,7 @@ Only the charts in the tab or tabs the user is looking at are counted. Charts in
 
 - `observeDashboardLoad` is called when the status changes, for example from `loading` to `ready`. Going from 3 of 10 charts loaded to 4 of 10 does not call it. Use `getDashboardLoadState()` for the latest counts.
 - `observeChartFailure` is called once for each failed chart query, with the chart's `chartId`, its `chartName` as shown on the dashboard and the `errorMessage` shown on the chart. A chart that is reloaded and fails again is reported again.
-- When a chart fails while the dashboard is being drawn, the status changes from `ready` to `partial` and the failure is reported.
+- When a chart fails during the initial load, the status changes from `loading` to `partial`; if a chart is reloaded after the dashboard was ready and fails, the status changes from `ready` to `partial`. The failure is reported in both cases.
 - Register the callbacks right after `embedDashboard` resolves. A message that arrives before its callback is registered is dropped.
 - If the dashboard navigates to a page of its own and reloads the iframe, your callbacks keep working. Calling `observeDashboardLoad` or `observeChartFailure` again replaces the earlier callback.
 
