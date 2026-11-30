@@ -178,11 +178,20 @@ def test_layer_with_archived_views_is_refused_as_unprocessable(
 
 
 @SEMANTIC_LAYERS_APP
-@pytest.mark.parametrize("audience", [True, False])
+@pytest.mark.parametrize(
+    ("audience", "soft_delete"), [(True, True), (False, True), (True, False)]
+)
 def test_add_views_marks_an_archived_twin_only_for_its_audience(
-    client: Any, full_api_access: None, mocker: MockerFixture, audience: bool
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    audience: bool,
+    soft_delete: bool,
 ) -> None:
-    """An archived twin is not addable; only its audience learns it is archived."""
+    """An archived twin is not addable; only its audience learns it is archived.
+
+    With soft delete off there is no archive to point at, so nobody is told.
+    """
     layer: MagicMock = MagicMock(uuid=uuid.UUID(int=1))
     upstream: MagicMock = MagicMock()
     upstream.name = "Orders"
@@ -198,6 +207,9 @@ def test_add_views_marks_an_archived_twin_only_for_its_audience(
         "superset.semantic_layers.api.current_user_can_modify_object",
         return_value=audience,
     )
+    mocker.patch(
+        "superset.semantic_layers.api.is_feature_enabled", return_value=soft_delete
+    )
 
     response: TestResponse = client.post(
         "/api/v1/semantic_layer/00000000-0000-0000-0000-000000000001/views",
@@ -207,7 +219,7 @@ def test_add_views_marks_an_archived_twin_only_for_its_audience(
     assert response.status_code == 200
     item: dict[str, Any] = response.json["result"][0]
     assert item["already_added"] is True
-    assert ("archived" in item) is audience
+    assert ("archived" in item) is (audience and soft_delete)
     assert "uuid" not in item
 
 

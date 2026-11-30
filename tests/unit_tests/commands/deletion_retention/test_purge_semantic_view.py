@@ -77,6 +77,7 @@ def _archived_view_with_chart(session: Session) -> tuple[SemanticView, Slice, Sl
         datasource_type="semantic_view",
         datasource_id=view.id,
         viz_type="table",
+        query_context='{"datasource": {"id": %d, "type": "semantic_view"}}' % view.id,
     )
     bystander: Slice = Slice(
         slice_name="on dataset",
@@ -120,6 +121,8 @@ def test_purge_detaches_view_charts_and_drops_permission(
         assert session.get(SemanticView, view_id) is None
     kept: Slice = session.get(Slice, chart.id)
     assert (kept.datasource_id, kept.perm, kept.schema_perm) == (None, None, None)
+    # The data endpoint replays the saved context; it must not name the old id.
+    assert kept.query_context is None
     assert (
         session.get(Slice, bystander.id).datasource_id,
         session.get(Slice, bystander.id).perm,

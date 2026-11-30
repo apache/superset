@@ -1028,7 +1028,8 @@ def detach_semantic_view_charts(
     """Keep the view's charts and clear their reference, as for a dataset.
 
     A chart left pointing at the purged id would keep its stale permission and
-    adopt any later view that reuses the id.
+    adopt any later view that reuses the id. The saved query context names the
+    id too, and the chart data endpoint replays it, so it is cleared as well.
     """
     from superset.models.slice import Slice
 
@@ -1039,7 +1040,13 @@ def detach_semantic_view_charts(
             slices.c.datasource_type == "semantic_view",
             slices.c.datasource_id == entity_id,
         )
-        .values(datasource_id=None, perm=None, schema_perm=None, catalog_perm=None)
+        .values(
+            datasource_id=None,
+            perm=None,
+            schema_perm=None,
+            catalog_perm=None,
+            query_context=None,
+        )
     )
 
 

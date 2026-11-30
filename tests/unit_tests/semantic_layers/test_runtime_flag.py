@@ -203,7 +203,6 @@ def test_image_availability_matches_chart_sources(
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
     from superset.semantic_layers.access import is_semantic_image_unavailable
-
     from superset.semantic_layers.models import SemanticView
 
     chart: Slice = Slice(id=17, datasource_type=kind, datasource_id=17)
@@ -221,16 +220,19 @@ def test_image_availability_matches_chart_sources(
 
 
 @pytest.mark.parametrize("dashboard_image", [False, True])
+@pytest.mark.parametrize("datasource_id", [17, None], ids=["archived", "purged"])
 def test_image_of_a_chart_on_an_archived_view_is_unavailable(
-    dashboard_image: bool,
+    dashboard_image: bool, datasource_id: int | None
 ) -> None:
-    """A cached image must not outlive the view it shows."""
+    """A cached image must not outlive the view it shows, archived or purged."""
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
     from superset.semantic_layers.access import is_semantic_image_unavailable
 
-    # The relationship hides an archived (or purged) view.
-    chart: Slice = Slice(id=17, datasource_type="semantic_view", datasource_id=17)
+    # The relationship hides an archived view; purge clears the id.
+    chart: Slice = Slice(
+        id=17, datasource_type="semantic_view", datasource_id=datasource_id
+    )
     resource: Slice | Dashboard = (
         Dashboard(id=17, slices=[chart]) if dashboard_image else chart
     )

@@ -41,7 +41,7 @@ from sqlalchemy.orm import load_only, Query
 from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.transport import ProviderRequestError
 
-from superset import db, event_logger, security_manager
+from superset import db, event_logger, is_feature_enabled, security_manager
 from superset.commands.purge import SoftDeleteBinding
 from superset.commands.semantic_layer.create import (
     CreateSemanticLayerCommand,
@@ -1358,6 +1358,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
             if (
                 twin is not None
                 and twin.deleted_at is not None
+                and is_feature_enabled("SOFT_DELETE")
                 and current_user_can_modify_object(twin)
             ):
                 item["archived"] = True
