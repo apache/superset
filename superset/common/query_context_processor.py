@@ -246,12 +246,14 @@ def validate_paged_contribution(query_context: QueryContext) -> None:
                 _divides_by_returned_rows(rule) for rule in _contribution_rules(query)
             )
         ):
+            # Every chart that sends this shape can turn off server pagination;
+            # not every one offers the "Percentage metric calculation" control.
             raise QueryObjectValidationError(
                 _(
                     "With server pagination, percentage metrics would be "
-                    'calculated over the current page only. Set "Percentage '
-                    'metric calculation" to "All records", or turn off '
-                    "server pagination."
+                    "calculated over the current page only. Turn off server "
+                    'pagination, or set "Percentage metric calculation" to '
+                    '"All records" where the chart offers it.'
                 )
             )
 

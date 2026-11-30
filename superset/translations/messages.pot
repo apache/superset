@@ -18498,6 +18498,9 @@ msgstr ""
 msgid "With server pagination, percentage metrics would be calculated over the current page only. Set \"Percentage metric calculation\" to \"All records\", or turn off server pagination."
 msgstr ""
 
+msgid "With server pagination, percentage metrics would be calculated over the current page only. Turn off server pagination, or set \"Percentage metric calculation\" to \"All records\" where the chart offers it."
+msgstr ""
+
 msgid "Word Cloud"
 msgstr ""
 
