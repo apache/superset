@@ -67,21 +67,15 @@ class BindingRequest:
     # ``None`` for a saved widget asked for on its own, without a canvas.
     canvas_id: str | None
     placement_id: str | None
-    # The widget's props, as stored where the host read them.
+    # The widget's props, as stored where the host read them: the caller's
+    # draft of the canvas when the placement came from it, which the host has
+    # checked is the caller's own and that they may still edit, or else the
+    # saved widget. A widget type whose props refer to content stored
+    # elsewhere reads that reference here, so it follows the canvas's undo,
+    # redo, discard and publish.
     props: Mapping[str, Any]
     # The UUID of the saved widget the placement shows, when it shows one.
     widget_id: str | None = None
-    # The caller's draft of the canvas, when the host read the placement from
-    # it. The host has checked that the draft is the caller's own, and that
-    # they may still edit the canvas.
-    canvas_draft_token: str | None = None
-    # The UUID of the saved version of the canvas the host read the placement
-    # from, when the request previews one, as the canvas page names it in
-    # ``X-Canvas-Version``. Only the canvas's editors can read a version, and
-    # the host has checked that the caller is one. ``None`` when no version is
-    # previewed, or when the placement came from the caller's draft, which
-    # wins over a version.
-    canvas_version: str | None = None
 
 
 @dataclass(frozen=True)
