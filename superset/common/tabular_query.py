@@ -259,13 +259,26 @@ def validate_query_names(
             ),
         )
     )
+    filter_columns = [
+        clause["col"]
+        for clause in (filters or [])
+        if isinstance(clause.get("col"), str)
+    ]
+    # A metric is a known name, so "unknown" would mislead: say why it can't
+    # be a filter column instead.
+    metric_filters = [
+        name
+        for name in filter_columns
+        if name not in valid_dimensions and name in valid_metrics
+    ]
+    errors.extend(
+        f"Filter column '{name}' is a metric, and filters apply only to "
+        "dimensions. Filter on a dimension instead."
+        for name in metric_filters
+    )
     errors.extend(
         validate_names(
-            [
-                clause["col"]
-                for clause in (filters or [])
-                if isinstance(clause.get("col"), str)
-            ],
+            [name for name in filter_columns if name not in metric_filters],
             valid_dimensions,
             "filter column",
         )

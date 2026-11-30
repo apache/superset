@@ -2814,7 +2814,14 @@ def test_normalize_column_adhoc_not_in_dimensions() -> None:
         "sqlExpression": "unknown_dimension",
     }
 
-    with pytest.raises(ValueError, match="Adhoc dimensions are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc dimensions are not supported in Semantic Views. Choose a "
+            "dimension defined in the semantic view, or use a dataset for custom "
+            "SQL columns."
+        ),
+    ):
         _normalize_column(adhoc_column, dimension_names)
 
 
@@ -3374,7 +3381,13 @@ def test_validate_metrics_adhoc_error(
     query_object.datasource = mock_datasource
     query_object.metrics = [{"label": "adhoc", "sqlExpression": "SUM(x)"}]
 
-    with pytest.raises(ValueError, match="Adhoc metrics are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL metrics."
+        ),
+    ):
         _validate_metrics(
             query_object,
             _ViewMetadata(
@@ -3460,7 +3473,10 @@ def test_validate_query_object_adhoc_series_column_error(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match="Adhoc dimensions are not supported in series columns",
+        match=(
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
+        ),
     ):
         validate_query_object(query_object)
 

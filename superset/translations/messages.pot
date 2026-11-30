@@ -7451,6 +7451,10 @@ msgstr ""
 msgid "Field is required"
 msgstr ""
 
+#, python-format
+msgid "Fields missing in semantic view: %(invalid_columns)s. Reselect them from the semantic view; they may have been renamed or removed."
+msgstr ""
+
 msgid "File extension is not allowed."
 msgstr ""
 
