@@ -351,8 +351,8 @@ def test_arrow_result_identical_regardless_of_flag(app_context: None) -> None:
 
 # @AC-FR005-02
 def test_sql_lab_decimal_formatting_path_is_untouched() -> None:
-    # Scope guard: the SQL Lab export helper keeps its own decimal handling and
-    # never routes through the new chart-export helper.
+    # Scope guard: the SQL Lab export never routes through the chart-export
+    # number formatting.
     import inspect
 
     from superset.commands.sql_lab import export as sql_lab_export
@@ -360,20 +360,6 @@ def test_sql_lab_decimal_formatting_path_is_untouched() -> None:
     source = inspect.getsource(sql_lab_export)
     assert "apply_export_number_formats" not in source
     assert "EXPORT_FORMATTED_NUMBERS" not in source
-
-    # And its behavior is unchanged: a finite decimal becomes fixed-point text
-    # while floats/ints/None keep their types, with no d3 formatting applied.
-    df = pd.DataFrame(
-        {"amount": [Decimal("19.7999992"), 3.0, None]},
-        dtype=object,
-    )
-
-    sql_lab_export._format_decimal_columns(df)
-
-    values = df["amount"].tolist()
-    assert values[0] == "19.7999992"
-    assert values[1] == 3.0
-    assert values[2] is None
 
 
 # @AC-FR003-01

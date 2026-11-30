@@ -19,6 +19,7 @@ import re
 import urllib.request
 from contextlib import closing
 from decimal import Decimal
+from numbers import Real
 from typing import Any, Optional, Union
 from urllib.error import URLError
 
@@ -130,6 +131,24 @@ def format_decimal(value: Any) -> Any:
     )
 
 
+def _escape_csv_cell(
+    value: Any, decimal_separator: str, formatted_number: bool = False
+) -> Any:
+    if isinstance(value, str):
+        return escape_value(value, formatted_number=formatted_number)
+    if isinstance(value, Decimal) and value.is_finite():
+        # Preserve precision without applying formula escaping to numeric text.
+        return format_decimal(value).replace(".", decimal_separator)
+    if (
+        decimal_separator != "."
+        and isinstance(value, Real)
+        and not isinstance(value, (bool, int))
+        and pd.notna(value)
+    ):
+        return str(value).replace(".", decimal_separator)
+    return value
+
+
 def df_to_escaped_csv(
     df: pd.DataFrame,
     formatted_numeric_positions: Optional[set[int]] = None,
@@ -145,9 +164,6 @@ def df_to_escaped_csv(
 
     def escape_values(v: Any) -> Union[str, Any]:
         return escape_value(v) if isinstance(v, str) else v
-
-    def escape_formatted(v: Any) -> Union[str, Any]:
-        return escape_value(v, formatted_number=True) if isinstance(v, str) else v
 
     def needs_escaping(level: pd.Index) -> bool:
         return any(
@@ -169,28 +185,21 @@ def df_to_escaped_csv(
     # Escape csv headers
     df = df.rename(columns=escape_values)
 
-    # Escape csv values. Columns and rows are both addressed by position, so the
-    # escaped value lands in the right cell whatever the labels are: a
-    # non-default index (e.g. the flattened MultiIndex produced by
-    # pivot_table_v2 post-processing) or two columns sharing a name, which a
-    # label-based ``.at`` write would resolve to both at once. Only string cells
-    # are replaced, so the dtype of mixed object columns (e.g. nullable
-    # integers) is preserved, and a column with nothing to escape is left as is.
-    for col_pos in range(df.shape[1]):
-        column = df.iloc[:, col_pos]
-        if not pd.api.types.is_string_dtype(column.dtype):
-            continue
-        escaped = column.map(
-            escape_formatted if col_pos in safe_positions else escape_values
-        )
-        changed = [
-            isinstance(value, str) and value != original
-            for value, original in zip(escaped, column, strict=True)
-        ]
-        if any(changed):
+    # Escape by physical position: row labels and verbose column names can
+    # repeat after pivot/flatten. Label-based assignment would overwrite every
+    # matching cell. Keep numeric dtypes for pandas; explicitly format numbers
+    # only in object columns, matching streaming CSV exports.
+    decimal_separator = kwargs.get("decimal", ".")
+    for column_position, (_, column) in enumerate(df.items()):
+        if pd.api.types.is_string_dtype(column.dtype):
+            formatted_number = column_position in safe_positions
+            escaped = [
+                _escape_csv_cell(value, decimal_separator, formatted_number)
+                for value in column
+            ]
             df.isetitem(
-                col_pos,
-                column.mask(changed, escaped.to_numpy()),
+                column_position,
+                pd.Series(escaped, index=column.index, dtype=column.dtype),
             )
 
     # Row labels and axis names are written out whenever the caller asks for the
@@ -226,8 +235,8 @@ def df_to_escaped_csv(
             # and the levels of a ``MultiIndex`` have to be unique. Reading the
             # row values and factorizing folds a collision onto one code.
             rebuilt = [
-                pd.factorize(values.map(escape_values))
-                if needs_escaping(values := index.get_level_values(position))
+                pd.factorize(row_values.map(escape_values))
+                if needs_escaping(row_values := index.get_level_values(position))
                 else (index.codes[position], level)
                 for position, level in enumerate(index.levels)
             ]
