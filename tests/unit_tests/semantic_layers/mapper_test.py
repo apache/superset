@@ -669,6 +669,77 @@ def test_convert_query_object_filter_is_null(mock_datasource: MagicMock) -> None
     }
 
 
+@pytest.mark.parametrize(
+    "op, expected",
+    [
+        (FilterOperator.IS_NULL, Operator.IS_NULL),
+        (FilterOperator.IS_NOT_NULL, Operator.IS_NOT_NULL),
+    ],
+)
+@pytest.mark.parametrize("col", ["region", "order_date"])
+def test_map_query_object_null_filter_without_val(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    expected: Operator,
+    col: str,
+) -> None:
+    """
+    Unary NULL filters arrive without a ``val`` key, as the frontend sends them.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        filters=[{"op": op.value, "col": col}],
+    )
+
+    query: SemanticQuery
+    (query,) = map_query_object(query_object)
+
+    assert query.filters == {
+        Filter(
+            type=PredicateType.WHERE,
+            column=all_dimensions[col],
+            operator=expected,
+            value=None,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        FilterOperator.IN,
+        FilterOperator.NOT_IN,
+        FilterOperator.GREATER_THAN,
+        FilterOperator.LIKE,
+    ],
+)
+@pytest.mark.parametrize("filter_", [{}, {"val": None}])
+def test_convert_query_object_filter_requires_value(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    filter_: dict[str, None],
+) -> None:
+    """
+    A missing list or comparison value is rejected, not turned into IS NULL.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    clause: ValidatedQueryObjectFilterClause = {
+        "op": op.value,
+        "col": "region",
+        **filter_,  # type: ignore[typeddict-item]
+    }
+
+    with pytest.raises(QueryObjectValidationError):
+        _convert_query_object_filter(clause, all_dimensions)
+
+
 def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None:
     """
     Test basic filter extraction from query object.

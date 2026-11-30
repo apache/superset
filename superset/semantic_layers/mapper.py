@@ -777,7 +777,7 @@ def _get_adhoc_filters(
             replaced_time_axis is not None
             and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
             and filter_["col"] == replaced_time_axis
-            and (replace_all_axis_ranges or filter_["val"] == replaced_range)
+            and (replace_all_axis_ranges or filter_.get("val") == replaced_range)
         ):
             continue
         converted = _convert_query_object_filter(
@@ -1002,7 +1002,9 @@ def _convert_query_object_filter(
 
     dimension = all_dimensions[col]
 
-    raw_value: QueryFilterValues | None = filter_["val"]
+    # Clients omit ``val`` for unary operators (IS NULL, IS NOT NULL); other
+    # operators treat a missing value as ``None``, as native datasets do.
+    raw_value: QueryFilterValues | None = filter_.get("val")
     dimension, raw_value = _resolve_filter_grain(
         dimension, raw_value, filter_.get("grain"), view_dimensions
     )
@@ -1046,15 +1048,7 @@ def _convert_query_object_filter(
 
     value: FilterValues | frozenset[FilterValues]
     if operator in {Operator.IN, Operator.NOT_IN}:
-        # Coerce before deduplicating: equal raw values (0 and False) may differ
-        # in validity for the selected dimension's type.
-        value = (
-            frozenset(
-                _coerce_scalar_filter_value(item, dimension) for item in raw_value
-            )
-            if isinstance(raw_value, (list, tuple))
-            else _coerce_scalar_filter_value(raw_value, dimension)
-        )
+        value = _coerce_list_filter_value(raw_value, dimension)
     elif operator in {Operator.IS_NULL, Operator.IS_NOT_NULL}:
         value = None
     else:
@@ -1077,6 +1071,26 @@ def _convert_query_object_filter(
             operator=operator,
             value=value,
         )
+    )
+
+
+def _coerce_list_filter_value(
+    raw_value: QueryFilterValues | None, dimension: Dimension
+) -> FilterValues | frozenset[FilterValues]:
+    """Coerce an IN / NOT IN value, rejecting a missing one like native datasets.
+
+    A missing list must not become IS NULL, which would narrow the results.
+    """
+    if raw_value is None:
+        raise QueryObjectValidationError(
+            "Filter value is required for the IN / NOT IN operator."
+        )
+    # Coerce before deduplicating: equal raw values (0 and False) may differ
+    # in validity for the selected dimension's type.
+    return (
+        frozenset(_coerce_scalar_filter_value(item, dimension) for item in raw_value)
+        if isinstance(raw_value, (list, tuple))
+        else _coerce_scalar_filter_value(raw_value, dimension)
     )
 
 
