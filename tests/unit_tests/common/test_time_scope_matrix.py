@@ -572,20 +572,11 @@ def check_comparison(
 GROUPS: list[tuple[str, str, bool]] = list(
     itertools.product(AXES, SOURCES, (False, True))
 )
-# Groups red on head 16231fe2cb were strict xfails until the rules landed.
-HEAD_RED: set[tuple[str, str, bool]] = set()
 
 
 @pytest.mark.parametrize(
     ("axis", "source", "always"),
-    [
-        pytest.param(
-            *group,
-            id="-".join(map(str, group)),
-            marks=[pytest.mark.xfail(strict=True)] if group in HEAD_RED else [],
-        )
-        for group in GROUPS
-    ],
+    [pytest.param(*group, id="-".join(map(str, group))) for group in GROUPS],
 )
 def test_generated_cases_hold_the_invariants(
     app_context: None, axis: str, source: str, always: bool
@@ -694,8 +685,6 @@ ROWS: list[Row] = [
      [("ds", R2), ("created_at", "Last year"), ("updated_at", R3)], "cross ds", False,
      [("ds", B), ("created_at", B), ("updated_at", R3), ("ds", B)], None, {}),
 ]  # fmt: skip
-HEAD_RED_ROWS: set[str] = set()
-HEAD_RED_INVARIANT_ROWS: set[str] = set()
 
 
 def row_case(row: Row) -> Case:
@@ -716,18 +705,10 @@ def row_case(row: Row) -> Case:
     return case
 
 
-def _row_params(red: set[str]) -> list[Any]:
-    return [
-        pytest.param(
-            row,
-            id=row[0],
-            marks=[pytest.mark.xfail(strict=True)] if row[0] in red else [],
-        )
-        for row in ROWS
-    ]
+ROW_PARAMS: list[Any] = [pytest.param(row, id=row[0]) for row in ROWS]
 
 
-@pytest.mark.parametrize("row", _row_params(HEAD_RED_ROWS))
+@pytest.mark.parametrize("row", ROW_PARAMS)
 def test_plan_rows(app_context: None, row: Row) -> None:
     """Each section 3 row of the plan gets its target filters and granularity."""
     query_object = create(row_case(row)).queries[0]
@@ -737,7 +718,7 @@ def test_plan_rows(app_context: None, row: Row) -> None:
     assert query_object.granularity == row[7]
 
 
-@pytest.mark.parametrize("row", _row_params(HEAD_RED_INVARIANT_ROWS))
+@pytest.mark.parametrize("row", ROW_PARAMS)
 def test_plan_rows_hold_the_invariants(app_context: None, row: Row) -> None:
     """Each section 3 row also meets every invariant of the generated cases."""
     assert check_case(row_case(row))[0] == []
@@ -752,19 +733,7 @@ WHITELIST_CASES: dict[str, Case] = {
 }
 
 
-HEAD_RED_ENTRIES: set[str] = set()
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        pytest.param(
-            entry,
-            marks=[pytest.mark.xfail(strict=True)] if entry in HEAD_RED_ENTRIES else [],
-        )
-        for entry in WHITELIST_CASES
-    ],
-)
+@pytest.mark.parametrize("entry", list(WHITELIST_CASES))
 def test_every_factory_whitelist_entry_fires(app_context: None, entry: str) -> None:
     """Each whitelist entry explains a real difference from master."""
     case = WHITELIST_CASES[entry]
@@ -801,7 +770,6 @@ def test_comparison_whitelist_fires_without_an_axis_bound(app_context: None) -> 
     )
 
 
-@pytest.mark.xfail(strict=True)
 def test_dashboard_context_stamps_only_targets(app_context: None) -> None:
     """W6: the server-side dashboard range marks only the filters it fills."""
     from superset.charts.data.dashboard_filter_context import (

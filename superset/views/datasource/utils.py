@@ -129,17 +129,20 @@ def _split_samples_form_data(
     """
     Separate the payload keys that describe the request from the query object.
 
-    ``viz_type``, ``x_axis`` and ``url_params`` belong on the form data: the
-    first drives result handling, the second scopes a time range to the chart's
-    time column, the last is what the ``url_param()`` Jinja macro reads.
+    ``viz_type``, ``x_axis``, ``x_axis_time_filter_declined``,
+    ``extra_form_data`` and ``url_params`` belong on the form data: the first
+    drives result handling, the next three scope a time range to the chart's
+    time columns as the chart does, the last is what the ``url_param()`` Jinja
+    macro reads.
     """
     form_data: dict[str, Any] = {"dashboardId": dashboard_id} if dashboard_id else {}
     if payload:
         payload = dict(payload)
         if "viz_type" in payload:
             form_data["viz_type"] = payload.pop("viz_type")
-        if (x_axis := payload.pop("x_axis", None)) is not None:
-            form_data["x_axis"] = x_axis
+        for key in ("x_axis", "x_axis_time_filter_declined", "extra_form_data"):
+            if (value := payload.pop(key, None)) is not None:
+                form_data[key] = value
         if url_params := payload.pop("url_params", None):
             form_data["url_params"] = url_params
     return payload, form_data or None

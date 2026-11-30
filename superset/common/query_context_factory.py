@@ -27,6 +27,7 @@ from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import (
     get_column_identifiers,
     get_column_types,
+    get_declared_time_column,
     get_time_scope,
     get_usable_axis_column,
     select_time_range_filters,
@@ -549,14 +550,15 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             for identifier in get_column_identifiers(filter_object.get("col"))
         }
         granularity: object = getattr(query_object, "granularity", None)
+        column_types: dict[str, bool] = get_column_types(datasource)
         scope = get_time_scope(
             form_data.get("x_axis"),
             form_data.get("x_axis_time_filter_declined"),
             granularity
             if isinstance(granularity, str)
             and not getattr(query_object, "granularity_inferred", False)
-            else None,
-            get_column_types(datasource),
+            else get_declared_time_column(form_data, column_types),
+            column_types,
             getattr(datasource, "main_dttm_col", None),
             bool(getattr(datasource, "always_filter_main_dttm", False)),
             cross_filter_columns,

@@ -195,7 +195,7 @@ class GetExploreCommand(BaseCommand, ABC):
 
         # On explore, merge legacy/extra filters and URL params into the form data
         utils.convert_legacy_filters_into_adhoc(form_data)
-        utils.merge_extra_filters(form_data)
+        utils.merge_extra_filters(form_data, datasource)
         utils.merge_request_params(form_data, request.args)
 
         datasource_data: ExplorableData = {

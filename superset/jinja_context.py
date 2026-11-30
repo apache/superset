@@ -678,7 +678,7 @@ class ExtraCache:
 
         form_data, _ = get_form_data()
         convert_legacy_filters_into_adhoc(form_data)
-        merge_extra_filters(form_data)
+        merge_extra_filters(form_data, self.table)
 
         filters: list[Filter] = []
 
@@ -789,7 +789,7 @@ class ExtraCache:
 
         form_data, _ = get_form_data()
         convert_legacy_filters_into_adhoc(form_data)
-        merge_extra_filters(form_data)
+        merge_extra_filters(form_data, self.table)
         time_range = form_data.get("time_range")
         if column:
             flt: AdhocFilterClause | None = next(

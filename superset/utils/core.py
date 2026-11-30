@@ -1192,10 +1192,73 @@ def _create_temporal_filter(
     return new_filter
 
 
-def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
+def _time_range_target_filters(
+    form_data: dict[str, Any],
+    temporal_filters: list[AdhocFilterClause],
+    time_range: str | None,
+    granularity_sqla_override: str | None,
+    append_filters: list[QueryObjectFilterClause] | None,
+    datasource: Any,
+) -> list[AdhocFilterClause]:
+    """Return the temporal adhoc filters a time range applies to.
+
+    They are those the query context factory applies it to: the filters on the
+    chart's time columns (``TimeScope``). Without the datasource the chart's
+    time columns are unknown, and every temporal filter takes the range.
+    """
+    if datasource is None:
+        return temporal_filters
+    # pylint: disable=import-outside-toplevel
+    from superset.common.utils.time_range_utils import (
+        get_column_identifiers,
+        get_column_types,
+        get_declared_time_column,
+        get_time_scope,
+        select_time_range_filters,
+    )
+
+    column_types: dict[str, bool] = get_column_types(datasource)
+    time_column: object = granularity_sqla_override or form_data.get("granularity_sqla")
+    scope = get_time_scope(
+        form_data.get("x_axis"),
+        form_data.get("x_axis_time_filter_declined"),
+        time_column
+        if isinstance(time_column, str)
+        else get_declared_time_column(form_data, column_types),
+        column_types,
+        getattr(datasource, "main_dttm_col", None),
+        bool(getattr(datasource, "always_filter_main_dttm", False)),
+        {
+            identifier
+            for filter_ in append_filters or []
+            if isinstance(filter_, dict)
+            and filter_.get("op") == FilterOperator.TEMPORAL_RANGE
+            and filter_.get("val") == time_range
+            for identifier in get_column_identifiers(filter_.get("col"))
+        },
+    )
+    indices, _inserts = select_time_range_filters(
+        [
+            get_column_identifiers(filter_.get("subject"))
+            if filter_.get("expressionType") == "SIMPLE"
+            else ()
+            for filter_ in temporal_filters
+        ],
+        scope,
+        time_range or NO_TIME_RANGE,
+    )
+    return [temporal_filters[index] for index in indices]
+
+
+def merge_extra_form_data(  # noqa: C901
+    form_data: dict[str, Any], datasource: Any = None
+) -> None:
     """
     Merge extra form data (appends and overrides) into the main payload
     and add applied time extras to the payload.
+
+    With the ``datasource``, a time range and a Time Column override apply to
+    the chart's time filters only, as in the query context factory.
     """
     filter_keys = ["filters", "adhoc_filters"]
     extra_form_data = form_data.pop("extra_form_data", {})
@@ -1251,7 +1314,14 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
         if adhoc_filter.get("operator") == FilterOperator.TEMPORAL_RANGE
     ]
 
-    for temporal_filter in temporal_filters:
+    for temporal_filter in _time_range_target_filters(
+        form_data,
+        temporal_filters,
+        time_range,
+        granularity_sqla_override,
+        append_filters,
+        datasource,
+    ):
         _update_existing_temporal_filter(
             temporal_filter,
             granularity_sqla_override,
@@ -1271,7 +1341,9 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
         adhoc_filters.append(new_temporal_filter)
 
 
-def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
+def merge_extra_filters(  # noqa: C901
+    form_data: dict[str, Any], datasource: Any = None
+) -> None:
     # extra_filters are temporary/contextual filters (using the legacy constructs)
     # that are external to the slice definition. We use those for dynamic
     # interactive filters.
@@ -1279,7 +1351,7 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
     form_data.setdefault("applied_time_extras", {})
     adhoc_filters = form_data.get("adhoc_filters", [])
     form_data["adhoc_filters"] = adhoc_filters
-    merge_extra_form_data(form_data)
+    merge_extra_form_data(form_data, datasource)
     if "extra_filters" in form_data:
         # __form and __to are special extra_filters that target time
         # boundaries. The rest of extra_filters are simple

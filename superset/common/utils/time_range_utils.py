@@ -213,6 +213,22 @@ class TimeScope:
     insert_main: bool = False
 
 
+# The time filter subject the MCP chart mapper records with a generated chart.
+MCP_TIME_FILTER_SUBJECT = "_mcp_dashboard_time_filter_subject"
+
+
+def get_declared_time_column(
+    form_data: Mapping[str, object], column_types: Mapping[str, bool]
+) -> str | None:
+    """Return a time column the chart declares in its form data, if any.
+
+    That is the datetime column an MCP generated chart binds its dashboard time
+    filter to, an explicit choice like the Time Column.
+    """
+    subject: object = form_data.get(MCP_TIME_FILTER_SUBJECT)
+    return subject if isinstance(subject, str) and column_types.get(subject) else None
+
+
 def get_time_scope(  # pylint: disable=too-many-arguments
     x_axis: object,
     declined: object,

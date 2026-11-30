@@ -129,31 +129,31 @@ assists people when migrating to a new version.
   `maxPendingConnections` (`MAX_PENDING_CONNECTIONS`) is recommended, see the
   [websocket server README](superset-websocket/README.md).
 
-- [#39681](https://github.com/apache/superset/issues/39681): A time range
-  lands on a chart's time column instead of on every `TEMPORAL_RANGE` filter.
-  The time column is the chart's Time Column (granularity) or its x-axis,
-  including the datetime column a Custom SQL x-axis reads; a temporal groupby
-  of a table, pivot table or box plot is not one. A dashboard time range
-  replaces the `TEMPORAL_RANGE` filter on that column, or else fills the chart's
-  unbounded time filter (or one already holding the range), or else is added as
-  a filter on a temporal x-axis; filters on other datetime columns keep their
-  own ranges, also in Drill to Detail. Time comparison queries compare the time
-  column chosen the same way and, when the query has a time range, keep other
-  datetime columns' ranges; without one (e.g. in Explore) they handle
-  `TEMPORAL_RANGE` filters as before, so a date-range comparison drops all of
-  them. A time x-axis cross-filter's range replaces the ranges on the
-  cross-filtered column only. Without a time range, a chart with a temporal
-  x-axis takes its time bounds only from a filter on that x-axis, no longer
-  from another datetime column. Charts with no known time column apply a time
-  range to their unbounded `TEMPORAL_RANGE` filters (or those already holding
-  it), or else to every one. A Custom SQL x-axis that reads exactly one
-  datetime column no longer infers the main datetime column: the range
-  replaces a filter on the axis column, else fills the chart's unbounded time
-  filter (often on the main datetime column), else is added on the axis
-  column, in main and time comparison queries alike; partition pruning on the
-  main datetime column can be lost. A Custom SQL x-axis that reads several
-  datetime columns, or none, is still bounded on the main datetime column
-  without a Time Column, as before.
+- [#39681](https://github.com/apache/superset/issues/39681): A dashboard time
+  range lands on a chart's time columns instead of on every `TEMPORAL_RANGE`
+  filter. The time columns are the chart's Time Column (granularity, or the
+  column an MCP-generated chart binds its dashboard time filter to), its
+  temporal x-axis column (including the one datetime column a Custom SQL x-axis
+  reads) and the dataset's main datetime column. Their `TEMPORAL_RANGE` filters
+  take the range, and a temporal x-axis without a filter of its own gets one,
+  unless its author answered No when Explore offered to add the x-axis to the
+  filters list. Charts saved before this change have no recorded answer and get
+  the filter. Filters on other datetime columns keep their own ranges, in time
+  comparison, Drill to Detail, Explore opened from a dashboard, the
+  `get_time_filter` Jinja macro, MCP chart data and dashboard exports alike. A
+  time x-axis or Sunburst cross-filter's range lands on the cross-filtered
+  column and on the target chart's time columns. A Custom SQL x-axis that reads
+  exactly one datetime column is bounded on that column instead of the main
+  datetime column; datasets partitioned by the main datetime column keep
+  partition pruning for these charts only with "Always filter main datetime
+  column", which also bounds the main column whenever the range lands on
+  another datetime column. Charts with no known time column (no x-axis, a
+  non-temporal x-axis, a declined x-axis filter, a Custom SQL x-axis whose
+  datetime column cannot be read with certainty, or a table, pivot table or box
+  plot temporal groupby) keep the previous behaviour. Without a time range, a
+  chart with a temporal x-axis takes its time bounds only from a filter on that
+  x-axis. A time comparison bounds the same columns as the main query; without
+  a time range (as in Explore) it handles `TEMPORAL_RANGE` filters as before.
 
 - Semantic-view column pickers only offer saved dimensions, including for older metadata without feature declarations. `ADHOC_COLUMN_EXPRESSIONS` remains importable but is reserved and grants no capability. Providers must use recognized SDK enum members; raw-string declarations are ignored. SQL dataset expression controls are unchanged.
 

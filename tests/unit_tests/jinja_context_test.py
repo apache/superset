@@ -4147,3 +4147,40 @@ def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) ->
     processor.set_context(i18n="a template param, not a function")
 
     assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"
+
+
+def test_get_time_filter_returns_the_range_the_query_applies() -> None:
+    """M35: a datetime column outside the chart's time scope keeps its range."""
+    columns = [
+        TableColumn(column_name=name, is_dttm=1, type="TIMESTAMP")
+        for name in ("ds", "created_at", "updated_at")
+    ]
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset", columns=columns, main_dttm_col="ds", database=database
+    )
+    queries = [
+        {
+            "x_axis": "created_at",
+            "time_range": "Last week",
+            "adhoc_filters": [
+                {
+                    "clause": "WHERE",
+                    "expressionType": "SIMPLE",
+                    "operator": "TEMPORAL_RANGE",
+                    "subject": "updated_at",
+                    "comparator": "2000-01-01 : 2001-01-01",
+                }
+            ],
+            "extra_form_data": {"time_range": "Last week"},
+        }
+    ]
+    with (
+        freeze_time("2024-09-03"),
+        current_app.test_request_context(json={"queries": queries}),
+    ):
+        cache = ExtraCache(database=database, table=table)
+        assert cache.get_time_filter("updated_at").time_range == (
+            "2000-01-01 : 2001-01-01"
+        )
+        assert cache.get_time_filter("created_at").time_range == "Last week"

@@ -33,7 +33,6 @@ from superset.constants import (
 from superset.models.dashboard import Dashboard
 from superset.utils import json
 from superset.utils.core import QueryObjectFilterClause
-from superset.utils.date_parser import is_no_time_range
 
 logger = logging.getLogger(__name__)
 
@@ -344,22 +343,34 @@ def get_dashboard_filter_context(
     return context
 
 
-def mark_dashboard_time_range_filters(
-    filters: list[QueryObjectFilterClause],
+def attach_dashboard_time_range(
+    query_context: dict[str, Any],
+    extra_form_data: dict[str, Any],
+    filters: list[QueryObjectFilterClause] | None = None,
 ) -> None:
-    """Give a dashboard time range provenance over saved unbounded predicates.
+    """Give the query context factory the dashboard time range and cross-filters.
 
-    The query factory rewrites temporal predicates with the dashboard range; a
-    saved range with bounds stays the chart's own.
+    The factory applies the range to the chart's time columns, including the
+    cross-filtered ones, and marks the unbounded filters it fills as extra. It
+    reads both from the form data, since a query's own ``extra_form_data`` is
+    not part of the chart data schema.
     """
-    for filter_ in filters:
-        if not isinstance(filter_, dict):
-            continue  # Malformed saved filters are left to schema validation.
-        saved: object = filter_.get("val")
-        if filter_.get("op") == "TEMPORAL_RANGE" and (
-            saved is None or (isinstance(saved, str) and is_no_time_range(saved))
-        ):
-            filter_["isExtra"] = True
+    if not (time_range := extra_form_data.get("time_range")):
+        return
+    time_range_context: dict[str, Any] = {"time_range": time_range}
+    if temporal_filters := [
+        filter_
+        for filter_ in filters or []
+        if isinstance(filter_, dict) and filter_.get("op") == "TEMPORAL_RANGE"
+    ]:
+        time_range_context["filters"] = temporal_filters
+    form_data: object = query_context.get("form_data")
+    if not isinstance(form_data, dict):
+        form_data = query_context["form_data"] = {}
+    form_data["extra_form_data"] = {
+        **(form_data.get("extra_form_data") or {}),
+        **time_range_context,
+    }
 
 
 def apply_dashboard_filter_context(  # noqa: C901
@@ -402,7 +413,6 @@ def apply_dashboard_filter_context(  # noqa: C901
         for src_key, target_key in EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.items():
             if src_key in extra_form_data:
                 query[target_key] = extra_form_data[src_key]
-                if src_key == "time_range" and extra_form_data[src_key]:
-                    mark_dashboard_time_range_filters(query.get("filters") or [])
 
         query["extra_form_data"] = extra_form_data
+    attach_dashboard_time_range(query_context, extra_form_data, extra_filters)

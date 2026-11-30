@@ -782,3 +782,30 @@ def test_samples_form_data_carries_the_chart_x_axis(x_axis: object) -> None:
     query, form_data = utils._split_samples_form_data(payload, None)
     assert query == {"time_range": "Last week", "filters": []}
     assert form_data == {"x_axis": x_axis}
+
+
+def test_samples_form_data_carries_the_time_scope_inputs() -> None:
+    """The declined x-axis filter and the dashboard range reach the factory."""
+    from superset.views.datasource import utils
+    from superset.views.datasource.schemas import SamplesPayloadSchema
+
+    extra_form_data = {
+        "time_range": "Last week",
+        "filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last week"}],
+    }
+    payload = SamplesPayloadSchema().load(
+        {
+            "x_axis": "created_at",
+            "x_axis_time_filter_declined": "created_at",
+            "extra_form_data": extra_form_data,
+            "time_range": "Last week",
+            "filters": [],
+        }
+    )
+    query, form_data = utils._split_samples_form_data(payload, None)
+    assert query == {"time_range": "Last week", "filters": []}
+    assert form_data == {
+        "x_axis": "created_at",
+        "x_axis_time_filter_declined": "created_at",
+        "extra_form_data": extra_form_data,
+    }
