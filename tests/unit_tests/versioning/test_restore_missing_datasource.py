@@ -45,6 +45,26 @@ pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
 )
 
 
+@pytest.fixture(autouse=True)
+def _stub_restore_content_recheck() -> Iterator[None]:
+    """Stub the restored-content access re-check.
+
+    The restore commands re-run the create/update data-access check on the
+    snapshot being restored: they resolve its data source and re-authorize it,
+    the way the update command does. These tests exercise the restore engine's
+    own missing-data-source handling (the write path), not the re-check, and
+    already stub ``raise_for_editorship`` for the same reason. Stubbing the
+    single resolution hook the re-check relies on turns it into a no-op so the
+    engine behavior under test is reached.
+    """
+    from superset.commands.version_restore import BaseRestoreVersionCommand
+
+    with patch.object(
+        BaseRestoreVersionCommand, "_resolve_target_version", return_value=None
+    ):
+        yield
+
+
 @pytest.fixture
 def capture_session(app: SupersetApp) -> Iterator[Session]:
     """Keep native listeners while all metadata lives in disposable SQLite."""
@@ -208,16 +228,8 @@ def test_restore_allows_snapshot_of_soft_deleted_dataset(
     capture_session: Session,
 ) -> None:
     """A soft-deleted dataset is restorable from trash, so it is not missing:
-    for an editor who can reach it the chart restore proceeds, and its
-    permission fields follow the restored dataset rather than keeping the
-    previous one.
-
-    The restore resolves the snapshot's dataset the same way the write path
-    does (past the soft-delete visibility filter) to re-run the datasource
-    access check, so ``raise_for_access`` is stubbed here to stand in for the
-    editor's grant; the deny-without-grant case is covered by the integration
-    test ``test_restore_denied_when_snapshot_datasource_archived``.
-    """
+    the chart restore proceeds, and its permission fields follow the restored
+    dataset rather than keeping the previous one."""
     from tests.unit_tests.charts.semantic_view_chart_filter_test import (
         _apply_chart_filter,
     )
@@ -247,10 +259,7 @@ def test_restore_allows_snapshot_of_soft_deleted_dataset(
     assert chart.uuid is not None
     chart_uuid: UUID = chart.uuid
 
-    with (
-        patch.object(security_manager, "raise_for_editorship"),
-        patch.object(security_manager, "raise_for_access"),
-    ):
+    with patch.object(security_manager, "raise_for_editorship"):
         RestoreChartVersionCommand(chart_uuid, trashed_version).run()
 
     capture_session.expire_all()
