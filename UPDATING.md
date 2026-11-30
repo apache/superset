@@ -24,6 +24,132 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The MCP service verifies the Redis server certificate and hostname for
+  `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
+  verification was disabled. Deployments whose Redis uses a certificate from a
+  private CA should set `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CA_CERTS"]` to that
+  CA bundle; `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CERT_REQS"] = "none"` restores
+  the old unverified behavior as an explicit opt-out, and
+  `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CHECK_HOSTNAME"] = False` keeps chain
+  verification while skipping the hostname check (e.g. IP-address URLs). TLS
+  parameters in the URL query string (`?ssl_cert_reqs=...`) are ignored; use
+  the `CACHE_REDIS_SSL_*` keys. MCP Redis connections also gain bounded socket
+  and connect timeouts (5 seconds per attempt; redis-py retries, so with
+  redis-py 8 defaults a stalled Redis fails an operation after roughly a minute
+  instead of hanging), configurable with `CACHE_REDIS_SOCKET_TIMEOUT` and
+  `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT`. This supersedes the earlier note that
+  the MCP Redis store keeps no socket timeout by default. A Redis certificate
+  that cannot be verified makes every MCP request that uses the response cache
+  or the Redis EventStore fail while the server still starts, so check the CA
+  setup before upgrading. Invalid certificate-verification settings (including
+  booleans) are logged and prevent Redis store creation instead; consumers
+  fall back to in-memory storage.
+
+- `superset.mcp_service.server.run_server()` no longer accepts
+  `use_factory_config`, and `MCP_FACTORY_CONFIG` / `get_mcp_factory_config()`
+  are removed from `superset.mcp_service.mcp_config`. That path served a
+  separate FastMCP instance with no registered tools and no authentication.
+  `superset mcp run` never used it. To customize authentication, use
+  `MCP_AUTH_ENABLED` / `MCP_AUTH_FACTORY`; to customize the instance in code,
+  call `superset.mcp_service.app.init_fastmcp_server()`.
+
+- MCP `get_table` query failures now populate `error_code`. Untyped dataset
+  engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
+  specific `SupersetErrorType` code for typed errors, while guests receive
+  `GENERIC_BACKEND_ERROR` for unsafe typed errors. Semantic provider faults
+  and transport outages use `GENERIC_BACKEND_ERROR`. Rejected semantic
+  queries use one of
+  `UNSUPPORTED_QUERY`, `UNSUPPORTED_OFFSET`,
+  `UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, or `INVALID_QUERY`.
+  Malformed query results use `INVALID_QUERY_RESULT`; host-authored access and
+  OAuth errors retain their Superset error codes, except a provider-raised
+  OAuth error on a semantic view, which uses `GENERIC_BACKEND_ERROR`. These
+  codes are intended to remain stable for MCP clients. Semantic rejections
+  previously reported `error_type="QueryError"` and now report
+  `"QueryValidationError"`; host query validation reports `"ValidationError"`.
+  Transport outages remain `"QueryError"`. Raw `SQLAlchemyError` failures
+  previously reported `"DatabaseError"` and now report `"QueryError"`.
+  The old `"Query execution failed:"` and `"Database error:"` message prefixes
+  are removed. Clients matching error types or message prefixes should handle
+  these changes.
+
+- Provider tests inheriting `SemanticProviderConformance` must supply four
+  additional `semantic_query_cases`: `or_not_in`, `or_not_equals`, `or_not_like`,
+  and `or_not_ilike`. These check the existing normalized exclusion-filter
+  contract, including NULL retention and outer AND predicates. Update any
+  explicit conformance-case allowlist when adopting the kit; see the
+  [provider testing guide](docs/developer_docs/semantic-layer-provider-testing.md).
+
+- [46276](https://github.com/apache/superset/pull/46276): Adds a `canvas_id`
+  column to the `logs` table so canvas activity can be attributed the way
+  dashboard and chart activity already is. The column is nullable with no
+  backfill, and `AbstractEventLogger.log()` is unchanged — `canvas_id` is
+  passed as a keyword argument, so a custom `EVENT_LOGGER` that predates the
+  column keeps working untouched.
+
+- **`superset init` adds Canvas and Widget permissions to the built-in roles.**
+  Gamma and Alpha receive `can_read` and `can_write` on `Canvas` and `Widget`,
+  even with the `CANVAS` feature flag off: the APIs are registered regardless
+  and answer 404 while the flag is off, so roles are ready before it is turned
+  on. Grant those permissions to custom roles that should use canvases, or
+  remove them from the built-in roles to keep canvases off for those users.
+
+- **`build_configuration_schema` reads a `field_order` class attribute.** A
+  configuration model (or a nested model in its `$defs`) that declares
+  `field_order: ClassVar[list[str]]` has its properties rendered in that order,
+  and the builder raises `ValueError` unless the list is an exact permutation of
+  the model's properties. Models without the attribute are unchanged; rename an
+  unrelated attribute that happens to use the name.
+
+- **`AFTER_ASSET_CREATE` now also fires for canvases.** The hook's `asset_type`
+  argument can be `"canvas"` as well as `"chart"` and `"dashboard"`, and a
+  canvas has neither `slice_name` nor `dashboard_title` — its name is `title`.
+  Because the hook runs inside the creation transaction, a hook that assumes a
+  chart or dashboard model raises and cancels every canvas create. Branch on
+  `asset_type` before reading model fields. Canvases are behind the `CANVAS`
+  feature flag, so deployments with the flag off are unaffected.
+
+- Dashboard history records related chart archives using the new
+  `version_chart_archive_scope` table. Run `superset db upgrade` before deploying
+  new archive writes with versioning capture enabled. During a rollout, activity
+  reads tolerate a missing scope table and continue returning content history;
+  archive capture skipped before the migration cannot be reconstructed or
+  backfilled. Archive activity adds no content version and does not change
+  recovery or content-restore behavior. Downgrade removes archive scopes and
+  archive records but leaves content history intact; empty activity transactions
+  may remain until normal history retention removes them.
+
+- Version-history commit-time finalization rejects the whole save when a database
+  error occurs outside a recoverable savepoint, including final field or child
+  diff generation and version-transaction lookup. This applies to ordinary
+  content saves as well as chart archives. A lost transaction or savepoint also
+  rejects the save. Optional capture failures isolated by a successful savepoint
+  rollback may still omit history without rejecting the save.
+
+- **OAuth login with a single provider:** when `OAUTH_PROVIDERS` contains exactly
+  one provider, the login page now skips the provider choice and redirects
+  straight to that provider's sign-in. After logout, users land on the login page
+  and are redirected to the provider again, which may sign them straight back in
+  while their provider session is active. Set `LOGOUT_REDIRECT_URL` (or override
+  `logout` in a custom OAuth view) to send users elsewhere or end the provider
+  session.
+
+- `list` and `pages` are now reserved extension publisher names. An
+  extension already published under either will fail manifest validation
+  and the `superset-extensions` CLI will refuse to build it; the host owns
+  `/extensions/list/` and `/extensions/pages/<id>`, so a publisher of those
+  names could not be addressed. Rename the publisher and reinstall.
+
+- `navigation.getPage()` can now return `'extension'`, for a page contributed
+  by an extension. Code that switches exhaustively on the `Page` union will
+  not compile until that member is handled, and code that switches without a
+  default may fall through on an extension page at runtime.
+
+- `navigation.getLocation().pathname` is relative to the application root, so
+  on a deployment served under a prefix it does not carry that prefix.
+  `navigation.getApplicationRoot()` reports the prefix for callers that need
+  it, such as a `fetch` built by hand.
+
 - Semantic-view user exclusions (`!=`, non-empty `NOT IN` without NULL, `NOT LIKE`, and `NOT ILIKE`) reach providers as an OR group with `IS_NULL`; upgrade leaf-only adapters before deploying the host, even if they accepted those operators before. See the [provider filter contract](docs/developer_docs/extensions/extension-points/semantic-layers.md#filter-expressions).
 
 - Semantic views reject Histogram, Calendar Heatmap, Time-series Table, Time-series
@@ -258,6 +384,32 @@ assists people when migrating to a new version.
   non-empty viewers list restricts access regardless of the flag), and removing
   viewers remains possible so stale assignments can be cleared.
 
+- The `Week` time grain for Oracle (`TRUNC(..., 'IW')`) and Impala
+  (`TRUNC(..., 'D')`) now always truncates to Monday. Previously `'WW'`
+  aligned weeks to the weekday of January 1, so the week start changed every
+  year and each year ended with a 1–2 day stub week. Existing Week-grain charts
+  on these engines will regroup, and cached results may show the old buckets
+  until they expire.
+
+- [45929](https://github.com/apache/superset/pull/45929): Partition filter
+  mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
+  `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
+  that inherit from them -- Apache Spark SQL, Databricks Interactive Cluster
+  (`databricks+pyhive://`) and Ascend. On every other engine -- Trino, Presto,
+  PostgreSQL, the other Databricks connectors (Databricks SQL Python, legacy
+  `databricks+connector://`, SQL Endpoint `databricks+pyodbc://`) and the
+  rest -- an existing mapping **silently stops applying** after upgrade: no
+  filter is mirrored onto the partition column, so queries that used to prune
+  partitions scan the whole table. The dataset editor hides the mapping
+  settings and Explore shows no pruning indicator. The stored mapping is kept,
+  not deleted, and applies again if the dataset is pointed at a database on a
+  supported engine.
+  Superset logs a warning (`Ignoring partition filter mapping on dataset ...`)
+  the first time each worker resolves such a mapping; search for it after
+  upgrading to find affected datasets. A deployment that depends on mirroring
+  on another engine has to add a predicate on the partition column to the
+  affected charts, or opt that engine spec in.
+
 - With a Redis Sentinel coordination backend (`DISTRIBUTED_COORDINATION_CONFIG`
   using `RedisSentinelCache`), coordination commands now honor `CACHE_REDIS_DB` and
   `CACHE_REDIS_USER`. Previously they always ran on DB 0 and without the ACL user.
@@ -445,7 +597,7 @@ assists people when migrating to a new version.
   validation errors. Semantic result keys include a
   filter-protocol version, and chart-backed annotation results also receive a new
   cache discriminator: expect a one-time cold cache after upgrading. See the
-  [semantic filter contract](docs/developer_docs/extensions/semantic-filters.md)
+  [semantic filter contract](docs/developer_docs/extensions/extension-points/semantic-layers.md#filter-expressions)
   for NULL value typing, mandatory `OrFilter` rendering and guarded loading on
   older SDKs.
 
@@ -1288,6 +1440,16 @@ on `/api/v1/me/`), so grant all three permissions to any custom role whose
 members may have `password_must_change` set on their account.
 `ENABLE_FORCE_PASSWORD_CHANGE` is the deployment-wide setting that turns the
 check on; `password_must_change` is the per-user flag it acts on.
+
+- **Administrator-set passwords now force a change at next login.** With
+  `ENABLE_FORCE_PASSWORD_CHANGE` on, creating a user with a password
+  (`POST /api/v1/security/users/`) or setting another user's password from the
+  Users list edit modal (`PUT /api/v1/security/users/<pk>`) sets
+  `password_must_change` on that account, so its owner is redirected to choose
+  their own password at next login. Previously nothing set the flag, so the
+  setting had no effect. An administrator changing their own password is not
+  flagged (and a pending change of theirs is cleared). The flag is only raised
+  under `AUTH_DB`, and not at all with the setting off.
 
 ### Unused `INCLUDE_FIREFOX` build arg and dead config removed
 
@@ -2986,6 +3148,8 @@ Added a new combined datasource list endpoint at `GET /api/v1/datasource/` to se
 Custom time ranges that use the "Now" or "Today" anchor (for the Start, End, or the relative anchor itself) previously resolved that anchor in UTC before formatting it into a naive datetime string, which was then re-parsed elsewhere as local time. For users outside UTC, this made the resolved anchor drift by their browser's UTC offset. "Now"/"Today" now resolve directly in local time, matching the later local re-parse.
 
 Charts and dashboards using these anchors will compute a different (correct) timestamp after upgrading; if a chart's filters or drill-downs were tuned to compensate for the old offset, review them after upgrading.
+
+- [43712](https://github.com/apache/superset/pull/43712): As the `ascend.io` platform shut down, its DB integration has been removed. Any existing `ascend://` DB connections and related resources (charts, datasets, etc.) will stop working after upgrading and must be either repointed or removed.
 
 - [43916](https://github.com/apache/superset/pull/43916): The `docker-compose` dev loop now skips re-running `superset load_examples` on every `docker compose up` once the example data and dashboards are present in the databases (set `SUPERSET_FORCE_LOAD_EXAMPLES=yes` to reload them anyway), and the `superset-node` service now defaults `DISABLE_TS_CHECKER=true` like `docker-compose-light.yml` already did, skipping webpack's TypeScript type-checking pass in dev by default.
 
