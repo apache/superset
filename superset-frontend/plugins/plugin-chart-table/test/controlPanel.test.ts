@@ -474,3 +474,44 @@ test('changing server pagination or the percent calculation re-validates percent
   );
   expect(getControlConfig('query_mode').rerender).toContain('percent_metrics');
 });
+
+test('percent metrics stay allowed when one page holds the whole result or there is no group-by', () => {
+  const paged = { server_pagination: { value: true } };
+  // Page size 0 means no pagination.
+  expect(
+    percentMetricsErrors({ ...paged, server_page_length: { value: 0 } }),
+  ).toEqual([]);
+  // The row limit fits in the first page.
+  expect(
+    percentMetricsErrors({
+      ...paged,
+      server_page_length: { value: 50 },
+      row_limit: { value: 50 },
+    }),
+  ).toEqual([]);
+  expect(
+    percentMetricsErrors({
+      ...paged,
+      server_page_length: { value: 50 },
+      row_limit: { value: 51 },
+    }),
+  ).toEqual([PAGED_PERCENT_ERROR]);
+  // One aggregated row is 100% of itself on any page.
+  expect(percentMetricsErrors({ ...paged, groupby: { value: [] } })).toEqual(
+    [],
+  );
+  // An empty calculation value is "Row limit", as in buildQuery.
+  expect(
+    percentMetricsErrors({
+      ...paged,
+      percent_metric_calculation: { value: '' },
+    }),
+  ).toEqual([PAGED_PERCENT_ERROR]);
+});
+
+test('changing the page length or row limit re-validates percent metrics', () => {
+  expect(getControlConfig('server_page_length').rerender).toContain(
+    'percent_metrics',
+  );
+  expect(getControlConfig('row_limit').rerender).toContain('percent_metrics');
+});

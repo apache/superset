@@ -203,18 +203,34 @@ const allColumnsControl: typeof sharedControls.groupby = {
 };
 
 /**
- * Under server pagination, "Row limit" percentages would be divided by the
- * current page's total instead of the row-limited result's total, so the
- * combination is refused until a paged denominator exists.
+ * Whether server pagination splits the row-limited result into several pages.
+ * Page size 0, or a row limit that fits in one page, returns it whole.
+ */
+const pagesThroughRows = (controls: ControlStateMapping) => {
+  const pageSize = Number(controls?.server_page_length?.value ?? 10);
+  const rowLimit = Number(controls?.row_limit?.value) || 0;
+  return (
+    Boolean(controls?.server_pagination?.value) &&
+    pageSize > 0 &&
+    (rowLimit === 0 || rowLimit > pageSize)
+  );
+};
+
+/**
+ * Under server pagination, "Row limit" percentages are divided by the current
+ * page's total instead of the row-limited result's total, so the combination
+ * is refused. Mirrors the backend's validate_paged_contribution.
  */
 const validatePagedPercentMetrics = (
   controls: ControlStateMapping,
   percentMetrics: unknown,
 ) =>
   isAggMode({ controls }) &&
-  Boolean(controls?.server_pagination?.value) &&
+  pagesThroughRows(controls) &&
+  // Without a group-by the single row is 100% of itself on any page.
+  ensureIsArray(controls?.groupby?.value).length > 0 &&
   ensureIsArray(percentMetrics).length > 0 &&
-  (controls?.percent_metric_calculation?.value ?? 'row_limit') === 'row_limit'
+  (controls?.percent_metric_calculation?.value || 'row_limit') === 'row_limit'
     ? [
         t(
           'With server pagination, percentage metrics would be calculated over the current page only. Set "Percentage metric calculation" to "All records", or turn off server pagination.',
@@ -491,6 +507,7 @@ const config: ControlPanelConfig = {
               label: t('Server Page Length'),
               default: 10,
               choices: SERVER_PAGE_SIZE_OPTIONS,
+              rerender: ['percent_metrics'],
               shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
                 disabled: isServerPaginationUnsupported(state),
@@ -566,6 +583,7 @@ const config: ControlPanelConfig = {
               ],
               // Re run the validations when this control value
               validationDependencies: ['server_pagination'],
+              rerender: ['percent_metrics'],
               default: 10000,
               choices: formatSelectOptions(ROW_LIMIT_OPTIONS_TABLE),
               description: t(

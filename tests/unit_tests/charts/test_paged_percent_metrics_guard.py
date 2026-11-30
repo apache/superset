@@ -59,7 +59,9 @@ def _query(**kwargs: Any) -> Mock:
     query.metrics = ["revenue_sum"]
     query.post_processing = []
     query.row_offset = 0
+    query.row_limit = 10
     query.is_rowcount = False
+    query.is_timeseries = False
     query.result_type = None
     for key, value in kwargs.items():
         setattr(query, key, value)
@@ -70,8 +72,15 @@ def _page(**kwargs: Any) -> Mock:
     return _query(**{"post_processing": [CONTRIBUTION], **kwargs})
 
 
-def _rowcount() -> Mock:
-    return _query(is_rowcount=True)
+def _rowcount(row_limit: int | None = 100) -> Mock:
+    return _query(is_rowcount=True, row_limit=row_limit)
+
+
+def _page_with(**options: Any) -> Mock:
+    return _page(
+        row_offset=10,
+        post_processing=[{"operation": "contribution", "options": options}],
+    )
 
 
 def _all_records_totals() -> Mock:
@@ -103,6 +112,19 @@ def _context(
         ),
         # A caller paging by hand, without the row-count query.
         pytest.param((_page(row_offset=10),), id="offset-only"),
+        # The window has no row limit.
+        pytest.param((_page(), _rowcount(row_limit=None)), id="unlimited-window"),
+        # Empty totals are ignored by the contribution step.
+        pytest.param((_page_with(contribution_totals={}),), id="empty-totals"),
+        pytest.param((_page_with(contribution_totals=None),), id="null-totals"),
+        pytest.param(
+            (_page_with(orientation="column"),), id="explicit-column-orientation"
+        ),
+        # No group-by, but a time axis still returns one row per period.
+        pytest.param(
+            (_page(row_offset=10, columns=[], is_timeseries=True),),
+            id="time-axis-only",
+        ),
     ],
 )
 def test_paged_row_limit_percent_metrics_refused(queries: tuple[Mock, ...]) -> None:
@@ -128,20 +150,15 @@ def test_paged_row_limit_percent_metrics_refused(queries: tuple[Mock, ...]) -> N
         pytest.param((_query(row_offset=10), _rowcount()), id="no-percent-metrics"),
         # The caller already supplies the denominator.
         pytest.param(
-            (
-                _page(
-                    row_offset=10,
-                    post_processing=[
-                        {
-                            "operation": "contribution",
-                            "options": {"contribution_totals": {"revenue_sum": 30}},
-                        }
-                    ],
-                ),
-                _rowcount(),
-            ),
+            (_page_with(contribution_totals={"revenue_sum": 30}), _rowcount()),
             id="explicit-totals",
         ),
+        # A row-oriented share divides each row by its own total.
+        pytest.param((_page_with(orientation="row"), _rowcount()), id="row-share"),
+        # One page holds the whole window: a row limit that fits in the first
+        # page, or page size 0 (Interactive Table's "no pagination").
+        pytest.param((_page(row_limit=100), _rowcount()), id="single-page"),
+        pytest.param((_page(row_limit=None), _rowcount()), id="page-size-zero"),
     ],
 )
 def test_percent_metrics_allowed(queries: tuple[Mock, ...]) -> None:
@@ -159,6 +176,15 @@ def test_paged_percent_metrics_allowed_without_post_processing(
     validate_paged_contribution(
         _context(_page(row_offset=10), _rowcount(), result_type=result_type)
     )
+
+
+def test_page_result_type_overrides_the_context() -> None:
+    """A page asking for post-processed rows is refused under a QUERY context."""
+    page = _page(row_offset=10, result_type=ChartDataResultType.FULL)
+    with pytest.raises(QueryObjectValidationError):
+        validate_paged_contribution(
+            _context(page, _rowcount(), result_type=ChartDataResultType.QUERY)
+        )
 
 
 # Six regions fit the chart row limit (40 + 30 + 25 + 20 + 10 + 5 = 130).

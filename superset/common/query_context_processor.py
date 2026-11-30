@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import re
 import time
 from datetime import timedelta
@@ -94,6 +95,7 @@ from superset.utils.core import (
     get_user_id,
     is_adhoc_column,
     is_adhoc_metric,
+    PostProcessingContributionOrientation,
 )
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
@@ -165,7 +167,7 @@ def _is_contribution_totals_query(query: QueryObject) -> bool:
 
 
 # Result types whose payload runs the query's post-processing.
-_POST_PROCESSED_RESULT_TYPES = frozenset(
+_POST_PROCESSED_RESULT_TYPES: frozenset[ChartDataResultType] = frozenset(
     {
         ChartDataResultType.FULL,
         ChartDataResultType.RESULTS,
@@ -174,29 +176,74 @@ _POST_PROCESSED_RESULT_TYPES = frozenset(
 )
 
 
+def _divides_by_returned_rows(rule: dict[str, Any]) -> bool:
+    """Whether a contribution rule divides by the sum of the rows it is given.
+
+    A column-oriented rule (the default) without explicit totals does; a
+    row-oriented rule divides each row by its own total.
+    """
+    options = rule.get("options") or {}
+    orientation = options.get(
+        "orientation", PostProcessingContributionOrientation.COLUMN
+    )
+    return (
+        orientation == PostProcessingContributionOrientation.COLUMN
+        and not options.get("contribution_totals")
+    )
+
+
+def _may_return_several_rows(query: QueryObject) -> bool:
+    # A query without columns or a time axis is one aggregated row, which is
+    # 100% of itself on any page.
+    return bool(query.columns or query.is_timeseries)
+
+
+def _row_cap(query: QueryObject) -> float:
+    # A missing or zero row limit means no limit.
+    return query.row_limit or math.inf
+
+
+def _returns_one_page(query: QueryObject, window_cap: float | None) -> bool:
+    """Whether a query returns only part of the rows its request pages through.
+
+    ``window_cap`` is the row limit of the request's ``is_rowcount`` query, the
+    window a server-paginated Table pages through. A first page that already
+    holds the whole window (page size 0, or a row limit within one page) is
+    not a part of it.
+    """
+    if query.row_offset:
+        return True
+    return window_cap is not None and _row_cap(query) < window_cap
+
+
 def validate_paged_contribution(query_context: QueryContext) -> None:
     """Refuse percent metrics that would be computed over one page of rows.
 
-    A paged Table request (``row_offset``, or a sibling ``is_rowcount`` query)
-    with a ``contribution`` rule and no shared totals query would divide each
-    row by the sum of the current page, so the shares would be silently wrong.
+    A paged Table request (``row_offset``, or a page smaller than the window of
+    its sibling ``is_rowcount`` query) with a ``contribution`` rule and no
+    shared totals query would divide each row by the sum of the current page,
+    so the shares would be silently wrong.
     "All records" mode sends a totals query and stays allowed, as do unpaged
     requests, whose contribution is computed over the whole row-limited result.
+    The totals check mirrors ``normalize_contribution_totals``, which picks the
+    query whose sums ``ensure_totals_available`` shares with every rule.
+
+    Interim guard: a paged denominator over the row-limited result would let
+    these requests run instead.
     """
     queries = query_context.queries
     if any(_is_contribution_totals_query(query) for query in queries):
         return
-    paginated = any(query.is_rowcount for query in queries)
+    window_caps = [_row_cap(query) for query in queries if query.is_rowcount]
+    window_cap = max(window_caps) if window_caps else None
     for query in queries:
         result_type = query.result_type or query_context.result_type
         if (
             result_type in _POST_PROCESSED_RESULT_TYPES
-            # One aggregated row is 100% of itself on any page.
-            and query.columns
-            and (paginated or query.row_offset)
+            and _may_return_several_rows(query)
+            and _returns_one_page(query, window_cap)
             and any(
-                "contribution_totals" not in (pp.get("options") or {})
-                for pp in _contribution_rules(query)
+                _divides_by_returned_rows(rule) for rule in _contribution_rules(query)
             )
         ):
             raise QueryObjectValidationError(
@@ -1373,9 +1420,11 @@ class QueryContextProcessor:
 
     def raise_for_access(self) -> None:
         """
-        Raise an exception if the user cannot access the resource.
+        Raise an exception if the user cannot access the resource, then validate
+        the request's queries.
 
         :raises SupersetSecurityException: If the user cannot access the resource
+        :raises QueryObjectValidationError: If a query is invalid
         """
         # Evaluate access before validating the queries: query validation
         # renders the request's filter expressions, so the access decision must

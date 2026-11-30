@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Table and Interactive Table charts that use server pagination with
+  percentage metrics and "Percentage metric calculation" set to "Row limit"
+  are now refused instead of showing percentages computed over the current
+  page only. Explore shows a validation error on the percentage metrics, and
+  dashboards, the chart data API, MCP and image reports return an error asking
+  to set "Percentage metric calculation" to "All records" or turn off server
+  pagination. CSV and text reports are unaffected (they request the rows
+  unpaged). If a chart was switched to "All records" while its earlier
+  per-page results are still cached, force-refresh it once.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a
