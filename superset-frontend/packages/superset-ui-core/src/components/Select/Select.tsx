@@ -65,6 +65,7 @@ import {
 } from './utils';
 import { RawValue, SelectOptionsType, SelectProps } from './types';
 import {
+  StyledBulkActionsContainer,
   StyledCheckOutlined,
   StyledContainer,
   StyledHeader,
@@ -739,7 +740,7 @@ const Select = forwardRef(
 
     const bulkSelectComponent = useMemo(
       () => (
-        <>
+        <StyledBulkActionsContainer justify="center" gap="small" wrap>
           <Button
             type="link"
             buttonStyle="link"
@@ -772,7 +773,7 @@ const Select = forwardRef(
             {t('Clear')}{' '}
             {`(${formatNumber('SMART_NUMBER', bulkSelectCounts.deselectable)})`}
           </Button>
-        </>
+        </StyledBulkActionsContainer>
       ),
       [
         handleSelectAll,
@@ -783,17 +784,6 @@ const Select = forwardRef(
     );
 
     const isLoading = loading ?? false;
-
-    const closeDropdown = () => handleOnDropdownVisibleChange(false);
-
-    // With `open` controlled, antd does not report closing when the select
-    // becomes disabled while open, so sync the state here.
-    useEffect(() => {
-      if (props.disabled && isDropdownVisible) {
-        handleOnDropdownVisibleChange(false);
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [props.disabled]);
 
     const popupRender = (
       originNode: ReactElement & { ref?: RefObject<HTMLElement> },
@@ -806,7 +796,6 @@ const Select = forwardRef(
         helperText,
         undefined,
         selectAllEnabled ? bulkSelectComponent : undefined,
-        isSingleMode ? undefined : closeDropdown,
       );
 
     const handleClear = () => {
@@ -1020,9 +1009,6 @@ const Select = forwardRef(
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
           placement={popupPlacement}
-          // Controlled so the multi-select "Done" action can close the popup;
-          // a mousedown inside the popup would otherwise keep it open.
-          open={isDropdownVisible}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.

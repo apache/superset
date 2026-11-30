@@ -18,7 +18,9 @@
  */
 import { render, userEvent, screen, waitFor } from '@superset-ui/core/spec';
 import { AsyncSelect, Select } from '.';
-import { countPopupRows, getPopupPlacement } from './utils';
+import * as utils from './utils';
+
+const { countPopupRows, getPopupPlacement } = utils;
 
 const ARIA_LABEL = 'Test';
 const options = [
@@ -30,20 +32,6 @@ const loadOptions = async () => ({
   data: options,
   totalCount: options.length,
 });
-
-const openPopup = async () => {
-  await userEvent.click(screen.getByRole('combobox', { name: ARIA_LABEL }));
-  await waitFor(() =>
-    expect(document.querySelector('.ant-select-dropdown')).toBeInTheDocument(),
-  );
-};
-
-const isPopupOpen = () =>
-  Boolean(
-    document.querySelector(
-      '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
-    ),
-  );
 
 test.each([
   [
@@ -61,116 +49,15 @@ test.each([
     ),
   ],
 ] as const)(
-  '%s multi-select "Done" closes the popup and keeps the selection',
+  '%s computes the popup placement when it opens',
   async (_name, renderSelect) => {
+    // Guards the call site only. jsdom cannot assert the final popup class,
+    // because antd re-aligns the popup against a zero layout.
+    const spy = jest.spyOn(utils, 'getPopupPlacement');
     render(renderSelect());
-    await openPopup();
-    await userEvent.click(await screen.findByText('One'));
-    await waitFor(() => expect(isPopupOpen()).toBe(true));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-
-    await waitFor(() => expect(isPopupOpen()).toBe(false));
-    expect(
-      document.querySelector('.ant-select-selection-item'),
-    ).toHaveTextContent('One');
-  },
-);
-
-test.each([
-  ['Select', () => <Select ariaLabel={ARIA_LABEL} options={options} />],
-  [
-    'AsyncSelect',
-    () => <AsyncSelect ariaLabel={ARIA_LABEL} options={loadOptions} />,
-  ],
-] as const)(
-  '%s single-select has no "Done" action',
-  async (_name, renderSelect) => {
-    render(renderSelect());
-    await openPopup();
-    await screen.findByText('One');
-    expect(
-      screen.queryByRole('button', { name: 'Done' }),
-    ).not.toBeInTheDocument();
-  },
-);
-
-const multiSelects = [
-  [
-    'Select',
-    (extra: Record<string, unknown> = {}) => (
-      <Select
-        ariaLabel={ARIA_LABEL}
-        options={options}
-        mode="multiple"
-        {...extra}
-      />
-    ),
-  ],
-  [
-    'AsyncSelect',
-    (extra: Record<string, unknown> = {}) => (
-      <AsyncSelect
-        ariaLabel={ARIA_LABEL}
-        options={loadOptions}
-        mode="multiple"
-        {...extra}
-      />
-    ),
-  ],
-] as const;
-
-const clickDone = async () => {
-  await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
-  await waitFor(() => expect(isPopupOpen()).toBe(false));
-};
-
-test.each(multiSelects)(
-  '%s "Done" reports the close through onOpenChange',
-  async (_name, renderSelect) => {
-    const onOpenChange = jest.fn();
-    render(renderSelect({ onOpenChange }));
-    await openPopup();
-    await clickDone();
-    expect(onOpenChange).toHaveBeenLastCalledWith(false);
-  },
-);
-
-test.each(multiSelects)(
-  '%s reopens on click after "Done"',
-  async (_name, renderSelect) => {
-    render(renderSelect());
-    await openPopup();
-    await clickDone();
     await userEvent.click(screen.getByRole('combobox', { name: ARIA_LABEL }));
-    await waitFor(() => expect(isPopupOpen()).toBe(true));
-  },
-);
-
-test.each(multiSelects)(
-  '%s reopens on typing after "Done"',
-  async (_name, renderSelect) => {
-    render(renderSelect());
-    await openPopup();
-    await clickDone();
-    await userEvent.type(
-      screen.getByRole('combobox', { name: ARIA_LABEL }),
-      'T',
-    );
-    await waitFor(() => expect(isPopupOpen()).toBe(true));
-  },
-);
-
-test.each(multiSelects)(
-  '%s closes when disabled while open and stays closed when re-enabled',
-  async (_name, renderSelect) => {
-    const onOpenChange = jest.fn();
-    const { rerender } = render(renderSelect({ onOpenChange }));
-    await openPopup();
-    rerender(renderSelect({ onOpenChange, disabled: true }));
-    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false));
-    rerender(renderSelect({ onOpenChange }));
-    await waitFor(() => expect(isPopupOpen()).toBe(false));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    spy.mockRestore();
   },
 );
 
