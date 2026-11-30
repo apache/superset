@@ -793,6 +793,7 @@ def test_provider_execution_error_http(
         "UNSUPPORTED_OFFSET",
         "INVALID_FILTER",
         "INVALID_QUERY",
+        "UNRELATED_FIELDS",
         "private-unknown-code",
     ],
 )
@@ -1219,6 +1220,15 @@ def test_async_completeness_does_not_publish_success(
             ),
         ),
         (
+            "UNRELATED_FIELDS",
+            (
+                "The selected metrics, dimensions and filters can't be combined "
+                "in one query because the semantic view doesn't relate them. "
+                "Remove a field or filter, or chart the metrics separately, then "
+                "try again."
+            ),
+        ),
+        (
             "private-unknown-code",
             (
                 "The semantic query is invalid. "
@@ -1307,6 +1317,7 @@ def test_unknown_rejection_code_is_logged_before_normalizing(
         "UNSUPPORTED_GROUP_OTHERS_METRIC",
         "INVALID_FILTER",
         "INVALID_QUERY",
+        "UNRELATED_FIELDS",
         "unknown-private-code",
         None,
     ],
