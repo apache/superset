@@ -697,27 +697,33 @@ const FiltersConfigForm = (
       (filterToEdit ?? customizationToEdit)?.targets?.[0]
         ?.semantic_selection_version;
   // A control must not be saved against a versioned semantic view without the
-  // view's current selection version. This applies only when the editor bound
-  // the control or chose its column in this session (a new control, a changed
-  // datasource, or a changed column). An untouched saved control is left to
-  // load as it always has, so opening it never blocks unrelated saves.
+  // view's current selection version. This applies only when the editor
+  // changed the control in this session: a new control, a changed datasource
+  // or column, or a version that no longer matches the saved one (a datasource
+  // change clears it, even if the editor then returns to the saved binding).
+  // An untouched saved control is left to load as it always has, so opening it
+  // never blocks unrelated saves.
   const initialTarget = (filterToEdit ?? customizationToEdit)?.targets?.[0];
   const bindingEdited =
     !initialTarget ||
     initialTarget.datasetId !== datasetId ||
     (initialTarget.datasourceType || DatasourceType.Table) !== datasourceType ||
     (formFilter?.column ?? undefined) !==
-      (initialTarget.column?.name ?? undefined);
+      (initialTarget.column?.name ?? undefined) ||
+    (formFilter?.semantic_selection_version ?? undefined) !==
+      (initialTarget.semantic_selection_version ?? undefined);
   const selectionVersionStale =
     !!datasetDetails?.semantic_selection_version &&
     formFilter?.semantic_selection_version !==
       datasetDetails.semantic_selection_version;
+  // Until the view's structure loads, its version is unknown, so an edited
+  // binding waits rather than saving without one.
   const selectionVersionBlocksSave =
     !isRemoved &&
     hasDataset &&
     datasourceType === DatasourceType.SemanticView &&
-    selectionVersionStale &&
-    bindingEdited;
+    bindingEdited &&
+    (!datasetDetails || selectionVersionStale);
   // A save attempt leaves the rejection on the hidden field, and the modal keeps
   // Save disabled while any field of this control has an error. Once Start, a
   // datasource change or the saved column lifts the block, clear that error and
@@ -1354,13 +1360,13 @@ const FiltersConfigForm = (
                   }}
                   message={t('Choose current semantic filter fields')}
                   description={
-                    selectionVersionBlocksSave
-                      ? t(
-                          'This filter cannot be saved until you start field selection. Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
-                        )
-                      : t(
-                          'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
-                        )
+                    <>
+                      {selectionVersionBlocksSave &&
+                        `${t('This filter cannot be saved until you start field selection.')} `}
+                      {t(
+                        'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
+                      )}
+                    </>
                   }
                   action={
                     <StartFieldSelectionButton

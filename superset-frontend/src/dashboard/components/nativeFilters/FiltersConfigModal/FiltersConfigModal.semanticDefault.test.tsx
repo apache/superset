@@ -1002,6 +1002,79 @@ test('Start re-enables Save for a re-pointed control with no column', async () =
   });
 });
 
+test('a current-version filter moved away and back cannot save without Start', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    mixedState([savedOnView('NATIVE_FILTER-round-trip', 'member-id-v1')]),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await waitForDatasourceRequest(VIEW_ID);
+  await chooseDatasource('sql_orders');
+  expect(
+    await within(await findDatasourceField()).findByText('sql_orders'),
+  ).toBeInTheDocument();
+  await chooseDatasource(VIEW_NAME);
+  await openColumnOptions();
+  await pickOpenOption('Orders.status');
+  // The original binding and column, but the saved version was cleared on the
+  // way, along with what it certified.
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+test('a re-pointed control cannot save while the view structure is loading', async () => {
+  let releaseStructure: () => void = () => {};
+  const pending = new Promise<void>(resolve => {
+    releaseStructure = resolve;
+  });
+  fetchMock.get(structureRoute(VIEW_ID), () =>
+    pending.then(() => ({
+      result: {
+        name: VIEW_NAME,
+        semantic_selection_version: 'member-id-v1',
+        dimensions: semanticViewDimensions,
+        metrics: [],
+      },
+    })),
+  );
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const timeGrain: Filter = {
+    ...savedSemanticFilter(
+      'NATIVE_FILTER-grain-pending',
+      'Grain',
+      7,
+      DatasourceType.Table,
+      'unused',
+    ),
+    filterType: 'filter_timegrain',
+    targets: [{ datasetId: 7, datasourceType: DatasourceType.Table }],
+  };
+  renderModal(mixedState([timeGrain]), {
+    ...props,
+    onSave,
+    createNewOnOpen: false,
+  });
+  await chooseDatasource(VIEW_NAME);
+  await waitForDatasourceRequest(VIEW_ID);
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+  act(() => releaseStructure());
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Start field selection' }),
+  );
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  expect(
+    onSave.mock.calls[0][0].filterChanges.modified[0].targets[0]
+      .semantic_selection_version,
+  ).toBe('member-id-v1');
+});
+
 test('Start restores plugin checkbox defaults instead of blanking them', async () => {
   mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
   const legacy = savedOnView('NATIVE_FILTER-checkbox');
