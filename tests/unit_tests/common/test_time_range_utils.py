@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import random
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -251,6 +253,116 @@ def test_axis_column_scan_is_linear_on_unterminated_quotes(opener: str) -> None:
     started: float = time.perf_counter()
     resolve_axis_column(axis, {"ds": True})
     assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "0" * 100_000,
+        "0" * 100_000 + "a",
+        "0." * 50_000,
+        "0e" * 50_000,
+        "0e+" * 50_000,
+        "1" + "0" * 100_000 + "$",
+        "1.0e" + "0" * 100_000 + "x",
+        "(0 " * 50_000,
+        "a" + "0" * 100_000,
+        "DATE(ds) + " + "0" * 100_000 + "x",
+        '"ds" `ds` [ds] 0' * 20_000 + "0" * 100_000 + "x",
+        "'0''" * 50_000,
+        "[0" * 50_000,
+    ],
+    ids=lambda expression: f"{expression[:6]!r}~{len(expression)}",
+)
+def test_axis_column_scan_is_linear_on_repeated_digits(expression: str) -> None:
+    """Runs of digits, exponents and quotes neither stall the scan nor read a column."""
+    started: float = time.perf_counter()
+    result: str | None = resolve_axis_column(_sql(expression), {"ds": True})
+    assert time.perf_counter() - started < 0.5
+    assert result is None
+
+
+def test_axis_column_scan_uses_no_regular_expression() -> None:
+    """A client-supplied axis is scanned by hand, so no pattern can backtrack."""
+    from superset.common.utils import time_range_utils
+
+    assert not [
+        name
+        for name, value in vars(time_range_utils).items()
+        if isinstance(value, re.Pattern)
+    ]
+
+
+# The tokenizer and literal stripper the hand scanner replaced, as an oracle.
+_ORACLE_TOKEN = re.compile(
+    r"(?P<space>\s+)"
+    r'|"(?P<double>[^"]{1,255})"'
+    r"|`(?P<backtick>[^`]{1,255})`"
+    r"|\[(?P<bracket>[^\[\]]{1,255})\]"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]{0,254})(?![A-Za-z0-9_])"
+    r"|(?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_])"
+    r"|(?P<punctuation>[(),.+\-*/%<>=!|&:;^~])"
+)
+_ORACLE_LITERAL = re.compile(r"'(?:[^']|''){0,4096}'")
+
+
+def _oracle_tokenize(expression: str) -> list[tuple[str, str]] | None:
+    tokens: list[tuple[str, str]] = []
+    position: int = 0
+    while position < len(expression):
+        match = _ORACLE_TOKEN.match(expression, position)
+        if match is None:
+            return None
+        kind: str = str(match.lastgroup)
+        if kind != "space":
+            tokens.append((kind, match.group(kind)))
+        position = match.end()
+    return tokens
+
+
+def _oracle_strip(expression: str) -> str | None:
+    stripped: str = _ORACLE_LITERAL.sub(" ", expression)
+    return None if "'" in stripped else stripped
+
+
+def test_axis_column_scan_tokenizes_as_the_regular_expressions_did() -> None:
+    """The hand scanner splits ASCII expressions exactly as the patterns did."""
+    from superset.common.utils.time_range_utils import (
+        _strip_string_literals,
+        _tokenize,
+    )
+
+    rng = random.Random(46345)  # noqa: S311
+    alphabet: str = "0123456789.eE+-xa_ ()\"`[]',$*/%<>=!|&:;^~#\t\n"
+    samples: list[str] = [
+        "1.5",
+        "1.5x",
+        "1e5",
+        "1e+5",
+        "1e+",
+        "1.e5",
+        "1.5e5.",
+        "1.5ex",
+        "12.34e-5 ",
+        "x" * 255,
+        "x" * 256,
+        '"' + "a" * 255 + '"',
+        '"' + "a" * 256 + '"',
+        '""',
+        "[]",
+        "[a[b]",
+        "'a''b'",
+        "'abc''",
+        "'a' 'b",
+        "''''",
+    ]
+    samples += [
+        "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
+        for _ in range(20_000)
+    ]
+    for sample in samples:
+        assert _tokenize(sample) == _oracle_tokenize(sample), sample
+        assert _strip_string_literals(sample) == _oracle_strip(sample), sample
 
 
 def _sql(expression: str) -> dict[str, str]:

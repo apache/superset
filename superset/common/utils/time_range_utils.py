@@ -16,7 +16,6 @@
 # under the License.
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -124,21 +123,25 @@ def get_column_types(datasource: object) -> dict[str, bool]:
     }
 
 
-# The tokens of a Custom SQL expression the axis reader understands. Quoted
-# names and identifiers are length-bounded, so no opener makes the scan rescan
-# the rest of the expression (no quadratic backtracking); text matching none of
-# them makes the columns the expression reads uncertain.
-_SQL_TOKEN = re.compile(
-    r"(?P<space>\s+)"
-    r'|"(?P<double>[^"]{1,255})"'
-    r"|`(?P<backtick>[^`]{1,255})`"
-    r"|\[(?P<bracket>[^\[\]]{1,255})\]"
-    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]{0,254})(?![A-Za-z0-9_])"
-    r"|(?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_])"
-    r"|(?P<punctuation>[(),.+\-*/%<>=!|&:;^~])"
+# The characters of the tokens a Custom SQL expression's axis reader
+# understands, scanned by hand in one pass: a regular expression on this
+# client-supplied text could backtrack. Text outside these tokens makes the
+# columns the expression reads uncertain.
+_DIGITS: frozenset[str] = frozenset("0123456789")
+_NAME_START: frozenset[str] = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
 )
-# A string literal, with doubled quotes as escapes; bounded like the names.
-_STRING_LITERAL = re.compile(r"'(?:[^']|''){0,4096}'")
+_WORD: frozenset[str] = _NAME_START | _DIGITS
+_PUNCTUATION: frozenset[str] = frozenset("(),.+-*/%<>=!|&:;^~")
+# Quoted name openers, their closers and token kinds.
+_QUOTED_NAMES: dict[str, tuple[str, str]] = {
+    '"': ('"', "double"),
+    "`": ("`", "backtick"),
+    "[": ("]", "bracket"),
+}
+# The longest quoted or unquoted name, and the longest string literal.
+_MAX_NAME_LENGTH = 255
+_MAX_LITERAL_LENGTH = 4096
 # Text that makes the columns an expression reads uncertain.
 _DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "--", "/*")
 # Date-part, interval-unit, time zone, type and literal-prefix keywords
@@ -199,25 +202,152 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
         return expression if column_types[expression] else None
     if any(token in expression for token in _DOUBTFUL_SQL):
         return None
-    expression = _STRING_LITERAL.sub(" ", expression)
-    if "'" in expression:
+    unquoted: str | None = _strip_string_literals(expression)
+    if unquoted is None:
         return None
-    found: set[str] | None = _read_datetime_columns(expression, column_types)
+    found: set[str] | None = _read_datetime_columns(unquoted, column_types)
     return next(iter(found)) if found and len(found) == 1 else None
 
 
+def _strip_string_literals(expression: str) -> str | None:
+    """Replace each string literal with a space, or None on any doubt.
+
+    A literal is quoted with ``'`` and escapes a quote by doubling it. An
+    unterminated literal, or one longer than ``_MAX_LITERAL_LENGTH``
+    characters, means doubt.
+    """
+    parts: list[str] = []
+    position: int = 0
+    while (start := expression.find("'", position)) != -1:
+        parts.append(expression[position:start])
+        end: int = start + 1
+        length: int = 0
+        while True:
+            if end >= len(expression):
+                return None
+            if expression[end] != "'":
+                end += 1
+            elif expression.startswith("''", end):
+                end += 2
+            else:
+                break
+            length += 1
+            if length > _MAX_LITERAL_LENGTH:
+                return None
+        parts.append(" ")
+        position = end + 1
+    parts.append(expression[position:])
+    return "".join(parts)
+
+
+def _run_end(expression: str, start: int, characters: frozenset[str]) -> int:
+    """Return where the run of ``characters`` starting at ``start`` ends."""
+    end: int = start
+    while end < len(expression) and expression[end] in characters:
+        end += 1
+    return end
+
+
+def _quoted_name_end(expression: str, start: int) -> int | None:
+    """Return the end of the non-empty quoted name opened at ``start``."""
+    closer: str = _QUOTED_NAMES[expression[start]][0]
+    stop: int = min(len(expression), start + _MAX_NAME_LENGTH + 2)
+    for end in range(start + 1, stop):
+        if expression[end] == closer:
+            return end + 1 if end > start + 1 else None
+        if closer == "]" and expression[end] == "[":
+            return None
+    return None
+
+
+def _exponent_end(expression: str, start: int) -> int | None:
+    """Return the end of an exponent (``e5``, ``E-5``) at ``start``, if any."""
+    if start >= len(expression) or expression[start] not in "eE":
+        return None
+    digits: int = start + 1
+    if digits < len(expression) and expression[digits] in "+-":
+        digits += 1
+    end: int = _run_end(expression, digits, _DIGITS)
+    return end if end > digits else None
+
+
+def _number_end(expression: str, start: int) -> int | None:
+    """Return the end of the number at ``start``, or None if a name follows it.
+
+    A number is digits with an optional fraction and exponent, not followed by
+    a name character. The longest such number wins, then the integer part
+    alone (``1.5x`` is ``1``, ``.``, then ``5x``, which is no token).
+    """
+    integer: int = _run_end(expression, start, _DIGITS)
+    ends: list[int | None]
+    if expression.startswith(".", integer) and (
+        _run_end(expression, integer + 1, _DIGITS) > integer + 1
+    ):
+        fraction: int = _run_end(expression, integer + 1, _DIGITS)
+        ends = [_exponent_end(expression, fraction), fraction, integer]
+    else:
+        ends = [_exponent_end(expression, integer), integer]
+    return next(
+        (
+            end
+            for end in ends
+            if end is not None and expression[end : end + 1] not in _WORD
+        ),
+        None,
+    )
+
+
+def _next_token(
+    expression: str, position: int
+) -> tuple[int, tuple[str, str] | None] | None:
+    """Return the end of the token at ``position`` and the token, or None.
+
+    The token is None for whitespace, which only separates tokens.
+    """
+    char: str = expression[position]
+    end: int | None
+    if char.isspace():
+        end = position + 1
+        while end < len(expression) and expression[end].isspace():
+            end += 1
+        return end, None
+    if char in _QUOTED_NAMES:
+        end = _quoted_name_end(expression, position)
+        if end is None:
+            return None
+        return end, (_QUOTED_NAMES[char][1], expression[position + 1 : end - 1])
+    if char in _NAME_START:
+        end = _run_end(expression, position, _WORD)
+        if end - position > _MAX_NAME_LENGTH:
+            return None
+        return end, ("name", expression[position:end])
+    if char in _DIGITS:
+        end = _number_end(expression, position)
+        if end is None:
+            return None
+        return end, ("number", expression[position:end])
+    if char in _PUNCTUATION:
+        return position + 1, ("punctuation", char)
+    return None
+
+
 def _tokenize(expression: str) -> list[tuple[str, str]] | None:
-    """Split an expression into (kind, text) tokens, or None if it has others."""
+    """Split an expression into (kind, text) tokens, or None if it has others.
+
+    The kinds are ``double``, ``backtick`` and ``bracket`` quoted names (their
+    text unquoted), ``name``, ``number`` and ``punctuation``.
+    """
     tokens: list[tuple[str, str]] = []
     position: int = 0
     while position < len(expression):
-        match = _SQL_TOKEN.match(expression, position)
-        if match is None:
+        scanned: tuple[int, tuple[str, str] | None] | None = _next_token(
+            expression, position
+        )
+        if scanned is None:
             return None
-        kind: str = cast(str, match.lastgroup)
-        if kind != "space":
-            tokens.append((kind, cast(str, match.group(kind))))
-        position = match.end()
+        position, token = scanned
+        if token is not None:
+            tokens.append(token)
     return tokens
 
 
