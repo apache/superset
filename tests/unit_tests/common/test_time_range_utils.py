@@ -549,3 +549,113 @@ def test_resolve_axis_column_doubts_keywords_that_name_columns(
     assert resolve_axis_column(_sql(f"{expression} + created_at"), _COLUMNS) == (
         "created_at"
     )
+
+
+def _explore_dataset() -> object:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        columns=[
+            SimpleNamespace(column_name=name, is_dttm=name != "country")
+            for name in ("ds", "created_at", "updated_at", "country")
+        ],
+        main_dttm_col="ds",
+        always_filter_main_dttm=False,
+    )
+
+
+def _adhoc_time_filter(subject: str) -> dict[str, str]:
+    return {
+        "clause": "WHERE",
+        "expressionType": "SIMPLE",
+        "operator": "TEMPORAL_RANGE",
+        "subject": subject,
+        "comparator": "No filter",
+    }
+
+
+@pytest.mark.parametrize(
+    ("form_data", "expected"),
+    [
+        # a physical temporal x-axis: known
+        (
+            {"x_axis": "created_at"},
+            {
+                "known": True,
+                "columns": ["created_at", "ds"],
+                "time_column": None,
+                "axis_time_column": "created_at",
+            },
+        ),
+        # a Custom SQL x-axis the backend cannot read: unknown (master)
+        (
+            {"x_axis": _sql("UPPER(country)")},
+            {
+                "known": False,
+                "columns": ["x", "UPPER(country)", "ds"],
+                "time_column": None,
+                "axis_time_column": None,
+            },
+        ),
+        # a readable Custom SQL x-axis: known, on the column it reads
+        (
+            {"x_axis": _sql("DATE(created_at)")},
+            {
+                "known": True,
+                "columns": ["x", "DATE(created_at)", "created_at", "ds"],
+                "time_column": None,
+                "axis_time_column": None,
+            },
+        ),
+        # a declined x-axis without its filter: unknown; with it: known
+        (
+            {"x_axis": "created_at", "x_axis_time_filter_declined": "created_at"},
+            {
+                "known": False,
+                "columns": ["created_at", "ds"],
+                "time_column": None,
+                "axis_time_column": "created_at",
+            },
+        ),
+        (
+            {
+                "x_axis": "created_at",
+                "x_axis_time_filter_declined": "created_at",
+                "adhoc_filters": [_adhoc_time_filter("created_at")],
+            },
+            {
+                "known": True,
+                "columns": ["created_at", "ds"],
+                "time_column": None,
+                "axis_time_column": "created_at",
+            },
+        ),
+        # an MCP generated chart binds its time filter to a declared column
+        (
+            {"x_axis": "country", "_mcp_dashboard_time_filter_subject": "updated_at"},
+            {
+                "known": True,
+                "columns": ["country", "ds"],
+                "time_column": "updated_at",
+                "axis_time_column": None,
+            },
+        ),
+        # a chart's own Time Column
+        (
+            {"granularity_sqla": "updated_at"},
+            {
+                "known": True,
+                "columns": ["ds"],
+                "time_column": "updated_at",
+                "axis_time_column": None,
+            },
+        ),
+    ],
+)
+def test_explore_time_scope(
+    form_data: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Explore gets the chart's own time scope, as the query context factory sees it."""
+    from superset.common.utils.time_range_utils import get_explore_time_scope
+
+    assert get_explore_time_scope(form_data, _explore_dataset()) == expected

@@ -27,7 +27,7 @@ from flask_babel import gettext as _
 from marshmallow import ValidationError
 
 from superset.common.query_object import QueryObject
-from superset.constants import NO_TIME_RANGE
+from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT, NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
 from superset.superset_typing import Column
 from superset.utils.core import (
@@ -436,6 +436,77 @@ def get_chart_time_scope(
         },
         filter_columns,
     )
+
+
+def get_explore_time_scope(
+    form_data: Mapping[str, object], datasource: object
+) -> dict[str, Any]:
+    """Return a chart's own time scope, for Explore opened from a dashboard.
+
+    Only the dashboard knows its Time Column override and cross-filters, which
+    Explore adds to this scope, as the query context factory does.
+
+    :returns: ``known``, whether the chart's time columns are known without a
+        dashboard Time Column; ``columns``, the x-axis identifiers, the x-axis
+        datetime column and the main datetime column; ``time_column``, the
+        chart's own Time Column; ``axis_time_column``, the x-axis column whose
+        time filter a Time Column override replaces (``get_time_column_filter``)
+    """
+    column_types: dict[str, bool] = get_column_types(datasource)
+    adhoc_filters: object = form_data.get("adhoc_filters")
+    filter_columns: set[str] = {
+        identifier
+        for filter_ in (adhoc_filters if isinstance(adhoc_filters, list) else [])
+        if isinstance(filter_, Mapping)
+        and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE
+        and filter_.get("expressionType") == "SIMPLE"
+        for identifier in get_column_identifiers(filter_.get("subject"))
+    }
+    subject: object = form_data.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT)
+    time_column: str | None = next(
+        (
+            column
+            for column in (
+                form_data.get("granularity"),
+                form_data.get("granularity_sqla"),
+                subject
+                if isinstance(subject, str) and column_types.get(subject)
+                else None,
+            )
+            if isinstance(column, str) and column
+        ),
+        None,
+    )
+    x_axis: object = form_data.get("x_axis")
+    scope = get_chart_time_scope(
+        form_data, None, time_column, datasource, filter_columns=filter_columns
+    )
+    axis_column: str | None = get_usable_axis_column(
+        x_axis,
+        column_types,
+        form_data.get("x_axis_time_filter_declined"),
+        filter_columns,
+    )
+    axis_expression: object = (
+        cast(Mapping[str, object], x_axis).get("sqlExpression")
+        if isinstance(x_axis, Mapping)
+        else x_axis
+    )
+    return {
+        "known": scope.columns is not None,
+        "columns": list(
+            dict.fromkeys(
+                [
+                    *get_column_identifiers(x_axis),
+                    *(c for c in (axis_column, scope.main_column) if c),
+                ]
+            )
+        ),
+        "time_column": time_column,
+        "axis_time_column": axis_expression
+        if isinstance(axis_expression, str) and column_types.get(axis_expression)
+        else None,
+    }
 
 
 def get_time_column_filter(

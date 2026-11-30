@@ -17,14 +17,13 @@
  * under the License.
  */
 import { isEqual } from 'lodash-es';
-import type { Dataset } from '@superset-ui/chart-controls';
+import type { ExploreTimeScope } from 'src/explore/types';
 import {
   AdhocFilter,
   ensureIsArray,
   EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
   EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
   isDefined,
-  isAdhocColumn,
   isFreeFormAdhocFilter,
   isSimpleAdhocFilter,
   JsonObject,
@@ -174,63 +173,57 @@ const mergeNativeFiltersToFormData = (
 };
 
 /**
- * The chart's time columns a dashboard time range lands on, as the backend's
- * time scope: the Time Column, a physical temporal x-axis (unless its author
- * declined its time filter), the dataset's main datetime column and the
- * cross-filtered columns. Undefined when unknown, in which case every
- * TEMPORAL_RANGE filter takes the range. The datetime column a Custom SQL
- * x-axis reads is not resolved here: the backend applies the range to it, while
- * its filter keeps the saved value in Explore.
+ * The chart's time columns a dashboard time range lands on: the chart's own
+ * time scope, which the backend computes, plus what only the dashboard knows,
+ * its Time Column override and cross-filtered columns. Undefined when unknown,
+ * in which case every TEMPORAL_RANGE filter takes the range, as the query
+ * does.
  */
 const getTimeScopeColumns = (
-  exploreFormData: QueryFormData,
+  timeScope: ExploreTimeScope | null | undefined,
   extraFormData: JsonObject,
-  dataset?: Pick<Dataset, 'columns' | 'main_dttm_col'>,
+  adhocFilters: AdhocFilter[],
 ): Set<string> | undefined => {
-  if (!dataset) {
-    return undefined;
-  }
-  const datetimeColumns = new Set(
-    ensureIsArray(dataset.columns)
-      .filter(column => column.is_dttm)
-      .map(column => column.column_name),
-  );
-  // The query's granularity, as buildQueryObject derives it.
-  const timeColumn = [
-    extraFormData.granularity_sqla,
-    exploreFormData.granularity,
-    exploreFormData.granularity_sqla,
-  ].find(column => typeof column === 'string' && column);
-  const { x_axis: xAxis } = exploreFormData;
-  const axisColumn =
-    typeof xAxis === 'string' &&
-    datetimeColumns.has(xAxis) &&
-    exploreFormData.x_axis_time_filter_declined !== xAxis
-      ? xAxis
+  const override =
+    typeof extraFormData.granularity_sqla === 'string' &&
+    extraFormData.granularity_sqla
+      ? extraFormData.granularity_sqla
       : undefined;
-  if (!timeColumn && !axisColumn && !isAdhocColumn(xAxis)) {
+  if (!timeScope || (!timeScope.known && !override)) {
     return undefined;
   }
-  const crossFilteredColumns = ensureIsArray<QueryObjectFilterClause>(
-    extraFormData.filters,
-  )
+  const columns = new Set(timeScope.columns);
+  const timeColumn = override ?? timeScope.time_column;
+  if (timeColumn) {
+    columns.add(timeColumn);
+  }
+  if (override) {
+    // The time filter the override replaces, as the backend's
+    // get_time_column_filter chooses it: the x-axis filter, else the Time
+    // Column's, else the first time filter.
+    const subjects = adhocFilters
+      .filter(
+        (filter): filter is SimpleAdhocFilter =>
+          isSimpleAdhocFilter(filter) && filter.operator === 'TEMPORAL_RANGE',
+      )
+      .map(filter => filter.subject);
+    const replaced =
+      timeScope.axis_time_column ??
+      (subjects.includes(override) ? override : subjects[0]);
+    if (replaced) {
+      columns.add(replaced);
+    }
+  }
+  ensureIsArray<QueryObjectFilterClause>(extraFormData.filters)
     .filter(
       filter =>
         filter.op === 'TEMPORAL_RANGE' &&
         'val' in filter &&
-        filter.val === extraFormData.time_range,
+        filter.val === extraFormData.time_range &&
+        typeof filter.col === 'string',
     )
-    .map(filter => filter.col);
-  return new Set(
-    [
-      timeColumn,
-      axisColumn,
-      datetimeColumns.has(dataset.main_dttm_col)
-        ? dataset.main_dttm_col
-        : undefined,
-      ...crossFilteredColumns,
-    ].filter((column): column is string => typeof column === 'string'),
-  );
+    .forEach(filter => columns.add(filter.col as string));
+  return columns;
 };
 
 const applyTimeRangeFilters = (
@@ -261,7 +254,7 @@ export const getFormDataWithDashboardContext = (
   exploreFormData: QueryFormData,
   dashboardContextFormData: JsonObject,
   saveAction?: string | null,
-  dataset?: Pick<Dataset, 'columns' | 'main_dttm_col'>,
+  timeScope?: ExploreTimeScope | null,
 ) => {
   const filterBoxData = mergeFilterBoxToFormData(
     exploreFormData,
@@ -279,9 +272,9 @@ export const getFormDataWithDashboardContext = (
   const deckSlices = exploreFormData?.deck_slices;
 
   const timeScopeColumns = getTimeScopeColumns(
-    exploreFormData,
+    timeScope,
     dashboardContextFormData.extra_form_data || {},
-    dataset,
+    ensureIsArray(exploreFormData.adhoc_filters),
   );
 
   const adhocFilters = [
