@@ -222,7 +222,7 @@ def _unpaged_data_query(query: dict[str, Any], row_limit: int | str) -> dict[str
     """Rewrite a paged chart's page query to hold its whole result."""
     unpaged = {**query, "row_limit": row_limit, "row_offset": 0}
     if unpaged.get("post_processing"):
-        # One query now holds every row: its percentages divide by its own
+        # A single query holds every row: its percentages divide by its own
         # rows, as they did before paged charts declared a window.
         unpaged["post_processing"] = _without_window_row_limit(
             unpaged["post_processing"]
