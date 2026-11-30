@@ -354,6 +354,53 @@ test.each([
   },
 );
 
+test('a late impact answer for another view is ignored', async () => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.SoftDelete]: true,
+  };
+  const base = { ...mockDatasets[0], kind: 'semantic_view', can_modify: true };
+  const first = { ...base, id: 98, table_name: 'first_semantic' };
+  const second = { ...base, id: 99, table_name: 'second_semantic' };
+  const impact = (blockingTotal: number) => ({
+    total: 2,
+    dependents: [],
+    inaccessible_count: 0,
+    archived_count: 0,
+    blocking_reports: {
+      total: blockingTotal,
+      dependents: blockingTotal
+        ? [{ type: 'report', id: 5, name: 'Weekly', archived: false }]
+        : [],
+      inaccessible_count: 0,
+    },
+  });
+  mockDatasetListEndpoints({ result: [first, second], count: 2 });
+  fetchMock.get('glob:*/api/v1/semantic_view/98/related_objects', impact(1), {
+    delay: 300,
+  });
+  fetchMock.get('glob:*/api/v1/semantic_view/99/related_objects', impact(0));
+  renderDatasetList(mockAdminUser, {
+    addDangerToast: jest.fn(),
+    addSuccessToast: jest.fn(),
+  });
+  await screen.findByText(first.table_name);
+  const deletes = screen.getAllByTestId('dataset-row-delete');
+
+  await userEvent.click(deletes[0]);
+  const firstModal = await screen.findByRole('dialog');
+  await userEvent.click(
+    within(firstModal).getByRole('button', { name: 'Cancel' }),
+  );
+  await userEvent.click(deletes[1]);
+  const modal = await screen.findByRole('dialog');
+  await within(modal).findByText(/will show an error until it is restored/);
+  await new Promise(resolve => setTimeout(resolve, 400));
+
+  expect(modal).not.toHaveTextContent('An alert or report uses this');
+  expect(within(modal).getByRole('button', { name: 'Archive' })).toBeEnabled();
+});
+
 test('a failed impact check is said, and a server refusal blocks the retry', async () => {
   window.featureFlags = {
     ...window.featureFlags,
