@@ -907,6 +907,62 @@ test.each([undefined, 'old-member-format'])(
   },
 );
 
+test('an opened legacy filter whose column the view no longer offers does not block other saves', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const legacy = savedSemanticFilter(
+    'NATIVE_FILTER-legacy-time',
+    'Legacy',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'status',
+  );
+  // A type with no required column, so only the version rule could block it;
+  // its saved column has no field in the form, as a dropped column has none.
+  legacy.filterType = 'filter_timegrain';
+  const current = savedOnView('NATIVE_FILTER-current-2', 'member-id-v1');
+  current.name = 'Current';
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacy, current],
+    ),
+    { ...props, onSave, createNewOnOpen: false, initialFilterId: legacy.id },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getByText('Current'),
+  );
+  await saveAndCapture(onSave, 'Current renamed');
+  expect(onSave).toHaveBeenCalledTimes(1);
+});
+
+test('an untouched legacy select filter whose column the view no longer offers is not blocked for its version', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const legacy = savedSemanticFilter(
+    'NATIVE_FILTER-legacy-missing',
+    'Legacy',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'status',
+  );
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacy],
+    ),
+    { ...props, createNewOnOpen: false },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  await openColumnOptions();
+  // The column select has dropped the missing column by now.
+  await waitFor(() => expect(selectedColumn()).toBeNull());
+  expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+});
+
 test('a current-version saved semantic filter saves after its column changes', async () => {
   mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
   const onSave = jest.fn().mockResolvedValue(undefined);
