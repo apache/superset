@@ -24,7 +24,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-27 16:01+0530\n"
+"POT-Creation-Date: 2026-11-30 11:51+0530\n"
 "PO-Revision-Date: 2024-07-14 15:10+0300\n"
 "Last-Translator: Abdalrahim G. Fakhouri <abdilra7eem@yahoo.com>\n"
 "Language: ar\n"
@@ -237,6 +237,14 @@ msgstr "% من إجمالي الصف"
 msgid "% of total"
 msgstr "النسبة المئوية من الإجمالي"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -298,6 +306,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%(label)s file"
 msgstr "ملف %(label)s"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -379,6 +391,10 @@ msgstr[4] "%(num)d ثانية"
 msgstr[5] "%(num)d ثانية"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s غير موجود في قاعدة البيانات هذه."
 
@@ -415,10 +431,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d الصفوف التي تم إرجاعها"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s بدلاً من \"%(undefinedParameter)s\"؟"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -656,6 +680,10 @@ msgstr[3] "%s أصول تابعة لا يمكنك رؤيتها. اطلب الم�
 msgstr[4] "%s أصلًا تابعًا لا يمكنك رؤيتها. اطلب المساعدة من المسؤول."
 msgstr[5] "%s أصل تابع لا يمكنك رؤيته. اطلب المساعدة من المسؤول."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -682,6 +710,10 @@ msgstr[5] ""
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "تم استيراد %s"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -883,6 +915,14 @@ msgstr "%s المحدد"
 #, python-format
 msgid "%s updated"
 msgstr "%s محدث"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2064,6 +2104,9 @@ msgstr "إضافة طبقة تعليقات توضيحية"
 msgid "Add another notification method"
 msgstr "إضافة طريقة إعلام"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "إضافة أعمدة محسوبة إلى مجموعة البيانات في نموذج \"تحرير مصدر البيانات\""
 
@@ -2159,6 +2202,9 @@ msgstr ""
 
 msgid "Add item"
 msgstr "إضافة عنصر"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "إضافة مقياس"
@@ -2631,6 +2677,13 @@ msgstr "كل عوامل التصفية"
 #, fuzzy
 msgid "All groupable columns"
 msgstr "جميع الأعمدة القابلة للتجميع"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 msgid "All panels"
 msgstr "جميع اللوحات"
@@ -3410,11 +3463,17 @@ msgstr ""
 "طبّق CSS مخصصاً على لوحة التحكم. استخدم أسماء الفئات أو محددات العناصر "
 "لاستهداف مكونات محددة."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "تطبيق الفلاتر"
 
 msgid "Apply metrics on"
 msgstr "تطبيق المقاييس على"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "أبريل"
@@ -5012,6 +5071,9 @@ msgstr "اختر من فلاتر لوحة التحكم الموجودة وحدد
 msgid "Choose how many X-Axis labels to show"
 msgstr "اختر عدد تسميات محور X للعرض"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 #, fuzzy
 msgid "Choose index column"
 msgstr "لا توجد أعمدة زمنية"
@@ -5047,8 +5109,31 @@ msgstr "وضع تحديد العقدة"
 msgid "Choose the annotation layer type"
 msgstr "اختر نوع طبقة التعليقات التوضيحية"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "اختيار تنسيق قيم وسيلة الإيضاح"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "اختر موضع وسيلة الإيضاح"
@@ -6256,6 +6341,10 @@ msgid ""
 "shown."
 msgstr "تعذّر التحقق من الأبعاد المتوافقة. يتم عرض جميع الأبعاد."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -6772,6 +6861,9 @@ msgstr "تعذر تحديث لوحة المعلومات."
 #, fuzzy
 msgid "Dashboard color configuration could not be updated."
 msgstr "تعذر تحديث لوحة المعلومات."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "تعذر حذف لوحة المعلومات."
@@ -7335,6 +7427,9 @@ msgid "Default row expansion depth"
 msgstr ""
 
 msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7945,6 +8040,9 @@ msgstr "الحد الأدنى للعرض"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "افصلها أو احذفها أولًا."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "التفاصيل"
@@ -8613,6 +8711,9 @@ msgstr "خطأ"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "خطأ: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9515,6 +9616,9 @@ msgstr "توسيع JSON"
 msgid "Expand all"
 msgstr "قم بتوسيع الكل"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "قم بتوسيع لوحة البيانات"
 
@@ -9527,6 +9631,10 @@ msgstr "قم بتوسيع الصف"
 
 msgid "Expand settings"
 msgstr "توسيع الإعدادات"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9577,6 +9685,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "اكتشف"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "استكشف مجموعة النتائج في عرض استكشاف البيانات"
@@ -11177,6 +11288,9 @@ msgstr ""
 msgid "Huge"
 msgstr "ضخم"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -11585,6 +11699,9 @@ msgstr "عمود نهاية الفاصل"
 msgid "Interval bounds"
 msgstr "حدود الفاصل"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "ألوان الفاصل"
 
@@ -11633,6 +11750,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -11648,6 +11768,10 @@ msgstr "شهادة غير صالحة"
 #, fuzzy
 msgid "Invalid color"
 msgstr "ألوان الفاصل"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -12372,6 +12496,27 @@ msgstr "أقل أو يساوي (<=)"
 msgid "Less than (<)"
 msgstr "أقل من (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -12523,6 +12668,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "تم نسخ الرابط!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 #, fuzzy
 msgid "List"
 msgstr "الأخيرة"
@@ -12604,6 +12756,10 @@ msgstr "تم التحميل من ذاكرة التخزين المؤقت الدل
 #, fuzzy
 msgid "Loading"
 msgstr "جارٍ التحميل…"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13010,6 +13166,9 @@ msgstr "يجب أن يكون الحد الأعلى أكبر من الحد الأ
 msgid "Max bound should be greater than target value"
 msgstr "يجب أن يكون الحد الأعلى أكبر من القيمة المستهدفة"
 
+msgid "Max from metric"
+msgstr ""
+
 #, fuzzy
 msgid "Max value"
 msgstr "القيمة القصوى"
@@ -13070,8 +13229,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "القيمة القصوى"
 
-msgid "Maximum value on the gauge axis"
-msgstr "القيمة القصوى على محور القياس"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -13347,6 +13508,9 @@ msgstr "يجب أن يكون الحد الأدنى أصغر من الحد الأ
 msgid "Min bound should be smaller than target value"
 msgstr "يجب أن يكون الحد الأدنى أصغر من القيمة المستهدفة"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "الحد الأدنى للفترات"
 
@@ -13432,8 +13596,10 @@ msgstr "الحد الأدنى للقيمة"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "الحد الأدنى لقيمة التسمية التي سيتم عرضها على الرسم البياني."
 
-msgid "Minimum value on the gauge axis"
-msgstr "الحد الأدنى للقيمة على محور القياس"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -13688,6 +13854,9 @@ msgstr "رقمية"
 msgid "Name"
 msgstr "اسم"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "الاسم مطلوب"
 
@@ -13716,6 +13885,9 @@ msgstr "اسم العقد المستهدفة"
 
 msgid "Name of your tag"
 msgstr "اسم العلامة الخاصة بك"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13827,6 +13999,14 @@ msgstr ""
 
 msgid "No"
 msgstr "No"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -14329,6 +14509,10 @@ msgstr "ليس في"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "غير موجود في مجموعة البيانات هذه، لذا لن يراه المشاهدون: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "ليست خالية"
 
@@ -14794,6 +14978,12 @@ msgstr "المشغل"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "عامل التشغيل غير محدد للمجمع: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -14820,6 +15010,11 @@ msgstr "بُعد اختياري لتقسيم المخطط إلى عدة سلاس
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -14828,6 +15023,18 @@ msgid ""
 msgstr ""
 "مقياس اختياري يُستخدم لتحجيم حجم كل نقطة. يتم تحجيم مساحات النقاط خطيًا "
 "بين الحد الأدنى والحد الأقصى لحجم النقطة."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "اسم اختياري لعمود البيانات."
@@ -15625,6 +15832,9 @@ msgstr ""
 msgid "Plugins"
 msgstr "الإضافات"
 
+msgid "Plural name"
+msgstr ""
+
 #, fuzzy
 msgid "Point Cluster Map"
 msgstr "لون النقاط"
@@ -16029,6 +16239,10 @@ msgstr "نوع النطاق"
 msgid "Ranges"
 msgstr "النطاقات"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "الترتيب"
 
@@ -16068,6 +16282,16 @@ msgid "Re-pick fields for this chart"
 msgstr "إعادة اختيار الحقول لهذا المخطط"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -16323,6 +16547,13 @@ msgstr "إزالة المجموعة"
 
 msgid "Remove item"
 msgstr "إزالة العنصر"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17097,6 +17328,12 @@ msgstr "عمودي (يسار)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "الصفوف لكل صفحة، 0 يعني عدم وجود ترقيم للصفحات"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 msgid "Rows subtotal position"
 msgstr "موضع المجموع الفرعي للصفوف"
 
@@ -17487,6 +17724,13 @@ msgstr "لم يتم العثور على الاستعلام المحفوظ."
 
 msgid "Saved query parameters are invalid."
 msgstr "معاملات الاستعلام المحفوظة غير صالحة."
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20192,6 +20436,9 @@ msgstr "اللون المستهدف"
 msgid "Target category"
 msgstr "الفئة المستهدفة"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "القيمة المستهدفة"
 
@@ -20675,6 +20922,10 @@ msgstr ""
 "يتم تجاوز نظام الألوان هذا من خلال ألوان التسمية المخصصة.\n"
 " تحقق من بيانات JSON الوصفية في الإعدادات المتقدمة"
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 msgid "The column header label"
 msgstr "تسمية رأس العمود"
 
@@ -20835,6 +21086,12 @@ msgstr "تم حذف قاعدة البيانات."
 
 msgid "The database was not found."
 msgstr "لم يتم العثور على قاعدة البيانات."
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "لم تعد مجموعة البيانات المرتبطة بهذا المخطط موجودة"
@@ -22742,6 +22999,11 @@ msgid ""
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -23988,11 +24250,20 @@ msgstr "تبديل المحور"
 msgid "Treat values as categorical."
 msgstr "تعامل مع القيم على أنها فئوية."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "مخطط الشجرة"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "تخطيط الشجرة"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "اتجاه الشجرة"
@@ -27411,6 +27682,9 @@ msgstr "أخضر — زيادة / أحمر — انخفاض"
 msgid "greeting"
 msgstr "الاحتفاظ بالسجلات"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -27595,6 +27869,9 @@ msgstr "أيقونة نوع متعدد القيم"
 msgid "must have a value"
 msgstr "يجب أن يكون لها قيمة"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "اسم"
 
@@ -27753,6 +28030,10 @@ msgstr "الاستعلامات"
 
 msgid "query"
 msgstr "استعلام"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy

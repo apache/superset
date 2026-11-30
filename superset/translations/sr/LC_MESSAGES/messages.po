@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-27 16:01+0530\n"
+"POT-Creation-Date: 2026-11-30 11:51+0530\n"
 "PO-Revision-Date: 2026-06-14 13:20+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sr\n"
@@ -246,6 +246,14 @@ msgstr "% укупне вредности реда"
 msgid "% of total"
 msgstr "% од укупног"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -307,6 +315,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "%(label)s датотека"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -379,6 +391,10 @@ msgstr[0] "%(num)d секунда"
 msgstr[1] "%(num)d секунде"
 msgstr[2] "%(num)d секунди"
 
+#, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
 msgid "%(object)s does not exist in this database."
@@ -419,10 +435,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "Враћено %(rows)d редова"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s уместо „%(undefinedParameter)s“?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
@@ -630,6 +654,10 @@ msgstr[0] "%s зависно средство не можете видети. З
 msgstr[1] "%s зависна средства не можете видети. Затражите помоћ од администратора."
 msgstr[2] "%s зависних средстава не можете видети. Затражите помоћ од администратора."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -648,6 +676,10 @@ msgstr[2] "Пре %s х"
 #, python-format
 msgid "%s imported"
 msgstr "%s увезено"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, python-format
 msgid "%s item"
@@ -807,6 +839,14 @@ msgstr "%s картица изабрана"
 #, python-format
 msgid "%s updated"
 msgstr "%s ажурирано"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2119,6 +2159,9 @@ msgstr "Додај слој анотација"
 msgid "Add another notification method"
 msgstr "Додај још један начин обавештавања"
 
+msgid "Add at least one level."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "Додај израчунате колоне у скуп података у прозору „Измени извор података”"
@@ -2224,6 +2267,9 @@ msgstr ""
 # zh_TW]
 msgid "Add item"
 msgstr "Додај ставку"
+
+msgid "Add level"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -2755,6 +2801,13 @@ msgstr "Сви филтери"
 #, fuzzy
 msgid "All groupable columns"
 msgstr "Све колоне погодне за груписање"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "All panels"
@@ -3649,6 +3702,9 @@ msgstr ""
 "Примени прилагођени CSS на контролни панел. Користите називе класа или "
 "селекторе елемената за циљање одређених компоненти."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Apply filters"
 msgstr "Примени филтере"
@@ -3656,6 +3712,9 @@ msgstr "Примени филтере"
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
 msgid "Apply metrics on"
 msgstr "Примени метрике на"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "Април"
@@ -5421,6 +5480,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Изаберите колико ознака X-осе треба приказати"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 msgid "Choose index column"
 msgstr "Изаберите индексну колону"
@@ -5458,9 +5520,32 @@ msgstr "Изаберите назив листа"
 msgid "Choose the annotation layer type"
 msgstr "Изаберите тип слоја анотација"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Choose the format for legend values"
 msgstr "Изаберите формат за вредности легенде"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "Choose the position of the legend"
@@ -6790,6 +6875,10 @@ msgstr ""
 "Није могуће проверити које су димензије компатибилне. Приказане су све "
 "димензије."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -7353,6 +7442,9 @@ msgstr "Прилагођавања графикона контролне таб�
 # ja, lv, mi, ru, sk, uk]
 msgid "Dashboard color configuration could not be updated."
 msgstr "Конфигурацију боја контролне табле није могуће ажурирати."
+
+msgid "Dashboard content"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -8020,6 +8112,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr ""
@@ -8627,6 +8722,9 @@ msgstr "Дизајнирајте са"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Прво их откачите или обришите."
+
+msgid "Detail fields"
+msgstr ""
 
 # de, es, fa, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Details"
@@ -9326,6 +9424,9 @@ msgstr "ГРЕШКА"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "ГРЕШКА: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10310,6 +10411,9 @@ msgstr "Прошири JSON"
 msgid "Expand all"
 msgstr "Прошири све"
 
+msgid "Expand all to level"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Expand data panel"
 msgstr "Прошири панел података"
@@ -10323,6 +10427,10 @@ msgstr "Прошири ред за измену"
 
 msgid "Expand settings"
 msgstr "Прошири подешавања"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10377,6 +10485,9 @@ msgstr ""
 # zh_TW]
 msgid "Explore"
 msgstr "Истражи"
+
+msgid "Explore chart"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Explore the result set in the data exploration view"
@@ -12088,6 +12199,9 @@ msgstr ""
 msgid "Huge"
 msgstr "Огроман"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -12526,6 +12640,9 @@ msgstr "Колона краја интервала"
 msgid "Interval bounds"
 msgstr "Границе интервала"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Interval colors"
 msgstr "Боје интервала"
@@ -12577,6 +12694,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -12594,6 +12714,10 @@ msgstr "Неважећи сертификат"
 # uk]
 msgid "Invalid color"
 msgstr "Неважећа боја"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 # es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid ""
@@ -13410,6 +13534,27 @@ msgstr "Мање или једнако (<=)"
 msgid "Less than (<)"
 msgstr "Мање од (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 msgid "Liberty (OpenFreeMap)"
 msgstr "Liberty (OpenFreeMap)"
 
@@ -13577,6 +13722,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Веза је копирана!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 # uk]
 msgid "List"
 msgstr "Листа"
@@ -13661,6 +13813,10 @@ msgstr "Учитано из семантичког кеша"
 
 msgid "Loading"
 msgstr "Учитавање"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14083,6 +14239,9 @@ msgstr "Gornja granica treba da bude veća od donje granice"
 msgid "Max bound should be greater than target value"
 msgstr "Gornja granica treba da bude veća od ciljne vrednosti"
 
+msgid "Max from metric"
+msgstr ""
+
 # uk]
 msgid "Max value"
 msgstr "Макс. вредност"
@@ -14141,9 +14300,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Максимална вредност"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Maximum value on the gauge axis"
-msgstr "Максимална вредност на оси мерача"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -14442,6 +14602,9 @@ msgstr "Donja granica treba da bude manja od gornje granice"
 msgid "Min bound should be smaller than target value"
 msgstr "Donja granica treba da bude manja od ciljne vrednosti"
 
+msgid "Min from metric"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Min periods"
 msgstr "Минимални периоди"
@@ -14535,9 +14698,10 @@ msgstr "Минимална вредност"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Минимална вредност ознаке да би била приказана на графику."
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Minimum value on the gauge axis"
-msgstr "Минимална вредност на оси мерача"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "Минимална величина ширине путање, у пикселима или метрима."
@@ -14819,6 +14983,9 @@ msgstr "НУМЕРИЧКИ"
 msgid "Name"
 msgstr "Назив"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Name is required"
 msgstr "Назив је обавезан"
@@ -14853,6 +15020,9 @@ msgstr "Назив циљних чворова"
 # de, es, fa, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Name of your tag"
 msgstr "Назив ваше ознаке"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -14977,6 +15147,14 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "No"
 msgstr "Не"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, python-format
@@ -15532,6 +15710,10 @@ msgstr "Није у"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "Није у овом скупу података, па гледаоци неће видети: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Not null"
 msgstr "Није null"
@@ -16067,6 +16249,12 @@ msgstr "Оператор"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Оператор није дефинисан за агрегатор: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
@@ -16096,6 +16284,11 @@ msgstr "Опционална димензија која дели графико
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -16105,6 +16298,18 @@ msgstr ""
 "Опциона метрика која се користи за скалирање величине сваке тачке. "
 "Површине тачака скалирају се линеарно између минималне и максималне "
 "величине тачке."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Optional name of the data column."
@@ -16973,6 +17178,9 @@ msgstr ""
 msgid "Plugins"
 msgstr "Додаци"
 
+msgid "Plural name"
+msgstr ""
+
 msgid "Point Cluster Map"
 msgstr "Мапа кластера тачака"
 
@@ -17459,6 +17667,10 @@ msgstr "Тип опсега"
 msgid "Ranges"
 msgstr "Опсези"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Ranking"
 msgstr "Рангирање"
@@ -17501,6 +17713,16 @@ msgid "Re-pick fields for this chart"
 msgstr "Поново изабери поља за овај графикон"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -17774,6 +17996,13 @@ msgstr "Уклони групу"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Remove item"
 msgstr "Уклони ставку"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18611,6 +18840,12 @@ msgstr "Редови (вертикални распоред)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "Редова по страници, 0 значи без страничења"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Rows subtotal position"
 msgstr "Позиција подзбира редова"
@@ -19084,6 +19319,13 @@ msgstr "Сачувани упит није пронађен."
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Saved query parameters are invalid."
 msgstr "Параметри сачуваног упита су неважећи."
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22014,6 +22256,9 @@ msgstr "Циљна боја"
 msgid "Target category"
 msgstr "Циљна категорија"
 
+msgid "Target from metric"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Target value"
 msgstr "Циљна вредност"
@@ -22501,6 +22746,10 @@ msgstr ""
 "повезане контролне табле.\n"
 "    Проверите JSON метаподатке у Напредним подешавањима."
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "The column header label"
 msgstr "Ознака заглавља колоне"
@@ -22668,6 +22917,12 @@ msgstr "База података је обрисана."
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "The database was not found."
 msgstr "База података није пронађена."
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "The dataset associated with this chart no longer exists"
@@ -24661,6 +24916,11 @@ msgid ""
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -25972,13 +26232,22 @@ msgstr "Транспонуј пивот табелу"
 msgid "Treat values as categorical."
 msgstr "Третирај вредности као категоричке."
 
+msgid "Tree"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Tree Chart"
 msgstr "Дијаграм стабла"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Tree layout"
 msgstr "Распоред стабла"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Tree orientation"
@@ -29741,6 +30010,9 @@ msgstr "зелено – повећање / црвено – смањење"
 msgid "greeting"
 msgstr "поздрав"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -29941,6 +30213,9 @@ msgstr "икона типа са више вредности"
 msgid "must have a value"
 msgstr "мора имати вредност"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, tr, uk]
 msgid "name"
 msgstr "назив"
@@ -30105,6 +30380,10 @@ msgstr "упити"
 # zh_TW]
 msgid "query"
 msgstr "упит"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
