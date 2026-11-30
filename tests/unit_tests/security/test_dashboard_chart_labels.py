@@ -16,17 +16,23 @@
 # under the License.
 """Direct-call coverage for dashboard chart label authorization."""
 
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
 from flask import current_app
 
+from superset.common.query_context import QueryContext
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security.guest_token import GuestTokenResourceType, GuestUser
-from superset.security.manager import SupersetSecurityManager
+from superset.security.manager import (
+    _columns_metrics_modified,
+    SupersetSecurityManager,
+)
 from superset.subjects.models import Subject
 from superset.utils import json
 
@@ -334,16 +340,115 @@ def test_guest_queryable_chart_members_include_stored_query_context(
     assert SupersetSecurityManager.guest_queryable_chart_members(chart) == expected
 
 
-def test_guest_queryable_chart_members_refuse_malformed_stored_query() -> None:
-    """A stored query context the guest check cannot parse admits nothing."""
+@pytest.mark.parametrize(
+    "query_context",
+    [
+        pytest.param("not json", id="unparsable"),
+        pytest.param(json.dumps(["queries"]), id="not-an-object"),
+        pytest.param(json.dumps({"queries": {"columns": ["region"]}}), id="queries"),
+        pytest.param(json.dumps({"queries": ["region"]}), id="query-entry"),
+    ],
+)
+def test_guest_queryable_chart_members_refuse_unreadable_stored_query(
+    query_context: str,
+) -> None:
+    """A stored query context the guest check cannot read admits nothing."""
     chart: Slice = Slice(
         id=11,
         datasource_id=7,
         datasource_type="semantic_view",
         params=json.dumps({"metric": "margin", "groupby": ["region"]}),
-        query_context="not json",
+        query_context=query_context,
     )
     assert SupersetSecurityManager.guest_queryable_chart_members(chart) == (
         set(),
         set(),
     )
+
+
+BASE_AXIS_ORDER_DATE: dict[str, object] = {
+    "label": "order_date",
+    "sqlExpression": "order_date",
+    "columnType": "BASE_AXIS",
+    "isColumnReference": True,
+}
+
+DIFFERENTIAL_CHARTS: list[Any] = [
+    pytest.param(
+        {"groupbyRows": ["category"], "metrics": ["revenue"]},
+        {"queries": [{"columns": ["category"], "metrics": ["revenue"]}]},
+        ({"category"}, {"revenue"}),
+        id="pivot-stored-query",
+    ),
+    pytest.param(
+        {"groupbyRows": ["category"], "metrics_b": ["cost"]},
+        {"queries": [{"columns": "category", "metrics": "cost"}]},
+        (set(), set()),
+        id="string-valued-stored-query",
+    ),
+    pytest.param(
+        {"x_axis": BASE_AXIS_ORDER_DATE, "metrics": ["revenue"]},
+        None,
+        (set(), {"revenue"}),
+        id="base-axis-in-params",
+    ),
+    pytest.param(
+        {"x_axis": "order_date", "metrics": ["revenue"]},
+        {"queries": [{"columns": [BASE_AXIS_ORDER_DATE], "metrics": ["revenue"]}]},
+        ({"order_date"}, {"revenue"}),
+        id="base-axis-in-stored-query",
+    ),
+    pytest.param(
+        {
+            "groupby": [
+                {
+                    "label": "region",
+                    "sqlExpression": "region",
+                    "isColumnReference": True,
+                }
+            ],
+            "metric": "revenue",
+        },
+        None,
+        (set(), {"revenue"}),
+        id="exact-reference-in-params",
+    ),
+]
+
+
+@pytest.mark.parametrize("params,query_context,expected", DIFFERENTIAL_CHARTS)
+def test_guest_queryable_chart_members_match_guest_tamper_check(
+    params: dict[str, object],
+    query_context: dict[str, object] | None,
+    expected: tuple[set[str], set[str]],
+) -> None:
+    """Every requestable name passes the real guest check in its own role."""
+    chart: Slice = Slice(
+        id=11,
+        datasource_id=7,
+        datasource_type="semantic_view",
+        viz_type="pivot_table_v2",
+        params=json.dumps(params),
+        query_context=json.dumps(query_context) if query_context else None,
+    )
+    columns, metrics = SupersetSecurityManager.guest_queryable_chart_members(chart)
+    assert (columns, metrics) == expected
+
+    def admitted(*, column: str | None = None, metric: str | None = None) -> bool:
+        query: SimpleNamespace = SimpleNamespace(
+            columns=[column] if column else [],
+            groupby=[],
+            metrics=[metric] if metric else [],
+        )
+        return not _columns_metrics_modified(
+            cast(QueryContext, SimpleNamespace(queries=[query])),
+            {},
+            chart,
+            query_context,
+            is_tree_mode=False,
+        )
+
+    for name in columns:
+        assert admitted(column=name), name
+    for name in metrics:
+        assert admitted(metric=name), name

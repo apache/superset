@@ -965,24 +965,40 @@ def _denormalize_base_axis_column(value: Any) -> Any:
     return {k: v for k, v in value.items() if k not in BASE_AXIS_SYNTHETIC_KEYS}
 
 
-def _column_member_name(value: Any) -> str | None:
-    """Return the member a stored column value names, if it names exactly one.
+def _column_member_name(value: Any, *, collapse_base_axis: bool) -> str | None:
+    """Return the member name a stored column value admits as a plain request.
 
-    A plain string names itself. A dict names a member only as an exact column
-    reference (``sqlExpression`` equal to ``label``), including a synthesized
-    ``BASE_AXIS`` x-axis; adhoc expressions name no member.
+    Only a value whose comparison identity is a plain member name counts: a
+    string, or, with ``collapse_base_axis`` (as the guest check applies to
+    stored query values), a synthesized ``BASE_AXIS`` column reference that
+    collapses to one. Other dicts and adhoc expressions name no member.
     """
-    value = _denormalize_base_axis_column(value)
-    if isinstance(value, str):
-        return value
-    if (
-        isinstance(value, dict)
-        and value.get("isColumnReference") is True
-        and isinstance(label := value.get("label"), str)
-        and value.get("sqlExpression") == label
+    if collapse_base_axis:
+        value = _denormalize_base_axis_column(value)
+    return value if isinstance(value, str) and value else None
+
+
+def _stored_guest_queries(chart: "Slice") -> list[dict[str, Any]] | None:
+    """Return the chart's stored queries, or ``None`` if the guest check fails.
+
+    The guest chart-data check refuses every request when the stored query
+    context does not parse, or when it, its ``queries`` or any query has a
+    shape the check cannot read, so such a chart admits no member.
+    """
+    if not chart.query_context:
+        return []
+    try:
+        stored: Any = json.loads(chart.query_context)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(stored, dict):
+        return None
+    queries: Any = stored.get("queries") or []
+    if not isinstance(queries, list) or not all(
+        isinstance(query, dict) for query in queries
     ):
-        return label
-    return None
+        return None
+    return queries
 
 
 def _payload_value_identity(value: Any, *, is_metric: bool) -> str:
@@ -3210,63 +3226,61 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     ) -> tuple[set[str], set[str]]:
         """Return the column and metric member names a guest may request.
 
-        Mirrors ``_columns_metrics_modified``: the guest chart-data check admits
-        columns saved under the column params, metrics saved under the metric
-        params, and the columns/group-bys and metrics of the chart's stored
-        query context, each in its own role. A label for any other name, or for
-        a name in the other role, would describe a member the guest cannot
-        query. Only member names count: plain strings and exact column
-        references, never adhoc expressions. A stored query context that does
-        not parse makes the check refuse every guest request, so nothing is
-        requestable.
+        Mirrors ``_columns_metrics_modified``, never exceeding it: the guest
+        chart-data check admits columns saved under the column params, metrics
+        saved under the metric params, and the list-valued columns/group-bys
+        and metrics of the chart's stored query context, each in its own role.
+        A label for any other name, or for a name in the other role, would
+        describe a member the guest cannot query. Only values the check admits
+        as a plain member name count (see ``_column_member_name``): stored
+        params are compared without ``BASE_AXIS`` collapsing, so a saved dict
+        names nothing here, while stored query values are collapsed, as the
+        check does. Stored query values that are not lists
+        are skipped rather than iterated, and a stored query context the check
+        cannot read (unparsable or of an unexpected shape) admits nothing,
+        since the check then refuses every guest request.
 
         :param chart: A saved chart
         :returns: Requestable column names, then requestable metric names
         """
-        try:
-            stored_query_context: Any = (
-                json.loads(chart.query_context) if chart.query_context else None
-            )
-        except (json.JSONDecodeError, TypeError):
+        stored_queries: list[dict[str, Any]] | None = _stored_guest_queries(chart)
+        if stored_queries is None:
             return set(), set()
-        stored_queries: list[Any] = (
-            stored_query_context.get("queries") or []
-            if isinstance(stored_query_context, dict)
-            else []
-        )
         is_tree_mode: bool = _is_tree_mode_chart(chart)
         params: dict[str, Any] = chart.params_dict
-        column_items: list[Any] = [
-            item
+
+        def listed(query: dict[str, Any], key: str) -> list[Any]:
+            value: Any = query.get(key)
+            return value if isinstance(value, list) else []
+
+        columns: set[str] = {
+            name
             for key in _STORED_COLUMN_PARAMS
             + (("tree_columns",) if is_tree_mode else ())
             for item in _ensure_list(params.get(key))
-        ] + [
-            item
+            if (name := _column_member_name(item, collapse_base_axis=False))
+        }
+        columns.update(
+            name
             for query in stored_queries
-            if isinstance(query, dict)
             for key in ("columns", "groupby")
-            for item in _ensure_list(query.get(key))
-        ]
-        metric_items: list[Any] = [
+            for item in listed(query, key)
+            if (name := _column_member_name(item, collapse_base_axis=True))
+        )
+        metrics: set[str] = {
             item
             for key in _STORED_METRIC_PARAMS
             + (("tree_metrics",) if is_tree_mode else ())
             for item in _ensure_list(params.get(key))
-        ] + [
+            if isinstance(item, str)
+        }
+        metrics.update(
             item
             for query in stored_queries
-            if isinstance(query, dict)
-            for item in _ensure_list(query.get("metrics"))
-        ]
-        return (
-            {
-                name
-                for item in column_items
-                if (name := _column_member_name(item)) is not None
-            },
-            {item for item in metric_items if isinstance(item, str)},
+            for item in listed(query, "metrics")
+            if isinstance(item, str)
         )
+        return columns, metrics
 
     def get_dashboard_access_error_object(  # pylint: disable=invalid-name
         self,
