@@ -250,9 +250,27 @@ class TaskDAO(BaseDAO[Task]):
         )
         if task_type is not None:
             query = query.filter(Task.task_type == task_type)
-        rows = query.with_entities(
+        entities = query.with_entities(
             Task.uuid, Task.status, Task.changed_on, Task.properties
-        ).all()
+        )
+        try:
+            rows = entities.all()
+        except RuntimeError as ex:
+            # SQLAlchemy's event-listener collections are unlocked deques;
+            # iterating one (e.g. on connection checkout) while another
+            # thread/request adds or removes a listener on the same shared
+            # engine raises "deque mutated during iteration" (see
+            # Database._get_sqla_engine / models/core.py for the analogous
+            # customer-engine race). This is the metadata DB's own engine, so
+            # retrying is safe -- the listener collection has settled by the
+            # time the retry runs, and the query itself is read-only.
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "get_statuses_changed_since: retrying after a transient "
+                "'deque mutated during iteration' race on connection checkout"
+            )
+            rows = entities.all()
 
         statuses: dict[str, dict[str, Any]] = {}
         for uuid, status, _changed_on, properties in rows:
