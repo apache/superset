@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-18 14:00-0800\n"
+"POT-Creation-Date: 2026-11-30 09:40-0800\n"
 "PO-Revision-Date: 2024-10-20 00:07+0330\n"
 "Last-Translator: Emad Rad <codewithemad@gmail.com>\n"
 "Language: fa\n"
@@ -7661,6 +7661,9 @@ msgstr "عبارت SQL"
 #, fuzzy
 msgid "Expression cannot be empty"
 msgstr "نمی‌تواند خالی باشد"
+
+msgid "Expression is nested too deeply"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -15955,7 +15958,10 @@ msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr ""
 
 #, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
 
 #, python-format
@@ -15992,13 +15998,6 @@ msgstr ""
 "CTAS (ایجاد جدول به عنوان انتخاب) در انتها یک عبارت SELECT ندارد. لطفاً "
 "اطمینان حاصل کنید که کوئریی شما آخرین عبارت آن یک SELECT باشد. سپس، "
 "دوباره تلاش کنید تا کوئریی خود را اجرا کنید."
-
-#, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
 
 msgid ""
 "The ENABLE_EXTENSIONS feature flag must be on when the server starts. "
@@ -20648,6 +20647,9 @@ msgstr "کلید z-a"
 
 msgid "ZIP file contains multiple file types"
 msgstr "فایل ZIP شامل انواع مختلف فایل است."
+
+msgid "ZIP file contains no data files"
+msgstr ""
 
 msgid "Zero imputation"
 msgstr "ارجاع صفر"

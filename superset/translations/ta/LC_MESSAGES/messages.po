@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-18 14:00-0800\n"
+"POT-Creation-Date: 2026-11-30 09:40-0800\n"
 "PO-Revision-Date: 2026-03-31 02:00-0700\n"
 "Last-Translator: Maazin Ahamed\n"
 "Language: ta\n"
@@ -7186,6 +7186,9 @@ msgstr "SQL கோவை (expression)"
 
 msgid "Expression cannot be empty"
 msgstr "கோவை (Expression) காலியாக இருக்கக்கூடாது"
+
+msgid "Expression is nested too deeply"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -14682,7 +14685,10 @@ msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr ""
 
 #, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
 
 #, python-format
@@ -14716,13 +14722,6 @@ msgid ""
 msgstr ""
 "CTAS வினவலின் இறுதியில் SELECT அறிக்கை இல்லை. வினவலில் SELECT இருப்பதை "
 "உறுதி செய்யவும்."
-
-#, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
 
 msgid ""
 "The ENABLE_EXTENSIONS feature flag must be on when the server starts. "
@@ -18872,6 +18871,9 @@ msgstr ""
 
 msgid "ZIP file contains multiple file types"
 msgstr "ZIP கோப்பில் பல கோப்பு வகைகள் உள்ளன"
+
+msgid "ZIP file contains no data files"
+msgstr ""
 
 msgid "Zero imputation"
 msgstr "பூஜ்ஜிய மதிப்பீடு (Zero imputation)"

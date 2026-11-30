@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-18 14:00-0800\n"
+"POT-Creation-Date: 2026-11-30 09:40-0800\n"
 "PO-Revision-Date: 2026-01-25 16:09+1300\n"
 "Last-Translator: karo.co.nz\n"
 "Language: mi\n"
@@ -7555,6 +7555,9 @@ msgstr "Kīanga SQL"
 #, fuzzy
 msgid "Expression cannot be empty"
 msgstr "kāore e taea te noho kau"
+
+msgid "Expression is nested too deeply"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -15756,7 +15759,10 @@ msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr ""
 
 #, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
 
 #, python-format
@@ -15795,13 +15801,6 @@ msgstr ""
 "Karekau tō te CTAS (hanga ripanga hei tīpako) he kīanga SELECT i te "
 "mutunga. Tēnā kia mārama he SELECT tō kīanga whakamutunga o tō pātai. "
 "Kātahi, whakamātauhia anō tō pātai."
-
-#, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
 
 msgid ""
 "The ENABLE_EXTENSIONS feature flag must be on when the server starts. "
@@ -20430,6 +20429,9 @@ msgstr "kī z-a"
 
 msgid "ZIP file contains multiple file types"
 msgstr "Kei te kōnae ZIP he momo kōnae maha"
+
+msgid "ZIP file contains no data files"
+msgstr ""
 
 msgid "Zero imputation"
 msgstr "Whakakapi kore"

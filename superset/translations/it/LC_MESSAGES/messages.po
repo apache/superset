@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-18 14:00-0800\n"
+"POT-Creation-Date: 2026-11-30 09:40-0800\n"
 "PO-Revision-Date: 2018-02-11 22:26+0200\n"
 "Last-Translator: Raffaele Spangaro <raffa@raffaelespangaro.it>\n"
 "Language: it\n"
@@ -8947,6 +8947,9 @@ msgstr "Espressione"
 # ro, ru, sr, sr_Latn, uk]
 msgid "Expression cannot be empty"
 msgstr "L'espressione non può essere vuota"
+
+msgid "Expression is nested too deeply"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -18893,10 +18896,11 @@ msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr ""
 
 #, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
-"Il valore di %(key)s in metadata_cache_timeout deve essere un numero "
-"intero non negativo."
 
 #, python-format
 msgid "The %(op)s operator is only supported for multi-value (array) columns."
@@ -18937,16 +18941,6 @@ msgstr ""
 "Il CTAS (crea tabella come select) non ha un comando SELECT alla fine. "
 "Assicurarsi che la query abbia un SELECT come ultima istruzione. Quindi, "
 "provare a eseguire nuovamente la query."
-
-#, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
-"La metrica SQL personalizzata \"%(metric)s\" non è un'aggregazione e non "
-"può essere combinata con un GROUP BY. Racchiudila in una funzione di "
-"aggregazione, es. %(example)s."
 
 msgid ""
 "The ENABLE_EXTENSIONS feature flag must be on when the server starts. "
@@ -24684,6 +24678,9 @@ msgstr "Z-A"
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 msgid "ZIP file contains multiple file types"
 msgstr "Il file ZIP contiene più tipi di file"
+
+msgid "ZIP file contains no data files"
+msgstr ""
 
 msgid "Zero imputation"
 msgstr "Imputazione zero"

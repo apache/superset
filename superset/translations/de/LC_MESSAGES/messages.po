@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-18 14:00-0800\n"
+"POT-Creation-Date: 2026-11-30 09:40-0800\n"
 "PO-Revision-Date: 2023-04-07 19:45+0200\n"
 "Last-Translator: Holger Bruch <holger.bruch@wattbewerb.de>\n"
 "Language: de\n"
@@ -7360,6 +7360,9 @@ msgstr "Ausdrücke"
 
 msgid "Expression cannot be empty"
 msgstr "Ausdruck darf nicht leer sein"
+
+msgid "Expression is nested too deeply"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -15198,10 +15201,11 @@ msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "Das Aggregat %(aggregate)s wird von dieser Datenbank nicht unterstützt"
 
 #, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
-"%(key)s in metadata_cache_timeout muss eine nicht negative ganze Zahl "
-"sein."
 
 #, python-format
 msgid "The %(op)s operator is only supported for multi-value (array) columns."
@@ -15244,16 +15248,6 @@ msgstr ""
 "werden, bei der die letzte Anweisung ein SELECT ist. Bitte stellen Sie "
 "sicher, dass Ihre Abfrage eine SELECT-Anweisung als letzte Anweisung hat."
 " Versuchen Sie dann erneut, die Abfrage auszuführen."
-
-#, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
-"Die benutzerdefinierte SQL-Metrik \"%(metric)s\" ist keine Aggregation "
-"und kann nicht mit einem GROUP BY kombiniert werden. Verpacken Sie sie in"
-" eine Aggregatfunktion, z. B. %(example)s."
 
 msgid ""
 "The ENABLE_EXTENSIONS feature flag must be on when the server starts. "
@@ -19885,6 +19879,9 @@ msgstr "Z-A"
 
 msgid "ZIP file contains multiple file types"
 msgstr "ZIP-Datei enthält mehrere Dateitypen"
+
+msgid "ZIP file contains no data files"
+msgstr ""
 
 msgid "Zero imputation"
 msgstr "Fehlende-Werte-Ersetzung"
