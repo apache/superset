@@ -66,7 +66,7 @@ test.each([
     render(renderSelect());
     await openPopup();
     await userEvent.click(await screen.findByText('One'));
-    expect(isPopupOpen()).toBe(true);
+    await waitFor(() => expect(isPopupOpen()).toBe(true));
 
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
 
