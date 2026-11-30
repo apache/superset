@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
+
 - MCP `update_dashboard` rejects blank or whitespace-only `dashboard_title`
   values with "Text must not be empty"; omit the field to keep the stored title.
   MCP chart names and theme names are capped at 250 characters, matching their
