@@ -20,6 +20,7 @@ Tests for the list_charts request schema
 """
 
 import importlib
+from collections.abc import Callable, Iterator
 from copy import copy
 from typing import Any
 from unittest.mock import Mock, patch
@@ -45,9 +46,11 @@ from superset.mcp_service.privacy import (
     request_uses_chart_data_model_filter,
     user_can_view_data_model_metadata,
 )
-from superset.mcp_service.utils.tool_errors import UNEXPECTED_ERROR_MESSAGE
+from superset.mcp_service.utils.tool_errors import safe_error, UNEXPECTED_ERROR_MESSAGE
+from superset.security.guest_token import GuestUser
 from superset.utils import json
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 list_charts_module = importlib.import_module(
     "superset.mcp_service.chart.tool.list_charts"
@@ -60,13 +63,10 @@ def mcp_server():
 
 
 @pytest.fixture(autouse=True)
-def mock_auth():
+def mock_auth() -> Iterator[Mock]:
     """Mock authentication for client-based tool tests."""
     with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-        mock_user = Mock()
-        mock_user.id = 1
-        mock_user.username = "admin"
-        mock_get_user.return_value = mock_user
+        mock_get_user.return_value = regular_user(id=1, username="admin")
         yield mock_get_user
 
 
@@ -744,8 +744,12 @@ def production_middleware():
 )
 @pytest.mark.asyncio
 async def test_reraised_response_hides_exception_text(
-    production_middleware, make_error, guest, keeps_text
-):
+    production_middleware: None,
+    mock_auth: Mock,
+    make_error: Callable[[], Exception],
+    guest: bool,
+    keeps_text: bool,
+) -> None:
     """The response a re-raised exception produces follows the tool rule too.
 
     The tool re-raises after reporting; the middleware renders the error the
@@ -753,6 +757,20 @@ async def test_reraised_response_hides_exception_text(
     Superset's own message for a signed-in user, nothing but a fixed or generic
     message for an embedded guest or for an exception Superset did not write.
     """
+    # The middleware trusts the resolved principal after the worker's Flask
+    # context is gone. Mocking only is_sanitization_required would leave the
+    # auth hook resolving a signed-in user even in the guest cases.
+    if guest:
+        mock_auth.return_value = GuestUser(
+            token={
+                "user": {"username": "guest"},
+                "resources": [],
+                "rls_rules": [],
+                "iat": 1,
+                "exp": 9_999_999_999,
+            },
+            roles=[],
+        )
     notifications: list[str] = []
 
     async def log_handler(message: object) -> None:
@@ -761,14 +779,20 @@ async def test_reraised_response_hides_exception_text(
     with (
         patch("superset.daos.chart.ChartDAO.list", side_effect=make_error()),
         patch(
-            "superset.utils.error_sanitization.is_sanitization_required",
-            return_value=guest,
+            "superset.is_feature_enabled",
+            side_effect=lambda flag: flag == "EMBEDDED_SUPERSET",
         ),
+        patch(
+            "superset.mcp_service.middleware.safe_error", wraps=safe_error
+        ) as classify_error,
     ):
         async with Client(mcp, log_handler=log_handler) as client:
             result = await client.call_tool("list_charts", {}, raise_on_error=False)
 
     assert result.is_error
+    assert classify_error.called
+    for classification in classify_error.call_args_list:
+        assert classification.kwargs["guest"] is guest
     response = result.content[0].text
     assert "list_charts" in response
     assert any(_LEAK_MARKER in text for text in notifications) is keeps_text
@@ -796,8 +820,6 @@ async def test_reraised_response_hides_text_from_a_resolved_guest(
     The tool runs under its own app context, so the response is rendered
     outside the context that holds the resolved guest.
     """
-    from superset.security.guest_token import GuestUser
-
     mock_auth.return_value = GuestUser(
         token={
             "user": {"username": "guest"},
@@ -880,8 +902,6 @@ async def test_real_validation_guidance_survives(
     guest: bool,
 ) -> None:
     """Real tool refusals retain guidance only for the resolved signed-in user."""
-    from superset.security.guest_token import GuestUser
-    from tests.unit_tests.mcp_service.conftest import regular_user
 
     mock_auth.return_value = regular_user(id=1, username="admin")
     importlib.import_module("superset.mcp_service.catalog.tool.get_catalog")
@@ -954,7 +974,6 @@ async def test_list_siblings_preserve_sort_guidance(
     production_middleware: None, mock_auth: Mock, tool_name: str
 ) -> None:
     """Each shared list entry point carries host validation through middleware."""
-    from tests.unit_tests.mcp_service.conftest import regular_user
 
     mock_auth.return_value = regular_user(id=1, username="admin")
     request_input: dict[str, Any] = {"order_column": "not_a_sort_column"}

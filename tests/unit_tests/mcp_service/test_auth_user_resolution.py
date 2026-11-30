@@ -817,3 +817,15 @@ def test_setup_user_context_clears_stale_guest_principal(
         assert _mcp_guest_var.get() is None
     finally:
         _mcp_guest_var.reset(token)
+
+
+@pytest.mark.parametrize("guest", [False, True, None])
+def test_mcp_principal_state_is_scoped_to_each_test(guest: bool | None) -> None:
+    """Auth calls without middleware cannot taint another test's principal."""
+    from superset.mcp_service.auth import _mcp_guest_var, _mcp_user_id_var
+
+    assert _mcp_user_id_var.get() is None
+    assert _mcp_guest_var.get() is None
+    # Exercise fixture teardown for callers that bypass middleware cleanup.
+    _mcp_user_id_var.set(7)
+    _mcp_guest_var.set(guest)
