@@ -15794,6 +15794,9 @@ msgstr ""
 msgid "The width of the lines as either a fixed value or variable width based on a metric."
 msgstr ""
 
+msgid "The x-axis whose time filter the chart author declined to add, so a dashboard time range does not add one either."
+msgstr ""
+
 msgid "Theme"
 msgstr ""
 
