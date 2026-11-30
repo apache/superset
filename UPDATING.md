@@ -136,37 +136,56 @@ assists people when migrating to a new version.
   temporal x-axis column (including the one datetime column a Custom SQL x-axis
   reads, when that can be read with certainty) and the dataset's main datetime
   column. Their `TEMPORAL_RANGE` filters take the range, and a temporal x-axis
-  without a filter of its own gets one, unless its author answered No when
-  Explore offered to add the x-axis to the filters list (saved with the chart
-  as `x_axis_time_filter_declined`); charts saved before this change have no
-  recorded answer and get the filter. Filters on other datetime columns keep
-  their own ranges in the chart query, its time comparison, Drill to Detail,
-  Explore opened from a dashboard, the `get_time_filter` and `get_filters`
-  Jinja macros, MCP chart data and dashboard exports; in Explore opened from a
-  dashboard, a filter on the column a Custom SQL x-axis reads shows its saved
-  range while the query applies the dashboard range to it. A time
-  x-axis or Sunburst cross-filter's range lands on the cross-filtered column and
-  on the target chart's time columns. A Custom SQL x-axis that reads exactly one
+  without a filter of its own gets one, unless its author answered No, or
+  closed the prompt, when Explore offered to add the x-axis to the filters list
+  (saved with the chart as `x_axis_time_filter_declined`, for viz types with
+  that hidden control). That answer counts only while the x-axis has no filter
+  of its own: a filter on the declined x-axis takes the range, and Explore
+  clears the answer. Charts saved before this change have no recorded answer,
+  so a dashboard time range lands on their temporal x-axis and adds a filter on
+  it when it has none. Filters on other datetime columns keep their own ranges
+  in the chart query, its time comparison, Drill to Detail, Explore opened from
+  a dashboard, the `get_time_filter` and `get_filters` Jinja macros, MCP chart
+  data and dashboard exports. The Jinja macros read the chart's form data from
+  the chart data request, wherever it comes from: a JSON request, a
+  form-posted export, Drill to Detail samples, a saved chart read with a
+  dashboard context, or an async query worker; they follow a dashboard Time
+  Column override as the query does. A query context that carries no chart form
+  data, such as an API client posting only `queries`, gives the macros no
+  x-axis: unless its query has a Time Column, they apply the range to every
+  time filter, as before. Explore opened from a dashboard reads the chart's
+  time columns from the new `time_scope` field of the Explore payload
+  (`GET /api/v1/explore/`), computed with the rules the query uses, and adds
+  the dashboard's Time Column override and cross-filtered columns; for
+  datasources other than SQL datasets the payload has no `time_scope`, and
+  Explore shows the dashboard range on every time filter. A time x-axis or
+  Sunburst cross-filter's range lands on the cross-filtered column and on the
+  target chart's time columns. A Custom SQL x-axis that reads exactly one
   datetime column is bounded on that column instead of the main datetime
   column; the main column stays bounded when the chart has a filter on it, or
   with "Always filter main datetime column", which bounds the main column
   whenever the range lands on the x-axis column of a chart without a Time
   Column; otherwise datasets partitioned by the main column lose partition
-  pruning for these charts. Charts with no x-axis, a non-temporal or declined
-  x-axis, a Custom SQL x-axis whose datetime column cannot be read with
-  certainty, or a table, pivot table or box plot temporal groupby keep the
-  previous behaviour, time comparisons included, unless a Time Column (a
-  dashboard Time Column override or a legacy `granularity_sqla`) makes their
-  time column known. Without a time range, a chart with a temporal x-axis takes
-  its time bounds only from a filter on that x-axis, so a chart with no such
-  filter has empty `from_dttm`/`to_dttm` and a new cache key. A time comparison
-  of a chart with known time columns bounds exactly the columns the main query
-  bounds: its granularity is the chart's Time Column or x-axis column, no
-  longer the x-axis label (which a non-datetime label turned into the main
-  datetime column), and a date-range offset replaces the range on every
-  compared column; without known time columns or without a time range, it
-  behaves as before. Each comparison offset starts from the main query, so a
-  second relative offset is no longer shifted twice.
+  pruning for these charts. A Custom SQL x-axis that names a dataset column
+  also used as a date-part, interval, time zone, type or literal keyword (such
+  as a column named `month` or `date`) cannot be read with certainty. Charts
+  with no x-axis, a non-temporal or declined x-axis, a Custom SQL x-axis whose
+  datetime column cannot be read with certainty, or a table, pivot table or box
+  plot temporal groupby keep the previous behaviour, time comparisons included,
+  unless a Time Column (a dashboard Time Column override or a legacy
+  `granularity_sqla`) makes their time column known. Without a time range, a
+  chart with a temporal x-axis takes its time bounds only from a filter on that
+  x-axis, so a chart with no such filter has empty `from_dttm`/`to_dttm` and a
+  new cache key. A time comparison of a chart with known time columns bounds
+  exactly the columns the main query bounds: its granularity is the chart's
+  Time Column or x-axis column, no longer the x-axis label (which a
+  non-datetime label turned into the main datetime column), and a date-range
+  offset replaces the range on every compared column; without known time
+  columns, without a time range, or when the range bounds no filter and the
+  chart has no Time Column (such as an MCP-generated chart whose dashboard time
+  filter column is its x-axis and that has no time filter), it behaves as
+  before. Each comparison offset starts from the main query, so a second
+  relative offset is no longer shifted twice.
 
 - Semantic-view column pickers only offer saved dimensions, including for older metadata without feature declarations. `ADHOC_COLUMN_EXPRESSIONS` remains importable but is reserved and grants no capability. Providers must use recognized SDK enum members; raw-string declarations are ignored. SQL dataset expression controls are unchanged.
 
