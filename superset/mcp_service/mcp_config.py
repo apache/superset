@@ -386,7 +386,13 @@ MCP_STORE_CONFIG: dict[str, Any] = {
     # disables certificate verification and is an explicit opt-out.
     "CACHE_REDIS_SSL_CERT_REQS": "required",
     "CACHE_REDIS_SSL_CA_CERTS": None,
-    # Seconds before a Redis read/write or connection attempt is abandoned.
+    # Set False to verify the certificate chain but not the hostname, e.g.
+    # when connecting by IP address or through a name the certificate does
+    # not cover. Ignored when CACHE_REDIS_SSL_CERT_REQS is "none".
+    "CACHE_REDIS_SSL_CHECK_HOSTNAME": True,
+    # Seconds per attempt before a Redis read/write or connection attempt is
+    # abandoned. redis-py retries timeouts, so with redis-py 8 defaults a
+    # stalled Redis fails an operation after roughly a minute.
     "CACHE_REDIS_SOCKET_TIMEOUT": 5.0,
     "CACHE_REDIS_SOCKET_CONNECT_TIMEOUT": 5.0,
     # Wrapper class that prefixes all keys. Each consumer provides their own prefix.

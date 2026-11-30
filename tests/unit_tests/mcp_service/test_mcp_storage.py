@@ -461,3 +461,23 @@ def test_create_redis_store_rejects_boolean_cert_reqs(
     mock_client.assert_not_called()
     mock_store.assert_not_called()
     assert "Invalid MCP_STORE_CONFIG CACHE_REDIS_SSL_CERT_REQS" in caplog.text
+
+
+@pytest.mark.parametrize("check_hostname", [False, True, None])
+def test_create_redis_store_ssl_hostname_setting_preserves_chain_verification(
+    check_hostname: bool | None,
+) -> None:
+    """Only explicit False disables hostname checks, never chain verification."""
+    client = _build_real_client(
+        {
+            "CACHE_REDIS_URL": "rediss://127.0.0.1:6380/0",
+            "CACHE_REDIS_SSL_CHECK_HOSTNAME": check_hostname,
+        }
+    )
+
+    context = _ssl_context(client)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is (check_hostname is not False)
+    assert client.connection_pool.connection_kwargs["ssl_check_hostname"] is (
+        check_hostname is not False
+    )

@@ -29,12 +29,21 @@ assists people when migrating to a new version.
   verification was disabled. Deployments whose Redis uses a certificate from a
   private CA should set `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CA_CERTS"]` to that
   CA bundle; `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CERT_REQS"] = "none"` restores
-  the old unverified behavior as an explicit opt-out. MCP Redis connections
-  also gain bounded socket and connect timeouts (5 seconds each), configurable
-  with `CACHE_REDIS_SOCKET_TIMEOUT` and `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT`.
-  A Redis certificate that cannot be verified makes MCP response-cache Redis
-  operations fail with an SSL error, so check the CA setup
-  before upgrading.
+  the old unverified behavior as an explicit opt-out, and
+  `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CHECK_HOSTNAME"] = False` keeps chain
+  verification while skipping the hostname check (e.g. IP-address URLs). TLS
+  parameters in the URL query string (`?ssl_cert_reqs=...`) are ignored; use
+  the `CACHE_REDIS_SSL_*` keys. MCP Redis connections also gain bounded socket
+  and connect timeouts (5 seconds per attempt; redis-py retries, so with
+  redis-py 8 defaults a stalled Redis fails an operation after roughly a minute
+  instead of hanging), configurable with `CACHE_REDIS_SOCKET_TIMEOUT` and
+  `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT`. This supersedes the earlier note that
+  the MCP Redis store keeps no socket timeout by default. A Redis certificate
+  that cannot be verified makes every MCP request that uses the response cache
+  or the Redis EventStore fail while the server still starts, so check the CA
+  setup before upgrading. Invalid certificate-verification settings (including
+  booleans) are logged and prevent Redis store creation instead; consumers
+  fall back to in-memory storage.
 
 - `superset.mcp_service.server.run_server()` no longer accepts
   `use_factory_config`, and `MCP_FACTORY_CONFIG` / `get_mcp_factory_config()`
