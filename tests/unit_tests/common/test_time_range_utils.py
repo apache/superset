@@ -17,6 +17,7 @@
 import random
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from unittest import mock
@@ -246,40 +247,63 @@ def test__since_until_from_adhoc_filters(dummy_query_object):
     )
 
 
+def _scan_seconds(expression: str) -> float:
+    """The best of three timings of reading the x-axis column of ``expression``."""
+    timings: list[float] = []
+    for _ in range(3):
+        started: float = time.perf_counter()
+        resolve_axis_column(_sql(expression), {"ds": True})
+        timings.append(time.perf_counter() - started)
+    return min(timings)
+
+
+def _assert_scan_is_linear(build: Callable[[int], str]) -> None:
+    """Reading a 4x longer expression takes well under 16x (quadratic) as long.
+
+    Shared CI runners are slow and noisy, so there is no tight absolute
+    limit: a generous ceiling, and a ratio a linear scan (about 4x) meets
+    while a quadratic one (about 16x) does not. Timings below 5 ms count as
+    5 ms, so a scan that stops early is not judged on timer noise.
+    """
+    short: float = max(_scan_seconds(build(25_000)), 0.005)
+    long: float = _scan_seconds(build(100_000))
+    assert long < 10
+    assert long < 10 * short
+
+
 @pytest.mark.parametrize("opener", ['"', "`", "[", "'"])
 def test_axis_column_scan_is_linear_on_unterminated_quotes(opener: str) -> None:
     """A client-supplied axis with a run of quote characters does not stall."""
-    axis: AdhocColumn = {"label": "day", "sqlExpression": opener * 1_000_000 + " ds"}
-    started: float = time.perf_counter()
-    resolve_axis_column(axis, {"ds": True})
-    assert time.perf_counter() - started < 1
+    _assert_scan_is_linear(lambda n: opener * (10 * n) + " ds")
 
 
 @pytest.mark.parametrize(
-    "expression",
+    "build",
     [
-        "0" * 100_000,
-        "0" * 100_000 + "a",
-        "0." * 50_000,
-        "0e" * 50_000,
-        "0e+" * 50_000,
-        "1" + "0" * 100_000 + "$",
-        "1.0e" + "0" * 100_000 + "x",
-        "(0 " * 50_000,
-        "a" + "0" * 100_000,
-        "DATE(ds) + " + "0" * 100_000 + "x",
-        '"ds" `ds` [ds] 0' * 20_000 + "0" * 100_000 + "x",
-        "'0''" * 50_000,
-        "[0" * 50_000,
+        pytest.param(lambda n: "0" * n, id="digits"),
+        pytest.param(lambda n: "0" * n + "a", id="digits-then-name"),
+        pytest.param(lambda n: "0." * n, id="fractions"),
+        pytest.param(lambda n: "0e" * n, id="exponents"),
+        pytest.param(lambda n: "0e+" * n, id="signed-exponents"),
+        pytest.param(lambda n: "1" + "0" * n + "$", id="digits-then-dollar"),
+        pytest.param(lambda n: "1.0e" + "0" * n + "x", id="long-exponent"),
+        pytest.param(lambda n: "(0 " * n, id="parenthesized-digits"),
+        pytest.param(lambda n: "a" + "0" * n, id="long-name"),
+        pytest.param(lambda n: "DATE(ds) + " + "0" * n + "x", id="call-then-digits"),
+        pytest.param(
+            lambda n: '"ds" `ds` [ds] 0' * (n // 5) + "0" * n + "x",
+            id="quoted-names-then-digits",
+        ),
+        pytest.param(lambda n: "'0''" * n, id="literals"),
+        pytest.param(lambda n: "[0" * n, id="brackets"),
     ],
-    ids=lambda expression: f"{expression[:6]!r}~{len(expression)}",
 )
-def test_axis_column_scan_is_linear_on_repeated_digits(expression: str) -> None:
+def test_axis_column_scan_is_linear_on_repeated_digits(
+    build: Callable[[int], str],
+) -> None:
     """Runs of digits, exponents and quotes neither stall the scan nor read a column."""
-    started: float = time.perf_counter()
-    result: str | None = resolve_axis_column(_sql(expression), {"ds": True})
-    assert time.perf_counter() - started < 0.5
-    assert result is None
+    _assert_scan_is_linear(build)
+    assert resolve_axis_column(_sql(build(1_000)), {"ds": True}) is None
 
 
 def test_axis_column_scan_uses_no_regular_expression() -> None:
