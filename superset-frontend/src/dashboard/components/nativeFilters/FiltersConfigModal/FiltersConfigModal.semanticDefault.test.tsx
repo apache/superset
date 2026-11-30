@@ -992,6 +992,27 @@ test('a legacy filter whose column changed stays blocked after remove and restor
   expect(onSave).not.toHaveBeenCalled();
 });
 
+test('a legacy filter whose type changed cannot save before Start', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [savedOnView('NATIVE_FILTER-type-change')],
+    ),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+  // The type change clears the column, so the column rule cannot catch it.
+  await selectFilterType(/^value$/i, /^time column$/i);
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+});
+
 test('a current-version saved semantic filter saves after its column changes', async () => {
   mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
   const onSave = jest.fn().mockResolvedValue(undefined);

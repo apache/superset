@@ -698,14 +698,16 @@ const FiltersConfigForm = (
         ?.semantic_selection_version;
   // A control must not be saved against a versioned semantic view without the
   // view's current selection version. This applies only when the editor
-  // changed the control in this session: a new control, a changed datasource
-  // or column, or a version that no longer matches the saved one (a datasource
-  // change clears it, even if the editor then returns to the saved binding).
-  // An untouched saved control is left to load as it always has, so opening it
-  // never blocks unrelated saves.
+  // changed the control in this session: a new control, a changed type,
+  // datasource or column, or a version that no longer matches the saved one (a
+  // datasource change clears it, even if the editor then returns to the saved
+  // binding). An untouched saved control is left to load as it always has, so
+  // opening it never blocks unrelated saves.
   const initialTarget = (filterToEdit ?? customizationToEdit)?.targets?.[0];
   const bindingEdited =
     !initialTarget ||
+    // A type change clears the column and starts new member selections.
+    itemTypeField !== (filterToEdit ?? customizationToEdit)?.filterType ||
     initialTarget.datasetId !== datasetId ||
     (initialTarget.datasourceType || DatasourceType.Table) !== datasourceType ||
     // Only a different chosen column counts. The column select clears a saved
