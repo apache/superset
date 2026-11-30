@@ -86,9 +86,7 @@ class RestoreDatasetVersionCommand(BaseRestoreVersionCommand):
             else:
                 security_manager.raise_for_access(
                     database=database,
-                    table=Table(
-                        snapshot.table_name, snapshot.schema, snapshot.catalog
-                    ),
+                    table=Table(snapshot.table_name, snapshot.schema, snapshot.catalog),
                     allow_editorship=False,
                 )
         except SupersetSecurityException as ex:

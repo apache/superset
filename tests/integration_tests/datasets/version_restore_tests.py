@@ -543,13 +543,11 @@ class TestDatasetRestoreDataAccess(SupersetTestCase):
         ):
             dataset.editors = []
             db.session.delete(dataset)
-        user = security_manager.find_user(self.ROLE)
-        if user is not None:
+        if (user := security_manager.find_user(self.ROLE)) is not None:
             user.roles = []
             db.session.delete(user)
         db.session.commit()
-        role = security_manager.find_role(self.ROLE)
-        if role is not None:
+        if (role := security_manager.find_role(self.ROLE)) is not None:
             db.session.delete(role)
             db.session.commit()
 
@@ -649,9 +647,7 @@ class TestDatasetRestoreDataAccess(SupersetTestCase):
         )
         db.session.commit()
         with override_user(editor):
-            result = RestoreDatasetVersionCommand(
-                entity_uuid, UUID(version_uuid)
-            ).run()
+            result = RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
         assert result.entity.uuid == entity_uuid
 
     def test_restore_succeeds_for_admin_editor(self) -> None:
@@ -666,7 +662,5 @@ class TestDatasetRestoreDataAccess(SupersetTestCase):
         admin = self.get_user(ADMIN_USERNAME)
 
         with override_user(admin):
-            result = RestoreDatasetVersionCommand(
-                entity_uuid, UUID(version_uuid)
-            ).run()
+            result = RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
         assert result.entity.uuid == entity_uuid
