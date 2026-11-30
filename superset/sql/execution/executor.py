@@ -930,7 +930,7 @@ class SQLExecutor:
         from superset.utils.rls import get_unqualified_table_schemas
 
         table_schemas = get_unqualified_table_schemas(
-            self.database, catalog, schema, transformed_script.statements
+            self.database, catalog, resolved_schema, transformed_script.statements
         )
 
         # 5. Apply RLS to transformed script only
