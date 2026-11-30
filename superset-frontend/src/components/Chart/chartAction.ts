@@ -28,6 +28,7 @@ import {
   QueryFormData,
   JsonObject,
   QueryData,
+  ChartDataResponseResult,
   AnnotationLayer,
   DataMask,
   DatasourceType,
@@ -37,6 +38,7 @@ import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping, Dataset } from '@superset-ui/chart-controls';
 import {
   isMultiDatasetMode,
+  MixedTimeseriesResponseAdapter,
   MultiDatasetValidationError,
   prepareMultiDatasetRequests,
 } from '@superset-ui/plugin-chart-echarts';
@@ -914,9 +916,12 @@ export function exploreJSON(
     // A Mixed Timeseries chart whose Query B targets its own dataset is
     // checked before anything is sent. A configuration that cannot work is
     // reported as a chart error instead of reaching the backend.
+    let multiDatasetRequests:
+      | Awaited<ReturnType<typeof prepareMultiDatasetRequests>>
+      | undefined;
     if (isMultiDatasetMode(formData as QueryFormData)) {
       try {
-        await prepareMultiDatasetRequests(
+        multiDatasetRequests = await prepareMultiDatasetRequests(
           formData as QueryFormData,
           getPrimaryDatasetMetadata(state, formData),
         );
@@ -951,23 +956,61 @@ export function exploreJSON(
         );
         return [];
       }
-      // The checks passed. Sending one request per dataset is the next step;
-      // until then the chart is queried with the merged request below.
     }
 
-    const chartDataRequestCaught = requestChartDataResolved(
-      {
-        setDataMask,
-        formData,
-        resultFormat: 'json',
-        resultType: 'full',
-        force,
-        requestParams,
-        ownState,
-        clientId,
-      },
-      controller.signal,
-    )
+    const chartDataRequest: Promise<QueryData[]> = multiDatasetRequests
+      ? Promise.all([
+          requestChartDataResolved(
+            {
+              setDataMask,
+              formData: multiDatasetRequests.requestA,
+              resultFormat: 'json',
+              resultType: 'full',
+              force,
+              requestParams,
+              ownState,
+              clientId,
+            },
+            controller.signal,
+          ),
+          requestChartDataResolved(
+            {
+              formData: multiDatasetRequests.requestB,
+              resultFormat: 'json',
+              resultType: 'full',
+              force,
+              requestParams,
+              ownState,
+              clientId,
+            },
+            controller.signal,
+          ),
+        ]).then(([responseA, responseB]) =>
+          new MixedTimeseriesResponseAdapter(
+            formData as QueryFormData,
+          ).combineResponses(
+            responseA as ChartDataResponseResult[],
+            responseB as ChartDataResponseResult[],
+          ),
+        )
+      : requestChartDataResolved(
+          {
+            setDataMask,
+            formData,
+            resultFormat: 'json',
+            resultType: 'full',
+            force,
+            requestParams,
+            ownState,
+            clientId,
+          },
+          controller.signal,
+        );
+
+    const secondaryDatasource = (
+      formData as QueryFormData & { datasource_b?: string }
+    ).datasource_b;
+    const chartDataRequestCaught = chartDataRequest
       .then(queriesResponse => {
         // Drop stale responses: if this request was aborted (Stop, or a newer
         // query that aborted ours), or a newer query has since replaced our
@@ -984,7 +1027,10 @@ export function exploreJSON(
           }
         }
         queriesResponse.forEach(
-          (resultItem: QueryData & { applied_filters?: JsonObject[] }) =>
+          (
+            resultItem: QueryData & { applied_filters?: JsonObject[] },
+            resultIndex,
+          ) =>
             dispatch(
               logEvent(LOG_ACTIONS_LOAD_CHART, {
                 slice_id: key,
@@ -992,7 +1038,10 @@ export function exploreJSON(
                 is_cached: resultItem.is_cached,
                 force_refresh: force,
                 row_count: resultItem.rowcount,
-                datasource: formData.datasource,
+                datasource:
+                  multiDatasetRequests && resultIndex === 1
+                    ? secondaryDatasource
+                    : formData.datasource,
                 start_offset: logStart,
                 ts: new Date().getTime(),
                 duration: Logger.getTimestamp() - logStart,

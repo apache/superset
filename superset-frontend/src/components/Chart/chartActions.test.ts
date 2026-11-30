@@ -87,6 +87,8 @@ const mockGetState = (): MockState => ({
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
+  getColumnLabel: (column: unknown) =>
+    typeof column === 'string' ? column : String(column),
   getChartMetadataRegistry: jest.fn(),
   getChartBuildQueryRegistry: jest.fn(),
 }));
@@ -976,11 +978,14 @@ const multiDatasetFormData = {
   datasource: '1__table',
   use_secondary_dataset: true,
   datasource_b: '2__table',
+  x_axis: 'ds',
+  x_axis_b: 'order_date',
   slice_id: 11,
 } as unknown as QueryFormData;
 
 const runMultiDatasetExploreJSON = async (
   dispatchMock: jest.Mock,
+  formData: QueryFormData = multiDatasetFormData,
 ): Promise<unknown[]> => {
   mockedPrepareMultiDatasetRequests.mockClear();
   const charts: Record<string, { queryController?: AbortController }> = {};
@@ -998,7 +1003,7 @@ const runMultiDatasetExploreJSON = async (
     common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
   }));
   return actions.exploreJSON(
-    multiDatasetFormData,
+    formData,
     false,
     undefined,
     11,
@@ -1062,20 +1067,117 @@ test('exploreJSON reports a Query B dataset that cannot be loaded as a chart err
   }
 });
 
-test('exploreJSON queries the chart when the Query B dataset checks pass', async () => {
-  mockedPrepareMultiDatasetRequests.mockResolvedValueOnce(
-    {} as Awaited<ReturnType<typeof prepareMultiDatasetRequests>>,
+test('exploreJSON requests both datasets and combines their responses in A-B order', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      const requestA = {
+        ...multiDatasetFormData,
+        _mixed_target: 'A',
+      } as QueryFormData;
+      const requestB = {
+        ...multiDatasetFormData,
+        _mixed_target: 'B',
+      } as QueryFormData;
+      mockedPrepareMultiDatasetRequests.mockResolvedValueOnce({
+        requestA,
+        requestB,
+        datasetB: {},
+      } as Awaited<ReturnType<typeof prepareMultiDatasetRequests>>);
+      buildV1ChartDataPayloadStub.mockImplementation(async ({ formData }) => ({
+        target: (formData as QueryFormData & { _mixed_target?: string })
+          ._mixed_target,
+        result_format: 'json',
+        result_type: 'full',
+      }));
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { target } = JSON.parse(String(options.body));
+          return {
+            result: [
+              target === 'A'
+                ? {
+                    data: [{ ds: '2026-01-01', revenue: 10 }],
+                    colnames: ['ds', 'revenue'],
+                    coltypes: [2, 0],
+                    error: null,
+                    is_cached: false,
+                    rowcount: 1,
+                  }
+                : {
+                    data: [{ order_date: '2026-01-01', spend: 5 }],
+                    colnames: ['order_date', 'spend'],
+                    coltypes: [2, 0],
+                    error: null,
+                    is_cached: false,
+                    rowcount: 1,
+                  },
+            ],
+          };
+        },
+        { name: MOCK_URL },
+      );
+      const dispatchMock = jest.fn();
+
+      await runMultiDatasetExploreJSON(dispatchMock);
+
+      expect(mockedPrepareMultiDatasetRequests).toHaveBeenCalledTimes(1);
+      expect(buildV1ChartDataPayloadStub).toHaveBeenCalledTimes(2);
+      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].formData).toBe(
+        requestA,
+      );
+      expect(buildV1ChartDataPayloadStub.mock.calls[1][0].formData).toBe(
+        requestB,
+      );
+      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].clientId).toBe(
+        buildV1ChartDataPayloadStub.mock.calls[1][0].clientId,
+      );
+      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].setDataMask).not.toBe(
+        buildV1ChartDataPayloadStub.mock.calls[1][0].setDataMask,
+      );
+      const requests = fetchMock.callHistory
+        .calls()
+        .filter(request => request.url.includes(MOCK_URL));
+      expect(requests).toHaveLength(2);
+      expect(requests[0].options.signal).toBe(requests[1].options.signal);
+
+      const success = dispatchMock.mock.calls
+        .map(([action]) => action)
+        .find(action => action.type === actions.CHART_UPDATE_SUCCEEDED);
+      if (!success) {
+        throw new Error('Expected the combined chart request to succeed');
+      }
+      expect(success.queriesResponse).toHaveLength(2);
+      expect(success.queriesResponse[0].data).toEqual([
+        { ds: '2026-01-01', revenue: 10 },
+      ]);
+      expect(success.queriesResponse[1].colnames).toEqual(['ds', 'spend']);
+      expect(success.queriesResponse[1].data).toEqual([
+        { ds: '2026-01-01', spend: 5 },
+      ]);
+    },
+    { v1: true },
   );
+});
+
+test('exploreJSON preserves the legacy single request when multi-dataset mode is off', async () => {
   const dispatchMock = jest.fn();
+  const legacyFormData = {
+    ...multiDatasetFormData,
+    use_secondary_dataset: false,
+  } as QueryFormData;
   const buildPayloadSpy = jest
     .spyOn(exploreUtils, 'buildV1ChartDataPayload')
     .mockRejectedValue(new Error('stop after dispatch'));
 
   try {
-    await runMultiDatasetExploreJSON(dispatchMock);
+    await runMultiDatasetExploreJSON(dispatchMock, legacyFormData);
 
-    expect(mockedPrepareMultiDatasetRequests).toHaveBeenCalledTimes(1);
+    expect(mockedPrepareMultiDatasetRequests).not.toHaveBeenCalled();
     expect(buildPayloadSpy).toHaveBeenCalledTimes(1);
+    expect(buildPayloadSpy.mock.calls[0][0].formData).toBe(legacyFormData);
   } finally {
     buildPayloadSpy.mockRestore();
   }

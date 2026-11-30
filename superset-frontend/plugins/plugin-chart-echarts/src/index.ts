@@ -79,6 +79,7 @@ export { DEFAULT_FORM_DATA as TimeseriesDefaultFormData } from './Timeseries/con
 
 export { isMultiDatasetMode } from './MixedTimeseries/multiDataset/planner';
 export { prepareMultiDatasetRequests } from './MixedTimeseries/multiDataset/prepare';
+export { MixedTimeseriesResponseAdapter } from './MixedTimeseries/multiDataset/adapter';
 export { MultiDatasetValidationError } from './MixedTimeseries/multiDataset/types';
 
 export * from './utils/eChartOptionsSchema';
