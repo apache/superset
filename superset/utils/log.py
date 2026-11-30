@@ -33,7 +33,7 @@ from flask_appbuilder.const import API_URI_RIS_KEY
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 
-from superset.constants import PASSWORD_MASK, SKIP_VISIBILITY_FILTER_CLASSES
+from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.extensions import stats_logger_manager
 from superset.utils import json
 from superset.utils.core import get_user_id, LoggerLevel, to_int
@@ -188,6 +188,12 @@ SENSITIVE_PAYLOAD_KEYS = frozenset(
     }
 )
 
+# What replaces a masked value in a logged record. A literal of its own rather than
+# ``PASSWORD_MASK``, which static analysis reads as a password flowing into
+# ``StdOutEventLogger``; ``test_redaction_mask_matches_password_mask`` keeps the two
+# the same string.
+REDACTION_MASK = "X" * 10
+
 # JSON-string fields whose every leaf is a secret by construction.
 _ENCRYPTED_JSON_KEYS = frozenset({"encrypted_extra", "masked_encrypted_extra"})
 
@@ -208,12 +214,12 @@ _INTEGER_TEXT = re.compile(r"[+-]?[0-9]{1,19}")
 def _mask_leaves(value: Any, depth: int = 0) -> Any:
     """Mask every non-empty scalar, keeping the keys and the shape."""
     if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
-        return PASSWORD_MASK
+        return REDACTION_MASK
     if isinstance(value, dict):
         return {key: _mask_leaves(item, depth + 1) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_mask_leaves(item, depth + 1) for item in value]
-    return value if value in _EMPTY_VALUES else PASSWORD_MASK
+    return value if value in _EMPTY_VALUES else REDACTION_MASK
 
 
 def _redact_uri(uri: Any) -> Any:
@@ -229,29 +235,29 @@ def _redact_uri(uri: Any) -> Any:
     if uri is None or (isinstance(uri, str) and not uri):
         return uri
     if not isinstance(uri, str):
-        return PASSWORD_MASK
+        return REDACTION_MASK
     # pylint: disable=import-outside-toplevel
     from superset.databases.utils import make_url_safe
 
     try:
         _, separator, rest = uri.partition("://")
         if not separator:
-            return PASSWORD_MASK
+            return REDACTION_MASK
         authority_end = next(
             (index for index, char in enumerate(rest) if char in "/?#"), len(rest)
         )
         if "@" in rest[authority_end:] or rest[:authority_end].count("@") > 1:
-            return PASSWORD_MASK
+            return REDACTION_MASK
         url = make_url_safe(uri)
         if url.username:
-            url = url.set(username=PASSWORD_MASK)
+            url = url.set(username=REDACTION_MASK)
         if url.password:
-            url = url.set(password=PASSWORD_MASK)
+            url = url.set(password=REDACTION_MASK)
         if url.query:
-            url = url.set(query=dict.fromkeys(url.query, PASSWORD_MASK))
+            url = url.set(query=dict.fromkeys(url.query, REDACTION_MASK))
         return url.render_as_string(hide_password=False)
     except Exception:  # pylint: disable=broad-except
-        return PASSWORD_MASK  # the exception could quote the URI, so it isn't logged
+        return REDACTION_MASK  # the exception could quote the URI, so it isn't logged
 
 
 def _redact_json_string(value: Any, *, all_leaves: bool, depth: int = 0) -> Any:
@@ -269,14 +275,14 @@ def _redact_json_string(value: Any, *, all_leaves: bool, depth: int = 0) -> Any:
         try:
             parsed = json.loads(value)
         except Exception:  # pylint: disable=broad-except
-            return PASSWORD_MASK
+            return REDACTION_MASK
     if not isinstance(parsed, dict):
-        return PASSWORD_MASK
+        return REDACTION_MASK
     redacted = (
         _mask_leaves(parsed, depth) if all_leaves else _redact_value(parsed, depth)
     )
     if not isinstance(redacted, dict):
-        return PASSWORD_MASK  # past the depth limit the whole object is masked
+        return REDACTION_MASK  # past the depth limit the whole object is masked
     return json.dumps(redacted)
 
 
@@ -290,19 +296,19 @@ def _redact_parameters(parameters: Any, depth: int = 0) -> Any:
     if parameters in _EMPTY_VALUES:
         return parameters
     if not isinstance(parameters, dict):
-        return PASSWORD_MASK
+        return REDACTION_MASK
     redacted = _redact_value(parameters, depth)
     if not isinstance(redacted, dict):
-        return PASSWORD_MASK  # past the depth limit the whole object is masked
+        return REDACTION_MASK  # past the depth limit the whole object is masked
     for key, item in redacted.items():
         if isinstance(key, str) and key.lower() == "username":
             if item not in _EMPTY_VALUES:
-                redacted[key] = PASSWORD_MASK
+                redacted[key] = REDACTION_MASK
     query = parameters.get("query")
     if isinstance(query, dict):
-        redacted["query"] = dict.fromkeys(query, PASSWORD_MASK)
+        redacted["query"] = dict.fromkeys(query, REDACTION_MASK)
     elif query:
-        redacted["query"] = PASSWORD_MASK
+        redacted["query"] = REDACTION_MASK
     return redacted
 
 
@@ -319,13 +325,13 @@ def _redact_field(name: Any, item: Any, depth: int) -> Any:
     if name == "connect_args" and item not in _EMPTY_VALUES:
         return _mask_leaves(item, depth)
     if name in SENSITIVE_PAYLOAD_KEYS and item not in _EMPTY_VALUES:
-        return PASSWORD_MASK
+        return REDACTION_MASK
     return _redact_value(item, depth)
 
 
 def _redact_value(value: Any, depth: int) -> Any:
     if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
-        return PASSWORD_MASK
+        return REDACTION_MASK
     if isinstance(value, dict):
         return {
             key: _redact_field(

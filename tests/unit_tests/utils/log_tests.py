@@ -37,6 +37,7 @@ from superset.utils.log import (
     DBEventLogger,
     get_logger_from_status,
     get_object_ids_from_view_args,
+    StdOutEventLogger,
 )
 
 
@@ -985,6 +986,26 @@ def test_log_with_context_fails_closed_when_redaction_raises(
         c for k in _COMMON_CANARY_KEYS if (c := _PRIMARY_CANARIES[k]) in persisted
     ]
     assert not leaked, leaked
+
+
+def test_stdout_event_logger_prints_no_secret(
+    app_context: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What ``StdOutEventLogger`` prints has already been through redaction."""
+    with current_app.test_request_context(
+        "/api/v1/database/", method="POST", json=_database_body()
+    ):
+        StdOutEventLogger().log_with_context(action="probe", log_to_statsd=False)
+    printed = capsys.readouterr().out
+    assert "StdOutEventLogger" in printed
+    assert "/api/v1/database/" in printed
+    leaked = [c for k in _COMMON_CANARY_KEYS if (c := _PRIMARY_CANARIES[k]) in printed]
+    assert not leaked, leaked
+
+
+def test_redaction_mask_matches_password_mask() -> None:
+    """The mask in logged records is the one the rest of Superset shows."""
+    assert log_module.REDACTION_MASK == PASSWORD_MASK
 
 
 _M = PASSWORD_MASK
