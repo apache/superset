@@ -1011,35 +1011,12 @@ def _convert_query_object_filter(
 
     # Special case for temporal range
     if operator_str == FilterOperator.TEMPORAL_RANGE.value:
-        if not isinstance(raw_value, str) or raw_value == NO_TIME_RANGE:
-            return None
-        start: datetime | None
-        end: datetime | None
-        start, end = _parse_time_input(
-            get_since_until_from_time_range,
-            time_range=raw_value,
-            time_shift=time_shift,
-        )
-        filters: set[FilterExpression] = set()
-        if start is not None:
-            filters.add(
-                Filter(
-                    type=PredicateType.WHERE,
-                    column=dimension,
-                    operator=Operator.GREATER_THAN_OR_EQUAL,
-                    value=_coerce_scalar_filter_value(start, dimension),
-                )
+        if "val" not in filter_:
+            # Dropping a range that was never sent would widen the results.
+            raise QueryObjectValidationError(
+                "Must specify a value for this comparison."
             )
-        if end is not None:
-            filters.add(
-                Filter(
-                    type=PredicateType.WHERE,
-                    column=dimension,
-                    operator=Operator.LESS_THAN,
-                    value=_coerce_scalar_filter_value(end, dimension),
-                )
-            )
-        return filters or None
+        return _convert_temporal_range_filter(raw_value, dimension, time_shift)
 
     operator: Operator | None = OPERATOR_MAP.get(operator_str)
     if not operator:
@@ -1072,6 +1049,43 @@ def _convert_query_object_filter(
             value=value,
         )
     )
+
+
+def _convert_temporal_range_filter(
+    raw_value: QueryFilterValues | None,
+    dimension: Dimension,
+    time_shift: str | None,
+) -> set[FilterExpression] | None:
+    """Convert a TEMPORAL_RANGE value to bound filters; no range means none."""
+    if not isinstance(raw_value, str) or raw_value == NO_TIME_RANGE:
+        return None
+    start: datetime | None
+    end: datetime | None
+    start, end = _parse_time_input(
+        get_since_until_from_time_range,
+        time_range=raw_value,
+        time_shift=time_shift,
+    )
+    filters: set[FilterExpression] = set()
+    if start is not None:
+        filters.add(
+            Filter(
+                type=PredicateType.WHERE,
+                column=dimension,
+                operator=Operator.GREATER_THAN_OR_EQUAL,
+                value=_coerce_scalar_filter_value(start, dimension),
+            )
+        )
+    if end is not None:
+        filters.add(
+            Filter(
+                type=PredicateType.WHERE,
+                column=dimension,
+                operator=Operator.LESS_THAN,
+                value=_coerce_scalar_filter_value(end, dimension),
+            )
+        )
+    return filters or None
 
 
 def _coerce_list_filter_value(

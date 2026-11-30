@@ -710,22 +710,29 @@ def test_map_query_object_null_filter_without_val(
 
 
 @pytest.mark.parametrize(
-    "op",
+    "op, filter_",
     [
-        FilterOperator.IN,
-        FilterOperator.NOT_IN,
-        FilterOperator.GREATER_THAN,
-        FilterOperator.LIKE,
+        *(
+            (op, filter_)
+            for op in (
+                FilterOperator.IN,
+                FilterOperator.NOT_IN,
+                FilterOperator.GREATER_THAN,
+                FilterOperator.LIKE,
+            )
+            for filter_ in ({}, {"val": None})
+        ),
+        # An explicit null range stays a no-op; a range never sent is rejected.
+        (FilterOperator.TEMPORAL_RANGE, {}),
     ],
 )
-@pytest.mark.parametrize("filter_", [{}, {"val": None}])
 def test_convert_query_object_filter_requires_value(
     mock_datasource: MagicMock,
     op: FilterOperator,
     filter_: dict[str, None],
 ) -> None:
     """
-    A missing list or comparison value is rejected, not turned into IS NULL.
+    A missing value is rejected, not turned into IS NULL or dropped.
     """
     all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
@@ -736,7 +743,7 @@ def test_convert_query_object_filter_requires_value(
         **filter_,  # type: ignore[typeddict-item]
     }
 
-    with pytest.raises(QueryObjectValidationError):
+    with pytest.raises(QueryObjectValidationError, match="required|Must specify"):
         _convert_query_object_filter(clause, all_dimensions)
 
 
