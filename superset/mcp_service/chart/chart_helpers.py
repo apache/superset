@@ -231,22 +231,36 @@ def get_cached_form_data(form_data_key: str) -> str | None:
         return None
 
 
+# The kinds of datasource lookup failure already logged as a warning.
+_DATASOURCE_LOOKUP_FAILURES: set[str] = set()
+
+
 def resolve_datasource(datasource_id: Any, datasource_type: str) -> Any:
-    """Return the datasource, or None if it cannot be resolved."""
+    """Return the datasource, or None if it cannot be resolved.
+
+    Without it, a dashboard time range applies to every temporal filter, as
+    before; each kind of failure is logged as a warning once.
+    """
     if not isinstance(datasource_id, (int, str)):
         return None
-    try:
-        # avoid circular import
-        from superset.daos.datasource import DatasourceDAO
-        from superset.utils.core import DatasourceType
+    # avoid circular import
+    from sqlalchemy.exc import SQLAlchemyError
 
+    from superset.daos.datasource import DatasourceDAO
+    from superset.daos.exceptions import DAOException
+    from superset.exceptions import SupersetException
+    from superset.utils.core import DatasourceType
+
+    try:
         return DatasourceDAO.get_datasource(
             datasource_type=DatasourceType(datasource_type),
             database_id_or_uuid=datasource_id,
         )
-    except Exception:  # noqa: BLE001
-        # Best effort: without the datasource, filters are normalized generically.
-        logger.debug("Could not resolve datasource %s", datasource_id)
+    except (DAOException, SupersetException, SQLAlchemyError, ValueError) as ex:
+        kind: str = type(ex).__name__
+        log = logger.debug if kind in _DATASOURCE_LOOKUP_FAILURES else logger.warning
+        _DATASOURCE_LOOKUP_FAILURES.add(kind)
+        log("Could not resolve datasource %s (%s)", datasource_id, kind)
         return None
 
 

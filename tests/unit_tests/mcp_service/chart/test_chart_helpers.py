@@ -2562,3 +2562,31 @@ def test_prepare_form_data_for_query_applies_the_range_to_the_time_columns(
         ("ds", "Last week"),
         ("created_at", "2000-01-01 : 2001-01-01"),
     ]
+
+
+def test_resolve_datasource_warns_once_per_failure_kind(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Expected lookup failures fall back with one warning; others propagate."""
+    from unittest.mock import patch
+
+    from superset.daos.exceptions import DatasourceNotFound
+    from superset.mcp_service.chart import chart_helpers
+
+    chart_helpers._DATASOURCE_LOOKUP_FAILURES.clear()
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=DatasourceNotFound(),
+    ):
+        with caplog.at_level("WARNING", logger=chart_helpers.logger.name):
+            assert chart_helpers.resolve_datasource(1, "table") is None
+            assert chart_helpers.resolve_datasource(2, "table") is None
+    assert [r.levelname for r in caplog.records if "datasource" in r.message] == [
+        "WARNING"
+    ]
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=RuntimeError("boom"),
+    ):
+        with pytest.raises(RuntimeError):
+            chart_helpers.resolve_datasource(1, "table")

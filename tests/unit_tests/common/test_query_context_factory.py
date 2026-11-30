@@ -2125,3 +2125,17 @@ def test_async_rebuild_bounds_the_axis_and_main_columns(app_context: None) -> No
     ):
         assert "ds >= '2004-01-01 00:00:00'" in sql
         assert "created_at >= '2004-01-01 00:00:00'" in sql
+
+
+@pytest.mark.parametrize("filters", [5, "ds", [5, None, "x"]])
+def test_malformed_extra_form_data_filters_are_ignored(filters: object) -> None:
+    """Client-supplied extra_form_data filters of the wrong shape are not a 500."""
+    query = _create(
+        {
+            "columns": [_physical("ds")],
+            "time_range": _T,
+            "filters": [_flt("ds", "No filter")],
+        },
+        {"x_axis": "ds", "extra_form_data": {"time_range": _T, "filters": filters}},
+    )
+    assert [(flt["col"], flt["val"]) for flt in query.filter] == [("ds", _T)]

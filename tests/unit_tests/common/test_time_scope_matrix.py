@@ -892,3 +892,69 @@ def test_dashboard_context_stamps_only_targets(app_context: None) -> None:
         {"col": "ds", "op": TR, "val": R, "isExtra": True},
         {"col": "created_at", "op": TR, "val": NF},
     ]
+
+
+@pytest.mark.parametrize(
+    ("x_axis", "saved", "cross_column"),
+    [
+        # the reviewer's case: a cross-filter on a column that has a saved range
+        ("created_at", [("created_at", NF), ("updated_at", R2)], "updated_at"),
+        # Sunburst-style: the cross-filtered column is not the x-axis
+        ("ds", [("ds", NF), ("created_at", R2), ("updated_at", R3)], "created_at"),
+    ],
+)
+def test_drill_samples_with_extra_form_data_equal_the_chart(
+    app_context: None, x_axis: str, saved: list[tuple[str, str]], cross_column: str
+) -> None:
+    """M20: Drill to Detail sent with extra_form_data gets the chart's filters."""
+    from superset.views.datasource.schemas import SamplesPayloadSchema
+    from superset.views.datasource.utils import _split_samples_form_data
+
+    cross_filter: dict[str, Any] = {"col": cross_column, "op": TR, "val": B}
+    filters: list[dict[str, Any]] = [
+        *({"col": col, "op": TR, "val": val} for col, val in saved),
+        {**cross_filter, "isExtra": True},
+    ]
+    extra_form_data: dict[str, Any] = {"time_range": B, "filters": [cross_filter]}
+    case = Case(AXES[x_axis], "none", (None, None, None), "none", False)
+    dataset = case.dataset()
+    with _patched(dataset):
+        chart = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[
+                    {
+                        "columns": AXES[x_axis].columns(),
+                        "metrics": [COUNT],
+                        "time_range": B,
+                        "filters": deepcopy(filters),
+                    }
+                ],
+                form_data={"x_axis": x_axis, "extra_form_data": extra_form_data},
+            )
+            .queries[0]
+        )
+        payload = SamplesPayloadSchema().load(
+            {
+                "x_axis": x_axis,
+                "extra_form_data": extra_form_data,
+                "time_range": B,
+                "filters": deepcopy(filters),
+            }
+        )
+        query, form_data = _split_samples_form_data(payload, None)
+        drill = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[{**(query or {}), "columns": [], "metrics": []}],
+                form_data=form_data,
+            )
+            .queries[0]
+        )
+    assert drill.filter == chart.filter
+    assert [flt["val"] for flt in chart.filter if flt["col"] == cross_column] == [
+        B,
+        B,
+    ]
