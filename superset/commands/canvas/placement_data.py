@@ -155,13 +155,6 @@ class GetPlacementDataCommand(BaseCommand):
                 self._placement_id,
                 placement.props,
                 widget_id=placement.widget_id,
-                canvas_draft_token=self._draft_token or None,
-                # load_placement reads the draft over a previewed version.
-                canvas_version=(
-                    str(self._version_uuid)
-                    if self._version_uuid and not self._draft_token
-                    else None
-                ),
             ),
         )
         if not self._bindings:

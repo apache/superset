@@ -275,7 +275,7 @@ def test_placement_data_reads_a_version(
     assert bad.status_code == 400
 
 
-def test_a_widget_type_learns_only_a_version_the_caller_may_read(
+def test_a_widget_type_reads_a_previewed_version_only_for_its_editors(
     client: Any,
     full_api_access: None,
     canvas: Canvas,
@@ -299,7 +299,10 @@ def test_a_widget_type_learns_only_a_version_the_caller_may_read(
     headers = {"X-Canvas-Version": first}
 
     assert client.post(url, json={}, headers=headers).status_code == 200
-    assert build.call_args.args[0].canvas_version == first
+    # Widgets aren't versioned: the saved widget's props, at the placement
+    # the version holds.
+    request = build.call_args.args[0]
+    assert (request.placement_id, request.props) == ("sales", {"dataBinding": BINDING})
 
     build.reset_mock()
     mocker.patch(
