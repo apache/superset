@@ -478,7 +478,7 @@ def test_an_already_classified_failure_keeps_its_classification() -> None:
     assert canvas_query_error(CanvasQueryFailedError(error)) is error
 
 
-def test_a_widget_type_learns_the_placement_comes_from_the_callers_draft(
+def test_a_widget_type_gets_the_props_the_callers_draft_stages(
     client: Any,
     full_api_access: None,
     canvas: Any,
@@ -487,32 +487,39 @@ def test_a_widget_type_learns_the_placement_comes_from_the_callers_draft(
     can_view_query: MagicMock,
     mocker: MockerFixture,
 ) -> None:
+    """A placement read from the caller's draft hands the widget type the
+    props the draft stages, over the saved widget's."""
     from superset_core.widgets import Widget
 
     from superset.widgets.registry import registry
 
     build = MagicMock(side_effect=Widget.build_bindings)
     mocker.patch.object(registry["chart"], "build_bindings", build)
+    staged = FakeResolver()
+    staged.props["chart-1"] = {"dataBinding": BINDING, "note": "staged"}
     mocker.patch(
         "superset.commands.canvas.placement_data.load_draft",
         return_value=MagicMock(
             canvas_id=100,
             definition={"nodes": {"chart": {"widgetId": "chart-1"}}},
-            resolver=lambda: widget_types,
+            resolver=lambda: staged,
         ),
     )
 
-    headers = {"X-Canvas-Draft": "token"}
-
-    response = client.post(URL.format("chart"), json={}, headers=headers)
+    response = client.post(
+        URL.format("chart"), json={}, headers={"X-Canvas-Draft": "token"}
+    )
 
     assert response.status_code == 200
     [request] = [call.args[0] for call in build.call_args_list]
-    assert request.canvas_draft_token == headers["X-Canvas-Draft"]
-    assert request.widget_id == "chart-1"
+    assert (request.widget_id, request.props["note"]) == ("chart-1", "staged")
+
+    # Without the draft, the saved widget's props.
+    client.post(URL.format("chart"), json={})
+    assert build.call_args.args[0].props == {"dataBinding": BINDING}
 
 
-def test_a_widget_type_learns_the_canvas_version_the_page_previews(
+def test_a_previewed_canvas_version_hands_the_type_the_saved_widgets_props(
     client: Any,
     full_api_access: None,
     canvas: Any,
@@ -521,8 +528,10 @@ def test_a_widget_type_learns_the_canvas_version_the_page_previews(
     can_view_query: MagicMock,
     mocker: MockerFixture,
 ) -> None:
-    """The version the host read the placement from, through the check that
-    the caller may read it (``version_snapshot``); a draft wins over it."""
+    """The version the host read the placement from goes through the check
+    that the caller may read it (``version_snapshot``); widgets aren't
+    versioned, so the type gets the saved widget's props, and a draft wins
+    over the version."""
     from superset_core.widgets import Widget
 
     from superset.widgets.registry import registry
@@ -541,19 +550,16 @@ def test_a_widget_type_learns_the_canvas_version_the_page_previews(
 
     assert response.status_code == 200
     assert snapshot.call_args.args[1] == UUID(version)
-    request = build.call_args.args[0]
-    assert (request.canvas_version, request.canvas_draft_token) == (version, None)
+    assert build.call_args.args[0].props == {"dataBinding": BINDING}
 
-    # Without the header, the page previews no version.
-    client.post(URL.format("chart"), json={})
-    assert build.call_args.args[0].canvas_version is None
-
+    staged = FakeResolver()
+    staged.props["chart-1"] = {"dataBinding": BINDING, "note": "staged"}
     mocker.patch(
         "superset.commands.canvas.placement_data.load_draft",
         return_value=MagicMock(
             canvas_id=100,
             definition={"nodes": {"chart": {"widgetId": "chart-1"}}},
-            resolver=lambda: widget_types,
+            resolver=lambda: staged,
         ),
     )
     snapshot.reset_mock()
@@ -564,8 +570,7 @@ def test_a_widget_type_learns_the_canvas_version_the_page_previews(
     )
 
     snapshot.assert_not_called()
-    request = build.call_args.args[0]
-    assert (request.canvas_version, request.canvas_draft_token) == (None, "token")
+    assert build.call_args.args[0].props["note"] == "staged"
 
 
 @pytest.mark.parametrize(
