@@ -113,7 +113,7 @@ def test_semantic_chart_labels_fail_closed_under_guest_allowlist(
         pytest.param(
             {"metrics": ["revenue"], "metric_2": "margin", "metrics_b": ["cost"]},
             (set(), {"revenue"}),
-            id="controls-guests-cannot-request",
+            id="unrequestable-controls-without-stored-query",
         ),
         pytest.param(
             {"metrics": [{"expressionType": "SQL", "sqlExpression": "1"}]},
@@ -282,3 +282,68 @@ def test_chart_labels_preserve_configured_access_bypass(
             check.assert_not_called()
         else:
             check.assert_called_once_with(table)
+
+
+@pytest.mark.parametrize(
+    "query_context,expected",
+    [
+        pytest.param(
+            {
+                "queries": [
+                    {"columns": ["region"], "metrics": ["revenue"]},
+                    {"groupby": ["channel"], "metrics": ["cost"]},
+                ]
+            },
+            ({"region", "channel"}, {"revenue", "cost"}),
+            id="stored-queries-by-role",
+        ),
+        pytest.param(
+            {
+                "queries": [
+                    {
+                        "columns": [
+                            {
+                                "label": "order_date",
+                                "sqlExpression": "order_date",
+                                "columnType": "BASE_AXIS",
+                                "isColumnReference": True,
+                            },
+                            {"label": "x", "sqlExpression": "UPPER(x)"},
+                        ],
+                        "metrics": [{"expressionType": "SQL", "sqlExpression": "1"}],
+                    }
+                ]
+            },
+            ({"order_date"}, set()),
+            id="exact-references-only",
+        ),
+    ],
+)
+def test_guest_queryable_chart_members_include_stored_query_context(
+    query_context: dict[str, object], expected: tuple[set[str], set[str]]
+) -> None:
+    """The stored query context admits members per role, as the guest check does."""
+    chart: Slice = Slice(
+        id=11,
+        datasource_id=7,
+        datasource_type="semantic_view",
+        viz_type="mixed_timeseries",
+        params="{}",
+        query_context=json.dumps(query_context),
+    )
+    assert SupersetSecurityManager.guest_queryable_chart_members(chart) == expected
+
+
+def test_guest_queryable_chart_members_refuse_malformed_stored_query() -> None:
+    """A stored query context the guest check cannot parse admits nothing."""
+    chart: Slice = Slice(
+        id=11,
+        datasource_id=7,
+        datasource_type="semantic_view",
+        params=json.dumps({"metric": "margin", "groupby": ["region"]}),
+        query_context="not json",
+    )
+    assert SupersetSecurityManager.guest_queryable_chart_members(chart) == (
+        set(),
+        set(),
+    )

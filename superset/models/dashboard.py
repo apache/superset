@@ -819,9 +819,10 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
     ) -> dict[str, Any]:
         """Add member labels of an embedded guest's member charts on ``view``.
 
-        Runs only for callers without access to ``view``. Of those, only an
-        embedded guest can query the view through this dashboard, so every
-        other caller gets no labels and starts no provider. The security
+        Runs only for callers without access to ``view``. Labels are given to
+        embedded guests only; every other caller keeps the existing behavior
+        (no labels, no provider start). A listed chart viewer under
+        ``VIEWER_PROMISCUOUS_MODE`` is out of scope here. The security
         manager decides which member charts the guest may query. Each such
         chart contributes the view's configured labels for the member names
         that its saved display controls reference and that the guest may also

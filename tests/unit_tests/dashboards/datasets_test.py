@@ -2214,6 +2214,27 @@ def test_dashboard_datasets_guest_labels_members_only_in_their_saved_role(
     }
 
 
+def test_dashboard_datasets_guest_labels_pivot_members_from_stored_query(
+    semantic_view: SemanticView,
+) -> None:
+    """Members a guest requests through the stored query context get labels."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupbyRows=["category"], metrics=["revenue"]
+    )
+    chart.viz_type = "pivot_table_v2"
+    chart.query_context = json.dumps(
+        {"queries": [{"columns": ["category"], "metrics": ["revenue"]}]}
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
 def test_semantic_member_references_use_exact_column_references() -> None:
     """Exact column references and dotted names count; adhoc items do not."""
     chart: Slice = Slice(
@@ -2303,8 +2324,8 @@ def test_dashboard_datasets_non_guest_semantic_labels_unchanged(
 ) -> None:
     """Non-guests keep the full verbose map or, without access, get no labels.
 
-    A chart viewer without view access cannot query the view, so it gets no
-    member labels from this path.
+    Member labels without view access are for embedded guests only, so a chart
+    viewer gets none from this path, as before.
     """
     chart: Slice = _semantic_chart(
         12, semantic_view, groupby=["category"], metrics=["revenue"]
