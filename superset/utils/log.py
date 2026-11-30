@@ -223,9 +223,10 @@ def _redact_uri(uri: Any) -> Any:
     The username, the password and every query value are masked. A URI whose
     parse is ambiguous (an ``@`` after the authority, or more than one ``@`` in
     it, as when a password holds an unencoded ``@``, ``/`` or ``?``) is masked
-    whole, as is anything that cannot be parsed.
+    whole, as is anything that cannot be parsed or is not a string. Only ``None``
+    and the empty string, which hold no URI, are returned as they are.
     """
-    if uri in _EMPTY_VALUES:
+    if uri is None or (isinstance(uri, str) and not uri):
         return uri
     if not isinstance(uri, str):
         return PASSWORD_MASK

@@ -348,6 +348,8 @@ _PRIMARY_CANARIES = {
     "at_slash_tail": "CANARY-atslash-d4f6c1",
     "at_qmark_tail": "CANARY-atqmark-6c08e5",
     "uri_query": "CANARY-uriquery-2d7b19",
+    "arc_key": "CANARY-arckey-4a91d3",
+    "dremio_token": "CANARY-dremiotoken-b7205e",
 }
 
 # One URI shape per case; the dict key names the canary that case adds.
@@ -357,6 +359,8 @@ _PRIMARY_URIS = {
     "at_slash_tail": "postgresql://someuser:abc@{at_slash_tail}/def@db.invalid:5432/app",
     "at_qmark_tail": "postgresql://someuser:abc@{at_qmark_tail}?x=1@db.invalid:5432/app",
     "uri_query": "postgresql://someuser@db.invalid/app?token={uri_query}",
+    "arc_key": "arc+arrow://{arc_key}@arc.invalid:5000/app",
+    "dremio_token": "dremio+pyodbc://{dremio_token}@dremio.invalid:31010/dremio",
 }
 
 
@@ -992,6 +996,8 @@ _M = PASSWORD_MASK
         (None, None),
         ("", ""),
         (123, _M),
+        ({}, _M),
+        ([], _M),
         (
             "postgresql://someuser:pw@db.invalid:5432/app?sslmode=require&x=1",
             f"postgresql://{_M}:{_M}@db.invalid:5432/app?sslmode={_M}&x={_M}",
@@ -1016,6 +1022,90 @@ _M = PASSWORD_MASK
 )
 def test_redact_uri(uri: Any, expected: Any) -> None:
     assert log_module._redact_uri(uri) == expected  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize(
+    "uri,expected",
+    [
+        ("arc://KEY@arc.invalid:5000/db", f"arc://{_M}@arc.invalid:5000/db"),
+        (
+            "arc+arrow://KEY@arc.invalid:5000/db",
+            f"arc+arrow://{_M}@arc.invalid:5000/db",
+        ),
+        ("arc+json://KEY@arc.invalid/db", f"arc+json://{_M}@arc.invalid/db"),
+        (
+            "arc+arrow://KEY@arc.invalid:5000/db?x=1",
+            f"arc+arrow://{_M}@arc.invalid:5000/db?x={_M}",
+        ),
+        (
+            "dremio+pyodbc://KEY@dremio.invalid:31010/dremio",
+            f"dremio+pyodbc://{_M}@dremio.invalid:31010/dremio",
+        ),
+        (
+            "dremio+pyodbc://KEY@dremio.invalid:31010/dremio?x=1",
+            f"dremio+pyodbc://{_M}@dremio.invalid:31010/dremio?x={_M}",
+        ),
+    ],
+)
+def test_redact_uri_masks_a_credential_held_in_the_username(
+    uri: str, expected: str
+) -> None:
+    """Arc API keys and Dremio ODBC tokens are the URI username."""
+    assert "KEY" not in log_module._redact_uri(uri)  # pylint: disable=protected-access
+    assert log_module._redact_uri(uri) == expected  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        # an unencoded "@" then "/" or "?" in the password, as the reviewer showed
+        "postgresql://user:p@ss/word@host/db",
+        "postgresql://user:p@ss?word@host/db",
+        "postgresql://user:p@ss/wo?rd@host/db",
+        # an empty password, with the "@" in the path or in the query
+        "postgresql://user:@host/db/x@y",
+        "postgresql://user:@host/db?x=a@b",
+        "postgresql://user@host/db/x@y",
+        "postgresql://host/db?x=a@b",
+        # more than one "@" in the authority
+        "postgresql://user:a@b@host/db",
+        "postgresql://user:a@b@c@host/db",
+    ],
+)
+def test_redact_uri_masks_an_ambiguous_at_sign_whole(uri: str) -> None:
+    assert log_module._redact_uri(uri) == _M  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["/api/v1/database/", "/api/v1/database/validate_parameters/"],
+)
+@pytest.mark.parametrize(
+    "query_input",
+    [
+        "sslpassword=CANARY-qi-sslpw-61c2",
+        "sslmode=require&sslpassword=CANARY-qi-sslpw-61c2",
+        "?sslpassword=CANARY-qi-sslpw-61c2&x=1",
+    ],
+)
+def test_log_with_context_does_not_persist_query_input_credentials(
+    app_context: None, mocker: MockerFixture, route: str, query_input: str
+) -> None:
+    """``query_input`` repeats the Additional Parameters text."""
+    body = {
+        "engine": "postgresql",
+        "parameters": {
+            "host": "db.invalid",
+            "query": {"sslpassword": "CANARY-qi-sslpw-61c2"},
+        },
+        "query_input": query_input,
+    }
+    saved = _capture_rows(mocker)
+    with current_app.test_request_context(route, method="POST", json=body):
+        DBEventLogger().log_with_context(action="probe", engine="postgresql")
+    persisted = _persisted(saved)
+    assert "CANARY-qi-sslpw-61c2" not in persisted
+    assert route in persisted
 
 
 def test_redact_request_payload_masks_sensitive_keys_at_any_depth() -> None:
