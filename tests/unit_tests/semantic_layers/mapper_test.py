@@ -6150,7 +6150,10 @@ def test_group_limit_requires_projected_enum_grant(
 def test_axis_range_matches_the_factory_for_a_categorical_axis(
     app_context: None,
 ) -> None:
-    """The range the factory took for a categorical x-axis is not applied twice."""
+    """The mapper selects the axis range with the factory's arguments.
+
+    It passes on master by design: it guards the shared selection signature.
+    """
     from types import SimpleNamespace
 
     from superset.semantic_layers.mapper import _get_adhoc_filters
