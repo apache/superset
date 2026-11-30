@@ -16,6 +16,7 @@
 # under the License.
 
 from datetime import datetime
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock
 
 import pandas as pd
