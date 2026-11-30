@@ -24,6 +24,7 @@ import {
   hasDeferralOracle,
   heldVersion,
   invalidateDeferrals,
+  mayProceed,
   onDeferralsInvalidated,
   onDeferred,
   registerDeferralOracle,
@@ -266,6 +267,71 @@ describe('heldVersion', () => {
   });
 });
 
+describe('mayProceed', () => {
+  test('with nothing registered, the host goes ahead', async () => {
+    expect(hasDeferralOracle()).toBe(false);
+    await expect(mayProceed('edit', 'dashboard', 1)).resolves.toBe(true);
+  });
+
+  test('an oracle that does not answer this question goes ahead', async () => {
+    // `mayProceed` is optional, so an oracle written against `wouldDefer`
+    // alone stays valid rather than refusing every action.
+    const registration = registerDeferralOracle(oracleAnswering({ '1': true }));
+    try {
+      await expect(mayProceed('edit', 'dashboard', 1)).resolves.toBe(true);
+    } finally {
+      registration.dispose();
+    }
+  });
+
+  test('only an explicit false stops the host, and the intent reaches the oracle', async () => {
+    // `edit` and `write` are different questions -- entering an editor and
+    // saving out of one -- and the holder answers them differently.
+    const oracle = {
+      ...oracleAnswering({}),
+      mayProceed: jest.fn().mockResolvedValue(false),
+    };
+    const registration = registerDeferralOracle(oracle);
+    try {
+      await expect(mayProceed('write', 'chart', 9)).resolves.toBe(false);
+      expect(oracle.mayProceed).toHaveBeenCalledWith('write', 'chart', 9);
+    } finally {
+      registration.dispose();
+    }
+  });
+
+  test('an oracle that answers nothing at all is read as permission', async () => {
+    // What an oracle whose handler falls off its end resolves to. Reading
+    // `undefined` as a refusal would lock an editor shut over a mistake in
+    // the extension rather than a rule anybody wrote.
+    const registration = registerDeferralOracle({
+      ...oracleAnswering({}),
+      mayProceed: jest.fn().mockResolvedValue(undefined),
+    });
+    try {
+      await expect(mayProceed('edit', 'chart', 1)).resolves.toBe(true);
+    } finally {
+      registration.dispose();
+    }
+  });
+
+  test('an oracle that throws is read as permission', async () => {
+    // The server refuses a write it will not accept anyway, so a holder that
+    // is down costs a clear refusal later rather than an editor nobody can
+    // open now.
+    const registration = registerDeferralOracle({
+      ...oracleAnswering({}),
+      mayProceed: jest.fn().mockRejectedValue(new Error('holder is down')),
+    });
+    try {
+      await expect(mayProceed('edit', 'chart', 1)).resolves.toBe(true);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      registration.dispose();
+    }
+  });
+});
+
 test('a deferral reaches the surfaces listening for one', () => {
   const heard: string[] = [];
   const subscription = onDeferred(write => heard.push(write.message));
@@ -287,7 +353,7 @@ test('an invalidation tells the asked surfaces to ask again', () => {
 });
 
 describe('useDeferral', () => {
-  const Row = ({ ids }: { ids: number[] }) => {
+  const Row = ({ ids }: { ids: (number | string)[] }) => {
     const answers = useDeferral('dashboard', ids);
     return <span data-test="answers">{JSON.stringify(answers)}</span>;
   };
@@ -311,7 +377,9 @@ describe('useDeferral', () => {
       );
       expect(oracle.wouldDefer).toHaveBeenCalledTimes(1);
     } finally {
-      registration.dispose();
+      act(() => {
+        registration.dispose();
+      });
     }
   });
 
@@ -333,7 +401,9 @@ describe('useDeferral', () => {
       });
       await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
     } finally {
-      registration.dispose();
+      act(() => {
+        registration.dispose();
+      });
     }
   });
 
@@ -353,7 +423,9 @@ describe('useDeferral', () => {
       rerender(<Row ids={[2, 1]} />);
       await waitFor(() => expect(oracle.wouldDefer).toHaveBeenCalledTimes(1));
     } finally {
-      registration.dispose();
+      act(() => {
+        registration.dispose();
+      });
     }
   });
 
@@ -373,7 +445,109 @@ describe('useDeferral', () => {
     try {
       await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
     } finally {
-      registration?.dispose();
+      act(() => {
+        registration?.dispose();
+      });
+    }
+  });
+
+  test('ids reach the oracle with the type the caller held', async () => {
+    // An oracle keys its own answer. One that keys by number stops matching
+    // if the host turns the ids into strings on the way in, so it reports a
+    // held asset as free through this hook while answering `wouldDefer`
+    // correctly when asked directly.
+    const oracle = oracleAnswering({ '1': true });
+    const registration = registerDeferralOracle(oracle);
+    try {
+      render(<Row ids={[1]} />);
+      await waitFor(() =>
+        expect(oracle.wouldDefer).toHaveBeenCalledWith('dashboard', [1]),
+      );
+    } finally {
+      act(() => {
+        registration.dispose();
+      });
+    }
+  });
+
+  test('an id with a comma in it stays one id', async () => {
+    // Slugs are ids here, and a dashboard may be slugged `sales,q4`.
+    const oracle = oracleAnswering({});
+    const registration = registerDeferralOracle(oracle);
+    try {
+      render(<Row ids={['sales,q4']} />);
+      await waitFor(() =>
+        expect(oracle.wouldDefer).toHaveBeenCalledWith('dashboard', [
+          'sales,q4',
+        ]),
+      );
+    } finally {
+      act(() => {
+        registration.dispose();
+      });
+    }
+  });
+
+  test('a late answer from an older question does not overwrite a newer one', async () => {
+    // `ask` runs again on every deferral, on invalidation and when the oracle
+    // changes, and nothing orders the replies. Without a sequence check the
+    // slower of two overlapping questions is the answer the surface keeps --
+    // and it is the one already out of date.
+    const pending: ((answers: Record<string, boolean>) => void)[] = [];
+    const registration = registerDeferralOracle({
+      wouldDefer: jest.fn(
+        () =>
+          new Promise<Record<string, boolean>>(resolve => {
+            pending.push(resolve);
+          }),
+      ),
+    });
+    try {
+      render(<Row ids={[1]} />);
+      await waitFor(() => expect(pending).toHaveLength(1));
+
+      act(() => {
+        invalidateDeferrals();
+      });
+      await waitFor(() => expect(pending).toHaveLength(2));
+
+      // The newer question answers first, then the older one.
+      await act(async () => {
+        pending[1]({ '1': true });
+      });
+      await act(async () => {
+        pending[0]({ '1': false });
+      });
+
+      expect(answersOnScreen()).toEqual({ '1': true });
+    } finally {
+      act(() => {
+        registration.dispose();
+      });
+    }
+  });
+
+  test("a surface whose ids change does not read the previous ids' answers", async () => {
+    // The map is keyed by the ids it was taken for. Handing back the old one
+    // until the new answer lands reports rows nobody asked about, and leaves
+    // the id now on screen reading as `undefined` rather than `false`.
+    const registration = registerDeferralOracle({
+      wouldDefer: jest.fn(
+        async (_assetType: string, ids: (number | string)[]) =>
+          Object.fromEntries(ids.map(id => [String(id), true])),
+      ),
+    });
+    try {
+      const { rerender } = render(<Row ids={[1]} />);
+      await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
+
+      rerender(<Row ids={[2]} />);
+      expect(answersOnScreen()).toEqual({ '2': false });
+      await waitFor(() => expect(answersOnScreen()).toEqual({ '2': true }));
+    } finally {
+      act(() => {
+        registration.dispose();
+      });
     }
   });
 
@@ -451,6 +625,44 @@ test('a 202 from ordinary async work is not read as a held write', () => {
   expect(deferredWrites.read(accepted({ job_id: 'abc', id: 42 }))).toBeNull();
   expect(deferredWrites.read(accepted({ channel_id: 'c1' }))).toBeNull();
   expect(deferredWrites.read(accepted({}))).toBeNull();
+});
+
+test('a holder reference of another type is dropped rather than cast', () => {
+  // The body is untyped JSON from whoever deferred the write. `id` is offered
+  // to the host as a link target and `count` as a number to show, so a value
+  // of another shape must not reach either through a cast that only claimed
+  // it could not.
+  const fallback = {
+    message: 'Your changes were accepted but are not live yet.',
+  };
+  expect(deferredWrites.read(accepted({ deferred: true, id: null }))).toEqual(
+    fallback,
+  );
+  expect(
+    deferredWrites.read(
+      accepted({ deferred: true, id: { x: 1 }, count: 'two' }),
+    ),
+  ).toEqual(fallback);
+});
+
+test('a slug identifies the holder as readily as a number', () => {
+  expect(
+    deferredWrites.read(accepted({ deferred: true, id: 'change-request-7' })),
+  ).toEqual({
+    message: 'Your changes were accepted but are not live yet.',
+    reference: { id: 'change-request-7' },
+  });
+});
+
+test('a bare Response reads as applied, because it carries no parsed body', () => {
+  // The marker lives in a body `Response` has not read, and `.json` on one is
+  // the method that would read it rather than the body itself. Callers pass
+  // the `{ json, response }` pair a write resolves to.
+  expect(
+    deferredWrites.read(
+      new Response(JSON.stringify({ deferred: true }), { status: 202 }),
+    ),
+  ).toBeNull();
 });
 
 test('a write that really applied is not read as a held one', () => {

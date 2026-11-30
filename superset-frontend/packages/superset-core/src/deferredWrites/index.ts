@@ -87,7 +87,9 @@ export interface DeferralOracle {
    * editor, `write` for saving -- not the name of a button.
    *
    * Optional, and read as permission when absent or when the oracle throws:
-   * a broken or slow holder must not be able to lock an editor shut.
+   * a broken holder must not be able to lock an editor shut. It is awaited
+   * without a time limit, because the holder may be putting its question to
+   * the person, so one that never answers holds the action.
    */
   mayProceed?(
     intent: 'edit' | 'write',
@@ -136,9 +138,9 @@ export interface DeferredWritesApi {
    */
   registerOracle(oracle: DeferralOracle): Disposable;
   /**
-   * Ask whether writes to these assets would be held. Answers `{}` when no
-   * oracle is registered, which every caller must read as "not deferred" --
-   * the same shape the host has when no extension is installed.
+   * Ask whether writes to these assets would be held. Answers `false` for
+   * every id asked about when no oracle is registered, or when one fails --
+   * the same reading the host has when no extension is installed.
    */
   wouldDefer(
     assetType: string,

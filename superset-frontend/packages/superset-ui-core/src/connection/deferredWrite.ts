@@ -43,14 +43,23 @@ export interface DeferredWriteBody extends JsonObject {
   deferred: true;
   /** A sentence to show the author, explaining what became of their write. */
   message?: string;
+  /**
+   * What is now holding the write, where there is something to point at.
+   * Read into `DeferredWrite.reference.id`, and only when it is a number or
+   * a string -- it identifies the holder, not the asset.
+   */
+  id?: number | string;
+  /** How many writes this one response deferred. A bulk delete defers many. */
+  count?: number;
 }
 
 /**
  * Whether a successful write response was an acknowledgement, not a result.
  *
- * Pass the `{ json, response }` pair a `SupersetClient` write resolves to, or
- * the `Response` itself. Both halves have to hold: the status is `202`, and
- * the body says `deferred: true` (see {@link DeferredWriteBody.deferred}).
+ * Pass the `{ json, response }` pair a `SupersetClient` write resolves to. A
+ * bare `Response` always reads as applied, because the marker is in a body it
+ * has not parsed. Both halves have to hold: the status is `202`, and the body
+ * says `deferred: true` (see {@link DeferredWriteBody.deferred}).
  *
  * @example
  * ```typescript

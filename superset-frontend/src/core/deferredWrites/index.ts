@@ -199,14 +199,28 @@ export function useDeferral(
   assetType: string,
   assetIds: (number | string)[],
 ): Record<string, boolean> {
-  const key = assetIds.map(String).sort().join(',');
-  const [answered, setAnswered] = useState<Record<string, boolean> | null>(
-    null,
+  // JSON rather than a comma join, so an id keeps its type -- an oracle that
+  // keys its answer by number still matches what it was asked -- and a slug
+  // with a comma in it stays one id.
+  const key = JSON.stringify(
+    [...assetIds].sort((a, b) => String(a).localeCompare(String(b))),
   );
+  const [answered, setAnswered] = useState<{
+    key: string;
+    answers: Record<string, boolean>;
+  } | null>(null);
 
   useEffect(() => {
     let current = true;
+    // Only the newest question may answer. `ask` runs again on every deferral,
+    // on invalidation and when the oracle changes, so an older `wouldDefer`
+    // resolving late -- including one asked of an oracle since disposed --
+    // would otherwise overwrite the answer that replaced it.
+    let latest = 0;
+    const ids = JSON.parse(key) as (number | string)[];
     const ask = () => {
+      latest += 1;
+      const asked = latest;
       // Asked every time rather than once at mount: with no oracle there is
       // nothing to ask, but one may still arrive, and going back to `null`
       // when the last one leaves drops answers nobody stands behind any
@@ -216,8 +230,8 @@ export function useDeferral(
         if (current) setAnswered(null);
         return;
       }
-      wouldDefer(assetType, key ? key.split(',') : []).then(next => {
-        if (current) setAnswered(next);
+      wouldDefer(assetType, ids).then(answers => {
+        if (current && asked === latest) setAnswered({ key, answers });
       });
     };
     ask();
@@ -241,12 +255,16 @@ export function useDeferral(
   const nothingHeld = useMemo(
     () =>
       Object.fromEntries(
-        (key ? key.split(',') : []).map(id => [id, false] as const),
+        (JSON.parse(key) as (number | string)[]).map(
+          id => [String(id), false] as const,
+        ),
       ),
     [key],
   );
 
-  return answered ?? nothingHeld;
+  // An answer taken for other ids is not an answer for these: it is read as
+  // all-false until the answer for the ids now being asked about arrives.
+  return answered?.key === key ? answered.answers : nothingHeld;
 }
 
 /**
@@ -262,14 +280,21 @@ const read: api.DeferredWriteReader = response => {
     return null;
   }
   const body = (response as { json?: unknown })?.json ?? response;
-  const held = body as { id?: number | string; count?: number } | undefined;
+  // Untyped JSON from the deferring party, so only values of the declared
+  // types are passed on: `null`, an object or a numeric string must not reach
+  // a link or a count through a cast that only claimed they could not.
+  const held = body as { id?: unknown; count?: unknown } | undefined;
+  const id = held?.id;
+  const count = held?.count;
   return {
     message: deferredWriteMessage(
       body as Parameters<typeof deferredWriteMessage>[0],
       t('Your changes were accepted but are not live yet.'),
     ),
-    ...(held?.id === undefined ? {} : { reference: { id: held.id } }),
-    ...(held?.count === undefined ? {} : { count: held.count }),
+    ...(typeof id === 'number' || typeof id === 'string'
+      ? { reference: { id } }
+      : {}),
+    ...(typeof count === 'number' ? { count } : {}),
   };
 };
 

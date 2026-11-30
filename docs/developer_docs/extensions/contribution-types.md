@@ -165,7 +165,9 @@ Reading one, at a save site:
 ```ts
 import { deferredWrites } from '@apache-superset/core';
 
-const deferred = deferredWrites.read(response);
+// `read` takes the parsed body together with its response. A bare `Response`
+// always reads as applied: the marker is in a body that has not been read.
+const deferred = deferredWrites.read({ json: await response.json(), response });
 if (deferred) {
   // `message` is written by whoever deferred the write, because only they
   // know what happens next. Show it; do not compose your own.
@@ -193,7 +195,8 @@ second registration is refused:
 
 ```ts
 const oracle = deferredWrites.registerOracle({
-  wouldDefer: async (assetType, assetIds) => ({ ...}),
+  wouldDefer: async (assetType, assetIds) =>
+    Object.fromEntries(assetIds.map(id => [String(id), false])),
 });
 
 // on teardown
@@ -220,6 +223,11 @@ running and its result is coming. A held write says so in its body:
 ```json
 { "deferred": true, "message": "Held for review." }
 ```
+
+`id` and `count` are optional alongside those two: `id` identifies whatever is
+now holding the write, and is offered to the host as `reference.id` for a
+link; `count` says how many writes one response deferred, as a bulk delete
+does. Anything else in the body is ignored.
 
 `deferred: true` is what `read` and `isDeferredWrite` look for. Without it
 the response is read as a result, which is the right reading for every other
