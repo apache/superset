@@ -70,25 +70,48 @@ export interface SelectFilterValue {
   values: string[];
 }
 
-const isSelectFilterValue = (value: unknown): value is SelectFilterValue =>
+/** The value a `filter.time_range` widget publishes to the widgets in its scope. */
+export interface TimeRangeFilterValue {
+  datasetId: number;
+  column: string;
+  /** A time range as Explore spells it, e.g. `Last month`. */
+  timeRange: string;
+}
+
+/** A filter value sent with a widget's data request. */
+export type RuntimeFilterValue = SelectFilterValue | TimeRangeFilterValue;
+
+const isColumnFilterValue = (
+  value: unknown,
+): value is { datasetId: number; column: string } =>
   typeof value === 'object' &&
   value !== null &&
   typeof (value as SelectFilterValue).datasetId === 'number' &&
-  typeof (value as SelectFilterValue).column === 'string' &&
-  Array.isArray((value as SelectFilterValue).values);
+  typeof (value as SelectFilterValue).column === 'string';
+
+const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
+  if (!isColumnFilterValue(value)) return null;
+  const { datasetId, column } = value;
+  const { values } = value as Partial<SelectFilterValue>;
+  if (Array.isArray(values)) {
+    return values.length ? { datasetId, column, values } : null;
+  }
+  const { timeRange } = value as Partial<TimeRangeFilterValue>;
+  return typeof timeRange === 'string' && timeRange
+    ? { datasetId, column, timeRange }
+    : null;
+};
 
 /**
- * The select filter values reaching a widget, sent with its data request.
- * The server applies those on the binding's own dataset.
+ * The filter values reaching a widget, sent with its data request. The
+ * server applies those on the binding's own dataset.
  */
 export function runtimeFilters(
   filters: { value: unknown }[],
-): SelectFilterValue[] {
+): RuntimeFilterValue[] {
   return filters
-    .map(filter => filter.value)
-    .filter(isSelectFilterValue)
-    .filter(value => value.values.length > 0)
-    .map(({ datasetId, column, values }) => ({ datasetId, column, values }));
+    .map(filter => toRuntimeFilter(filter.value))
+    .filter((value): value is RuntimeFilterValue => value !== null);
 }
 
 export interface PlacementData {
@@ -147,7 +170,7 @@ export async function fetchPlacementData({
   draftToken?: string;
   /** Read the placement as this version saved it. */
   versionUuid?: string;
-  filters: SelectFilterValue[];
+  filters: RuntimeFilterValue[];
 }): Promise<PlacementData> {
   const headers = {
     ...(draftToken ? { [DRAFT_TOKEN_HEADER]: draftToken } : {}),

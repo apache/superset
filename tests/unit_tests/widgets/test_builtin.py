@@ -21,7 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from superset.exceptions import SupersetSecurityException
-from superset.widgets.builtin import FilterSelect
+from superset.widgets.builtin import FilterSelect, FilterTimeRange
 from superset.widgets.registry import registry
 from tests.unit_tests.widgets.series_widget import (
     series_widget,  # noqa: F401
@@ -246,6 +246,41 @@ def test_filter_select_column_enum_blank_on_access_denied(mocker) -> None:
     mocker.patch("superset.widgets.builtin.DatasetDAO.find_by_id", return_value=dataset)
 
     widget = registry.get("filter.select")
+    assert widget is not None
+    schema = widget.get_control_schema({"datasetId": 1}, None)
+
+    assert schema["properties"]["column"]["enum"] == []
+
+
+def test_filter_time_range_registered_and_accepted_by_the_filter_bar() -> None:
+    assert registry.get("filter.time_range") is FilterTimeRange
+    filter_bar = registry.get("filter.bar")
+    assert filter_bar is not None
+    assert "filter.time_range" in filter_bar.behavior.accepted_children
+
+
+def test_filter_time_range_column_enum_lists_temporal_columns(mocker) -> None:
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    dataset = MagicMock()
+    dataset.dttm_cols = ["order_date"]
+    dataset.filterable_column_names = ["country", "order_date"]
+    mocker.patch("superset.widgets.builtin.DatasetDAO.find_by_id", return_value=dataset)
+
+    widget = registry.get("filter.time_range")
+    assert widget is not None
+    schema = widget.get_control_schema({"datasetId": 1}, None)
+
+    assert schema["properties"]["column"]["enum"] == ["order_date"]
+    dataset.raise_for_access.assert_called_once()
+
+
+def test_filter_time_range_column_enum_blank_on_access_denied(mocker) -> None:
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    dataset = MagicMock()
+    dataset.raise_for_access.side_effect = SupersetSecurityException(mocker.MagicMock())
+    mocker.patch("superset.widgets.builtin.DatasetDAO.find_by_id", return_value=dataset)
+
+    widget = registry.get("filter.time_range")
     assert widget is not None
     schema = widget.get_control_schema({"datasetId": 1}, None)
 

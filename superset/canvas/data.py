@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, model_validator, ValidationError
 
 from superset.exceptions import QueryObjectValidationError
 from superset.widgets.controls import ColumnFilter, FilterScalar, parse_binding_filters
@@ -38,13 +38,24 @@ QUERY_OPERATOR = {"=": "=="}
 
 
 class RuntimeFilter(BaseModel):
-    """A filter value reaching the placement, as the canvas filter bus has it."""
+    """A filter value reaching the placement, as the canvas filter bus has it:
+    the values a ``filter.select`` picked, or the range a ``filter.time_range``
+    picked."""
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     dataset_id: int = Field(alias="datasetId")
     column: str = Field(min_length=1)
-    values: list[FilterScalar] = Field(max_length=10_000)
+    values: list[FilterScalar] = Field(default_factory=list, max_length=10_000)
+    time_range: str | None = Field(
+        default=None, alias="timeRange", min_length=1, max_length=255
+    )
+
+    @model_validator(mode="after")
+    def _values_or_time_range(self) -> RuntimeFilter:
+        if self.values and self.time_range is not None:
+            raise ValueError("A filter takes either values or a timeRange, not both")
+        return self
 
 
 class PlacementDataRequest(BaseModel):
@@ -101,7 +112,17 @@ def query_context_payload(
             clauses = having if fixed_filter.clause == "HAVING" else where
             clauses.append(f"({fixed_filter.sql})")
     for runtime in runtime_filters or []:
-        if runtime.dataset_id == binding["datasetId"] and runtime.values:
+        if runtime.dataset_id != binding["datasetId"]:
+            continue
+        if runtime.time_range is not None:
+            filters.append(
+                {
+                    "col": runtime.column,
+                    "op": "TEMPORAL_RANGE",
+                    "val": runtime.time_range,
+                }
+            )
+        elif runtime.values:
             filters.append({"col": runtime.column, "op": "IN", "val": runtime.values})
 
     def label(metric: Any) -> Any:

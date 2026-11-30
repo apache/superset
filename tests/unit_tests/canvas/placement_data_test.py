@@ -367,6 +367,52 @@ def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     ]
 
 
+def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
+    payload = query_context_payload(
+        BINDING,
+        [
+            RuntimeFilter(datasetId=13, column="order_date", timeRange="Last month"),
+            RuntimeFilter(datasetId=14, column="order_date", timeRange="Last year"),
+        ],
+    )
+
+    assert payload["queries"][0]["filters"] == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last month"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "runtime_filter",
+    [
+        pytest.param(
+            {"datasetId": 13, "column": "order_date", "timeRange": ""}, id="empty"
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "values": ["2024"],
+                "timeRange": "Last month",
+            },
+            id="both",
+        ),
+    ],
+)
+def test_rejects_malformed_time_range_filters(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    runtime_filter: dict[str, Any],
+) -> None:
+    response = client.post(
+        URL.format("chart"), json={"runtime_filters": [runtime_filter]}
+    )
+
+    assert response.status_code == 400
+    run_binding.assert_not_called()
+
+
 ADHOC_SUM = {
     "expressionType": "SIMPLE",
     "aggregate": "SUM",
