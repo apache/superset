@@ -43,7 +43,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from superset.utils import json
-from superset.utils.core import as_list, DTTM_ALIAS, get_column_name, get_metric_name
+from superset.utils.core import (
+    as_list,
+    DTTM_ALIAS,
+    get_column_name,
+    get_metric_name,
+    remove_duplicates,
+)
 
 # Keep this mapping identical to ``queryFieldAliases`` in
 # ``superset-ui-core/src/query/extractQueryFields.ts``.  It is the shared
@@ -1511,7 +1517,7 @@ def _table_queries(  # noqa: C901
                 else [metric_label]
             )
         ]
-        labels = list(dict.fromkeys(labels))
+        labels = remove_duplicates(labels)
         contribution = {
             "operation": "contribution",
             "options": {
@@ -1560,6 +1566,12 @@ def _table_queries(  # noqa: C901
         )
         query["row_offset"] = 0
 
+    # The summary row is a display feature: a CSV or Excel export skips its query so a
+    # plain export is one file (several queries are bundled into a zip). The all-records
+    # query stays: the contribution step uses it as the denominator for the percent
+    # metrics, so skipping it would compute them over only the exported rows. Mirrors
+    # the Table plugin's buildQuery.
+    is_file_export = form_data.get("result_format") in {"csv", "xlsx"}
     queries = [query]
     if form_data.get("percent_metric_calculation") == "all_records" and percent_metrics:
         all_records = dict(query)
@@ -1575,7 +1587,7 @@ def _table_queries(  # noqa: C901
             }
         )
         queries.append(all_records)
-    if form_data.get("show_totals") and metrics:
+    if not is_file_export and form_data.get("show_totals") and metrics:
         totals_aggregate = form_data.get("totals_aggregate")
         if totals_aggregate not in {"SUM", "AVG"}:
             totals_aggregate = None

@@ -162,6 +162,11 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
+# Whether agents may publish canvas drafts with commit_canvas_draft. With
+# False the tool is removed and agents hand drafts to people to publish from
+# the canvas page.
+MCP_CANVAS_AGENT_PUBLISH = True
+
 # Structured MCP tool output is opt-in because some clients and transport
 # bridges cannot handle outputSchema and structuredContent consistently. False
 # preserves the legacy text-only wire contract by removing both fields at the
@@ -196,6 +201,14 @@ MCP_STRUCTURED_OUTPUT_ENABLED = False
 # by the hook itself are caught and logged as a warning; they never affect
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
+
+# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
+# to enable RBAC-only behaviour for security providers which force to provide
+# a scope when requesting a token
+#
+# Example:
+#   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+MCP_IGNORED_SCOPES: set[str] = set()
 
 # =============================================================================
 # MCP Chart Plugin Filtering
@@ -255,10 +268,10 @@ MCP_JWT_DEBUG_ERRORS = False
 MCP_API_KEY_ENABLED: bool | None = None
 
 # URL surfaced to users when an API key is rejected, pointing them at the
-# place to create or rotate a key. Defaults to the FAB user profile page;
-# deployments that manage keys elsewhere can override this to point at their
-# own key-management UI without forking the auth code.
-MCP_API_KEY_CREATE_URL = "/profile/"
+# place to create or rotate a key. Defaults to the user info page, where API
+# keys are managed; deployments that manage keys elsewhere can override this to
+# point at their own key-management UI without forking the auth code.
+MCP_API_KEY_CREATE_URL = "/user_info/"
 
 # Accept Superset embedded guest tokens on the MCP transport (opt-in, default
 # False). Requires the EMBEDDED_SUPERSET flag and the shared core
@@ -422,14 +435,24 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     # non-read-only tool is added without also being added here.
     "excluded_tools": [
         "add_chart_to_existing_dashboard",
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "create_canvas",
+        "create_canvas_draft",
+        "delete_canvas_draft",
+        # Changes with every draft write; a cached read would be stale.
+        "get_canvas_draft",
+        "update_canvas",
         "apply_dashboard_filters",
         "create_dataset",
+        "create_dataset_column",
         "create_dataset_metric",
         "create_theme",
         "create_virtual_dataset",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
+        "delete_dataset_column",
         "delete_dataset_metric",
         "duplicate_dashboard",
         "execute_sql",
@@ -450,6 +473,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "update_chart_preview",
         "update_dashboard",
         "update_dataset",
+        "update_dataset_column",
         "update_dataset_metric",
     ],
 }
@@ -994,7 +1018,9 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_CANVAS_AGENT_PUBLISH": MCP_CANVAS_AGENT_PUBLISH,
         "MCP_STRUCTURED_OUTPUT_ENABLED": MCP_STRUCTURED_OUTPUT_ENABLED,
+        "MCP_IGNORED_SCOPES": set(MCP_IGNORED_SCOPES),
         "MCP_DISABLED_CHART_PLUGINS": MCP_DISABLED_CHART_PLUGINS,
         "MCP_CHART_PLUGIN_ENABLED_FUNC": MCP_CHART_PLUGIN_ENABLED_FUNC,
         "MCP_EMBEDDED_GUEST_AUTH_ENABLED": MCP_EMBEDDED_GUEST_AUTH_ENABLED,

@@ -22,6 +22,12 @@
         "description": "Enables experimental tabs UI for Alerts and Reports"
       },
       {
+        "name": "CANVAS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enables Canvas, the next generation of dashboards, and the Widget Framework it places: schema-driven, extension-delivered widgets and saved widget instances (SIPs: apache/superset#44989 and apache/superset#44875)"
+      },
+      {
         "name": "CHART_PLUGINS_EXPERIMENTAL",
         "default": false,
         "lifecycle": "development",
@@ -56,6 +62,12 @@
         "default": false,
         "lifecycle": "development",
         "description": "Enable Superset extensions for custom functionality without modifying core"
+      },
+      {
+        "name": "ENABLE_I18N_ASSET_TRANSLATIONS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enables translation of user-authored asset metadata (chart names, dashboard titles, axis/metric labels) via the configurable ``TRANSLATION_HOOK``. Only takes effect when more than one language is configured in ``LANGUAGES``. See SIP-161."
       },
       {
         "name": "FAB_API_KEY_ENABLED",
@@ -117,6 +129,12 @@
         "default": false,
         "lifecycle": "development",
         "description": "Enable Table V2 time comparison feature"
+      },
+      {
+        "name": "TABLE_V2_TREE_MODE_ENABLED",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Shows the Tree query mode in Table V2 (AG Grid table)"
       }
     ],
     "testing": [
@@ -190,6 +208,13 @@
         "description": "Enable dynamic plugin loading"
       },
       {
+        "name": "EMBEDDED_CREDENTIAL_FALLBACK",
+        "default": false,
+        "lifecycle": "testing",
+        "description": "Allow a database connection to carry a username with a password or key pair used only for embedded guest requests, while logged-in users continue to authenticate per-user via OAuth2. Requires EMBEDDED_SUPERSET.",
+        "category": "security"
+      },
+      {
         "name": "ENABLE_DASHBOARD_DOWNLOAD_WEBDRIVER_SCREENSHOT",
         "default": false,
         "lifecycle": "testing",
@@ -212,7 +237,7 @@
         "name": "ENABLE_VIEWERS",
         "default": false,
         "lifecycle": "testing",
-        "description": "Subject-based viewer access control for dashboards and charts. When enabled, resources can have explicit viewer Subject assignments.",
+        "description": "Subject-based viewer access control for dashboards and charts. When enabled, viewers can be assigned through the UI and API. A non-empty viewers list is always enforced, even when this flag is off (legacy DASHBOARD_RBAC roles are migrated into viewers); turning the flag off only blocks adding new viewers, while existing ones can still be removed.",
         "category": "security"
       },
       {
