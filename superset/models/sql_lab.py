@@ -191,7 +191,11 @@ class Query(
     @property
     def explorable_capabilities(self) -> ExplorableCapabilities:
         """Describe SQL operations, not saved metrics or compatibility discovery."""
-        return sql_capabilities(samples=self.supports_samples, drill_to_detail=True)
+        return sql_capabilities(
+            samples=self.supports_samples,
+            # Query omits the attribute; subclasses that set it keep their value.
+            drill_to_detail=getattr(self, "supports_drill_to_detail", True),
+        )
 
     @hybrid_property
     def duration(self) -> Optional[float]:

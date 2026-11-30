@@ -400,6 +400,18 @@ def test_query_data_keeps_its_legacy_wire_keys() -> None:
     ]
 
 
+def test_query_subclass_detail_refusal_survives_the_declaration() -> None:
+    """A subclass that refuses drill to detail keeps refusing it."""
+
+    class NoDetailQuery(Query):
+        supports_drill_to_detail: bool = False
+
+    declaration: ExplorableCapabilities | None = declared_capabilities(NoDetailQuery())
+    assert declaration is not None
+    assert ExplorableOperation.DRILL_TO_DETAIL not in declaration.supported
+    assert ExplorableOperation.SAMPLES in declaration.supported
+
+
 def test_operation_openapi_schema_matches_the_declared_vocabulary() -> None:
     """The optional additive list is documented without making it required."""
     doc: str = DatasourceRestApi.datasource_info.__doc__ or ""
