@@ -113,55 +113,70 @@ SERVER_SIDE_MODULES: dict[str, str] = {
     ),
 }
 
-# (path relative to superset/mcp_service, enclosing function, caught types)
+# (relative path, enclosing function, caught types, per-function handler index)
+# Handler indices are one-based in source order; exception parameters use zero.
 # -> why the exception text is a host-owned message for the caller.
-HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
+HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "dashboard_scope_sql.py",
         "scope_execute_sql_request",
         "SupersetSecurityException",
+        1,
     ): "access-denied message written by security_manager.raise_for_access",
     (
         "dashboard_scope.py",
         "intersect_time_ranges",
         "ValueError",
+        1,
     ): "host date parser validation of the caller's time range",
     (
         "dashboard/tool/manage_native_filters.py",
         "_validate_update_type_compat",
         "ValueError",
+        1,
     ): "native-filter type field validation of the caller's update",
     (
         "chart/schemas.py",
         "validate_roles_and_outputs",
         "ValueError",
+        1,
     ): "Bullet output-reference validation of the caller's order_by",
     (
         "chart/plugins/gantt.py",
         "canonical_column",
         "AmbiguousDatasetReferenceError",
+        1,
     ): "host resolver names the caller's ambiguous physical column",
     (
         "chart/plugins/gantt.py",
         "canonical_metric",
         "AmbiguousDatasetReferenceError",
+        1,
     ): "host resolver names the caller's ambiguous saved metric",
     (
         "chart/plugins/gantt.py",
         "build_query_dicts",
         "ValueError",
+        1,
     ): "host Gantt query-field validation before any database query",
     (
         "semantic_layer/tool/get_table.py",
         "_resolve_external_view",
         "SupersetSecurityException",
+        1,
     ): "access-denied message written by security_manager.raise_for_access",
     (
         "server.py",
         "_create_auth_provider",
         "Exception",
+        2,
     ): "startup-only operator guidance includes the exception class name, not its text",
-    ("dataset/tool/query_dataset.py", "_query_dataset", "ValueError"): (
+    (
+        "dataset/tool/query_dataset.py",
+        "_query_dataset",
+        "ValueError",
+        5,
+    ): (
         "text is returned only for a ValueError raised in "
         "superset.utils.date_parser, which describes the caller's time_range; "
         "any other ValueError gets the fixed message"
@@ -170,22 +185,35 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/validation/dataset_validator.py",
         "_build_ambiguous_reference_error",
         "parameter AmbiguousDatasetReferenceError",
+        0,
     ): "names the caller's ambiguous column reference and its dataset matches",
     (
         "chart/validation/schema_validator.py",
         "_enhance_validation_error",
         "parameter PydanticValidationError",
+        0,
     ): "pydantic validation messages for the caller's chart config",
     (
         "dataset/tool/create_dataset.py",
         "_classify_invalid_error",
         "parameter DatasetInvalidError",
+        0,
     ): "CreateDatasetCommand validation messages about the caller's input",
-    ("utils/schema_utils.py", "__init__", "parameter Exception"): (
+    (
+        "utils/schema_utils.py",
+        "__init__",
+        "parameter Exception",
+        0,
+    ): (
         "JSONParseError message: JSON parser position text about the caller's "
         "own argument string"
     ),
-    ("utils/validation.py", "validation_message", "parameter Exception"): (
+    (
+        "utils/validation.py",
+        "validation_message",
+        "parameter Exception",
+        0,
+    ): (
         "renders only field locations and fixed reasons from pydantic errors "
         "of the caller's arguments"
     ),
@@ -193,51 +221,61 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "canvas/tool/apply_canvas_draft_ops.py",
         "_apply_canvas_draft_ops_impl",
         "ValidationError",
+        1,
     ): "pydantic locations and messages for the caller's draft operations",
     (
         "canvas/tool/create_canvas.py",
         "_create_canvas_impl",
         "ValidationError",
+        1,
     ): "CanvasPostSchema validation messages about the caller's canvas",
     (
         "canvas/tool/create_canvas.py",
         "_create_canvas_impl",
         "CanvasInvalidError",
+        2,
     ): "CreateCanvasCommand validation messages about the caller's canvas",
     (
         "canvas/tool/get_canvas.py",
         "_get_canvas_impl",
         "DefinitionVersionError",
+        1,
     ): "fixed text naming the stored and supported definition versions",
     (
         "canvas/tool/get_canvas_data.py",
         "_load",
         "DefinitionVersionError",
+        2,
     ): "fixed text naming the stored and supported definition versions",
     (
         "canvas/tool/preview_widget.py",
         "_definition",
         "DefinitionVersionError",
+        2,
     ): "fixed text naming the stored and supported definition versions",
     (
         "canvas/tool/update_canvas.py",
         "_update_canvas_impl",
         "ValidationError",
+        1,
     ): "CanvasPutSchema validation messages about the caller's changes",
     (
         "canvas/tool/update_canvas.py",
         "_update_canvas_impl",
         "CanvasInvalidError",
+        2,
     ): "UpdateCanvasCommand validation messages about the caller's changes",
     (
         "chart/chart_utils.py",
         "validate_gantt_form_data",
         "ValidationError",
+        1,
     ): "pydantic validation messages for the merged Gantt config",
     (
         "chart/plugins/bullet.py",
         "_render_model_error",
         "BulletOutputError",
+        1,
     ): (
         "MCP exception raised by the Bullet resolvers with host text and a "
         "fixed error_type"
@@ -246,6 +284,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/plugins/bullet.py",
         "ascii_preview",
         "BulletOutputError",
+        1,
     ): (
         "MCP exception raised by the Bullet resolvers with host text and a "
         "fixed error_type"
@@ -254,11 +293,22 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/plugins/bullet.py",
         "post_map_validate",
         "ValueError",
+        1,
     ): "in-memory dataset column resolution naming the caller's column",
     (
         "chart/plugins/bullet.py",
         "sanitize_data_rows",
         "BulletOutputError",
+        1,
+    ): (
+        "MCP exception raised by the Bullet resolvers with host text and a "
+        "fixed error_type"
+    ),
+    (
+        "chart/plugins/bullet.py",
+        "sanitize_data_rows",
+        "BulletOutputError",
+        2,
     ): (
         "MCP exception raised by the Bullet resolvers with host text and a "
         "fixed error_type"
@@ -267,6 +317,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/plugins/bullet.py",
         "vega_lite_preview",
         "BulletOutputError",
+        1,
     ): (
         "MCP exception raised by the Bullet resolvers with host text and a "
         "fixed error_type"
@@ -275,11 +326,13 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/plugins/gantt.py",
         "normalize_column_refs",
         "ValidationError",
+        1,
     ): "pydantic validation messages for the host-built Gantt config",
     (
         "chart/plugins/geographic.py",
         "normalize_query_result",
         "ValueError",
+        1,
     ): (
         "host validators over in-memory result rows; TypeError and KeyError are"
         " handled separately"
@@ -288,61 +341,88 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/preview_utils.py",
         "_prepare_gauge_preview",
         "ValueError",
+        1,
     ): "Gauge control validation messages written by the MCP",
     (
         "chart/tool/delete_chart.py",
         "delete_chart",
         "ChartDeleteFailedReportsExistError",
+        3,
     ): "DeleteChartCommand text naming the alerts or reports that block the delete",
     (
         "chart/tool/get_chart_info.py",
         "_attach_dashboard_filters",
         "ChartNotOnDashboardError",
+        2,
     ): "MCP exception naming the chart and dashboard ids",
     (
         "chart/tool/get_chart_info.py",
         "_attach_dashboard_filters",
         "DashboardNotFoundError",
+        1,
     ): "fixed not-found text for the requested dashboard id",
     (
         "chart/tool/get_chart_info.py",
         "_attach_dashboard_filters",
         "SupersetSecurityException",
+        3,
     ): "access-denied text from security_manager.raise_for_access",
     (
         "chart/tool/update_chart.py",
         "_validate_update_against_dataset",
         "GanttSemanticNormalizationError",
+        1,
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart.py",
         "_validate_update_against_dataset",
         "ValueError",
+        2,
     ): "wraps only the chart plugin's validate_merged_form_data",
     (
         "chart/tool/update_chart.py",
         "_validate_update_against_semantic_view",
         "ValueError",
+        1,
     ): "wraps only the chart plugin's validate_merged_form_data",
     (
         "chart/tool/update_chart.py",
         "update_chart",
         "GanttSemanticNormalizationError",
+        3,
+    ): "Gantt column-role validation text written by the MCP",
+    (
+        "chart/tool/update_chart.py",
+        "update_chart",
+        "GanttSemanticNormalizationError",
+        6,
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart.py",
         "update_chart",
         "ValueError",
+        2,
     ): "wraps only the chart plugin's resolve_update_config",
     (
         "chart/tool/update_chart_preview.py",
         "update_chart_preview",
         "GanttSemanticNormalizationError",
+        7,
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart_preview.py",
         "update_chart_preview",
         "ValueError",
+        1,
+    ): (
+        "wraps only the chart plugin's resolve_update_config and "
+        "validate_merged_form_data"
+    ),
+    (
+        "chart/tool/update_chart_preview.py",
+        "update_chart_preview",
+        "ValueError",
+        3,
     ): (
         "wraps only the chart plugin's resolve_update_config and "
         "validate_merged_form_data"
@@ -351,11 +431,13 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "chart/validation/pipeline.py",
         "validate_request_with_warnings",
         "GanttSemanticNormalizationError",
+        1,
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/validation/pipeline.py",
         "validate_request_with_warnings",
         "ValueError",
+        2,
     ): (
         "column canonicalization raises only AmbiguousDatasetReferenceError "
         "with host text"
@@ -364,6 +446,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "dashboard/tool/apply_dashboard_filters.py",
         "apply_dashboard_filters",
         "_FilterApplyError",
+        1,
     ): (
         "tool-internal exception raised with text built from the request and "
         "the dashboard's filter config"
@@ -372,11 +455,13 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "dashboard/tool/delete_dashboard.py",
         "delete_dashboard",
         "DashboardDeleteFailedReportsExistError",
+        4,
     ): "DeleteDashboardCommand text naming the alerts or reports that block the delete",
     (
         "dashboard/tool/manage_dashboard_markdown.py",
         "manage_dashboard_markdown",
         "_ComponentOperationError",
+        2,
     ): (
         "tool-internal exception raised with text built from component ids and "
         "tab names"
@@ -385,161 +470,193 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "dashboard/tool/manage_native_filters.py",
         "manage_native_filters",
         "DashboardInvalidError",
+        5,
     ): "UpdateDashboardCommand validation messages written by Superset",
     (
         "dashboard/tool/manage_native_filters.py",
         "manage_native_filters",
         "TagForbiddenError",
+        4,
     ): "validate_tags permission text",
     (
         "dashboard/tool/manage_native_filters.py",
         "manage_native_filters",
         "_FilterValidationError",
+        1,
     ): "tool-internal exception raised with text built from filter fields and types",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "MarshmallowValidationError",
+        1,
     ): "validate_css text for the caller's CSS",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "TagForbiddenError",
+        3,
     ): "validate_tags permission text",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "TagNotFoundValidationError",
+        4,
     ): "validate_tags text naming the missing tag id",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "ValueError",
+        2,
     ): "the tool's own metadata clash check",
     (
         "dataset/tool/create_dataset.py",
         "create_dataset",
         "DatasetSoftDeletedTwinExistsError",
+        1,
     ): "CreateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "dataset/tool/create_dataset_column.py",
         "create_dataset_column",
         "DatasetInvalidError",
+        5,
     ): "UpdateDatasetCommand validation messages about the caller's update",
     (
         "dataset/tool/create_dataset_column.py",
         "create_dataset_column",
         "DatasetSoftDeletedTwinExistsError",
+        4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "dataset/tool/create_dataset_metric.py",
         "create_dataset_metric",
         "DatasetInvalidError",
+        5,
     ): "UpdateDatasetCommand validation messages about the caller's update",
     (
         "dataset/tool/create_dataset_metric.py",
         "create_dataset_metric",
         "DatasetSoftDeletedTwinExistsError",
+        4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "dataset/tool/create_virtual_dataset.py",
         "create_virtual_dataset",
         "DatasetInvalidError",
+        2,
     ): "create/update dataset command validation messages about the caller's input",
     (
         "dataset/tool/create_virtual_dataset.py",
         "create_virtual_dataset",
         "DatasetSoftDeletedTwinExistsError",
+        1,
     ): "CreateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "dataset/tool/delete_dataset_metric.py",
         "delete_dataset_metric",
         "DatasetInvalidError",
+        5,
     ): "UpdateDatasetCommand validation messages about the caller's update",
     (
         "dataset/tool/delete_dataset_metric.py",
         "delete_dataset_metric",
         "DatasetSoftDeletedTwinExistsError",
+        4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "dataset/tool/update_dataset.py",
         "update_dataset",
         "DatasetInvalidError",
+        7,
     ): "UpdateDatasetCommand validation messages about the caller's update",
     (
         "dataset/tool/update_dataset_column.py",
         "update_dataset_column",
         "DatasetInvalidError",
+        5,
     ): "UpdateDatasetCommand validation messages about the caller's update",
     (
         "dataset/tool/update_dataset_column.py",
         "update_dataset_column",
         "DatasetSoftDeletedTwinExistsError",
+        4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "dataset/tool/update_dataset_metric.py",
         "update_dataset_metric",
         "DatasetInvalidError",
+        5,
     ): "UpdateDatasetCommand validation messages about the caller's update",
     (
         "dataset/tool/update_dataset_metric.py",
         "update_dataset_metric",
         "DatasetSoftDeletedTwinExistsError",
+        4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
         "semantic_layer/tool/get_compatible_dimensions.py",
         "_resolve_compatible_dimensions",
         "AmbiguousDimensionError",
+        2,
     ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/get_compatible_dimensions.py",
         "_resolve_compatible_dimensions",
         "SupersetSecurityException",
+        1,
     ): "access-denied text from SemanticView.raise_for_access",
     (
         "semantic_layer/tool/get_compatible_metrics.py",
         "_resolve_compatible_metrics",
         "AmbiguousDimensionError",
+        2,
     ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/get_compatible_metrics.py",
         "_resolve_compatible_metrics",
         "SupersetSecurityException",
+        1,
     ): "access-denied text from SemanticView.raise_for_access",
     (
         "semantic_layer/tool/list_metrics.py",
         "_collect_external_metrics",
         "AmbiguousDimensionError",
+        2,
     ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/list_metrics.py",
         "list_metrics",
         "SupersetSecurityException",
+        1,
     ): "access-denied text from SemanticView.raise_for_access",
     (
         "sql_lab/tool/execute_sql.py",
         "execute_sql",
         "SupersetSecurityException",
+        1,
     ): "access-denied text from security_manager.raise_for_access",
     (
         "theme/tool/create_theme.py",
         "create_theme",
         "(TypeError, json.JSONDecodeError)",
+        1,
     ): "json.loads position text about the caller's own json_data",
     (
         "theme/tool/create_theme.py",
         "create_theme",
         "ThemeInvalidError",
+        3,
     ): "CreateThemeCommand validation messages about the caller's input",
     (
         "theme/tool/create_theme.py",
         "create_theme",
         "ValidationError",
+        2,
     ): "theme schema validation messages about the caller's config",
     (
         "utils/schema_utils.py",
         "field_validation_error",
         "ValueError",
+        2,
     ): (
         "wraps pydantic validators of caller input; the formatter in "
         "utils/validation.py renders fixed reasons"
@@ -548,11 +665,13 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "utils/validation.py",
         "_chart_config_union_marker",
         "ValidationError",
+        1,
     ): "validates a constant diagnostic input and returns only a union location label",
     (
         "widgets/tool/get_widget_control_schema.py",
         "_get_widget_control_schema_impl",
         "SchemaPathError",
+        1,
     ): "names the caller's unresolvable control-schema path segment",
 }
 
@@ -564,15 +683,16 @@ class Finding:
     function: str
     caught: str
     source: str
+    handler: int = 0
 
     @property
-    def key(self) -> tuple[str, str, str]:
-        return (self.path, self.function, self.caught)
+    def key(self) -> tuple[str, str, str, int]:
+        return (self.path, self.function, self.caught, self.handler)
 
     def __str__(self) -> str:
         return (
             f"{self.path}:{self.line} in {self.function} "
-            f"(except {self.caught}): {self.source}"
+            f"(except {self.caught}, handler {self.handler}): {self.source}"
         )
 
 
@@ -753,7 +873,11 @@ def scan_source(
     findings: list[Finding] = []
 
     def collect(
-        body: list[ast.stmt], names: set[str], function: str, caught: str
+        body: list[ast.stmt],
+        names: set[str],
+        function: str,
+        caught: str,
+        handler: int,
     ) -> None:
         seen: set[int] = set()
         for statement in body:
@@ -769,19 +893,36 @@ def scan_source(
                         function=function,
                         caught=caught,
                         source=ast.unparse(leak),
+                        handler=handler,
                     )
                 )
+
+    handler_counts: dict[str, int] = {}
+    handler_indices: dict[int, int] = {}
+    for handler_node in sorted(
+        (node for node in ast.walk(tree) if isinstance(node, ast.ExceptHandler)),
+        key=lambda node: node.lineno,
+    ):
+        owner = owners.get(id(handler_node), "<module>")
+        handler_counts[owner] = handler_counts.get(owner, 0) + 1
+        handler_indices[id(handler_node)] = handler_counts[owner]
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler) and node.name:
             caught = ast.unparse(node.type) if node.type else "BaseException"
-            collect(node.body, {node.name}, owners.get(id(node), "<module>"), caught)
+            collect(
+                node.body,
+                {node.name},
+                owners.get(id(node), "<module>"),
+                caught,
+                handler_indices[id(node)],
+            )
         elif (
             isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name not in TEXT_FUNCTIONS
         ):
             for name, annotation in _exception_parameters(node, namespace).items():
-                collect(node.body, {name}, node.name, f"parameter {annotation}")
+                collect(node.body, {name}, node.name, f"parameter {annotation}", 0)
     return findings
 
 
@@ -883,3 +1024,29 @@ def test_scanner_checks_functions_that_take_an_exception() -> None:
     findings = scan_source(source, "example.py")
     assert [finding.function for finding in findings] == ["to_error"]
     assert findings[0].caught == "parameter ValueError"
+
+
+def test_allowlist_rejects_second_same_type_handler() -> None:
+    """An approved canvas handler must not approve a later same-type handler."""
+    path = "canvas/tool/create_canvas.py"
+    tree = ast.parse((MCP_ROOT / path).read_text(encoding="utf-8"))
+    function = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_create_canvas_impl"
+    )
+    extra_handler = ast.parse(
+        "try:\n"
+        "    pass\n"
+        "except CanvasInvalidError as ex:\n"
+        '    return {"error": f"Unexpected: {ex}"}\n'
+    ).body[0]
+    function.body.append(extra_handler)
+    findings = scan_source(ast.unparse(tree), path)
+    unexpected = [
+        finding for finding in findings if finding.key not in HOST_MESSAGE_HANDLERS
+    ]
+    assert len(unexpected) == 1
+    assert unexpected[0].caught == "CanvasInvalidError"
+    assert unexpected[0].function == "_create_canvas_impl"
+    assert unexpected[0].source == "{ex}"
