@@ -571,7 +571,10 @@ class ImportV1DatasetSchema(Schema):
     metrics = fields.List(fields.Nested(ImportV1MetricSchema))
     version = fields.String(required=True)
     database_uuid = fields.UUID(required=True)
-    data = fields.URL()
+    # Dataset import fetches remote data through http/https openers only, so
+    # constrain the accepted schemes here to match (the default also admits
+    # ftp/ftps).
+    data = fields.URL(schemes={"http", "https"})
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     external_url = fields.String(allow_none=True)
     normalize_columns = fields.Boolean(load_default=False)
