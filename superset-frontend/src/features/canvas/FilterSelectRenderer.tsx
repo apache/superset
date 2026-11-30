@@ -22,7 +22,11 @@ import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select } from '@superset-ui/core/components';
-import type { SelectFilterValue } from './echarts/chartData';
+import {
+  datasourceOf,
+  type DataSource,
+  type SelectFilterValue,
+} from './echarts/chartData';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
@@ -39,15 +43,30 @@ const Wrapper = styled.div`
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
 
+/** The column values endpoint for `column` of `source`, if it has one. */
+function valuesEndpoint(
+  source: DataSource,
+  column: string,
+): string | undefined {
+  const datasource = datasourceOf(source);
+  if (!datasource || !column) return undefined;
+  const [id, type] = datasource.split('__');
+  const version = source.semanticSelectionVersion;
+  const query = version
+    ? `?semantic_selection_version=${encodeURIComponent(version)}`
+    : '';
+  return `/api/v1/datasource/${type}/${id}/column/${encodeURIComponent(column)}/values/${query}`;
+}
+
 function FilterSelect({
-  datasetId,
+  source,
   column,
   props,
   refreshKey,
   setFilterValue,
   canvasId,
   nodeId,
-}: CanvasRendererProps & { datasetId: number; column: string }) {
+}: CanvasRendererProps & { source: DataSource; column: string }) {
   const draftToken = useContext(CanvasDraftContext);
   const versionUuid = useContext(CanvasVersionContext);
   const log = useCanvasLogger(canvasId, {
@@ -72,11 +91,10 @@ function FilterSelect({
     setFetched(previous =>
       previous.key === optionsKey ? previous : { key: optionsKey, values: [] },
     );
-    if (staticOptions.length || !datasetId || !column) return undefined;
+    const endpoint = valuesEndpoint(source, column);
+    if (staticOptions.length || !endpoint) return undefined;
     let cancelled = false;
-    SupersetClient.get({
-      endpoint: `/api/v1/datasource/table/${datasetId}/column/${encodeURIComponent(column)}/values/`,
-    })
+    SupersetClient.get({ endpoint })
       .then(({ json }) => {
         if (!cancelled) {
           setFetched({
@@ -109,7 +127,13 @@ function FilterSelect({
 
   const publish = (values: string[]) => {
     const value: SelectFilterValue | null = values.length
-      ? { datasetId, column, values }
+      ? {
+          ...(source.datasetId
+            ? { datasetId: source.datasetId }
+            : { semanticViewId: source.semanticViewId }),
+          column,
+          values,
+        }
       : null;
     setFilterValue(value);
   };
@@ -155,27 +179,36 @@ function FilterSelect({
   );
 }
 
+/** The filter's source, with only the id it queries. */
+function sourceOf(props: Record<string, unknown> | undefined): DataSource {
+  const datasetId = Number(props?.datasetId);
+  if (datasetId > 0) return { datasetId };
+  const semanticViewId = Number(props?.semanticViewId);
+  const version = props?.semanticSelectionVersion;
+  return {
+    semanticViewId,
+    ...(typeof version === 'string'
+      ? { semanticSelectionVersion: version }
+      : {}),
+  };
+}
+
 /**
- * A multi-select over one dataset column. Its value reaches the widgets in
- * its scope as `{datasetId, column, values}`, or clears when nothing is
- * selected.
+ * A multi-select over one dataset column or semantic view dimension. Its
+ * value reaches the widgets in its scope as `{datasetId, column, values}`
+ * (`semanticViewId` for a semantic view), or clears when nothing is selected.
  */
 export default function FilterSelectRenderer(widget: CanvasRendererProps) {
-  const datasetId = Number(widget.props?.datasetId);
+  const source = sourceOf(widget.props);
   const column =
     typeof widget.props?.column === 'string' ? widget.props.column : '';
   const sourceKey = JSON.stringify([
     widget.canvasId,
     widget.nodeId,
-    datasetId,
+    source,
     column,
   ]);
   return (
-    <FilterSelect
-      key={sourceKey}
-      {...widget}
-      datasetId={datasetId}
-      column={column}
-    />
+    <FilterSelect key={sourceKey} {...widget} source={source} column={column} />
   );
 }

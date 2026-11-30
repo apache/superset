@@ -1057,6 +1057,38 @@ def test_binding_a_dataset_the_user_cannot_read_is_refused(mocker: Any) -> None:
             _apply_bound(empty_definition(), op)
 
 
+def test_binding_a_semantic_view_the_user_cannot_read_is_refused(
+    mocker: Any,
+) -> None:
+    datasets = mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views",
+        side_effect=lambda ids: set(ids),
+    )
+    binding = {"dataBinding": {"semanticViewId": 9}}
+
+    with pytest.raises(OperationError, match="semantic view 9"):
+        _apply_bound(
+            empty_definition(), {"op": "add", "widgetType": "bound", "props": binding}
+        )
+    datasets.assert_called_once_with(set())
+
+
+def test_every_semantic_view_is_unreadable_while_semantic_layers_are_off(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import unreadable_semantic_views
+
+    mocker.patch(
+        "superset.semantic_layers.access.is_semantic_layers_enabled",
+        return_value=False,
+    )
+
+    assert unreadable_semantic_views([3, 4]) == {3, 4}
+
+
 def test_editing_a_widget_bound_by_someone_else_needs_no_dataset_access(
     mocker: Any,
 ) -> None:

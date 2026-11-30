@@ -166,6 +166,34 @@ test.each([
   },
 );
 
+test('lists and publishes the values of a semantic view dimension', async () => {
+  const get = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue(response(['north', 'south']));
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{
+        semanticViewId: 4,
+        semanticSelectionVersion: 'v 2',
+        column: 'region',
+        defaultSelection: ['north'],
+      }}
+    />,
+  );
+
+  await screen.findByRole('option', { name: 'south' });
+  expect(get).toHaveBeenCalledWith({
+    endpoint:
+      '/api/v1/datasource/semantic_view/4/column/region/values/?semantic_selection_version=v%202',
+  });
+  expect(widget.setFilterValue).toHaveBeenCalledWith({
+    semanticViewId: 4,
+    column: 'region',
+    values: ['north'],
+  });
+});
+
 test('preserves selection on prop edits and applies defaults on a new source', () => {
   const initial = {
     ...widget,

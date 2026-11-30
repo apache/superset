@@ -23,7 +23,7 @@ import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown, Tabs, Typography } from '@superset-ui/core/components';
 import { registerWidgetRenderer } from 'src/core';
 import EchartsRenderer from './echarts/EchartsRenderer';
-import type { DataBinding } from './echarts/chartData';
+import { datasourceOf, type DataBinding } from './echarts/chartData';
 import { renderTemplate } from './markdownTemplate';
 import { MetricTileRenderer, TableRenderer } from './dataRenderers';
 import { useWidgetRows } from './useWidgetRows';
@@ -202,7 +202,7 @@ const MarkdownRenderer = (widget: Props) => {
           source={
             error
               ? `${t('Data unavailable')}: ${error}`
-              : binding?.datasetId
+              : datasourceOf(binding)
                 ? renderTemplate(content, rows)
                 : content
           }

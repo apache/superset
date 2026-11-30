@@ -125,6 +125,22 @@ def test_returns_rows_and_the_query_that_ran(
     can_view_query.assert_any_call("can_view_query", "Dashboard")
 
 
+def test_runs_a_placement_bound_to_a_semantic_view(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    widget_types: FakeResolver,
+) -> None:
+    binding = {"semanticViewId": 4, "metrics": ["revenue"]}
+    widget_types.props["chart-1"] = {"dataBinding": binding}
+
+    response = client.post(URL.format("chart"), json={})
+
+    assert response.status_code == 200
+    assert run_binding.call_args.args[0] == binding
+
+
 def test_the_query_needs_view_query(
     client: Any,
     full_api_access: None,
@@ -202,12 +218,26 @@ def test_without_dataset_access(
     assert client.post(URL.format("chart"), json={}).status_code == 403
 
 
+@pytest.mark.parametrize(
+    "runtime_filter",
+    [
+        pytest.param({"datasetId": 13, "column": "", "values": "FR"}, id="shape"),
+        pytest.param({"column": "country", "values": ["FR"]}, id="no-source"),
+        pytest.param(
+            {"datasetId": 13, "semanticViewId": 4, "column": "c", "values": ["FR"]},
+            id="two-sources",
+        ),
+    ],
+)
 def test_rejects_malformed_filters(
-    client: Any, full_api_access: None, canvas: Any, run_binding: MagicMock
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    runtime_filter: dict[str, Any],
 ) -> None:
     response = client.post(
-        URL.format("chart"),
-        json={"runtime_filters": [{"datasetId": 13, "column": "", "values": "FR"}]},
+        URL.format("chart"), json={"runtime_filters": [runtime_filter]}
     )
 
     assert response.status_code == 400
@@ -482,6 +512,36 @@ def test_rejects_malformed_time_range_filters(
 
     assert response.status_code == 400
     run_binding.assert_not_called()
+
+
+def test_a_semantic_view_binding_queries_the_view() -> None:
+    payload = query_context_payload(
+        {
+            "semanticViewId": 4,
+            "semanticSelectionVersion": "v2",
+            "metrics": ["revenue"],
+            "dimensions": ["country"],
+        },
+        [
+            RuntimeFilter(semanticViewId=4, column="country", values=["FR"]),
+            # Same id, other kind of source: not this binding's.
+            RuntimeFilter(datasetId=4, column="country", values=["DE"]),
+        ],
+    )
+
+    assert payload["datasource"] == {"id": 4, "type": "semantic_view"}
+    query = payload["queries"][0]
+    assert query["filters"] == [{"col": "country", "op": "IN", "val": ["FR"]}]
+    assert query["extras"] == {"semantic_selection_version": "v2"}
+
+
+def test_a_dataset_binding_ignores_semantic_view_filters() -> None:
+    payload = query_context_payload(
+        BINDING, [RuntimeFilter(semanticViewId=13, column="country", values=["FR"])]
+    )
+
+    assert payload["datasource"] == {"id": 13, "type": "table"}
+    assert payload["queries"][0]["filters"] == []
 
 
 ADHOC_SUM = {
@@ -888,3 +948,12 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     assert (
         exc_info.value.error.errors[0].error_type == SupersetErrorType.INVALID_SQL_ERROR
     )
+
+
+def test_a_semantic_view_while_semantic_layers_are_off_is_a_missing_source() -> None:
+    from superset.canvas.query_errors import canvas_query_error
+    from superset.semantic_layers.access import SemanticLayersDisabledError
+
+    error = canvas_query_error(SemanticLayersDisabledError())
+
+    assert (error.status, error.reason) == (404, "missing_datasource")

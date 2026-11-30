@@ -38,6 +38,7 @@ from superset.exceptions import (
     SupersetErrorsException,
     SupersetSecurityException,
 )
+from superset.semantic_layers.access import SemanticLayersDisabledError
 from superset.utils.error_sanitization import (
     GENERIC_ACCESS_MESSAGE,
     GENERIC_ERROR_MESSAGE,
@@ -85,7 +86,9 @@ def canvas_query_error(error: Exception) -> CanvasQueryError:
     entering this adapter. Unknown query failures remain server errors, with a
     fixed public message rather than arbitrary exception details.
     """
-    if isinstance(error, DatasourceNotFound):
+    # A semantic view while semantic layers are disabled is as absent as a
+    # deleted dataset.
+    if isinstance(error, (DatasourceNotFound, SemanticLayersDisabledError)):
         return CanvasQueryError(
             404, "QueryError", "Datasource does not exist", reason="missing_datasource"
         )

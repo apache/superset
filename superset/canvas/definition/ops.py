@@ -37,6 +37,7 @@ from pydantic import ValidationError
 from superset_core.canvas import GridPlacement, StoredWidget, WidgetResolver
 from superset_core.widgets import PropsVersionError, Widget
 
+from superset.canvas.data import SEMANTIC_VIEW, Source, SOURCE_KEYS, TABLE
 from superset.canvas.definition.grid import place_index, swap_places
 from superset.canvas.definition.pending import PendingWidgetResolver
 from superset.canvas.definition.placements import (
@@ -131,22 +132,25 @@ def current_props(
     return widget.normalize_control_values(upgraded)
 
 
-def bound_datasets(props: dict[str, Any]) -> dict[int, tuple[str, ...]]:
+def bound_sources(props: dict[str, Any]) -> dict[Source, tuple[str, ...]]:
     """
-    The datasets ``props`` query, by id, with where each is named.
+    The datasets and semantic views ``props`` query, with where each is named.
 
-    Raises ``ValueError`` for a ``datasetId`` that isn't a plain integer: the
-    data path would still run ``17.0`` or ``"17"`` as dataset 17, so letting
-    one through here would skip the access check for it.
+    Raises ``ValueError`` for an id that isn't a plain integer: the data path
+    would still run ``17.0`` or ``"17"`` as source 17, so letting one through
+    here would skip the access check for it.
     """
-    bound: dict[int, tuple[str, ...]] = {}
+    bound: dict[Source, tuple[str, ...]] = {}
     for path, source in (((), props), (("dataBinding",), props.get("dataBinding"))):
-        value = source.get("datasetId") if isinstance(source, dict) else None
-        if value is None:
+        if not isinstance(source, dict):
             continue
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError(f"datasetId must be an integer, not {value!r}")
-        bound.setdefault(value, (*path, "datasetId"))
+        for key, source_type in SOURCE_KEYS.items():
+            value = source.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"{key} must be an integer, not {value!r}")
+            bound.setdefault(Source(source_type, value), (*path, key))
     return bound
 
 
@@ -171,11 +175,36 @@ def unreadable_datasets(dataset_ids: Iterable[int]) -> set[int]:
     }
 
 
+def unreadable_semantic_views(view_ids: Iterable[int]) -> set[int]:
+    """Those of ``view_ids`` that don't exist or the current user can't read.
+
+    All of them while semantic layers are disabled: the data path refuses a
+    semantic view then too.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.exceptions import SupersetSecurityException
+    from superset.semantic_layers.access import is_semantic_layers_enabled
+    from superset.semantic_layers.models import SemanticView
+
+    wanted = set(view_ids)
+    if not wanted or not is_semantic_layers_enabled():
+        return wanted
+    readable: set[int] = set()
+    for view in db.session.query(SemanticView).filter(SemanticView.id.in_(wanted)):
+        try:
+            view.raise_for_access()
+        except SupersetSecurityException:
+            continue
+        readable.add(view.id)
+    return wanted - readable
+
+
 def newly_unreadable(
     props: dict[str, Any], previous: dict[str, Any] | None
-) -> dict[int, tuple[str, ...]]:
+) -> dict[Source, tuple[str, ...]]:
     """
-    Datasets ``props`` binds that the user can't read, unless only the title
+    Sources ``props`` binds that the user can't read, unless only the title
     changed from ``previous``.
 
     Every other prop counts as part of the binding: its metrics and filters are
@@ -183,12 +212,23 @@ def newly_unreadable(
     decides where the rows end up. Someone retitling a widget another editor
     bound doesn't need access to its dataset.
     """
-    bound = bound_datasets(props)
+    bound = bound_sources(props)
     if not bound or (
         previous is not None and _without_title(props) == _without_title(previous)
     ):
         return {}
-    return {dataset_id: bound[dataset_id] for dataset_id in unreadable_datasets(bound)}
+    ids = {
+        source_type: {source.id for source in bound if source.type == source_type}
+        for source_type in (TABLE, SEMANTIC_VIEW)
+    }
+    denied = {
+        *(Source(TABLE, i) for i in unreadable_datasets(ids[TABLE])),
+        *(
+            Source(SEMANTIC_VIEW, i)
+            for i in unreadable_semantic_views(ids[SEMANTIC_VIEW])
+        ),
+    }
+    return {source: bound[source] for source in denied}
 
 
 def _without_title(props: dict[str, Any]) -> dict[str, Any]:
@@ -245,8 +285,8 @@ def entity_props(
         raise WidgetContentError(
             "props",
             {
-                pointer("props", *path): ["unknown dataset, or no access to it"]
-                for path in denied.values()
+                pointer("props", *path): [f"unknown {source.noun}, or no access to it"]
+                for source, path in denied.items()
             },
         )
     return upgraded, widget.schema_version
@@ -664,7 +704,7 @@ class _Applier:
     def check_bindings(props: dict[str, Any], previous: dict[str, Any] | None) -> None:
         if denied := newly_unreadable(props, previous):
             raise ValueError(
-                f"unknown dataset {min(denied)}, or no access to it",
+                f"unknown {min(denied).label}, or no access to it",
             )
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:
