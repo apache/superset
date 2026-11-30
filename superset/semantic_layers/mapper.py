@@ -1002,7 +1002,7 @@ def _convert_query_object_filter(
 
     dimension = all_dimensions[col]
 
-    raw_value: QueryFilterValues | None = filter_["val"]
+    raw_value: QueryFilterValues | None = filter_.get("val")
     dimension, raw_value = _resolve_filter_grain(
         dimension, raw_value, filter_.get("grain"), view_dimensions
     )

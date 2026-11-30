@@ -669,6 +669,33 @@ def test_convert_query_object_filter_is_null(mock_datasource: MagicMock) -> None
     }
 
 
+def test_convert_query_object_filter_is_null_missing_val_key(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    IS_NULL/IS_NOT_NULL filter clauses may omit the "val" key entirely
+    (rather than setting it to None). This must not raise a KeyError.
+    """
+    all_dimensions = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    filter_: ValidatedQueryObjectFilterClause = {
+        "op": FilterOperator.IS_NULL.value,
+        "col": "region",
+    }
+
+    result = _convert_query_object_filter(filter_, all_dimensions)
+
+    assert result == {
+        Filter(
+            type=PredicateType.WHERE,
+            column=all_dimensions["region"],
+            operator=Operator.IS_NULL,
+            value=None,
+        )
+    }
+
+
 def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None:
     """
     Test basic filter extraction from query object.
