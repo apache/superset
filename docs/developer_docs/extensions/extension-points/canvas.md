@@ -78,11 +78,11 @@ from superset_core.widgets import BindingRequest, Widget, WidgetBinding, widget
 class Board(Widget):
     @classmethod
     def build_bindings(cls, request: BindingRequest) -> list[WidgetBinding] | None:
-        content = load_content(request.props["contentId"], request.canvas_version)
+        content = load_content(request.props["contentVersion"])
         return [WidgetBinding(name, binding) for name, binding in content.items()]
 ```
 
-- **What it gets.** `BindingRequest` says where the host read the widget, all of which the host has checked the caller may read: the canvas and placement (both `None` for a saved widget on its own), the saved widget's UUID, its props, the caller's canvas draft when the placement came from it, and `canvas_version`, the UUID of the canvas version the placement came from when the page previews one (`X-Canvas-Version`; `getActiveCanvas().previewedVersion` on the frontend), which only the canvas's editors can read. A draft wins over a version, and `canvas_version` is then `None`. The caller's only input is the runtime filters, which the host applies to the bindings.
+- **What it gets.** `BindingRequest` says where the host read the widget, all of which the host has checked the caller may read: the canvas and placement (both `None` for a saved widget on its own), the saved widget's UUID, and its props as stored there: in the caller's draft of the canvas when the placement came from it, otherwise on the saved widget, which a previewed canvas version (`X-Canvas-Version`) places too, since widgets aren't versioned. A type whose props refer to content it stores elsewhere, such as an immutable version of it, reads that reference from the props, so the canvas's undo, redo, discard and publish carry it. The caller's only input is the runtime filters, which the host applies to the bindings.
 - **What it returns.** A binding has the shape of a `dataBinding`: `datasetId`, `metrics`, `dimensions`, `filters`, `orderBy` and `rowLimit`. Each is answered as the dataset of its name, so names must be unique. Return `None` to keep the host's default.
 - **What the host checks.** Every binding a type builds is checked as a stored one is when it is written, before any of them runs: it must be a valid `dataBinding` with a plain integer `datasetId`, and the caller must be able to read its dataset. A binding without a `datasetId` isn't bound yet and is left out. A request runs at most `CANVAS_WIDGET_MAX_BINDINGS` bindings (20 by default), and Superset's row limits clamp a binding's own. A type that breaks these rules fails the request with a server error. The bindings then run as the caller, narrowed by the runtime filters on their datasets: a widget type decides what its widgets query, never who may read their data.
 
