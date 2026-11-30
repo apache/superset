@@ -1754,7 +1754,7 @@ _DASHBOARD_RANGE = "2004-01-01 : 2005-01-01"
 def test_custom_sql_axis_is_not_bounded_on_the_main_datetime_column(
     filters: list[dict[str, Any]], expected: list[tuple[str, str]]
 ) -> None:
-    """The main datetime column keeps its saved range; the axis column takes ours."""
+    """The main datetime column is not inferred; a saved range on it takes ours."""
     axis: dict[str, str] = {"sqlExpression": "DATE(created_at)", "label": "day"}
     query = _create(
         {

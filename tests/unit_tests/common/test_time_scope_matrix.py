@@ -893,6 +893,32 @@ def test_comparison_whitelist_fires_without_a_label_bound(app_context: None) -> 
     )
 
 
+def test_comparison_on_the_axis_expression_bounds_no_axis_label(
+    app_context: None,
+) -> None:
+    """A comparison whose only compared filter is on the Custom SQL axis.
+
+    That filter carries the range on the axis expression, not on the column it
+    reads, so the comparison has no axis column to bound by granularity. The
+    x-axis label must not take its place: as granularity, a Custom SQL label
+    turns into the main datetime column, which the main query does not bound.
+    """
+    axis = AXES["DATE(created_at)"]
+    case = Case(axis, "none", (None, None, None), "native", False)
+    case.extra["query"] = {
+        "filters": [{"col": axis.columns()[0], "op": TR, "val": NF}],
+    }
+    context = create(case)
+    query_object = context.queries[0]
+    dataset = context.datasource
+    assert query_object.granularity is None
+    assert bounded_columns(query_object, dataset) == {  # type: ignore[arg-type]
+        "x",
+        "DATE(created_at)",
+    }
+    assert check_comparison(case, query_object, dataset) == []  # type: ignore[arg-type]
+
+
 def test_dashboard_context_stamps_only_targets(app_context: None) -> None:
     """W6: the server-side dashboard range marks only the filters it fills."""
     from superset.charts.data.dashboard_filter_context import (

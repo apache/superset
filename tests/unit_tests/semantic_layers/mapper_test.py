@@ -6184,3 +6184,49 @@ def test_axis_range_matches_the_factory_for_a_categorical_axis(
         _get_adhoc_filters(cast(ValidatedQueryObject, query), dimensions, "order_date")
         == set()
     )
+
+
+def test_axis_range_matches_the_factory_for_a_temporal_axis(
+    app_context: None,
+) -> None:
+    """The mapper takes the x-axis column's range, not another column's.
+
+    The x-axis label has no filter of its own and another column's range comes
+    first: master's rule picks that range, so the axis predicate would survive
+    next to the factory's bounds. The factory's arguments (x-axis, column
+    types, declined answer) pick the range on the column the axis reads.
+    """
+    from types import SimpleNamespace
+
+    from superset.semantic_layers.mapper import _get_adhoc_filters
+
+    axis: dict[str, str] = {"label": "day", "sqlExpression": "order_date"}
+    query = QueryObject(
+        columns=[cast(Any, {"columnType": "BASE_AXIS", **axis})],
+        filters=[
+            {"col": "ship_date", "op": "TEMPORAL_RANGE", "val": "Last week"},
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last month"},
+        ],
+    )
+    query.x_axis = cast(Any, {"expressionType": "SQL", **axis})
+    query.datasource = cast(
+        Any,
+        SimpleNamespace(
+            columns=[
+                SimpleNamespace(column_name="order_date", is_dttm=True),
+                SimpleNamespace(column_name="ship_date", is_dttm=True),
+            ]
+        ),
+    )
+    dimensions = {
+        "order_date": Dimension("orders.order_date", "order_date", pa.date32()),
+        "ship_date": Dimension("orders.ship_date", "ship_date", pa.date32()),
+    }
+    filters = _get_adhoc_filters(
+        cast(ValidatedQueryObject, query), dimensions, "order_date"
+    )
+    assert {
+        condition.column.id
+        for condition in filters
+        if isinstance(condition, Filter) and condition.column
+    } == {"orders.ship_date"}
