@@ -541,18 +541,23 @@ start and midnight on the following day as the end.
 
 A dashboard time range bounds a chart's time columns: its Time Column, its
 temporal x-axis column (or the one datetime column a Custom SQL x-axis reads)
-and the dataset's main datetime column. Time filters on other datetime columns
-keep the ranges saved with the chart, in the chart, its time comparison, Drill
-to Detail, Jinja `get_time_filter` and `get_filters` macros and Explore opened
-from the dashboard. When you choose a temporal x-axis that has no time filter,
-Explore offers to add it to the filters list: answering **Yes** adds the
-filter; answering **No**, or closing the prompt, is recorded once you save the
-chart, and a dashboard time range then applies to every time filter of the
-chart instead of adding one on the x-axis. Adding a time filter on that x-axis
-later clears the answer. Charts with no recorded answer, which includes every
-chart saved before this behavior existed, get the dashboard time range on their
-temporal x-axis, with a new filter on it when it has none. A chart with no
-known time column, such as a table, applies the range to every time filter.
+and the dataset's main datetime column when the chart has a time filter on it or
+the dataset always filters it. Time filters on other datetime columns keep the
+ranges saved with the chart, in the chart, its time comparison, Drill to Detail,
+Jinja `get_time_filter` and `get_filters` macros and Explore opened from the
+dashboard. When you choose a temporal x-axis that has no time filter, Explore
+offers to add it to the filters list: answering **Yes** adds the filter;
+answering **No**, or closing the prompt, is recorded once you save the chart,
+and a dashboard time range then applies to every time filter of the chart
+instead of adding one on the x-axis. Adding a time filter on that x-axis later
+clears the answer; a time cross-filter from another chart on that column does
+not, and does not change where the range lands. A dashboard Time Column filter
+replaces only the chart's time filter: its x-axis filter, else its filter on the
+chosen column, else its first time filter. Charts with no recorded answer, which
+includes every chart saved before this behavior existed, get the dashboard time
+range on their temporal x-axis, with a new filter on it when it has none. A
+chart with no known time column, such as a table, applies the range to every
+time filter.
 
 ### Drill By Categories in Mixed Charts
 
