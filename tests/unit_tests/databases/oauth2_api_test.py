@@ -164,7 +164,7 @@ def test_oauth2_callback_redacts_exchange_exception_from_all_logs(
             },
         )
 
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert "provider-payload-sentinel" not in caplog.text
     assert "oauth-code-sentinel" not in caplog.text
     assert "provider-payload-sentinel" not in response.get_data(as_text=True)
