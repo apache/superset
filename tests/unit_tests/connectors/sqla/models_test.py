@@ -265,12 +265,17 @@ def test_snowflake_pivot_query_leaves_lowercase_columns_unquoted(
     assert "GROUP BY DATE_TRUNC('MONTH', added_at), species" in sql
 
 
-def test_snowflake_virtual_dataset_quotes_lowercase_alias(app: Flask) -> None:
+def test_snowflake_virtual_dataset_quotes_lowercase_alias(
+    app: Flask, mocker: MockerFixture
+) -> None:
     """
     Virtual dataset columns are the exact cursor names, so a case-sensitive
     lowercase alias stays quoted and resolves against the subquery.
     """
     pytest.importorskip("snowflake.sqlalchemy")
+    # The virtual-dataset RLS path asks the database for its default schema,
+    # which would otherwise open a Snowflake connection.
+    mocker.patch.object(Database, "get_default_schema", return_value="sch")
     table = SqlaTable(
         table_name="v",
         schema="sch",
