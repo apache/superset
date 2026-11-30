@@ -2175,7 +2175,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except SupersetParseError:
             return True
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -2226,10 +2226,28 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # nodes on SQLite, so the exp.Command fallback never sees them.
             exp.Attach,
             exp.Detach,
+            # `LOAD DATA ... INTO TABLE` (Hive/Spark) writes rows into a table
+            # from a file. Structured as its own node, so the exp.Command
+            # fallback below never sees it.
+            exp.LoadData,
         )
 
         if self._parsed.find(*mutating_nodes):
             return True
+
+        # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
+        # scripts written by `EXPORT DATABASE`, writing those tables into the
+        # current database. sqlglot models it as an `exp.Pragma` wrapping an
+        # `import_database` function call rather than a structured write node,
+        # so it is matched by name here. Read-only pragmas parse their body as
+        # an `exp.Column`, not `exp.Anonymous`, so they are left untouched.
+        if isinstance(self._parsed, exp.Pragma):
+            pragma_body = self._parsed.this
+            if (
+                isinstance(pragma_body, exp.Anonymous)
+                and pragma_body.name.upper() == "IMPORT_DATABASE"
+            ):
+                return True
 
         # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an
         # `into` arg (Postgres-style CTAS variant). It creates a new table and
@@ -3888,6 +3906,11 @@ def _find_table_sources(
     if isinstance(statement, exp.Describe):
         # A `DESCRIBE` query has no sources in sqlglot, so we need to explicitly
         # query for all tables.
+        return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.LoadData):
+        # `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its
+        # target table but builds no SELECT scope for scope traversal to walk,
+        # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
