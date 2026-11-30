@@ -237,14 +237,17 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self, exceptions: list[ValidationError]
     ) -> None:
         """
-        Ensure a query-context-only update keeps the chart's own datasource.
+        Ensure a submitted query context targets the chart's effective
+        datasource: the one this update selects, or else the chart's own.
         """
         if not self._model:
             return
         validate_query_context_datasource(
             self._properties.get("query_context"),
-            self._model.datasource_id,
-            self._model.datasource_type,
+            self._properties["datasource_id"]
+            if "datasource_id" in self._properties
+            else self._model.datasource_id,
+            self._properties.get("datasource_type") or self._model.datasource_type,
             exceptions,
         )
 
@@ -299,9 +302,10 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             # opened; for a managed chart that background call gets a 403
             # it ignores.
             raise_if_managed_externally(self._model, ChartForbiddenError)
-            # Keep the refreshed payload bound to the chart's own datasource so it
-            # cannot be repointed at an unrelated one.
-            self._validate_query_context_datasource(exceptions)
+
+        # Keep any submitted query context bound to the chart's datasource on
+        # both paths, so a saved context cannot target an unrelated one.
+        self._validate_query_context_datasource(exceptions)
 
         if (
             not datasource_type
