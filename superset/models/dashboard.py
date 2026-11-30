@@ -240,9 +240,10 @@ def _saved_semantic_member_references(chart: Slice) -> set[str]:
 def _semantic_view_display_labels(view: SemanticView) -> dict[str, str]:
     """Map a semantic view's member names to their configured labels.
 
-    Mirrors the view's full-access ``verbose_map``: a dimension's entry wins
-    over a same-named metric. Members without a configured label are omitted
-    so the client keeps its raw-name fallback.
+    Mirrors the view's full-access ``verbose_map``: a dimension shadows a
+    same-named metric, even when only the metric has a configured label.
+    Members without a configured label are omitted so the client keeps its
+    raw-name fallback.
     """
     labels: dict[str, str] = {
         metric.metric_name: label
@@ -311,8 +312,10 @@ class _ChartLabelAccess:  # pylint: disable=too-few-public-methods
     """Decide which member charts of one dashboard may contribute labels.
 
     Lives for a single ``datasets_trimmed_for_slices`` call, so nothing is
-    cached across requests. Chart authorization runs only when a chart has a
-    configured dataset label or an authored adhoc label to contribute.
+    cached across requests. For a dataset, chart authorization runs only when a
+    chart has a configured label or an authored adhoc label to contribute. For
+    a semantic view it runs before any label is known, when the chart names a
+    member, so that no provider starts for an unauthorized chart.
     """
 
     def __init__(self, dashboard: Dashboard) -> None:
@@ -321,10 +324,10 @@ class _ChartLabelAccess:  # pylint: disable=too-few-public-methods
         self._guest_granted = False
 
     def allows(self, chart: Slice, *, datasource_access: bool) -> bool:
-        """Whether ``chart``, a member on its own SQLAlchemy dataset, may label.
+        """Whether ``chart``, a member on its own dataset or view, may label.
 
         :param chart: A member chart of the dashboard
-        :param datasource_access: This request's check for the chart's dataset
+        :param datasource_access: This request's check for the chart's datasource
         :returns: Whether the current user may see the chart's labels
         """
         if self._is_guest is None:
@@ -783,14 +786,15 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         """Add member labels of an embedded guest's member charts on ``view``.
 
         Runs only for callers without access to ``view``. Of those, only an
-        embedded guest can query the view through this dashboard, and only
-        while no guest row rule applies to it, so every other caller gets no
-        labels and starts no provider. Each authorized member chart contributes
-        the view's configured labels for the dimension and metric names its
-        saved display controls reference. Definitions, unreferenced members and
-        provider configuration are never added. Provider discovery runs only
-        when an authorized chart references a member, and a discovery fault
-        omits the labels rather than the chart's identity payload.
+        embedded guest can query the view through this dashboard, so every
+        other caller gets no labels and starts no provider. The security
+        manager decides which member charts the guest may query. Each such
+        chart contributes the view's configured labels for the member names
+        that its saved display controls reference and that the guest may also
+        request for it. Definitions, other members and provider configuration
+        are never added. Provider discovery runs only when an authorized chart
+        has such a member, and a discovery fault omits the labels rather than
+        the chart's identity payload.
 
         :param view: The semantic view shared by ``slices``
         :param slices: Member charts of this dashboard on ``view``
@@ -798,9 +802,7 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         :param access: This request's chart authorization for labels
         :returns: ``payload``
         """
-        if not security_manager.is_guest_user() or (
-            security_manager.get_guest_rls_filters(view)
-        ):
+        if not security_manager.is_guest_user():
             return payload
 
         references: dict[str, set[str]] = {}
@@ -811,7 +813,9 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 or chart.datasource_id != view.id
             ):
                 continue
-            names = _saved_semantic_member_references(chart)
+            names: set[str] = _saved_semantic_member_references(
+                chart
+            ) & security_manager.guest_queryable_chart_members(chart)
             if names and access.allows(chart, datasource_access=False):
                 references[str(chart.id)] = names
         if not references:

@@ -28,6 +28,7 @@ from superset.models.slice import Slice
 from superset.security.guest_token import GuestTokenResourceType, GuestUser
 from superset.security.manager import SupersetSecurityManager
 from superset.subjects.models import Subject
+from superset.utils import json
 
 
 @pytest.mark.parametrize("is_guest", [False, True])
@@ -43,30 +44,30 @@ def test_chart_labels_require_member_chart(
     Semantic-view charts are labelled for guests only, and their allowlist check
     uses no id, since the token allowlist is dataset-id space.
     """
-    chart = Slice(id=11, datasource_id=7, datasource_type=datasource_type)
-    dashboard = Dashboard(id=17, slices=[chart] if is_member else [])
-    manager = MagicMock(spec=SupersetSecurityManager)
+    chart: Slice = Slice(id=11, datasource_id=7, datasource_type=datasource_type)
+    dashboard: Dashboard = Dashboard(id=17, slices=[chart] if is_member else [])
+    manager: MagicMock = MagicMock(spec=SupersetSecurityManager)
     manager.is_guest_user.return_value = is_guest
     manager.can_access_chart.return_value = True
     manager._guest_token_allows_dataset.return_value = True
+    manager._guest_may_query_semantic_chart.return_value = True
 
-    is_table = datasource_type == "table"
-    expected = is_member and (is_table or is_guest)
-    assert (
-        SupersetSecurityManager.can_access_dashboard_chart_labels(
-            manager, dashboard, chart, guest_dashboard_access=True
-        )
-        is expected
+    is_table: bool = datasource_type == "table"
+    expected: bool = is_member and (is_table or is_guest)
+    allowed: bool = SupersetSecurityManager.can_access_dashboard_chart_labels(
+        manager, dashboard, chart, guest_dashboard_access=True
     )
+    assert allowed is expected
     if expected:
         manager.can_access_chart.assert_called_once_with(chart)
     else:
         manager.can_access_chart.assert_not_called()
         manager._guest_token_allows_dataset.assert_not_called()
-    if expected and is_guest:
-        manager._guest_token_allows_dataset.assert_called_once_with(
-            7 if is_table else None
-        )
+    if expected and is_guest and is_table:
+        manager._guest_token_allows_dataset.assert_called_once_with(7)
+    if expected and not is_table:
+        manager._guest_token_allows_dataset.assert_not_called()
+        manager._guest_may_query_semantic_chart.assert_called_once_with(chart)
 
 
 def test_semantic_chart_labels_fail_closed_under_guest_allowlist(
@@ -86,7 +87,7 @@ def test_semantic_chart_labels_fail_closed_under_guest_allowlist(
         },
         roles=[],
     )
-    manager = object.__new__(SupersetSecurityManager)
+    manager: SupersetSecurityManager = object.__new__(SupersetSecurityManager)
     with (
         patch.object(manager, "is_guest_user", return_value=True),
         patch.object(manager, "get_current_guest_user_if_guest", return_value=guest),
@@ -94,6 +95,45 @@ def test_semantic_chart_labels_fail_closed_under_guest_allowlist(
         assert not manager.can_access_dashboard_chart_labels(
             dashboard, chart, guest_dashboard_access=True
         )
+
+
+@pytest.mark.parametrize(
+    "params,expected",
+    [
+        pytest.param(
+            {"metrics": ["revenue"], "groupby": ["CUSTOMERS.REGION"]},
+            {"revenue", "CUSTOMERS.REGION"},
+            id="list-controls",
+        ),
+        pytest.param(
+            {"metric": "revenue", "x_axis": "order_date"},
+            {"revenue", "order_date"},
+            id="scalar-controls",
+        ),
+        pytest.param(
+            {"metrics": ["revenue"], "metric_2": "margin", "metrics_b": ["cost"]},
+            {"revenue"},
+            id="controls-guests-cannot-request",
+        ),
+        pytest.param(
+            {"metrics": [{"expressionType": "SQL", "sqlExpression": "1"}]},
+            set(),
+            id="adhoc",
+        ),
+    ],
+)
+def test_guest_queryable_chart_members_follow_guest_tamper_check(
+    params: dict[str, object], expected: set[str]
+) -> None:
+    """Only names the guest chart-data check admits are queryable members."""
+    chart: Slice = Slice(
+        id=11,
+        datasource_id=7,
+        datasource_type="semantic_view",
+        viz_type="echarts_timeseries_bar",
+        params=json.dumps(params),
+    )
+    assert SupersetSecurityManager.guest_queryable_chart_members(chart) == expected
 
 
 @pytest.mark.parametrize("overridden_method", ["can_access_chart", "raise_for_access"])

@@ -42,7 +42,12 @@ from superset.dashboards.api import (
 from superset.dashboards.schemas import DashboardDatasetSchema
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
-from superset.models.dashboard import Dashboard, saved_chart_display_labels
+from superset.models.dashboard import (
+    _saved_semantic_member_references,
+    _semantic_view_display_labels,
+    Dashboard,
+    saved_chart_display_labels,
+)
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.slice import Slice
 from superset.security.guest_token import (
@@ -2081,7 +2086,18 @@ def test_dashboard_datasets_guest_gets_semantic_labels_for_saved_members(
         assert key not in dataset
     body: str = call.response.get_data(as_text=True)
     # Unselected members, provider identity and layer names never leak.
-    for hidden in ("Order date", "order_date", "Order count", "order_count"):
+    for hidden in (
+        "Order date",
+        "order_date",
+        "Order count",
+        "order_count",
+        "SUM(orders.amount)",
+        "Date of the order",
+        # Selected members' definitions, descriptions and formats stay hidden.
+        "products.category",
+        "Product category",
+        "$,.2f",
+    ):
         assert hidden not in body
     assert "semantic_view_uid_123" not in body
     assert "Test Layer" not in body
@@ -2118,8 +2134,19 @@ def test_dashboard_datasets_guest_without_view_grant_gets_no_semantic_labels(
     mock_implementation.get_metrics.assert_not_called()
 
 
-def test_dashboard_datasets_guest_with_view_rls_gets_no_semantic_labels(
-    semantic_view: SemanticView, mock_implementation: MagicMock
+@pytest.mark.parametrize(
+    "rule_dataset, labelled",
+    [
+        pytest.param(None, False, id="unscoped-rule"),
+        pytest.param("1", False, id="rule-on-view-id"),
+        pytest.param("99", True, id="rule-on-other-dataset"),
+    ],
+)
+def test_dashboard_datasets_guest_rls_on_view_withholds_semantic_labels(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    rule_dataset: str | None,
+    labelled: bool,
 ) -> None:
     """Guest row rules make the view unqueryable, so it gets no labels either."""
     chart: Slice = _semantic_chart(
@@ -2127,13 +2154,84 @@ def test_dashboard_datasets_guest_with_view_rls_gets_no_semantic_labels(
     )
     dashboard: Dashboard = _embedded_dashboard(17, [chart])
     guest: GuestUser = _guest(DASHBOARD_UUID)
-    guest.rls = [{"dataset": None, "clause": "1 = 0"}]
+    guest.rls = [{"dataset": rule_dataset, "clause": "1 = 0"}]
 
     with _as_guest(guest):
         [(_, payload)] = dashboard.datasets_trimmed_for_slices()
 
-    assert "chart_display_labels" not in payload
-    mock_implementation.get_dimensions.assert_not_called()
+    assert ("chart_display_labels" in payload) is labelled
+    if not labelled:
+        mock_implementation.get_dimensions.assert_not_called()
+
+
+def test_dashboard_datasets_guest_labels_only_members_guest_may_request(
+    semantic_view: SemanticView,
+) -> None:
+    """A saved display control the guest query check rejects gets no label."""
+    chart: Slice = _semantic_chart(
+        12,
+        semantic_view,
+        metrics=["revenue"],
+        # A retained control the guest chart-data check does not admit.
+        metric_2="order_count",
+        groupby=["category"],
+    )
+    chart.viz_type = "echarts_timeseries_bar"
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_semantic_member_references_use_exact_column_references() -> None:
+    """Exact column references and dotted names count; adhoc items do not."""
+    chart: Slice = Slice(
+        id=12,
+        datasource_id=1,
+        datasource_type="semantic_view",
+        viz_type="echarts_timeseries_bar",
+        params=json.dumps(
+            {
+                "x_axis": {
+                    "label": "order_date",
+                    "sqlExpression": "order_date",
+                    "columnType": "BASE_AXIS",
+                },
+                "groupby": [
+                    "CUSTOMERS.REGION",
+                    {"label": "x", "sqlExpression": "UPPER(x)"},
+                ],
+                "metrics": [
+                    "revenue",
+                    {"expressionType": "SQL", "sqlExpression": "SUM(1)"},
+                ],
+            }
+        ),
+    )
+    assert _saved_semantic_member_references(chart) == {
+        "order_date",
+        "CUSTOMERS.REGION",
+        "revenue",
+    }
+
+
+def test_semantic_view_display_labels_mirror_verbose_map_precedence() -> None:
+    """A dimension shadows a same-named metric, as in the full verbose map."""
+    view: MagicMock = MagicMock(spec=SemanticView)
+    view.metrics = [
+        MagicMock(metric_name="shared", verbose_name="Metric label"),
+        MagicMock(metric_name="labelled", verbose_name="Shared both"),
+        MagicMock(metric_name="plain", verbose_name=None),
+    ]
+    view.columns = [
+        MagicMock(column_name="shared", verbose_name=None),
+        MagicMock(column_name="labelled", verbose_name="Dimension label"),
+    ]
+    assert _semantic_view_display_labels(view) == {"labelled": "Dimension label"}
 
 
 def test_dashboard_datasets_guest_semantic_provider_failure_keeps_identity(

@@ -3119,9 +3119,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         need only the chart's prefetched editors and viewers. Custom checks and
         configured access bypasses retain the full chart authorization path.
 
-        Semantic-view charts are authorized for guests only: a non-guest without
-        access to the view cannot query it. The token allowlist is dataset-id
-        space, so a semantic chart under one fails closed, as chart access does.
+        Semantic-view charts are authorized for guests only, and only while the
+        guest could query the view (see ``_guest_may_query_semantic_chart``). A
+        non-guest reaching this check holds no grant to query the view; a
+        promiscuous dashboard viewer is given datasource access by the endpoint
+        and gets the full verbose map instead. Callers must still limit the
+        labels to ``guest_queryable_chart_members``.
 
         :param dashboard: The dashboard whose member chart supplies the labels
         :param chart: A member chart on its matching dataset or semantic view
@@ -3131,8 +3134,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             for this chart's dataset; False avoids repeating a failed check
         :returns: Whether the caller may receive the chart's display labels
         """
-        is_table = chart.datasource_type == DatasourceType.TABLE
-        is_semantic = chart.datasource_type == DatasourceType.SEMANTIC_VIEW
+        is_table: bool = chart.datasource_type == DatasourceType.TABLE
+        is_semantic: bool = chart.datasource_type == DatasourceType.SEMANTIC_VIEW
         if not (is_table or is_semantic) or chart not in dashboard.slices:
             return False
 
@@ -3158,14 +3161,50 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         if guest_dashboard_access is None:
             guest_dashboard_access = self.has_guest_access(dashboard)
-        if not guest_dashboard_access or not self._guest_token_allows_dataset(
-            chart.datasource_id if is_table else None
+        if not guest_dashboard_access or not (
+            self._guest_may_query_semantic_chart(chart)
+            if is_semantic
+            else self._guest_token_allows_dataset(chart.datasource_id)
         ):
             return False
 
         if stock_chart_access:
             return True
         return self.can_access_chart(chart)
+
+    def _guest_may_query_semantic_chart(self, chart: "Slice") -> bool:
+        """Whether a guest's token and row rules let it query ``chart``'s view.
+
+        A token with a dataset allowlist (dataset-id space) cannot reach a
+        semantic chart, and a guest row rule on the view makes semantic queries
+        refuse (``raise_for_unsupported_guest_rls``).
+        """
+        if self._guest_token_has_dataset_allowlist():
+            return False
+        view: Any = chart.resolved_datasource
+        return view is not None and not self.get_guest_rls_filters(view)
+
+    @staticmethod
+    def guest_queryable_chart_members(chart: "Slice") -> set[str]:
+        """Return the plain member names a guest may request for ``chart``.
+
+        The guest chart-data check admits only columns and metrics saved under
+        these chart params (see ``_columns_metrics_modified``), so labels for
+        any other saved name would describe a member the guest cannot query.
+
+        :param chart: A saved chart
+        :returns: Member names saved under the guest-requestable params
+        """
+        keys: tuple[str, ...] = _STORED_METRIC_PARAMS + _STORED_COLUMN_PARAMS
+        if _is_tree_mode_chart(chart):
+            keys += ("tree_metrics", "tree_columns")
+        params: dict[str, Any] = chart.params_dict
+        return {
+            item
+            for key in keys
+            for item in _ensure_list(params.get(key))
+            if isinstance(item, str)
+        }
 
     def get_dashboard_access_error_object(  # pylint: disable=invalid-name
         self,
@@ -7434,6 +7473,17 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         if isinstance(user, GuestUser):
             return user
         return None
+
+    def _guest_token_has_dataset_allowlist(self) -> bool:
+        """Return whether the current guest token carries a ``datasets`` list.
+
+        The allowlist holds dataset ids only, so a token that carries one can
+        reach no semantic view.
+        """
+        guest_user = self.get_current_guest_user_if_guest()
+        if guest_user is None:
+            return False
+        return guest_user.guest_token.get("datasets") is not None
 
     def _guest_token_allows_dataset(self, datasource_id: Optional[int]) -> bool:
         """Return whether the current guest token permits this dataset.
