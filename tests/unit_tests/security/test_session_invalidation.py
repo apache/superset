@@ -187,6 +187,29 @@ def test_enforce_logs_raising_request_loader_at_debug(app: Any) -> None:
             logout.assert_not_called()
 
 
+def test_enforce_logs_other_jwt_errors_at_warning(app: Any) -> None:
+    """
+    Only a missing token drops to debug. A revoked or tampered token still
+    fails open, but logs at warning.
+    """
+
+    class _RevokedUser:
+        def __bool__(self) -> bool:
+            raise RevokedTokenError({}, {})
+
+    with app.test_request_context("/superset/welcome/"):
+        session[_FLASK_LOGIN_USER_KEY] = "1"
+        with (
+            patch(f"{MODULE}.current_user", _RevokedUser()),
+            patch(f"{MODULE}.logger") as logger,
+            patch(f"{MODULE}.logout_user") as logout,
+        ):
+            assert enforce_session_validity() is None
+            logger.warning.assert_called_once()
+            logger.debug.assert_not_called()
+            logout.assert_not_called()
+
+
 def test_enforce_skips_guest_user() -> None:
     """Guest (embedded) users have their own revocation path and are skipped."""
     with (
