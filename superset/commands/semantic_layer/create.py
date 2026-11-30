@@ -158,7 +158,7 @@ class CreateSemanticViewCommand(BaseCommand):
                 )
             ) from None
 
-        # Check again after the lookup, now locking the layer row until the
+        # Check again after the lookup, this time locking the layer row until the
         # insert commits, so a concurrent create, rename or restore of the same
         # definition, or a layer delete, waits for this one.
         self._validate_uniqueness(name, layer_uuid, configuration)
