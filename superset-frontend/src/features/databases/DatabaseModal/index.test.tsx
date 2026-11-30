@@ -2408,6 +2408,9 @@ test('imports a file', async () => {
   // jsdom does not implement scrollIntoView, which the modal calls
   // once the importing filename renders
   Element.prototype.scrollIntoView = jest.fn();
+  // An unmocked import POST is retried by fetch-retry on a 1 s real timer
+  // and leaks into the next test's call history
+  fetchMock.post(IMPORT_DB_ENDPOINT, { message: 'OK' });
 
   setup();
 
@@ -2428,6 +2431,9 @@ test('imports a file', async () => {
   expect(fileInput.files?.[0]).toStrictEqual(testFile);
   expect(fileInput.files?.item(0)).toStrictEqual(testFile);
   expect(fileInput.files).toHaveLength(1);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(IMPORT_DB_ENDPOINT)).toHaveLength(1),
+  );
 });
 
 test('keeps the newlines of a private key asked for by an import', async () => {
