@@ -20,6 +20,7 @@ import {
   AdhocColumn,
   BuildQuery,
   DatasourceType,
+  PostProcessingContribution,
   PostProcessingRule,
   QueryFormOrderBy,
   QueryMode,
@@ -99,7 +100,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     // 0.000%. We reuse only this rule and not the full `postProcessing` array,
     // which may also contain a time-comparison operator that must not run on
     // the single totals row.
-    let contributionPostProcessing: PostProcessingRule | undefined;
+    let contributionPostProcessing: PostProcessingContribution | undefined;
     const nonCustomNorInheritShifts = ensureIsArray(
       formData.time_compare,
     ).filter((shift: string) => shift !== 'custom' && shift !== 'inherit');
@@ -419,7 +420,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       // this request holds one page of them. Declare that window on the page's
       // contribution rule and ask for its totals, in the slot the all-records
       // query uses in the other mode. The summary row keeps the plain rule.
-      const windowContribution: PostProcessingRule | undefined =
+      const windowContribution: PostProcessingContribution | undefined =
         calculationMode === 'row_limit' &&
         contributionPostProcessing &&
         windowRowLimit > 0
@@ -452,6 +453,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
           ? [
               {
                 ...queryObject,
+                // Only the percent metrics are summed; the grouping, filters
+                // and ordering stay the page's.
+                metrics: ensureIsArray(percentMetrics),
                 row_limit: windowRowLimit,
                 row_offset: 0,
                 post_processing: [],

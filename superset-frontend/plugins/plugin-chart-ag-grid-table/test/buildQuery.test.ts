@@ -2376,7 +2376,8 @@ test('paged row-limit percentages request the totals of the row-limit window', (
   expect(window.columns).toEqual(page.columns);
   expect(window.filters).toEqual(page.filters);
   expect(window.orderby).toEqual(page.orderby);
-  expect(window.metrics).toEqual(page.metrics);
+  // Only the percent metrics are summed.
+  expect(window.metrics).toEqual(['sum__num']);
   // The summary row keeps its own denominator.
   expect(summary.post_processing?.[0]).toMatchObject({
     operation: 'contribution',

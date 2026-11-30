@@ -1578,13 +1578,14 @@ def _table_queries(  # noqa: C901
         contribution
         and form_data.get("server_pagination")
         and not is_download
-        and form_data.get("percent_metric_calculation") != "all_records"
+        and (form_data.get("percent_metric_calculation") or "row_limit") == "row_limit"
         and window_row_limit > 0
     ):
         # "Row limit" percentages are shares of the first `row_limit` rows, and
         # a paged request holds one page of them: declare that window on the
-        # page's rule and ask for its totals. The summary row keeps the
-        # undeclared rule. Mirrors the Table plugin's buildQuery.
+        # page's rule and ask for the percent metrics' totals over it. The
+        # summary row keeps the undeclared rule. Mirrors the Table plugin's
+        # buildQuery.
         page_contribution = {
             **contribution,
             "options": {
@@ -1599,6 +1600,7 @@ def _table_queries(  # noqa: C901
         window_totals = dict(query)
         window_totals.update(
             {
+                "metrics": percent_metrics,
                 "row_limit": window_row_limit,
                 "row_offset": 0,
                 "post_processing": [],

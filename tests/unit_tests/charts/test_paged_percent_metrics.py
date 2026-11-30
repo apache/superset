@@ -163,7 +163,10 @@ def paged_request(
 
 
 def query_context(
-    table: SqlaTable, queries: list[dict[str, Any]], force: bool = True
+    table: SqlaTable,
+    queries: list[dict[str, Any]],
+    force: bool = True,
+    result_type: ChartDataResultType = ChartDataResultType.FULL,
 ) -> QueryContext:
     schema = ChartDataQueryContextSchema()
     schema.query_context_factory = QueryContextFactory()
@@ -173,7 +176,7 @@ def query_context(
             "queries": queries,
             "form_data": {"server_pagination": True},
             "result_format": ChartDataResultFormat.JSON.value,
-            "result_type": ChartDataResultType.FULL.value,
+            "result_type": result_type.value,
             "force": force,
         }
     )
@@ -346,3 +349,69 @@ def test_async_page_without_window_totals_is_refused(
 
     assert page["status"] == QueryStatus.FAILED
     assert data_cache.get(page["cache_key"]) is None
+
+
+def test_caller_overriding_every_row_limit_gets_shares_of_its_window(
+    app_context: None, table: SqlaTable
+) -> None:
+    """An API caller replaying a saved paged chart with its own limit (one
+    `row_limit` for every query) gets shares of the window it asked for, not a
+    refusal: the page's declared window follows the window query's limit."""
+    queries = [{**query, "row_limit": 100} for query in paged_request(0)]
+    queries[0]["row_offset"] = 0
+
+    data = query_context(table, queries).get_payload()["queries"][0]["data"]
+
+    total = sum(revenue for _region, revenue in SALES)
+    assert shares(data) == {
+        region: round(revenue / total, 4) for region, revenue in SALES
+    }
+
+
+def test_server_cap_below_the_chart_row_limit_still_pages(
+    app_context: None, table: SqlaTable
+) -> None:
+    """The window is the capped one the pages are cut from."""
+    with mock.patch.dict(current_app.config, {"TABLE_VIZ_MAX_ROW_SERVER": 4}):
+        payload = query_context(table, paged_request(1)).get_payload()
+
+    revenue = dict(SALES)
+    assert shares(payload["queries"][0]["data"]) == {
+        region: round(revenue[region] / 115, 4) for region in "CD"
+    }
+
+
+def test_window_sums_only_its_own_metrics(app_context: None, table: SqlaTable) -> None:
+    """A page that also shows a non-numeric metric (here the last region name)
+    sends only the percent metric in its window query; SQL sums nothing else."""
+    last_region = {
+        "expressionType": "SQL",
+        "sqlExpression": "MAX(region)",
+        "label": "last_region",
+    }
+    queries = paged_request(1)
+    for query in queries[:2]:
+        query["metrics"] = ["revenue_sum", last_region]
+
+    payload = query_context(table, queries).get_payload()
+
+    assert shares(payload["queries"][0]["data"]) == window_shares("CD")
+    window = payload["queries"][2]
+    assert window["data"] == [{"revenue_sum": 130}]
+    assert "MAX(region)" not in window["query"]
+
+
+@pytest.mark.parametrize(
+    "result_type", [ChartDataResultType.SAMPLES, ChartDataResultType.DRILL_DETAIL]
+)
+def test_samples_of_a_paged_chart_ignore_the_window(
+    app_context: None, table: SqlaTable, result_type: ChartDataResultType
+) -> None:
+    """Samples and drill-to-detail replace the metrics; the window query then
+    reads rows like every other query instead of summing nothing."""
+    payload = query_context(
+        table, paged_request(1), result_type=result_type
+    ).get_payload()
+
+    for query in payload["queries"]:
+        assert query["status"] == QueryStatus.SUCCESS, query.get("error")

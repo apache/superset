@@ -27,7 +27,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pyarrow as pa
 import pytest
-from flask import current_app, g
+from flask import current_app
 from superset_core.semantic_layers.types import SemanticResult
 
 from superset.common.db_query_status import QueryStatus
@@ -88,13 +88,23 @@ def test_window_query_is_the_totals_query_of_marked_pages_only() -> None:
     assert cache_values["queries"][2] == {"row_limit": 10}
 
 
-def test_page_marked_for_another_window_gets_no_totals() -> None:
+def test_page_declares_the_window_it_is_given() -> None:
+    """A caller that overrides the limits, or a server cap, changes the window:
+    the page's declared window follows it, in the query and in its cache entry,
+    so the page's cache key names the window its shares are over."""
+    page_rule = _contribution(6)
+    raw_page_rule = _contribution(6)
     queries = [
-        _query(row_limit=2, post_processing=[_contribution(6)]),
+        _query(row_limit=2, post_processing=[page_rule]),
         _query(row_limit=4, is_window_totals=True),
     ]
+    cache_values: dict[str, Any] = {
+        "queries": [{"post_processing": [raw_page_rule]}, {"row_limit": 4}]
+    }
 
-    assert normalize_contribution_totals(queries, {"queries": []}) == ([], 1)
+    assert normalize_contribution_totals(queries, cache_values) == ([0], 1)
+    assert page_rule["options"]["window_row_limit"] == 4
+    assert raw_page_rule["options"]["window_row_limit"] == 4
 
 
 def test_marked_page_never_gets_all_records_totals() -> None:
@@ -224,20 +234,60 @@ def test_other_datasources_read_the_window_and_sum_it(app_context: None) -> None
     assert result.df.to_dict("records") == [{"m": 40}]
 
 
-def test_sql_with_time_comparison_reads_the_window(app_context: None) -> None:
-    """Offset metrics are joined per group, so they cannot be summed in SQL."""
+@pytest.mark.parametrize("sql", [True, False], ids=["sql", "semantic"])
+def test_time_comparison_is_refused(app_context: None, sql: bool) -> None:
+    """Offset metrics are joined per group after the query: SQL cannot sum
+    them, and a read of the window would depend on unreliable truncation
+    signals, so the combination is refused rather than approximated."""
     from superset.connectors.sqla.models import SqlaTable
 
-    datasource = MagicMock(spec=SqlaTable)
-    datasource.get_query_result.return_value = _result(
-        pd.DataFrame({"d": ["a", "b"], "m": [1, 2], "m__1 year ago": [3, None]})
-    )
+    datasource = MagicMock(spec=SqlaTable) if sql else MagicMock()
     query = _window_query(datasource, time_offsets=["1 year ago"])
+
+    with pytest.raises(QueryObjectValidationError, match="time comparison"):
+        _processor(datasource).get_query_result(query)
+
+    datasource.get_query_result.assert_not_called()
+
+
+def test_rollups_are_refused(app_context: None) -> None:
+    datasource = MagicMock()
+
+    with pytest.raises(QueryObjectValidationError, match="rollups"):
+        _processor(datasource).get_query_result(
+            _window_query(datasource, grouping_sets=[["d"], []])
+        )
+
+
+def test_window_read_selects_its_ordering_but_sums_only_its_metrics(
+    app_context: None,
+) -> None:
+    """A page ordered by another metric reads the same rows; that metric (here
+    a date) is selected for the ordering and never summed."""
+    datasource = MagicMock()
+    datasource.get_query_result.return_value = _result(
+        pd.DataFrame(
+            {"d": ["a", "b"], "m": [3, 4], "last_day": ["2024-01-02", "2024-01-01"]}
+        )
+    )
+    query = _window_query(datasource)
+    query.orderby = [("last_day", False)]
 
     result = _processor(datasource).get_query_result(query)
 
-    assert datasource.get_query_result.call_args.args[0].is_window_totals is False
-    assert result.df.to_dict("records") == [{"m": 3, "m__1 year ago": 3.0}]
+    sent: QueryObject = datasource.get_query_result.call_args.args[0]
+    assert sent.metrics == ["m", "last_day"]
+    assert query.metrics == ["m"]
+    assert result.df.to_dict("records") == [{"m": 7}]
+
+
+def test_empty_window_sums_to_zero(app_context: None) -> None:
+    datasource = MagicMock()
+    datasource.get_query_result.return_value = _result(pd.DataFrame())
+
+    result = _processor(datasource).get_query_result(_window_query(datasource))
+
+    assert result.df.to_dict("records") == [{"m": 0}]
 
 
 def test_window_read_is_bounded(app_context: None) -> None:
@@ -252,16 +302,16 @@ def test_window_read_is_bounded(app_context: None) -> None:
     datasource.get_query_result.assert_not_called()
 
 
-def test_truncated_window_is_refused(app_context: None) -> None:
+def test_incomplete_provider_result_propagates(app_context: None) -> None:
+    """A provider that cannot return the whole window says so by raising."""
+    from superset.exceptions import SemanticResultCompletenessError
+
     datasource = MagicMock()
+    datasource.get_query_result.side_effect = SemanticResultCompletenessError(
+        "incomplete"
+    )
 
-    def truncated_read(query: QueryObject) -> QueryResult:
-        g.bq_memory_limited = True
-        return _result(pd.DataFrame({"d": ["a"], "m": [1]}))
-
-    datasource.get_query_result.side_effect = truncated_read
-
-    with pytest.raises(QueryObjectValidationError, match="truncated"):
+    with pytest.raises(SemanticResultCompletenessError):
         _processor(datasource).get_query_result(_window_query(datasource))
 
 

@@ -806,7 +806,7 @@ const transformProps = (
   // gating condition here to know whether to skip that extra slot.
   // A paged "Row limit" request carries a window-totals query in that same
   // slot instead (see getPercentWindowRowLimit).
-  const hasAllRecordsExtraQuery = Boolean(
+  const hasPercentDenominatorQuery = Boolean(
     (formData.percent_metrics?.length &&
       (formData.percent_metric_calculation || 'row_limit') === 'all_records') ||
     getPercentWindowRowLimit(formData) > 0,
@@ -818,11 +818,11 @@ const transformProps = (
   let totalQuery;
   if (serverPagination) {
     [baseQuery, countQuery] = queriesData;
-    totalQuery = hasAllRecordsExtraQuery ? queriesData[3] : queriesData[2];
+    totalQuery = hasPercentDenominatorQuery ? queriesData[3] : queriesData[2];
     rowCount = (countQuery?.data?.[0]?.rowcount as number) ?? 0;
   } else {
     [baseQuery] = queriesData;
-    totalQuery = hasAllRecordsExtraQuery ? queriesData[2] : queriesData[1];
+    totalQuery = hasPercentDenominatorQuery ? queriesData[2] : queriesData[1];
     rowCount = baseQuery?.rowcount ?? 0;
   }
 

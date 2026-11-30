@@ -25,7 +25,7 @@ from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
-from flask import current_app, g
+from flask import current_app
 from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
@@ -94,7 +94,6 @@ from superset.utils.core import (
     get_user_id,
     is_adhoc_column,
     is_adhoc_metric,
-    TIME_COMPARISON,
 )
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
@@ -120,18 +119,49 @@ MAX_SEMANTIC_PIVOT_LEVELS: int = 9
 MAX_SEMANTIC_PIVOT_ROWS_PER_LEVEL: int = 10000
 
 
-def window_row_limit(query: QueryObject) -> int | None:
-    """The row limit a query's ``contribution`` rule declares its shares over.
+def _window_rules(post_processing: Any) -> list[dict[str, Any]]:
+    """The ``contribution`` rules that declare a row-limit window."""
+    return [
+        rule
+        for rule in post_processing or []
+        if isinstance(rule, dict)
+        and rule.get("operation") == "contribution"
+        and (rule.get("options") or {}).get("window_row_limit") is not None
+    ]
 
-    Set by a paged chart in "Row limit" percentage mode: the query is one page,
-    and its percentages are shares of the first ``window_row_limit`` rows.
+
+def _declares_window(query: QueryObject) -> bool:
+    """Whether the query is one page of a paged "Row limit" percentage chart."""
+    return bool(_window_rules(getattr(query, "post_processing", None)))
+
+
+def _wire_window_totals(
+    queries: list[QueryObject], cache_values: dict[str, Any], window_idx: int
+) -> list[int]:
+    """Give every page that declares a window the window-totals query.
+
+    The declared ``window_row_limit`` is set to the window query's own
+    (processed) ``row_limit`` on both the ``QueryObject`` and its
+    ``cache_values`` entry, so each page's cache key names the window its
+    shares were computed over -- also when a caller overrode the limits or the
+    server capped them.
     """
-    for rule in getattr(query, "post_processing", None) or []:
-        if rule.get("operation") == "contribution":
-            limit = (rule.get("options") or {}).get("window_row_limit")
-            if limit is not None:
-                return int(limit)
-    return None
+    limit = queries[window_idx].row_limit
+    raw_queries = cache_values.get("queries", [])
+    pages: list[int] = []
+    for index, query in enumerate(queries):
+        if index == window_idx or not _declares_window(query):
+            continue
+        raw = raw_queries[index] if index < len(raw_queries) else None
+        for rule in [
+            *_window_rules(query.post_processing),
+            *_window_rules(
+                raw.get("post_processing") if isinstance(raw, dict) else None
+            ),
+        ]:
+            rule["options"]["window_row_limit"] = limit
+        pages.append(index)
+    return pages
 
 
 def normalize_contribution_totals(
@@ -146,16 +176,16 @@ def normalize_contribution_totals(
     Two kinds of totals query exist:
 
     - A window-totals query (``is_window_totals``) sums the first ``row_limit``
-      rows. It serves only the contribution queries whose rule declares that
-      same ``window_row_limit``: the pages of a paged chart in "Row limit"
-      mode. Its ``row_limit`` is the window, so it is kept.
+      rows. It serves only the contribution queries that declare a
+      ``window_row_limit``: the pages of a paged chart in "Row limit" mode.
+      Its ``row_limit`` is the window, so it is kept.
     - Otherwise the first query with metrics, no columns and no
       post-processing is an "All records" totals query. It serves every
       contribution query that declares no window, and its ``row_limit`` is
       cleared on both the ``QueryObject`` and the matching ``cache_values``
       entry so cache keys align with cached results.
 
-    A query declaring a window that no window-totals query matches is given no
+    A page declaring a window without a window-totals query is given no
     totals, and its contribution step then refuses rather than dividing by the
     page alone. Shared by ``QueryContext`` and ``QueryContextProcessor`` so the
     two stay in lockstep.
@@ -169,20 +199,13 @@ def normalize_contribution_totals(
         None,
     )
     if window_idx is not None:
-        limit = queries[window_idx].row_limit
-        return [
-            index
-            for index, query in enumerate(queries)
-            if index != window_idx
-            and limit is not None
-            and window_row_limit(query) == limit
-        ], window_idx
+        return _wire_window_totals(queries, cache_values, window_idx), window_idx
 
     queries_needing_totals: list[int] = []
     totals_idx: int | None = None
 
     for index, query in enumerate(queries):
-        if window_row_limit(query) is None and any(
+        if not _declares_window(query) and any(
             pp.get("operation") == "contribution"
             for pp in getattr(query, "post_processing", None) or []
         ):
@@ -212,8 +235,11 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
     zero), after converting object columns to numbers: semantic views return
     nullable integers as Python objects, some drivers return ``Decimal`` or
     numeric strings. A missing or non-numeric metric is refused, since it
-    would otherwise give a 0% share without any error.
+    would otherwise give a 0% share without any error. An empty window sums to
+    zero.
     """
+    if df.empty:
+        return pd.DataFrame([dict.fromkeys(labels, 0)], columns=list(labels))
     if missing := [label for label in labels if label not in df.columns]:
         raise QueryObjectValidationError(
             _(
@@ -842,55 +868,71 @@ class QueryContextProcessor:
     def _window_totals_result(self, query_object: QueryObject) -> QueryResult:
         """Sum each metric over the first ``row_limit`` rows of the query.
 
-        SQL datasources compute the sums in the database, over the same
-        ordered and limited subquery the pages are cut from, and return one
-        row. Other datasources (semantic views), and SQL with time comparison,
-        whose offset metrics are joined per group after the query, read the
-        grouped window itself -- the read an unpaged chart with the same row
-        limit makes -- and it is summed here. That read is bounded by
-        ``SQL_MAX_ROW``, the limit unpaged charts have, and a truncated read is
-        refused rather than summed.
+        The query's metrics are the percentage metrics; its grouping, filters
+        and ordering are the page's.
+
+        - SQL datasources sum in the database, over the same ordered and
+          limited subquery the pages are cut from, and return one row.
+        - Semantic views have no "sum of the first N rows" request, so the
+          grouped window is read -- the read an unpaged chart with the same row
+          limit makes -- and summed here. The read is bounded by
+          ``SQL_MAX_ROW``, the limit unpaged charts have; a provider signals an
+          incomplete result by raising, which propagates.
+
+        Time comparison is refused: offset metrics are joined to the window's
+        groups after the query, so SQL cannot sum them, and reading the window
+        instead would rely on engine truncation signals that are not reliable.
         """
-        labels = [
-            *query_object.metric_names,
-            *(
-                TIME_COMPARISON.join([metric, offset])
-                for metric in query_object.metric_names
-                for offset in query_object.time_offsets
-            ),
-        ]
-        native = isinstance(self._qc_datasource, ExploreMixin) and not (
-            query_object.time_offsets
-        )
-        if native:
+        if query_object.grouping_sets:
+            # A rollup has no single "first N rows" (and its query has no LIMIT).
+            raise QueryObjectValidationError(
+                _("Percentages over the row limit do not support rollups.")
+            )
+        if query_object.time_offsets:
+            raise QueryObjectValidationError(
+                _(
+                    "Percentages over the row limit of a paged table cannot be "
+                    "combined with time comparison. Compute percentages over "
+                    "all records, or turn off server pagination."
+                )
+            )
+        if isinstance(self._qc_datasource, ExploreMixin):
             result = self._execute_query_object(query_object)
         else:
-            max_rows = current_app.config["SQL_MAX_ROW"]
-            if not query_object.row_limit or query_object.row_limit > max_rows:
-                raise QueryObjectValidationError(
-                    _(
-                        "Percentages over the row limit of a paged table can be "
-                        "computed for at most %(max_rows)s rows on this "
-                        "datasource. Lower the row limit, or compute "
-                        "percentages over all records.",
-                        max_rows=f"{max_rows:,}",
-                    )
-                )
-            window = copy.copy(query_object)
-            window.is_window_totals = False
-            g.bq_memory_limited = False
-            result = self._execute_query_object(window)
-            if getattr(g, "bq_memory_limited", False):
-                raise QueryObjectValidationError(
-                    _(
-                        "Percentages over the row limit could not be computed: "
-                        "the rows were truncated due to memory constraints."
-                    )
-                )
+            result = self._read_and_sum_window(query_object)
         if result.status == QueryStatus.FAILED:
             return result
-        result.df = window_totals_frame(result.df, labels)
+        result.df = window_totals_frame(result.df, query_object.metric_names)
         return result
+
+    def _read_and_sum_window(self, query_object: QueryObject) -> QueryResult:
+        max_rows = current_app.config["SQL_MAX_ROW"]
+        if not query_object.row_limit or query_object.row_limit > max_rows:
+            raise QueryObjectValidationError(
+                _(
+                    "Percentages over the row limit of a paged table can be "
+                    "computed for at most %(max_rows)s rows on this "
+                    "datasource. Lower the row limit, or compute "
+                    "percentages over all records.",
+                    max_rows=f"{max_rows:,}",
+                )
+            )
+        window = copy.copy(query_object)
+        window.is_window_totals = False
+        # Select the metrics the window is ordered by, so the provider orders
+        # the same rows the pages show; only the percentage metrics are summed.
+        selected = set(query_object.metric_names) | set(
+            get_column_names_from_columns(query_object.columns)
+        )
+        window.metrics = [
+            *(query_object.metrics or []),
+            *(
+                element
+                for element, _ascending in query_object.orderby
+                if isinstance(element, str) and element not in selected
+            ),
+        ]
+        return self._execute_query_object(window)
 
     def _execute_query_object(self, query_object: QueryObject) -> QueryResult:
         """Run one statement on the datasource, unless its owner asked to stop.
@@ -1105,7 +1147,8 @@ class QueryContextProcessor:
         if totals_query.is_window_totals:
             # Read through the result cache: every page of the window shares
             # this one entry, and the request's own read of the window query
-            # below is then a cache hit rather than a second run.
+            # below is a cache hit. A forced refresh, or a disabled cache, runs
+            # it twice, as it does the all-records totals query.
             payload = self.get_df_payload(totals_query)
             if payload["status"] == QueryStatus.FAILED:
                 raise QueryObjectValidationError(

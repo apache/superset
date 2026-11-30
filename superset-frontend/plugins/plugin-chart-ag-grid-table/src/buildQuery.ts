@@ -32,6 +32,7 @@ import {
   QueryObject,
   QueryObjectExtras,
   removeDuplicates,
+  PostProcessingContribution,
   PostProcessingRule,
   BuildQuery,
 } from '@superset-ui/core';
@@ -68,10 +69,11 @@ export function getQueryMode(formData: TableChartFormData) {
 }
 
 /**
- * The chart row limit when a paged, non-download request shows "Row limit"
+ * The chart row limit when a paged request shows "Row limit"
  * percentages: they are shares of the first `row_limit` rows, so the request
- * carries a window-totals query for them. 0 otherwise. `transformProps` uses it
- * to know that query occupies the slot before the totals query.
+ * carries a window-totals query for them (download requests, built
+ * separately, do not). 0 otherwise. `transformProps` uses it to know that
+ * query occupies the slot before the totals query.
  */
 export function getPercentWindowRowLimit(formData: TableChartFormData): number {
   const rowLimit = Number(formData.row_limit ?? 0);
@@ -125,7 +127,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // up; without it the totals row renders 0.000%. We deliberately reuse only
     // this rule and not the full `postProcessing` array, which may also contain
     // a time-comparison operator that must not run on the single totals row.
-    let contributionPostProcessing: PostProcessingRule | undefined;
+    let contributionPostProcessing: PostProcessingContribution | undefined;
     const nonCustomNorInheritShifts = ensureIsArray(
       formData.time_compare,
     ).filter((shift: string) => shift !== 'custom' && shift !== 'inherit');
@@ -828,7 +830,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       // contribution rule and ask for its totals, in the slot the all-records
       // query uses in the other mode. The summary row keeps the plain rule.
       const windowRowLimit = getPercentWindowRowLimit(formData);
-      const windowContribution: PostProcessingRule | undefined =
+      const windowContribution: PostProcessingContribution | undefined =
         windowRowLimit > 0 && contributionPostProcessing
           ? {
               ...contributionPostProcessing,
@@ -859,6 +861,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? [
               {
                 ...queryObject,
+                // Only the percent metrics are summed; the grouping, filters
+                // and ordering stay the page's.
+                metrics: ensureIsArray(percentMetrics),
                 row_limit: windowRowLimit,
                 row_offset: 0,
                 post_processing: [],

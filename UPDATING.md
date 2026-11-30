@@ -24,6 +24,20 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Table and Interactive Table charts with server pagination compute percentage
+  metrics in the default "Row limit" mode over all the rows within the row
+  limit, as unpaged charts do, instead of over the current page. Such charts
+  show different (corrected) percentages after the upgrade, and their page
+  results are recomputed once because the page queries now carry the window in
+  their cache key. Each request adds one window-totals query, a `SUM` over the
+  row-limited query on SQL datasources, cached and shared by every page. Three
+  combinations are now refused with an explanation instead of showing
+  per-page percentages: time comparison, semantic views whose row limit is
+  above `SQL_MAX_ROW`, and SQL databases without column aliases in `SELECT`.
+  Deploy web servers and async workers together: during a mixed-version
+  rollout, paged charts with percentage metrics can show per-page percentages
+  or need a reload, and an older backend runs the window query as an ordinary
+  query.
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a

@@ -8542,15 +8542,28 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 raise QueryObjectValidationError(
                     _("Database does not support subqueries")
                 )
-            metric_keys = {metric.key for metric in metrics_exprs}
-            window = qry.alias("window_qry")
+            if not db_engine_spec.get_allows_alias_in_select(self.database):
+                # The outer SUMs reference the inner metrics by their alias.
+                raise QueryObjectValidationError(
+                    _(
+                        "Percentages over the row limit of a paged table are "
+                        "not supported on this database."
+                    )
+                )
+            # Reference the inner metrics by their (engine-adjusted) alias, not
+            # through the derived table's column collection: engines that add
+            # ORDER BY expressions to SELECT can select a dimension twice under
+            # one name, which that collection refuses to build.
+            quote = self.database.get_dialect().identifier_preparer.quote
             sums = [
-                self.make_sqla_column_compatible(sa.func.sum(window_col), col.key)
-                for col, window_col in zip(qry.selected_columns, window.c, strict=True)
-                if col.key in metric_keys
+                self.make_sqla_column_compatible(
+                    sa.func.sum(literal_column(f"window_qry.{quote(metric.name)}")),
+                    metric.key,
+                )
+                for metric in metrics_exprs
             ]
-            qry = sa.select(*sums).select_from(window)
-            labels_expected = [col.key for col in sums]
+            qry = sa.select(*sums).select_from(qry.alias("window_qry"))
+            labels_expected = [metric.key for metric in metrics_exprs]
 
         filter_columns = [flt.get("col") for flt in filter] if filter else []
         rejected_filter_columns = [
