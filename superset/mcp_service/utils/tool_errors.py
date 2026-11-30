@@ -355,7 +355,7 @@ def safe_error(
     *,
     query: bool = False,
     semantic: bool = False,
-    guest: bool = False,
+    guest: bool | None = None,
 ) -> SafeError:
     """Map an exception to an error code and a client-safe message.
 
@@ -374,13 +374,13 @@ def safe_error(
     arguments (see :func:`raised_by_host_validation`). Other exceptions always
     get a fixed message.
 
-    The principal is the current request's. ``guest=True`` marks a call that
-    resolved to an embedded guest although the request no longer holds it, as
-    when a middleware renders the response after the tool's context is gone.
+    An explicit ``guest`` value is the resolved principal and is trusted even
+    after the tool's Flask context is gone. Only ``None`` falls back to the
+    current request's principal, failing closed when it cannot be resolved.
     """
-    # Read through the module, like sanitize_error_message, so both rules see
-    # the same principal.
-    required = guest or error_sanitization.is_sanitization_required()
+    required = (
+        guest if guest is not None else error_sanitization.is_sanitization_required()
+    )
     if isinstance(exc, Exception):
         # Provenance comes first: a provider can call a host validator, and the
         # host-validation exemption must not turn its text into host guidance.

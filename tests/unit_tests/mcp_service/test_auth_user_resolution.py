@@ -18,6 +18,8 @@
 """Tests for MCP user resolution priority and stale g.user prevention."""
 
 import asyncio
+import contextvars
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -783,3 +785,35 @@ def test_multi_issuer_does_not_fail_closed_with_custom_resolver(app) -> None:
             app.config.pop("MCP_USER_RESOLVER", None)
 
     assert result is mock_user
+
+
+def test_guest_principal_starts_unresolved() -> None:
+    """A new transport context must not imply a signed-in principal."""
+    from superset.mcp_service.auth import _mcp_guest_var
+
+    assert contextvars.Context().run(_mcp_guest_var.get) is None
+
+
+@pytest.mark.parametrize("stale_guest", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_setup_user_context_clears_stale_guest_principal(
+    app: Any, stale_guest: bool, fails: bool
+) -> None:
+    """A failed or empty lookup must clear the previous call's resolved identity."""
+    from superset.mcp_service.auth import _mcp_guest_var, _setup_user_context
+
+    token = _mcp_guest_var.set(stale_guest)
+    try:
+        with patch(
+            "superset.mcp_service.auth._resolve_user_with_retry",
+            return_value=None,
+            side_effect=ValueError("no user") if fails else None,
+        ):
+            if fails:
+                with pytest.raises(ValueError, match="no user"):
+                    _setup_user_context()
+            else:
+                assert _setup_user_context() is None
+        assert _mcp_guest_var.get() is None
+    finally:
+        _mcp_guest_var.reset(token)

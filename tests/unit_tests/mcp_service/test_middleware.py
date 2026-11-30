@@ -19,6 +19,7 @@
 Unit tests for MCP service middleware.
 """
 
+from collections.abc import Awaitable
 from typing import Any, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,6 +27,7 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.client import Client
 from fastmcp.exceptions import ToolError, ValidationError as FastMCPValidationError
+from fastmcp.server.middleware import MiddlewareContext
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import OperationalError
 
@@ -59,7 +61,10 @@ from superset.mcp_service.utils.response_size_utils import (
     get_response_size_bytes,
     UNMEASURABLE_RESPONSE_BYTES,
 )
-from superset.mcp_service.utils.tool_errors import UNEXPECTED_ERROR_MESSAGE
+from superset.mcp_service.utils.tool_errors import (
+    MCPValidationError,
+    UNEXPECTED_ERROR_MESSAGE,
+)
 from superset.mcp_service.utils.validation import validation_message
 from superset.utils import json as utils_json
 from superset.utils.log import DBEventLogger
@@ -3568,3 +3573,108 @@ async def test_middleware_redacts_using_worker_guest_context(guest: bool) -> Non
             assert str(GENERIC_ERROR_MESSAGE) in text
     finally:
         _mcp_guest_var.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("principal", ["signed_in", "guest", "unresolved"])
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda: CommandInvalidError("Invalid dataset definition"),
+        lambda: ObjectNotFoundError("Chart not found."),
+        lambda: ForbiddenError("You do not own this dataset"),
+        lambda: MCPValidationError("Invalid order_column 'x'. Allowed columns: id"),
+    ],
+    ids=["command", "not_found", "ownership", "validation"],
+)
+async def test_middleware_worker_error_text_without_flask_context(
+    app: Any, is_async: bool, principal: str, error_factory: Callable[[], Exception]
+) -> None:
+    """Resolved worker identity controls real transport errors outside Flask."""
+    import asyncio
+    import contextvars
+    import logging
+
+    from flask import has_app_context
+
+    from superset.mcp_service.auth import _mcp_guest_var, mcp_auth_hook
+    from superset.security.guest_token import GuestUser
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+    from tests.unit_tests.mcp_service.conftest import regular_user
+
+    user = (
+        GuestUser(
+            token={
+                "user": {"username": "guest"},
+                "resources": [],
+                "rls_rules": [],
+                "iat": 1,
+                "exp": 9_999_999_999,
+            },
+            roles=[],
+        )
+        if principal == "guest"
+        else regular_user(id=7, username="signed-in-user", is_active=True)
+        if principal == "signed_in"
+        else None
+    )
+    error = error_factory()
+    resolved_principals: list[bool | None] = []
+
+    def fail() -> str:
+        """Raise actionable host guidance inside the real auth/worker wrapper."""
+        assert has_app_context()
+        resolved_principals.append(_mcp_guest_var.get())
+        raise error
+
+    async def async_fail() -> str:
+        """Exercise the async wrapper as well as the synchronous wrapper."""
+        return fail()
+
+    class NoFlaskErrorHandler(GlobalErrorHandlerMiddleware):
+        """Assert the production middleware boundary has no Flask context."""
+
+        async def on_message(
+            self,
+            context: MiddlewareContext,
+            call_next: Callable[[MiddlewareContext], Awaitable[Any]],
+        ) -> Any:
+            assert not has_app_context()
+            return await super().on_message(context, call_next)
+
+    mcp = FastMCP("principal error regression")
+    mcp.add_middleware(NoFlaskErrorHandler())
+    mcp.tool(mcp_auth_hook(async_fail if is_async else fail), name="fail")
+
+    async def call_without_flask() -> None:
+        """Start the FastMCP transport in a clean context, as the HTTP server does."""
+        assert not has_app_context()
+        async with Client(mcp) as client:
+            result = await client.call_tool("fail", {}, raise_on_error=False)
+        assert result.is_error
+        text = " ".join(block.text for block in result.content if block.type == "text")
+        if principal == "signed_in":
+            assert str(error) in text
+        else:
+            assert str(error) not in text
+            assert str(GENERIC_ERROR_MESSAGE) in text
+
+    with (
+        patch("superset.is_feature_enabled", return_value=True),
+        patch("superset.mcp_service.flask_singleton.get_flask_app", return_value=app),
+        patch("superset.mcp_service.auth._resolve_user_with_retry", return_value=user),
+        patch("superset.mcp_service.auth.check_tool_permission", return_value=True),
+        patch("superset.mcp_service.middleware.event_logger"),
+        patch.object(
+            logging.getLogger("superset.utils.error_sanitization"), "warning"
+        ) as sanitization_warning,
+    ):
+        await asyncio.create_task(call_without_flask(), context=contextvars.Context())
+    assert resolved_principals == [
+        None if principal == "unresolved" else principal == "guest"
+    ]
+    if principal == "unresolved":
+        sanitization_warning.assert_called()
+    else:
+        sanitization_warning.assert_not_called()

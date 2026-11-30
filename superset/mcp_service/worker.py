@@ -373,7 +373,7 @@ class WorkerCall:
         self.cancel_query: Callable[[], None] | None = None
         self.cancel_dispatched = False
         self.user_id: int | None = None
-        self.is_guest = False
+        self.is_guest: bool | None = None
         self.query_id: int | None = None
 
     def record_query(self, query_id: int) -> None:
