@@ -16682,6 +16682,9 @@ msgstr ""
 msgid "This metric might be incompatible with current %s"
 msgstr ""
 
+msgid "This metric needs its date in the chart. Add the date to the chart, for example by month, then try again."
+msgstr ""
+
 msgid "This metric requires a time range. Choose a time range with a start and end date, then try again."
 msgstr ""
 

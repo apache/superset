@@ -55,6 +55,7 @@ class SemanticQueryErrorCode(str, Enum):
     INVALID_FILTER = "INVALID_FILTER"
     INVALID_QUERY = "INVALID_QUERY"
     TIME_RANGE_REQUIRED = "TIME_RANGE_REQUIRED"
+    TIME_DIMENSION_REQUIRED = "TIME_DIMENSION_REQUIRED"
 
 
 class SemanticQueryRejectedError(Exception):
