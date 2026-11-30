@@ -8116,6 +8116,11 @@
           },
           "slice": {
             "$ref": "#/components/schemas/Slice"
+          },
+          "time_scope": {
+            "description": "The chart's own time columns, to which a dashboard time range applies: whether they are known, the x-axis and main datetime columns, the Time Column and the x-axis datetime column.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"
