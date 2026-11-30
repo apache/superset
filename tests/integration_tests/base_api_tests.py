@@ -16,17 +16,25 @@
 # under the License.
 """Unit tests for Superset"""
 
+from itertools import permutations
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import rison
 from flask import current_app
+from parameterized import parameterized
 
 from superset import db
+from superset.connectors.sqla.models import SqlaTable
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.subjects.models import Subject
+from superset.subjects.types import SubjectType
 from superset.utils import json
+from superset.utils.database import get_example_database
 from tests.integration_tests.base_tests import SupersetTestCase
-from tests.integration_tests.constants import ADMIN_USERNAME
+from tests.integration_tests.constants import ADMIN_USERNAME, ALPHA_USERNAME
 
 
 class TestOpenApiSpec(SupersetTestCase):
@@ -121,6 +129,102 @@ class TestOpenApiSpec(SupersetTestCase):
             "permissions",
         }
         assert set(response.keys()) <= known_keys
+
+
+EDITABLE_FILTER_PREFIX = "editable_filter_test"
+# List API resource -> name column used to scope and read the results
+EDITABLE_FILTER_RESOURCES = {
+    "chart": "slice_name",
+    "dashboard": "dashboard_title",
+    "dataset": "table_name",
+}
+
+
+class TestEditableListFilters(SupersetTestCase):
+    """
+    The chart, dashboard and dataset list APIs all expose an ``is_editable``
+    filter operation backed by a resource-specific filter class. Each list
+    must apply its own filter regardless of which list was requested before.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        alpha = self.get_user(ALPHA_USERNAME)
+        alpha_subject = (
+            db.session.query(Subject)
+            .filter_by(user_id=alpha.id, type=SubjectType.USER)
+            .one()
+        )
+        database = get_example_database()
+        self.datasets = [
+            SqlaTable(
+                table_name=f"{EDITABLE_FILTER_PREFIX}_dataset_{i}",
+                database=database,
+            )
+            for i in range(3)
+        ]
+        db.session.add_all(self.datasets)
+        db.session.flush()
+        self.charts = [
+            Slice(
+                slice_name=f"{EDITABLE_FILTER_PREFIX}_chart",
+                datasource_id=self.datasets[0].id,
+                datasource_type="table",
+                datasource_name=self.datasets[0].table_name,
+            )
+        ]
+        self.dashboards = [
+            Dashboard(dashboard_title=f"{EDITABLE_FILTER_PREFIX}_dashboard_{i}")
+            for i in range(2)
+        ]
+        db.session.add_all(self.charts + self.dashboards)
+        db.session.flush()
+
+        # Make the user an editor of one item per resource, picking items whose
+        # ids differ so that applying another resource's editor rule to a list
+        # cannot accidentally return the expected item.
+        own_chart = self.charts[0]
+        own_dashboard = next(d for d in self.dashboards if d.id != own_chart.id)
+        own_dataset = next(
+            d for d in self.datasets if d.id not in {own_chart.id, own_dashboard.id}
+        )
+        for item in (own_chart, own_dashboard, own_dataset):
+            item.editors = [alpha_subject]
+        db.session.commit()
+        self.expected = {
+            "chart": [own_chart.slice_name],
+            "dashboard": [own_dashboard.dashboard_title],
+            "dataset": [own_dataset.table_name],
+        }
+
+    def tearDown(self) -> None:
+        for item in self.charts + self.dashboards + self.datasets:
+            db.session.delete(item)
+        db.session.commit()
+        super().tearDown()
+
+    def _get_editable(self, resource: str) -> list[str]:
+        name_column = EDITABLE_FILTER_RESOURCES[resource]
+        arguments: dict[str, Any] = {
+            "filters": [
+                {"col": name_column, "opr": "ct", "value": EDITABLE_FILTER_PREFIX},
+                {"col": "id", "opr": "is_editable", "value": True},
+            ],
+            "columns": [name_column],
+        }
+        rv = self.client.get(f"api/v1/{resource}/?q={rison.dumps(arguments)}")
+        assert rv.status_code == 200
+        data = json.loads(rv.data.decode("utf-8"))
+        return [item[name_column] for item in data["result"]]
+
+    @parameterized.expand(permutations(EDITABLE_FILTER_RESOURCES))
+    def test_is_editable_filter_is_resolved_per_api(self, *resources: str) -> None:
+        """
+        API: ``is_editable`` uses each list's own filter, in any request order
+        """
+        self.login(ALPHA_USERNAME)
+        for resource in resources:
+            assert self._get_editable(resource) == self.expected[resource], resource
 
 
 class ApiEditorsTestCaseMixin:
