@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-27 15:47+0530\n"
+"POT-Creation-Date: 2026-11-30 11:01+0530\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -227,6 +227,14 @@ msgstr "% no rindas kopsummas"
 msgid "% of total"
 msgstr "% no kopējā"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -283,6 +291,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "%(label)s fails"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -355,6 +367,10 @@ msgstr[1] "%(num)d sekundes"
 msgstr[2] "%(num)d sekunžu"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s neeksistē šajā datubāzē."
 
@@ -392,10 +408,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "Atgrieztas %(rows)d rindas"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s vietā \"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -606,6 +630,10 @@ msgstr[2] ""
 "%s atkarīgo resursu jūs nevarat redzēt. Vērsieties pie administratora pēc"
 " palīdzības."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -626,6 +654,10 @@ msgstr[2] "%s rindu"
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "%s importēts"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -794,6 +826,14 @@ msgstr "Izvēlēta cilne %s"
 #, python-format
 msgid "%s updated"
 msgstr "%s atjaunināts"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1932,6 +1972,9 @@ msgstr "Pievienot anotāciju slāni"
 msgid "Add another notification method"
 msgstr "Pievienot vēl vienu paziņošanas metodi"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "Pievienot aprēķinātās kolonnas datu kopai \"Rediģēt datu avotu\" logā"
 
@@ -2021,6 +2064,9 @@ msgstr ""
 
 msgid "Add item"
 msgstr "Pievienot ierakstu"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "Pievienot metriku"
@@ -2469,6 +2515,13 @@ msgstr "Visi filtri"
 #, fuzzy
 msgid "All groupable columns"
 msgstr "Visas grupējamās kolonnas"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 msgid "All panels"
 msgstr "Visi paneļi"
@@ -3210,11 +3263,17 @@ msgstr ""
 "nosaukumus vai elementu selektorus, lai izvēlētos konkrētākas "
 "komponentes."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Lietot filtrus"
 
 msgid "Apply metrics on"
 msgstr "Lietot metrikas uz"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "Aprīlis"
@@ -4698,6 +4757,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Izvēlieties, cik daudz X ass apzīmējumus parādīt"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Izvēlēties indeksa kolonnu"
 
@@ -4727,8 +4789,31 @@ msgstr "Izvēlēties lapas nosaukumu"
 msgid "Choose the annotation layer type"
 msgstr "Izvēlieties anotāciju slāņa tipu"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Izvēlieties apzīmējumu vērtību formātu"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Izvēlieties apzīmējumu pozīciju"
@@ -5874,6 +5959,10 @@ msgstr ""
 "Neizdevās pārbaudīt, kuras dimensijas ir saderīgas. Tiek rādītas visas "
 "dimensijas."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -6351,6 +6440,9 @@ msgstr "Informācijas paneļa diagrammu pielāgojumus nevarēja atjaunināt."
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Informācijas paneļa krāsu konfigurāciju nevarēja atjaunināt."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Infopaneli nevarēja dzēst."
@@ -6876,6 +6968,9 @@ msgid "Default row expansion depth"
 msgstr ""
 
 msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7406,6 +7501,9 @@ msgstr "Dizainēt ar"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Vispirms atvienojiet vai dzēsiet tos."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Detaļas"
@@ -8004,6 +8102,9 @@ msgstr "KĻŪDA"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "KĻŪDA: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8808,6 +8909,9 @@ msgstr "Izvērst JSON"
 msgid "Expand all"
 msgstr "Izvērst visu"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "Izvērst datu paneli"
 
@@ -8820,6 +8924,10 @@ msgstr "Izvērst rindu"
 
 msgid "Expand settings"
 msgstr "Izvērst iestatījumus"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8871,6 +8979,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "Pārlūkot"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Izpētīt rezultātu kopu datu pētniecības skatā"
@@ -10353,6 +10464,9 @@ msgstr ""
 msgid "Huge"
 msgstr "Milzīgs"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -10716,6 +10830,9 @@ msgstr "Intervāla beigu kolonna"
 msgid "Interval bounds"
 msgstr "Intervāla robežas"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "Intervāla krāsas"
 
@@ -10761,6 +10878,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -10775,6 +10895,10 @@ msgstr "Nederīgs sertifikāts"
 
 msgid "Invalid color"
 msgstr "Nepareiza krāsa"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -11465,6 +11589,27 @@ msgstr "Mazāks vai vienāds (<=)"
 msgid "Less than (<)"
 msgstr "Mazāks par (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -11614,6 +11759,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Saite nokopēta!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "Saraksts"
 
@@ -11687,6 +11839,10 @@ msgstr "Ielādēts no semantiskās kešatmiņas"
 #, fuzzy
 msgid "Loading"
 msgstr "Ielādē..."
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12071,6 +12227,9 @@ msgstr "Augšējai robežai jābūt lielākai par apakšējo robežu"
 msgid "Max bound should be greater than target value"
 msgstr "Augšējai robežai jābūt lielākai par mērķa vērtību"
 
+msgid "Max from metric"
+msgstr ""
+
 msgid "Max value"
 msgstr "Maksimālā vērtība"
 
@@ -12121,8 +12280,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Maksimālā vērtība"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Maksimālā vērtība uz mērinstrumenta ass"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -12376,6 +12537,9 @@ msgstr "Apakšējai robežai jābūt mazākai par augšējo robežu"
 msgid "Min bound should be smaller than target value"
 msgstr "Apakšējai robežai jābūt mazākai par mērķa vērtību"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Min periodi"
 
@@ -12456,8 +12620,10 @@ msgstr "Minimālā vērtība"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Minimālā vērtība, lai apzīmējums tiktu attēlota grafā."
 
-msgid "Minimum value on the gauge axis"
-msgstr "Minimālā vērtība uz mērinstrumenta ass"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -12701,6 +12867,9 @@ msgstr "SKAITLISKS"
 msgid "Name"
 msgstr "Nosaukums"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Nosaukums ir obligāts"
 
@@ -12728,6 +12897,9 @@ msgstr "Mērķa mezglu nosaukums"
 
 msgid "Name of your tag"
 msgstr "Jūsu birkas nosaukums"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -12832,6 +13004,14 @@ msgstr ""
 
 msgid "No"
 msgstr "Nē"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -13319,6 +13499,10 @@ msgstr "Neietilpst"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "Nav šajā datu kopā, tāpēc skatītāji neredzēs: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Nav tukšs"
 
@@ -13772,6 +13956,12 @@ msgstr "Operators"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Operators nav definēts agregātoram: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -13798,6 +13988,11 @@ msgstr "Neobligāta dimensija, kas sadala diagrammu vairākās sveču rindās."
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -13806,6 +14001,18 @@ msgid ""
 msgstr ""
 "Neobligāts rādītājs, ko izmanto, lai mērogotu katra punkta izmēru. Punktu"
 " laukumi tiek mērogoti lineāri starp minimālo un maksimālo punkta izmēru."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "Neobligāts datu kolonnas nosaukums."
@@ -14545,6 +14752,9 @@ msgstr ""
 msgid "Plugins"
 msgstr "Spraudņi"
 
+msgid "Plural name"
+msgstr ""
+
 #, fuzzy
 msgid "Point Cluster Map"
 msgstr "Punkta krāsa"
@@ -14937,6 +15147,10 @@ msgstr "Diapazona tips"
 msgid "Ranges"
 msgstr "Diapazoni"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "Ranžēšana"
 
@@ -14976,6 +15190,16 @@ msgid "Re-pick fields for this chart"
 msgstr "Atkārtoti izvēlēties laukus šai diagrammai"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15214,6 +15438,13 @@ msgstr "Noņemt grupu"
 
 msgid "Remove item"
 msgstr "Noņemt elementu"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15940,6 +16171,12 @@ msgstr "Vertikāls izkārtojums (rindas)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "Rindas katrā lapā, 0 nozīmē bez lappušošanas"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 msgid "Rows subtotal position"
 msgstr "Rindu starpsummas pozīcija"
 
@@ -16321,6 +16558,13 @@ msgstr "Saglabātais vaicājums nav atrasts."
 
 msgid "Saved query parameters are invalid."
 msgstr "Saglabātā vaicājuma parametri nav derīgi."
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18831,6 +19075,9 @@ msgstr "Mērķa krāsa"
 msgid "Target category"
 msgstr "Mērķa kategorija"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Mērķa vērtība"
 
@@ -19322,6 +19569,10 @@ msgstr ""
 "krāsu apzīmējumiem.\n"
 "Pārbaudiet JSON metadatus papildu iestatījumos."
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 msgid "The column header label"
 msgstr "Kolonnas virsraksta nosaukums"
 
@@ -19470,6 +19721,12 @@ msgstr "Datubāze tika dzēsta."
 
 msgid "The database was not found."
 msgstr "Datubāze netika atrasta."
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Ar šo diagrammu saistītā datu kopa vairs nepastāv"
@@ -21281,6 +21538,11 @@ msgid ""
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22449,11 +22711,20 @@ msgstr "Transponēt šķērsgriezumu"
 msgid "Treat values as categorical."
 msgstr "Apstrādāt vērtības kā kategoriskas."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Koka diagramma"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Koka izkārtojums"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Koka orientācija"
@@ -25716,6 +25987,9 @@ msgstr "zaļš — pieaugums / sarkans — samazinājums"
 msgid "greeting"
 msgstr "Žurnāla uzglabāšana"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -25883,6 +26157,9 @@ msgstr "daudzvērtību tipa ikona"
 msgid "must have a value"
 msgstr "jābūt ar vērtību"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "nosaukums"
 
@@ -26033,6 +26310,10 @@ msgstr "vaicājumi"
 
 msgid "query"
 msgstr "vaicājums"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy

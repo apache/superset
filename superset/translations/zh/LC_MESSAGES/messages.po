@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-11-27 15:47+0530\n"
+"POT-Creation-Date: 2026-11-30 11:01+0530\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -215,6 +215,14 @@ msgid "% of total"
 msgstr "总计的 %"
 
 #, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
+#, python-format
 msgid ""
 "%(column)s is an array column, which cannot be compared against the "
 "single value a transform returns. Mirrored filters on this mapping would "
@@ -261,6 +269,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%(label)s file"
 msgstr "%(label)s 文件"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid "%(name)s deleted successfully"
@@ -314,6 +326,10 @@ msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d 秒"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "数据库中不存在 %(object)s 。"
 
@@ -351,10 +367,18 @@ msgstr "%(report_type)s 计划频率超出限制。请配置每次执行最小�
 msgid "%(rows)d rows returned"
 msgstr "返回了 %(rows)d 行"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "用 %(suggestion)s 替换 \"%(undefinedParameter)s\" 吗？"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -516,6 +540,10 @@ msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help.
 msgstr[0] "您无法查看 %s 个依赖资源。请联系管理员寻求帮助。"
 
 #, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
 msgid "%s field"
 msgid_plural "%s fields"
 msgstr[0] "%s 个字段"
@@ -528,6 +556,10 @@ msgstr[0] "%s 行"
 #, python-format
 msgid "%s imported"
 msgstr "已导入 %s"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -650,6 +682,14 @@ msgstr "%s 已选定"
 #, fuzzy, python-format
 msgid "%s updated"
 msgstr "上次更新 %s"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 #, python-format
 msgid "%s — click the chart to return"
@@ -1705,6 +1745,9 @@ msgstr "新增注释层"
 msgid "Add another notification method"
 msgstr "添加另一种通知方式"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "在“编辑数据源”对话框中向数据集添加计算列"
 
@@ -1789,6 +1832,9 @@ msgstr ""
 
 msgid "Add item"
 msgstr "添加项目"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "新增指标"
@@ -2185,6 +2231,13 @@ msgstr "所有筛选器"
 
 msgid "All groupable columns"
 msgstr "所有可分组的列"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 msgid "All panels"
 msgstr "所有面板"
@@ -2861,12 +2914,18 @@ msgid ""
 "to target specific components."
 msgstr "将自定义CSS应用于看板。使用类名或元素选择器来定位特定组件。"
 
+msgid "Apply date filter to children"
+msgstr ""
+
 #, fuzzy
 msgid "Apply filters"
 msgstr "应用筛选器"
 
 msgid "Apply metrics on"
 msgstr "应用指标到"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "四月"
@@ -4280,6 +4339,9 @@ msgstr "从现有看板筛选器中选择，并选取一个值来细化您的报
 msgid "Choose how many X-Axis labels to show"
 msgstr "选择显示多少个X轴标签"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 #, fuzzy
 msgid "Choose index column"
 msgstr "索引字段"
@@ -4311,9 +4373,32 @@ msgstr "选择工作表名称"
 msgid "Choose the annotation layer type"
 msgstr "选择注释层类型"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 #, fuzzy
 msgid "Choose the format for legend values"
 msgstr "选择图例值的格式"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 #, fuzzy
 msgid "Choose the position of the legend"
@@ -5350,6 +5435,10 @@ msgid ""
 "shown."
 msgstr "无法校验兼容的维度。将展示全部维度。"
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 msgid ""
 "Couldn't validate this semantic view: it may not exist, or the semantic "
 "layer is unreachable."
@@ -5808,6 +5897,9 @@ msgstr "看板图表自定义项无法更新。"
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "看板颜色配置无法更新。"
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "看板无法被删除。"
@@ -6323,6 +6415,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "选中筛选器具有默认值时，必须设置默认值"
 
@@ -6740,6 +6835,9 @@ msgstr "使用设计"
 
 msgid "Detach or delete them first."
 msgstr "请先分离或删除它们。"
+
+msgid "Detail fields"
+msgstr ""
 
 #, fuzzy
 msgid "Details"
@@ -7291,6 +7389,9 @@ msgstr "错误"
 #, python-format
 msgid "ERROR: %s"
 msgstr "错误：%s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 msgid "Each metric's own"
 msgstr "各指标自身"
@@ -8081,6 +8182,9 @@ msgstr "展开JSON"
 msgid "Expand all"
 msgstr "全部展开"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "展开数据面板"
 
@@ -8092,6 +8196,10 @@ msgstr "展开行以编辑"
 
 msgid "Expand settings"
 msgstr "展开设置"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 msgid "Expected geographic query data to be a list of records"
 msgstr "地理查询数据应为记录列表"
@@ -8134,6 +8242,9 @@ msgstr "显式格式会依据内置边界校验全部值。支持国家：美国
 
 msgid "Explore"
 msgstr "探索"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "在数据探索视图中探索结果集"
@@ -9523,6 +9634,9 @@ msgstr "如何显示时间偏移：作为单独的行显示；作为主时间序
 msgid "Huge"
 msgstr "巨大"
 
+msgid "ID column"
+msgstr ""
+
 msgid "ISO 3166-2"
 msgstr "ISO 3166-2"
 
@@ -9867,6 +9981,9 @@ msgstr "间隔结束列"
 msgid "Interval bounds"
 msgstr "区间边界"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "间隔颜色"
 
@@ -9905,6 +10022,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 #, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
 msgstr "临时指标 %(label)s 无效：缺少 `expressionType`"
@@ -9918,6 +10038,10 @@ msgstr "无效证书"
 
 msgid "Invalid color"
 msgstr "无效颜色"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -10566,6 +10690,27 @@ msgstr "小于等于 (<=)"
 msgid "Less than (<)"
 msgstr "小于（<）"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 msgid "Liberty (OpenFreeMap)"
@@ -10694,6 +10839,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "已复制！"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "列表"
 
@@ -10763,6 +10915,10 @@ msgstr "已从语义缓存加载"
 
 msgid "Loading"
 msgstr "加载中"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 msgid "Loading dependent semantic views"
 msgstr "正在加载依赖的语义视图"
@@ -11112,6 +11268,9 @@ msgstr "上界应大于下界"
 msgid "Max bound should be greater than target value"
 msgstr "上界应大于目标值"
 
+msgid "Max from metric"
+msgstr ""
+
 #, fuzzy
 msgid "Max value"
 msgstr "最大值"
@@ -11163,8 +11322,10 @@ msgstr "圆的最大半径尺寸，以像素为单位。随着缩放级别的变
 msgid "Maximum value"
 msgstr "最大值"
 
-msgid "Maximum value on the gauge axis"
-msgstr "量规轴上的最大值"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -11416,6 +11577,9 @@ msgstr "下界应小于上界"
 msgid "Min bound should be smaller than target value"
 msgstr "下界应小于目标值"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "最小周期"
 
@@ -11489,8 +11653,10 @@ msgstr "最小值"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "在图形上显示标签的最小值。"
 
-msgid "Minimum value on the gauge axis"
-msgstr "量规轴上的最小值"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "路径的最小宽度大小，以像素或米为单位。"
@@ -11723,6 +11889,9 @@ msgstr "数字"
 msgid "Name"
 msgstr "名称"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "需要名称"
 
@@ -11750,6 +11919,9 @@ msgstr "目标节点名称"
 #, fuzzy
 msgid "Name of your tag"
 msgstr "标签的名称"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -11849,6 +12021,14 @@ msgstr ""
 
 msgid "No"
 msgstr "否"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -12278,6 +12458,10 @@ msgstr "不在"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "以下列不在此数据集中，因此查看者不会看到：%s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "非空"
 
@@ -12688,6 +12872,12 @@ msgstr "运算符"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "未定义聚合器的运算符：%(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -12713,9 +12903,26 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
+msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr "用于缩放每个点大小的可选指标。点面积在最小和最大点大小之间线性缩放。"
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "数据列的可选名称"
@@ -13407,6 +13614,9 @@ msgstr "垂直地绘制数据中每一行的单个指标，并将它们链接成
 msgid "Plugins"
 msgstr "插件"
 
+msgid "Plural name"
+msgstr ""
+
 msgid "Point Cluster Map"
 msgstr "点簇地图"
 
@@ -13803,6 +14013,10 @@ msgstr "范围类型"
 msgid "Ranges"
 msgstr "范围"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "排名"
 
@@ -13833,6 +14047,16 @@ msgid "Re-pick fields for this chart"
 msgstr "为此图表重新选择字段"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 msgid "Rearranged layout"
@@ -14044,6 +14268,13 @@ msgstr "删除分组"
 
 msgid "Remove item"
 msgstr "删除项"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 msgid "Remove mapping"
 msgstr "移除映射"
@@ -14657,6 +14888,12 @@ msgstr "行（垂直布局）"
 msgid "Rows per page, 0 means no pagination"
 msgstr "每页行数，0 表示没有分页"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 msgid "Rows subtotal position"
 msgstr "行小计的位置"
 
@@ -15008,6 +15245,13 @@ msgstr "保存的查询未找到"
 
 msgid "Saved query parameters are invalid."
 msgstr "保存的查询参数无效"
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 msgid ""
 "Saved semantic selections use an older identity format. Reset and "
@@ -17315,6 +17559,9 @@ msgstr "目标颜色"
 msgid "Target category"
 msgstr "目标类别"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "目标值"
 
@@ -17726,6 +17973,10 @@ msgstr ""
 "此图表配色方案可能被相关看板的自定义标签颜色覆盖。\n"
 "    请在高级设置中检查 JSON 元数据。"
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 #, fuzzy
 msgid "The column header label"
 msgstr "列的标题"
@@ -17863,6 +18114,12 @@ msgstr "数据库已删除。"
 
 msgid "The database was not found."
 msgstr "未找到该数据库。"
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "与此图表关联的数据集已不存在。"
@@ -19408,6 +19665,11 @@ msgid ""
 msgstr ""
 
 msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
+msgid ""
 "This chart version can't be restored because the dataset it used has been"
 " permanently deleted. Restore a version that uses an existing dataset, or"
 " recreate the chart."
@@ -20419,11 +20681,20 @@ msgstr "转置透视图"
 msgid "Treat values as categorical."
 msgstr "将值视为分类。"
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "树状图"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "树形布局"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "树形方向"
@@ -23415,6 +23686,9 @@ msgstr "绿色 — 上升 / 红色 — 下降"
 msgid "greeting"
 msgstr "问候"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 msgid "header"
 msgstr "标题"
 
@@ -23589,6 +23863,9 @@ msgstr "多值类型图标"
 msgid "must have a value"
 msgstr "必填"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 #, fuzzy
 msgid "name"
 msgstr "名称"
@@ -23748,6 +24025,10 @@ msgstr "查询"
 
 msgid "query"
 msgstr "查询"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 msgid "query_context must be a JSON object"
 msgstr "query_context 必须为 JSON 对象"

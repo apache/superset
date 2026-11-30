@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-27 15:47+0530\n"
+"POT-Creation-Date: 2026-11-30 11:01+0530\n"
 "PO-Revision-Date: 2026-01-25 16:09+1300\n"
 "Last-Translator: karo.co.nz\n"
 "Language: mi\n"
@@ -234,6 +234,14 @@ msgstr "% o te tapeke rārangi"
 msgid "% of total"
 msgstr "% o te katoa"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -292,6 +300,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "kōnae %(label)s"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -362,6 +374,10 @@ msgstr[0] "%(num)d hēkona"
 msgstr[1] "%(num)d hēkona"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "Karekau %(object)s i roto i tēnei pātengi raraunga."
 
@@ -399,10 +415,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d rārangi i whakahokia mai"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s hei utu mō \"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 # Machine-corrected via repair_i18n.py (claude-sonnet-4-6) [restored
 # placeholder]
@@ -602,6 +626,10 @@ msgstr[1] ""
 "Ko ngā rawa whakawhirinaki e %s kāore e kitea e koe. Pātai atu ki tētahi "
 "kaiwhakahaere mō te āwhina."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -620,6 +648,10 @@ msgstr[1] "%s rārangi"
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "I kawemai a %s"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -766,6 +798,14 @@ msgstr "%s Kua Tīpakohia"
 #, python-format
 msgid "%s updated"
 msgstr "%s kua whakahouhia"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1927,6 +1967,9 @@ msgstr "Tāpiri papa tohu"
 msgid "Add another notification method"
 msgstr "Tāpiri tikanga whakamōhio anō"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr ""
 "Tāpiri tīwae tatau ki te rārangi raraunga i te paerewa \"Whakatika puna "
@@ -2023,6 +2066,9 @@ msgstr ""
 
 msgid "Add item"
 msgstr "Tāpiri mea"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "Tāpiri ine"
@@ -2483,6 +2529,13 @@ msgstr "Tātari katoa"
 #, fuzzy
 msgid "All groupable columns"
 msgstr "Ngā tīwai katoa e taea ai te whakarōpū"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 msgid "All panels"
 msgstr "Papa katoa"
@@ -3268,11 +3321,17 @@ msgstr ""
 "Whakaūruhia he CSS ritenga ki te papa tiaki. Whakamahia ngā ingoa "
 "akomanga, ngā kōwhiringa huānga rānei hei āpiti ki ngā waahanga motuhake."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Whakahaeretia ngā tātari"
 
 msgid "Apply metrics on"
 msgstr "Whakahaeretia ngā ine ki"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "Paenga-whāwhā"
@@ -4836,6 +4895,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Kōwhiria e hia ngā tāpanga aho-X hei whakaatu"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Kōwhiri tīwae kuputohu"
 
@@ -4868,8 +4930,31 @@ msgstr "Kōwhiri ingoa hīti"
 msgid "Choose the annotation layer type"
 msgstr "Kōwhiri te momo papa tohu"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Kōwhiri te hōputu mō ngā uara kōrero"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Kōwhiri te tūnga o te kōrero"
@@ -6062,6 +6147,10 @@ msgstr ""
 "Kāore i taea te manatoko ko ēhea ngā ine e hototahi ana. E whakaaturia "
 "ana ngā ine katoa."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -6568,6 +6657,9 @@ msgstr "Kāore i taea te whakahou i te whirihora tae papatohu."
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Kāore i taea te whakahou i te whirihora tae papatohu."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Kāore i taea te muku i te papatohu."
@@ -7112,6 +7204,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "Me tautuhi te uara taunoa ina pātia \"He uara taunoa tō te Tātari\""
 
@@ -7635,6 +7730,9 @@ msgstr "Whānui Iti"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Wehea, mukua rānei ēnei i te tuatahi."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Taipitopito"
@@ -8283,6 +8381,9 @@ msgstr "HAPA"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "HĒ: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9134,6 +9235,9 @@ msgstr "Whakawhānuitia te JSON"
 msgid "Expand all"
 msgstr "Whakawhānui katoa"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "Whakawhānui papa raraunga"
 
@@ -9146,6 +9250,10 @@ msgstr "Whakawhānui rārangi"
 
 msgid "Expand settings"
 msgstr "Whakawhānui tautuhinga"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9193,6 +9301,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "Tūhura"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Tūhuratia te huinga hua i te tirohanga tūhuratanga raraunga"
@@ -10780,6 +10891,9 @@ msgstr ""
 msgid "Huge"
 msgstr "Nui rawa"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -11178,6 +11292,9 @@ msgstr "Tīwae Mutunga Wā"
 msgid "Interval bounds"
 msgstr "Rohe wā"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "Tae wā"
 
@@ -11226,6 +11343,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -11241,6 +11361,10 @@ msgstr "Tiwhikete muhu"
 #, fuzzy
 msgid "Invalid color"
 msgstr "Tae wā"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -11953,6 +12077,27 @@ msgstr "Iti ake, ōrite rānei (<=)"
 msgid "Less than (<)"
 msgstr "Iti ake i (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -12105,6 +12250,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Kua kape te hono!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 #, fuzzy
 msgid "List"
 msgstr "Whakamutunga"
@@ -12182,6 +12334,10 @@ msgstr "I utaina mai i te keteroki kiko"
 #, fuzzy
 msgid "Loading"
 msgstr "E uta ana..."
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12577,6 +12733,9 @@ msgstr "Me nui ake te rohe teitei i te rohe iti"
 msgid "Max bound should be greater than target value"
 msgstr "Me nui ake te rohe teitei i te uara whāwhāinga"
 
+msgid "Max from metric"
+msgstr ""
+
 #, fuzzy
 msgid "Max value"
 msgstr "Uara rahi"
@@ -12631,8 +12790,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Uara rahi"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Uara rahi i te tukutuku ine"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -12896,6 +13057,9 @@ msgstr "Me iti ake te rohe iti i te rohe teitei"
 msgid "Min bound should be smaller than target value"
 msgstr "Me iti ake te rohe iti i te uara whāinga"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Wā iti"
 
@@ -12978,8 +13142,10 @@ msgstr "Uara iti"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Uara iti mō te tapanga kia whakaaturia i te kauwhata."
 
-msgid "Minimum value on the gauge axis"
-msgstr "Uara iti i te tukutuku ine"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -13226,6 +13392,9 @@ msgstr "TAU"
 msgid "Name"
 msgstr "Ingoa"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "E hiahiatia ana he ingoa"
 
@@ -13253,6 +13422,9 @@ msgstr "Ingoa o ngā pona whāinga"
 
 msgid "Name of your tag"
 msgstr "Ingoa o tō tohu"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13361,6 +13533,14 @@ msgstr ""
 
 msgid "No"
 msgstr "Kāo"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -13871,6 +14051,10 @@ msgstr ""
 "Kāore i roto i tēnei huinga raraunga, nā reira e kore e kite ngā "
 "kaiwhakaaro i te: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Ehara i te kore"
 
@@ -14347,6 +14531,12 @@ msgstr "Kaiwhakahaere"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Kāore i tautuhia te kaiwhakahaere mō te kaiwhakaārotau: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -14373,6 +14563,11 @@ msgstr "He matotoru kōwhiri hei wehe i te kauwhata ki ētahi raupapa kānara."
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -14382,6 +14577,18 @@ msgstr ""
 "Ine kōwhiri e whakamahia ana hei whakarahi i te rahi o ia tongi. Ka "
 "whakarahia ngā horahanga tongi i runga i te raina i waenga i te rahi "
 "tongi iti rawa me te rahi tongi nui rawa."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "Ingoa kōwhiringa o te tīwae raraunga."
@@ -15146,6 +15353,9 @@ msgstr ""
 msgid "Plugins"
 msgstr "Mono"
 
+msgid "Plural name"
+msgstr ""
+
 #, fuzzy
 msgid "Point Cluster Map"
 msgstr "Tae Tohu"
@@ -15551,6 +15761,10 @@ msgstr "MOMO AWHE"
 msgid "Ranges"
 msgstr "Korahi"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "Kōmaka"
 
@@ -15590,6 +15804,16 @@ msgid "Re-pick fields for this chart"
 msgstr "Tīpako anō i ngā āpure mō tēnei tūtohi"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15842,6 +16066,13 @@ msgstr "Tango rōpū"
 
 msgid "Remove item"
 msgstr "Tango mea"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16597,6 +16828,12 @@ msgstr "Poutū (Mauī)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "Rārangi ia whārangi, 0 karekau he whārangitanga"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 msgid "Rows subtotal position"
 msgstr "Tūnga tapeke-iti rārangi"
 
@@ -16996,6 +17233,13 @@ msgstr "Kāore i kitea te pātai kua tiakina."
 
 msgid "Saved query parameters are invalid."
 msgstr "He muhu ngā tawhā pātai kua tiakina."
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19654,6 +19898,9 @@ msgstr "Tae Whāinga"
 msgid "Target category"
 msgstr "Kāwai whāinga"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Uara whāinga"
 
@@ -20155,6 +20402,10 @@ msgstr ""
 "Ka taea pea e ngā tae tapanga ritenga o te papatohu hāngai te whakakapi i"
 " ngā tae o tēnei kauwhata."
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 msgid "The column header label"
 msgstr "Te tapanga pane tīwae"
 
@@ -20308,6 +20559,12 @@ msgstr "I mukua te pātengi raraunga."
 
 msgid "The database was not found."
 msgstr "Kāore i kitea te pātengi raraunga."
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Kāore e tīari ana te rārangi raraunga e hāngai ana ki tēnei kauwhata"
@@ -22200,6 +22457,11 @@ msgid ""
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -23439,11 +23701,20 @@ msgstr "Whakawhiti hurihuri"
 msgid "Treat values as categorical."
 msgstr "Whakahaere i ngā uara hei kāwai."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Kauwhata Rākau"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Hoahoa rākau"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Ahunga rākau"
@@ -26836,6 +27107,9 @@ msgstr "kākāriki — piki / whero — heke"
 msgid "greeting"
 msgstr "Pupuri rārangi"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -27012,6 +27286,9 @@ msgstr "tohu momo uara-maha"
 msgid "must have a value"
 msgstr "me whai uara"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "ingoa"
 
@@ -27167,6 +27444,10 @@ msgstr "pātai"
 
 msgid "query"
 msgstr "pātai"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy

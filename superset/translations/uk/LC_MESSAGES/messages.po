@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: ted.korostiled@gmail.com\n"
-"POT-Creation-Date: 2026-11-27 15:47+0530\n"
+"POT-Creation-Date: 2026-11-30 11:01+0530\n"
 "PO-Revision-Date: 2026-04-30 22:04+0300\n"
 "Last-Translator: Danylo Korostil\n"
 "Language: uk\n"
@@ -220,6 +220,14 @@ msgstr "% від підсумку рядка"
 msgid "% of total"
 msgstr "%  всього"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -280,6 +288,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "Файл %(label)s"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -357,6 +369,10 @@ msgstr[2] "%(num)d секунд"
 msgstr[3] "%(num)d секунд"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s не існує в цій базі даних."
 
@@ -394,10 +410,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "Повернуто записів: %(rows)d"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s замість «%(undefinedParameter)s?»"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -617,6 +641,10 @@ msgstr[3] ""
 "%s залежних ресурсів вам не видно. Зверніться по допомогу до "
 "адміністратора."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -639,6 +667,10 @@ msgstr[3] "%s рядок"
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "%s імпортовано"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -819,6 +851,14 @@ msgstr "%s вкладки вибрано"
 #, python-format
 msgid "%s updated"
 msgstr "%s оновлено"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1961,6 +2001,9 @@ msgstr "Додати шар анотацій"
 msgid "Add another notification method"
 msgstr "Додати інший спосіб сповіщення"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "Додавайте обчислювальні стовпці у редагуванні джерела даних"
 
@@ -2043,6 +2086,9 @@ msgstr ""
 
 msgid "Add item"
 msgstr "Додати обʼєкт"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "Додати показник"
@@ -2493,6 +2539,13 @@ msgstr "Усі фільтри"
 #, fuzzy
 msgid "All groupable columns"
 msgstr "Усі стовпці, придатні для групування"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 msgid "All panels"
 msgstr "Усі панелі"
@@ -3231,11 +3284,17 @@ msgstr ""
 "Застосувати нетиповий стиль (CSS) до звіту. Використовуйте класи або "
 "селектори елементів для вибору конкретних компонентів."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Застосувати фільтри"
 
 msgid "Apply metrics on"
 msgstr "Застосувати показники"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "Квітень"
@@ -4711,6 +4770,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Виберіть скільки міток показувати на осі X"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Виберіть індексний стовпець"
 
@@ -4740,8 +4802,31 @@ msgstr "Виберіть назву аркуша"
 msgid "Choose the annotation layer type"
 msgstr "Виберіть тип шару анотації"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Виберіть формат для значень легенди"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Виберіть положення легенди"
@@ -5879,6 +5964,10 @@ msgid ""
 "shown."
 msgstr "Не вдалося перевірити, які виміри сумісні. Показано всі виміри."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -6356,6 +6445,9 @@ msgstr "Налаштування діаграми звіту неможливо 
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Не вдалося оновити налаштування кольорів звіту."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Не вдалося вилучити звіт."
@@ -6883,6 +6975,9 @@ msgid "Default row expansion depth"
 msgstr ""
 
 msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7429,6 +7524,9 @@ msgstr "Створити дизайн у"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Спочатку від'єднайте або видаліть їх."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Подробиці"
@@ -8027,6 +8125,9 @@ msgstr "Помилка"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "ПОМИЛКА: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8830,6 +8931,9 @@ msgstr "Розгорнути JSON"
 msgid "Expand all"
 msgstr "Розгорнути все"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "Розгорнути панель даних"
 
@@ -8842,6 +8946,10 @@ msgstr "Розгорнути рядок"
 
 msgid "Expand settings"
 msgstr "Розгорнути параметри"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8893,6 +9001,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "Дослідити"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Дослідити набір результатів у режимі дослідження даних"
@@ -10368,6 +10479,9 @@ msgstr ""
 msgid "Huge"
 msgstr "Величезний"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -10731,6 +10845,9 @@ msgstr "Стовпець кінця проміжку"
 msgid "Interval bounds"
 msgstr "Межі проміжку"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "Кольори проміжку"
 
@@ -10776,6 +10893,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -10790,6 +10910,10 @@ msgstr "Некоректний сертифікат"
 
 msgid "Invalid color"
 msgstr "Неправильний колір"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -11478,6 +11602,27 @@ msgstr "Менше або рівне (<=)"
 msgid "Less than (<)"
 msgstr "Менше (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -11627,6 +11772,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Посилання скопійовано!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "Перелік"
 
@@ -11700,6 +11852,10 @@ msgstr "Завантажено із семантичного кешу"
 #, fuzzy
 msgid "Loading"
 msgstr "Завантаження..."
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12081,6 +12237,9 @@ msgstr "Верхня межа має бути більшою за нижню м�
 msgid "Max bound should be greater than target value"
 msgstr "Верхня межа має бути більшою за цільове значення"
 
+msgid "Max from metric"
+msgstr ""
+
 msgid "Max value"
 msgstr "Максимальне значення"
 
@@ -12131,8 +12290,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Максимальне значення"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Максимальне значення на осі шкали"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -12385,6 +12546,9 @@ msgstr "Нижня межа має бути меншою за верхню ме�
 msgid "Min bound should be smaller than target value"
 msgstr "Нижня межа має бути меншою за цільове значення"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Мінімальний період"
 
@@ -12465,8 +12629,10 @@ msgstr "Найменше значення"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Мінімальне значення для мітки, аби показати на графіку."
 
-msgid "Minimum value on the gauge axis"
-msgstr "Найменше значення шкали на осі"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -12711,6 +12877,9 @@ msgstr "Числовий"
 msgid "Name"
 msgstr "Назва"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Назва є обов'язковою"
 
@@ -12738,6 +12907,9 @@ msgstr "Назва кінцевих вузлів"
 
 msgid "Name of your tag"
 msgstr "Назва вашої мітки"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -12838,6 +13010,14 @@ msgstr ""
 
 msgid "No"
 msgstr "Ні"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -13324,6 +13504,10 @@ msgstr "Не в"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "Немає в цьому наборі даних, тому глядачі не побачать: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Не порожній"
 
@@ -13776,6 +13960,12 @@ msgstr "Оператор"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Оператор не визначений для агрегатної функції: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -13802,6 +13992,11 @@ msgstr "Необов’язковий вимір, який розбиває гр
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -13810,6 +14005,18 @@ msgid ""
 msgstr ""
 "Необов’язкова метрика для масштабування розміру кожної точки. Площі точок"
 " масштабуються лінійно між мінімальним і максимальним розміром точки."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "Назва стовпця з даними."
@@ -14548,6 +14755,9 @@ msgstr ""
 msgid "Plugins"
 msgstr "Модулі"
 
+msgid "Plural name"
+msgstr ""
+
 #, fuzzy
 msgid "Point Cluster Map"
 msgstr "Колір маркера"
@@ -14940,6 +15150,10 @@ msgstr "Тип діапазону"
 msgid "Ranges"
 msgstr "Діапазони"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "Ранжування"
 
@@ -14979,6 +15193,16 @@ msgid "Re-pick fields for this chart"
 msgstr "Вибрати поля для цієї діаграми повторно"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15216,6 +15440,13 @@ msgstr "Вилучити групу"
 
 msgid "Remove item"
 msgstr "Вилучити елемент"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15946,6 +16177,12 @@ msgstr "Вертикальне розміщення (рядки)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "Рядків на сторінку, 0 означає, що немає сторінок"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 msgid "Rows subtotal position"
 msgstr "Розміщення підсумків рядків"
 
@@ -16331,6 +16568,13 @@ msgstr "Збережений запит не знайдено."
 
 msgid "Saved query parameters are invalid."
 msgstr "Збережені параметри запиту неправильні."
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18856,6 +19100,9 @@ msgstr "Цільовий колір"
 msgid "Target category"
 msgstr "Цільова категорія"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Цільове значення"
 
@@ -19346,6 +19593,10 @@ msgstr ""
 "пов’язаному звіті. \n"
 "    Перевірте метадані JSON у розширених параметрах."
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 msgid "The column header label"
 msgstr "Заголовок стовпця"
 
@@ -19494,6 +19745,12 @@ msgstr "Базу даних вилучено."
 
 msgid "The database was not found."
 msgstr "Базу даних не знайдено."
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Набір даних, пов’язаний із цією діаграмою, більше не існує"
@@ -21311,6 +21568,11 @@ msgid ""
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22482,11 +22744,20 @@ msgstr "Розвернути таблицю"
 msgid "Treat values as categorical."
 msgstr "Вважати значення категоріями."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Дерево"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Тип дерева"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Напрямок дерева"
@@ -25750,6 +26021,9 @@ msgstr "зелений — збільшення / червоний — змен�
 msgid "greeting"
 msgstr "Тривалість зберігання у журналі"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -25917,6 +26191,9 @@ msgstr "значок типу з кількома значеннями"
 msgid "must have a value"
 msgstr "повинен мати значення"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "назва"
 
@@ -26067,6 +26344,10 @@ msgstr "запити"
 
 msgid "query"
 msgstr "запит"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy

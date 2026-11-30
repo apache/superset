@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-27 15:47+0530\n"
+"POT-Creation-Date: 2026-11-30 11:01+0530\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -253,6 +253,14 @@ msgstr "행 합계 대비 %"
 msgid "% of total"
 msgstr "컬럼 보기"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -309,6 +317,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%(label)s file"
 msgstr "%(label)s 파일"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -373,6 +385,10 @@ msgid "%(num)d second"
 msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d초"
 
+#, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -419,10 +435,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d개 행이 반환되었습니다"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s 대신 \"%(undefinedParameter)s?\""
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -635,6 +659,10 @@ msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] "볼 수 없는 종속 자산이 %s개 있습니다. 관리자에게 도움을 요청하세요."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -651,6 +679,10 @@ msgstr[0] "%s 에러"
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "%s을(를) 가져왔습니다"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -798,6 +830,14 @@ msgstr "%s 탭 선택됨"
 #, fuzzy, python-format
 msgid "%s updated"
 msgstr "%s 업데이트됨"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2273,6 +2313,9 @@ msgstr "주석 레이어"
 msgid "Add another notification method"
 msgstr "주석 레이어"
 
+msgid "Add at least one level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
@@ -2396,6 +2439,9 @@ msgstr ""
 
 msgid "Add item"
 msgstr "테이블 추가"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "메트릭"
@@ -3021,6 +3067,13 @@ msgstr "필터"
 #, fuzzy
 msgid "All groupable columns"
 msgstr "그룹화 가능한 모든 열"
+
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
@@ -4078,6 +4131,9 @@ msgid ""
 "to target specific components."
 msgstr "대시보드에 사용자 정의 CSS를 적용합니다. 클래스 이름이나 요소 선택자를 사용하여 특정 구성요소를 대상으로 지정합니다."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 #, fuzzy
 msgid "Apply filters"
 msgstr "필터"
@@ -4085,6 +4141,9 @@ msgstr "필터"
 #, fuzzy
 msgid "Apply metrics on"
 msgstr "메트릭"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -6260,6 +6319,9 @@ msgstr "기존 대시보드 필터에서 선택하고 값을 지정하여 보고
 msgid "Choose how many X-Axis labels to show"
 msgstr "X축 레이블을 몇 개 표시할지 선택하십시오"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 #, fuzzy
 msgid "Choose index column"
 msgstr "컬럼 수정"
@@ -6304,11 +6366,34 @@ msgstr "테이블 명"
 msgid "Choose the annotation layer type"
 msgstr "주석 레이어"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 #, fuzzy
 msgid "Choose the format for legend values"
 msgstr "범례 값의 형식을 선택하십시오"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -7920,6 +8005,10 @@ msgid ""
 "shown."
 msgstr "어떤 차원이 호환되는지 확인할 수 없습니다. 모든 차원이 표시됩니다."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -8584,6 +8673,9 @@ msgstr "대시보드를 업데이트할 수 없습니다."
 #, fuzzy
 msgid "Dashboard color configuration could not be updated."
 msgstr "대시보드를 업데이트할 수 없습니다."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "대시보드를 삭제할 수 없습니다."
@@ -9316,6 +9408,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -9921,6 +10016,9 @@ msgstr "차트 유형"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "먼저 분리하거나 삭제하세요."
+
+msgid "Detail fields"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -10820,6 +10918,9 @@ msgstr "오류"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "오류: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12037,6 +12138,9 @@ msgstr "JSON 펼치기"
 msgid "Expand all"
 msgstr "모두 확장"
 
+msgid "Expand all to level"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -12056,6 +12160,10 @@ msgstr "컬럼 보기"
 
 msgid "Expand settings"
 msgstr "설정 펼치기"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12116,6 +12224,9 @@ msgstr ""
 #, fuzzy
 msgid "Explore"
 msgstr "탐색"
+
+msgid "Explore chart"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -14220,6 +14331,9 @@ msgstr ""
 msgid "Huge"
 msgstr "매우 큰"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -14738,6 +14852,9 @@ msgstr "컬럼 목록"
 msgid "Interval bounds"
 msgstr "컬럼 목록"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -14797,6 +14914,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -14818,6 +14938,10 @@ msgstr "잘못된 인증서"
 #, fuzzy
 msgid "Invalid color"
 msgstr "컬럼 목록"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -15848,6 +15972,27 @@ msgstr "이하 (<=)"
 msgid "Less than (<)"
 msgstr "미만 (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -16061,6 +16206,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "링크가 복사되었습니다!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 #, fuzzy
 msgid "List"
 msgstr "구분자"
@@ -16159,6 +16311,10 @@ msgstr "시맨틱 캐시에서 불러옴"
 #, fuzzy
 msgid "Loading"
 msgstr "로그인"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16703,6 +16859,9 @@ msgstr "최대 한계는 최소 한계보다 커야 합니다"
 msgid "Max bound should be greater than target value"
 msgstr "최대 한계는 목표 값보다 커야 합니다"
 
+msgid "Max from metric"
+msgstr ""
+
 #, fuzzy
 msgid "Max value"
 msgstr "테이블 명"
@@ -16778,12 +16937,10 @@ msgstr "원의 최대 반지름 크기(픽셀 단위). 줌 레벨이 변경되�
 msgid "Maximum value"
 msgstr "테이블 명"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
-# uk, zh, zh_TW]
-#, fuzzy
-msgid "Maximum value on the gauge axis"
-msgstr "게이지 축의 최대값"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -17188,6 +17345,9 @@ msgstr "최소 한계는 최대 한계보다 작아야 합니다"
 msgid "Min bound should be smaller than target value"
 msgstr "최소 한계는 목표 값보다 작아야 합니다"
 
+msgid "Min from metric"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -17304,12 +17464,10 @@ msgstr "테이블 명"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "그래프에 표시될 레이블의 최솟값."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
-# uk, zh, zh_TW]
-#, fuzzy
-msgid "Minimum value on the gauge axis"
-msgstr "게이지 축의 최솟값"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -17644,6 +17802,9 @@ msgstr "메트릭"
 msgid "Name"
 msgstr "이름"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -17694,6 +17855,9 @@ msgstr "대상 노드의 이름"
 #, fuzzy
 msgid "Name of your tag"
 msgstr "데이터베이스 선택"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -17844,6 +18008,14 @@ msgstr ""
 #, fuzzy
 msgid "No"
 msgstr "아니오"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -18486,6 +18658,10 @@ msgstr "주석"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "이 데이터셋에 없으므로 뷰어에게 표시되지 않습니다: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -19123,6 +19299,12 @@ msgstr "생성자"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "집계기 %(name)s에 대한 연산자가 정의되지 않았습니다"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -19153,12 +19335,29 @@ msgstr "차트를 여러 캔들스틱 시리즈로 나누는 선택 차원입니
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr "각 점의 크기를 조정하는 데 사용되는 선택적 메트릭입니다. 점 면적은 최소 점 크기와 최대 점 크기 사이에서 선형으로 조정됩니다."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -20255,6 +20454,9 @@ msgstr ""
 msgid "Plugins"
 msgstr "플러그인"
 
+msgid "Plural name"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -20896,6 +21098,10 @@ msgstr "차트 유형"
 msgid "Ranges"
 msgstr "관리"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
 # zh, zh_TW]
@@ -20943,6 +21149,16 @@ msgid "Re-pick fields for this chart"
 msgstr "이 차트의 필드 다시 선택"
 
 msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21263,6 +21479,13 @@ msgstr "그룹 제거"
 #, fuzzy
 msgid "Remove item"
 msgstr "항목 제거"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22241,6 +22464,12 @@ msgstr "행 (세로 레이아웃)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "페이지당 행 수, 0은 페이지 매김 없음을 의미"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -22775,6 +23004,13 @@ msgstr "저장된 쿼리를 찾을 수 없습니다."
 #, fuzzy
 msgid "Saved query parameters are invalid."
 msgstr "차트의 파라미터가 부적절합니다."
+
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26302,6 +26538,9 @@ msgstr "시작 시간"
 msgid "Target category"
 msgstr "시작 시간"
 
+msgid "Target from metric"
+msgstr ""
+
 #, fuzzy
 msgid "Target value"
 msgstr "원본 값"
@@ -26865,6 +27104,10 @@ msgstr ""
 "이 차트의 색상은 관련 대시보드의 사용자 정의 레이블 색상으로 재정의될 수 있습니다.\n"
 "    고급 설정에서 JSON 메타데이터를 확인하십시오."
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -27053,6 +27296,12 @@ msgstr "데이터베이스를 삭제할 수 없습니다."
 #, fuzzy
 msgid "The database was not found."
 msgstr "데이터베이스를 찾을 수 없습니다."
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -29306,6 +29555,11 @@ msgid ""
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -30779,9 +31033,15 @@ msgstr "피벗 전치"
 msgid "Treat values as categorical."
 msgstr "값을 범주형으로 처리합니다."
 
+msgid "Tree"
+msgstr ""
+
 #, fuzzy
 msgid "Tree Chart"
 msgstr "차트 이동"
+
+msgid "Tree export parent query failed"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -30789,6 +31049,9 @@ msgstr "차트 이동"
 #, fuzzy
 msgid "Tree layout"
 msgstr "트리 레이아웃"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 #, fuzzy
 msgid "Tree orientation"
@@ -35471,6 +35734,9 @@ msgstr "녹색 — 증가 / 빨간색 — 감소"
 msgid "greeting"
 msgstr "생성자"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -35720,6 +35986,9 @@ msgstr "다중 값 유형 아이콘"
 msgid "must have a value"
 msgstr "값이 있어야 합니다"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 #, fuzzy
 msgid "name"
 msgstr "이름"
@@ -35931,6 +36200,10 @@ msgstr "쿼리"
 
 msgid "query"
 msgstr "Query 공유"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
