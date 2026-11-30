@@ -21,7 +21,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from flask import session
-from flask_jwt_extended.exceptions import NoAuthorizationError
+from flask_jwt_extended.exceptions import NoAuthorizationError, RevokedTokenError
 from sqlalchemy.exc import IntegrityError
 
 from superset.security.session_invalidation import (
