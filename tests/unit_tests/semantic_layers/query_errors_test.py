@@ -1258,6 +1258,30 @@ def test_provider_rejection_uses_host_guidance(
     dispatcher.assert_called_once()
 
 
+def test_host_guidance_works_with_an_sdk_that_predates_newer_codes(
+    app_context: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host paired with an older SDK enum must not fail on any code."""
+    from enum import Enum
+
+    from superset.semantic_layers import exceptions
+
+    class OlderCode(str, Enum):
+        UNSUPPORTED_QUERY = "UNSUPPORTED_QUERY"
+        UNSUPPORTED_OFFSET = "UNSUPPORTED_OFFSET"
+        UNSUPPORTED_GROUP_OTHERS_METRIC = "UNSUPPORTED_GROUP_OTHERS_METRIC"
+        INVALID_FILTER = "INVALID_FILTER"
+        INVALID_QUERY = "INVALID_QUERY"
+
+    monkeypatch.setattr(exceptions, "SemanticQueryErrorCode", OlderCode)
+    assert exceptions.rejection_message(OlderCode.INVALID_FILTER).startswith(
+        "A semantic query filter is invalid."
+    )
+    assert exceptions.rejection_message(OlderCode.INVALID_QUERY).startswith(
+        "The semantic query is invalid."
+    )
+
+
 @pytest.mark.parametrize("guest", [False, True])
 def test_others_metric_guidance_in_chart_response(
     client: FlaskClient,

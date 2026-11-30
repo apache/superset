@@ -77,7 +77,8 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
             "This semantic provider cannot apply the requested offset. "
             "Turn off pagination or use a supported limit and offset."
         )
-    if code == SemanticQueryErrorCode.UNRELATED_FIELDS:
+    # Compared by value: a host may run with an SDK that predates this code.
+    if code.value == "UNRELATED_FIELDS":
         return _(
             "The selected metrics, dimensions and filters can't be combined in one "
             "query because the semantic view doesn't relate them. Remove a field "
