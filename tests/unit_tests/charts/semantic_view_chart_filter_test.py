@@ -513,8 +513,10 @@ def test_chart_all_text_matches_semantic_view_name(
 def test_chart_all_text_semantic_view_name_is_type_guarded(
     chart_fixtures: SimpleNamespace,
 ) -> None:
-    """The table and the semantic view share id 1: neither name leaks onto the
-    other type's chart."""
+    """Match each name only on its own datasource type.
+
+    The table and the semantic view share id 1, so an untyped join would leak.
+    """
     assert _search_chart_names(chart_fixtures.session, "test_view") == {
         "semantic chart",
         "semantic chart 2",
