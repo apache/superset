@@ -65,6 +65,16 @@ LOGIN_TOKEN_CODEC = JsonKeyValueCodec()
 # seconds bounds the window in which an observer could replay it.
 DEFAULT_LOGIN_TOKEN_TTL_SECONDS = 60
 
+# Mint is unauthenticated, CSRF-exempt, runs the resolver and writes a row on
+# every call, so it is rate limited like the password-recovery routes. The limit
+# is keyed on client IP (Flask-Limiter's default). Because mint is called
+# server-to-server by the parent application, that IP is the parent, so the
+# bucket is shared across every end user behind one parent -- size it to peak
+# embed load, not per end user. The default is deliberately generous so a busy
+# portal is not throttled; tighten ``LOGIN_TOKEN_RATE_LIMIT`` to bound resolver
+# credential guessing and row churn.
+DEFAULT_LOGIN_TOKEN_RATE_LIMIT = "60 per minute"  # noqa: S105
+
 
 class LoginTokenUserInfo(TypedDict, total=False):
     """The identity a resolver returns for a one-time login token.
@@ -172,6 +182,16 @@ def get_ttl_seconds() -> int:
         return DEFAULT_LOGIN_TOKEN_TTL_SECONDS
 
     return ttl if ttl > 0 else DEFAULT_LOGIN_TOKEN_TTL_SECONDS
+
+
+def rate_limit() -> str:
+    """The Flask-Limiter rate string for the mint endpoint.
+
+    A callable (not a constant) so an operator override and the test suite are
+    read per request rather than frozen at decoration time.
+    """
+    configured = current_app.config.get("LOGIN_TOKEN_RATE_LIMIT")
+    return str(configured or DEFAULT_LOGIN_TOKEN_RATE_LIMIT)
 
 
 # Each rejection below is a distinct failure with its own diagnostic — an

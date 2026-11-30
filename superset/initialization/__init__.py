@@ -227,6 +227,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.reports.logs.api import ReportExecutionLogRestApi
         from superset.row_level_security.api import RLSRestApi
         from superset.security.api import (
+            LoginTokenRestApi,
             PasswordRecoveryRestApi,
             RoleRestAPI,
             SecurityRestApi,
@@ -595,6 +596,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
         appbuilder.add_api(SecurityRestApi)
         appbuilder.add_api(PasswordRecoveryRestApi)
+        appbuilder.add_api(LoginTokenRestApi)
         #
         # Conditionally setup email views
         #

@@ -3534,6 +3534,16 @@ LOGIN_TOKEN_IDENTITY_RESOLVER: Callable[..., Any] | None = None
 # TTL bounds the window in which an observer could replay it before it is spent.
 LOGIN_TOKEN_TTL_SECONDS = 60
 
+# Rate limit for the mint endpoint (POST /api/v1/security/login-token), a
+# Flask-Limiter rate string. The endpoint is unauthenticated, CSRF-exempt and
+# runs the resolver and writes a row on every call, so the limit bounds both
+# resolver credential guessing and row churn. Keyed on client IP; because mint
+# is called server-to-server by the parent application, that IP is the parent,
+# so the bucket is shared across all end users behind one parent -- size it to
+# peak embed load rather than per end user. Enforced only when RATELIMIT_ENABLED
+# is on.
+LOGIN_TOKEN_RATE_LIMIT = "60 per minute"  # noqa: S105
+
 # Enables coarse-grained, runtime revocation of outstanding guest tokens.
 #
 # When True, every minted guest token carries a revocation version, and tokens

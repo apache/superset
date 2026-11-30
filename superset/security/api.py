@@ -189,7 +189,6 @@ class SecurityRestApi(BaseSupersetApi):
     resource_name = "security"
     allow_browser_login = True
     openapi_spec_tag = "Security"
-    openapi_spec_component_schemas = (LoginTokenResponseSchema,)
 
     @expose("/csrf_token/", methods=("GET",))
     @event_logger.log_this
@@ -312,7 +311,29 @@ class SecurityRestApi(BaseSupersetApi):
         except GuestTokenIdentityError as error:
             return self.response_400(message=str(error))
 
-    @expose("/login-token/", methods=("POST",))
+
+class LoginTokenRestApi(BaseSupersetApi):
+    """One-time login tokens for iframe embedding.
+
+    On its own blueprint rather than the shared ``SecurityRestApi``: FAB
+    registers a route's ``@limit`` at blueprint scope, so the mint rate limit
+    here bounds only these routes and never the sibling ``guest_token``
+    endpoint. The public paths are unchanged -- ``/api/v1/security/login-token/``
+    for both the POST that mints and the GET that redeems.
+    """
+
+    resource_name = "security"
+    route_base = "/api/v1/security/login-token"
+    openapi_spec_tag = "Security"
+    openapi_spec_component_schemas = (LoginTokenResponseSchema,)
+    allow_browser_login = True
+
+    @expose("/", methods=("POST",))
+    # Unauthenticated, CSRF-exempt, runs the resolver and writes a row on
+    # every call, so it is rate limited like the password-recovery routes.
+    # On its own blueprint (see the class docstring) the limit scopes to
+    # these routes alone. See login_token.rate_limit for keying and default.
+    @limit(login_token_utils.rate_limit, methods=["POST"])
     # Request data is deliberately excluded from the event log. A resolver may
     # read the caller's proof of identity -- an OIDC id token, an internal
     # service credential -- from the body or query string, and
@@ -370,7 +391,7 @@ class SecurityRestApi(BaseSupersetApi):
             expires_at=int(expires_on.timestamp()),
         )
 
-    @expose("/login-token/", methods=("GET",))
+    @expose("/", methods=("GET",))
     # Request data is excluded from the event log for the same reason as on mint:
     # the token travels in the query string, and ``collect_request_payload``
     # would otherwise copy it into ``logs.json``. A row written while the token

@@ -132,6 +132,47 @@ def csrf_enabled(app: Any) -> Any:
             app.extensions["csrf"] = extension
 
 
+@contextmanager
+def limiter_enabled(app: Any) -> Any:
+    """Turn FAB's rate limiter on, with in-memory storage, for one test.
+
+    The integration config leaves ``RATELIMIT_ENABLED`` False, so the limiter is
+    built disabled and the per-route ``@limit`` never fires. Re-init it enabled
+    and pointed at in-memory storage -- the real backend is Redis, which the test
+    environment need not have -- then restore the config and re-init on exit so
+    no later test inherits an enabled limiter or a shared bucket. The
+    ``before_request`` list is snapshotted and restored (as in ``csrf_enabled``)
+    because ``init_app`` appends a hook on each call.
+    """
+    limiter = security_manager.limiter
+    got_first_request = app._got_first_request  # noqa: SLF001
+    before = list(app.before_request_funcs.get(None, []))
+    saved = {
+        key: app.config.get(key)
+        for key in ("RATELIMIT_ENABLED", "RATELIMIT_STORAGE_URI")
+    }
+    try:
+        app.config["RATELIMIT_ENABLED"] = True
+        app.config["RATELIMIT_STORAGE_URI"] = "memory://"
+        # ``init_app`` registers a ``before_request`` hook, which Flask refuses
+        # once a request has been served; lift the guard for the call, as
+        # ``csrf_enabled`` does.
+        app._got_first_request = False  # noqa: SLF001
+        limiter.init_app(app)
+        app._got_first_request = got_first_request  # noqa: SLF001
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                app.config.pop(key, None)
+            else:
+                app.config[key] = value
+        app._got_first_request = False  # noqa: SLF001
+        limiter.init_app(app)
+        app._got_first_request = got_first_request  # noqa: SLF001
+        app.before_request_funcs[None] = before
+
+
 class TestLoginTokenApi(SupersetTestCase):
     def _mint(self, username: str = GAMMA_USERNAME) -> str:
         """Mint a token through the route and return it."""
@@ -546,7 +587,7 @@ class TestLoginTokenApi(SupersetTestCase):
                 # Control: the mint endpoint's own event was recorded. Without
                 # this, a logger that never fired would pass trivially.
                 actions = _logged_actions(log)
-                assert "SecurityRestApi.login_token" in actions, actions
+                assert "LoginTokenRestApi.login_token" in actions, actions
 
                 recorded = repr(log.call_args_list)
                 assert secret not in recorded, recorded
@@ -695,6 +736,60 @@ class TestLoginTokenApi(SupersetTestCase):
 
         # The minted token is a real one, redeemable after the fact.
         assert self.client.get(f"{ENDPOINT}?token={token}").status_code == 302
+
+    @with_feature_flags(LOGIN_TOKEN=True)
+    @with_config({"LOGIN_TOKEN_IDENTITY_RESOLVER": _resolver})
+    def test_mint_is_rate_limited_and_scoped_to_its_own_blueprint(self):
+        """Mint is rate limited, and the limit does not leak to ``guest_token``.
+
+        FAB registers a route's ``@limit`` at blueprint scope, so a limit on a
+        route of the shared ``SecurityRestApi`` would also throttle its sibling
+        ``guest_token``. The routes live on their own ``LoginTokenRestApi`` to
+        avoid that; this pins both halves. The limiter is disabled in the
+        integration config, so it is enabled for this test only.
+
+        ``LOGIN_TOKEN_RATE_LIMIT`` is set directly rather than via ``with_config``
+        because it has no default to back up (``rate_limit`` reads it with
+        ``.get``), and ``with_config`` subscripts the key.
+        """
+        headers = {"X-Test-Mint-Secret": MINT_SECRET}
+        body = json.dumps({"username": GAMMA_USERNAME})
+        had_limit = "LOGIN_TOKEN_RATE_LIMIT" in self.app.config
+        previous_limit = self.app.config.get("LOGIN_TOKEN_RATE_LIMIT")
+        self.app.config["LOGIN_TOKEN_RATE_LIMIT"] = "1 per minute"  # noqa: S105
+        try:
+            with limiter_enabled(self.app):
+                # Mutation check: guest_token is a POST on the old shared
+                # blueprint. Call it more times than the mint limit allows; if
+                # the limit had leaked onto that blueprint one of these would be
+                # 429.
+                for _ in range(3):
+                    guest = self.client.post(
+                        "/api/v1/security/guest_token/",
+                        data=json.dumps({}),
+                        content_type="application/json",
+                    )
+                    assert guest.status_code != 429, guest.status_code
+
+                first = self.client.post(
+                    ENDPOINT,
+                    data=body,
+                    content_type="application/json",
+                    headers=headers,
+                )
+                assert first.status_code == 200, first.data
+                second = self.client.post(
+                    ENDPOINT,
+                    data=body,
+                    content_type="application/json",
+                    headers=headers,
+                )
+                assert second.status_code == 429, second.data
+        finally:
+            if had_limit:
+                self.app.config["LOGIN_TOKEN_RATE_LIMIT"] = previous_limit
+            else:
+                self.app.config.pop("LOGIN_TOKEN_RATE_LIMIT", None)
 
     # --------------------------------------------------------------------- next
 
