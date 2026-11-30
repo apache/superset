@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from typing import Any, cast
 
 from flask import current_app
@@ -145,8 +146,8 @@ _MAX_LITERAL_LENGTH = 4096
 # Text that makes the columns an expression reads uncertain.
 _DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "--", "/*")
 # Date-part, interval-unit, time zone, type and literal-prefix keywords
-# (INTERVAL 1 DAY, DATE_TRUNC(x, MONTH), AT TIME ZONE, DATE '2020-01-01'): a
-# column with such a name makes the columns an expression reads uncertain.
+# (INTERVAL 1 DAY, DATE_TRUNC(x, MONTH), AT TIME ZONE, DATE '2020-01-01') that
+# sqlglot's tokenizers read as plain names.
 _TEMPORAL_KEYWORDS: frozenset[str] = frozenset(
     {
         "century",
@@ -180,6 +181,35 @@ _TEMPORAL_KEYWORDS: frozenset[str] = frozenset(
         "zone",
     }
 )
+# Ordering and window-frame words sqlglot's tokenizers read as plain names.
+_FRAME_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "at",
+        "current",
+        "following",
+        "last",
+        "nulls",
+        "preceding",
+        "unbounded",
+        "within",
+    }
+)
+
+
+@cache
+def _sql_keywords() -> frozenset[str]:
+    """Return the casefolded words of every SQL keyword Superset may meet.
+
+    That is each word of the keywords of sqlglot's tokenizer and of every
+    supported dialect's (CASE, END, NULLS FIRST, ORDER BY, DESC, INT, ...),
+    and the date-part and frame words they read as names. A column with such
+    a name makes the columns an expression reads uncertain, wherever it
+    appears.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.sql.parse import sql_keyword_words
+
+    return sql_keyword_words().union(_TEMPORAL_KEYWORDS, _FRAME_KEYWORDS)
 
 
 def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str | None:
@@ -365,9 +395,10 @@ def _read_datetime_columns(
 
     An unquoted name before ``(``, after ``AS`` or before ``FROM`` is a
     function, type or keyword (``DATE(x)``, ``CAST(x AS date)``,
-    ``EXTRACT(year FROM x)``), not a column, and so is a date-part, type or
-    literal keyword (``INTERVAL 1 DAY``, ``DATE '2020-01-01'``); when it also
-    names a column, which one the expression reads is uncertain.
+    ``EXTRACT(year FROM x)``), not a column, and so is any SQL keyword
+    (``CASE ... END``, ``NULLS FIRST``, ``INTERVAL 1 DAY``, ``x::int``; see
+    ``_sql_keywords``); when it also names a column, which one the
+    expression reads is uncertain.
     """
     tokens: list[tuple[str, str]] | None = _tokenize(expression)
     if tokens is None:
@@ -400,7 +431,7 @@ def _token_columns(
     if text.casefold() in ("as", "from"):
         return []
     names: list[str] = by_fold.get(text.casefold(), [])
-    if _names_no_column(tokens, index) or text.casefold() in _TEMPORAL_KEYWORDS:
+    if _names_no_column(tokens, index) or text.casefold() in _sql_keywords():
         return None if names else []
     return names
 

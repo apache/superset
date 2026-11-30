@@ -687,6 +687,56 @@ def test_resolve_axis_column_doubts_keywords_that_name_columns(
     )
 
 
+_CASE = "CASE WHEN status = 'a' THEN 'x' ELSE 'y' END"
+_NULLS = "ROW_NUMBER() OVER (ORDER BY status {} NULLS {})"
+
+
+@pytest.mark.parametrize(
+    ("expression", "keyword_column"),
+    [
+        # conditional expressions
+        (_CASE, "case"),
+        (_CASE, "when"),
+        (_CASE, "then"),
+        (_CASE, "else"),
+        (_CASE, "end"),
+        # ordering and window frames
+        (_NULLS.format("ASC", "FIRST"), "first"),
+        (_NULLS.format("ASC", "LAST"), "last"),
+        (_NULLS.format("ASC", "LAST"), "nulls"),
+        (_NULLS.format("ASC", "FIRST"), "asc"),
+        (_NULLS.format("DESC", "FIRST"), "desc"),
+        ("SUM(1) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)", "current"),
+        ("SUM(1) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)", "rows"),
+        # predicates
+        ("status = 'a' AND status <> 'b'", "and"),
+        ("status = 'a' OR status = 'b'", "or"),
+        ("NOT status = 'a'", "not"),
+        ("status IN ('a', 'b')", "in"),
+        ("status IS NULL", "is"),
+        ("status IS NULL", "null"),
+        ("status BETWEEN 'a' AND 'b'", "between"),
+        ("status LIKE 'a%'", "like"),
+        # interval units and type names
+        ("status + INTERVAL 1 HOUR", "hour"),
+        ("status + INTERVAL '1' QUARTER", "quarter"),
+        ("status::int", "int"),
+        ("status::varchar", "varchar"),
+        ("status::timestamptz", "timestamptz"),
+    ],
+)
+def test_resolve_axis_column_doubts_sql_keywords_that_name_columns(
+    expression: str, keyword_column: str
+) -> None:
+    """A SQL keyword that is also a datetime column is a doubt, in any position."""
+    columns = {**_COLUMNS, "status": False, keyword_column: True}
+    assert resolve_axis_column(_sql(expression), columns) is None
+    # Without such a column the keyword is not read at all.
+    assert resolve_axis_column(
+        _sql(f"{expression} + created_at"), {**_COLUMNS, "status": False}
+    ) == ("created_at")
+
+
 def _explore_dataset() -> object:
     from types import SimpleNamespace
 
