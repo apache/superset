@@ -662,6 +662,30 @@ class FilterSelectControls(BaseModel):
     )
 
 
+def parse_time_range(value: str) -> str:
+    """``value`` if Explore can resolve it as a time range, else ``ValueError``.
+
+    Checked where the range is written, so an unresolvable or reversed range is
+    refused up front instead of failing every query the filter reaches.
+    """
+    # pylint: disable=import-outside-toplevel
+    from marshmallow import ValidationError as MarshmallowValidationError
+
+    from superset.utils.date_parser import get_since_until
+
+    try:
+        get_since_until(time_range=value)
+    except (MarshmallowValidationError, ValueError) as ex:
+        detail = (
+            " ".join(str(message) for message in ex.messages)
+            if isinstance(ex, MarshmallowValidationError)
+            and isinstance(ex.messages, list)
+            else str(ex)
+        )
+        raise ValueError(f"{value!r} is not a valid time range: {detail}") from ex
+    return value
+
+
 class FilterTimeRangeControls(BaseModel):
     """Controls for the ``filter.time_range`` widget, a time range filter on
     one temporal column. ``datasetId`` and ``column`` are enriched as for
@@ -694,6 +718,11 @@ class FilterTimeRangeControls(BaseModel):
             "Empty means no range."
         ),
     )
+
+    @field_validator("default_time_range")
+    @classmethod
+    def _resolvable_default(cls, value: str) -> str:
+        return parse_time_range(value) if value else value
 
 
 class FilterBarControls(BaseModel):

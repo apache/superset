@@ -396,6 +396,23 @@ def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
             },
             id="both",
         ),
+        pytest.param({"datasetId": 13, "column": "order_date"}, id="neither"),
+        pytest.param(
+            {"datasetId": 13, "column": "order_date", "timerange": "Last month"},
+            id="misspelt",
+        ),
+        pytest.param(
+            {"datasetId": 13, "column": "order_date", "timeRange": "past month"},
+            id="unresolvable",
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "2024-04-01 : 2024-02-01",
+            },
+            id="reversed",
+        ),
     ],
 )
 def test_rejects_malformed_time_range_filters(

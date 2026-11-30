@@ -28,10 +28,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+    ValidationError,
+)
 
 from superset.exceptions import QueryObjectValidationError
-from superset.widgets.controls import ColumnFilter, FilterScalar, parse_binding_filters
+from superset.widgets.controls import (
+    ColumnFilter,
+    FilterScalar,
+    parse_binding_filters,
+    parse_time_range,
+)
 
 # The query object spells equality differently from the binding.
 QUERY_OPERATOR = {"=": "=="}
@@ -51,8 +63,17 @@ class RuntimeFilter(BaseModel):
         default=None, alias="timeRange", min_length=1, max_length=255
     )
 
+    @field_validator("time_range")
+    @classmethod
+    def _resolvable_time_range(cls, value: str | None) -> str | None:
+        return parse_time_range(value) if value is not None else value
+
     @model_validator(mode="after")
     def _values_or_time_range(self) -> RuntimeFilter:
+        # Refused rather than read as "no filter": a misspelt key would
+        # otherwise show unfiltered data under a filtered title.
+        if self.time_range is None and "values" not in self.model_fields_set:
+            raise ValueError("A filter takes values or a timeRange")
         if self.values and self.time_range is not None:
             raise ValueError("A filter takes either values or a timeRange, not both")
         return self

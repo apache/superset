@@ -287,6 +287,27 @@ def test_filter_time_range_column_enum_blank_on_access_denied(mocker) -> None:
     assert schema["properties"]["column"]["enum"] == []
 
 
+@pytest.mark.parametrize("default", ["past month", "2024-04-01 : 2024-02-01"])
+def test_filter_time_range_refuses_an_unresolvable_default(default: str) -> None:
+    from pydantic import ValidationError
+
+    from superset.widgets.controls import FilterTimeRangeControls
+
+    with pytest.raises(ValidationError, match="not a valid time range"):
+        FilterTimeRangeControls.model_validate(
+            {"datasetId": 1, "column": "order_date", "defaultTimeRange": default}
+        )
+
+
+@pytest.mark.parametrize("default", ["", "No filter", "Last month"])
+def test_filter_time_range_accepts_a_resolvable_default(default: str) -> None:
+    from superset.widgets.controls import FilterTimeRangeControls
+
+    FilterTimeRangeControls.model_validate(
+        {"datasetId": 1, "column": "order_date", "defaultTimeRange": default}
+    )
+
+
 def test_containers_that_draw_their_own_chrome_reserve_a_row_for_it() -> None:
     """
     A container is grown to fit its children (``_fit``), so anything it draws

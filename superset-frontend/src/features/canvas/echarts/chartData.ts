@@ -81,13 +81,17 @@ export interface TimeRangeFilterValue {
 /** A filter value sent with a widget's data request. */
 export type RuntimeFilterValue = SelectFilterValue | TimeRangeFilterValue;
 
+// A filter not yet bound to a dataset column narrows nothing; sent anyway, the
+// server refuses the whole request and every widget in its scope fails.
 const isColumnFilterValue = (
   value: unknown,
 ): value is { datasetId: number; column: string } =>
   typeof value === 'object' &&
   value !== null &&
-  typeof (value as SelectFilterValue).datasetId === 'number' &&
-  typeof (value as SelectFilterValue).column === 'string';
+  Number.isInteger((value as SelectFilterValue).datasetId) &&
+  (value as SelectFilterValue).datasetId > 0 &&
+  typeof (value as SelectFilterValue).column === 'string' &&
+  (value as SelectFilterValue).column !== '';
 
 const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
   if (!isColumnFilterValue(value)) return null;
