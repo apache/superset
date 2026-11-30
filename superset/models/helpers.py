@@ -6749,9 +6749,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Surface it as a typed, WARNING-level 4xx instead of letting
                 # it escape as an unhandled 500 -- the cause is almost always
                 # the datasource's own backend/config, not Superset's.
-                message = self.database.db_engine_spec.extract_errors(
-                    ex, database_name=self.database.unique_name
-                )[0].message
+                db_engine_spec = self.database.db_engine_spec
+                try:
+                    message = db_engine_spec.extract_errors(
+                        ex, database_name=self.database.unique_name
+                    )[0].message
+                except KeyError:
+                    # Some engines' connection-error templates interpolate
+                    # context (hostname, port, username) that only the
+                    # connection test supplies; a KeyError escaping here would
+                    # be reported as "Column name ... does not exist".
+                    message = db_engine_spec.extract_error_message(ex)
                 raise SupersetGenericDBErrorException(
                     message, level=ErrorLevel.WARNING
                 ) from ex
