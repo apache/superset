@@ -104,6 +104,8 @@ class UpdateSemanticViewCommand(BaseCommand):
         if not current_user_can_modify_object(self._model):
             raise SemanticViewForbiddenError()
 
+        if not {"name", "configuration"} & self._properties.keys():
+            return
         name = self._properties.get("name", self._model.name)
         layer_uuid = str(self._model.semantic_layer_uuid)
         configuration = self._properties.get(
@@ -181,6 +183,11 @@ class UpdateSemanticLayerCommand(BaseCommand):
         name = self._properties.get("name")
         if name and not SemanticLayerDAO.validate_update_uniqueness(self._uuid, name):
             raise SemanticLayerInvalidError(f"Name already exists: {name}")
+        if name and name != self._model.name:
+            # A rename rewrites every view's permission. Lock the layer, then
+            # its views, before the flush touches permission rows, so the lock
+            # order matches view writes, layer delete and purge.
+            SemanticLayerDAO.lock_with_views(self._model.uuid)
 
         if isinstance(self._properties.get("configuration"), dict):
             self._properties["configuration"] = _unmask_configuration(

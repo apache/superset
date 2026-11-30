@@ -171,9 +171,9 @@ With `SOFT_DELETE` on, deleting a semantic view archives it instead: the view
 can be restored from Recently Archived, and charts, dashboards and filters on
 it show an error until then. Only an active alert or report blocks the
 archive (HTTP 409). `GET /api/v1/semantic_view/<id>/related_objects` lists what
-uses a view, and which alerts and reports block archiving it. Exporting a
-chart that uses an archived view is refused like one on a missing view; a
-dashboard filter on an archived view is exported without its reference.
+uses a view, and which alerts and reports block archiving it. Exports keep the
+reference to an archived view; importing such a bundle where the view is
+archived is refused until the view is restored.
 
 With `SOFT_DELETE` off, deleting a semantic view or multiple views returns
 HTTP 409 while any affected view is used by a live chart, a live dashboard containing

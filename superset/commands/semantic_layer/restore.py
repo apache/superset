@@ -18,8 +18,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from superset.commands.restore import BaseRestoreCommand
 from superset.commands.semantic_layer.exceptions import (
     SemanticViewForbiddenError,
@@ -30,7 +28,6 @@ from superset.commands.semantic_layer.exceptions import (
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticViewDAO
 from superset.semantic_layers.models import SemanticView
-from superset.utils import json
 
 
 class RestoreSemanticViewCommand(BaseRestoreCommand[SemanticView]):
@@ -52,13 +49,10 @@ class RestoreSemanticViewCommand(BaseRestoreCommand[SemanticView]):
 
     def prepare_restore(self, model: SemanticView) -> None:
         """Refuse a restore that would give the layer two live twins."""
-        configuration: Any = model.configuration
         twin: SemanticView | None = SemanticViewDAO.find_twin(
             model.name,
             str(model.semantic_layer_uuid),
-            json.loads(configuration)
-            if isinstance(configuration, str)
-            else configuration or {},
+            SemanticViewDAO.as_configuration_dict(model.configuration),
             exclude_uuid=str(model.uuid),
         )
         if twin is not None and twin.deleted_at is None:

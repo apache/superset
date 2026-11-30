@@ -103,9 +103,12 @@ def _dashboard_targets_view(
     return False
 
 
-def _dashboard_target_ids(view_ids: sa.Select) -> set[int]:
+def _dashboard_target_ids(
+    view_ids: sa.Select, session: Session | None = None
+) -> set[int]:
     """Find dashboards with semantic targets after a coarse SQL prefilter."""
-    selected_ids: set[int] = set(db.session.execute(view_ids).scalars())
+    session = session or db.session
+    selected_ids: set[int] = set(session.execute(view_ids).scalars())
     if not selected_ids:
         return set()
     # Core columns bypass the ORM do_orm_execute soft-delete filter so archived
@@ -116,7 +119,7 @@ def _dashboard_target_ids(view_ids: sa.Select) -> set[int]:
         Dashboard.__table__.c.json_metadata.like("%semantic_view%"),
     )
     matched_ids: set[int] = set()
-    for dashboard_id, metadata in db.session.execute(
+    for dashboard_id, metadata in session.execute(
         candidates.execution_options(yield_per=1000)
     ):
         if _dashboard_targets_view(metadata, selected_ids, dashboard_id):
@@ -147,7 +150,11 @@ def _archived_audience_ids(table: sa.Table, editors: sa.Table, fk: str) -> sa.Se
 SCHEDULE_KINDS: frozenset[str] = frozenset({"alert", "report"})
 
 
-def _dependents(view_ids: sa.Select, kinds: frozenset[str] | None) -> sa.Subquery:
+def _dependents(
+    view_ids: sa.Select,
+    kinds: frozenset[str] | None,
+    session: Session | None = None,
+) -> sa.Subquery:
     """Select every chart, dashboard and active schedule that uses the views.
 
     ``kinds`` limits the rows to those dependent types; ``None`` keeps all.
@@ -171,7 +178,7 @@ def _dependents(view_ids: sa.Select, kinds: frozenset[str] | None) -> sa.Subquer
         )
         .distinct()
     )
-    dashboard_target_ids: set[int] = _dashboard_target_ids(view_ids)
+    dashboard_target_ids: set[int] = _dashboard_target_ids(view_ids, session)
     dashboard_ids: sa.Select = sa.select(Dashboard.__table__.c.id).where(
         sa.or_(
             Dashboard.__table__.c.id.in_(chart_dashboard_ids),
@@ -364,7 +371,9 @@ def semantic_view_dependent_count(
     session: Session, view_id: int, kinds: frozenset[str]
 ) -> int:
     """Count every dependent of these kinds, without regard to any caller."""
-    dependents: sa.Subquery = _dependents(sa.select(sa.literal(view_id)), kinds)
+    dependents: sa.Subquery = _dependents(
+        sa.select(sa.literal(view_id)), kinds, session
+    )
     return int(
         session.execute(sa.select(sa.func.count()).select_from(dependents)).scalar_one()
     )
@@ -452,12 +461,13 @@ class DeleteSemanticLayerCommand(BaseCommand):
         live, archived = _layer_view_states(self._model.uuid)
         if live:
             raise SemanticLayerDeleteViewsExistFailedError(live + archived)
-        if archived and is_feature_enabled("SOFT_DELETE"):
-            raise SemanticLayerDeleteSoftDeletedViewsExistFailedError(archived)
         if archived:
-            # Archived views are hidden from Recently Archived while soft
-            # delete is off; they show in the views list again instead.
-            raise SemanticLayerDeleteViewsExistFailedError(archived)
+            # With soft delete off, Recently Archived and purge are unavailable
+            # and the views list still hides archived views, so the guidance
+            # is to turn soft delete back on.
+            raise SemanticLayerDeleteSoftDeletedViewsExistFailedError(
+                archived, is_feature_enabled("SOFT_DELETE")
+            )
 
 
 class DeleteSemanticViewCommand(BaseCommand):

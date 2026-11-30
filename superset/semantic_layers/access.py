@@ -60,6 +60,15 @@ def is_semantic_image_unavailable(resource: "Slice | Dashboard") -> bool:
     charts: list[Slice] = [resource] if isinstance(resource, Slice) else resource.slices
     if not is_semantic_layers_enabled():
         return any(chart.datasource_type == "semantic_view" for chart in charts)
+    # A cached image must not outlive its source: an archived (or purged) view
+    # hides the chart's data, so its images are unavailable too.
+    if any(
+        chart.datasource_type == "semantic_view"
+        and chart.datasource_id is not None
+        and chart.semantic_view is None
+        for chart in charts
+    ):
+        return True
     if not isinstance(resource, Slice):
         return False
     for chart in charts:

@@ -354,6 +354,43 @@ test.each([
   },
 );
 
+test('a failed impact check is said, and a server refusal blocks the retry', async () => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.SoftDelete]: true,
+  };
+  const view = {
+    ...mockDatasets[0],
+    id: 99,
+    table_name: 'orders_semantic',
+    kind: 'semantic_view',
+    can_modify: true,
+  };
+  mockDatasetListEndpoints({ result: [view], count: 1 });
+  fetchMock.get('glob:*/api/v1/semantic_view/99/related_objects', 500);
+  fetchMock.delete('glob:*/api/v1/semantic_view/99', {
+    status: 409,
+    body: { message: 'An alert uses this view', total: 1, archived_count: 0 },
+  });
+  renderDatasetList(mockAdminUser, {
+    addDangerToast: jest.fn(),
+    addSuccessToast: jest.fn(),
+  });
+  await screen.findByText(view.table_name);
+  await userEvent.click(screen.getByTestId('dataset-row-delete'));
+  const modal = await screen.findByRole('dialog');
+
+  await within(modal).findByText(
+    /could not check which charts and dashboards use this semantic view/i,
+  );
+  const archive = within(modal).getByRole('button', { name: 'Archive' });
+  expect(archive).toBeEnabled();
+  await userEvent.click(archive);
+
+  await within(modal).findByRole('alert');
+  expect(within(modal).getByRole('button', { name: 'Archive' })).toBeDisabled();
+});
+
 test('single semantic view delete names its blockers, including archived ones', async () => {
   const view = {
     ...mockDatasets[0],

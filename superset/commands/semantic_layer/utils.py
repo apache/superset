@@ -24,6 +24,7 @@ from typing import Any
 from pydantic import ValidationError
 from superset_core.semantic_layers.layer import SemanticLayer
 
+from superset import is_feature_enabled
 from superset.commands.semantic_layer.exceptions import (
     SemanticLayerInvalidError,
     SemanticViewSoftDeletedTwinExistsError,
@@ -67,8 +68,13 @@ def twin_error(twin: SemanticView | None, live_message: str) -> Exception:
     An archived twin keeps its slot, as an archived dataset does; only its
     archive audience is told which archived view it is.
     """
-    if twin is not None and twin.deleted_at is not None:
-        return SemanticViewSoftDeletedTwinExistsError(
-            str(twin.uuid) if current_user_can_modify_object(twin) else None
-        )
+    # Anyone else gets the same answer as for a live twin, so the response
+    # does not reveal that an archived view exists.
+    if (
+        twin is not None
+        and twin.deleted_at is not None
+        and is_feature_enabled("SOFT_DELETE")
+        and current_user_can_modify_object(twin)
+    ):
+        return SemanticViewSoftDeletedTwinExistsError()
     return ValueError(live_message)

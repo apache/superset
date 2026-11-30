@@ -166,7 +166,7 @@ def test_layer_with_archived_views_is_refused_as_unprocessable(
         "superset.semantic_layers.api.DeleteSemanticLayerCommand"
     )
     command.return_value.run.side_effect = (
-        SemanticLayerDeleteSoftDeletedViewsExistFailedError(2)
+        SemanticLayerDeleteSoftDeletedViewsExistFailedError(2, True)
     )
 
     response: TestResponse = client.delete(
@@ -208,7 +208,7 @@ def test_add_views_marks_an_archived_twin_only_for_its_audience(
     item: dict[str, Any] = response.json["result"][0]
     assert item["already_added"] is True
     assert ("archived" in item) is audience
-    assert ("uuid" in item) is audience
+    assert "uuid" not in item
 
 
 @SEMANTIC_LAYERS_APP

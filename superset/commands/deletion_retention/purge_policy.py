@@ -974,7 +974,7 @@ def _builtin_purge_policies() -> tuple[PurgeEntityPolicy, ...]:
             delete_associations=detach_semantic_view_charts,
             delete_owned_children=delete_owned_children,
             capture_permission_name=semantic_view_permission_name,
-            cleanup_permission=cleanup_dataset_permission,
+            cleanup_permission=cleanup_semantic_view_permission,
         ),
     }
     return tuple(registry.values())
@@ -1051,6 +1051,17 @@ def semantic_view_permission_name(
     return session.execute(
         sa.select(views.c.perm).where(views.c.id == entity_id)
     ).scalar_one_or_none()
+
+
+def cleanup_semantic_view_permission(
+    session: Session,
+    policy: PurgeEntityPolicy,
+    permission_name: str | None,
+    entity_id: int,
+) -> None:
+    """Remove the view's permission, if it ever had one."""
+    if permission_name is not None:
+        cleanup_dataset_permission(session, policy, permission_name, entity_id)
 
 
 def _policy_label(policy: Any) -> str:

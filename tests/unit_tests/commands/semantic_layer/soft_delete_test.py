@@ -201,7 +201,9 @@ def test_layer_with_archived_views_says_to_turn_soft_delete_on(
     with pytest.raises(SemanticLayerDeleteViewsExistFailedError) as exc_info:
         DeleteSemanticLayerCommand(str(LAYER_UUID)).run()
 
-    assert "Recently Archived" not in str(exc_info.value)
+    assert exc_info.value.status == 422
+    assert "Turn soft delete back on" in str(exc_info.value)
+    assert "Open Recently Archived" not in str(exc_info.value)
 
 
 @with_feature_flags(SOFT_DELETE=True)
@@ -333,11 +335,14 @@ def test_an_archived_view_holds_its_slot(seeded: Session) -> None:
     assert not SemanticViewDAO.validate_uniqueness("View", str(LAYER_UUID), {})
 
 
-@pytest.mark.parametrize("audience", [True, False])
-def test_archived_twin_is_named_only_to_its_audience(
-    mocker: MockerFixture, audience: bool
+@pytest.mark.parametrize(
+    ("audience", "soft_delete", "archived_answer"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+)
+def test_archived_twin_is_disclosed_only_to_its_audience(
+    mocker: MockerFixture, audience: bool, soft_delete: bool, archived_answer: bool
 ) -> None:
-    """Only someone who may restore the archived twin learns which view it is."""
+    """Others get the live-twin answer, so the response reveals no archive."""
     from superset.commands.semantic_layer.exceptions import (
         SemanticViewSoftDeletedTwinExistsError,
     )
@@ -347,16 +352,23 @@ def test_archived_twin_is_named_only_to_its_audience(
         "superset.commands.semantic_layer.utils.current_user_can_modify_object",
         return_value=audience,
     )
+    mocker.patch(
+        "superset.commands.semantic_layer.utils.is_feature_enabled",
+        return_value=soft_delete,
+    )
     twin: SemanticView = SemanticView(
         uuid=uuid.UUID(int=5), deleted_at=datetime(2026, 1, 1)
     )
 
     error: Exception = twin_error(twin, "live twin")
 
-    assert isinstance(error, SemanticViewSoftDeletedTwinExistsError)
-    assert error.status == 422
-    assert error.archived_uuid == (str(uuid.UUID(int=5)) if audience else None)
-    assert ("Recently Archived" in str(error)) is audience
+    if archived_answer:
+        assert isinstance(error, SemanticViewSoftDeletedTwinExistsError)
+        assert error.status == 422
+        assert "Recently Archived" in str(error)
+    else:
+        assert isinstance(error, ValueError)
+        assert str(error) == "live twin"
 
 
 def test_live_twin_keeps_the_existing_error() -> None:
@@ -367,3 +379,32 @@ def test_live_twin_keeps_the_existing_error() -> None:
 
     assert isinstance(error, ValueError)
     assert str(error) == "live twin"
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_purge_is_forbidden_outside_the_audience(
+    seeded: Session, mocker: MockerFixture
+) -> None:
+    """Someone who may not delete the view cannot purge it either."""
+    from superset.commands.purge import PurgeArchivedCommand
+    from superset.exceptions import SupersetSecurityException
+    from superset.semantic_layers.api import _SEMANTIC_VIEW_PURGE_BINDING
+
+    _archive(seeded)
+    security: Any = mocker.patch(
+        "superset.commands.utils.security_manager", new=mocker.MagicMock()
+    )
+    security.raise_for_editorship.side_effect = SupersetSecurityException(
+        mocker.MagicMock()
+    )
+    security.current_user = object()
+    force_purge: Any = mocker.patch("superset.commands.purge.ForcePurgeCommand")
+    view_uuid: Any = seeded.execute(
+        sa.select(SemanticView.__table__.c.uuid)  # pylint: disable=no-member
+    ).scalar_one()
+
+    with pytest.raises(SemanticViewForbiddenError):
+        PurgeArchivedCommand(str(view_uuid), _SEMANTIC_VIEW_PURGE_BINDING).run()
+
+    force_purge.assert_not_called()
+    assert _deleted_at(seeded) is not None

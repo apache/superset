@@ -3821,6 +3821,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         existing_pvs: set[tuple[str, str]],
     ) -> None:
         """Backfill perm columns and create missing PVMs for semantic models."""
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
         from superset.semantic_layers.models import (  # pylint: disable=import-outside-toplevel
             SemanticLayer,
             SemanticView,
@@ -3833,7 +3836,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             if ("datasource_access", perm) not in existing_pvs:
                 self.add_permission_view_menu("datasource_access", perm)
 
-        for view in self.session.query(SemanticView).all():
+        # Archived views keep their permission, so restore brings it back.
+        with skip_visibility_filter(self.session, SemanticView):
+            views: list[SemanticView] = self.session.query(SemanticView).all()
+        for view in views:
             perm = view.get_perm()
             if view.perm != perm:
                 view.perm = perm

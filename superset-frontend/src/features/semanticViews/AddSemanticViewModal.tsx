@@ -67,8 +67,8 @@ interface AvailableView {
 
 /** Name why a view cannot be added: it exists, or its twin is archived. */
 const viewOptionLabel = (view: AvailableView): string => {
-  if (view.archived) return `${view.name} (${t('archived')})`;
-  if (view.already_added) return `${view.name} (${t('already added')})`;
+  if (view.archived) return t('%s (archived)', view.name);
+  if (view.already_added) return t('%s (already added)', view.name);
   return view.name;
 };
 

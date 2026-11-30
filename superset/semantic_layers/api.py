@@ -340,10 +340,9 @@ class SemanticViewRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
     soft_delete_logger = logger
     purge_binding = _SEMANTIC_VIEW_PURGE_BINDING
     purge_failed_errors = (SemanticViewDeleteFailedError,)
-    # SemanticViewRestApi exposes only write endpoints, but can_read must be
-    # declared explicitly so that FAB registers the permission. It is used by
-    # DatasourceRestApi.combined_list to gate access to semantic views in the
-    # combined datasource list.
+    # can_read is declared explicitly so that FAB registers it. It gates the
+    # list, _info and related_objects routes here, and the semantic views in
+    # DatasourceRestApi.combined_list.
     base_permissions = ["can_read", "can_write"]
 
     edit_model_schema = SemanticViewPutSchema()
@@ -1362,7 +1361,6 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 and current_user_can_modify_object(twin)
             ):
                 item["archived"] = True
-                item["uuid"] = str(twin.uuid)
             result.append(item)
         return self.response(200, result=result)
 

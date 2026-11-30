@@ -102,11 +102,9 @@ const TYPE_LABELS: Record<ArchivedType, () => string> = {
   semantic_view: () => t('Semantic view'),
 };
 
-const SEMANTIC_LAYERS_FLAG = 'SEMANTIC_LAYERS' as FeatureFlag;
-
 /** Semantic views are archivable only where semantic layers are enabled. */
 const typesForEnabledFeatures = (): readonly ArchivedType[] =>
-  isFeatureEnabled(SEMANTIC_LAYERS_FLAG)
+  isFeatureEnabled(FeatureFlag.SemanticLayers)
     ? ARCHIVED_TYPES
     : ARCHIVED_TYPES.filter(option => option !== 'semantic_view');
 

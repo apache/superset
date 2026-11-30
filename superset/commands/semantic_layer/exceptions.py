@@ -75,7 +75,12 @@ class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
 
     status = 422
 
-    def __init__(self, view_count: int | None = None) -> None:
+    def __init__(
+        self, view_count: int | None = None, message: str | None = None
+    ) -> None:
+        if message is not None:
+            super().__init__(message)
+            return
         super().__init__(
             ngettext(
                 "This semantic layer still contains %(count)s semantic view. "
@@ -102,10 +107,9 @@ class SemanticLayerDeleteSoftDeletedViewsExistFailedError(
     the guidance differs, because the archived views are not in the views list.
     """
 
-    def __init__(self, view_count: int) -> None:
-        DeleteFailedError.__init__(
-            self,
-            ngettext(
+    def __init__(self, view_count: int, soft_delete_enabled: bool) -> None:
+        super().__init__(
+            message=ngettext(
                 "This semantic layer still contains %(count)s archived semantic "
                 "view. Open Recently Archived and delete it permanently before "
                 "deleting the semantic layer.",
@@ -114,7 +118,18 @@ class SemanticLayerDeleteSoftDeletedViewsExistFailedError(
                 "deleting the semantic layer.",
                 view_count,
                 count=view_count,
-            ),
+            )
+            if soft_delete_enabled
+            else ngettext(
+                "This semantic layer still contains %(count)s archived semantic "
+                "view. Turn soft delete back on to delete it permanently from "
+                "Recently Archived before deleting the semantic layer.",
+                "This semantic layer still contains %(count)s archived semantic "
+                "views. Turn soft delete back on to delete them permanently from "
+                "Recently Archived before deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            )
         )
 
 
@@ -134,19 +149,15 @@ class SemanticViewLogicalDuplicateError(CommandException):
 
 
 class SemanticViewSoftDeletedTwinExistsError(SemanticViewInvalidError):
-    """An archived view already holds this name and definition."""
+    """An archived view the caller may restore holds this name and definition."""
 
-    def __init__(self, archived_uuid: str | None) -> None:
-        # Only the archived view's restore audience learns that it exists.
-        self.archived_uuid: str | None = archived_uuid
+    def __init__(self) -> None:
         super().__init__(
             str(
                 _(
                     "An archived semantic view has the same name and definition. "
                     "Restore it from Recently Archived, or delete it permanently."
                 )
-                if archived_uuid
-                else _("A semantic view with this name and definition already exists.")
             )
         )
 

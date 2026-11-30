@@ -110,6 +110,18 @@ class SemanticLayerDAO(BaseDAO[SemanticLayer], AbstractSemanticLayerDAO):
         )
 
     @classmethod
+    def lock_with_views(cls, layer_uuid: Any) -> None:
+        """Lock the layer row, then its view rows in id order, live or archived."""
+        cls.lock(layer_uuid)
+        views: sa.Table = SemanticView.__table__  # pylint: disable=no-member
+        db.session.execute(
+            sa.select(views.c.id)
+            .where(views.c.semantic_layer_uuid == layer_uuid)
+            .order_by(views.c.id)
+            .with_for_update()
+        )
+
+    @classmethod
     def find_by_name(cls, name: str) -> SemanticLayer | None:
         """
         Find semantic layer by name.
@@ -143,6 +155,11 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
 
     model_cls = SemanticView
 
+    @classmethod
+    def as_configuration_dict(cls, value: Any) -> dict[str, Any]:
+        """Decode a stored configuration to a dict, or an empty one."""
+        return cls._as_configuration_dict(value)
+
     @staticmethod
     def _as_configuration_dict(value: Any) -> dict[str, Any]:
         if isinstance(value, dict):
@@ -162,6 +179,7 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         layer_uuid: str,
         configuration: dict[str, Any],
         exclude_uuid: str | None = None,
+        lock: bool = True,
     ) -> SemanticView | None:
         """Return a live or archived view with the same name and definition.
 
@@ -172,15 +190,20 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         READ. The configuration column is encrypted, so the comparison happens
         in Python.
         """
-        SemanticLayerDAO.lock(layer_uuid)
+        if lock:
+            SemanticLayerDAO.lock(layer_uuid)
         query: Query = db.session.query(SemanticView).filter(
             SemanticView.name == name,
             SemanticView.semantic_layer_uuid == layer_uuid,
         )
         if exclude_uuid is not None:
             query = query.filter(SemanticView.uuid != exclude_uuid)
+        if lock:
+            # Re-read rows the session already holds, so the locking read's
+            # latest committed state is what the comparison sees.
+            query = query.with_for_update().populate_existing()
         with skip_visibility_filter(db.session, SemanticView):
-            candidates: list[SemanticView] = query.with_for_update().all()
+            candidates: list[SemanticView] = query.all()
         return next(
             (
                 candidate
@@ -196,6 +219,7 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         name: str,
         layer_uuid: str,
         configuration: dict[str, Any],
+        lock: bool = True,
     ) -> bool:
         """
         Validate that view is unique within a semantic layer.
@@ -211,7 +235,7 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         :param configuration: Configuration dict to compare
         :return: True if unique, False otherwise
         """
-        return cls.find_twin(name, layer_uuid, configuration) is None
+        return cls.find_twin(name, layer_uuid, configuration, lock=lock) is None
 
     @classmethod
     def validate_update_uniqueness(

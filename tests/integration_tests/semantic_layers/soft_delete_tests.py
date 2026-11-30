@@ -287,3 +287,137 @@ def test_twin_lookup_sees_a_view_committed_after_its_snapshot(
         assert SemanticViewDAO.find_twin("Twin", str(layer.uuid), {}) is not None
     finally:
         db.session.rollback()
+
+
+def test_layer_rename_locks_its_views_before_their_permissions(
+    layer_with_view: tuple[SemanticLayer, SemanticView],
+) -> None:
+    """A rename holds the layer and view rows, so purge cannot cross its order.
+
+    Purge locks a view and then its permission; a rename that took the
+    permission first and the view second could deadlock with it.
+    """
+    from superset.commands.semantic_layer.update import UpdateSemanticLayerCommand
+
+    _requires_row_locks()
+    layer, view = layer_with_view
+    views: sa.Table = SemanticView.__table__  # pylint: disable=no-member
+    with patch(
+        "superset.commands.semantic_layer.update._load_modifiable_layer",
+        return_value=db.session.get(SemanticLayer, layer.uuid),
+    ):
+        UpdateSemanticLayerCommand(
+            str(layer.uuid), {"name": f"{layer.name}-2"}
+        ).validate()
+    try:
+        with db.engine.connect() as other:
+            _set_short_lock_wait(other)
+            with pytest.raises(OperationalError):
+                other.execute(
+                    sa.select(views.c.id).where(views.c.id == view.id).with_for_update()
+                )
+            other.rollback()
+    finally:
+        db.session.rollback()
+
+
+@pytest.mark.usefixtures("flags_on")
+def test_exports_keep_the_reference_of_an_archived_view(
+    layer_with_view: tuple[SemanticLayer, SemanticView],
+) -> None:
+    """An archived view keeps its identity, so exports still name it."""
+    from superset.models.slice import Slice
+    from superset.semantic_layers.import_export import export_dashboard_references
+
+    _, view = layer_with_view
+    chart: Slice = Slice(
+        slice_name="On an archived view",
+        datasource_type="semantic_view",
+        datasource_id=view.id,
+        viz_type="table",
+        params="{}",
+    )
+    db.session.add(chart)
+    SemanticViewDAO.soft_delete([db.session.get(SemanticView, view.id)])
+    db.session.commit()
+    try:
+        db.session.expire_all()
+        from superset.commands.chart.export import ExportChartsCommand
+
+        with (
+            patch.object(SemanticView, "raise_for_access"),
+            patch.dict(
+                "superset.semantic_layers.import_export.registry", {"test": object()}
+            ),
+        ):
+            exported: str = ExportChartsCommand._file_content(
+                db.session.get(Slice, chart.id)
+            )
+            metadata: dict[str, Any] = {
+                "native_filter_configuration": [
+                    {
+                        "targets": [
+                            {"datasetId": view.id, "datasourceType": "semantic_view"}
+                        ]
+                    }
+                ]
+            }
+            export_dashboard_references(metadata)
+        assert str(view.uuid) in exported
+        assert metadata["native_filter_configuration"][0]["targets"][0][
+            "datasourceRef"
+        ] == {"type": "semantic_view", "uuid": str(view.uuid)}
+    finally:
+        db.session.delete(db.session.get(Slice, chart.id))
+        db.session.commit()
+
+
+@pytest.mark.usefixtures("flags_on")
+@pytest.mark.parametrize(
+    ("caller", "listed"),
+    [("creator", True), ("other", False), ("anonymous", False)],
+)
+def test_archived_listing_is_limited_to_the_restore_audience(
+    layer_with_view: tuple[SemanticLayer, SemanticView],
+    caller: str,
+    listed: bool,
+) -> None:
+    """Without data access, only the creator still finds an archived view."""
+    from flask_appbuilder.models.sqla.interface import SQLAInterface
+
+    from superset.semantic_layers.filters import (
+        SemanticViewAccessFilter,
+        SemanticViewDeletedStateFilter,
+    )
+
+    _, view = layer_with_view
+    views: sa.Table = SemanticView.__table__  # pylint: disable=no-member
+    creator_id: int = security_manager.find_user("gamma").id
+    other_id: int = security_manager.find_user("alpha").id
+    db.session.execute(
+        views.update().where(views.c.id == view.id).values(created_by_fk=creator_id)
+    )
+    SemanticViewDAO.soft_delete([db.session.get(SemanticView, view.id)])
+    db.session.commit()
+    user_id: int | None = {
+        "creator": creator_id,
+        "other": other_id,
+        "anonymous": None,
+    }[caller]
+    datamodel: SQLAInterface = SQLAInterface(SemanticView, db.session)
+    with (
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch.object(security_manager, "is_guest_user", return_value=False),
+        patch.object(
+            security_manager, "can_access_all_datasources", return_value=False
+        ),
+        patch.object(security_manager, "user_view_menu_names", return_value=set()),
+        patch("superset.semantic_layers.filters.get_user_id", return_value=user_id),
+        patch("superset.views.filters.get_user_id", return_value=user_id),
+    ):
+        query = db.session.query(SemanticView.id)
+        query = SemanticViewDeletedStateFilter("id", datamodel).apply(query, "only")
+        query = SemanticViewAccessFilter("id", datamodel).apply(query, None)
+        ids: list[int] = [row.id for row in query.all()]
+    db.session.info.pop("_skip_visibility_filter_classes", None)
+    assert (view.id in ids) is listed
