@@ -527,3 +527,25 @@ def test_time_range_selection_without_axis_information() -> None:
         "sqlExpression": "dttm",
     }
     assert get_time_range_from_filters(None, filters, [axis]) == "2002 : 2003"
+
+
+@pytest.mark.parametrize(
+    ("expression", "keyword_column"),
+    [
+        ("DATE_ADD(value, INTERVAL 1 DAY)", "day"),
+        ("DATE_TRUNC(PARSE_DATE('%Y', country), MONTH)", "month"),
+        ("TIMESTAMP '2020-01-01'", "timestamp"),
+        ("value AT TIME ZONE 'UTC'", "time"),
+        ("value > DATE '2020-01-01'", "date"),
+    ],
+)
+def test_resolve_axis_column_doubts_keywords_that_name_columns(
+    expression: str, keyword_column: str
+) -> None:
+    """A date-part, type or literal keyword that is also a column is a doubt."""
+    columns = {**_COLUMNS, keyword_column: True}
+    assert resolve_axis_column(_sql(expression), columns) is None
+    # Without such a column the keyword is not read at all.
+    assert resolve_axis_column(_sql(f"{expression} + created_at"), _COLUMNS) == (
+        "created_at"
+    )

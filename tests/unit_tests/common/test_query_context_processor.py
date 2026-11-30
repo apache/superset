@@ -4118,3 +4118,25 @@ def test_comparison_without_a_known_time_column_is_masters(app_context: None) ->
     assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
         ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
     ]
+
+
+def test_date_range_comparison_of_an_mcp_chart_without_filters_is_masters(
+    app_context: None,
+) -> None:
+    """With nothing bounded by the time range, the comparison falls back to master."""
+    dataset, query_object = _factory_query(
+        "ship_date", [], _mcp_dashboard_time_filter_subject="ship_date"
+    )
+    assert query_object.time_range_targets == frozenset()
+    with patch("superset.models.helpers.feature_flag_manager") as flags:
+        flags.is_feature_enabled.return_value = True
+        clone, _offset = dataset._offset_query_object(
+            query_object,
+            "2003-01-01 : 2004-01-01",
+            query_object.from_dttm,
+            query_object.to_dttm,
+            True,
+        )
+    assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
+        ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
+    ]

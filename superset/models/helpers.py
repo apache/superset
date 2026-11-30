@@ -2256,10 +2256,18 @@ WEEK_GRAINS = (
 
 
 def _recorded_targets(query_object: QueryObject) -> frozenset[str] | None:
-    """The filters the query context factory applied the time range to, if any."""
+    """The filters the query context factory applied the time range to, if any.
+
+    None when it recorded none, or when the range bounds nothing (no target and
+    no granularity): the time comparison then treats the filters as before.
+    """
     # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
     targets: object = getattr(query_object, "time_range_targets", None)
-    return targets if isinstance(targets, frozenset) else None
+    if isinstance(targets, frozenset) and (
+        targets or getattr(query_object, "granularity", None)
+    ):
+        return targets
+    return None
 
 
 def _is_compared(flt: QueryObjectFilterClause, query_object: QueryObject) -> bool:
@@ -2290,6 +2298,12 @@ def _compared_axis_column(
         getattr(query_object, "x_axis", None),
         column_types,
         getattr(query_object, "x_axis_time_filter_declined", None),
+        {
+            identifier
+            for flt in query_object.filter
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+            for identifier in get_column_identifiers(flt["col"])
+        },
     )
     if column is not None and any(
         _is_compared(flt, query_object) and column in get_column_identifiers(flt["col"])

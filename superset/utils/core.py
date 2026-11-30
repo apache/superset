@@ -1241,21 +1241,23 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
         or form_data.get("granularity_sqla")
         or form_data.get("granularity")
     )
+    subjects: list[object] = [
+        filter_.get("subject") if filter_.get("expressionType") == "SIMPLE" else None
+        for filter_ in temporal_filters
+    ]
+    identifiers: list[tuple[str, ...]] = [
+        get_column_identifiers(subject) for subject in subjects
+    ]
     scope = get_chart_time_scope(
         chart,
         time_range,
         time_column if isinstance(time_column, str) else None,
         datasource,
         chart.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
+        {name for names in identifiers for name in names},
     )
-    subjects: list[object] = [
-        filter_.get("subject") if filter_.get("expressionType") == "SIMPLE" else None
-        for filter_ in temporal_filters
-    ]
     indices, _inserts = select_time_range_filters(
-        [get_column_identifiers(subject) for subject in subjects],
-        scope,
-        time_range or NO_TIME_RANGE,
+        identifiers, scope, time_range or NO_TIME_RANGE
     )
     targets: list[AdhocFilterClause] = [temporal_filters[index] for index in indices]
     time_filter: AdhocFilterClause | None = None

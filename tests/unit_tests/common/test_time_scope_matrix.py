@@ -258,9 +258,18 @@ class Case:
             return self.names["ds"]
         return None
 
+    @property
+    def axis_column(self) -> str | None:
+        """The usable x-axis column: a declined x-axis with its own filter counts."""
+        if self.axis.declined and self.axis.value in {
+            flt["col"] for flt in self.query()["filters"]
+        }:
+            return self.axis.value
+        return self.axis.axis_column
+
     def scope(self) -> set[str] | None:
         """The chart's time columns per the rules, or None when unknown."""
-        axis_column = self.axis.axis_column
+        axis_column = self.axis_column
         if self.explicit_time_column is None and axis_column is None:
             return None
         names = self.names
@@ -426,7 +435,7 @@ def explain(case: Case, ours: QueryObject, theirs: QueryObject) -> set[str]:  # 
     fired: set[str] = set()
     scope = case.scope()
     main = case.names["ds"]
-    axis_column = case.axis.axis_column
+    axis_column = case.axis_column
     input_filters = case.query()["filters"]
     if ours.granularity != theirs.granularity:
         if not (
@@ -711,6 +720,10 @@ ROWS: list[Row] = [
      [("ds", R), ("created_at", R)], None, {}),
     ("M5", "created_at", "none", [], "native", False, [("created_at", R)], None, {}),
     ("M5d", "created_at declined", "none", [], "native", False, [], None, {}),
+    # a declined x-axis that has a filter of its own is a known axis
+    ("M5d filtered", "created_at declined", "none",
+     [("created_at", NF), ("updated_at", R2)], "native", False,
+     [("created_at", R), ("updated_at", R2)], None, {}),
     ("M5u", "created_at", "none", [("updated_at", R2)], "native", False,
      [("created_at", R), ("updated_at", R2)], None, {}),
     ("M6", "categorical", "none", [("created_at", NF), ("updated_at", R2)],

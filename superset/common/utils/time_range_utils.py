@@ -66,7 +66,12 @@ def get_time_range_from_filters(
         return NO_TIME_RANGE
     base_axes: list[Column] = get_base_axis_columns(columns)
     axis_column: str | None = (
-        get_usable_axis_column(x_axis, column_types or {}, declined)
+        get_usable_axis_column(
+            x_axis,
+            column_types or {},
+            declined,
+            {c for f in temporal_filters for c in get_column_identifiers(f.get("col"))},
+        )
         if base_axes
         else None
     )
@@ -136,6 +141,42 @@ _SQL_TOKEN = re.compile(
 _STRING_LITERAL = re.compile(r"'(?:[^']|''){0,4096}'")
 # Text that makes the columns an expression reads uncertain.
 _DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "--", "/*")
+# Date-part, interval-unit, time zone, type and literal-prefix keywords
+# (INTERVAL 1 DAY, DATE_TRUNC(x, MONTH), AT TIME ZONE, DATE '2020-01-01'): a
+# column with such a name makes the columns an expression reads uncertain.
+_TEMPORAL_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "century",
+        "date",
+        "datetime",
+        "day",
+        "dayofweek",
+        "dayofyear",
+        "decade",
+        "dow",
+        "doy",
+        "epoch",
+        "hour",
+        "interval",
+        "isodow",
+        "isoyear",
+        "microsecond",
+        "millennium",
+        "millisecond",
+        "minute",
+        "month",
+        "nanosecond",
+        "quarter",
+        "second",
+        "time",
+        "timestamp",
+        "timestamptz",
+        "timezone",
+        "week",
+        "year",
+        "zone",
+    }
+)
 
 
 def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str | None:
@@ -194,8 +235,9 @@ def _read_datetime_columns(
 
     An unquoted name before ``(``, after ``AS`` or before ``FROM`` is a
     function, type or keyword (``DATE(x)``, ``CAST(x AS date)``,
-    ``EXTRACT(year FROM x)``), not a column; when it also names a column,
-    which one the expression reads is uncertain.
+    ``EXTRACT(year FROM x)``), not a column, and so is a date-part, type or
+    literal keyword (``INTERVAL 1 DAY``, ``DATE '2020-01-01'``); when it also
+    names a column, which one the expression reads is uncertain.
     """
     tokens: list[tuple[str, str]] | None = _tokenize(expression)
     if tokens is None:
@@ -228,25 +270,32 @@ def _token_columns(
     if text.casefold() in ("as", "from"):
         return []
     names: list[str] = by_fold.get(text.casefold(), [])
-    if _names_no_column(tokens, index):
+    if _names_no_column(tokens, index) or text.casefold() in _TEMPORAL_KEYWORDS:
         return None if names else []
     return names
 
 
 def get_usable_axis_column(
-    axis: object, column_types: Mapping[str, bool], declined: object = None
+    axis: object,
+    column_types: Mapping[str, bool],
+    declined: object = None,
+    filter_columns: Collection[str] = (),
 ) -> str | None:
     """Return the x-axis datetime column, unless its author declined its filter.
 
     ``declined`` is the ``x_axis_time_filter_declined`` form data value: the
     x-axis for which the author answered No when Explore offered to add it to
-    the filters list.
+    the filters list. The answer no longer matters once the chart has a
+    ``TEMPORAL_RANGE`` filter on the x-axis, among ``filter_columns``.
     """
     axis_column: str | None = resolve_axis_column(axis, column_types)
+    axis_names: tuple[str, ...] = (
+        (axis_column, *get_column_identifiers(axis)) if axis_column else ()
+    )
     if (
-        axis_column is not None
-        and declined is not None
-        and (declined in (axis_column, *get_column_identifiers(axis)))
+        declined is not None
+        and declined in axis_names
+        and not set(axis_names).intersection(filter_columns)
     ):
         return None
     return axis_column
@@ -276,6 +325,7 @@ def get_time_scope(  # pylint: disable=too-many-arguments
     main_dttm_col: str | None,
     always_filter_main_dttm: bool,
     cross_filter_columns: Collection[str] = (),
+    filter_columns: Collection[str] = (),
 ) -> TimeScope:
     """Return a chart's time scope from inputs a time range rewrite never changes.
 
@@ -284,7 +334,9 @@ def get_time_scope(  # pylint: disable=too-many-arguments
     dataset's main datetime column and the cross-filtered columns. They are
     known only with a Time Column or an x-axis datetime column.
     """
-    axis_column: str | None = get_usable_axis_column(x_axis, column_types, declined)
+    axis_column: str | None = get_usable_axis_column(
+        x_axis, column_types, declined, filter_columns
+    )
     main_column: str | None = (
         main_dttm_col if main_dttm_col and column_types.get(main_dttm_col) else None
     )
@@ -348,6 +400,7 @@ def get_chart_time_scope(
     time_column: str | None,
     datasource: object,
     time_filter_subject: object = None,
+    filter_columns: Collection[str] = (),
 ) -> TimeScope:
     """Return the time scope of a chart from its form data and datasource.
 
@@ -357,6 +410,7 @@ def get_chart_time_scope(
     :param time_column: the chart's explicit Time Column, if any
     :param time_filter_subject: a column the chart declares as its time filter
         subject (MCP generated charts); a Time Column if it is a datetime column
+    :param filter_columns: the columns of the chart's ``TEMPORAL_RANGE`` filters
     """
     column_types: dict[str, bool] = get_column_types(datasource)
     extra: object = form_data.get("extra_form_data")
@@ -380,6 +434,7 @@ def get_chart_time_scope(
             and filter_.get("val") == time_range
             for identifier in get_column_identifiers(filter_.get("col"))
         },
+        filter_columns,
     )
 
 
