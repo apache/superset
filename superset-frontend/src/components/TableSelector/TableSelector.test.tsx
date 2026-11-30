@@ -255,6 +255,27 @@ test('renders disabled without schema or helper message', async () => {
   ).not.toBeInTheDocument();
 });
 
+test('enables the table select for an empty-string schema (e.g. Spanner default schema)', async () => {
+  fetchMock.get(catalogApiRoute, { result: [] });
+  fetchMock.get(schemaApiRoute, { result: [''] });
+  fetchMock.get(tablesApiRoute, getTableMockFunction(4));
+
+  const props = createProps();
+  render(<TableSelector {...props} schema="" />, {
+    useRedux: true,
+    store,
+  });
+  const tableSelect = screen.getByRole('combobox', {
+    name: 'Select table or type to search tables',
+  });
+  await waitFor(() => {
+    expect(tableSelect).toBeEnabled();
+  });
+  await waitFor(() => {
+    expect(fetchMock.callHistory.called(tablesApiRoute)).toBe(true);
+  });
+});
+
 test('table multi select retain all the values selected', async () => {
   fetchMock.get(catalogApiRoute, { result: [] });
   fetchMock.get(schemaApiRoute, { result: ['test_schema'] });
