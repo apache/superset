@@ -272,8 +272,8 @@ def validate_query_names(
         if name not in valid_dimensions and name in valid_metrics
     ]
     errors.extend(
-        f"Filter column '{name}' is a metric, and filters apply only to "
-        "dimensions. Filter on a dimension instead."
+        f"Filter column '{name}' is a metric; filters apply only to columns and "
+        "dimensions. Select a column or dimension, or remove the filter."
         for name in metric_filters
     )
     errors.extend(

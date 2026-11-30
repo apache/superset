@@ -196,8 +196,8 @@ def test_validate_query_names_says_a_metric_is_not_a_filter_column() -> None:
     )
 
     assert errors == [
-        "Filter column 'revenue' is a metric, and filters apply only to "
-        "dimensions. Filter on a dimension instead.",
+        "Filter column 'revenue' is a metric; filters apply only to columns and "
+        "dimensions. Select a column or dimension, or remove the filter.",
         "Unknown filter column: 'bogus_col'",
     ]
 
