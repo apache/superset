@@ -68,12 +68,7 @@ def test_preview_distinguishes_query_validation_from_dataset_access(
         "dimensions": ["category"],
     }
     if case == "subquery":
-        binding["filters"] = [
-            {
-                "expressionType": "SQL",
-                "sqlExpression": "amount > (SELECT AVG(amount) FROM amounts)",
-            }
-        ]
+        binding["filters"] = [{"sql": "amount > (SELECT AVG(amount) FROM amounts)"}]
     definition: dict[str, Any] = {
         "root": {"layout": {"columns": 24}, "children": ["chart"]},
         "nodes": {
@@ -402,12 +397,7 @@ def test_widget_query_input_can_be_repaired_in_a_draft(
     }
     bad_binding = deepcopy(good_binding)
     if case == "subquery":
-        bad_binding["filters"] = [
-            {
-                "expressionType": "SQL",
-                "sqlExpression": "amount > (SELECT AVG(amount) FROM amounts)",
-            }
-        ]
+        bad_binding["filters"] = [{"sql": "amount > (SELECT AVG(amount) FROM amounts)"}]
         diagnostic = "ADHOC_SUBQUERY_NOT_ALLOWED_ERROR"
     elif case == "column":
         bad_binding["dimensions"] = ["missing_column"]
@@ -609,3 +599,39 @@ def test_a_widget_types_own_query_runs_as_the_caller_in_both_tools(
     assert "datasets" not in denied
     assert denied_data["widgets"][0]["error_type"] == "DatasetNotAccessible"
     assert "datasets" not in denied_data["widgets"][0]
+
+
+def test_a_draft_token_previews_only_the_canvas_it_belongs_to(
+    app: SupersetApp,
+    session: Any,
+    aggregate_canvas: Canvas,
+    mocker: MockerFixture,
+) -> None:
+    """Naming another canvas with this canvas's draft token is refused, as the
+    REST placement-data route refuses it, rather than previewing the draft."""
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.draft import CreateCanvasDraftCommand
+    from superset.utils import json
+
+    g.user = User(id=701, username="canvas-editor", roles=[])
+    other = Canvas(
+        title="Other",
+        slug="other",
+        definition=json.dumps(empty_definition()),
+        definition_version=1,
+        revision=1,
+    )
+    session.add(other)
+    session.commit()
+    draft = CreateCanvasDraftCommand(aggregate_canvas.id).run()
+
+    result, image = _preview_widget_impl(
+        other.id, "amounts", False, draft_token=draft.token
+    )
+
+    assert image is None
+    assert result["error_type"] == "DraftUnavailable"
+    own, _ = _preview_widget_impl(
+        aggregate_canvas.id, "amounts", False, draft_token=draft.token
+    )
+    assert own["canvas_id"] == aggregate_canvas.id

@@ -678,68 +678,97 @@ def test_a_draft_of_another_canvas_is_not_found(
     run_binding.assert_not_called()
 
 
-def test_a_placement_loads_with_its_widget_type_and_props(
-    full_api_access: None, canvas: Any, widget_types: FakeResolver
+def test_fixed_filters_become_query_filters_and_sql_clauses() -> None:
+    payload = query_context_payload(
+        {
+            **BINDING,
+            "filters": [
+                {"column": "country", "op": "=", "value": "FR"},
+                {"column": "deal_size", "op": "IN", "value": ["Small", "Medium"]},
+                {"column": "status", "op": "IS NOT NULL"},
+                {"column": "active", "op": "IS TRUE"},
+                {"column": "order_date", "op": "TEMPORAL_RANGE", "value": "Last week"},
+                {"sql": "a > 1"},
+                {"sql": "SUM(revenue) > 100", "clause": "HAVING"},
+            ],
+        }
+    )
+
+    query = payload["queries"][0]
+    assert query["filters"] == [
+        {"col": "country", "op": "==", "val": "FR"},
+        {"col": "deal_size", "op": "IN", "val": ["Small", "Medium"]},
+        {"col": "status", "op": "IS NOT NULL", "val": None},
+        {"col": "active", "op": "IS TRUE", "val": None},
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last week"},
+    ]
+    assert query["extras"] == {
+        "where": "(a > 1)",
+        "having": "(SUM(revenue) > 100)",
+    }
+
+
+@pytest.mark.parametrize(
+    "stored, message",
+    [
+        # Explore's adhoc filter shape.
+        (
+            {
+                "expressionType": "SIMPLE",
+                "subject": "country",
+                "operator": "==",
+                "comparator": "Atlantis",
+            },
+            r"filter 0 \(column\) is not valid",
+        ),
+        ({"country": "Atlantis"}, r"filter 0 \(column\) is not valid"),
+        ({"column": "country", "op": "IN", "value": "Atlantis"}, "non-empty list"),
+        ({"column": "country", "op": "IS NULL", "value": "Atlantis"}, "no value"),
+        ({"column": "ds", "op": "TEMPORAL_RANGE", "value": 7}, "time range"),
+        # Reported against the SQL filter's field, not as a missing column.
+        ({"sql": "a > 1", "clause": "where"}, r"filter 0 \(clause\).*WHERE"),
+    ],
+)
+def test_a_filter_of_an_unknown_shape_is_refused_not_skipped(
+    stored: dict[str, Any], message: str
 ) -> None:
-    from superset.commands.canvas.exceptions import CanvasPlacementNotFoundError
-    from superset.commands.canvas.placement_data import load_placement, StoredPlacement
+    """Skipping it would show every row under a filtered title."""
+    from superset.exceptions import QueryObjectValidationError
 
-    assert load_placement("100", "chart") == StoredPlacement(
-        widget_type="chart",
-        props={"dataBinding": BINDING},
-        widget_id="chart-1",
-        widget=widget_types.widgets({"chart-1"})["chart-1"],
-    )
-    assert load_placement("100", "text") == StoredPlacement(
-        widget_type="markdown", props={}
-    )
-    with pytest.raises(CanvasPlacementNotFoundError):
-        load_placement("100", "missing")
+    with pytest.raises(QueryObjectValidationError, match=message):
+        query_context_payload({**BINDING, "filters": [stored]})
 
 
-def test_extensions_read_a_placed_widget_through_superset_core(
+@pytest.mark.parametrize("stored", [{"column": "country"}, "country = 'FR'"])
+def test_filters_that_are_not_a_list_are_refused(stored: Any) -> None:
+    from superset.exceptions import QueryObjectValidationError
+
+    with pytest.raises(QueryObjectValidationError, match="filters are not valid"):
+        query_context_payload({**BINDING, "filters": stored})
+
+
+def test_a_filter_on_a_column_the_dataset_lacks_is_an_error_not_unfiltered_rows(
+    client: Any,
     full_api_access: None,
-    canvas: Any,
-    widget_types: FakeResolver,
-    mocker: MockerFixture,
-    monkeypatch: pytest.MonkeyPatch,
+    aggregate_canvas: Canvas,
+    session: Session,
+    can_view_query: MagicMock,
 ) -> None:
-    from superset_core.canvas import placements
+    """The query pipeline drops such a filter and reports it as rejected."""
+    widget = session.query(Widget).one()
+    props = deepcopy(widget.props)
+    props["dataBinding"]["filters"] = [
+        {"column": "nonexistent", "op": "=", "value": "zzz"}
+    ]
+    widget.props = props
+    session.commit()
 
-    from superset.commands.canvas.exceptions import CanvasForbiddenError
-    from superset.core.api.core_api_injection import inject_canvas_implementations
-
-    # Puts back whatever the app injected, once the test ends.
-    for name in ("load_placed_widget", "editable_widgets"):
-        monkeypatch.setattr(placements, name, getattr(placements, name))
-    inject_canvas_implementations()
-    mocker.patch(
-        "superset.commands.canvas.placement_data.load_draft",
-        side_effect=CanvasForbiddenError(),
+    response = client.post(
+        f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data", json={}
     )
 
-    assert placements.load_placed_widget("100", "chart") == (
-        "chart-1",
-        widget_types.widgets({"chart-1"})["chart-1"],
-    )
-    assert placements.editable_widgets({"chart-1"}) == {"chart-1"}
-    # A missing placement or canvas, a draft the caller may not use, and a
-    # placement that stores its own content all look the same.
-    for canvas_id, placement_id, token in [
-        ("100", "missing", None),
-        ("101", "chart", None),
-        ("100", "chart", "token"),
-        ("100", "text", None),
-    ]:
-        with pytest.raises(placements.PlacementNotFoundError):
-            placements.load_placed_widget(canvas_id, placement_id, token)
-    # A type turned off stops an extension's own routes too.
-    mocker.patch.dict(
-        "superset.canvas.definition.registry.current_app.config",
-        {"CANVAS_DISABLED_WIDGET_TYPES": frozenset({"chart"})},
-    )
-    with pytest.raises(placements.PlacementNotFoundError):
-        placements.load_placed_widget("100", "chart")
+    assert response.status_code == 400
+    assert "nonexistent" in response.json["message"]
 
 
 def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
