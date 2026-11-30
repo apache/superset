@@ -981,9 +981,11 @@ def _column_member_name(value: Any, *, collapse_base_axis: bool) -> str | None:
 def _stored_guest_queries(chart: "Slice") -> list[dict[str, Any]] | None:
     """Return the chart's stored queries, or ``None`` if the guest check fails.
 
-    The guest chart-data check refuses every request when the stored query
-    context does not parse, or when it, its ``queries`` or any query has a
-    shape the check cannot read, so such a chart admits no member.
+    The guest chart-data check refuses requests when the stored query context
+    does not parse, or when it, its ``queries`` or any query has a shape the
+    check cannot read. A query's ``columns``, ``groupby`` or ``metrics`` that is
+    set but not a list is treated the same way, failing closed even where the
+    check would iterate it, so such a chart admits no member.
     """
     if not chart.query_context:
         return []
@@ -995,7 +997,12 @@ def _stored_guest_queries(chart: "Slice") -> list[dict[str, Any]] | None:
         return None
     queries: Any = stored.get("queries") or []
     if not isinstance(queries, list) or not all(
-        isinstance(query, dict) for query in queries
+        isinstance(query, dict)
+        and all(
+            not query.get(key) or isinstance(query.get(key), list)
+            for key in ("columns", "groupby", "metrics")
+        )
+        for query in queries
     ):
         return None
     return queries
@@ -3235,10 +3242,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         as a plain member name count (see ``_column_member_name``): stored
         params are compared without ``BASE_AXIS`` collapsing, so a saved dict
         names nothing here, while stored query values are collapsed, as the
-        check does. Stored query values that are not lists
-        are skipped rather than iterated, and a stored query context the check
-        cannot read (unparsable or of an unexpected shape) admits nothing,
-        since the check then refuses every guest request.
+        check does. A stored query context that does not parse or has an
+        unexpected shape, including a set ``columns``/``groupby``/``metrics``
+        that is not a list, admits nothing (see ``_stored_guest_queries``).
 
         :param chart: A saved chart
         :returns: Requestable column names, then requestable metric names

@@ -347,6 +347,12 @@ def test_guest_queryable_chart_members_include_stored_query_context(
         pytest.param(json.dumps(["queries"]), id="not-an-object"),
         pytest.param(json.dumps({"queries": {"columns": ["region"]}}), id="queries"),
         pytest.param(json.dumps({"queries": ["region"]}), id="query-entry"),
+        pytest.param(json.dumps({"queries": [{"columns": 1}]}), id="number-field"),
+        pytest.param(json.dumps({"queries": [{"metrics": True}]}), id="bool-field"),
+        pytest.param(json.dumps({"queries": [{"groupby": "region"}]}), id="str-field"),
+        pytest.param(
+            json.dumps({"queries": [{"columns": {"region": 1}}]}), id="dict-field"
+        ),
     ],
 )
 def test_guest_queryable_chart_members_refuse_unreadable_stored_query(
