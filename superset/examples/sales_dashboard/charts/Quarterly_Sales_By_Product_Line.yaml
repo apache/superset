@@ -23,7 +23,6 @@ params:
   adhoc_filters: []
   annotation_layers: []
   stack: Stack
-  bottom_margin: auto
   color_scheme: supersetColors
   comparison_type: null
   datasource: 23__table
@@ -40,8 +39,6 @@ params:
     Trains: '#3CCCCB'
     Trucks and Buses: '#E04355'
     Vintage Cars: '#FF7F44'
-  left_margin: auto
-  line_interpolation: linear
   metrics:
   - aggregate: SUM
     column:
@@ -69,8 +66,6 @@ params:
   rich_tooltip: true
   rolling_type: null
   row_limit: 10000
-  show_brush: auto
-  show_controls: false
   show_legend: true
   slice_id: 2806
   time_compare: null

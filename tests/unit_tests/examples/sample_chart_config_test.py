@@ -47,6 +47,7 @@ NVD3_REMOVED_FIELDS = (
     "reduce_x_ticks",
     "show_brush",
     "show_markers",
+    "order_bars",
 )
 
 # NVD3 keys the processors rename. Old name should not remain on ECharts YAML.
@@ -57,6 +58,7 @@ NVD3_RENAMED_FIELDS = {
     "x_axis_label": "x_axis_title",
     "x_axis_format": "x_axis_time_format",
     "x_axis_showminmax": "truncateXAxis",
+    "x_ticks_layout": "xAxisLabelRotation",
     "y_axis_label": "y_axis_title",
     "y_axis_showminmax": "truncateYAxis",
     "y_log_scale": "logAxis",

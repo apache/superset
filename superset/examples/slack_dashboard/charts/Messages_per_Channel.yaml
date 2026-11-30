@@ -31,7 +31,6 @@ params:
     sqlExpression: null
     subject: name
   annotation_layers: []
-  bottom_margin: auto
   color_scheme: supersetColors
   comparison_type: values
   datasource: 56__table
@@ -72,7 +71,6 @@ params:
     support: '#8FD3E4'
     visualization_plugins: '#B2B2B2'
   limit: 10
-  line_interpolation: linear
   metrics:
   - count
   min_periods: 0
@@ -84,8 +82,6 @@ params:
   rolling_periods: 14
   rolling_type: mean
   row_limit: 1000
-  show_brush: auto
-  show_controls: false
   show_legend: true
   slice_id: 2395
   stack: Stream
@@ -94,14 +90,13 @@ params:
   time_range: No filter
   url_params: {}
   viz_type: echarts_area
-  x_axis_format: smart_date
-  x_axis_showminmax: true
-  x_ticks_layout: auto
+  x_axis_time_format: smart_date
+  truncateXAxis: true
   y_axis_bounds:
   - 0
   - null
   y_axis_format: SMART_NUMBER
-  y_log_scale: false
+  logAxis: false
 query_context: null
 slice_name: Messages per Channel
 uuid: b0f11bdf-793f-473f-b7d5-b9265e657896

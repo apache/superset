@@ -32,7 +32,6 @@ params:
     subject: rank
   annotation_layers: []
   stack: Stack
-  bottom_margin: auto
   color_scheme: supersetColors
   columns: []
   contributionMode: row

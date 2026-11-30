@@ -23,17 +23,13 @@ params:
   adhoc_filters: []
   annotation_layers: []
   stack: Stack
-  bottom_margin: auto
   color_scheme: supersetColors
   comparison_type: values
-  contribution: false
   datasource: 23__table
   x_axis: order_date
   groupby:
   - deal_size
   label_colors: {}
-  left_margin: auto
-  line_interpolation: linear
   metrics:
   - aggregate: SUM
     column:
@@ -61,14 +57,12 @@ params:
   rich_tooltip: true
   rolling_type: None
   row_limit: null
-  show_brush: auto
   show_legend: true
   time_grain_sqla: P1M
   time_range: '2003-01-01T00:00:00 : 2005-06-01T00:00:00'
   url_params: {}
   viz_type: echarts_timeseries_bar
-  x_axis_format: smart_date
-  x_ticks_layout: auto
+  x_axis_time_format: smart_date
   y_axis_bounds:
   - null
   - null

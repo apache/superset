@@ -23,10 +23,8 @@ params:
   adhoc_filters: []
   annotation_layers: []
   stack: Stack
-  bottom_margin: auto
   color_scheme: supersetColors
   columns: []
-  contribution: false
   datasource: 21__table
   x_axis: genre
   groupby: []
@@ -160,14 +158,11 @@ params:
     label: Other
     optionName: metric_cf6kbre28f_2sg5b5pfq5a
     sqlExpression: null
-  order_bars: false
   queryFields:
     columns: groupby
     groupby: groupby
     metrics: metrics
   row_limit: null
-  show_bar_value: false
-  show_controls: true
   show_legend: true
   slice_id: 3548
   time_range: No filter
