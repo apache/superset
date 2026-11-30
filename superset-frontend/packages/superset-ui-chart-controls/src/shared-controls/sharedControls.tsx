@@ -508,6 +508,8 @@ const x_axis_time_filter_declined: SharedControlConfig<'HiddenControl'> = {
   type: 'HiddenControl',
   hidden: true,
   renderTrigger: false,
+  // Recording the answer does not change the chart's query in Explore.
+  dontRefreshOnChange: true,
   description: t(
     'The x-axis whose time filter the chart author declined to add, so a dashboard time range does not add one either.',
   ),

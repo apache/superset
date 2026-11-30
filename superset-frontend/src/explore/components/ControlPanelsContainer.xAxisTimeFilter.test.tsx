@@ -55,6 +55,7 @@ afterAll(() => {
 const getProps = (
   xAxis: string,
   declinedXAxis?: string,
+  adhocFilters: Record<string, unknown>[] = [],
 ): ControlPanelsContainerProps & {
   actions: { setControlValue: jest.Mock };
 } => {
@@ -73,7 +74,7 @@ const getProps = (
       ...getFormDataFromControls(controls),
       viz_type: VIZ_TYPE,
       x_axis: xAxis,
-      adhoc_filters: [],
+      adhoc_filters: adhocFilters,
       x_axis_time_filter_declined: declinedXAxis,
     },
     isDatasourceMetaLoading: false,
@@ -173,4 +174,27 @@ test('changing the x-axis resets the declined x-axis and prompts again', async (
     undefined,
     { programmatic: true },
   );
+});
+
+test('a filter on the declined x-axis clears the declined x-axis', async () => {
+  const props = getProps('ds', 'ds', [
+    {
+      clause: 'WHERE',
+      expressionType: 'SIMPLE',
+      operator: 'TEMPORAL_RANGE',
+      subject: 'ds',
+      comparator: 'Last week',
+    },
+  ]);
+  render(<ControlPanelsContainer {...props} />, { useRedux: true });
+
+  await waitFor(() => {
+    expect(props.actions.setControlValue).toHaveBeenCalledWith(
+      'x_axis_time_filter_declined',
+      undefined,
+      undefined,
+      { programmatic: true },
+    );
+  });
+  expect(screen.queryByText(PROMPT_TITLE)).not.toBeInTheDocument();
 });

@@ -334,6 +334,14 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const canRecordDeclinedXAxis = Boolean(
     props.controls.x_axis_time_filter_declined,
   );
+  const hasXAxisTimeFilter = Boolean(
+    adhoc_filters?.some(
+      filter =>
+        filter.expressionType === 'SIMPLE' &&
+        filter.operator === Operators.TemporalRange &&
+        filter.subject === x_axis,
+    ),
+  );
 
   const previousXAxis = usePrevious(x_axis);
 
@@ -405,27 +413,33 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     if (
       canRecordDeclinedXAxis &&
       declinedXAxis &&
-      previousXAxis !== undefined &&
-      x_axis !== previousXAxis &&
-      declinedXAxis !== x_axis
+      ((previousXAxis !== undefined &&
+        x_axis !== previousXAxis &&
+        declinedXAxis !== x_axis) ||
+        (declinedXAxis === x_axis && hasXAxisTimeFilter))
     ) {
-      // A new x-axis is offered its time filter again.
+      // A new x-axis is offered its time filter again, and a filter added on
+      // the declined x-axis answers the offer.
       setControlValue('x_axis_time_filter_declined', undefined, undefined, {
         programmatic: true,
       });
     }
+  }, [
+    canRecordDeclinedXAxis,
+    declinedXAxis,
+    hasXAxisTimeFilter,
+    previousXAxis,
+    setControlValue,
+    x_axis,
+  ]);
+
+  useEffect(() => {
     if (
       x_axis &&
       x_axis !== previousXAxis &&
       isTemporalColumn(x_axis, props.exploreState.datasource)
     ) {
-      const noFilter = !adhoc_filters?.find(
-        filter =>
-          filter.expressionType === 'SIMPLE' &&
-          filter.operator === Operators.TemporalRange &&
-          filter.subject === x_axis,
-      );
-      if (noFilter && declinedXAxis !== x_axis) {
+      if (!hasXAxisTimeFilter && declinedXAxis !== x_axis) {
         showConfirm({
           title: t('The X-axis is not on the filters list'),
           body: t(
@@ -460,6 +474,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     adhoc_filters,
     canRecordDeclinedXAxis,
     declinedXAxis,
+    hasXAxisTimeFilter,
     setControlValue,
     defaultTimeFilter,
     previousXAxis,
