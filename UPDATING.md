@@ -24,6 +24,35 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The MCP service verifies the Redis server certificate and hostname for
+  `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
+  verification was disabled. Deployments whose Redis uses a certificate from a
+  private CA should set `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CA_CERTS"]` to that
+  CA bundle; `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CERT_REQS"] = "none"` restores
+  the old unverified behavior as an explicit opt-out, and
+  `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CHECK_HOSTNAME"] = False` keeps chain
+  verification while skipping the hostname check (e.g. IP-address URLs). TLS
+  parameters in the URL query string (`?ssl_cert_reqs=...`) are ignored; use
+  the `CACHE_REDIS_SSL_*` keys. MCP Redis connections also gain bounded socket
+  and connect timeouts (5 seconds per attempt; redis-py retries, so with
+  redis-py 8 defaults a stalled Redis fails an operation after roughly a minute
+  instead of hanging), configurable with `CACHE_REDIS_SOCKET_TIMEOUT` and
+  `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT`. This supersedes the earlier note that
+  the MCP Redis store keeps no socket timeout by default. A Redis certificate
+  that cannot be verified makes every MCP request that uses the response cache
+  or the Redis EventStore fail while the server still starts, so check the CA
+  setup before upgrading. Invalid certificate-verification settings (including
+  booleans) are logged and prevent Redis store creation instead; consumers
+  fall back to in-memory storage.
+
+- `superset.mcp_service.server.run_server()` no longer accepts
+  `use_factory_config`, and `MCP_FACTORY_CONFIG` / `get_mcp_factory_config()`
+  are removed from `superset.mcp_service.mcp_config`. That path served a
+  separate FastMCP instance with no registered tools and no authentication.
+  `superset mcp run` never used it. To customize authentication, use
+  `MCP_AUTH_ENABLED` / `MCP_AUTH_FACTORY`; to customize the instance in code,
+  call `superset.mcp_service.app.init_fastmcp_server()`.
+
 - MCP `get_table` query failures now populate `error_code`. Untyped dataset
   engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
   specific `SupersetErrorType` code for typed errors, while guests receive
@@ -50,6 +79,35 @@ assists people when migrating to a new version.
   contract, including NULL retention and outer AND predicates. Update any
   explicit conformance-case allowlist when adopting the kit; see the
   [provider testing guide](docs/developer_docs/semantic-layer-provider-testing.md).
+
+- [46276](https://github.com/apache/superset/pull/46276): Adds a `canvas_id`
+  column to the `logs` table so canvas activity can be attributed the way
+  dashboard and chart activity already is. The column is nullable with no
+  backfill, and `AbstractEventLogger.log()` is unchanged — `canvas_id` is
+  passed as a keyword argument, so a custom `EVENT_LOGGER` that predates the
+  column keeps working untouched.
+
+- **`superset init` adds Canvas and Widget permissions to the built-in roles.**
+  Gamma and Alpha receive `can_read` and `can_write` on `Canvas` and `Widget`,
+  even with the `CANVAS` feature flag off: the APIs are registered regardless
+  and answer 404 while the flag is off, so roles are ready before it is turned
+  on. Grant those permissions to custom roles that should use canvases, or
+  remove them from the built-in roles to keep canvases off for those users.
+
+- **`build_configuration_schema` reads a `field_order` class attribute.** A
+  configuration model (or a nested model in its `$defs`) that declares
+  `field_order: ClassVar[list[str]]` has its properties rendered in that order,
+  and the builder raises `ValueError` unless the list is an exact permutation of
+  the model's properties. Models without the attribute are unchanged; rename an
+  unrelated attribute that happens to use the name.
+
+- **`AFTER_ASSET_CREATE` now also fires for canvases.** The hook's `asset_type`
+  argument can be `"canvas"` as well as `"chart"` and `"dashboard"`, and a
+  canvas has neither `slice_name` nor `dashboard_title` — its name is `title`.
+  Because the hook runs inside the creation transaction, a hook that assumes a
+  chart or dashboard model raises and cancels every canvas create. Branch on
+  `asset_type` before reading model fields. Canvases are behind the `CANVAS`
+  feature flag, so deployments with the flag off are unaffected.
 
 - Dashboard history records related chart archives using the new
   `version_chart_archive_scope` table. Run `superset db upgrade` before deploying
