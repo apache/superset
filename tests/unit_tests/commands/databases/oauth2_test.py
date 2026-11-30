@@ -30,7 +30,7 @@ from superset.commands.database.exceptions import DatabaseNotFoundError
 from superset.commands.database.oauth2 import OAuth2StoreTokenCommand
 from superset.daos.database import DatabaseUserOAuth2TokensDAO
 from superset.databases.schemas import OAuth2ProviderResponseSchema
-from superset.exceptions import OAuth2Error, OAuth2RejectedError
+from superset.exceptions import OAuth2RejectedError
 from superset.models.core import Database
 from superset.utils.oauth2 import decode_oauth2_state, encode_oauth2_state
 
@@ -224,7 +224,7 @@ def test_run_logs_token_exchange_failure(
 
     with (
         caplog.at_level(logging.ERROR, logger="superset.commands.database.oauth2"),
-        pytest.raises(OAuth2Error) as exc_info,
+        pytest.raises(OAuth2RejectedError) as exc_info,
     ):
         OAuth2StoreTokenCommand(mock_parameters).run()
 
