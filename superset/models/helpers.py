@@ -104,7 +104,7 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
-    resolve_axis_column,
+    get_usable_axis_column,
 )
 from superset.connectors.sqla.partition_mapping import (
     build_mirrored_predicates,
@@ -2255,50 +2255,62 @@ WEEK_GRAINS = (
 )
 
 
+def _recorded_targets(query_object: QueryObject) -> frozenset[str] | None:
+    """The filters the query context factory applied the time range to, if any."""
+    targets: object = getattr(query_object, "time_range_targets", None)
+    return targets if isinstance(targets, frozenset) else None
+
+
+def _is_compared(flt: QueryObjectFilterClause, query_object: QueryObject) -> bool:
+    """Whether a temporal filter holds the range a time comparison replaces.
+
+    That is a filter the query's time range was applied to, as recorded by the
+    query context factory. Without a recorded time range every temporal filter
+    is compared.
+    """
+    targets: frozenset[str] | None = _recorded_targets(query_object)
+    return flt.get("op") == FilterOperator.TEMPORAL_RANGE and (
+        targets is None
+        or bool(targets.intersection(get_column_identifiers(flt["col"])))
+    )
+
+
 def _compared_axis_column(
     query_object: QueryObject, column_types: dict[str, bool]
 ) -> str | None:
-    """Return the datetime column a Custom SQL x-axis is compared on, if any.
+    """Return the x-axis column a comparison bounds by granularity, if any.
 
-    It is the one datetime column the axis reads, when the main query bounds it
-    with a temporal filter. Otherwise the comparison falls back to the axis
-    label, which a non-datetime label turns into the main datetime column.
+    It is the datetime column of the x-axis (or of a table's physical datetime
+    groupby), when a compared filter is on it, so the comparison bounds the
+    columns the main query bounds and no other.
     """
-    base_axes = get_base_axis_columns(query_object.columns)
-    column: str | None = (
-        resolve_axis_column(base_axes[0], column_types) if base_axes else None
-    )
-    ranges = [
-        flt
+    x_axis: object = getattr(query_object, "x_axis", None)
+    if x_axis is not None:
+        column: str | None = get_usable_axis_column(
+            x_axis,
+            column_types,
+            getattr(query_object, "x_axis_time_filter_declined", None),
+        )
+    else:
+        base_axes = get_base_axis_columns(query_object.columns)
+        expression: object = (
+            base_axes[0].get("sqlExpression")
+            if base_axes and isinstance(base_axes[0], dict)
+            else base_axes[0]
+            if base_axes
+            else None
+        )
+        column = (
+            expression
+            if isinstance(expression, str) and column_types.get(expression)
+            else None
+        )
+    if column is not None and any(
+        _is_compared(flt, query_object) and column in get_column_identifiers(flt["col"])
         for flt in query_object.filter
-        if flt.get("op") == FilterOperator.TEMPORAL_RANGE
-    ]
-    if column is None or any(
-        column in get_column_identifiers(flt.get("col")) for flt in ranges
     ):
         return column
-    # The main query's range filled another column's filter: compare on it.
-    time_range = query_object.time_range
-    filled = [
-        flt.get("col") for flt in ranges if time_range and flt.get("val") == time_range
-    ]
-    return next((col for col in filled if isinstance(col, str)), None)
-
-
-def _carries_compared_range(
-    flt: QueryObjectFilterClause, query_object: QueryObject, temporal_col: str | None
-) -> bool:
-    """Whether a temporal filter holds the range a time comparison replaces.
-
-    That is the time column's range, or the query's time range wherever it was
-    applied. Ranges of other datetime columns hold for every period, as they do
-    in the main query; without a time range, every temporal filter is replaced.
-    """
-    return flt.get("op") == FilterOperator.TEMPORAL_RANGE and (
-        query_object.time_range is None
-        or flt.get("val") == query_object.time_range
-        or temporal_col in get_column_identifiers(flt.get("col"))
-    )
+    return None
 
 
 class ExploreMixin:  # pylint: disable=too-many-public-methods
@@ -3474,6 +3486,208 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         return result
 
+    def _offset_query_object(  # noqa: C901
+        self,
+        query_object: QueryObject,
+        offset: str,
+        outer_from_dttm: datetime,
+        outer_to_dttm: datetime,
+        index_is_datetime: bool,
+    ) -> tuple[QueryObject, str]:
+        """Build the query of one time comparison offset.
+
+        :param index_is_datetime: whether the main result's x-axis is datetime
+        :returns: the comparison query, and the offset resolved for custom and
+            inherited offsets
+        """
+        query_object_clone = copy.copy(query_object)
+        try:
+            is_date_range_offset = self.is_valid_date_range(offset)
+
+            if is_date_range_offset and feature_flag_manager.is_feature_enabled(
+                "DATE_RANGE_TIMESHIFTS_ENABLED"
+            ):
+                # DATE RANGE OFFSET LOGIC (like "2015-01-03 : 2015-01-04")
+                try:
+                    # Parse the specified range
+                    offset_from_dttm, offset_to_dttm = get_since_until_from_time_range(
+                        time_range=offset
+                    )
+                except ValueError as ex:
+                    raise QueryObjectValidationError(str(ex)) from ex
+
+                # Use the specified range directly
+                query_object_clone.from_dttm = offset_from_dttm
+                query_object_clone.to_dttm = offset_to_dttm
+
+                # For date range offsets, we must NOT set inner bounds
+                # These create additional WHERE clauses that conflict with our
+                # date range
+                query_object_clone.inner_from_dttm = None
+                query_object_clone.inner_to_dttm = None
+
+            elif is_date_range_offset:
+                # Date range timeshift feature is disabled
+                raise QueryObjectValidationError(
+                    "Date range timeshifts are not enabled. "
+                    "Please contact your administrator to enable the "
+                    "DATE_RANGE_TIMESHIFTS_ENABLED feature flag."
+                )
+
+            else:
+                # RELATIVE OFFSET LOGIC (like "1 day ago")
+                if self.is_valid_date(offset) or offset == "inherit":
+                    offset = self.get_offset_custom_or_inherit(
+                        offset,
+                        outer_from_dttm,
+                        outer_to_dttm,
+                    )
+                elif not is_parseable_human_timedelta(offset):
+                    # get_past_or_future silently returns the source time
+                    # for offsets it cannot parse; querying with an
+                    # unshifted window would present the current period's
+                    # data as the comparison series. The parse flag (not
+                    # a zero delta) is the unparseability signal, so
+                    # legitimate zero-shift offsets like "0 days ago"
+                    # pass through.
+                    raise QueryObjectValidationError(
+                        _(
+                            "Unable to interpret the time offset: "
+                            "%(offset)s. Use a relative time such as "
+                            '"1 month ago".',
+                            offset=offset,
+                        )
+                    )
+                query_object_clone.from_dttm = get_past_or_future(
+                    offset,
+                    outer_from_dttm,
+                )
+                query_object_clone.to_dttm = get_past_or_future(offset, outer_to_dttm)
+
+                query_object_clone.inner_from_dttm = outer_from_dttm
+                query_object_clone.inner_to_dttm = outer_to_dttm
+
+            x_axis_label = get_x_axis_label(query_object.columns)
+            # Bound what the main query bounds: its own granularity, or the
+            # x-axis column when a compared filter carries the range on it.
+            query_object_clone.granularity = query_object.granularity or (
+                _compared_axis_column(query_object, get_column_types(self))
+            )
+
+        except (ValidationError, ValueError) as ex:
+            # Reversed bounds raise a bare ``ValueError``, while a range
+            # the parser cannot read raises ``TimeRangeParseFailError``, a
+            # marshmallow ``ValidationError``. The date-range branch is
+            # reachable with the second, since ``is_valid_date_range``
+            # splits the offset on ``:`` while the parser wants ``" : "``.
+            raise QueryObjectValidationError(str(ex)) from ex
+
+        query_object_clone.time_offsets = []
+        query_object_clone.post_processing = []
+
+        if is_date_range_offset and feature_flag_manager.is_feature_enabled(
+            "DATE_RANGE_TIMESHIFTS_ENABLED"
+        ):
+            # The compared columns: those the time range was applied to, or
+            # the one found by the fallback strategies without a recorded range.
+            compared_columns: list[Any] = []
+            if _recorded_targets(query_object) is not None:
+                for flt in query_object.filter:
+                    if _is_compared(flt, query_object) and (
+                        flt["col"] not in compared_columns
+                    ):
+                        compared_columns.append(flt["col"])
+            elif temporal_col := self._get_temporal_column_for_filter(
+                query_object, x_axis_label
+            ):
+                compared_columns.append(temporal_col)
+
+            # Replace the compared ranges with the offset range
+            query_object_clone.filter = [
+                flt
+                for flt in copy.deepcopy(query_object_clone.filter)
+                if not _is_compared(flt, query_object)
+            ]
+            for column in compared_columns:
+                new_temporal_filter: QueryObjectFilterClause = {
+                    "col": column,
+                    "op": FilterOperator.TEMPORAL_RANGE,
+                    "val": (
+                        f"{query_object_clone.from_dttm} : {query_object_clone.to_dttm}"
+                    ),
+                }
+                query_object_clone.filter.append(new_temporal_filter)
+
+            # The granularity, if any, bounds the offset range on its own.
+            if not compared_columns and not query_object_clone.granularity:
+                # This should rarely happen with proper fallbacks
+                raise QueryObjectValidationError(
+                    _(
+                        "Unable to identify temporal column for date range time comparison."  # noqa: E501
+                        "Please ensure your dataset has a properly configured time column."  # noqa: E501
+                    )
+                )
+
+        else:
+            # RELATIVE OFFSET: Original logic for non-date-range offsets
+            # The comparison is not using a temporal column so we need to modify
+            # the temporal filter so we run the query with the correct time range
+            if not index_is_datetime:
+                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
+
+                # Shift each compared range
+                for flt in query_object_clone.filter:
+                    if _is_compared(flt, query_object) and isinstance(
+                        flt.get("val"), str
+                    ):
+                        time_range = cast(str, flt.get("val"))
+                        (
+                            new_outer_from_dttm,
+                            new_outer_to_dttm,
+                        ) = get_since_until_from_temporal_filter(
+                            time_range=time_range,
+                            column=str(flt.get("col")),
+                            time_shift=offset,
+                        )
+                        flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
+            else:
+                # If it IS a datetime series, we still need to clear conflicts
+                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
+
+                # Match against the column of the existing TEMPORAL_RANGE
+                # filter rather than the X-axis label so adhoc Custom SQL
+                # x-axes (label != underlying time column) still get shifted.
+                temporal_col = self._get_temporal_column_for_filter(
+                    query_object, x_axis_label
+                )
+
+                # Update the compared filters (all of them when the time range
+                # was recorded, which they all hold) to the shifted range
+                recorded: bool = _recorded_targets(query_object) is not None
+                for flt in query_object_clone.filter:
+                    if (
+                        _is_compared(flt, query_object)
+                        if recorded
+                        else flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                        and flt.get("col") == temporal_col
+                    ):
+                        flt["val"] = (
+                            f"{query_object_clone.from_dttm} : "
+                            f"{query_object_clone.to_dttm}"
+                        )
+
+        # Remove non-temporal x-axis filters (but keep temporal ones)
+        query_object_clone.filter = [
+            flt
+            for flt in query_object_clone.filter
+            if not (
+                flt.get("col") == x_axis_label
+                and flt.get("op") != FilterOperator.TEMPORAL_RANGE
+            )
+        ]
+
+        return query_object_clone, offset
+
     def processing_time_offsets(  # pylint: disable=too-many-locals,too-many-statements # noqa: C901
         self,
         df: pd.DataFrame,
@@ -3500,7 +3714,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         from superset.common.utils.query_cache_manager import QueryCacheManager
 
         # ensure query_object is immutable
-        query_object_clone = copy.copy(query_object)
         queries: list[str] = []
         cache_keys: list[str | None] = []
         offset_dfs: dict[str, pd.DataFrame] = {}
@@ -3528,191 +3741,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         join_keys = [col for col in df.columns if col not in metric_names]
 
         for offset in query_object.time_offsets:
-            try:
-                original_offset = offset
-                is_date_range_offset = self.is_valid_date_range(offset)
-
-                if is_date_range_offset and feature_flag_manager.is_feature_enabled(
-                    "DATE_RANGE_TIMESHIFTS_ENABLED"
-                ):
-                    # DATE RANGE OFFSET LOGIC (like "2015-01-03 : 2015-01-04")
-                    try:
-                        # Parse the specified range
-                        offset_from_dttm, offset_to_dttm = (
-                            get_since_until_from_time_range(time_range=offset)
-                        )
-                    except ValueError as ex:
-                        raise QueryObjectValidationError(str(ex)) from ex
-
-                    # Use the specified range directly
-                    query_object_clone.from_dttm = offset_from_dttm
-                    query_object_clone.to_dttm = offset_to_dttm
-
-                    # For date range offsets, we must NOT set inner bounds
-                    # These create additional WHERE clauses that conflict with our
-                    # date range
-                    query_object_clone.inner_from_dttm = None
-                    query_object_clone.inner_to_dttm = None
-
-                elif is_date_range_offset:
-                    # Date range timeshift feature is disabled
-                    raise QueryObjectValidationError(
-                        "Date range timeshifts are not enabled. "
-                        "Please contact your administrator to enable the "
-                        "DATE_RANGE_TIMESHIFTS_ENABLED feature flag."
-                    )
-
-                else:
-                    # RELATIVE OFFSET LOGIC (like "1 day ago")
-                    if self.is_valid_date(offset) or offset == "inherit":
-                        offset = self.get_offset_custom_or_inherit(
-                            offset,
-                            outer_from_dttm,
-                            outer_to_dttm,
-                        )
-                    elif not is_parseable_human_timedelta(offset):
-                        # get_past_or_future silently returns the source time
-                        # for offsets it cannot parse; querying with an
-                        # unshifted window would present the current period's
-                        # data as the comparison series. The parse flag (not
-                        # a zero delta) is the unparseability signal, so
-                        # legitimate zero-shift offsets like "0 days ago"
-                        # pass through.
-                        raise QueryObjectValidationError(
-                            _(
-                                "Unable to interpret the time offset: "
-                                "%(offset)s. Use a relative time such as "
-                                '"1 month ago".',
-                                offset=offset,
-                            )
-                        )
-                    query_object_clone.from_dttm = get_past_or_future(
-                        offset,
-                        outer_from_dttm,
-                    )
-                    query_object_clone.to_dttm = get_past_or_future(
-                        offset, outer_to_dttm
-                    )
-
-                    query_object_clone.inner_from_dttm = outer_from_dttm
-                    query_object_clone.inner_to_dttm = outer_to_dttm
-
-                x_axis_label = get_x_axis_label(query_object.columns)
-                query_object_clone.granularity = (
-                    query_object_clone.granularity
-                    or _compared_axis_column(query_object, get_column_types(self))
-                    or x_axis_label
-                )
-
-            except (ValidationError, ValueError) as ex:
-                # Reversed bounds raise a bare ``ValueError``, while a range
-                # the parser cannot read raises ``TimeRangeParseFailError``, a
-                # marshmallow ``ValidationError``. The date-range branch is
-                # reachable with the second, since ``is_valid_date_range``
-                # splits the offset on ``:`` while the parser wants ``" : "``.
-                raise QueryObjectValidationError(str(ex)) from ex
-
-            query_object_clone.time_offsets = []
-            query_object_clone.post_processing = []
-
+            original_offset = offset
             # Get time offset index
             index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
-
-            if is_date_range_offset and feature_flag_manager.is_feature_enabled(
-                "DATE_RANGE_TIMESHIFTS_ENABLED"
-            ):
-                # Create a completely new filter list to preserve original filters
-                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
-                # Determine the temporal column with multiple fallback strategies
-                temporal_col = self._get_temporal_column_for_filter(
-                    query_object, x_axis_label
-                )
-
-                # Remove the temporal filters carrying the compared range
-                query_object_clone.filter = [
-                    flt
-                    for flt in query_object_clone.filter
-                    if not _carries_compared_range(flt, query_object, temporal_col)
-                ]
-
-                # Always add a temporal filter for date range offsets
-                if temporal_col:
-                    new_temporal_filter: QueryObjectFilterClause = {
-                        "col": temporal_col,
-                        "op": FilterOperator.TEMPORAL_RANGE,
-                        "val": (
-                            f"{query_object_clone.from_dttm} : "
-                            f"{query_object_clone.to_dttm}"
-                        ),
-                    }
-                    query_object_clone.filter.append(new_temporal_filter)
-
-                else:
-                    # This should rarely happen with proper fallbacks
-                    raise QueryObjectValidationError(
-                        _(
-                            "Unable to identify temporal column for date range time comparison."  # noqa: E501
-                            "Please ensure your dataset has a properly configured time column."  # noqa: E501
-                        )
-                    )
-
-            else:
-                # RELATIVE OFFSET: Original logic for non-date-range offsets
-                # The comparison is not using a temporal column so we need to modify
-                # the temporal filter so we run the query with the correct time range
-                if not dataframe_utils.is_datetime_series(df.get(index)):
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-                    temporal_col = self._get_temporal_column_for_filter(
-                        query_object, x_axis_label
-                    )
-
-                    # Find and update temporal filters
-                    for flt in query_object_clone.filter:
-                        if _carries_compared_range(
-                            flt, query_object, temporal_col
-                        ) and isinstance(flt.get("val"), str):
-                            time_range = cast(str, flt.get("val"))
-                            (
-                                new_outer_from_dttm,
-                                new_outer_to_dttm,
-                            ) = get_since_until_from_temporal_filter(
-                                time_range=time_range,
-                                column=str(flt.get("col")),
-                                time_shift=offset,
-                            )
-                            flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
-                else:
-                    # If it IS a datetime series, we still need to clear conflicts
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
-                    # Match against the column of the existing TEMPORAL_RANGE
-                    # filter rather than the X-axis label so adhoc Custom SQL
-                    # x-axes (label != underlying time column) still get shifted.
-                    temporal_col = self._get_temporal_column_for_filter(
-                        query_object, x_axis_label
-                    )
-
-                    # Update any existing temporal filters to match our shifted range
-                    for flt in query_object_clone.filter:
-                        if (
-                            flt.get("op") == FilterOperator.TEMPORAL_RANGE
-                            and flt.get("col") == temporal_col
-                        ):
-                            flt["val"] = (
-                                f"{query_object_clone.from_dttm} : "
-                                f"{query_object_clone.to_dttm}"
-                            )
-
-            # Remove non-temporal x-axis filters (but keep temporal ones)
-            query_object_clone.filter = [
-                flt
-                for flt in query_object_clone.filter
-                if not (
-                    flt.get("col") == x_axis_label
-                    and flt.get("op") != FilterOperator.TEMPORAL_RANGE
-                )
-            ]
+            query_object_clone, offset = self._offset_query_object(
+                query_object,
+                offset,
+                outer_from_dttm,
+                outer_to_dttm,
+                dataframe_utils.is_datetime_series(df.get(index)),
+            )
 
             # Continue with the rest of the method (caching, execution, etc.)
             cached_time_offset_key = (
@@ -3891,14 +3929,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         Helper method to reliably determine the temporal column for filtering.
 
-        The column is the query's time column, chosen as the main query chooses
-        it, so that a comparison shifts the range the main query applied:
-        1. The column of a TEMPORAL_RANGE filter on the time column (granularity),
-           the x-axis, or a datetime column the x-axis expression reads
+        When the query context factory recorded where the time range was
+        applied, the column is that of the first such filter, else the
+        granularity. Otherwise the fallback strategies are, in order:
+        1. The column of a TEMPORAL_RANGE filter on the granularity, the x-axis
+           or the datetime column the x-axis is or reads
         2. Use explicitly set granularity
-        3. The column of a TEMPORAL_RANGE filter carrying the query's time range
-        4. The column of the first TEMPORAL_RANGE filter
-        5. Use x_axis_label if it exists
+        3. The column of the first TEMPORAL_RANGE filter
+        4. Use x_axis_label if it exists
 
         :param query_object: The query object
         :param x_axis_label: The x-axis label from the query
@@ -3909,37 +3947,32 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             for flt in query_object.filter or []
             if flt.get("op") == FilterOperator.TEMPORAL_RANGE
         ]
-        base_axes = get_base_axis_columns(query_object.columns)
-        time_columns: set[str] = {
-            *get_column_identifiers(query_object.granularity),
-            *(
-                identifier
-                for axis in base_axes[:1]
-                for identifier in (
-                    *get_column_identifiers(axis),
-                    *(
-                        column
-                        for column in (
-                            resolve_axis_column(axis, get_column_types(self)),
-                        )
-                        if column
-                    ),
-                )
-            ),
-        }
-        candidates: list[QueryObjectFilterClause] = [
-            flt
-            for flt in temporal_filters
-            if time_columns.intersection(get_column_identifiers(flt.get("col")))
-        ]
-        if not candidates and query_object.granularity:
-            return query_object.granularity
-        if not candidates and query_object.time_range:
+        candidates: list[QueryObjectFilterClause]
+        if _recorded_targets(query_object) is not None:
+            candidates = [
+                flt for flt in temporal_filters if _is_compared(flt, query_object)
+            ]
+            if not candidates:
+                return query_object.granularity or None
+        else:
+            base_axes = get_base_axis_columns(query_object.columns)
+            axis_column: str | None = get_usable_axis_column(
+                getattr(query_object, "x_axis", None),
+                get_column_types(self),
+                getattr(query_object, "x_axis_time_filter_declined", None),
+            )
+            time_columns: set[str] = {
+                *get_column_identifiers(query_object.granularity),
+                *(i for axis in base_axes[:1] for i in get_column_identifiers(axis)),
+                *(c for c in (axis_column,) if c),
+            }
             candidates = [
                 flt
                 for flt in temporal_filters
-                if flt.get("val") == query_object.time_range
+                if time_columns.intersection(get_column_identifiers(flt.get("col")))
             ]
+            if not candidates and query_object.granularity:
+                return query_object.granularity
         for flt in candidates or temporal_filters:
             col = flt.get("col")
             if isinstance(col, str):

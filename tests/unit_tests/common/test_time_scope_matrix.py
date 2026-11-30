@@ -29,7 +29,8 @@ import itertools
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -228,7 +229,7 @@ class Case:
             query["granularity"] = self.names["created_at"]
         if self.time_column.startswith("legacy") and not drill:
             query["is_timeseries"] = True
-        query.update(self.extra.get("query", {}))
+        query.update(deepcopy(self.extra.get("query", {})))
         return query
 
     def form_data(self, drill: bool = False) -> dict[str, Any]:
@@ -249,6 +250,8 @@ class Case:
 
     @property
     def explicit_time_column(self) -> str | None:
+        if granularity := self.extra.get("query", {}).get("granularity"):
+            return granularity
         if self.time_column == "explicit":
             return self.names["created_at"]
         if self.time_column == "legacy granularity_sqla":
@@ -541,11 +544,11 @@ def check_comparison(
         with patch("superset.models.helpers.feature_flag_manager") as flags:
             flags.is_feature_enabled.return_value = True
             try:
-                clone = dataset._offset_query_object(
+                clone, _offset = dataset._offset_query_object(
                     query_object,
                     offset,
-                    query_object.from_dttm,
-                    query_object.to_dttm,
+                    cast(datetime, query_object.from_dttm),
+                    cast(datetime, query_object.to_dttm),
                     case.axis.datetime_index,
                 )
             except QueryObjectValidationError:
@@ -569,12 +572,8 @@ def check_comparison(
 GROUPS: list[tuple[str, str, bool]] = list(
     itertools.product(AXES, SOURCES, (False, True))
 )
-# Red until the comparison clone is built by ``_offset_query_object``: the
-# groups with a bounded range check comparison parity (I5).
-BOUNDED_SOURCES: tuple[str, ...] = ("native", "cross ds", "sunburst")
-HEAD_RED: set[tuple[str, str, bool]] = {
-    group for group in GROUPS if group[1] in BOUNDED_SOURCES
-}
+# Groups red on head 16231fe2cb were strict xfails until the rules landed.
+HEAD_RED: set[tuple[str, str, bool]] = set()
 
 
 @pytest.mark.parametrize(
@@ -696,10 +695,7 @@ ROWS: list[Row] = [
      [("ds", B), ("created_at", B), ("updated_at", R3), ("ds", B)], None, {}),
 ]  # fmt: skip
 HEAD_RED_ROWS: set[str] = set()
-# Red until comparison parity (I5) holds, like the generated groups.
-HEAD_RED_INVARIANT_ROWS: set[str] = {
-    row[0] for row in ROWS if row[4] in BOUNDED_SOURCES
-}
+HEAD_RED_INVARIANT_ROWS: set[str] = set()
 
 
 def row_case(row: Row) -> Case:
@@ -756,8 +752,7 @@ WHITELIST_CASES: dict[str, Case] = {
 }
 
 
-# Entries whose cases are red until comparison parity (I5) holds.
-HEAD_RED_ENTRIES: set[str] = {"W1", "W2", "W3", "W4"}
+HEAD_RED_ENTRIES: set[str] = set()
 
 
 @pytest.mark.parametrize(
@@ -778,7 +773,6 @@ def test_every_factory_whitelist_entry_fires(app_context: None, entry: str) -> N
     assert check_case(case)[0] == []
 
 
-@pytest.mark.xfail(strict=True)
 def test_comparison_whitelist_fires_without_an_axis_bound(app_context: None) -> None:
     """W5: with a declined axis filter, the comparison clone bounds no axis label."""
     from superset.utils.core import get_x_axis_label
@@ -789,7 +783,7 @@ def test_comparison_whitelist_fires_without_an_axis_bound(app_context: None) -> 
     dataset = context.datasource
     with patch("superset.models.helpers.feature_flag_manager") as flags:
         flags.is_feature_enabled.return_value = False
-        clone = dataset._offset_query_object(  # type: ignore[attr-defined]
+        clone, _offset = dataset._offset_query_object(  # type: ignore[attr-defined]
             query_object,
             "1 year ago",
             query_object.from_dttm,
