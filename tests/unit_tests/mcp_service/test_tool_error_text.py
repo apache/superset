@@ -190,6 +190,46 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "of the caller's arguments"
     ),
     (
+        "canvas/tool/apply_canvas_draft_ops.py",
+        "_apply_canvas_draft_ops_impl",
+        "ValidationError",
+    ): "pydantic locations and messages for the caller's draft operations",
+    (
+        "canvas/tool/create_canvas.py",
+        "_create_canvas_impl",
+        "ValidationError",
+    ): "CanvasPostSchema validation messages about the caller's canvas",
+    (
+        "canvas/tool/create_canvas.py",
+        "_create_canvas_impl",
+        "CanvasInvalidError",
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
+    (
+        "canvas/tool/get_canvas.py",
+        "_get_canvas_impl",
+        "DefinitionVersionError",
+    ): "fixed text naming the stored and supported definition versions",
+    (
+        "canvas/tool/get_canvas_data.py",
+        "_load",
+        "DefinitionVersionError",
+    ): "fixed text naming the stored and supported definition versions",
+    (
+        "canvas/tool/preview_widget.py",
+        "_definition",
+        "DefinitionVersionError",
+    ): "fixed text naming the stored and supported definition versions",
+    (
+        "canvas/tool/update_canvas.py",
+        "_update_canvas_impl",
+        "ValidationError",
+    ): "CanvasPutSchema validation messages about the caller's changes",
+    (
+        "canvas/tool/update_canvas.py",
+        "_update_canvas_impl",
+        "CanvasInvalidError",
+    ): "UpdateCanvasCommand validation messages about the caller's changes",
+    (
         "chart/chart_utils.py",
         "validate_gantt_form_data",
         "ValidationError",
@@ -509,6 +549,11 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str], str] = {
         "_chart_config_union_marker",
         "ValidationError",
     ): "validates a constant diagnostic input and returns only a union location label",
+    (
+        "widgets/tool/get_widget_control_schema.py",
+        "_get_widget_control_schema_impl",
+        "SchemaPathError",
+    ): "names the caller's unresolvable control-schema path segment",
 }
 
 
