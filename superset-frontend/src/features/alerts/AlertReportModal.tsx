@@ -169,7 +169,7 @@ const toNativeFilterOptions = (
       ? [
           {
             value: filter.id,
-            label: t('%s (semantic view, values not editable)', filter.name),
+            label: t('%s (semantic view, not selectable)', filter.name),
             disabled: true,
           },
         ]

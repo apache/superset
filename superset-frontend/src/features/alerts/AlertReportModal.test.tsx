@@ -4058,14 +4058,14 @@ test('a saved semantic view filter is labelled read-only and fetches no values',
   await waitFor(() => {
     expect(
       within(selectContainer).getByTitle(
-        'Semantic Country (semantic view, values not editable)',
+        'Semantic Country (semantic view, not selectable)',
       ),
     ).toBeInTheDocument();
   });
   expect(mockGetChartDataRequest).not.toHaveBeenCalled();
   fireEvent.mouseDown(filterSelect);
   const option = await screen.findByRole('option', {
-    name: 'Semantic Country (semantic view, values not editable)',
+    name: 'Semantic Country (semantic view, not selectable)',
   });
   expect(option).toHaveAttribute('aria-disabled', 'true');
 });
