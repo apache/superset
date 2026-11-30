@@ -31,7 +31,32 @@ import {
   ColorSchemeEnum,
   BoundUnit,
   PercentDenominator,
+  ConditionJoin,
+  FormattingCondition,
 } from '../types';
+
+const NO_VALUE_COMPARATORS = [
+  Comparator.None,
+  Comparator.IsTrue,
+  Comparator.IsFalse,
+  Comparator.IsNull,
+  Comparator.IsNotNull,
+];
+
+export function isConditionComplete(condition?: FormattingCondition): boolean {
+  if (condition?.column === undefined || condition.operator === undefined) {
+    return false;
+  }
+  const { operator, targetValue, targetValueLeft, targetValueRight } =
+    condition;
+  if (NO_VALUE_COMPARATORS.includes(operator)) {
+    return true;
+  }
+  if (MultipleValueComparators.includes(operator)) {
+    return targetValueLeft !== undefined && targetValueRight !== undefined;
+  }
+  return targetValue !== undefined;
+}
 
 export const round = (num: number, precision = 0) =>
   Number(`${Math.round(Number(`${num}e+${precision}`))}e-${precision}`);
@@ -487,6 +512,66 @@ export const getColorFunction = (
   };
 };
 
+const getRowColorFunction = (
+  config: ConditionalFormattingConfig,
+  data: DataRecord[],
+  alpha?: boolean,
+): ((row: DataRecord) => string | undefined) => {
+  const { additionalCondition, conditionJoin, colorScheme } = config;
+  const buildMatcher = (
+    condition: FormattingCondition,
+    bounds: Pick<
+      ConditionalFormattingConfig,
+      | 'minBound'
+      | 'maxBound'
+      | 'centerValue'
+      | 'boundUnit'
+      | 'percentDenominator'
+    >,
+  ) => {
+    const column = condition.column!;
+    const colorFunction = getColorFunction(
+      {
+        column,
+        operator: condition.operator,
+        targetValue: condition.targetValue,
+        targetValueLeft: condition.targetValueLeft,
+        targetValueRight: condition.targetValueRight,
+        colorScheme,
+        useGradient: false,
+        ...bounds,
+      },
+      data.map(row => row[column] as number),
+      alpha,
+    );
+    return (row: DataRecord) => {
+      const value = row[column];
+      if (value === undefined) return undefined;
+      return colorFunction(value as number | string | boolean | null);
+    };
+  };
+
+  // The first condition keeps its bounds and the second has none of its own
+  const matchFirst = buildMatcher(config, {
+    minBound: config.minBound,
+    maxBound: config.maxBound,
+    centerValue: config.centerValue,
+    boundUnit: config.boundUnit,
+    percentDenominator: config.percentDenominator,
+  });
+  const matchSecond = buildMatcher(additionalCondition!, {});
+
+  return (row: DataRecord) => {
+    const first = matchFirst(row);
+    if (conditionJoin === ConditionJoin.Or) {
+      return first ?? matchSecond(row);
+    }
+    return first !== undefined && matchSecond(row) !== undefined
+      ? first
+      : undefined;
+  };
+};
+
 type GetColorFormatters = (
   columnConfig: ConditionalFormattingConfig[] | undefined,
   data: DataRecord[],
@@ -525,27 +610,28 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
           resolvedColorScheme = theme[config.colorScheme] as string;
         }
 
-        if (
-          config?.column !== undefined &&
-          (config?.operator === Comparator.None ||
-            (config?.operator !== undefined &&
-              (MultipleValueComparators.includes(config?.operator)
-                ? config?.targetValueLeft !== undefined &&
-                  config?.targetValueRight !== undefined
-                : config?.targetValue !== undefined)))
-        ) {
-          acc.push({
-            column: config?.column,
-            toAllRow: config?.toAllRow,
-            toTextColor: config?.toTextColor,
-            columnFormatting: config?.columnFormatting,
-            objectFormatting: config?.objectFormatting,
+        if (isConditionComplete(config)) {
+          const column = config.column!;
+          const formatter: ColorFormatters[number] = {
+            column,
+            toAllRow: config.toAllRow,
+            toTextColor: config.toTextColor,
+            columnFormatting: config.columnFormatting,
+            objectFormatting: config.objectFormatting,
             getColorFromValue: getColorFunction(
               { ...colorFunctionConfig, colorScheme: resolvedColorScheme },
-              data.map(row => row[config.column!] as number),
+              data.map(row => row[column] as number),
               alpha,
             ),
-          });
+          };
+          if (isConditionComplete(config.additionalCondition)) {
+            formatter.getColorFromRow = getRowColorFunction(
+              { ...colorFunctionConfig, colorScheme: resolvedColorScheme },
+              data,
+              alpha,
+            );
+          }
+          acc.push(formatter);
         }
         return acc;
       },
