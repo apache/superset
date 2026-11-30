@@ -18,9 +18,12 @@
 
 Viz-type migrations (for example area → echarts_area) only rewrite charts
 whose viz_type is still the *source* type. Sample files that already declare
-an ECharts viz_type but keep old params (stacked_style, bar_stacked) are
-skipped by those processors. This test reports those half-migrated configs
-so they can be fixed in YAML. It does not rewrite files.
+an ECharts viz_type but keep old params are skipped by those processors.
+This test reports those half-migrated configs so they can be fixed in YAML.
+It does not rewrite files.
+
+Legacy keys come from ``TimeseriesChart`` / area / bar processors in
+``superset/migrations/shared/migrate_viz/processors.py``.
 """
 
 from __future__ import annotations
@@ -34,9 +37,30 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES_CHARTS = REPO_ROOT / "superset" / "examples"
 
-# Keys the NVD3→ECharts processors remove/rename. They do not belong on
-# charts that already use an ECharts viz_type.
-LEGACY_STACK_FIELDS = ("stacked_style", "bar_stacked")
+# NVD3 keys the ECharts processors delete (no ECharts equivalent under this name).
+NVD3_REMOVED_FIELDS = (
+    "stacked_style",
+    "bar_stacked",
+    "show_bar_value",
+    "line_interpolation",
+    "contribution",
+    "reduce_x_ticks",
+    "show_brush",
+    "show_markers",
+)
+
+# NVD3 keys the processors rename. Old name should not remain on ECharts YAML.
+NVD3_RENAMED_FIELDS = {
+    "bottom_margin": "x_axis_title_margin",
+    "left_margin": "y_axis_title_margin",
+    "show_controls": "show_extra_controls",
+    "x_axis_label": "x_axis_title",
+    "x_axis_format": "x_axis_time_format",
+    "x_axis_showminmax": "truncateXAxis",
+    "y_axis_label": "y_axis_title",
+    "y_axis_showminmax": "truncateYAxis",
+    "y_log_scale": "logAxis",
+}
 
 ECHARTS_VIZ_TYPES = {
     "echarts_area",
@@ -61,11 +85,23 @@ def _issues_for_chart(path: Path, config: dict[str, Any]) -> list[str]:
     issues: list[str] = []
 
     if viz_type in ECHARTS_VIZ_TYPES:
-        for field in LEGACY_STACK_FIELDS:
+        for field in NVD3_REMOVED_FIELDS:
             if field in params:
-                issues.append(
-                    f"{field} is an NVD3 field; ECharts charts use stack instead"
-                )
+                replacement = {
+                    "stacked_style": "stack",
+                    "bar_stacked": "stack",
+                    "show_bar_value": "show_value",
+                    "contribution": "contributionMode",
+                    "show_brush": "zoomable",
+                    "show_markers": "markerEnabled",
+                }.get(field)
+                if replacement:
+                    issues.append(f"remove {field} (ECharts uses {replacement})")
+                else:
+                    issues.append(f"remove {field} (NVD3-only)")
+        for old_name, new_name in NVD3_RENAMED_FIELDS.items():
+            if old_name in params:
+                issues.append(f"{old_name} is an NVD3 field; use {new_name} instead")
 
         # Dual Boys/Girls series on a bar chart should be stacked.
         metric_labels = {
