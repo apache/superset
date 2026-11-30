@@ -3348,6 +3348,7 @@ async def test_old_configuration_mcp_request_returns_recovery_without_execution(
         result: dict[str, Any] = json.loads(response.content[0].text)
     assert result["success"] is False
     assert result["error_type"] == "SemanticViewConfigurationError"
+    assert result["error_code"] == "INVALID_QUERY"
     assert "re-select" in result["error"]
     execute.assert_not_called()
 
