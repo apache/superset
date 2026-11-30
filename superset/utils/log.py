@@ -31,7 +31,6 @@ from typing import Any, Callable, cast, Literal
 from flask import g, has_request_context, request
 from flask_appbuilder.const import API_URI_RIS_KEY
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset.constants import PASSWORD_MASK, SKIP_VISIBILITY_FILTER_CLASSES
@@ -203,6 +202,7 @@ _MAX_REDACTION_DEPTH = 64
 # of these characters, or a plain integer. Anything else is dropped.
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_.+:-]{1,64}")
 _SAFE_OBJECT_REF = re.compile(r"[A-Za-z0-9_.<>:-]{1,128}")
+_INTEGER_TEXT = re.compile(r"[+-]?[0-9]{1,19}")
 
 
 def _mask_leaves(value: Any, depth: int = 0) -> Any:
@@ -229,6 +229,9 @@ def _redact_uri(uri: Any) -> Any:
         return uri
     if not isinstance(uri, str):
         return PASSWORD_MASK
+    # pylint: disable=import-outside-toplevel
+    from superset.databases.utils import make_url_safe
+
     try:
         _, separator, rest = uri.partition("://")
         if not separator:
@@ -238,7 +241,7 @@ def _redact_uri(uri: Any) -> Any:
         )
         if "@" in rest[authority_end:] or rest[:authority_end].count("@") > 1:
             return PASSWORD_MASK
-        url = make_url(uri)
+        url = make_url_safe(uri)
         if url.username:
             url = url.set(username=PASSWORD_MASK)
         if url.password:
@@ -349,9 +352,23 @@ def redact_request_payload(value: Any) -> Any:
     return _redact_value(value, 0)
 
 
-def _plain_int(value: Any) -> int | None:
-    """``value`` if it is an integer (not a bool), otherwise ``None``."""
-    if isinstance(value, int) and not isinstance(value, bool):
+def _coerce_database_id(value: Any) -> int | None:
+    """
+    The integer a request's ``database_id`` stands for, otherwise ``None``.
+
+    Accepts what the endpoints' integer fields accept in ordinary use: an integer
+    (not a bool), an integral float, or a string of ASCII digits with an optional
+    sign and surrounding whitespace. Anything else, and anything outside the
+    64-bit range, is ``None``, so a request-supplied value is never passed on as is.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float):
+        value = int(value) if value.is_integer() else None
+    elif isinstance(value, str):
+        text = value.strip()
+        value = int(text) if _INTEGER_TEXT.fullmatch(text) else None
+    if isinstance(value, int) and -(2**63) <= value < 2**63:
         return value
     return None
 
@@ -381,7 +398,7 @@ def _fallback_identifiers(
     for key, value in (
         ("dashboard_id", dashboard_id),
         ("slice_id", slice_id),
-        ("database_id", _plain_int(payload.get("database_id"))),
+        ("database_id", _coerce_database_id(payload.get("database_id"))),
     ):
         if value:
             record[key] = value
@@ -591,7 +608,7 @@ class AbstractEventLogger(ABC):
         dashboard_id = to_int(payload.get("dashboard_id"))
 
         database_params: dict[str, Any] = {
-            "database_id": _plain_int(payload.get("database_id"))
+            "database_id": _coerce_database_id(payload.get("database_id"))
         }
         if database and type(database).__name__ == "Database":
             database_params = {

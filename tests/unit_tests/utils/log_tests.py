@@ -516,8 +516,10 @@ def test_log_with_context_redacts_every_event_logger_sink(
     curated_form_data_canary = "CANARY-sink-curated-form-66bb"
     override_canary = "CANARY-sink-token-44ff"
 
+    override: dict[str, Any] = {"token": override_canary}
+
     class CapturingEventLogger(AbstractEventLogger):
-        def log(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        def log(self, *args: Any, **kwargs: Any) -> None:
             seen.update(kwargs)
 
     mocker.patch.object(
@@ -537,7 +539,7 @@ def test_log_with_context_redacts_every_event_logger_sink(
         "/api/v1/database/", method="POST", json=_database_body()
     ):
         CapturingEventLogger().log_with_context(
-            action="probe", log_to_statsd=False, **{"token": override_canary}
+            action="probe", log_to_statsd=False, **override
         )
 
     expected_canaries = {
@@ -684,6 +686,15 @@ def test_log_with_context_fallback_survives_a_real_recursion_error(
                 "engine": "postgresql",
             },
         ),
+        # a numeric-string id is read as the integer it stands for
+        (
+            {"database_id": "7"},
+            {
+                "path": "/api/v1/database/",
+                "object_ref": "Invented.post",
+                "database_id": 7,
+            },
+        ),
         # scalars that are not plain identifiers are dropped
         (
             {
@@ -724,7 +735,7 @@ def test_log_with_context_passes_no_request_derived_values_to_the_logger(
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     class CapturingEventLogger(AbstractEventLogger):
-        def log(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        def log(self, *args: Any, **kwargs: Any) -> None:
             calls.append((args, kwargs))
 
     hostile = {
@@ -748,10 +759,34 @@ def test_log_with_context_passes_no_request_derived_values_to_the_logger(
     assert kwargs["slice_id"] == 0
 
 
-@pytest.mark.parametrize(
-    "database_id,expected",
-    [(7, 7), (True, None), ("7", None), (3.5, None), ({"a": 1}, None), (None, None)],
-)
+# (request value, what a logger receives). The integer cases are also checked
+# against the SQL Lab schema's integer field below.
+_DATABASE_ID_CASES = [
+    (7, 7),
+    ("7", 7),
+    (" 7 ", 7),
+    ("+7", 7),
+    ("-1", -1),
+    (7.0, 7),
+    ("7.0", None),
+    ("abc", None),
+    ("", None),
+    (None, None),
+    (True, None),
+    (False, None),
+    (3.5, None),
+    ({"a": 1}, None),
+    (["7"], None),
+    (10**30, None),
+    ("1" + "0" * 30, None),
+    (2**63 - 1, 2**63 - 1),
+    (2**63, None),
+    ("1_000", None),
+    ("\u0667", None),
+]
+
+
+@pytest.mark.parametrize("database_id,expected", _DATABASE_ID_CASES)
 def test_log_with_context_validates_the_database_id_kwarg(
     app_context: None, mocker: MockerFixture, database_id: Any, expected: Any
 ) -> None:
@@ -759,7 +794,7 @@ def test_log_with_context_validates_the_database_id_kwarg(
     calls: list[dict[str, Any]] = []
 
     class CapturingEventLogger(AbstractEventLogger):
-        def log(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        def log(self, *args: Any, **kwargs: Any) -> None:
             calls.append(kwargs)
 
     with current_app.test_request_context(
@@ -767,6 +802,30 @@ def test_log_with_context_validates_the_database_id_kwarg(
     ):
         CapturingEventLogger().log_with_context(action="probe", log_to_statsd=False)
     assert calls[0]["database_id"] == expected
+    assert type(calls[0]["database_id"]) is type(expected)  # no bool, no str
+
+
+def test_log_with_context_database_id_kwarg_matches_the_sqllab_schema(
+    app_context: None,
+) -> None:
+    """A value the SQL Lab payload schema reads as an integer reaches the logger
+    as that integer. The logger is stricter only where the schema truncates or
+    reads unusual text: fractional floats, digit separators, non-ASCII digits and
+    values outside the 64-bit range."""
+    from superset.sqllab.schemas import ExecutePayloadSchema
+
+    field = ExecutePayloadSchema().fields["database_id"]
+    stricter = {3.5, "1_000", "\u0667", 10**30, "1" + "0" * 30, 2**63}
+    for value, expected in _DATABASE_ID_CASES:
+        try:
+            command_value = field.deserialize(value)
+        except marshmallow.ValidationError:
+            assert expected is None, value
+            continue
+        if value in stricter:
+            assert expected is None, value
+        else:
+            assert expected == command_value, value
 
 
 @pytest.mark.parametrize(
@@ -1091,7 +1150,8 @@ def test_redact_request_payload_masks_non_dict_parameters_whole() -> None:
         assert log_module.redact_request_payload({"parameters": value}) == {
             "parameters": _M
         }
-    for empty in ({}, "", None):
+    empty_values: tuple[Any, ...] = ({}, "", None)
+    for empty in empty_values:
         assert log_module.redact_request_payload({"parameters": empty}) == {
             "parameters": empty
         }
