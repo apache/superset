@@ -20,12 +20,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from marshmallow import ValidationError
+
 from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartNotFoundError,
     ChartUpdateFailedError,
 )
+from superset.commands.chart.utils import raise_for_chart_datasource_access
+from superset.commands.utils import get_datasource_by_id
 from superset.commands.version_restore import BaseRestoreVersionCommand
+from superset.exceptions import SupersetSecurityException
 from superset.models.slice import Slice
 from superset.versioning.queries import resolve_version
 from superset.versioning.restore import lock_snapshot_datasource
@@ -59,3 +64,33 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
         )
         if snapshot is not None:
             lock_snapshot_datasource(Slice, entity, snapshot[1])
+
+    def _validate_restore_access(self, entity: Any) -> None:
+        """Re-run the create/update data-access check on the restored content.
+
+        A chart reads whatever data source its stored ``datasource_id`` /
+        ``datasource_type`` name, and a restore can swap those for an earlier
+        snapshot's. The editor is re-authorized against the snapshot's data
+        source with the same binding check ``UpdateChartCommand`` applies, so
+        a restore cannot bind the chart to a data source an equivalent update
+        would refuse. Editor-legitimate restores (the editor holds the grant)
+        are unaffected; ``_lock_dependencies`` already refuses a snapshot whose
+        data source no longer exists.
+        """
+        snapshot = self._resolve_target_version(entity)
+        if snapshot is None:
+            return
+        if snapshot.datasource_id is None or not snapshot.datasource_type:
+            return
+        try:
+            datasource = get_datasource_by_id(
+                snapshot.datasource_id, snapshot.datasource_type
+            )
+        except ValidationError:
+            # The snapshot names a data source that no longer resolves; the
+            # restore write path reports that separately. Not an access grant.
+            return
+        try:
+            raise_for_chart_datasource_access(datasource)
+        except SupersetSecurityException as ex:
+            raise self.forbidden_exc() from ex

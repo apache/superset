@@ -33,7 +33,9 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy_continuum import version_class
 
+from superset import security_manager
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
+from superset.connectors.sqla.models import SqlaTable
 from superset.extensions import db
 from superset.models.slice import Slice
 from superset.utils import json as _json
@@ -685,3 +687,146 @@ class TestChartRestoreApi(SupersetTestCase):
         chart = db.session.query(Slice).filter(Slice.id == chart_id).one()
         chart.slice_name = original_name
         db.session.commit()
+
+
+class TestChartRestoreDataAccess(SupersetTestCase):
+    """Restore re-runs the datasource-access check on the content being
+    restored, consistent with the create/update path.
+
+    An editor of a chart whose stored datasource the editor currently cannot
+    reach must be refused the restore, exactly as the update PUT of that same
+    binding is refused. Granting the editor access lets the restore proceed.
+    """
+
+    PROBE = "restore_access_probe_chart"
+    ROLE = "restore_chart_dataaccess_editor"
+
+    @pytest.fixture(autouse=True)
+    def _load_data(self, load_birth_names_dashboard_with_slices):  # noqa: PT004, F811
+        pass
+
+    def tearDown(self) -> None:  # noqa: N802
+        self._drop_probe_and_role()
+        super().tearDown()
+
+    def _drop_probe_and_role(self) -> None:
+        db.session.rollback()
+        for chart in db.session.query(Slice).filter_by(slice_name=self.PROBE).all():
+            chart.editors = []
+            db.session.delete(chart)
+        user = security_manager.find_user(self.ROLE)
+        if user is not None:
+            user.roles = []
+            db.session.delete(user)
+        db.session.commit()
+        role = security_manager.find_role(self.ROLE)
+        if role is not None:
+            db.session.delete(role)
+            db.session.commit()
+
+    def _build_chart_history(self) -> tuple[Any, str]:
+        """Create a chart bound to ``birth_names`` plus one later edit.
+
+        Returns the chart uuid and the version_uuid of its first (insert)
+        version. Every version carries the same datasource binding, so
+        restoring any of them re-binds that datasource.
+        """
+        from superset.daos.version import derive_version_uuid
+
+        self._drop_probe_and_role()  # defensive: clear any leftover
+        _persist_fixture_state()
+        source: SqlaTable = (
+            db.session.query(SqlaTable)
+            .filter(SqlaTable.table_name == "birth_names")
+            .first()
+        )
+        assert source is not None
+
+        chart = Slice(
+            slice_name=self.PROBE,
+            datasource_id=source.id,
+            datasource_type="table",
+            datasource_name=source.table_name,
+            viz_type="table",
+        )
+        db.session.add(chart)
+        db.session.commit()  # insert version (op=0)
+        entity_uuid = chart.uuid
+        entity_id = chart.id
+
+        chart.slice_name = self.PROBE  # unchanged name, but force a 2nd version
+        chart.description = "a later edit, to give the history a second row"
+        db.session.commit()
+
+        ver_cls = version_class(Slice)
+        # Filter by (id, uuid): integer ids are reused across test entities.
+        earliest_tx = (
+            db.session.query(ver_cls.transaction_id)
+            .filter(ver_cls.id == entity_id, ver_cls.uuid == entity_uuid)
+            .order_by(ver_cls.transaction_id.asc())
+            .first()
+        )
+        assert earliest_tx is not None
+        return entity_uuid, str(derive_version_uuid(entity_uuid, earliest_tx[0]))
+
+    def _make_editor_without_access(self, entity_uuid: Any) -> Any:
+        from superset.subjects.utils import get_user_subject
+
+        user = self.create_user_with_roles(
+            self.ROLE,
+            [self.ROLE],
+            should_create_roles=True,  # Gamma copy WITHOUT data permissions
+        )
+        subject = get_user_subject(user.id)
+        assert subject is not None
+        chart = db.session.query(Slice).filter_by(uuid=entity_uuid).one()
+        chart.editors = [subject]
+        db.session.commit()
+        return user
+
+    def test_restore_refused_for_editor_without_datasource_access(self) -> None:
+        """Mirror the update PUT: an editor lacking access to the restored
+        datasource is refused the restore; granting access lets it proceed."""
+        from superset.commands.chart.exceptions import ChartForbiddenError
+        from superset.utils.core import override_user
+
+        entity_uuid, version_uuid = self._build_chart_history()
+        editor = self._make_editor_without_access(entity_uuid)
+
+        with override_user(editor):
+            security_manager.raise_for_editorship(
+                db.session.query(Slice).filter_by(uuid=entity_uuid).one()
+            )
+
+        with override_user(editor):
+            with pytest.raises(ChartForbiddenError):
+                RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()
+
+        role = security_manager.find_role(self.ROLE)
+        security_manager.add_permission_role(
+            role,
+            security_manager.find_permission_view_menu(
+                "all_datasource_access", "all_datasource_access"
+            ),
+        )
+        db.session.commit()
+        with override_user(editor):
+            result = RestoreChartVersionCommand(
+                entity_uuid, UUID(version_uuid)
+            ).run()
+        assert result.entity.uuid == entity_uuid
+
+    def test_restore_succeeds_for_admin_editor(self) -> None:
+        """An admin (editor with full access) restores the same version; the
+        datasource-access re-check is a no-op for a holder of the grant."""
+        from superset.utils.core import override_user
+
+        entity_uuid, version_uuid = self._build_chart_history()
+        admin = self.get_user(ADMIN_USERNAME)
+
+        with override_user(admin):
+            result = RestoreChartVersionCommand(
+                entity_uuid, UUID(version_uuid)
+            ).run()
+        assert result.entity.uuid == entity_uuid
