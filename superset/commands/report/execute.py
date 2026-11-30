@@ -110,6 +110,7 @@ from superset.reports.notifications.slack_transport import (
 from superset.reports.utils import get_dynamic_executor, get_email_addresses
 from superset.semantic_layers.chart_types import (
     pin_saved_chart_type,
+    saved_chart_form_data,
     semantic_chart_refusal,
 )
 from superset.subjects.types import SubjectType
@@ -1446,7 +1447,7 @@ class BaseReportState:
         if refusal := semantic_chart_refusal(
             self._report_schedule.chart.datasource_type,
             self._report_schedule.chart.viz_type,
-            self._report_schedule.chart.form_data,
+            form_data=saved_chart_form_data(self._report_schedule.chart),
         ):
             raise failed_error(refusal)
 

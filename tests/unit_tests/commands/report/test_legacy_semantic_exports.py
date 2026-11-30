@@ -199,10 +199,10 @@ def test_partition_report_refusal_follows_its_saved_time_option(
     state: BaseReportState = BaseReportState(
         create_report_schedule(mocker), "January 1, 2021", "test-execution"
     )
-    chart = state._report_schedule.chart
+    chart: Any = state._report_schedule.chart
     chart.datasource_type = "semantic_view"
     chart.viz_type = "partition"
-    chart.form_data = {"time_series_option": time_series_option}
+    chart.params = json.dumps({"time_series_option": time_series_option})
     if refused:
         with pytest.raises(
             exceptions.ReportScheduleCsvFailedError, match="Partition time-series"

@@ -134,9 +134,11 @@ assists people when migrating to a new version.
 
 - Semantic views reject Partition charts that use any Time Series option other
   than "Not Time Series", including saved charts, reports, Excel exports and
-  cached chart images. Those options previously rendered wrong values (for
-  example, a Difference of 0) because semantic views return no timestamp column.
-  Partition charts using "Not Time Series" and ordinary datasets are unaffected.
+  cached chart images. Semantic views return no timestamp column for them, so
+  most rendered wrong values (for example, a Difference of 0). Aggregate Sum is
+  refused as a precaution; for additive metrics "Not Time Series" gives the same
+  answer. Partition charts using "Not Time Series" and ordinary datasets are
+  unaffected.
 
 - Dashboard lookups by ID or slug return HTTP 403 when the dashboard exists but
   the caller cannot view it, rather than treating an access-filtered dashboard

@@ -626,10 +626,10 @@ def test_plan_skips_an_unsupported_semantic_chart(charts: mock.MagicMock) -> Non
 
 def test_plan_skips_a_time_option_semantic_partition(charts: mock.MagicMock) -> None:
     """A Partition using a time option is refused on a semantic view."""
-    refused = _chart(20, {"row_limit": 500})
+    refused: mock.MagicMock = _chart(20, {"row_limit": 500})
     refused.datasource_type = "semantic_view"
     refused.viz_type = "partition"
-    refused.form_data = {"time_series_option": "time_series"}
+    refused.params = json.dumps({"time_series_option": "time_series"})
     charts.return_value = [_chart(10, {"row_limit": 100}), refused]
 
     plan = plan_inline_export(mock.MagicMock())

@@ -23,10 +23,12 @@ import pytest
 from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers.chart_types import (
     pin_saved_chart_type,
+    saved_chart_form_data,
     semantic_chart_refusal,
     validate_query_context_chart_type,
     validate_semantic_chart_type,
 )
+from superset.utils import json
 
 
 @pytest.mark.parametrize(
@@ -152,8 +154,8 @@ def test_partition_time_options_are_refused(option: str) -> None:
         match="Partition time-series options are not yet supported on semantic "
         'views. Choose "Not Time Series" or use a Line or Bar chart.',
     ):
-        validate_semantic_chart_type("semantic_view", "partition", form_data)
-    assert semantic_chart_refusal("semantic_view", "partition", form_data)
+        validate_semantic_chart_type("semantic_view", "partition", form_data=form_data)
+    assert semantic_chart_refusal("semantic_view", "partition", form_data=form_data)
 
 
 @pytest.mark.parametrize("form_data", [None, {}, {"time_series_option": "not_time"}])
@@ -161,16 +163,19 @@ def test_partition_without_time_options_is_allowed(
     form_data: dict[str, Any] | None,
 ) -> None:
     """The default "Not Time Series" Partition sends a plain grouped query."""
-    validate_semantic_chart_type("semantic_view", "partition", form_data)
-    assert semantic_chart_refusal("semantic_view", "partition", form_data) is None
+    validate_semantic_chart_type("semantic_view", "partition", form_data=form_data)
+    assert (
+        semantic_chart_refusal("semantic_view", "partition", form_data=form_data)
+        is None
+    )
 
 
 @pytest.mark.parametrize("option", PARTITION_TIME_OPTIONS)
 def test_partition_time_options_on_datasets_are_allowed(option: str) -> None:
     """Ordinary datasets return the timestamp, so every option still works."""
     form_data: dict[str, Any] = {"time_series_option": option}
-    validate_semantic_chart_type("table", "partition", form_data)
-    assert semantic_chart_refusal("table", "partition", form_data) is None
+    validate_semantic_chart_type("table", "partition", form_data=form_data)
+    assert semantic_chart_refusal("table", "partition", form_data=form_data) is None
 
 
 def test_query_context_partition_option_falls_back_to_the_saved_chart() -> None:
@@ -179,10 +184,10 @@ def test_query_context_partition_option_falls_back_to_the_saved_chart() -> None:
     query_context.datasource.type = "semantic_view"
     query_context.form_data = {}
     query_context.slice_.viz_type = "partition"
-    query_context.slice_.form_data = {
-        "viz_type": "partition",
-        "time_series_option": "point_diff",
-    }
+    query_context.slice_.datasource_type = "semantic_view"
+    query_context.slice_.params = json.dumps(
+        {"viz_type": "partition", "time_series_option": "point_diff"}
+    )
     with pytest.raises(QueryObjectValidationError, match="Partition time-series"):
         validate_query_context_chart_type(query_context)
 
@@ -196,5 +201,28 @@ def test_query_context_partition_request_option_wins() -> None:
         "time_series_option": "not_time",
     }
     query_context.slice_.viz_type = "partition"
-    query_context.slice_.form_data = {"time_series_option": "point_diff"}
+    query_context.slice_.datasource_type = "semantic_view"
+    query_context.slice_.params = json.dumps({"time_series_option": "point_diff"})
     validate_query_context_chart_type(query_context)
+
+
+@pytest.mark.parametrize(
+    ("datasource_type", "params", "expected"),
+    [
+        (
+            "semantic_view",
+            '{"time_series_option": "agg_sum"}',
+            {"time_series_option": "agg_sum"},
+        ),
+        ("semantic_view", None, {}),
+        ("semantic_view", "{not json", {}),
+        ("semantic_view", "[1]", {}),
+        ("table", "{not json", {}),
+    ],
+)
+def test_saved_chart_form_data_never_raises(
+    datasource_type: str, params: str | None, expected: dict[str, Any]
+) -> None:
+    """Missing, malformed or non-semantic saved options read as empty."""
+    chart: MagicMock = MagicMock(datasource_type=datasource_type, params=params)
+    assert saved_chart_form_data(chart) == expected

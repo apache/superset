@@ -25,6 +25,7 @@ from flask_babel import lazy_gettext as _
 from flask_babel.speaklater import LazyString
 
 from superset.exceptions import QueryObjectValidationError
+from superset.utils import json
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
@@ -66,11 +67,14 @@ PARTITION_TIME_SERIES_REFUSAL: LazyString = _(
 
 
 def _refusal(viz_type: str, form_data: Mapping[str, Any] | None) -> LazyString | None:
-    """Return the refusal for a chart type and its saved options, if any.
+    """Return the refusal for a chart type and its options, if any.
 
     Partition sends a time-series query for every option except "Not Time
-    Series", and its transform reads a timestamp column that semantic views
-    never return, so only those options are refused.
+    Series". Semantic views return no timestamp column for it, so most of those
+    options compute wrong values. Aggregate Sum is refused too: it means a sum
+    of per-period values, which a semantic view's whole-range value matches
+    only for additive metrics. This guards what Explore sends; it is not an
+    access-control boundary.
     """
     if message := UNSUPPORTED_SEMANTIC_CHART_TYPES.get(viz_type):
         return message
@@ -80,9 +84,25 @@ def _refusal(viz_type: str, form_data: Mapping[str, Any] | None) -> LazyString |
     return None
 
 
+def saved_chart_form_data(chart: Any) -> dict[str, Any]:
+    """Return a semantic chart's saved options, or ``{}``.
+
+    Ordinary charts are not parsed, and malformed saved options read as empty
+    so one bad chart cannot fail an export or image request.
+    """
+    if chart.datasource_type != "semantic_view":
+        return {}
+    try:
+        params: object = json.loads(chart.params or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return params if isinstance(params, dict) else {}
+
+
 def validate_semantic_chart_type(
     datasource_type: str,
     viz_type: object,
+    *,
     form_data: Mapping[str, Any] | None = None,
 ) -> None:
     """Reject visualizations whose input contract semantic views cannot supply."""
@@ -97,6 +117,7 @@ def validate_semantic_chart_type(
 def semantic_chart_refusal(
     datasource_type: object,
     viz_type: object,
+    *,
     form_data: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Return why a chart cannot run on a semantic view, or ``None``."""
@@ -120,8 +141,8 @@ def validate_query_context_chart_type(query_context: QueryContext) -> None:
     viz_type: object = form_data.get("viz_type")
     if not viz_type and query_context.slice_ is not None:
         viz_type = query_context.slice_.viz_type
-        form_data = query_context.slice_.form_data
-    validate_semantic_chart_type(datasource_type, viz_type, form_data)
+        form_data = saved_chart_form_data(query_context.slice_)
+    validate_semantic_chart_type(datasource_type, viz_type, form_data=form_data)
 
 
 def pin_saved_chart_type(

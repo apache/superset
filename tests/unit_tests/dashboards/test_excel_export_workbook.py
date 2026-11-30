@@ -162,3 +162,20 @@ def test_unsupported_semantic_chart_is_listed_without_running(
     assert errored == {email.ERROR_UNSUPPORTED_CHART_TYPE: ["20 - Rose"]}
     mocks["ChartDataCommand"].return_value.run.assert_called_once()
     logger.exception.assert_not_called()
+
+
+def test_time_option_semantic_partition_is_listed_without_running(
+    mocks: dict[str, Any], workbook_path: str
+) -> None:
+    """A Partition using a time option is an expected skip on a semantic view."""
+    exported: mock.MagicMock = _chart(10, "Sales")
+    refused: mock.MagicMock = _chart(20, "Partition")
+    refused.datasource_type = "semantic_view"
+    refused.viz_type = "partition"
+    refused.params = json.dumps({"time_series_option": "point_diff"})
+    mocks["get_charts_in_layout_order"].return_value = [exported, refused]
+
+    errored = _build(workbook_path)
+
+    assert errored == {email.ERROR_UNSUPPORTED_CHART_TYPE: ["20 - Partition"]}
+    mocks["ChartDataCommand"].return_value.run.assert_called_once()

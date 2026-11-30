@@ -22,7 +22,10 @@ from typing import TYPE_CHECKING
 from werkzeug.exceptions import BadRequest
 
 from superset.exceptions import QueryObjectValidationError, SupersetException
-from superset.semantic_layers.chart_types import validate_semantic_chart_type
+from superset.semantic_layers.chart_types import (
+    saved_chart_form_data,
+    validate_semantic_chart_type,
+)
 
 if TYPE_CHECKING:
     from superset.models.dashboard import Dashboard
@@ -65,7 +68,9 @@ def is_semantic_image_unavailable(resource: "Slice | Dashboard") -> bool:
     for chart in charts:
         try:
             validate_semantic_chart_type(
-                chart.datasource_type, chart.viz_type, chart.form_data
+                chart.datasource_type,
+                chart.viz_type,
+                form_data=saved_chart_form_data(chart),
             )
         except QueryObjectValidationError as error:
             # Image APIs use FAB's safe decorator, which translates BadRequest.
