@@ -2767,51 +2767,11 @@ def test_adhoc_metric_to_sqla_invalid_sql_expression_raises_validation_error(
         table.adhoc_metric_to_sqla(metric, {})
 
 
-def test_get_sqla_query_raises_for_nonaggregate_custom_sql_metric_with_columns(
-    database: Database,
-) -> None:
-    """
-    A grouped query (e.g. a Deck.gl Screen Grid's spatial ``columns``) with a
-    non-aggregate Custom SQL metric must raise a clear validation error
-    instead of letting an invalid ``GROUP BY`` reach the database (#38913).
-    """
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.exceptions import QueryObjectValidationError
-
-    table = SqlaTable(
-        database=database,
-        schema=None,
-        table_name="t",
-        columns=[
-            TableColumn(column_name="lon"),
-            TableColumn(column_name="lat"),
-            TableColumn(column_name="confirmed"),
-            TableColumn(column_name="predicted"),
-        ],
-    )
-    metric: AdhocMetric = {
-        "expressionType": "SQL",
-        "sqlExpression": "GREATEST(confirmed, predicted)",
-        "label": "weight",
-    }
-
-    with pytest.raises(QueryObjectValidationError, match="not an aggregate"):
-        table.get_sqla_query(
-            columns=["lon", "lat"],
-            metrics=[metric],
-            extras={},
-            filter=[],
-            granularity=None,
-            is_timeseries=False,
-        )
-
-
 def test_get_sqla_query_allows_aggregate_wrapped_custom_sql_metric_with_columns(
     database: Database,
 ) -> None:
     """
-    Wrapping the Custom SQL metric in an aggregate (the fix's guidance) must
-    let the grouped query build normally.
+    An aggregate Custom SQL metric builds a grouped query.
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
 
@@ -2834,6 +2794,51 @@ def test_get_sqla_query_allows_aggregate_wrapped_custom_sql_metric_with_columns(
 
     result = table.get_sqla_query(
         columns=["lon", "lat"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+    )
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "'WIP'",
+        "NULL",
+        "(this_week - last_week) / last_week",
+    ],
+)
+def test_get_sqla_query_allows_nonaggregate_custom_sql_metric_with_groupby(
+    database: Database,
+    expression: str,
+) -> None:
+    """
+    A constant, or an expression over grouped columns only, is valid SQL under a
+    GROUP BY, so building the query must not reject it (#46641).
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="franchise"),
+            TableColumn(column_name="this_week"),
+            TableColumn(column_name="last_week"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": expression,
+        "label": "m",
+    }
+
+    result = table.get_sqla_query(
+        columns=["franchise", "this_week", "last_week"],
         metrics=[metric],
         extras={},
         filter=[],
@@ -2876,86 +2881,6 @@ def test_get_sqla_query_allows_nonaggregate_custom_sql_metric_without_dimensions
         is_timeseries=False,
     )
     assert result is not None
-
-
-def test_get_sqla_query_raises_for_nonaggregate_custom_sql_metric_with_groupby(
-    database: Database,
-) -> None:
-    """
-    A ``groupby``-driven grouped query (e.g. a Deck.gl Screen Grid, which sends
-    its spatial dimensions via ``query_obj["groupby"]`` -- see
-    ``BaseDeckGLViz.query_obj`` in ``superset/viz.py``) with a non-aggregate
-    Custom SQL metric must raise the same clear validation error as the
-    ``columns``-driven case (#38913).
-    """
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.exceptions import QueryObjectValidationError
-
-    table = SqlaTable(
-        database=database,
-        schema=None,
-        table_name="t",
-        columns=[
-            TableColumn(column_name="longitude"),
-            TableColumn(column_name="latitude"),
-            TableColumn(column_name="confirmed"),
-            TableColumn(column_name="predicted"),
-        ],
-    )
-    metric: AdhocMetric = {
-        "expressionType": "SQL",
-        "sqlExpression": "GREATEST(confirmed, predicted)",
-        "label": "weight",
-    }
-
-    with pytest.raises(QueryObjectValidationError, match="not an aggregate"):
-        table.get_sqla_query(
-            groupby=["longitude", "latitude"],
-            metrics=[metric],
-            extras={},
-            filter=[],
-            granularity=None,
-            is_timeseries=False,
-        )
-
-
-def test_get_sqla_query_raises_for_nonaggregate_custom_sql_metric_with_timeseries(
-    database: Database,
-) -> None:
-    """
-    A timeseries query's time bucket (from ``granularity``/``is_timeseries``)
-    also produces a ``GROUP BY``, even with no ``columns``/``groupby``
-    dimensions. A non-aggregate Custom SQL metric must be rejected here too
-    (#38913).
-    """
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.exceptions import QueryObjectValidationError
-
-    table = SqlaTable(
-        database=database,
-        schema=None,
-        table_name="t",
-        columns=[
-            TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True),
-            TableColumn(column_name="confirmed"),
-            TableColumn(column_name="predicted"),
-        ],
-    )
-    metric: AdhocMetric = {
-        "expressionType": "SQL",
-        "sqlExpression": "GREATEST(confirmed, predicted)",
-        "label": "weight",
-    }
-
-    with pytest.raises(QueryObjectValidationError, match="not an aggregate"):
-        table.get_sqla_query(
-            columns=[],
-            metrics=[metric],
-            extras={"time_grain_sqla": "P1D"},
-            filter=[],
-            granularity="ts",
-            is_timeseries=True,
-        )
 
 
 def test_get_sqla_query_allows_jinja_templated_custom_sql_metric_with_columns(
@@ -3988,6 +3913,47 @@ def test_calculated_column_series_limit_join_on_is_parenthesized(
     assert "OR state = 'NY' = is_ca_or_ny__" not in sql, (
         f"Series-limit JOIN ON must not emit the bare, mis-parsing form. SQL: {sql}"
     )
+
+
+def test_series_limit_others_with_shortened_series_label(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    "Group remaining as Others" finds the series column of the limit subquery
+    when the engine shortens its label, as Oracle before 12.2 does past 30 bytes.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    column_name = "c" * 29
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name=column_name, type="INTEGER")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    mocker.patch.object(
+        table.db_engine_spec,
+        "make_label_compatible",
+        side_effect=lambda label, _database=None: (
+            f"short_{len(label)}" if len(label) > 30 else label
+        ),
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=[column_name],
+        metrics=["count"],
+        series_columns=[column_name],
+        series_limit=10,
+        group_others_when_limit_reached=True,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "AS short_31" in sql
+    assert "series_limit.short_31 IS NOT NULL" in sql
 
 
 def test_calculated_column_top_groups_predicate_is_parenthesized(
@@ -6000,15 +5966,15 @@ def test_simple_metric_quotes_column_requiring_quoting(database: Database) -> No
     )
 
 
-def test_explore_mixin_adhoc_metric_quotes_snowflake_case_sensitive_identifier(
+def test_explore_mixin_adhoc_metric_quotes_snowflake_query_column(
     database: Database,
 ) -> None:
-    """``ExploreMixin.adhoc_metric_to_sqla`` quotes exact-case Snowflake columns.
-
-    Unlike the ``SqlaTable`` override, this implementation builds the aggregate
-    from a bare ``sa.column()`` unconditionally, so every SIMPLE adhoc metric on
-    the query-object path bypassed identifier preparation.
     """
+    ``ExploreMixin.adhoc_metric_to_sqla`` serves SQL Lab ``Query`` datasources,
+    whose column names are the exact cursor names, so a lowercase Snowflake
+    column stays quoted.
+    """
+    snowdialect = pytest.importorskip("snowflake.sqlalchemy.snowdialect")
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
     from superset.models.helpers import ExploreMixin
 
@@ -6027,30 +5993,39 @@ def test_explore_mixin_adhoc_metric_quotes_snowflake_case_sensitive_identifier(
         "label": "total",
     }
 
-    with database.get_sqla_engine() as engine:
-        dialect = engine.dialect
+    # A SQL Lab ``Query`` has no ``is_virtual``.
+    del datasource.is_virtual
 
     rendered = str(
         datasource.adhoc_metric_to_sqla(metric, {}).compile(
-            dialect=dialect,
+            dialect=snowdialect.SnowflakeDialect(),
             compile_kwargs={"literal_binds": True},
         )
     )
 
-    assert '"amount"' in rendered, (
-        f"Expected the exact-case column to be quoted, got: {rendered}"
-    )
-    assert "(amount)" not in rendered, f"Column was aggregated unquoted: {rendered}"
+    assert 'sum("amount")' in rendered
 
 
-def test_convert_tbl_column_quotes_snowflake_case_sensitive_identifier(
+@pytest.mark.parametrize(
+    "column_name,expected",
+    [("name", "name"), ("NAME", '"NAME"')],
+)
+@pytest.mark.parametrize("datasource_kind", ["physical", "virtual", "query"])
+def test_convert_tbl_column_snowflake_quotes_only_exact_names(
     database: Database,
     mocker: MockerFixture,
+    column_name: str,
+    expected: str,
+    datasource_kind: str,
 ) -> None:
-    """The chart query-object path quotes exact-case Snowflake physical columns."""
+    """
+    Physical metadata uses dialect quoting; virtual and Query names are exact.
+    """
+    snowdialect = pytest.importorskip("snowflake.sqlalchemy.snowdialect")
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
     from superset.models.core import Database
+    from superset.models.sql_lab import Query
 
     mocker.patch.object(
         Database,
@@ -6062,19 +6037,22 @@ def test_convert_tbl_column_quotes_snowflake_case_sensitive_identifier(
         table_name="bug_test",
         normalize_columns=False,
     )
-    tbl_column = TableColumn(column_name="name", type="VARCHAR", table=table)
+    tbl_column = TableColumn(column_name=column_name, type="VARCHAR", table=table)
 
-    with database.get_sqla_engine() as engine:
-        dialect = engine.dialect
+    if datasource_kind == "virtual":
+        table.sql = 'SELECT name AS "name" FROM iris'
+    datasource = Query(database=database) if datasource_kind == "query" else table
+    if datasource_kind != "physical":
+        expected = f'"{column_name}"'
 
     rendered = str(
-        table.convert_tbl_column_to_sqla_col(tbl_column).compile(
-            dialect=dialect,
+        datasource.convert_tbl_column_to_sqla_col(tbl_column).compile(
+            dialect=snowdialect.SnowflakeDialect(),
             compile_kwargs={"literal_binds": True},
         )
     )
 
-    assert rendered == '"name"'
+    assert rendered == expected
 
 
 @pytest.mark.parametrize(
