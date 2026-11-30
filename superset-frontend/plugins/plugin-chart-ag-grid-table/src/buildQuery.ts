@@ -67,6 +67,23 @@ export function getQueryMode(formData: TableChartFormData) {
   return hasRawColumns ? QueryMode.Raw : QueryMode.Aggregate;
 }
 
+/**
+ * The chart row limit when a paged, non-download request shows "Row limit"
+ * percentages: they are shares of the first `row_limit` rows, so the request
+ * carries a window-totals query for them. 0 otherwise. `transformProps` uses it
+ * to know that query occupies the slot before the totals query.
+ */
+export function getPercentWindowRowLimit(formData: TableChartFormData): number {
+  const rowLimit = Number(formData.row_limit ?? 0);
+  return getQueryMode(formData) === QueryMode.Aggregate &&
+    ensureIsArray(formData.percent_metrics).length > 0 &&
+    (formData.percent_metric_calculation || 'row_limit') === 'row_limit' &&
+    formData.server_pagination &&
+    rowLimit > 0
+    ? rowLimit
+    : 0;
+}
+
 export const buildQueryUncached: BuildQuery<TableChartFormData> = (
   formData: TableChartFormData,
   options,
@@ -806,8 +823,30 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // in case of server pagination
     // we must use row limit from form data
     if (formData.server_pagination && !isDownloadQuery) {
+      // "Row limit" percentages are shares of the first `row_limit` rows, and
+      // this request holds one page of them. Declare that window on the page's
+      // contribution rule and ask for its totals, in the slot the all-records
+      // query uses in the other mode. The summary row keeps the plain rule.
+      const windowRowLimit = getPercentWindowRowLimit(formData);
+      const windowContribution: PostProcessingRule | undefined =
+        windowRowLimit > 0 && contributionPostProcessing
+          ? {
+              ...contributionPostProcessing,
+              options: {
+                ...contributionPostProcessing.options,
+                window_row_limit: windowRowLimit,
+              },
+            }
+          : undefined;
       return [
-        { ...queryObject },
+        windowContribution
+          ? {
+              ...queryObject,
+              post_processing: queryObject.post_processing.map(rule =>
+                rule === contributionPostProcessing ? windowContribution : rule,
+              ),
+            }
+          : { ...queryObject },
         {
           ...queryObject,
           time_offsets: [],
@@ -816,6 +855,17 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           post_processing: [],
           is_rowcount: true,
         },
+        ...(windowContribution
+          ? [
+              {
+                ...queryObject,
+                row_limit: windowRowLimit,
+                row_offset: 0,
+                post_processing: [],
+                is_window_totals: true,
+              },
+            ]
+          : []),
         ...extraQueries,
       ];
     }

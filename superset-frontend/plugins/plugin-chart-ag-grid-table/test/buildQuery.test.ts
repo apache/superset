@@ -2331,3 +2331,80 @@ test.each([
     expect(rest).toEqual(['state']);
   },
 );
+
+const pagedPercentFormData = {
+  query_mode: QueryMode.Aggregate,
+  groupby: ['state'],
+  metrics: ['count'],
+  percent_metrics: ['sum__num'],
+  show_totals: true,
+  server_pagination: true,
+  server_page_length: 10,
+  row_limit: 100,
+};
+
+test('paged row-limit percentages request the totals of the row-limit window', () => {
+  const { queries } = buildQueryUncached(
+    { ...basicFormData, ...pagedPercentFormData } as TableChartFormData,
+    {
+      ownState: {
+        currentPage: 2,
+        pageSize: 10,
+        searchText: 'C',
+        searchColumn: 'state',
+      },
+    },
+  );
+
+  // [page, row count, window totals, summary row]
+  expect(queries).toHaveLength(4);
+  const [page, rowcount, window, summary] = queries;
+  expect(page).toMatchObject({ row_offset: 20, row_limit: 10 });
+  expect(page.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+    options: { window_row_limit: 100 },
+  });
+  expect(rowcount.is_rowcount).toBe(true);
+  expect(window).toMatchObject({
+    is_window_totals: true,
+    row_limit: 100,
+    row_offset: 0,
+    post_processing: [],
+  });
+  // The window is the rows being paged through: same grouping, filters
+  // (including the search) and ordering as the page.
+  expect(window.columns).toEqual(page.columns);
+  expect(window.filters).toEqual(page.filters);
+  expect(window.orderby).toEqual(page.orderby);
+  expect(window.metrics).toEqual(page.metrics);
+  // The summary row keeps its own denominator.
+  expect(summary.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+  });
+  expect(
+    (summary.post_processing?.[0] as { options?: object })?.options,
+  ).not.toHaveProperty('window_row_limit');
+});
+
+test.each([
+  ['unpaged', { server_pagination: false }],
+  ['all records', { percent_metric_calculation: 'all_records' }],
+  ['csv download', { result_format: 'csv' }],
+  ['no row limit', { row_limit: undefined }],
+  ['no percent metrics', { percent_metrics: [] }],
+])('%s requests no window totals', (_name, overrides) => {
+  const { queries } = buildQueryUncached({
+    ...basicFormData,
+    ...pagedPercentFormData,
+    ...overrides,
+  } as TableChartFormData);
+
+  expect(queries.some(query => query.is_window_totals)).toBe(false);
+  queries.forEach(query =>
+    (query.post_processing ?? []).forEach(rule =>
+      expect(
+        (rule as { options?: object } | undefined)?.options ?? {},
+      ).not.toHaveProperty('window_row_limit'),
+    ),
+  );
+});

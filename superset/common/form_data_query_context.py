@@ -1573,6 +1573,39 @@ def _table_queries(  # noqa: C901
     # the Table plugin's buildQuery.
     is_file_export = form_data.get("result_format") in {"csv", "xlsx"}
     queries = [query]
+    window_row_limit = int(form_data.get("row_limit") or 0)
+    if (
+        contribution
+        and form_data.get("server_pagination")
+        and not is_download
+        and form_data.get("percent_metric_calculation") != "all_records"
+        and window_row_limit > 0
+    ):
+        # "Row limit" percentages are shares of the first `row_limit` rows, and
+        # a paged request holds one page of them: declare that window on the
+        # page's rule and ask for its totals. The summary row keeps the
+        # undeclared rule. Mirrors the Table plugin's buildQuery.
+        page_contribution = {
+            **contribution,
+            "options": {
+                **contribution["options"],
+                "window_row_limit": window_row_limit,
+            },
+        }
+        query["post_processing"] = [
+            page_contribution if rule is contribution else rule
+            for rule in query["post_processing"]
+        ]
+        window_totals = dict(query)
+        window_totals.update(
+            {
+                "row_limit": window_row_limit,
+                "row_offset": 0,
+                "post_processing": [],
+                "is_window_totals": True,
+            }
+        )
+        queries.append(window_totals)
     if form_data.get("percent_metric_calculation") == "all_records" and percent_metrics:
         all_records = dict(query)
         all_records.update(

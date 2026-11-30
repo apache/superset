@@ -753,6 +753,7 @@ SQLA_QUERY_KEYS = {
     "inner_to_dttm",
     "is_rowcount",
     "is_timeseries",
+    "is_window_totals",
     "metrics",
     "orderby",
     "order_desc",
@@ -6981,6 +6982,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         inner_to_dttm: Optional[datetime] = None,
         is_rowcount: bool = False,
         is_timeseries: bool = True,
+        is_window_totals: bool = False,
         metrics: Optional[list[Metric]] = None,
         orderby: Optional[list[OrderBy]] = None,
         order_desc: bool = True,
@@ -8532,6 +8534,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             col = self.make_sqla_column_compatible(literal_column("COUNT(*)"), label)
             qry = sa.select(col).select_from(qry.alias("rowcount_qry"))
             labels_expected = [label]
+        elif is_window_totals:
+            # The denominators of "Row limit" percentages on a paged chart: each
+            # metric summed over the same ordered, limited rows the pages are
+            # cut from. SUM skips NULLs, as the unpaged sum treats them as 0.
+            if not db_engine_spec.allows_subqueries:
+                raise QueryObjectValidationError(
+                    _("Database does not support subqueries")
+                )
+            metric_keys = {metric.key for metric in metrics_exprs}
+            window = qry.alias("window_qry")
+            sums = [
+                self.make_sqla_column_compatible(sa.func.sum(window_col), col.key)
+                for col, window_col in zip(qry.selected_columns, window.c, strict=True)
+                if col.key in metric_keys
+            ]
+            qry = sa.select(*sums).select_from(window)
+            labels_expected = [col.key for col in sums]
 
         filter_columns = [flt.get("col") for flt in filter] if filter else []
         rejected_filter_columns = [

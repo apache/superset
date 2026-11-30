@@ -25,7 +25,7 @@ from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
-from flask import current_app
+from flask import current_app, g
 from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
@@ -66,7 +66,7 @@ from superset.exceptions import (
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, security_manager
 from superset.models.core import track_default_schema_cache_reads
-from superset.models.helpers import QueryResult
+from superset.models.helpers import ExploreMixin, QueryResult
 from superset.models.sql_lab import Query
 from superset.semantic_layers.exceptions import (
     SemanticLayerExecutionError,
@@ -94,6 +94,7 @@ from superset.utils.core import (
     get_user_id,
     is_adhoc_column,
     is_adhoc_metric,
+    TIME_COMPARISON,
 )
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
@@ -119,6 +120,20 @@ MAX_SEMANTIC_PIVOT_LEVELS: int = 9
 MAX_SEMANTIC_PIVOT_ROWS_PER_LEVEL: int = 10000
 
 
+def window_row_limit(query: QueryObject) -> int | None:
+    """The row limit a query's ``contribution`` rule declares its shares over.
+
+    Set by a paged chart in "Row limit" percentage mode: the query is one page,
+    and its percentages are shares of the first ``window_row_limit`` rows.
+    """
+    for rule in getattr(query, "post_processing", None) or []:
+        if rule.get("operation") == "contribution":
+            limit = (rule.get("options") or {}).get("window_row_limit")
+            if limit is not None:
+                return int(limit)
+    return None
+
+
 def normalize_contribution_totals(
     queries: list[QueryObject],
     cache_values: dict[str, Any],
@@ -127,16 +142,47 @@ def normalize_contribution_totals(
 
     Returns the indices of queries whose contribution post-processing needs a
     shared totals row, and the index of the totals query itself (or ``None``).
-    The totals query's ``row_limit`` is cleared on both the ``QueryObject`` and
-    the matching ``cache_values`` entry so cache keys align with cached results.
-    Shared by ``QueryContext`` and ``QueryContextProcessor`` so the two stay in
-    lockstep.
+
+    Two kinds of totals query exist:
+
+    - A window-totals query (``is_window_totals``) sums the first ``row_limit``
+      rows. It serves only the contribution queries whose rule declares that
+      same ``window_row_limit``: the pages of a paged chart in "Row limit"
+      mode. Its ``row_limit`` is the window, so it is kept.
+    - Otherwise the first query with metrics, no columns and no
+      post-processing is an "All records" totals query. It serves every
+      contribution query that declares no window, and its ``row_limit`` is
+      cleared on both the ``QueryObject`` and the matching ``cache_values``
+      entry so cache keys align with cached results.
+
+    A query declaring a window that no window-totals query matches is given no
+    totals, and its contribution step then refuses rather than dividing by the
+    page alone. Shared by ``QueryContext`` and ``QueryContextProcessor`` so the
+    two stay in lockstep.
     """
+    window_idx = next(
+        (
+            index
+            for index, query in enumerate(queries)
+            if getattr(query, "is_window_totals", False)
+        ),
+        None,
+    )
+    if window_idx is not None:
+        limit = queries[window_idx].row_limit
+        return [
+            index
+            for index, query in enumerate(queries)
+            if index != window_idx
+            and limit is not None
+            and window_row_limit(query) == limit
+        ], window_idx
+
     queries_needing_totals: list[int] = []
     totals_idx: int | None = None
 
     for index, query in enumerate(queries):
-        if any(
+        if window_row_limit(query) is None and any(
             pp.get("operation") == "contribution"
             for pp in getattr(query, "post_processing", None) or []
         ):
@@ -157,6 +203,39 @@ def normalize_contribution_totals(
             raw_queries[totals_idx]["row_limit"] = None
 
     return queries_needing_totals, totals_idx
+
+
+def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame:
+    """Sum each metric column of a window into a single row.
+
+    Mirrors how ``contribution`` totals the rows it is given (nulls count as
+    zero), after converting object columns to numbers: semantic views return
+    nullable integers as Python objects, some drivers return ``Decimal`` or
+    numeric strings. A missing or non-numeric metric is refused, since it
+    would otherwise give a 0% share without any error.
+    """
+    if missing := [label for label in labels if label not in df.columns]:
+        raise QueryObjectValidationError(
+            _(
+                "Cannot compute percentages over the row limit: the result has "
+                "no %(columns)s column.",
+                columns=", ".join(missing),
+            )
+        )
+    sums: dict[str, Any] = {}
+    for label in labels:
+        try:
+            values = pd.to_numeric(df[label])
+        except (TypeError, ValueError) as ex:
+            raise QueryObjectValidationError(
+                _(
+                    "Cannot compute percentages over the row limit: %(column)s "
+                    "is not numeric.",
+                    column=label,
+                )
+            ) from ex
+        sums[label] = values.sum()
+    return pd.DataFrame([sums], columns=list(labels))
 
 
 def is_summable(series: pd.Series) -> bool:
@@ -754,9 +833,64 @@ class QueryContextProcessor:
         combined result matches the shape the native path produces (SIP.md,
         phase 3b). Engines that support it run the single native query.
         """
+        if query_object.is_window_totals:
+            return self._window_totals_result(query_object)
         if query_object.grouping_sets and not self._supports_grouping_sets():
             return self._grouping_sets_fallback(query_object)
         return self._execute_query_object(query_object)
+
+    def _window_totals_result(self, query_object: QueryObject) -> QueryResult:
+        """Sum each metric over the first ``row_limit`` rows of the query.
+
+        SQL datasources compute the sums in the database, over the same
+        ordered and limited subquery the pages are cut from, and return one
+        row. Other datasources (semantic views), and SQL with time comparison,
+        whose offset metrics are joined per group after the query, read the
+        grouped window itself -- the read an unpaged chart with the same row
+        limit makes -- and it is summed here. That read is bounded by
+        ``SQL_MAX_ROW``, the limit unpaged charts have, and a truncated read is
+        refused rather than summed.
+        """
+        labels = [
+            *query_object.metric_names,
+            *(
+                TIME_COMPARISON.join([metric, offset])
+                for metric in query_object.metric_names
+                for offset in query_object.time_offsets
+            ),
+        ]
+        native = isinstance(self._qc_datasource, ExploreMixin) and not (
+            query_object.time_offsets
+        )
+        if native:
+            result = self._execute_query_object(query_object)
+        else:
+            max_rows = current_app.config["SQL_MAX_ROW"]
+            if not query_object.row_limit or query_object.row_limit > max_rows:
+                raise QueryObjectValidationError(
+                    _(
+                        "Percentages over the row limit of a paged table can be "
+                        "computed for at most %(max_rows)s rows on this "
+                        "datasource. Lower the row limit, or compute "
+                        "percentages over all records.",
+                        max_rows=f"{max_rows:,}",
+                    )
+                )
+            window = copy.copy(query_object)
+            window.is_window_totals = False
+            g.bq_memory_limited = False
+            result = self._execute_query_object(window)
+            if getattr(g, "bq_memory_limited", False):
+                raise QueryObjectValidationError(
+                    _(
+                        "Percentages over the row limit could not be computed: "
+                        "the rows were truncated due to memory constraints."
+                    )
+                )
+        if result.status == QueryStatus.FAILED:
+            return result
+        result.df = window_totals_frame(result.df, labels)
+        return result
 
     def _execute_query_object(self, query_object: QueryObject) -> QueryResult:
         """Run one statement on the datasource, unless its owner asked to stop.
@@ -968,14 +1102,28 @@ class QueryContextProcessor:
             or totals_timeout == CACHE_DISABLED_TIMEOUT
         )
 
-        # The totals query is a warehouse query of its own, run before the
-        # chart's main queries; give Stop the same reach over it.
-        with cancellable_chart_query(
-            self._query_context.client_id,
-            getattr(self._qc_datasource, "database", None),
-        ):
-            result = self._query_context.get_query_result(totals_query)
-        df = result.df
+        if totals_query.is_window_totals:
+            # Read through the result cache: every page of the window shares
+            # this one entry, and the request's own read of the window query
+            # below is then a cache hit rather than a second run.
+            payload = self.get_df_payload(totals_query)
+            if payload["status"] == QueryStatus.FAILED:
+                raise QueryObjectValidationError(
+                    _(
+                        "Could not compute percentages over the row limit: %(error)s",
+                        error=payload["error"],
+                    )
+                )
+            df = payload["df"]
+        else:
+            # The totals query is a warehouse query of its own, run before the
+            # chart's main queries; give Stop the same reach over it.
+            with cancellable_chart_query(
+                self._query_context.client_id,
+                getattr(self._qc_datasource, "database", None),
+            ):
+                result = self._query_context.get_query_result(totals_query)
+            df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
 

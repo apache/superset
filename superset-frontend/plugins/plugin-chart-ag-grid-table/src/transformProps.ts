@@ -52,6 +52,7 @@ import {
 } from '@superset-ui/chart-controls';
 import isEqualColumns from './utils/isEqualColumns';
 import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
+import { getPercentWindowRowLimit } from './buildQuery';
 import {
   DataColumnMeta,
   TableChartProps,
@@ -803,9 +804,12 @@ const transformProps = (
   // silently bind to the wrong query's data (or drop the totals query
   // entirely) whenever both are present, so replicate buildQuery.ts's own
   // gating condition here to know whether to skip that extra slot.
+  // A paged "Row limit" request carries a window-totals query in that same
+  // slot instead (see getPercentWindowRowLimit).
   const hasAllRecordsExtraQuery = Boolean(
-    formData.percent_metrics?.length &&
-    (formData.percent_metric_calculation || 'row_limit') === 'all_records',
+    (formData.percent_metrics?.length &&
+      (formData.percent_metric_calculation || 'row_limit') === 'all_records') ||
+    getPercentWindowRowLimit(formData) > 0,
   );
 
   let baseQuery;
