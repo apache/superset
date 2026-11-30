@@ -76,7 +76,6 @@ class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
     status = 422
 
     def __init__(self, view_count: int) -> None:
-        self.view_count: int = view_count
         super().__init__(
             ngettext(
                 "This semantic layer still contains %(count)s semantic view. "

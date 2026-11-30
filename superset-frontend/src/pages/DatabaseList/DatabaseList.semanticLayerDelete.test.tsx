@@ -215,6 +215,7 @@ test('delete confirmation names the layer views and blocks the delete', async ()
   ).toBeInTheDocument();
   expect(within(dialog).getByTestId('delete-modal-input')).toBeDisabled();
   expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled();
+  expect(dialog).not.toHaveTextContent('Are you sure you want to delete');
   expect(within(dialog).getByText('marketing')).toBeInTheDocument();
   expect(within(dialog).getByText('sales')).toBeInTheDocument();
   expect(within(dialog).getByText('orders')).toBeInTheDocument();
@@ -468,7 +469,11 @@ test('a server refusal is reported without closing the dialog', async () => {
       'There was an issue deleting Demo Semantic Layer: This semantic layer still contains 1 semantic view. Delete it before deleting the semantic layer.',
     );
   });
-  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  // The dialog recounts the layer's views after the refusal.
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls(DATASOURCE_ROUTE)).toHaveLength(2);
+  });
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
 
 test('confirming the modal deletes an empty semantic layer', async () => {

@@ -363,7 +363,8 @@ class DeleteSemanticLayerCommand(BaseCommand):
         # contains views; their dependents are checked when each view is
         # deleted. If a view is added after this check, the restrictive foreign
         # key makes the layer delete fail, so no view is deleted with its layer.
-        if view_count := _layer_view_count(self._model.uuid):
+        view_count: int = _layer_view_count(self._model.uuid)
+        if view_count:
             raise SemanticLayerDeleteViewsExistFailedError(view_count)
 
 

@@ -24,14 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Deleting a semantic layer that still contains semantic views is refused
-  with HTTP 422; previously the delete also permanently deleted every view in
-  the layer. Delete the views first, as for a database with datasets. A
-  migration makes the foreign key from `semantic_views` to `semantic_layers`
-  restrictive (it was `ON DELETE CASCADE`), so the database refuses the delete
-  too; downgrading restores the cascade. `DELETE /api/v1/semantic_layer/<uuid>`
-  no longer returns 409: its dependency check moved to the views, which must
-  be deleted first.
+- With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
+  contains semantic views is refused with HTTP 422; previously the delete also
+  permanently deleted every view in the layer. Delete the views first, as for
+  a database with datasets. A migration makes the foreign key from
+  `semantic_views` to `semantic_layers` restrictive (it was
+  `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
+  restores the cascade. The dependent-asset check (HTTP 409) now applies only
+  when deleting semantic views.
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a

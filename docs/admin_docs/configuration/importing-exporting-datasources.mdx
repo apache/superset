@@ -159,7 +159,7 @@ provisioning is outside this workflow.
 
 A semantic layer cannot be deleted while it contains any semantic view, the
 same way a database cannot be deleted while it has datasets. The delete returns
-HTTP 422 with the number of remaining views; delete the views first. The
+HTTP 422 with a message saying how many views remain; delete the views first. The
 database enforces the same rule, so a view added while the layer is being
 deleted makes the delete fail instead of being removed with the layer.
 

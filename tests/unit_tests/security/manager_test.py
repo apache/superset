@@ -6325,6 +6325,30 @@ def test_dataset_delete_derives_missing_stored_permission(
     )
 
 
+def test_shared_permission_owner_probe_locks_permission_first(
+    app_context: None,
+) -> None:
+    """Competing final-owner deletes must serialize before checking owners."""
+    from sqlalchemy.dialects import postgresql
+
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    connection: MagicMock = MagicMock()
+    connection.execute.return_value.scalar_one_or_none.return_value = 1
+    connection.execute.return_value.first.return_value = None
+
+    assert (
+        sm._datasource_perm_owned_elsewhere(  # pylint: disable=protected-access
+            connection, "[shared](id:42)", None
+        )
+        is False
+    )
+
+    first_statement: Any = connection.execute.call_args_list[0].args[0]
+    sql: str = str(first_statement.compile(dialect=postgresql.dialect()))
+    assert "ab_view_menu" in sql
+    assert "FOR UPDATE" in sql
+
+
 @pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
 @pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE", None])
 def test_shared_permission_cleanup_retains_on_unsafe_mysql_isolation(

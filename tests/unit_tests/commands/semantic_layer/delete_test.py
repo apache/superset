@@ -1387,7 +1387,8 @@ def test_semantic_layer_orm_delete_leaves_loaded_views_alone() -> None:
             )
         )
     with Session(engine) as orm_session:
-        layer: SemanticLayer = orm_session.get(SemanticLayer, layer_uuid)
+        layer: SemanticLayer | None = orm_session.get(SemanticLayer, layer_uuid)
+        assert layer is not None
         assert [view.id for view in layer.semantic_views] == [1]
         deleted_views: list[int] = []
 
@@ -1411,4 +1412,57 @@ def test_semantic_layer_orm_delete_leaves_loaded_views_alone() -> None:
             )
             == layer_uuid
         )
+    engine.dispose()
+
+
+def test_delete_semantic_layer_view_added_after_check_is_kept(
+    mocker: MockerFixture,
+) -> None:
+    """A view the count missed makes the layer delete fail; the view survives."""
+    import uuid
+
+    from superset.commands.semantic_layer.exceptions import (
+        SemanticLayerDeleteFailedError,
+    )
+    from superset.semantic_layers.models import SemanticLayer, SemanticView
+
+    engine: sa.engine.Engine = _semantic_tables_with_foreign_keys()
+    layer_uuid: uuid.UUID = uuid.uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            SemanticLayer.__table__.insert().values(  # pylint: disable=no-member
+                uuid=layer_uuid, name="Source", type="test"
+            )
+        )
+        connection.execute(
+            SemanticView.__table__.insert().values(  # pylint: disable=no-member
+                id=1, name="View", semantic_layer_uuid=layer_uuid
+            )
+        )
+    orm_session: Session = Session(engine)
+    mocker.patch("superset.db.session", orm_session)
+    # Stand in for a view created between the count and the delete.
+    mocker.patch(
+        "superset.commands.semantic_layer.delete._layer_view_count", return_value=0
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.delete.current_user_can_modify_object",
+        return_value=True,
+    )
+    layer: SemanticLayer | None = orm_session.get(SemanticLayer, layer_uuid)
+    assert layer is not None
+    mocker.patch.object(layer, "raise_for_access")
+    dao: MagicMock = mocker.patch(
+        "superset.commands.semantic_layer.delete.SemanticLayerDAO"
+    )
+    dao.find_by_uuid.return_value = layer
+    dao.delete.side_effect = lambda items: [orm_session.delete(i) for i in items]
+
+    with pytest.raises(SemanticLayerDeleteFailedError):
+        DeleteSemanticLayerCommand(str(layer_uuid)).run()
+
+    orm_session.close()
+    with engine.connect() as connection:
+        sv: sa.Table = SemanticView.__table__  # pylint: disable=no-member
+        assert connection.scalar(sa.select(sa.func.count()).select_from(sv)) == 1
     engine.dispose()

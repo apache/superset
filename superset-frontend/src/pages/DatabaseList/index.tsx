@@ -824,6 +824,9 @@ function DatabaseList({
           parsed.error,
         ),
       );
+      // The layer gained views after the dialog counted them; recount so the
+      // dialog lists them and blocks the delete.
+      if (parsed.status === 422) openSemanticLayerDeleteModal(item);
     } finally {
       if (request === slDeleteRequest.current) setSLDeleting(false);
     }
@@ -1239,10 +1242,12 @@ function DatabaseList({
           loading={slDeleting}
           description={
             <>
-              <p>
-                {t('Are you sure you want to delete')}{' '}
-                <b>{slDeletePreview.item.database_name}</b>?
-              </p>
+              {!layerStillHasViews && (
+                <p>
+                  {t('Are you sure you want to delete')}{' '}
+                  <b>{slDeletePreview.item.database_name}</b>?
+                </p>
+              )}
               <SemanticLayerViewsNotice preview={slDeletePreview} />
             </>
           }

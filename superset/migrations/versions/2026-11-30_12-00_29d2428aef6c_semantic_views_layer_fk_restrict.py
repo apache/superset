@@ -26,6 +26,8 @@ delete instead of being removed with it.
 creates ``fk_semantic_views_semantic_layer_uuid_semantic_layers``. On SQLite the
 batch rebuild names the original unnamed constraint through the same naming
 convention, so the rebuilt table keeps exactly one layer foreign key.
+Downgrade restores ``ON DELETE CASCADE`` under the same new name rather than
+the original dialect-generated one; later migrations find it by reflection.
 
 Revision ID: 29d2428aef6c
 Revises: c4a7e9d21f08
@@ -38,7 +40,7 @@ from superset.migrations.shared.constraints import ForeignKey, redefine
 revision = "29d2428aef6c"
 down_revision = "c4a7e9d21f08"
 
-layer_foreign_key = ForeignKey(
+layer_foreign_key: ForeignKey = ForeignKey(
     table="semantic_views",
     referent_table="semantic_layers",
     local_cols=["semantic_layer_uuid"],
