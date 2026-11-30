@@ -64,6 +64,9 @@ class ChartAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
                 Slice.description.ilike(ilike_value),
                 Slice.viz_type.ilike(ilike_value),
                 SqlaTable.table_name.ilike(ilike_value),
+                # Type-guarded through the relationship, so a semantic view's
+                # name never matches a same-id dataset's chart.
+                Slice.semantic_view.has(SemanticView.name.ilike(ilike_value)),
             )
         )
 

@@ -484,3 +484,39 @@ def test_hard_deleted_dataset_hides_orphaned_chart_for_every_grant(
         pytest.raises(SupersetSecurityException),
     ):
         security_manager.raise_for_access(chart=chart)
+
+
+def _search_chart_names(session: Session, value: str) -> set[str]:
+    """Run the chart list's all-text search and return matching chart names.
+
+    The outer join mirrors the list API, which joins ``Slice.table`` for its
+    ``table.table_name`` column.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.charts.filters import ChartAllTextFilter
+    from superset.models.slice import Slice
+
+    query: ORMQuery = session.query(Slice).outerjoin(Slice.table)
+    return {
+        chart.slice_name
+        for chart in ChartAllTextFilter("slice_name", MagicMock()).apply(query, value)
+    }
+
+
+def test_chart_all_text_matches_semantic_view_name(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Searching by a semantic view's name finds the charts built on it."""
+    assert _search_chart_names(chart_fixtures.session, "view_2") == {"semantic chart 2"}
+
+
+def test_chart_all_text_semantic_view_name_is_type_guarded(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """The table and the semantic view share id 1: neither name leaks onto the
+    other type's chart."""
+    assert _search_chart_names(chart_fixtures.session, "test_view") == {
+        "semantic chart",
+        "semantic chart 2",
+    }
+    assert _search_chart_names(chart_fixtures.session, "birth_names") == {"table chart"}
