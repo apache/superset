@@ -36,10 +36,13 @@ import { Flex, Layout, Loading, Splitter } from '@superset-ui/core/components';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import { ErrorBoundary } from 'src/components';
 import { SkipLink } from 'src/components/Accessibility';
+import { useUiConfig } from 'src/components/UiConfigContext';
 import MobileRouteGuard from 'src/components/MobileRouteGuard';
 import MenuWrapper from 'src/features/home/Menu';
 import getBootstrapData, { applicationRoot } from 'src/utils/getBootstrapData';
 import ToastContainer from 'src/components/MessageToasts/ToastContainer';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
 import setupApp from 'src/setup/setupApp';
 import setupPlugins from 'src/setup/setupPlugins';
 import { routes, isFrontendRoute } from 'src/views/routes';
@@ -191,6 +194,10 @@ const AppContent = ({
   const chatExtensionsEnabled =
     isFeatureEnabled(FeatureFlag.EnableExtensions) && isAuthenticated();
   const { open: panelOpen, mode, chat } = useChat();
+  const uiConfig = useUiConfig();
+  // Same condition under which MenuWrapper renders nothing: with no navigation
+  // there is nothing for the skip link to bypass.
+  const navHidden = !!getUrlParam(URL_PARAMS.standalone) || uiConfig.hideNav;
   const hasChatExtension = chatExtensionsEnabled && !!chat;
   const isPanelOpen = hasChatExtension && mode === 'panel' && panelOpen;
   // Keep the provider mounted while its DOM moves between display modes.
@@ -271,7 +278,7 @@ const AppContent = ({
 
   return (
     <Flex vertical css={isPanelOpen ? lockedShellCss : pageScrollShellCss}>
-      <SkipLink />
+      {!navHidden && <SkipLink />}
       <MenuWrapper
         data={bootstrapData.common.menu_data}
         isFrontendRoute={isFrontendRoute}

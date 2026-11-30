@@ -175,6 +175,23 @@ test('renders a skip link before the content that focuses the main landmark', ()
   unmount();
 });
 
+// Standalone pages render no navigation (Menu returns nothing), so a skip link
+// there would be a first tab stop with nothing to skip.
+test('does not render the skip link when the navigation is hidden in standalone mode', () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState({}, '', '/dashboard/1/?standalone=1');
+  try {
+    const { unmount } = render(<App />);
+    expect(screen.getByRole('main')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Skip to main content' }),
+    ).not.toBeInTheDocument();
+    unmount();
+  } finally {
+    window.history.replaceState({}, '', originalUrl);
+  }
+});
+
 // Programmatic focus on the main landmark should not flash an outline around
 // the whole page content.
 test('the main landmark hides the outline of its programmatic focus', () => {
