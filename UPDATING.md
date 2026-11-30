@@ -136,12 +136,15 @@ assists people when migrating to a new version.
   temporal x-axis column (including the one datetime column a Custom SQL x-axis
   reads, when that can be read with certainty) and the dataset's main datetime
   column. Their `TEMPORAL_RANGE` filters take the range, and a temporal x-axis
-  without a filter of its own gets one, unless the chart records that its
-  author declined the x-axis time filter (form data
-  `x_axis_time_filter_declined`); charts saved before this change record no
-  answer and get the filter. Filters on other datetime columns keep their own
-  ranges in the chart query, its time comparison, the `get_time_filter` and
-  `get_filters` Jinja macros, MCP chart data and dashboard exports. A time
+  without a filter of its own gets one, unless its author answered No when
+  Explore offered to add the x-axis to the filters list (saved with the chart
+  as `x_axis_time_filter_declined`); charts saved before this change have no
+  recorded answer and get the filter. Filters on other datetime columns keep
+  their own ranges in the chart query, its time comparison, Drill to Detail,
+  Explore opened from a dashboard, the `get_time_filter` and `get_filters`
+  Jinja macros, MCP chart data and dashboard exports; in Explore opened from a
+  dashboard, a filter on the column a Custom SQL x-axis reads shows its saved
+  range while the query applies the dashboard range to it. A time
   x-axis or Sunburst cross-filter's range lands on the cross-filtered column and
   on the target chart's time columns. A Custom SQL x-axis that reads exactly one
   datetime column is bounded on that column instead of the main datetime

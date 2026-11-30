@@ -537,6 +537,18 @@ endpoints resolve to the same timestamp, the picker warns that the range is empt
 you can still apply it. To include a full day, use midnight on that day as the
 start and midnight on the following day as the end.
 
+### Dashboard time ranges and datetime columns
+
+A dashboard time range bounds a chart's time columns: its Time Column, its
+temporal x-axis column (or the one datetime column a Custom SQL x-axis reads)
+and the dataset's main datetime column. Time filters on other datetime columns
+keep the ranges saved with the chart, in the chart, its time comparison, Drill
+to Detail and Explore opened from the dashboard. When you choose a temporal
+x-axis that has no time filter, Explore offers to add it to the filters list:
+answering **Yes** adds the filter; answering **No** is saved with the chart, and
+a dashboard time range then applies to every time filter of the chart instead.
+A chart with no known time column, such as a table, works the same way.
+
 ### Drill By Categories in Mixed Charts
 
 On a Mixed Timeseries chart with a categorical x-axis, **Drill by** keeps the
