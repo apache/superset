@@ -353,6 +353,9 @@ def test_guest_queryable_chart_members_include_stored_query_context(
         pytest.param(
             json.dumps({"queries": [{"columns": {"region": 1}}]}), id="dict-field"
         ),
+        # Other stored fields that make the real guest check fail.
+        pytest.param(json.dumps({"queries": [{"orderby": 1}]}), id="orderby-field"),
+        pytest.param(json.dumps({"queries": [{"extras": 1}]}), id="extras-field"),
     ],
 )
 def test_guest_queryable_chart_members_refuse_unreadable_stored_query(

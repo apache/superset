@@ -978,6 +978,36 @@ def _column_member_name(value: Any, *, collapse_base_axis: bool) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _guest_check_admits(
+    chart: "Slice", *, column: str | None = None, metric: str | None = None
+) -> bool:
+    """Whether the guest chart-data check admits a request for one member.
+
+    Replays ``query_context_modified`` for ``chart`` with a single query that
+    names only ``column`` or ``metric``. A rejection or any error while
+    checking counts as not admitted.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.common.query_object import QueryObject
+
+    probe: Any = SimpleNamespace(
+        form_data={"slice_id": chart.id},
+        slice_=chart,
+        queries=[
+            QueryObject(
+                columns=[column] if column else [],
+                metrics=[metric] if metric else [],
+            )
+        ],
+        result_type=ChartDataResultType.FULL,
+        datasource=None,
+    )
+    try:
+        return not query_context_modified(probe)
+    except Exception:  # noqa: BLE001 pylint: disable=broad-except
+        return False
+
+
 def _stored_guest_queries(chart: "Slice") -> list[dict[str, Any]] | None:
     """Return the chart's stored queries, or ``None`` if the guest check fails.
 
@@ -3286,7 +3316,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             for item in listed(query, "metrics")
             if isinstance(item, str)
         )
-        return columns, metrics
+        # Keep only names the real guest check admits for a request naming
+        # just that member, so any stored state that makes it refuse or fail
+        # withholds the label too.
+        return (
+            {name for name in columns if _guest_check_admits(chart, column=name)},
+            {name for name in metrics if _guest_check_admits(chart, metric=name)},
+        )
 
     def get_dashboard_access_error_object(  # pylint: disable=invalid-name
         self,
