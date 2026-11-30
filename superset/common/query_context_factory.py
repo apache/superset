@@ -520,9 +520,10 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
 
         The targets are chosen by column identity from inputs this rewrite never
         changes, so applying it again to its own output (as rebuilding a query
-        from ``cache_values`` does) selects the same filters. They are recorded
-        on the query object for the time comparison. A dashboard range marks
-        the unbounded targets it fills as extra, retaining their provenance.
+        from ``cache_values`` does) selects the same filters. With a known scope
+        they are recorded on the query object for the time comparison. A
+        dashboard range marks the unbounded targets it fills as extra, retaining
+        their provenance.
         """
         query_object.time_range_targets = None
         if not (time_range := query_object.time_range):
@@ -570,8 +571,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             filter_object["val"] = time_range
             if dashboard_time_override and was_unbounded:
                 filter_object["isExtra"] = True
-        query_object.time_range_targets = frozenset(
-            identifier
-            for filter_object in targets
-            for identifier in get_column_identifiers(filter_object["col"])
+        # Recorded for a known scope only: without one, the time comparison
+        # treats the filters as it did before.
+        query_object.time_range_targets = (
+            frozenset(
+                identifier
+                for filter_object in targets
+                for identifier in get_column_identifiers(filter_object["col"])
+            )
+            if scope.columns is not None
+            else None
         )

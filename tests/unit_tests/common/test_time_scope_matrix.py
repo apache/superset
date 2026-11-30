@@ -280,10 +280,28 @@ class Case:
         )
 
 
+REVERSED: tuple[str, ...] = ("updated_at", "created_at", "ds")
+
+
 def generated_cases(axis: str, source: str, always: bool) -> Iterator[Case]:
     for time_column in TIME_COLUMNS.get(axis, ("none", "explicit")):
         for states in FILTER_STATES:
             yield Case(AXES[axis], time_column, states, source, always)
+
+
+def reordered_cases(axis: str, source: str, always: bool) -> Iterator[Case]:
+    """Cases with two saved filters or more, listed in the reverse order.
+
+    Without a Time Column: with one, the filters it replaces are master's.
+    """
+    for case in generated_cases(axis, source, always):
+        if (
+            case.time_column == "none"
+            and sum(state is not None for state in case.states) > 1
+        ):
+            yield Case(
+                case.axis, case.time_column, case.states, source, always, order=REVERSED
+            )
 
 
 def _patched(dataset: SqlaTable) -> Any:
@@ -466,14 +484,19 @@ def explain(case: Case, ours: QueryObject, theirs: QueryObject) -> set[str]:  # 
     return fired
 
 
-def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
-    """Return every invariant the case violates, and the case's target columns."""
+def check_case(  # noqa: C901
+    case: Case, full: bool = True
+) -> tuple[list[str], frozenset[str]]:
+    """Return every invariant the case violates, and the case's target columns.
+
+    ``full=False`` skips the raw restore, drill parity and the comparison.
+    """
     violations: list[str] = []
     context = create(case)
     query_object: QueryObject = context.queries[0]
     sync = describe(context)
     try:
-        for restored in rebuilt(case, context):
+        for restored in rebuilt(case, context)[: None if full else 1]:
             if describe(restored) != sync:
                 violations.append("I2 rebuild differs")
     except Exception as ex:  # noqa: BLE001
@@ -495,10 +518,14 @@ def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
         if flt["op"] == TR and flt not in input_filters
         for c in identifiers(flt["col"])
     )
+    known: bool = case.scope() is not None
     if time_range is not None and (
-        targets == "unrecorded" or not rewritten <= frozenset(targets or ())
+        targets == "unrecorded"
+        or (targets is None) == known
+        or not rewritten <= frozenset(targets or rewritten)
     ):
-        violations.append(f"targets {targets} do not cover {sorted(rewritten)}")
+        violations.append(f"targets {targets} for known={known}, {sorted(rewritten)}")
+    violations.extend(check_merge_view(case, query_object))
     dataset = context.datasource
     if (
         case.axis.kind == "sql"
@@ -509,7 +536,7 @@ def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
         and case.axis.axis_column not in bounded_columns(query_object, dataset)  # type: ignore[arg-type]
     ):
         violations.append("I7 axis column unbounded")
-    if not case.time_column.startswith("legacy"):
+    if full and not case.time_column.startswith("legacy"):
         drill = create(case, drill=True).queries[0]
         if drill.filter != query_object.filter:
             violations.append(f"drill {drill.filter} != chart {query_object.filter}")
@@ -517,14 +544,67 @@ def check_case(case: Case) -> tuple[list[str], frozenset[str]]:  # noqa: C901
         explain(case, query_object, master_query_object(case))
     except AssertionError as ex:
         violations.append(f"oracle: {ex}")
-    if time_range is not None and not unbounded(time_range):
+    if full and known and time_range is not None and not unbounded(time_range):
         violations.extend(
             check_comparison(case, query_object, dataset)  # type: ignore[arg-type]
         )
     recorded: frozenset[str] = (
-        rewritten if targets == "unrecorded" else frozenset(targets or ())
+        frozenset(targets)
+        if isinstance(targets, frozenset)
+        else frozenset(
+            c
+            for flt in query_object.filter
+            if flt["op"] == TR and time_range is not None
+            for c in identifiers(flt["col"])
+        )
     )
     return [f"{case}: {violation}" for violation in violations], recorded
+
+
+def check_merge_view(case: Case, query_object: QueryObject) -> list[str]:
+    """The form data merge (macros, MCP) gives each saved filter the query's range.
+
+    Legacy Time Column charts are skipped: the merge leaves their filters to
+    the granularity, as before.
+    """
+    if case.time_column.startswith("legacy"):
+        return []
+    from superset.utils.core import merge_extra_form_data
+
+    form_data: dict[str, Any] = {
+        **case.form_data(),
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "operator": TR,
+                "subject": flt["col"],
+                "comparator": flt["val"],
+            }
+            for flt in case.saved_filters()
+        ],
+    }
+    if case.time_range is not None:
+        form_data["time_range"] = case.time_range
+    if case.explicit_time_column:
+        form_data["granularity"] = case.explicit_time_column
+    merge_extra_form_data(form_data, case.dataset())
+    applied: dict[str, Any] = {
+        flt["col"]: flt["val"]
+        for flt in query_object.filter
+        if flt["op"] == TR and isinstance(flt["col"], str) and not flt.get("isExtra")
+    } | {
+        flt["col"]: flt["val"]
+        for flt in query_object.filter
+        if flt["op"] == TR and isinstance(flt["col"], str) and flt.get("isExtra")
+    }
+    return [
+        f"merge view: {flt['subject']} {flt['comparator']!r}"
+        f" != query {applied[flt['subject']]!r}"
+        for flt in form_data["adhoc_filters"][: len(case.saved_filters())]
+        if flt["subject"] in applied
+        and (flt["comparator"] or NF) != (applied[flt["subject"]] or NF)
+    ]
 
 
 def compared(flt: Any, query_object: QueryObject) -> bool:
@@ -581,14 +661,22 @@ GROUPS: list[tuple[str, str, bool]] = list(
 def test_generated_cases_hold_the_invariants(
     app_context: None, axis: str, source: str, always: bool
 ) -> None:
-    """Every generated case meets I1, I2, I5, I7, I8, drill parity and the oracle."""
+    """Every generated case meets I1, I2, I5, I7, I8, drill parity and the oracle.
+
+    The cases are also listed in the reverse filter order, with lighter checks.
+    """
     violations: list[str] = []
     by_presence: dict[tuple[Any, ...], set[frozenset[str]]] = {}
-    for case in generated_cases(axis, source, always):
-        case_violations, rewritten = check_case(case)
-        violations.extend(case_violations)
-        presence = (case.time_column, *(state is None for state in case.states))
-        by_presence.setdefault(presence, set()).add(rewritten)
+    for full, cases in ((True, generated_cases), (False, reordered_cases)):
+        for case in cases(axis, source, always):
+            case_violations, targets = check_case(case, full)
+            violations.extend(case_violations)
+            presence = (
+                case.time_column,
+                case.order,
+                *(state is None for state in case.states),
+            )
+            by_presence.setdefault(presence, set()).add(targets)
     violations.extend(
         f"I1 {presence}: targets vary with values: {sorted(map(sorted, variants))}"
         for presence, variants in by_presence.items()
@@ -684,6 +772,13 @@ ROWS: list[Row] = [
     ("M19u", "created_at", "none",
      [("ds", R2), ("created_at", "Last year"), ("updated_at", R3)], "cross ds", False,
      [("ds", B), ("created_at", B), ("updated_at", R3), ("ds", B)], None, {}),
+    # a saved range on the cross-filtered column takes the bucket too
+    ("X3", "created_at", "none", [("ds", R2), ("updated_at", R3)], "cross ds",
+     False, [("created_at", B), ("ds", B), ("updated_at", R3), ("ds", B)], None, {}),
+    ("M19s saved", "ds", "none",
+     [("ds", NF), ("created_at", R2), ("updated_at", R3)], "sunburst", False,
+     [("ds", B), ("created_at", B), ("updated_at", R3), ("created_at", B)], None,
+     {}),
 ]  # fmt: skip
 
 
@@ -742,11 +837,15 @@ def test_every_factory_whitelist_entry_fires(app_context: None, entry: str) -> N
     assert check_case(case)[0] == []
 
 
-def test_comparison_whitelist_fires_without_an_axis_bound(app_context: None) -> None:
-    """W5: with a declined axis filter, the comparison clone bounds no axis label."""
+def test_comparison_whitelist_fires_without_a_label_bound(app_context: None) -> None:
+    """W5: a known scope's comparison bounds the axis column, not the axis label.
+
+    Master gave the clone the x-axis label as granularity, which a Custom SQL
+    label turns into the main datetime column; the main query does not bound it.
+    """
     from superset.utils.core import get_x_axis_label
 
-    case = row_case(next(row for row in ROWS if row[0] == "M5d"))
+    case = row_case(next(row for row in ROWS if row[0] == "M12"))
     context = create(case)
     query_object = context.queries[0]
     dataset = context.datasource
@@ -762,8 +861,8 @@ def test_comparison_whitelist_fires_without_an_axis_bound(app_context: None) -> 
     master_granularity = query_object.granularity or get_x_axis_label(
         query_object.columns
     )
-    assert master_granularity == "created_at"
-    assert clone.granularity is None
+    assert master_granularity == "x"
+    assert clone.granularity == "created_at"
     assert bounded_columns(clone, dataset) == bounded_columns(  # type: ignore[arg-type]
         query_object,
         dataset,  # type: ignore[arg-type]

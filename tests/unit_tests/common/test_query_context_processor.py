@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -4010,3 +4011,110 @@ def test_comparison_keeps_a_secondary_range_equal_to_the_time_range(
     kept = _bounds("ship_date", "2004-01-01", "2005-01-01")
     assert main == _bounds("order_date", "2004-01-01", "2005-01-01") | kept
     assert comparison == _bounds("order_date", "2003-01-01", "2004-01-01") | kept
+
+
+def _factory_query(
+    x_axis: Any, filters: list[dict[str, Any]], **form_data: Any
+) -> tuple[SqlaTable, Any]:
+    """Build a chart query over ``orders`` through the query context factory."""
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import TableColumn
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        id=1,
+        table_name="orders",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="order_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="ship_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="country", type="VARCHAR"),
+        ],
+        main_dttm_col="order_date",
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [
+                        {
+                            "columnType": "BASE_AXIS",
+                            "sqlExpression": x_axis,
+                            "label": x_axis,
+                        }
+                    ],
+                    "metrics": ["count"],
+                    "time_range": "2004-01-01 : 2005-01-01",
+                    "filters": filters,
+                }
+            ],
+            form_data={
+                "x_axis": x_axis,
+                "extra_form_data": {"time_range": "2004-01-01 : 2005-01-01"},
+                **form_data,
+            },
+        )
+    return dataset, context.queries[0]
+
+
+def test_each_relative_offset_shifts_the_main_range_once(app_context: None) -> None:
+    """5a: every offset starts from the main query; none compounds another's."""
+    dataset, query_object = _factory_query(
+        "country", [_range("order_date", "No filter")]
+    )
+    main_filters = deepcopy(query_object.filter)
+    comparisons: dict[str, Any] = {
+        offset: dataset._offset_query_object(
+            query_object,
+            offset,
+            query_object.from_dttm,
+            query_object.to_dttm,
+            False,
+        )[0]
+        for offset in ("1 year ago", "2 years ago")
+    }
+    assert query_object.filter == main_filters
+    assert [flt["val"] for flt in comparisons["2 years ago"].filter] == [
+        "2002-01-01 00:00:00 : 2003-01-01 00:00:00"
+    ]
+
+
+def test_date_range_comparison_on_a_declined_axis_compares_as_before(
+    app_context: None,
+) -> None:
+    """5c: a declined x-axis filter is an unknown scope: the comparison is master's."""
+    dataset, query_object = _factory_query(
+        "ship_date", [], x_axis_time_filter_declined="ship_date"
+    )
+    assert query_object.time_range_targets is None
+    with patch("superset.models.helpers.feature_flag_manager") as flags:
+        flags.is_feature_enabled.return_value = True
+        clone, _offset = dataset._offset_query_object(
+            query_object,
+            "2003-01-01 : 2004-01-01",
+            query_object.from_dttm,
+            query_object.to_dttm,
+            True,
+        )
+    assert clone.granularity == "ship_date"
+    assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
+        ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
+    ]
+
+
+def test_comparison_without_a_known_time_column_is_masters(app_context: None) -> None:
+    """5b: with a categorical x-axis the clone's granularity is the axis label."""
+    dataset, query_object = _factory_query(
+        "country", [_range("ship_date", "No filter")]
+    )
+    clone, _offset = dataset._offset_query_object(
+        query_object, "1 year ago", query_object.from_dttm, query_object.to_dttm, False
+    )
+    assert clone.granularity == "country"
+    assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
+        ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
+    ]

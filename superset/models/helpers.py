@@ -2281,32 +2281,16 @@ def _compared_axis_column(
 ) -> str | None:
     """Return the x-axis column a comparison bounds by granularity, if any.
 
-    It is the datetime column of the x-axis (or of a table's physical datetime
-    groupby), when a compared filter is on it, so the comparison bounds the
-    columns the main query bounds and no other.
+    With a known time scope, it is the datetime column of the x-axis when a
+    compared filter is on it, so the comparison bounds what the main query
+    bounds and no other column.
     """
     # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
-    x_axis: object = getattr(query_object, "x_axis", None)
-    if x_axis is not None:
-        column: str | None = get_usable_axis_column(
-            x_axis,
-            column_types,
-            getattr(query_object, "x_axis_time_filter_declined", None),
-        )
-    else:
-        base_axes = get_base_axis_columns(query_object.columns)
-        expression: object = (
-            base_axes[0].get("sqlExpression")
-            if base_axes and isinstance(base_axes[0], dict)
-            else base_axes[0]
-            if base_axes
-            else None
-        )
-        column = (
-            expression
-            if isinstance(expression, str) and column_types.get(expression)
-            else None
-        )
+    column: str | None = get_usable_axis_column(
+        getattr(query_object, "x_axis", None),
+        column_types,
+        getattr(query_object, "x_axis_time_filter_declined", None),
+    )
     if column is not None and any(
         _is_compared(flt, query_object) and column in get_column_identifiers(flt["col"])
         for flt in query_object.filter
@@ -3570,10 +3554,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 query_object_clone.inner_to_dttm = outer_to_dttm
 
             x_axis_label = get_x_axis_label(query_object.columns)
-            # Bound what the main query bounds: its own granularity, or the
-            # x-axis column when a compared filter carries the range on it.
+            # With a known time scope, bound what the main query bounds: its
+            # granularity, or the x-axis column when a compared filter carries
+            # the range on it. Otherwise, as before, the x-axis label.
             query_object_clone.granularity = query_object.granularity or (
                 _compared_axis_column(query_object, get_column_types(self))
+                if _recorded_targets(query_object) is not None
+                else x_axis_label
             )
 
         except (ValidationError, ValueError) as ex:
@@ -3932,58 +3919,33 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         Helper method to reliably determine the temporal column for filtering.
 
         When the query context factory recorded where the time range was
-        applied, the column is that of the first such filter, else the
-        granularity. Otherwise the fallback strategies are, in order:
-        1. The column of a TEMPORAL_RANGE filter on the granularity, the x-axis
-           or the datetime column the x-axis is or reads
+        applied (a known time scope), the column is that of the first such
+        filter, else the granularity. Otherwise the strategies are, in order:
+        1. Use the column from existing TEMPORAL_RANGE filter
         2. Use explicitly set granularity
-        3. The column of the first TEMPORAL_RANGE filter
-        4. Use x_axis_label if it exists
+        3. Use x_axis_label if it exists
 
         :param query_object: The query object
         :param x_axis_label: The x-axis label from the query
         :return: The name of the temporal column, or None if not found
         """
-        temporal_filters: list[QueryObjectFilterClause] = [
-            flt
-            for flt in query_object.filter or []
-            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
-        ]
-        candidates: list[QueryObjectFilterClause]
-        if _recorded_targets(query_object) is not None:
-            candidates = [
-                flt for flt in temporal_filters if _is_compared(flt, query_object)
-            ]
-            if not candidates:
-                return query_object.granularity or None
-        else:
-            base_axes = get_base_axis_columns(query_object.columns)
-            axis_column: str | None = get_usable_axis_column(
-                getattr(query_object, "x_axis", None),
-                get_column_types(self),
-                getattr(query_object, "x_axis_time_filter_declined", None),
-            )
-            time_columns: set[str] = {
-                *get_column_identifiers(query_object.granularity),
-                *(i for axis in base_axes[:1] for i in get_column_identifiers(axis)),
-                *(c for c in (axis_column,) if c),
-            }
-            candidates = [
-                flt
-                for flt in temporal_filters
-                if time_columns.intersection(get_column_identifiers(flt.get("col")))
-            ]
-            if not candidates and query_object.granularity:
-                return query_object.granularity
-        for flt in candidates or temporal_filters:
-            col = flt.get("col")
-            if isinstance(col, str):
-                return col
-            elif isinstance(col, dict) and col.get("sqlExpression"):
-                return str(col.get("label") or col.get("sqlExpression"))
+        recorded: bool = _recorded_targets(query_object) is not None
+        for flt in query_object.filter or []:
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE and (
+                not recorded or _is_compared(flt, query_object)
+            ):
+                col = flt.get("col")
+                if isinstance(col, str):
+                    return col
+                elif isinstance(col, dict) and col.get("sqlExpression"):
+                    return str(col.get("label") or col.get("sqlExpression"))
+
+        # Use explicitly set granularity
+        if query_object.granularity:
+            return query_object.granularity
 
         # Use x_axis_label if it exists
-        if x_axis_label:
+        if x_axis_label and not recorded:
             return x_axis_label
 
         return None
