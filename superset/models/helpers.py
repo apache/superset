@@ -3337,7 +3337,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 if hasattr(col, "datetime_format") and col.datetime_format:
                     format_map[col.column_name] = col.datetime_format
 
-        if "inherit" in query_object.time_offsets or retain_sql_buckets:
+        if retain_sql_buckets or (
+            "inherit" in query_object.time_offsets
+            and self.get_time_grain(query_object)
+            and any(
+                bound is not None and bound.utcoffset() is not None
+                for bound in (query_object.from_dttm, query_object.to_dttm)
+            )
+        ):
             self._retain_sql_time_columns(df, dttm_cols)
 
         normalize_dttm_col(
@@ -3732,7 +3739,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             cache = QueryCacheManager.get(cache_key, CacheRegion.DATA, force_cache)
 
-            if cache.is_loaded:
+            if cache.is_loaded and (
+                not df.attrs.get("_sql_time_columns")
+                or cache.df.attrs.get("_sql_time_columns")
+            ):
                 offset_dfs[offset] = cache.df
                 queries.append(cache.query)
                 cache_keys.append(cache_key)
@@ -3776,7 +3786,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else:
                 # 1. normalize df, set dttm column
                 normalization_options = (
-                    {"retain_sql_buckets": True} if offset in alignment_offsets else {}
+                    {"retain_sql_buckets": True}
+                    if offset in alignment_offsets or df.attrs.get("_sql_time_columns")
+                    else {}
                 )
                 offset_metrics_df = self.normalize_df(
                     offset_metrics_df,
@@ -4326,9 +4338,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         original_columns = list(df.columns)
 
         for offset, offset_df in offset_dfs.items():
-            inherited_buckets = bool(
-                alignment_offsets
-                and offset in alignment_offsets
+            display_metadata = df.attrs.get("_sql_time_columns", {})
+            # Keep every join in the same SQL bucket coordinates, including
+            # rows introduced by an earlier full-range comparison.
+            use_sql_buckets = bool(
+                (
+                    display_metadata
+                    or (alignment_offsets and offset in alignment_offsets)
+                )
                 and not join_column_producer
                 and join_keys
             )
@@ -4352,8 +4369,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 else self._resolve_week_grain_offset(df, time_grain, offset)
             )
 
-            display_metadata = df.attrs.get("_sql_time_columns", {})
-            if inherited_buckets:
+            if use_sql_buckets:
                 df = self._inherit_join_frame(df)
                 offset_df = self._inherit_join_frame(offset_df)
             offset_df, actual_join_keys = self._determine_join_keys(
@@ -4391,7 +4407,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     df, offset, join_keys, resolved_week_offset
                 )
 
-            if inherited_buckets:
+            if use_sql_buckets:
                 df = self._restore_inherit_display(df, display_metadata)
 
             df = self._apply_cleanup_logic(
@@ -4407,7 +4423,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     + [col for col in df.columns if col not in original_columns]
                 ]
 
-            if not inherited_buckets and display_metadata:
+            if not use_sql_buckets and display_metadata:
                 df.attrs["_sql_time_columns"] = display_metadata
 
         return df
@@ -6816,6 +6832,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
         column_type = target_type or (time_col.type if time_col is not None else None)
         is_date = self.is_calendar_date_column(time_col, target_type=target_type)
+        sql_type = (
+            self.db_engine_spec.get_sqla_column_type(column_type)
+            if column_type
+            else None
+        )
+        is_native_date = isinstance(sql_type, sa.Date) and not isinstance(
+            sql_type, sa.DateTime
+        )
         offset_hours = 0
         if tz is None and (offset_hours := getattr(self, "offset", 0) or 0):
             offset_hours = get_effective_hours_offset(
@@ -6829,7 +6853,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 start_dttm,
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
-                is_date=is_date,
+                is_date=is_date
+                and (is_native_date or start_dttm.utcoffset() is not None),
             )
             if start_dttm is not None
             else None,
@@ -6837,7 +6862,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 end_dttm,
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
-                is_date=is_date,
+                is_date=is_date
+                and (is_native_date or end_dttm.utcoffset() is not None),
             )
             if end_dttm is not None
             else None,

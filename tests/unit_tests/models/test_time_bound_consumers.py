@@ -392,6 +392,30 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
     assert "2024-06-30 16:00:00" in sql
 
 
+@pytest.mark.parametrize("from_db_extra", [False, True])
+@pytest.mark.parametrize("timezone_setting,offset", [("Asia/Shanghai", 0), (None, 8)])
+def test_review_naive_date_strings_keep_dataset_timezone(
+    app: Flask, from_db_extra: bool, timezone_setting: str | None, offset: int
+) -> None:
+    """Naive date strings use the same dataset adjustments as naive timestamps."""
+    extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
+    table, col = _dataset(
+        extra, offset=offset, column_type="VARCHAR", uri="postgresql://"
+    )
+    if from_db_extra:
+        table.database.extra = (
+            '{"python_date_format_by_column_name": {"ts": "%Y-%m-%d"}}'
+        )
+    else:
+        col.python_date_format = "%Y-%m-%d"
+    with app.app_context():
+        sql = str(
+            table.get_time_filter(col, datetime(2024, 5, 1), datetime(2024, 6, 1))
+        )
+    assert "'2024-04-30'" in sql
+    assert "'2024-05-31'" in sql
+
+
 @pytest.mark.parametrize(
     "time_range,expected_start,expected_end,expected_count",
     [
@@ -769,6 +793,7 @@ def test_review_instant_inherited_factory_uses_sql_period(
     assert previous_end - previous_start == main_end - main_start
 
 
+@pytest.mark.parametrize("cached_without_buckets", [False])
 @pytest.mark.parametrize("offsets", [None])
 @pytest.mark.parametrize(
     "grain,zone,time_range,gap,holes,full_range",
@@ -856,6 +881,7 @@ def test_review_inherited_pairs_sql_buckets_exactly(
     holes: list[str],
     full_range: bool,
     offsets: list[str] | None,
+    cached_without_buckets: bool,
 ) -> None:
     """Assert paired values and comparison-only timestamps against raw SQL buckets."""
     table, _ = _dataset('{"timezone": "' + zone + '"}' if zone else None)
@@ -907,7 +933,11 @@ def test_review_inherited_pairs_sql_buckets_exactly(
         with (
             patch(
                 "superset.common.utils.query_cache_manager.QueryCacheManager.get",
-                return_value=SimpleNamespace(is_loaded=False),
+                return_value=SimpleNamespace(
+                    is_loaded=cached_without_buckets,
+                    df=pd.DataFrame(),
+                    query="cached without SQL bucket metadata",
+                ),
             ),
             patch.object(table, "query", side_effect=execute),
         ):
@@ -977,12 +1007,98 @@ def test_review_inherited_pairing_survives_other_offsets(
 ) -> None:
     """Other offset joins preserve the SQL bucket identities needed by inherit."""
     test_review_inherited_pairs_sql_buckets_exactly(
-        app, grain, zone, time_range, gap, [], False, offsets
+        app, grain, zone, time_range, gap, [], False, offsets, False
     )
 
 
+@pytest.mark.parametrize(
+    "grain,zone,time_range,holes",
+    [
+        (
+            "PT1H",
+            "Europe/Berlin",
+            "2024-10-28T00:00:00+01:00 : 2024-11-04T00:00:00+01:00",
+            [],
+        ),
+        (
+            "P1D",
+            "America/New_York",
+            "2024-03-11T00:00:00-04:00 : 2024-03-18T00:00:00-04:00",
+            pd.date_range("2024-03-15", "2024-03-18", freq="h")
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .tolist(),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "offsets", [["1 week ago", "inherit"], ["inherit", "1 week ago"]]
+)
+def test_review_inherited_full_range_survives_other_offsets(
+    app: Flask,
+    grain: str,
+    zone: str,
+    time_range: str,
+    holes: list[str],
+    offsets: list[str],
+) -> None:
+    """Comparison-only rows keep raw SQL buckets for every later offset join."""
+    test_review_inherited_pairs_sql_buckets_exactly(
+        app, grain, zone, time_range, pd.Timedelta(days=7), holes, True, offsets, False
+    )
+
+
+def test_review_plain_day_offset_pairs_across_dst(app: Flask) -> None:
+    """Day comparisons align calendar buckets across different display offsets."""
+    table, _ = _dataset('{"timezone": "America/New_York"}')
+    query = QueryObject(
+        datasource=table, granularity="ts", columns=["__timestamp"], metrics=[]
+    )
+    with app.app_context():
+        main = table.normalize_df(
+            pd.DataFrame(
+                {
+                    "__timestamp": pd.to_datetime(["2024-03-11", "2024-03-12"]),
+                    "value": [1, 2],
+                }
+            ),
+            query,
+        )
+        previous = table.normalize_df(
+            pd.DataFrame(
+                {
+                    "__timestamp": pd.to_datetime(["2024-03-04", "2024-03-05"]),
+                    "value__1 week ago": [10, 20],
+                }
+            ),
+            query,
+        )
+        result = table.join_offset_dfs(
+            main, {"1 week ago": previous}, "P1D", ["__timestamp"]
+        )
+    assert result["value__1 week ago"].tolist() == [10, 20]
+
+
+def test_review_inherited_full_range_requeries_offsets_without_sql_buckets(
+    app: Flask,
+) -> None:
+    """Older comparison caches cannot supply exact buckets for an inherited join."""
+    test_review_inherited_pairs_sql_buckets_exactly(
+        app,
+        "PT1H",
+        "Europe/Berlin",
+        "2024-10-28T00:00:00+01:00 : 2024-11-04T00:00:00+01:00",
+        pd.Timedelta(days=7),
+        [],
+        True,
+        ["1 week ago", "inherit"],
+        True,
+    )
+
+
+@pytest.mark.parametrize("offsets", [[], ["inherit"]])
 def test_review_plain_offset_normalization_skips_sql_bucket_metadata(
     app: Flask,
+    offsets: list[str],
 ) -> None:
     """Ordinary comparisons do not retain per-row inherited alignment data."""
     table, _ = _dataset()
@@ -991,6 +1107,9 @@ def test_review_plain_offset_normalization_skips_sql_bucket_metadata(
         granularity="ts",
         columns=["__timestamp"],
         metrics=[],
+        time_offsets=offsets,
+        from_dttm=datetime(2024, 4, 1),
+        to_dttm=datetime(2024, 4, 2),
         inner_from_dttm=datetime(2024, 4, 1),
         inner_to_dttm=datetime(2024, 4, 2),
     )
