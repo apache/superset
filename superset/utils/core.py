@@ -1202,7 +1202,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
     datasource: Any,
     chart_form_data: dict[str, Any] | None,
     append_adhoc_filters: list[AdhocFilterClause] | None = None,
-) -> tuple[list[AdhocFilterClause], AdhocFilterClause | None, bool]:
+) -> tuple[list[AdhocFilterClause], AdhocFilterClause | None, bool, list[str]]:
     """Return the temporal adhoc filters a time range applies to.
 
     They are those the query context factory applies it to (``TimeScope``),
@@ -1213,11 +1213,12 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
     :param chart_form_data: the chart's form data when ``form_data`` is a
         query of a chart data request, which lacks the x-axis
     :param append_adhoc_filters: the dashboard's adhoc filters appended as extra
-    :returns: the targets, the time filter an override re-subjects, and whether
-        the targets are scoped (otherwise every target is re-subjected)
+    :returns: the targets, the time filter an override re-subjects, whether
+        the targets are scoped (otherwise every target is re-subjected), and the
+        columns the factory adds a filter on (see ``select_time_range_filters``)
     """
     if datasource is None:
-        return temporal_filters, None, False
+        return temporal_filters, None, False, []
     # pylint: disable=import-outside-toplevel
     from superset.common.utils.time_range_utils import (
         get_chart_time_scope,
@@ -1273,7 +1274,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
             chart["extra_form_data"],
         ),
     )
-    indices, _inserts = select_time_range_filters(
+    indices, inserts = select_time_range_filters(
         identifiers, scope, time_range or NO_TIME_RANGE
     )
     targets: list[AdhocFilterClause] = [temporal_filters[index] for index in indices]
@@ -1295,13 +1296,14 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
         )
         if time_filter is not None and time_filter not in targets:
             targets.append(time_filter)
-    return targets, time_filter, True
+    return targets, time_filter, True, inserts
 
 
 def merge_extra_form_data(  # noqa: C901
     form_data: dict[str, Any],
     datasource: Any = None,
     chart_form_data: dict[str, Any] | None = None,
+    insert_filters: bool = False,
 ) -> None:
     """
     Merge extra form data (appends and overrides) into the main payload
@@ -1309,6 +1311,10 @@ def merge_extra_form_data(  # noqa: C901
 
     With the ``datasource``, a time range and a Time Column override apply to
     the chart's time filters only, as in the query context factory.
+
+    :param insert_filters: also add the filters the query context factory adds
+        (a temporal x-axis's, the main datetime column's), as the time macros
+        need: ``remove_filter`` then keeps them out of the outer query
     """
     filter_keys = ["filters", "adhoc_filters"]
     extra_form_data = form_data.pop("extra_form_data", {})
@@ -1369,7 +1375,7 @@ def merge_extra_form_data(  # noqa: C901
         if adhoc_filter.get("operator") == FilterOperator.TEMPORAL_RANGE
     ]
 
-    targets, time_filter, scoped = _time_range_target_filters(
+    targets, time_filter, scoped, inserts = _time_range_target_filters(
         form_data,
         temporal_filters,
         time_range,
@@ -1388,6 +1394,12 @@ def merge_extra_form_data(  # noqa: C901
             time_range,
             chart_has_granularity_sqla,
         )
+    if insert_filters:
+        for position, column in enumerate(inserts):
+            # First, ahead of the chart's own filters, as the factory adds them.
+            adhoc_filters.insert(
+                position, _create_temporal_filter(column, cast(str, time_range))
+            )
 
     if (
         not temporal_filters
@@ -1405,6 +1417,7 @@ def merge_extra_filters(  # noqa: C901
     form_data: dict[str, Any],
     datasource: Any = None,
     chart_form_data: dict[str, Any] | None = None,
+    insert_filters: bool = False,
 ) -> None:
     # extra_filters are temporary/contextual filters (using the legacy constructs)
     # that are external to the slice definition. We use those for dynamic
@@ -1413,7 +1426,7 @@ def merge_extra_filters(  # noqa: C901
     form_data.setdefault("applied_time_extras", {})
     adhoc_filters = form_data.get("adhoc_filters", [])
     form_data["adhoc_filters"] = adhoc_filters
-    merge_extra_form_data(form_data, datasource, chart_form_data)
+    merge_extra_form_data(form_data, datasource, chart_form_data, insert_filters)
     if "extra_filters" in form_data:
         # __form and __to are special extra_filters that target time
         # boundaries. The rest of extra_filters are simple

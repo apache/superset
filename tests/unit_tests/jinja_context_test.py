@@ -17,6 +17,8 @@
 # pylint: disable=invalid-name, unused-argument
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -4255,6 +4257,60 @@ def test_get_time_filter_for_a_saved_chart_in_dashboard_context() -> None:
     with current_app.test_request_context(method="GET"):
         g.form_data = _time_scope_request_body()
         cache = ExtraCache(database=database, table=table)
+        assert cache.get_time_filter("created_at").time_range == (
+            "2000-01-01 : 2001-01-01"
+        )
+
+
+def _request_without_an_axis_filter() -> dict[str, Any]:
+    """A chart with a ds x-axis and no ds filter: the factory inserts one."""
+    body = _time_scope_request_body()
+    body["queries"][0]["filters"] = body["queries"][0]["filters"][1:]
+    return body
+
+
+@contextmanager
+def _chart_data_request(shape: str, body: dict[str, Any]) -> Iterator[None]:
+    """Expose a chart data request as a JSON body, a form post or on ``g``."""
+    if shape == "json":
+        with current_app.test_request_context(method="POST", json=body):
+            yield
+    elif shape == "form":
+        with current_app.test_request_context(
+            method="POST", data={"form_data": json.dumps(body)}
+        ):
+            yield
+    else:
+        with current_app.app_context():
+            g.form_data = body
+            yield
+
+
+@pytest.mark.parametrize("shape", ["json", "form", "async"])
+@pytest.mark.parametrize("remove_filter", [False, True])
+def test_time_macros_see_the_x_axis_filter_the_factory_inserts(
+    shape: str, remove_filter: bool
+) -> None:
+    """The macros find the x-axis filter the query adds, and can remove it.
+
+    For a chart with a ds x-axis and no ds filter, the query context factory
+    adds a ds filter carrying the dashboard range; the macros see it as well,
+    so ``remove_filter`` keeps it out of the outer query.
+    """
+    database, table = _time_scope_table()
+    with _chart_data_request(shape, _request_without_an_axis_filter()):
+        cache = ExtraCache(database=database, table=table)
+        assert (
+            cache.get_time_filter("ds", remove_filter=remove_filter).time_range
+            == "2004-01-01 : 2005-01-01"
+        )
+        assert cache.removed_filters == (["ds"] if remove_filter else [])
+        assert cache.applied_filters == ["ds"]
+        assert [
+            (flt["col"], flt["op"], flt["val"])
+            for flt in cache.get_filters("ds", remove_filter=remove_filter)
+        ] == [("ds", "TEMPORAL_RANGE", "2004-01-01 : 2005-01-01")]
+        # The chart's other filter keeps its own range.
         assert cache.get_time_filter("created_at").time_range == (
             "2000-01-01 : 2001-01-01"
         )
