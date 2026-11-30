@@ -133,7 +133,7 @@ class ImportChartsCommand(ImportModelsCommand):
 
         # import charts with the correct parent ref
         # Per-chart query_context synthesis outcome, for operator visibility of a
-        # bulk import (FR-007): how many charts were made queryable, left as-is,
+        # bulk import: how many charts were made queryable, left as-is,
         # or classified non-derivable. Logged as a one-line summary below.
         n_queryable = 0
         n_preserved = 0

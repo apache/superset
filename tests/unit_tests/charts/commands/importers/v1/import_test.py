@@ -550,7 +550,7 @@ def test_import_chart_synthesizes_query_context(
     mocker: MockerFixture, session_with_schema: Session
 ) -> None:
     """
-    #33615 / F1-T2: importing a derivable chart that arrives WITHOUT a
+    #33615: importing a derivable chart that arrives WITHOUT a
     query_context persists a synthesized one naming the resolved datasource.
     """
     mocker.patch.object(security_manager, "can_access", return_value=True)
@@ -567,10 +567,10 @@ def test_import_chart_synthesizes_query_context(
 
     chart = import_chart(config)
 
-    # --- RED anchor: a synthesized context is persisted (FR-001) ---
+    # --- a synthesized context is persisted ---
     assert chart.query_context is not None
     query_context = json.loads(chart.query_context)
-    # --- RED anchor: datasource taken from resolved id, not params (RISK-T02) ---
+    # --- datasource taken from resolved id, not params ---
     assert query_context["datasource"] == {"id": 1, "type": "table"}
     assert query_context["queries"][0]["metrics"] == ["count"]
 
@@ -579,7 +579,7 @@ def test_import_chart_preserves_existing_query_context(
     mocker: MockerFixture, session_with_schema: Session
 ) -> None:
     """
-    FR-006 / INV-3: an imported chart that already carries a query_context is
+    An imported chart that already carries a query_context is
     left untouched — synthesis is non-destructive (absent-guard).
 
     The chart is a *derivable* viz (``table`` with metrics/groupby) carrying a
@@ -608,7 +608,7 @@ def test_import_chart_preserves_existing_query_context(
 
     chart = import_chart(config)
 
-    # --- RED anchor: existing context is preserved verbatim (idempotent) ---
+    # --- existing context is preserved verbatim (idempotent) ---
     assert chart.query_context is not None
     assert json.loads(chart.query_context) == json.loads(original_query_context)
 
@@ -683,7 +683,7 @@ def test_import_non_derivable_chart_leaves_query_context_null(
     mocker: MockerFixture, session_with_schema: Session
 ) -> None:
     """
-    FR-003: a non-derivable chart (datasource-less viz) imports with a NULL
+    A non-derivable chart (datasource-less viz) imports with a NULL
     query_context — no fabricated context, and no crash.
     """
     mocker.patch.object(security_manager, "can_access", return_value=True)
@@ -697,7 +697,7 @@ def test_import_non_derivable_chart_leaves_query_context_null(
 
     chart = import_chart(config)
 
-    # --- RED anchor: honest-fail leaves NULL, import still succeeds (FR-003) ---
+    # --- honest-fail leaves NULL, import still succeeds ---
     assert chart.query_context is None
 
 

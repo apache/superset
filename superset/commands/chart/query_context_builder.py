@@ -62,7 +62,7 @@ non-empty value means the live chart applies an override (a native filter, a
 time-grain, a time range) the generic builder does not reproduce.
 
 The datasource is taken from the importer-resolved id/type **only**, never from
-``params`` (ADR-014 authz/RLS): the synthesized context names the same real
+``params`` (authz/RLS): the synthesized context names the same real
 datasource the authz layer vets at read time.
 """
 
@@ -76,8 +76,8 @@ from superset.common.form_data_query_context import (
 from superset.utils.date_parser import is_no_time_range
 
 # Datasource-less viz types render static/markdown content rather than a
-# datasource-backed query; a NULL query_context is the *correct* state for them
-# (FR-003), not a bug. Kept as a small, explicit, conservatively-expanded set.
+# datasource-backed query; a NULL query_context is the *correct* state for them,
+# not a bug. Kept as a small, explicit, conservatively-expanded set.
 # NOTE: `handlebars` is deliberately NOT here — it renders a template over query
 # results and issues a real datasource-backed query, so it must stay on the
 # derivable path.
@@ -196,20 +196,20 @@ def build_query_context_config(
     :param params: the chart's viz form-data (a dict at ``import_chart`` time).
     :param viz_type: the chart's viz type (classification + builder input).
     :param datasource_id: the importer-resolved datasource id. **Datasource is
-        taken from this argument only, never from ``params`` (ADR-014 / RISK-T02)**
+        taken from this argument only, never from ``params``**
         so the synthesized context names the same real datasource the authz layer
         vets at read time.
     :param datasource_type: the datasource type — ``"table"`` on import.
     :returns: a ``query_context`` payload dict (the shape
         ``ChartDataQueryContextSchema`` loads), or ``None`` when the chart is
-        non-derivable (FR-003): no datasource, a datasource-less viz type, a viz
+        non-derivable: no datasource, a datasource-less viz type, a viz
         type the canonical builder has no explicit adapter for, a chart carrying
         dashboard-context filters, or a form-data shape the canonical builder
         produces no query for. Never returns a fabricated/invalid context.
     """
     params = params or {}
 
-    # FR-003 non-derivable classification — return None, importer leaves NULL.
+    # Non-derivable classification — return None, importer leaves NULL.
     if not datasource_id or viz_type in _NON_DATASOURCE_VIZ:
         return None
 
@@ -226,7 +226,7 @@ def build_query_context_config(
         return None
 
     # The datasource is the importer-resolved id/type only; overwrite any
-    # datasource carried in params and never trust it (ADR-014). The exported
+    # datasource carried in params and never trust it. The exported
     # ``slice_id`` is dropped here so the synthesized context — which embeds the
     # form data — cannot bind to an unrelated local chart that happens to share
     # that id; the local slice is bound by the caller once the row's id is known.

@@ -335,7 +335,7 @@ class TestImportChartsCommand(SupersetTestCase):
         self, mock_add_permissions, sm_g, utils_g
     ) -> None:
         """
-        #33615 / F3-T1 (import side): a derivable chart imported WITHOUT a
+        #33615 (import side): a derivable chart imported WITHOUT a
         query_context persists a synthesized one naming the resolved datasource.
         """
         sm_g.user = utils_g.user = security_manager.find_user("admin")
@@ -358,10 +358,10 @@ class TestImportChartsCommand(SupersetTestCase):
         ImportChartsCommand(contents, overwrite=True).run()
 
         chart: Slice = db.session.query(Slice).filter_by(uuid=derivable["uuid"]).one()
-        # --- RED anchor: synthesis persisted a non-null context (FR-001) ---
+        # --- synthesis persisted a non-null context ---
         assert chart.query_context is not None
         query_context = json.loads(chart.query_context)
-        # --- RED anchor: datasource fidelity — resolved id, not params (RISK-T02) ---
+        # --- datasource fidelity — resolved id, not params ---
         assert query_context["datasource"] == {
             "id": chart.datasource_id,
             "type": "table",
@@ -384,7 +384,7 @@ class TestImportChartsCommand(SupersetTestCase):
         self, mock_add_permissions, sm_g, utils_g
     ) -> None:
         """
-        FR-006 / INV-3: an imported chart that already has a query_context keeps
+        An imported chart that already has a query_context keeps
         it (only the datasource is remapped) — synthesis never clobbers it.
         """
         sm_g.user = utils_g.user = security_manager.find_user("admin")
@@ -400,7 +400,7 @@ class TestImportChartsCommand(SupersetTestCase):
         chart: Slice = (
             db.session.query(Slice).filter_by(uuid=chart_config["uuid"]).one()
         )
-        # --- RED anchor: context still present; datasource remapped, not resynthesized
+        # --- context still present; datasource remapped, not resynthesized
         assert chart.query_context is not None
         query_context = json.loads(chart.query_context)
         assert query_context["datasource"]["id"] == chart.datasource_id
@@ -422,7 +422,7 @@ class TestImportChartsCommand(SupersetTestCase):
         self, mock_add_permissions, sm_g, utils_g
     ) -> None:
         """
-        F3-T4 / FR-003 / FR-004 / RISK-T03: a bundle mixing a derivable chart and
+        A bundle mixing a derivable chart and
         a non-derivable (markup) chart imports fully — the derivable one becomes
         queryable, the markup one keeps a NULL context, and the bundle does not
         abort.
@@ -449,7 +449,7 @@ class TestImportChartsCommand(SupersetTestCase):
         # scalar rather than a list, so the form-data builder blows up mid-import.
         # The per-chart ``except`` in ``_synthesize_query_context_if_absent`` must
         # isolate it so the bundle still imports and only this chart stays NULL
-        # (bundle-isolation guarantee, FR-004 / #33615 review).
+        # (bundle-isolation guarantee, #33615 review).
         raising = copy.deepcopy(chart_config)
         raising["uuid"] = "aaaaaaaa-0000-0000-0000-000000000012"
         raising["slice_name"] = "Raising chart"
@@ -467,7 +467,7 @@ class TestImportChartsCommand(SupersetTestCase):
             "charts/markup_chart.yaml": yaml.safe_dump(markup),
             "charts/raising_chart.yaml": yaml.safe_dump(raising),
         }
-        # --- RED anchor: mixed bundle imports without raising (FR-004) ---
+        # --- mixed bundle imports without raising ---
         ImportChartsCommand(contents, overwrite=True).run()
 
         derivable_chart: Slice = (
@@ -479,8 +479,8 @@ class TestImportChartsCommand(SupersetTestCase):
         raising_chart: Slice = (
             db.session.query(Slice).filter_by(uuid=raising["uuid"]).one()
         )
-        # --- RED anchor: derivable → context; non-derivable & raising → NULL,
-        # and the raising chart did not abort the bundle (FR-003 / FR-004) ---
+        # --- derivable → context; non-derivable & raising → NULL,
+        # and the raising chart did not abort the bundle ---
         assert derivable_chart.query_context is not None
         assert markup_chart.query_context is None
         assert raising_chart.query_context is None

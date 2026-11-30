@@ -2201,9 +2201,9 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
     GET ``/data/`` assertions actually run. They exercise the REAL read/authz/RLS
     path (get_data -> ChartDataCommand.validate() -> raise_for_access) on a chart
     whose query_context was produced by ``build_query_context_config`` -- the
-    same helper the importer runs (ADR-013/014); the verifier is NOT mocked. They
-    are the api-side counterpart of the importer round-trip (F3-T1),
-    baseline-equivalence (F3-T2), and security (F3-T3) tasks.
+    same helper the importer runs; the verifier is NOT mocked. They
+    are the api-side counterpart of the importer round-trip,
+    baseline-equivalence, and security tasks.
     """
 
     #: params equivalent to the "Genders" chart's saved viz form-data.
@@ -2219,7 +2219,7 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_synthesized_query_context_returns_data(self):
         """
-        F3-T1 (read side) / FR-001: a chart whose query_context was synthesized
+        A chart whose query_context was synthesized
         from its params returns HTTP 200 with rows on first `/data/` read —
         NOT the legacy 400 "no query context saved".
         """
@@ -2233,17 +2233,17 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
 
         rv = self.get_assert_metric(f"api/v1/chart/{chart.id}/data/", "get_data")
 
-        # --- RED anchor: synthesized context yields 200 + rows (FR-001 AC-01) ---
+        # --- synthesized context yields 200 + rows ---
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
-        assert "message" not in data  # legacy 400 body absent (FR-001 AC-02)
+        assert "message" not in data  # legacy 400 body absent
         assert data["result"][0]["status"] == "success"
         assert data["result"][0]["rowcount"] == 2
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_synthesized_context_matches_resaved_baseline(self):
         """
-        F3-T2 / FR-002 / FR-005: the synthesized context yields a `/data/`
+        The synthesized context yields a `/data/`
         payload equivalent to a hand-saved (Explore-style) baseline context for
         the same chart.
         """
@@ -2295,10 +2295,10 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
             ).data.decode("utf-8")
         )
 
-        # --- RED anchor: equivalent row data to the saved baseline (FR-002) ---
+        # --- equivalent row data to the saved baseline ---
         # Compared order-insensitively: the synthesized context sorts by the
         # metric (order_desc), while the hand-saved baseline leaves orderby
-        # empty, so the two return the same rows in a different order. FR-002 is
+        # empty, so the two return the same rows in a different order. The check is
         # about row-data equivalence, not row ordering, so the per-row sums must
         # still match exactly.
         imported_rows = sorted(
@@ -2312,7 +2312,7 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_synthesized_context_datasource_fidelity(self):
         """
-        F3-T3 SEC-T4 / RISK-T02 / ADR-014: the synthesized context names the
+        The synthesized context names the
         chart's resolved datasource id/type — never one inferred from params.
         """
         chart = db.session.query(Slice).filter_by(slice_name="Genders").one()
@@ -2322,14 +2322,14 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
             params, "table", chart.table.id, "table"
         )
 
-        # --- RED anchor: datasource = resolved id/type only (SEC-T4) ---
+        # --- datasource = resolved id/type only ---
         assert synthesized is not None
         assert synthesized["datasource"] == {"id": chart.table.id, "type": "table"}
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_synthesized_context_denies_unauthorized_datasource(self):
         """
-        F3-T3 SEC-T1 / NFR-SEC-01: a user WITHOUT access to the synthesized
+        A user WITHOUT access to the synthesized
         context's datasource is denied by the real `raise_for_access` path — no
         data is returned. The synthesized context does not relax authz.
         """
@@ -2344,8 +2344,8 @@ class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
         self.login(GAMMA_USERNAME)
         rv = self.get_assert_metric(f"api/v1/chart/{chart.id}/data/", "get_data")
 
-        # --- RED anchor: a restricted user is DENIED — no data reachable via the
-        # synthesized context (NFR-SEC-01). Gamma cannot read the "Genders" chart,
+        # --- a restricted user is DENIED — no data reachable via the
+        # synthesized context. Gamma cannot read the "Genders" chart,
         # so the GET-by-pk path denies at the chart-access gate (404) before it
         # reaches the datasource-access gate (403); either way the user is denied
         # and no query result is returned. The synthesized context never relaxes

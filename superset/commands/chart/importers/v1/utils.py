@@ -169,9 +169,9 @@ def _synthesize_query_context_if_absent(config: dict[str, Any]) -> bool:
     """
     Synthesize a ``query_context`` for an imported chart that arrives without
     one, so the first ``GET /api/v1/chart/{pk}/data/`` returns data instead of
-    HTTP 400 "Chart has no query context saved" (issue #33615, ADR-013). Guarded
-    on an ABSENT context so an existing/remapped one is never overwritten
-    (FR-006); mutates ``config`` in place and returns whether it synthesized one.
+    HTTP 400 "Chart has no query context saved" (issue #33615). Guarded
+    on an ABSENT context so an existing/remapped one is never overwritten;
+    mutates ``config`` in place and returns whether it synthesized one.
 
     The context is derived from the chart's (migrated) ``params`` + the
     importer-resolved datasource by the canonical server-side form-data builder
@@ -179,10 +179,10 @@ def _synthesize_query_context_if_absent(config: dict[str, Any]) -> bool:
     the same mapping the read path, the Excel export and the MCP service use),
     so it reproduces the chart's real ``buildQuery`` output rather than an
     approximation. The datasource is the importer-resolved id/type ONLY, never a
-    value carried in params (ADR-014 authz/RLS), and the exported ``slice_id`` is
+    value carried in params (authz/RLS), and the exported ``slice_id`` is
     dropped so the context binds to no foreign chart (the new row's own id is
     bound afterwards by ``_bind_synthesized_slice_id``). A per-chart derivation
-    error must never abort the bundle (RISK-T03 / FR-004).
+    error must never abort the bundle.
     """
     if config.get("query_context"):
         return False
