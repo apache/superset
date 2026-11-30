@@ -1397,8 +1397,14 @@ class ChartDataDatasourceSchema(Schema):
         metadata={"description": "Datasource id or uuid"},
         required=True,
     )
+    # ``type`` is required for the same reason ``id`` is: the query context
+    # factory resolves the datasource with ``DatasourceType(datasource["type"])``,
+    # so a payload without it cannot be built. Declaring it required makes
+    # schema.load() raise a ValidationError (HTTP 400) instead of letting the
+    # post_load hook raise a raw KeyError (HTTP 500).
     type = fields.String(
         metadata={"description": "Datasource type"},
+        required=True,
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
 
