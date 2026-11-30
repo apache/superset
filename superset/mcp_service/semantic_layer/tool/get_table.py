@@ -813,6 +813,7 @@ async def _get_table(
         return SemanticLayerError.create(
             error=configuration_recovery_message(),
             error_type="SemanticViewConfigurationError",
+            error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
         )
     except (CommandException, SupersetException, SQLAlchemyError) as exc:
         error_code, public_message, error_type = public_query_error(

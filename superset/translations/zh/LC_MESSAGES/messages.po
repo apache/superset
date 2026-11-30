@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-11-26 10:45-0700\n"
+"POT-Creation-Date: 2026-11-30 09:04-0700\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -215,6 +215,14 @@ msgid "% of total"
 msgstr "总计的 %"
 
 #, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
+#, python-format
 msgid ""
 "%(column)s is an array column, which cannot be compared against the "
 "single value a transform returns. Mirrored filters on this mapping would "
@@ -261,6 +269,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%(label)s file"
 msgstr "%(label)s 文件"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid "%(name)s deleted successfully"
@@ -314,6 +326,10 @@ msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d 秒"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "数据库中不存在 %(object)s 。"
 
@@ -351,10 +367,18 @@ msgstr "%(report_type)s 计划频率超出限制。请配置每次执行最小�
 msgid "%(rows)d rows returned"
 msgstr "返回了 %(rows)d 行"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "用 %(suggestion)s 替换 \"%(undefinedParameter)s\" 吗？"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -472,6 +496,10 @@ msgid "%s aggregates(s)"
 msgstr "%s 聚合"
 
 #, python-format
+msgid "%s change(s)"
+msgstr ""
+
+#, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] "%s 张图表"
@@ -516,6 +544,10 @@ msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help.
 msgstr[0] "您无法查看 %s 个依赖资源。请联系管理员寻求帮助。"
 
 #, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
 msgid "%s field"
 msgid_plural "%s fields"
 msgstr[0] "%s 个字段"
@@ -528,6 +560,10 @@ msgstr[0] "%s 行"
 #, python-format
 msgid "%s imported"
 msgstr "已导入 %s"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -650,6 +686,14 @@ msgstr "%s 已选定"
 #, fuzzy, python-format
 msgid "%s updated"
 msgstr "上次更新 %s"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 #, python-format
 msgid "%s — click the chart to return"
@@ -1496,6 +1540,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "A-Z"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "且"
 
@@ -1705,6 +1755,9 @@ msgstr "新增注释层"
 msgid "Add another notification method"
 msgstr "添加另一种通知方式"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "在“编辑数据源”对话框中向数据集添加计算列"
 
@@ -1790,6 +1843,9 @@ msgstr ""
 msgid "Add item"
 msgstr "添加项目"
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr "新增指标"
 
@@ -1866,6 +1922,11 @@ msgstr "已添加"
 #, python-format
 msgid "Added %s '%s'"
 msgstr "已添加 %s '%s'"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
 
 #, python-format
 msgid "Added '%s' dimension"
@@ -2186,6 +2247,13 @@ msgstr "所有筛选器"
 msgid "All groupable columns"
 msgstr "所有可分组的列"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "所有面板"
 
@@ -2484,6 +2552,10 @@ msgstr "获取编辑器值时出错：%s"
 
 msgid "An error occurred while fetching function names."
 msgstr "获取函数名称时出错。"
+
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
 
 #, python-format
 msgid "An error occurred while fetching row level security subject values: %s"
@@ -2861,12 +2933,18 @@ msgid ""
 "to target specific components."
 msgstr "将自定义CSS应用于看板。使用类名或元素选择器来定位特定组件。"
 
+msgid "Apply date filter to children"
+msgstr ""
+
 #, fuzzy
 msgid "Apply filters"
 msgstr "应用筛选器"
 
 msgid "Apply metrics on"
 msgstr "应用指标到"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "四月"
@@ -2943,6 +3021,9 @@ msgstr "确实要删除选定的 %s 吗？"
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "确实要删除选定的注释吗？"
+
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "确实要删除所选图表吗？"
@@ -3042,6 +3123,9 @@ msgstr "箭头"
 
 #, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
+msgstr ""
+
+msgid "Ask the chat to add widgets to it."
 msgstr ""
 
 msgid "Assign a set of parameters as"
@@ -3196,6 +3280,9 @@ msgstr "返回"
 
 msgid "Back to all"
 msgstr "返回到列表"
+
+msgid "Back to current"
+msgstr ""
 
 msgid "Back to sign in"
 msgstr "返回登录页"
@@ -3751,6 +3838,24 @@ msgstr "无法在默认文件夹中嵌套文件夹"
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "无法解析时间字符串[%(human_readable)s]"
 
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
+
 msgid "Captcha"
 msgstr "验证码"
 
@@ -3907,12 +4012,21 @@ msgstr "修改人"
 msgid "Changed color palette"
 msgstr "已修改调色板"
 
+msgid "Changed details"
+msgstr ""
+
 #, python-format
 msgid "Changed filter on '%s'"
 msgstr "已修改'%s'的筛选器"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
 msgstr "修改时间"
+
+msgid "Changed settings"
+msgstr ""
 
 msgid "Changed the time range"
 msgstr "已修改时间范围"
@@ -3945,6 +4059,9 @@ msgstr "更改这些设置将影响使用此数据集的所有图表，包括其
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "无法修改该看板"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "禁止更改此图表"
@@ -3982,6 +4099,9 @@ msgstr "禁止更改此任务"
 
 msgid "Changing this theme is forbidden"
 msgstr "禁止更改此主题"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 #, fuzzy
 msgid "Character to interpret as decimal point"
@@ -4280,6 +4400,9 @@ msgstr "从现有看板筛选器中选择，并选取一个值来细化您的报
 msgid "Choose how many X-Axis labels to show"
 msgstr "选择显示多少个X轴标签"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 #, fuzzy
 msgid "Choose index column"
 msgstr "索引字段"
@@ -4311,9 +4434,32 @@ msgstr "选择工作表名称"
 msgid "Choose the annotation layer type"
 msgstr "选择注释层类型"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 #, fuzzy
 msgid "Choose the format for legend values"
 msgstr "选择图例值的格式"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 #, fuzzy
 msgid "Choose the position of the legend"
@@ -5282,6 +5428,11 @@ msgstr ""
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "不能连接到数据库\"%(database)s\""
 
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
+
 msgid "Could not fetch all saved charts"
 msgstr "无法获取所有保存的图表"
 
@@ -5349,6 +5500,10 @@ msgid ""
 "Could not verify which dimensions are compatible. All dimensions are "
 "shown."
 msgstr "无法校验兼容的维度。将展示全部维度。"
+
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
 
 msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
@@ -5811,6 +5966,9 @@ msgstr "看板图表自定义项无法更新。"
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "看板颜色配置无法更新。"
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "看板无法被删除。"
@@ -6326,6 +6484,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "选中筛选器具有默认值时，必须设置默认值"
 
@@ -6495,6 +6656,12 @@ msgstr "删除全部令牌"
 msgid "Delete annotation"
 msgstr "删除注释"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 msgid "Delete component"
 msgstr "删除组件"
 
@@ -6569,6 +6736,11 @@ msgstr[0] "删除了 %(num)d 个注释"
 msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "删除了 %(num)d 个注释层"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6743,6 +6915,9 @@ msgstr "使用设计"
 
 msgid "Detach or delete them first."
 msgstr "请先分离或删除它们。"
+
+msgid "Detail fields"
+msgstr ""
 
 #, fuzzy
 msgid "Details"
@@ -7060,6 +7235,15 @@ msgstr "草稿"
 msgid "Draft dashboard access"
 msgstr ""
 
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
+msgstr ""
+
 #, python-format
 msgid "Drag %s folder"
 msgstr "拖动%s文件夹"
@@ -7154,6 +7338,9 @@ msgstr[0] "将列/指标放在此处或单击"
 #, fuzzy
 msgid "Drop a temporal column here or click"
 msgstr "将时间列拖放到此处或单击"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "将列/指标拖放到此处或单击"
@@ -7295,6 +7482,9 @@ msgstr "错误"
 msgid "ERROR: %s"
 msgstr "错误：%s"
 
+msgid "Each level needs an id_column"
+msgstr ""
+
 msgid "Each metric's own"
 msgstr "各指标自身"
 
@@ -7366,6 +7556,9 @@ msgstr "编辑注释层"
 msgid "Edit annotation layer properties"
 msgstr "编辑注释图层属性"
 
+msgid "Edit canvas"
+msgstr ""
+
 #, fuzzy
 msgid "Edit chart"
 msgstr "编辑图表"
@@ -7432,6 +7625,14 @@ msgstr "可编辑"
 
 msgid "Edited"
 msgstr "已编辑"
+
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+
+msgid "Edited widget content"
+msgstr ""
 
 msgid "Editing 1 filter:"
 msgstr "编辑1个筛选条件："
@@ -8084,6 +8285,9 @@ msgstr "展开JSON"
 msgid "Expand all"
 msgstr "全部展开"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "展开数据面板"
 
@@ -8095,6 +8299,10 @@ msgstr "展开行以编辑"
 
 msgid "Expand settings"
 msgstr "展开设置"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 msgid "Expected geographic query data to be a list of records"
 msgstr "地理查询数据应为记录列表"
@@ -8140,6 +8348,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "探索"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "在数据探索视图中探索结果集"
@@ -9526,6 +9737,9 @@ msgstr "如何显示时间偏移：作为单独的行显示；作为主时间序
 msgid "Huge"
 msgstr "巨大"
 
+msgid "ID column"
+msgstr ""
+
 msgid "ISO 3166-2"
 msgstr "ISO 3166-2"
 
@@ -9870,6 +10084,9 @@ msgstr "间隔结束列"
 msgid "Interval bounds"
 msgstr "区间边界"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "间隔颜色"
 
@@ -9908,6 +10125,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 #, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
 msgstr "临时指标 %(label)s 无效：缺少 `expressionType`"
@@ -9921,6 +10141,10 @@ msgstr "无效证书"
 
 msgid "Invalid color"
 msgstr "无效颜色"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -10141,6 +10365,9 @@ msgstr "Issue 1000 - 数据集太大，无法进行查询。"
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Issue 1001 - 数据库负载异常。"
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -10569,6 +10796,27 @@ msgstr "小于等于 (<=)"
 msgid "Less than (<)"
 msgstr "小于（<）"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 msgid "Liberty (OpenFreeMap)"
@@ -10697,6 +10945,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "已复制！"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "列表"
 
@@ -10766,6 +11021,10 @@ msgstr "已从语义缓存加载"
 
 msgid "Loading"
 msgstr "加载中"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 msgid "Loading dependent semantic views"
 msgstr "正在加载依赖的语义视图"
@@ -11115,6 +11374,9 @@ msgstr "上界应大于下界"
 msgid "Max bound should be greater than target value"
 msgstr "上界应大于目标值"
 
+msgid "Max from metric"
+msgstr ""
+
 #, fuzzy
 msgid "Max value"
 msgstr "最大值"
@@ -11166,8 +11428,10 @@ msgstr "圆的最大半径尺寸，以像素为单位。随着缩放级别的变
 msgid "Maximum value"
 msgstr "最大值"
 
-msgid "Maximum value on the gauge axis"
-msgstr "量规轴上的最大值"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -11419,6 +11683,9 @@ msgstr "下界应小于上界"
 msgid "Min bound should be smaller than target value"
 msgstr "下界应小于目标值"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "最小周期"
 
@@ -11492,8 +11759,10 @@ msgstr "最小值"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "在图形上显示标签的最小值。"
 
-msgid "Minimum value on the gauge axis"
-msgstr "量规轴上的最小值"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "路径的最小宽度大小，以像素或米为单位。"
@@ -11621,6 +11890,12 @@ msgstr "将映射移至此列 →"
 msgid "Move only"
 msgstr "仅移动"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 #, python-format
 msgid "Moved %s '%s'"
 msgstr "已移动 %s“%s”"
@@ -11726,6 +12001,9 @@ msgstr "数字"
 msgid "Name"
 msgstr "名称"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "需要名称"
 
@@ -11753,6 +12031,9 @@ msgstr "目标节点名称"
 #, fuzzy
 msgid "Name of your tag"
 msgstr "标签的名称"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -11861,6 +12142,14 @@ msgstr ""
 
 msgid "No"
 msgstr "否"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -12290,6 +12579,10 @@ msgstr "不在"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "以下列不在此数据集中，因此查看者不会看到：%s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "非空"
 
@@ -12307,6 +12600,9 @@ msgstr "不是最新的"
 
 msgid "Nothing here yet"
 msgstr "这里还没有内容"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "无触发"
@@ -12703,6 +12999,12 @@ msgstr "运算符"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "未定义聚合器的运算符：%(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -12728,9 +13030,26 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
+msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr "用于缩放每个点大小的可选指标。点面积在最小和最大点大小之间线性缩放。"
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "数据列的可选名称"
@@ -13272,6 +13591,9 @@ msgstr "每个序列的像素高度"
 msgid "Pixels"
 msgstr "像素"
 
+msgid "Placements you edited were changed since your revision."
+msgstr ""
+
 msgid "Plain"
 msgstr "平铺"
 
@@ -13421,6 +13743,9 @@ msgstr "垂直地绘制数据中每一行的单个指标，并将它们链接成
 
 msgid "Plugins"
 msgstr "插件"
+
+msgid "Plural name"
+msgstr ""
 
 msgid "Point Cluster Map"
 msgstr "点簇地图"
@@ -13818,6 +14143,10 @@ msgstr "范围类型"
 msgid "Ranges"
 msgstr "范围"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "排名"
 
@@ -13857,8 +14186,21 @@ msgstr ""
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 msgid "Rearranged layout"
 msgstr "已调整布局"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 msgid ""
 "Rebase each series to its percent change from a baseline point, like the "
@@ -13898,6 +14240,9 @@ msgstr "长方形"
 #, fuzzy
 msgid "Recurring (every)"
 msgstr "重复（每）"
+
+msgid "Redo"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -14067,6 +14412,13 @@ msgstr "删除分组"
 msgid "Remove item"
 msgstr "删除项"
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 msgid "Remove mapping"
 msgstr "移除映射"
 
@@ -14082,9 +14434,20 @@ msgstr "从日志中删除查询"
 msgid "Remove sheet"
 msgstr "删除工作表"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 #, python-format
 msgid "Removed %s '%s'"
 msgstr "已移除 %s“%s”"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
 
 #, python-format
 msgid "Removed '%s' dimension"
@@ -14123,6 +14486,10 @@ msgstr "重命名选项卡"
 
 msgid "Renamed chart"
 msgstr "已重命名图表"
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -14418,6 +14785,13 @@ msgstr "重置您的 %(app_name)s 密码"
 msgid "Resize"
 msgstr "调整大小"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -14442,6 +14816,22 @@ msgid "Restore this version?"
 msgstr "恢复此版本？"
 
 #, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
+#, python-format
 msgid "Restored to '%s' version"
 msgstr "已恢复到“%s”版本"
 
@@ -14453,6 +14843,10 @@ msgid "Restored version"
 msgstr "已恢复的版本"
 
 #, python-format
+msgid "Restored version %s"
+msgstr ""
+
+#, python-format
 msgid "Restored version · %s"
 msgstr "已恢复的版本 · %s"
 
@@ -14460,6 +14854,11 @@ msgid ""
 "Restoring creates a new version. Your existing version history will not "
 "be lost."
 msgstr "恢复操作会创建一个新版本。您现有的版本历史不会丢失。"
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -14678,6 +15077,12 @@ msgstr "行（垂直布局）"
 
 msgid "Rows per page, 0 means no pagination"
 msgstr "每页行数，0 表示没有分页"
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
 
 msgid "Rows subtotal position"
 msgstr "行小计的位置"
@@ -15035,6 +15440,13 @@ msgid "Saved query parameters are invalid."
 msgstr "保存的查询参数无效"
 
 msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
+msgid ""
 "Saved semantic selections use an older identity format. Reset and "
 "explicitly reselect the metrics and dimensions, then save the chart. "
 "Display titles cannot be recovered automatically. For API requests, "
@@ -15043,6 +15455,9 @@ msgid ""
 msgstr ""
 "已保存的语义选择使用旧版标识格式。请重置并重新明确选择指标和维度，然后保存图表。无法自动恢复显示标题。对于 API 请求，请选择当前成员 "
 "ID，并提供数据源元数据或 MCP list_metrics 返回的 semantic_selection_version。"
+
+msgid "Saving your changes…"
+msgstr ""
 
 msgid "Saving..."
 msgstr "保存中..."
@@ -16315,6 +16730,9 @@ msgstr "显示坐标轴上的主刻度。"
 msgid "Show the numbers along the value axis."
 msgstr "显示数值轴上的数字。"
 
+msgid "Show the published canvas"
+msgstr ""
+
 #, fuzzy
 msgid "Show total"
 msgstr "显示总计"
@@ -16542,6 +16960,9 @@ msgid ""
 "cancelled. Copy your edits, close this dialog, and reopen the dataset to "
 "reapply them."
 msgstr "您打开此数据集后，其他用户或您的另一个浏览器标签页保存了该数据集。继续保存会覆盖那些更改，因此本次保存已取消。请复制您的修改，关闭此对话框，然后重新打开数据集并重新应用修改。"
+
+msgid "Something went wrong"
+msgstr ""
 
 msgid ""
 "Something went wrong loading the dashboard. Check the dev console for "
@@ -17346,6 +17767,9 @@ msgstr "目标颜色"
 msgid "Target category"
 msgstr "目标类别"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "目标值"
 
@@ -17477,6 +17901,15 @@ msgstr "文本对齐"
 
 msgid "Text embedded in email"
 msgstr "邮件中嵌入的文本"
+
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
 
 #, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
@@ -17664,6 +18097,16 @@ msgid ""
 "version, then retry."
 msgstr ""
 
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
@@ -17740,6 +18183,10 @@ msgid ""
 msgstr ""
 "此图表配色方案可能被相关看板的自定义标签颜色覆盖。\n"
 "    请在高级设置中检查 JSON 元数据。"
+
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
 
 #, fuzzy
 msgid "The column header label"
@@ -17879,6 +18326,12 @@ msgstr "数据库已删除。"
 msgid "The database was not found."
 msgstr "未找到该数据库。"
 
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
+
 msgid "The dataset associated with this chart no longer exists"
 msgstr "与此图表关联的数据集已不存在。"
 
@@ -17959,6 +18412,9 @@ msgstr "看板的显示名称"
 
 msgid "The distance between cells, in pixels"
 msgstr "单元格之间的距离，以像素为单位"
+
+msgid "The draft changed since your revision; reload it."
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -18916,6 +19372,15 @@ msgstr "图层的可见标题"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X轴刻度的布局方式"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 #, fuzzy
 msgid "The width of the Isoline in pixels"
 msgstr "等值线的宽度（以像素为单位）"
@@ -18951,6 +19416,9 @@ msgstr "无法创建主题。"
 
 msgid "Theme could not be updated."
 msgstr "无法更新主题。"
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "主题已导入"
@@ -19118,6 +19586,10 @@ msgstr "归档时出现问题：%s"
 msgid "There was an issue cancelling the task: %s"
 msgstr "取消任务时出现问题：%s"
 
+#, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
 #, fuzzy, python-format
 msgid "There was an issue deleting %s"
 msgstr "删除时出现问题：%s"
@@ -19145,6 +19617,10 @@ msgstr "删除所选 %s 时出现问题: %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "删除所选注释时出现问题：%s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -19361,6 +19837,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr "此操作无法撤销。"
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
+
 #, python-format
 msgid ""
 "This change discards the value transform on %s. Once you save, filters on"
@@ -19379,6 +19864,10 @@ msgstr "此图表将交叉筛选应用于那些数据集包含具有相同名称
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -19420,6 +19909,11 @@ msgstr "仅此图表"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
 msgstr ""
 
 msgid ""
@@ -19631,10 +20125,19 @@ msgstr "此数据集使用了分区。不指定时间范围就列出筛选值会
 msgid "This defines the element to be plotted on the chart"
 msgstr "这定义了要在图表上绘制的元素"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 msgid ""
 "This dimension is not compatible with the current selections. Select a "
 "compatible dimension."
 msgstr "此维度与当前选择不兼容。请选择兼容的维度。"
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -19860,6 +20363,9 @@ msgid ""
 "before. Please validate them, then accept this notice or save the chart."
 msgstr "此透视表使用了旧版的表级聚合设置，该设置可能因升级前的版本不同而过时或有误。现在计算结果已修正，因此总计和小计可能与之前不同。请核对结果，然后确认此提示或保存图表。"
 
+msgid "This placement has no data binding."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -20013,6 +20519,9 @@ msgstr "不支持此可视化类型。"
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] "这是由以下因素引发的："
+
+msgid "This widget is unavailable"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -20440,11 +20949,20 @@ msgstr "转置透视图"
 msgid "Treat values as categorical."
 msgstr "将值视为分类。"
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "树状图"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "树形布局"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "树形方向"
@@ -20997,6 +21515,9 @@ msgstr "未命名的数据集"
 msgid "Untitled Query"
 msgstr "未命名的查询"
 
+msgid "Untitled canvas"
+msgstr ""
+
 msgid "Untitled chart"
 msgstr "未命名图表"
 
@@ -21008,6 +21529,9 @@ msgstr "未命名数据集"
 
 msgid "Untitled query"
 msgstr "未命名的查询"
+
+msgid "Untitled tab"
+msgstr ""
 
 msgid "Unverified"
 msgstr "未验证"
@@ -21433,6 +21957,10 @@ msgstr "在其他筛选器中选择的值将影响筛选选项，仅显示相关
 msgid "Version"
 msgstr "版本"
 
+#, python-format
+msgid "Version %s"
+msgstr ""
+
 msgid "Version history"
 msgstr "版本历史"
 
@@ -21517,6 +22045,10 @@ msgid ""
 "are defined, the dashboard is accessible to all users with appropriate "
 "datasource permissions."
 msgstr "查看者是指可以查看该看板的主体列表。如果未定义查看者，则所有具有相应数据源权限的用户均可访问该看板。"
+
+#, python-format
+msgid "Viewing %s"
+msgstr ""
 
 msgid "Viewport"
 msgstr "视口"
@@ -22091,6 +22623,21 @@ msgstr "异常值/离群值选项"
 msgid "Why do I need to create a database?"
 msgstr "为什么我需要创建一个数据库？"
 
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
 msgid "Width"
 msgstr "宽度"
 
@@ -22283,6 +22830,9 @@ msgstr "是的，取消"
 msgid "Yes, overwrite changes"
 msgstr "是的，覆盖更改"
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "您正在为 %s %ss 添加标签"
@@ -22442,6 +22992,9 @@ msgstr "您无权访问以下表：%s。"
 
 msgid "You do not have permission to access this datasource"
 msgstr "您无权访问此数据源"
+
+msgid "You do not have permission to change this layout."
+msgstr ""
 
 #, fuzzy, python-format
 msgid "You do not have permission to edit this %s"
@@ -23024,6 +23577,12 @@ msgstr "布尔类型图标"
 msgid "bottom"
 msgstr "底部"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "按钮（cmd + z）直到你保存更改。"
 
@@ -23037,6 +23596,9 @@ msgstr[0] "无法删除，因为仍有关联的 %s 个数据集。"
 
 msgid "cannot be empty"
 msgstr "不能为空"
+
+msgid "canvases"
+msgstr ""
 
 msgid "cell bar"
 msgstr "单元格栏"
@@ -23436,6 +23998,9 @@ msgstr "绿色 — 上升 / 红色 — 下降"
 msgid "greeting"
 msgstr "问候"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 msgid "header"
 msgstr "标题"
 
@@ -23610,6 +24175,9 @@ msgstr "多值类型图标"
 msgid "must have a value"
 msgstr "必填"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 #, fuzzy
 msgid "name"
 msgstr "名称"
@@ -23769,6 +24337,10 @@ msgstr "查询"
 
 msgid "query"
 msgstr "查询"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 msgid "query_context must be a JSON object"
 msgstr "query_context 必须为 JSON 对象"
@@ -23968,6 +24540,12 @@ msgstr "至"
 #, fuzzy
 msgid "top"
 msgstr "顶部"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 #, fuzzy
 msgid "undo"
