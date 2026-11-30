@@ -325,6 +325,7 @@ def test_create_semantic_view_duplicate(mocker: MockerFixture) -> None:
         "superset.commands.semantic_layer.create.SemanticViewDAO",
     )
     dao_view.validate_uniqueness.return_value = False
+    dao_view.find_twin.return_value = None
 
     mocker.patch(
         "superset.commands.semantic_layer.create.current_user_can_modify_object",
@@ -528,6 +529,7 @@ def test_create_semantic_view_duplicate_added_during_lookup(
         "superset.commands.semantic_layer.create.SemanticViewDAO"
     )
     dao.validate_uniqueness.side_effect = [True, False]
+    dao.find_twin.return_value = None
 
     with pytest.raises(SemanticViewCreateFailedError):
         CreateSemanticViewCommand(

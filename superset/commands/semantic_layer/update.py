@@ -34,7 +34,10 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticViewNotFoundError,
     SemanticViewUpdateFailedError,
 )
-from superset.commands.semantic_layer.utils import validate_configuration
+from superset.commands.semantic_layer.utils import (
+    twin_error,
+    validate_configuration,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
 from superset.exceptions import SupersetSecurityException
@@ -113,9 +116,12 @@ class UpdateSemanticViewCommand(BaseCommand):
             layer_uuid=layer_uuid,
             configuration=configuration,
         ):
-            raise ValueError(
+            raise twin_error(
+                SemanticViewDAO.find_twin(
+                    name, layer_uuid, configuration, str(self._model.uuid)
+                ),
                 f"A semantic view with name '{name}' and the same "
-                "configuration already exists in this semantic layer."
+                "configuration already exists in this semantic layer.",
             )
 
 

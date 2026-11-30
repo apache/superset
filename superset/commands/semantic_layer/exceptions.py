@@ -75,7 +75,7 @@ class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
 
     status = 422
 
-    def __init__(self, view_count: int) -> None:
+    def __init__(self, view_count: int | None = None) -> None:
         super().__init__(
             ngettext(
                 "This semantic layer still contains %(count)s semantic view. "
@@ -84,6 +84,69 @@ class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
                 "Delete them before deleting the semantic layer.",
                 view_count,
                 count=view_count,
+            )
+            if view_count is not None
+            else _(
+                "This semantic layer still contains semantic views. "
+                "Delete them before deleting the semantic layer."
+            )
+        )
+
+
+class SemanticLayerDeleteSoftDeletedViewsExistFailedError(
+    SemanticLayerDeleteViewsExistFailedError
+):
+    """Only archived semantic views remain in the layer.
+
+    Subclasses the live-views error so the API maps both to the same 422; only
+    the guidance differs, because the archived views are not in the views list.
+    """
+
+    def __init__(self, view_count: int) -> None:
+        DeleteFailedError.__init__(
+            self,
+            ngettext(
+                "This semantic layer still contains %(count)s archived semantic "
+                "view. Open Recently Archived and delete it permanently before "
+                "deleting the semantic layer.",
+                "This semantic layer still contains %(count)s archived semantic "
+                "views. Open Recently Archived and delete them permanently before "
+                "deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            ),
+        )
+
+
+class SemanticViewRestoreFailedError(CommandException):
+    status = 422
+    message = _("Semantic view could not be restored.")
+
+
+class SemanticViewLogicalDuplicateError(CommandException):
+    """Restoring would create a second live view with the same definition."""
+
+    status = 422
+    message = _(
+        "A semantic view with the same name and definition already exists in "
+        "this semantic layer. Delete or rename it before restoring this one."
+    )
+
+
+class SemanticViewSoftDeletedTwinExistsError(SemanticViewInvalidError):
+    """An archived view already holds this name and definition."""
+
+    def __init__(self, archived_uuid: str | None) -> None:
+        # Only the archived view's restore audience learns that it exists.
+        self.archived_uuid: str | None = archived_uuid
+        super().__init__(
+            str(
+                _(
+                    "An archived semantic view has the same name and definition. "
+                    "Restore it from Recently Archived, or delete it permanently."
+                )
+                if archived_uuid
+                else _("A semantic view with this name and definition already exists.")
             )
         )
 

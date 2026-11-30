@@ -72,13 +72,13 @@ def _check_view(view: SemanticView | None) -> SemanticView:
     """Authorize before disclosing metadata, without instantiating a provider."""
     if view is None:
         raise SemanticReferenceError(
-            "Semantic view reference is missing or inaccessible."
+            "Semantic view reference is missing, archived or inaccessible."
         )
     try:
         view.raise_for_access()
     except SupersetSecurityException as ex:
         raise SemanticReferenceError(
-            "Semantic view reference is missing or inaccessible."
+            "Semantic view reference is missing, archived or inaccessible."
         ) from ex
     if not view.semantic_layer or view.semantic_layer.type not in registry:
         raise SemanticReferenceError("Semantic view provider is not registered.")

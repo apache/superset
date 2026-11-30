@@ -34,7 +34,10 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticViewForbiddenError,
     SemanticViewInvalidError,
 )
-from superset.commands.semantic_layer.utils import validate_configuration
+from superset.commands.semantic_layer.utils import (
+    twin_error,
+    validate_configuration,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
 from superset.exceptions import SupersetSecurityException
@@ -154,8 +157,9 @@ class CreateSemanticViewCommand(BaseCommand):
                 )
             ) from None
 
-        # Check again after the lookup to keep the check-to-insert window short.
-        # Best effort: under REPEATABLE READ this sees the transaction's snapshot.
+        # Check again after the lookup. The check locks the layer row until the
+        # insert commits, so a concurrent create, rename or restore of the same
+        # definition, or a layer delete, waits for this one.
         self._validate_uniqueness(name, layer_uuid, configuration)
 
     @staticmethod
@@ -163,7 +167,8 @@ class CreateSemanticViewCommand(BaseCommand):
         name: str, layer_uuid: str, configuration: dict[str, Any]
     ) -> None:
         if not SemanticViewDAO.validate_uniqueness(name, layer_uuid, configuration):
-            raise ValueError(
+            raise twin_error(
+                SemanticViewDAO.find_twin(name, layer_uuid, configuration),
                 f"Semantic view '{name}' already exists for this layer"
-                " and configuration"
+                " and configuration",
             )

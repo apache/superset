@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy import func, or_
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import Query
@@ -32,6 +33,7 @@ from superset_core.semantic_layers.daos import (
 from superset import security_manager
 from superset.daos.base import BaseDAO
 from superset.extensions import db
+from superset.models.helpers import skip_visibility_filter
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.utils import json
 
@@ -92,6 +94,22 @@ class SemanticLayerDAO(BaseDAO[SemanticLayer], AbstractSemanticLayerDAO):
         return not db.session.query(query.exists()).scalar()
 
     @classmethod
+    def lock(cls, layer_uuid: Any) -> None:
+        """Lock the layer row for the rest of the transaction.
+
+        Writes that add, rename or restore a view, and the layer delete, take
+        this lock first, so they run one at a time per layer: a layer cannot be
+        deleted under a view being added, and two views with the same
+        definition cannot both become live. SQLite ignores the lock.
+        """
+        layers: sa.Table = SemanticLayer.__table__  # pylint: disable=no-member
+        db.session.execute(
+            sa.select(layers.c.uuid)
+            .where(layers.c.uuid == layer_uuid)
+            .with_for_update()
+        )
+
+    @classmethod
     def find_by_name(cls, name: str) -> SemanticLayer | None:
         """
         Find semantic layer by name.
@@ -138,6 +156,41 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         return {}
 
     @classmethod
+    def find_twin(
+        cls,
+        name: str,
+        layer_uuid: str,
+        configuration: dict[str, Any],
+        exclude_uuid: str | None = None,
+    ) -> SemanticView | None:
+        """Return a live or archived view with the same name and definition.
+
+        Archived views keep their slot, as archived datasets do, so they are
+        included. The layer row is locked first, so concurrent writes to one
+        layer check one at a time, and the candidates are read with a locking
+        read, which sees the latest committed rows even under MySQL REPEATABLE
+        READ. The configuration column is encrypted, so the comparison happens
+        in Python.
+        """
+        SemanticLayerDAO.lock(layer_uuid)
+        query: Query = db.session.query(SemanticView).filter(
+            SemanticView.name == name,
+            SemanticView.semantic_layer_uuid == layer_uuid,
+        )
+        if exclude_uuid is not None:
+            query = query.filter(SemanticView.uuid != exclude_uuid)
+        with skip_visibility_filter(db.session, SemanticView):
+            candidates: list[SemanticView] = query.with_for_update().all()
+        return next(
+            (
+                candidate
+                for candidate in candidates
+                if cls._as_configuration_dict(candidate.configuration) == configuration
+            ),
+            None,
+        )
+
+    @classmethod
     def validate_uniqueness(
         cls,
         name: str,
@@ -158,18 +211,7 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         :param configuration: Configuration dict to compare
         :return: True if unique, False otherwise
         """
-        candidates = (
-            db.session.query(SemanticView)
-            .filter(
-                SemanticView.name == name,
-                SemanticView.semantic_layer_uuid == layer_uuid,
-            )
-            .all()
-        )
-        return not any(
-            cls._as_configuration_dict(c.configuration) == configuration
-            for c in candidates
-        )
+        return cls.find_twin(name, layer_uuid, configuration) is None
 
     @classmethod
     def validate_update_uniqueness(
@@ -191,18 +233,9 @@ class SemanticViewDAO(BaseDAO[SemanticView], AbstractSemanticViewDAO):
         :param configuration: Configuration dict to compare
         :return: True if unique, False otherwise
         """
-        candidates = (
-            db.session.query(SemanticView)
-            .filter(
-                SemanticView.name == name,
-                SemanticView.semantic_layer_uuid == layer_uuid,
-                SemanticView.uuid != view_uuid,
-            )
-            .all()
-        )
-        return not any(
-            cls._as_configuration_dict(c.configuration) == configuration
-            for c in candidates
+        return (
+            cls.find_twin(name, layer_uuid, configuration, exclude_uuid=view_uuid)
+            is None
         )
 
     @staticmethod

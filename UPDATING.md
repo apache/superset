@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
+  archives it, like a dataset: it is hidden everywhere, listed in Recently
+  Archived as a "Semantic view", and can be restored by an admin or its
+  creator, or deleted permanently there or by the retention task. Charts,
+  dashboards and filters that use an archived view show an error until it is
+  restored; a purge keeps those charts and detaches them. An active alert or
+  report on the view still blocks the archive and the purge. A migration adds
+  `semantic_views.deleted_at`; downgrading it, or turning `SOFT_DELETE` off,
+  makes archived views live again for everyone who holds their access
+  permission. A semantic layer whose only views are archived cannot be deleted
+  until they are deleted permanently, which needs `SOFT_DELETE` on.
 - With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
   contains semantic views is refused with HTTP 422; previously the delete also
   permanently deleted every view in the layer. Delete the views first, as for

@@ -20,7 +20,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
 import { getItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import { useAppSelector } from 'src/views/store';
-import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
+import {
+  FeatureFlag,
+  getClientErrorObject,
+  isFeatureEnabled,
+  SupersetClient,
+} from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import {
@@ -94,7 +99,16 @@ const TYPE_LABELS: Record<ArchivedType, () => string> = {
   chart: () => t('Chart'),
   dashboard: () => t('Dashboard'),
   dataset: datasetLabel,
+  semantic_view: () => t('Semantic view'),
 };
+
+const SEMANTIC_LAYERS_FLAG = 'SEMANTIC_LAYERS' as FeatureFlag;
+
+/** Semantic views are archivable only where semantic layers are enabled. */
+const typesForEnabledFeatures = (): readonly ArchivedType[] =>
+  isFeatureEnabled(SEMANTIC_LAYERS_FLAG)
+    ? ARCHIVED_TYPES
+    : ARCHIVED_TYPES.filter(option => option !== 'semantic_view');
 
 interface ToastProps {
   addDangerToast: (msg: string) => void;
@@ -637,7 +651,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
     // let the APIs answer — the same behaviour as before this filter existed.
     // Narrowing on missing information would hide the whole page instead.
     if (!roles) {
-      return ARCHIVED_TYPES;
+      return typesForEnabledFeatures();
     }
     // A viewer whose roles resolve to NO readable type is refused by the
     // server-side shell admission with a 403 before this component ever
@@ -645,7 +659,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
     // viewers. This client-side filter exists for the partial case
     // (some-but-not-all types readable): offering a type whose API answers
     // 403 turns a permissions fact into what reads like a broken page.
-    return ARCHIVED_TYPES.filter(option =>
+    return typesForEnabledFeatures().filter(option =>
       findPermission(
         'can_read',
         ARCHIVED_TYPE_CONFIG[option].permissionResource,
