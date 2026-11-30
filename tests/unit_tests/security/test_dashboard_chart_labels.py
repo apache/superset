@@ -25,6 +25,7 @@ from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
+from superset.security.guest_token import GuestTokenResourceType, GuestUser
 from superset.security.manager import SupersetSecurityManager
 from superset.subjects.models import Subject
 
@@ -34,10 +35,14 @@ from superset.subjects.models import Subject
     "is_member,datasource_type",
     [(False, "table"), (True, "semantic_view"), (True, "table")],
 )
-def test_chart_labels_require_sql_member_chart(
+def test_chart_labels_require_member_chart(
     is_guest: bool, is_member: bool, datasource_type: str
 ) -> None:
-    """The public hook enforces its scope even without the dataset serializer."""
+    """The public hook enforces its scope even without the dataset serializer.
+
+    Semantic-view charts are labelled for guests only, and their allowlist check
+    uses no id, since the token allowlist is dataset-id space.
+    """
     chart = Slice(id=11, datasource_id=7, datasource_type=datasource_type)
     dashboard = Dashboard(id=17, slices=[chart] if is_member else [])
     manager = MagicMock(spec=SupersetSecurityManager)
@@ -45,7 +50,8 @@ def test_chart_labels_require_sql_member_chart(
     manager.can_access_chart.return_value = True
     manager._guest_token_allows_dataset.return_value = True
 
-    expected = is_member and datasource_type == "table"
+    is_table = datasource_type == "table"
+    expected = is_member and (is_table or is_guest)
     assert (
         SupersetSecurityManager.can_access_dashboard_chart_labels(
             manager, dashboard, chart, guest_dashboard_access=True
@@ -57,6 +63,37 @@ def test_chart_labels_require_sql_member_chart(
     else:
         manager.can_access_chart.assert_not_called()
         manager._guest_token_allows_dataset.assert_not_called()
+    if expected and is_guest:
+        manager._guest_token_allows_dataset.assert_called_once_with(
+            7 if is_table else None
+        )
+
+
+def test_semantic_chart_labels_fail_closed_under_guest_allowlist(
+    app_context: None,
+) -> None:
+    """A dataset allowlist naming the view's id still denies its labels."""
+    chart = Slice(id=11, datasource_id=7, datasource_type="semantic_view")
+    dashboard = Dashboard(id=17, slices=[chart])
+    guest = GuestUser(
+        {
+            "iat": 0,
+            "exp": 9999999999,
+            "user": {},
+            "resources": [{"type": GuestTokenResourceType.DASHBOARD, "id": "17"}],
+            "rls_rules": [],
+            "datasets": [7],
+        },
+        roles=[],
+    )
+    manager = object.__new__(SupersetSecurityManager)
+    with (
+        patch.object(manager, "is_guest_user", return_value=True),
+        patch.object(manager, "get_current_guest_user_if_guest", return_value=guest),
+    ):
+        assert not manager.can_access_dashboard_chart_labels(
+            dashboard, chart, guest_dashboard_access=True
+        )
 
 
 @pytest.mark.parametrize("overridden_method", ["can_access_chart", "raise_for_access"])

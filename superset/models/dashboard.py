@@ -217,6 +217,46 @@ def _dataset_display_labels(
     )
 
 
+def _saved_semantic_member_references(chart: Slice) -> set[str]:
+    """Return the member names a semantic chart's saved display controls name.
+
+    Uses the same editor-controlled display controls as dataset labels, so the
+    viewer-writable query context cannot add members. Only plain names and
+    exact column references count; adhoc expressions name no member.
+    """
+    # pylint: disable=protected-access
+    columns, metrics = SqlaTable._slice_display_references(chart)
+    names: set[str] = {
+        reference for reference in (*columns, *metrics) if isinstance(reference, str)
+    }
+    names.update(
+        name
+        for reference in columns
+        if isinstance(reference, dict) and (name := _physical_display_column(reference))
+    )
+    return names
+
+
+def _semantic_view_display_labels(view: SemanticView) -> dict[str, str]:
+    """Map a semantic view's member names to their configured labels.
+
+    Mirrors the view's full-access ``verbose_map``: a dimension's entry wins
+    over a same-named metric. Members without a configured label are omitted
+    so the client keeps its raw-name fallback.
+    """
+    labels: dict[str, str] = {
+        metric.metric_name: label
+        for metric in view.metrics
+        if (label := _configured_display_label(metric.verbose_name))
+    }
+    for column in view.columns:
+        if label := _configured_display_label(column.verbose_name):
+            labels[column.column_name] = label
+        else:
+            labels.pop(column.column_name, None)
+    return labels
+
+
 def saved_chart_display_labels(
     datasource: SqlaTable,
     chart: Slice,
@@ -600,19 +640,25 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                     datasource
                 ):
                     # Keep the dashboard lookup identity without instantiating
-                    # a provider or discovering metadata with stored credentials.
+                    # a provider or discovering metadata with stored credentials,
+                    # except for labels an embedded guest's charts already query.
                     result.append(
                         (
                             datasource,
-                            {
-                                "id": datasource.id,
-                                "type": datasource.type,
-                                "name": datasource.name,
-                                "supports_samples": datasource.supports_samples,
-                                "supports_drill_to_detail": (
-                                    datasource.supports_drill_to_detail
-                                ),
-                            },
+                            self._with_semantic_chart_display_labels(
+                                datasource,
+                                slices,
+                                {
+                                    "id": datasource.id,
+                                    "type": datasource.type,
+                                    "name": datasource.name,
+                                    "supports_samples": datasource.supports_samples,
+                                    "supports_drill_to_detail": (
+                                        datasource.supports_drill_to_detail
+                                    ),
+                                },
+                                label_access,
+                            ),
                         )
                     )
                     continue
@@ -674,7 +720,8 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
     ) -> dict[str, Any]:
         """Add display labels of this dashboard's accessible member charts.
 
-        Only SQLAlchemy datasets get ``chart_display_labels``, and only this
+        This handles SQLAlchemy datasets; inaccessible semantic views use
+        ``_with_semantic_chart_display_labels``. Only this
         dashboard's own member charts on ``datasource`` that the caller may
         access contribute, each limited to its saved dimensions and metrics.
         Nothing is taken from the request. Callers with datasource access keep
@@ -722,6 +769,76 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             }
             if chart_labels and access.allows(chart, datasource_access=False):
                 labels[str(chart.id)] = chart_labels
+        if labels:
+            payload["chart_display_labels"] = labels
+        return payload
+
+    def _with_semantic_chart_display_labels(
+        self,
+        view: SemanticView,
+        slices: set[Slice],
+        payload: dict[str, Any],
+        access: _ChartLabelAccess,
+    ) -> dict[str, Any]:
+        """Add member labels of an embedded guest's member charts on ``view``.
+
+        Runs only for callers without access to ``view``. Of those, only an
+        embedded guest can query the view through this dashboard, and only
+        while no guest row rule applies to it, so every other caller gets no
+        labels and starts no provider. Each authorized member chart contributes
+        the view's configured labels for the dimension and metric names its
+        saved display controls reference. Definitions, unreferenced members and
+        provider configuration are never added. Provider discovery runs only
+        when an authorized chart references a member, and a discovery fault
+        omits the labels rather than the chart's identity payload.
+
+        :param view: The semantic view shared by ``slices``
+        :param slices: Member charts of this dashboard on ``view``
+        :param payload: The identity-only payload, updated in place
+        :param access: This request's chart authorization for labels
+        :returns: ``payload``
+        """
+        if not security_manager.is_guest_user() or (
+            security_manager.get_guest_rls_filters(view)
+        ):
+            return payload
+
+        references: dict[str, set[str]] = {}
+        for chart in sorted(slices, key=lambda slc: slc.id or 0):
+            if (
+                chart.id is None
+                or chart.datasource_type != utils.DatasourceType.SEMANTIC_VIEW
+                or chart.datasource_id != view.id
+            ):
+                continue
+            names = _saved_semantic_member_references(chart)
+            if names and access.allows(chart, datasource_access=False):
+                references[str(chart.id)] = names
+        if not references:
+            return payload
+
+        try:
+            member_labels = _semantic_view_display_labels(view)
+        except Exception as ex:  # noqa: BLE001
+            # Exception details may contain credentials or provider URLs.
+            logger.warning(
+                "Could not read semantic view labels id=%s error=%s",
+                view.id,
+                type(ex).__name__,
+            )
+            return payload
+
+        labels = {
+            chart_id: chart_labels
+            for chart_id, names in references.items()
+            if (
+                chart_labels := {
+                    name: member_labels[name]
+                    for name in sorted(names)
+                    if name in member_labels
+                }
+            )
+        }
         if labels:
             payload["chart_display_labels"] = labels
         return payload

@@ -3119,18 +3119,21 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         need only the chart's prefetched editors and viewers. Custom checks and
         configured access bypasses retain the full chart authorization path.
 
+        Semantic-view charts are authorized for guests only: a non-guest without
+        access to the view cannot query it. The token allowlist is dataset-id
+        space, so a semantic chart under one fails closed, as chart access does.
+
         :param dashboard: The dashboard whose member chart supplies the labels
-        :param chart: A member chart on its matching SQLAlchemy dataset
+        :param chart: A member chart on its matching dataset or semantic view
         :param guest_dashboard_access: Request-local result of has_guest_access;
             callers may supply it to reuse the same dashboard decision
         :param datasource_access: Request-local result of can_access_datasource
             for this chart's dataset; False avoids repeating a failed check
         :returns: Whether the caller may receive the chart's display labels
         """
-        if (
-            chart.datasource_type != DatasourceType.TABLE
-            or chart not in dashboard.slices
-        ):
+        is_table = chart.datasource_type == DatasourceType.TABLE
+        is_semantic = chart.datasource_type == DatasourceType.SEMANTIC_VIEW
+        if not (is_table or is_semantic) or chart not in dashboard.slices:
             return False
 
         stock_chart_access = (
@@ -3139,6 +3142,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             is STOCK_RAISE_FOR_ACCESS
         )
         if not self.is_guest_user():
+            if is_semantic:
+                return False
             if (
                 datasource_access is False
                 and stock_chart_access
@@ -3154,7 +3159,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         if guest_dashboard_access is None:
             guest_dashboard_access = self.has_guest_access(dashboard)
         if not guest_dashboard_access or not self._guest_token_allows_dataset(
-            chart.datasource_id
+            chart.datasource_id if is_table else None
         ):
             return False
 

@@ -2043,3 +2043,156 @@ def test_chart_display_labels_include_explicit_tooltip_columns() -> None:
         "region": "Region",
         "metro": "Metro area",
     }
+
+
+def _semantic_chart(chart_id: int, view: SemanticView, **params: Any) -> Slice:
+    """A saved member chart on the semantic ``view``."""
+    chart: Slice = Slice(
+        id=chart_id,
+        slice_name=f"Chart {chart_id}",
+        datasource_id=view.id,
+        datasource_type="semantic_view",
+        viz_type="table",
+        params=json.dumps(params),
+    )
+    chart.semantic_view = view
+    return chart
+
+
+def test_dashboard_datasets_guest_gets_semantic_labels_for_saved_members(
+    client: Any, full_api_access: None, semantic_view: SemanticView
+) -> None:
+    """A guest sees labels for the members its charts save, and nothing else."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        call: _DatasetsCall = _get_datasets(client, dashboard)
+
+    assert call.response.status_code == 200
+    [dataset] = call.response.json["result"]
+    assert dataset["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+    assert dataset["uid"] == f"{semantic_view.id}__semantic_view"
+    for key in (*DASHBOARD_DATASET_INACCESSIBLE_FIELDS, *GUEST_REDACTED_FIELDS):
+        assert key not in dataset
+    body: str = call.response.get_data(as_text=True)
+    # Unselected members, provider identity and layer names never leak.
+    for hidden in ("Order date", "order_date", "Order count", "order_count"):
+        assert hidden not in body
+    assert "semantic_view_uid_123" not in body
+    assert "Test Layer" not in body
+
+
+@pytest.mark.parametrize(
+    "token_dashboard, allowlist",
+    [
+        pytest.param(DASHBOARD_UUID, [1], id="dataset-allowlist"),
+        pytest.param(OTHER_DASHBOARD_UUID, None, id="other-dashboard-token"),
+    ],
+)
+def test_dashboard_datasets_guest_without_view_grant_gets_no_semantic_labels(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    token_dashboard: str,
+    allowlist: list[int] | None,
+) -> None:
+    """A guest who cannot query the view gets no labels and starts no provider.
+
+    A token allowlist is dataset-id space, so a semantic chart under one fails
+    closed, as chart access does, even when the view's id is listed.
+    """
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(token_dashboard, allowlist)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+    mock_implementation.get_metrics.assert_not_called()
+
+
+def test_dashboard_datasets_guest_with_view_rls_gets_no_semantic_labels(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """Guest row rules make the view unqueryable, so it gets no labels either."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+    guest: GuestUser = _guest(DASHBOARD_UUID)
+    guest.rls = [{"dataset": None, "clause": "1 = 0"}]
+
+    with _as_guest(guest):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+
+
+def test_dashboard_datasets_guest_semantic_provider_failure_keeps_identity(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """A discovery fault omits labels but keeps the chart's identity payload."""
+    chart: Slice = _semantic_chart(12, semantic_view, groupby=["category"])
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+    mock_implementation.get_dimensions.side_effect = RuntimeError("secret://dsn")
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["name"] == "Orders View"
+    assert "chart_display_labels" not in payload
+    assert "secret" not in json.dumps(payload)
+
+
+def test_dashboard_datasets_guest_chart_without_members_starts_no_provider(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """No saved display member means no provider discovery for labels."""
+    chart: Slice = _semantic_chart(12, semantic_view)
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+    mock_implementation.get_metrics.assert_not_called()
+
+
+@pytest.mark.parametrize("can_access_datasource", [True, False])
+def test_dashboard_datasets_non_guest_semantic_labels_unchanged(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    can_access_datasource: bool,
+) -> None:
+    """Non-guests keep the full verbose map or, without access, get no labels.
+
+    A chart viewer without view access cannot query the view, so it gets no
+    member labels from this path.
+    """
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    chart.viewers = [_viewer(1)]
+    dashboard: Dashboard = Dashboard(id=17, slices=[chart])
+
+    with _as_regular_user(
+        can_access_datasource=can_access_datasource,
+        viewer_of=lambda resource: resource is chart,
+    ):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    if can_access_datasource:
+        assert payload["verbose_map"]["category"] == "Category"
+    else:
+        assert "verbose_map" not in payload
+        mock_implementation.get_dimensions.assert_not_called()
