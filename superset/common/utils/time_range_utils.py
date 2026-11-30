@@ -119,10 +119,18 @@ def get_column_types(datasource: object) -> dict[str, bool]:
     }
 
 
-# Quoted names are length-bounded so an unterminated opener cannot make the scan
-# rescan the rest of the expression from every opener (quadratic backtracking).
-_SQL_IDENTIFIER = re.compile(
-    r'"([^"]{1,255})"|`([^`]{1,255})`|\[([^\[\]]{1,255})\]|([A-Za-z_]\w{0,254})'
+# The tokens of a Custom SQL expression the axis reader understands. Quoted
+# names and identifiers are length-bounded, so no opener makes the scan rescan
+# the rest of the expression (no quadratic backtracking); text matching none of
+# them makes the columns the expression reads uncertain.
+_SQL_TOKEN = re.compile(
+    r"(?P<space>\s+)"
+    r'|"(?P<double>[^"]{1,255})"'
+    r"|`(?P<backtick>[^`]{1,255})`"
+    r"|\[(?P<bracket>[^\[\]]{1,255})\]"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]{0,254})(?![A-Za-z0-9_])"
+    r"|(?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_])"
+    r"|(?P<punctuation>[(),.+\-*/%<>=!|&:;^~])"
 )
 # A string literal, with doubled quotes as escapes; bounded like the names.
 _STRING_LITERAL = re.compile(r"'(?:[^']|''){0,4096}'")
@@ -157,25 +165,72 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
     return next(iter(found)) if found and len(found) == 1 else None
 
 
+def _tokenize(expression: str) -> list[tuple[str, str]] | None:
+    """Split an expression into (kind, text) tokens, or None if it has others."""
+    tokens: list[tuple[str, str]] = []
+    position: int = 0
+    while position < len(expression):
+        match = _SQL_TOKEN.match(expression, position)
+        if match is None:
+            return None
+        kind: str = cast(str, match.lastgroup)
+        if kind != "space":
+            tokens.append((kind, cast(str, match.group(kind))))
+        position = match.end()
+    return tokens
+
+
+def _names_no_column(tokens: list[tuple[str, str]], index: int) -> bool:
+    """Whether the name at ``index`` is a function, type or keyword."""
+    before: str = tokens[index - 1][1].casefold() if index else ""
+    after: str = tokens[index + 1][1].casefold() if index + 1 < len(tokens) else ""
+    return after in ("(", "from") or before == "as"
+
+
 def _read_datetime_columns(
     expression: str, column_types: Mapping[str, bool]
 ) -> set[str] | None:
-    """Return the datetime columns an expression names, or None on any doubt."""
+    """Return the datetime columns an expression names, or None on any doubt.
+
+    An unquoted name before ``(``, after ``AS`` or before ``FROM`` is a
+    function, type or keyword (``DATE(x)``, ``CAST(x AS date)``,
+    ``EXTRACT(year FROM x)``), not a column; when it also names a column,
+    which one the expression reads is uncertain.
+    """
+    tokens: list[tuple[str, str]] | None = _tokenize(expression)
+    if tokens is None:
+        return None
     by_fold: dict[str, list[str]] = {}
     for column_name in column_types:
         by_fold.setdefault(column_name.casefold(), []).append(column_name)
     found: set[str] = set()
-    for match in _SQL_IDENTIFIER.finditer(expression):
-        *quoted_names, bare = match.groups()
-        quoted: str | None = next((name for name in quoted_names if name), None)
-        if quoted is not None and quoted not in column_types:
-            return None
-        names: list[str] = [quoted] if quoted else by_fold.get(bare.casefold(), [])
-        if len(names) > 1:
+    for index in range(len(tokens)):
+        names: list[str] | None = _token_columns(tokens, index, column_types, by_fold)
+        if names is None or len(names) > 1:
             return None
         if names and column_types[names[0]]:
             found.add(names[0])
     return found
+
+
+def _token_columns(
+    tokens: list[tuple[str, str]],
+    index: int,
+    column_types: Mapping[str, bool],
+    by_fold: Mapping[str, list[str]],
+) -> list[str] | None:
+    """Return the columns a token may name, or None when that is uncertain."""
+    kind, text = tokens[index]
+    if kind in ("punctuation", "number"):
+        return []
+    if kind != "name":  # a quoted name names exactly one column
+        return [text] if text in column_types else None
+    if text.casefold() in ("as", "from"):
+        return []
+    names: list[str] = by_fold.get(text.casefold(), [])
+    if _names_no_column(tokens, index):
+        return None if names else []
+    return names
 
 
 def get_usable_axis_column(

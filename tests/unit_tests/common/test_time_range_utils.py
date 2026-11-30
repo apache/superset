@@ -467,3 +467,44 @@ def test_always_filter_adds_the_main_column_without_a_filter_on_it() -> None:
     assert select_time_range_filters(
         [("updated_at",)], _scope("created_at", always=True), "Last year"
     ) == ([], ["created_at", "ds"])
+
+
+_WITH_FUNCTION_NAMES: dict[str, bool] = {
+    **_COLUMNS,
+    "date": True,
+    "timestamp": True,
+    "year": True,
+    "time": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        # a function or type name that is also a column name is a doubt
+        ("DATE(country)", None),
+        ("CAST(value AS date)", None),
+        ("CAST(value AS timestamp)", None),
+        ("EXTRACT(year FROM country)", None),
+        ("TIME(value)", None),
+        ("date(created_at)", None),
+        # names the reader cannot tokenise are a doubt
+        ("COALESCE(été, created_at)", None),
+        ("COALESCE(created$at, ds)", None),
+        ("coalesce(2fa_time, ds)", None),
+        ("DATE(created_at) # day", None),
+        # function and type names that are not columns are not read
+        ("DATE(created_at)", "created_at"),
+        ("CAST(created_at AS DATETIME)", "created_at"),
+        ("EXTRACT(MONTH FROM created_at)", "created_at"),
+        ("created_at + 1", "created_at"),
+        ("created_at + INTERVAL 1.5 HOUR", "created_at"),
+        ("DATE_TRUNC('month', created_at)", "created_at"),
+    ],
+)
+def test_resolve_axis_column_reads_names_only_in_column_positions(
+    expression: str, expected: str | None
+) -> None:
+    """Function, type and keyword names are not columns; unreadable text is doubt."""
+    columns = _COLUMNS if expected else _WITH_FUNCTION_NAMES
+    assert resolve_axis_column(_sql(expression), columns) == expected
