@@ -864,6 +864,24 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
                 // Only the percent metrics are summed; the grouping, filters
                 // and ordering stay the page's.
                 metrics: ensureIsArray(percentMetrics),
+                // An interactive sort names a metric by its label. The window
+                // does not select the display metrics, so an ad hoc metric is
+                // ordered by its definition instead.
+                orderby: (queryObject.orderby ?? []).map(
+                  (orderBy): QueryFormOrderBy => {
+                    if (orderBy.length === 0) return orderBy;
+                    const [column, ascending] = orderBy;
+                    const metric =
+                      typeof column === 'string'
+                        ? ensureIsArray(queryObject.metrics).find(
+                            candidate =>
+                              typeof candidate !== 'string' &&
+                              getMetricLabel(candidate) === column,
+                          )
+                        : undefined;
+                    return [metric ?? column, ascending];
+                  },
+                ),
                 row_limit: windowRowLimit,
                 row_offset: 0,
                 post_processing: [],

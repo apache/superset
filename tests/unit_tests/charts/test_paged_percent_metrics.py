@@ -415,3 +415,25 @@ def test_samples_of_a_paged_chart_ignore_the_window(
 
     for query in payload["queries"]:
         assert query["status"] == QueryStatus.SUCCESS, query.get("error")
+
+
+def test_async_page_rejects_totals_that_are_not_window_totals(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """A worker from before this protocol runs the window query as an ordinary
+    (possibly truncated) grouped read and publishes that. The page task must
+    not divide by it and cache the result under its window-declaring key."""
+    from superset.exceptions import SupersetException
+    from superset.tasks.async_queries import _inject_contribution_totals
+
+    old_worker_read = {**paged_request(1)[2]}
+    old_worker_read.pop("is_window_totals")
+    old_context = query_context(table, [old_worker_read], force=False)
+    grouped = old_context.get_df_payload(old_context.queries[0])
+    assert len(grouped["df"].index) == ROW_LIMIT
+
+    page_task = load_serialized_query(
+        serialize_query(query_context(table, paged_request(1), force=False), 0)
+    )
+    with pytest.raises(SupersetException, match="Window totals"):
+        _inject_contribution_totals(page_task.queries[0], grouped["cache_key"])

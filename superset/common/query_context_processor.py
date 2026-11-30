@@ -130,7 +130,7 @@ def _window_rules(post_processing: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _declares_window(query: QueryObject) -> bool:
+def declares_window(query: QueryObject) -> bool:
     """Whether the query is one page of a paged "Row limit" percentage chart."""
     return bool(_window_rules(getattr(query, "post_processing", None)))
 
@@ -150,7 +150,7 @@ def _wire_window_totals(
     raw_queries = cache_values.get("queries", [])
     pages: list[int] = []
     for index, query in enumerate(queries):
-        if index == window_idx or not _declares_window(query):
+        if index == window_idx or not declares_window(query):
             continue
         raw = raw_queries[index] if index < len(raw_queries) else None
         for rule in [
@@ -205,7 +205,7 @@ def normalize_contribution_totals(
     totals_idx: int | None = None
 
     for index, query in enumerate(queries):
-        if not _declares_window(query) and any(
+        if not declares_window(query) and any(
             pp.get("operation") == "contribution"
             for pp in getattr(query, "post_processing", None) or []
         ):

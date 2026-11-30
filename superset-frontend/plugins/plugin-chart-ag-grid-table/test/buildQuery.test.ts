@@ -2409,3 +2409,32 @@ test.each([
     ),
   );
 });
+
+test('the window orders by an ad hoc display metric through its definition', () => {
+  const displayCount = {
+    expressionType: 'SQL' as const,
+    sqlExpression: 'COUNT(*)',
+    label: 'Display Count',
+  };
+  const { queries } = buildQueryUncached(
+    {
+      ...basicFormData,
+      ...pagedPercentFormData,
+      metrics: [displayCount],
+    } as TableChartFormData,
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 10,
+        sortBy: [{ key: 'Display Count', desc: true }],
+      },
+    },
+  );
+
+  const window = queries.find(query => query.is_window_totals);
+  expect(queries[0].orderby).toEqual([['Display Count', false]]);
+  // The window selects only the percent metric, so the sort carries the
+  // display metric's definition rather than a label it cannot resolve.
+  expect(window?.metrics).toEqual(['sum__num']);
+  expect(window?.orderby).toEqual([[displayCount, false]]);
+});
