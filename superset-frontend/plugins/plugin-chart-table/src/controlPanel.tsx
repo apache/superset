@@ -135,6 +135,26 @@ const allColumnsControl: typeof sharedControls.groupby = {
   rerender: ['order_by_cols'],
 };
 
+/**
+ * Under server pagination, "Row limit" percentages would be divided by the
+ * current page's total instead of the row-limited result's total, so the
+ * combination is refused until a paged denominator exists.
+ */
+const validatePagedPercentMetrics = (
+  controls: ControlStateMapping,
+  percentMetrics: unknown,
+) =>
+  isAggMode({ controls }) &&
+  Boolean(controls?.server_pagination?.value) &&
+  ensureIsArray(percentMetrics).length > 0 &&
+  (controls?.percent_metric_calculation?.value ?? 'row_limit') === 'row_limit'
+    ? [
+        t(
+          'With server pagination, percentage metrics would be calculated over the current page only. Set "Percentage metric calculation" to "All records", or turn off server pagination.',
+        ),
+      ]
+    : [];
+
 const percentMetricsControl: typeof sharedControls.metrics = {
   ...sharedControls.metrics,
   label: t('Percentage metrics'),
@@ -151,11 +171,14 @@ const percentMetricsControl: typeof sharedControls.metrics = {
     datasource,
     datasourceType: datasource?.type,
     queryMode: getQueryMode(controls),
-    externalValidationErrors: validateAggControlValues(controls, [
-      controls.groupby?.value,
-      controls.metrics?.value,
-      controlState?.value,
-    ]),
+    externalValidationErrors: [
+      ...validateAggControlValues(controls, [
+        controls.groupby?.value,
+        controls.metrics?.value,
+        controlState?.value,
+      ]),
+      ...validatePagedPercentMetrics(controls, controlState?.value),
+    ],
   }),
   rerender: ['groupby', 'metrics'],
   default: [],
@@ -189,6 +212,7 @@ const percentMetricCalculationControl: ControlConfig<'SelectControl'> = {
   ],
   visibility: isAggMode,
   renderTrigger: false,
+  rerender: ['percent_metrics'],
 };
 
 const processComparisonColumns = (columns: any[], suffix: string) =>
@@ -441,6 +465,7 @@ const config: ControlPanelConfig = {
                 'Enable server side pagination of results (experimental feature)',
               ),
               default: false,
+              rerender: ['percent_metrics'],
               shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
                 disabled: isServerPaginationUnsupported(state),

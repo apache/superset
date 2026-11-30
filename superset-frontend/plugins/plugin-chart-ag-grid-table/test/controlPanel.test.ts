@@ -420,3 +420,73 @@ test('zebra_striping defaults to false and has no visibility gate', () => {
   expect(control.config.renderTrigger).toBe(true);
   expect(control.config.visibility).toBeUndefined();
 });
+
+const PAGED_PERCENT_ERROR =
+  'With server pagination, percentage metrics would be calculated over the current page only. Set "Percentage metric calculation" to "All records", or turn off server pagination.';
+
+function percentMetricsErrors(
+  controls: Record<string, unknown>,
+  percentMetrics: unknown = ['count'],
+) {
+  const { mapStateToProps } = findControl(config, 'percent_metrics').config;
+  const props = mapStateToProps?.(
+    {
+      controls: {
+        query_mode: { value: QueryMode.Aggregate },
+        groupby: { value: ['country'] },
+        ...controls,
+      },
+    } as unknown as ControlPanelState,
+    { value: percentMetrics } as ControlState,
+  );
+  return props?.externalValidationErrors;
+}
+
+test('percent metrics are refused under server pagination in "Row limit" mode', () => {
+  expect(
+    percentMetricsErrors({
+      server_pagination: { value: true },
+      percent_metric_calculation: { value: 'row_limit' },
+    }),
+  ).toEqual([PAGED_PERCENT_ERROR]);
+  // A chart saved before the control existed has no calculation value.
+  expect(percentMetricsErrors({ server_pagination: { value: true } })).toEqual([
+    PAGED_PERCENT_ERROR,
+  ]);
+});
+
+test('percent metrics stay allowed in "All records" mode, without server pagination, or without percent metrics', () => {
+  expect(
+    percentMetricsErrors({
+      server_pagination: { value: true },
+      percent_metric_calculation: { value: 'all_records' },
+    }),
+  ).toEqual([]);
+  expect(
+    percentMetricsErrors({
+      server_pagination: { value: false },
+      percent_metric_calculation: { value: 'row_limit' },
+    }),
+  ).toEqual([]);
+  expect(
+    percentMetricsErrors({ server_pagination: { value: true } }, []),
+  ).toEqual([]);
+  expect(
+    percentMetricsErrors({
+      query_mode: { value: QueryMode.Raw },
+      server_pagination: { value: true },
+    }),
+  ).toEqual([]);
+});
+
+test('changing server pagination or the percent calculation re-validates percent metrics', () => {
+  expect(findControl(config, 'server_pagination').config.rerender).toContain(
+    'percent_metrics',
+  );
+  expect(
+    findControl(config, 'percent_metric_calculation').config.rerender,
+  ).toContain('percent_metrics');
+  expect(findControl(config, 'query_mode').config.rerender).toContain(
+    'percent_metrics',
+  );
+});

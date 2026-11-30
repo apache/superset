@@ -30,7 +30,7 @@ from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
-from superset.common.chart_data import ChartDataResultFormat
+from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
     QueryAcquisitionTiming,
@@ -136,18 +136,10 @@ def normalize_contribution_totals(
     totals_idx: int | None = None
 
     for index, query in enumerate(queries):
-        if any(
-            pp.get("operation") == "contribution"
-            for pp in getattr(query, "post_processing", None) or []
-        ):
+        if _contribution_rules(query):
             queries_needing_totals.append(index)
 
-        if (
-            totals_idx is None
-            and not query.columns
-            and query.metrics
-            and not query.post_processing
-        ):
+        if totals_idx is None and _is_contribution_totals_query(query):
             totals_idx = index
 
     if queries_needing_totals and totals_idx is not None:
@@ -157,6 +149,64 @@ def normalize_contribution_totals(
             raw_queries[totals_idx]["row_limit"] = None
 
     return queries_needing_totals, totals_idx
+
+
+def _contribution_rules(query: QueryObject) -> list[dict[str, Any]]:
+    return [
+        pp
+        for pp in getattr(query, "post_processing", None) or []
+        if pp.get("operation") == "contribution"
+    ]
+
+
+def _is_contribution_totals_query(query: QueryObject) -> bool:
+    """Whether a query can serve as the shared contribution denominator."""
+    return bool(not query.columns and query.metrics and not query.post_processing)
+
+
+# Result types whose payload runs the query's post-processing.
+_POST_PROCESSED_RESULT_TYPES = frozenset(
+    {
+        ChartDataResultType.FULL,
+        ChartDataResultType.RESULTS,
+        ChartDataResultType.POST_PROCESSED,
+    }
+)
+
+
+def validate_paged_contribution(query_context: QueryContext) -> None:
+    """Refuse percent metrics that would be computed over one page of rows.
+
+    A paged Table request (``row_offset``, or a sibling ``is_rowcount`` query)
+    with a ``contribution`` rule and no shared totals query would divide each
+    row by the sum of the current page, so the shares would be silently wrong.
+    "All records" mode sends a totals query and stays allowed, as do unpaged
+    requests, whose contribution is computed over the whole row-limited result.
+    """
+    queries = query_context.queries
+    if any(_is_contribution_totals_query(query) for query in queries):
+        return
+    paginated = any(query.is_rowcount for query in queries)
+    for query in queries:
+        result_type = query.result_type or query_context.result_type
+        if (
+            result_type in _POST_PROCESSED_RESULT_TYPES
+            # One aggregated row is 100% of itself on any page.
+            and query.columns
+            and (paginated or query.row_offset)
+            and any(
+                "contribution_totals" not in (pp.get("options") or {})
+                for pp in _contribution_rules(query)
+            )
+        ):
+            raise QueryObjectValidationError(
+                _(
+                    "With server pagination, percentage metrics would be "
+                    'calculated over the current page only. Set "Percentage '
+                    'metric calculation" to "All records", or turn off '
+                    "server pagination."
+                )
+            )
 
 
 def is_summable(series: pd.Series) -> bool:
@@ -1352,3 +1402,4 @@ class QueryContextProcessor:
 
         for query in self._query_context.queries:
             query.validate()
+        validate_paged_contribution(self._query_context)
