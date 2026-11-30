@@ -508,3 +508,22 @@ def test_resolve_axis_column_reads_names_only_in_column_positions(
     """Function, type and keyword names are not columns; unreadable text is doubt."""
     columns = _COLUMNS if expected else _WITH_FUNCTION_NAMES
     assert resolve_axis_column(_sql(expression), columns) == expected
+
+
+def test_time_range_selection_without_axis_information() -> None:
+    """Without the chart's x-axis, master's rule: the axis label's range, else first.
+
+    Ported from test_process_time_range, whose helper was removed.
+    """
+    assert get_time_range_from_filters(None, None, None) == NO_TIME_RANGE
+    filters = [
+        {"col": "dttm", "op": "TEMPORAL_RANGE", "val": "2001 : 2002"},
+        {"col": "dttm2", "op": "TEMPORAL_RANGE", "val": "2002 : 2003"},
+    ]
+    assert get_time_range_from_filters(None, filters, None) == "2001 : 2002"
+    axis: AdhocColumn = {
+        "columnType": "BASE_AXIS",
+        "label": "dttm2",
+        "sqlExpression": "dttm",
+    }
+    assert get_time_range_from_filters(None, filters, [axis]) == "2002 : 2003"

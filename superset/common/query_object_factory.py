@@ -31,7 +31,6 @@ from superset.utils.core import (
     apply_max_row_limit,
     DatasourceDict,
     DatasourceType,
-    QueryObjectFilterClause,
 )
 
 if TYPE_CHECKING:
@@ -171,14 +170,6 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             row_limit or default_row_limit,
             server_pagination=server_pagination,
         )
-
-    @staticmethod
-    def _process_time_range(
-        time_range: str | None,
-        filters: list[QueryObjectFilterClause] | None = None,
-        columns: list[Column] | None = None,
-    ) -> str:
-        return get_time_range_from_filters(time_range, filters, columns)
 
     # light version of the view.utils.core
     # import view.utils require application context

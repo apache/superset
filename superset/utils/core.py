@@ -99,6 +99,7 @@ from superset.constants import (
     EXTRA_FORM_DATA_APPEND_KEYS,
     EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
     EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
+    MCP_DASHBOARD_TIME_FILTER_SUBJECT,
     NO_TIME_RANGE,
 )
 from superset.errors import ErrorLevel, SupersetErrorType
@@ -1192,66 +1193,96 @@ def _create_temporal_filter(
     return new_filter
 
 
-def _time_range_target_filters(
+def _time_range_target_filters(  # pylint: disable=too-many-arguments
     form_data: dict[str, Any],
     temporal_filters: list[AdhocFilterClause],
     time_range: str | None,
     granularity_sqla_override: str | None,
     append_filters: list[QueryObjectFilterClause] | None,
     datasource: Any,
-) -> list[AdhocFilterClause]:
+    chart_form_data: dict[str, Any] | None,
+) -> tuple[list[AdhocFilterClause], AdhocFilterClause | None, bool]:
     """Return the temporal adhoc filters a time range applies to.
 
-    They are those the query context factory applies it to: the filters on the
-    chart's time columns (``TimeScope``). Without the datasource the chart's
-    time columns are unknown, and every temporal filter takes the range.
+    They are those the query context factory applies it to (``TimeScope``),
+    plus, under a Time Column override, the time filter the override replaces
+    (see ``get_time_column_filter``). Without the datasource the chart's time
+    columns are unknown: every temporal filter takes the range.
+
+    :param chart_form_data: the chart's form data when ``form_data`` is a
+        query of a chart data request, which lacks the x-axis
+    :returns: the targets, the time filter an override re-subjects, and whether
+        the targets are scoped (otherwise every target is re-subjected)
     """
     if datasource is None:
-        return temporal_filters
+        return temporal_filters, None, False
     # pylint: disable=import-outside-toplevel
     from superset.common.utils.time_range_utils import (
+        get_chart_time_scope,
         get_column_identifiers,
         get_column_types,
-        get_declared_time_column,
-        get_time_scope,
+        get_time_column_filter,
         select_time_range_filters,
     )
 
-    column_types: dict[str, bool] = get_column_types(datasource)
-    time_column: object = granularity_sqla_override or form_data.get("granularity_sqla")
-    scope = get_time_scope(
-        form_data.get("x_axis"),
-        form_data.get("x_axis_time_filter_declined"),
-        time_column
-        if isinstance(time_column, str)
-        else get_declared_time_column(form_data, column_types),
-        column_types,
-        getattr(datasource, "main_dttm_col", None),
-        bool(getattr(datasource, "always_filter_main_dttm", False)),
-        {
-            identifier
-            for filter_ in append_filters or []
-            if isinstance(filter_, dict)
-            and filter_.get("op") == FilterOperator.TEMPORAL_RANGE
-            and filter_.get("val") == time_range
-            for identifier in get_column_identifiers(filter_.get("col"))
-        },
+    chart: dict[str, Any] = {**(chart_form_data or {}), **form_data}
+    chart_extra: object = (chart_form_data or {}).get("extra_form_data")
+    chart_filters: object = (
+        chart_extra.get("filters") if isinstance(chart_extra, dict) else None
     )
+    chart["extra_form_data"] = {
+        "filters": [
+            *(append_filters if isinstance(append_filters, list) else []),
+            *(chart_filters if isinstance(chart_filters, list) else []),
+        ]
+    }
+    time_column: object = (
+        granularity_sqla_override
+        or form_data.get("granularity_sqla")
+        or form_data.get("granularity")
+    )
+    scope = get_chart_time_scope(
+        chart,
+        time_range,
+        time_column if isinstance(time_column, str) else None,
+        datasource,
+        chart.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
+    )
+    subjects: list[object] = [
+        filter_.get("subject") if filter_.get("expressionType") == "SIMPLE" else None
+        for filter_ in temporal_filters
+    ]
     indices, _inserts = select_time_range_filters(
-        [
-            get_column_identifiers(filter_.get("subject"))
-            if filter_.get("expressionType") == "SIMPLE"
-            else ()
-            for filter_ in temporal_filters
-        ],
+        [get_column_identifiers(subject) for subject in subjects],
         scope,
         time_range or NO_TIME_RANGE,
     )
-    return [temporal_filters[index] for index in indices]
+    targets: list[AdhocFilterClause] = [temporal_filters[index] for index in indices]
+    time_filter: AdhocFilterClause | None = None
+    if granularity_sqla_override:
+        column: object = get_time_column_filter(
+            chart.get("x_axis"),
+            granularity_sqla_override,
+            {name for name, is_dttm in get_column_types(datasource).items() if is_dttm},
+            [subject for subject in subjects if subject is not None],
+        )
+        time_filter = next(
+            (
+                f
+                for f, subject in zip(temporal_filters, subjects, strict=False)
+                if subject == column
+            ),
+            None,
+        )
+        if time_filter is not None and time_filter not in targets:
+            targets.append(time_filter)
+    return targets, time_filter, True
 
 
 def merge_extra_form_data(  # noqa: C901
-    form_data: dict[str, Any], datasource: Any = None
+    form_data: dict[str, Any],
+    datasource: Any = None,
+    chart_form_data: dict[str, Any] | None = None,
 ) -> None:
     """
     Merge extra form data (appends and overrides) into the main payload
@@ -1314,17 +1345,21 @@ def merge_extra_form_data(  # noqa: C901
         if adhoc_filter.get("operator") == FilterOperator.TEMPORAL_RANGE
     ]
 
-    for temporal_filter in _time_range_target_filters(
+    targets, time_filter, scoped = _time_range_target_filters(
         form_data,
         temporal_filters,
         time_range,
         granularity_sqla_override,
         append_filters,
         datasource,
-    ):
+        chart_form_data,
+    )
+    for temporal_filter in targets:
         _update_existing_temporal_filter(
             temporal_filter,
-            granularity_sqla_override,
+            granularity_sqla_override
+            if not scoped or temporal_filter is time_filter
+            else None,
             time_range,
             chart_has_granularity_sqla,
         )
@@ -1342,7 +1377,9 @@ def merge_extra_form_data(  # noqa: C901
 
 
 def merge_extra_filters(  # noqa: C901
-    form_data: dict[str, Any], datasource: Any = None
+    form_data: dict[str, Any],
+    datasource: Any = None,
+    chart_form_data: dict[str, Any] | None = None,
 ) -> None:
     # extra_filters are temporary/contextual filters (using the legacy constructs)
     # that are external to the slice definition. We use those for dynamic
@@ -1351,7 +1388,7 @@ def merge_extra_filters(  # noqa: C901
     form_data.setdefault("applied_time_extras", {})
     adhoc_filters = form_data.get("adhoc_filters", [])
     form_data["adhoc_filters"] = adhoc_filters
-    merge_extra_form_data(form_data, datasource)
+    merge_extra_form_data(form_data, datasource, chart_form_data)
     if "extra_filters" in form_data:
         # __form and __to are special extra_filters that target time
         # boundaries. The rest of extra_filters are simple

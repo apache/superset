@@ -25,13 +25,14 @@ from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import (
+    get_chart_time_scope,
     get_column_identifiers,
     get_column_types,
-    get_declared_time_column,
-    get_time_scope,
+    get_time_column_filter,
     get_usable_axis_column,
     select_time_range_filters,
 )
+from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
 from superset.explorables.base import Explorable
@@ -419,13 +420,19 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             return
 
         if granularity := query_object.granularity:
-            filter_to_remove = None
+            # The x-axis filter, else the granularity's, else the first temporal
+            # filter: the Time Column override replaces it.
+            filter_to_remove = get_time_column_filter(
+                x_axis,
+                granularity,
+                temporal_columns,
+                [f["col"] for f in query_object.filter if f["op"] == "TEMPORAL_RANGE"],
+            )
             if is_adhoc_column(x_axis):  # type: ignore
                 x_axis = x_axis.get("sqlExpression")
             if isinstance(x_axis, dict) and "sqlExpression" in x_axis:
                 x_axis = x_axis.get("sqlExpression")
             if x_axis and x_axis in temporal_columns:
-                filter_to_remove = x_axis
                 x_axis_column = next(
                     (
                         column
@@ -462,21 +469,6 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                         for post_processing in query_object.post_processing:
                             if post_processing.get("operation") == "pivot":
                                 post_processing["options"]["index"] = [granularity]
-
-            # If no temporal x-axis, then get the default temporal filter
-            if not filter_to_remove:
-                temporal_filters = [
-                    filter["col"]
-                    for filter in query_object.filter
-                    if filter["op"] == "TEMPORAL_RANGE"
-                ]
-                if len(temporal_filters) > 0:
-                    # Use granularity if it's already in the filters
-                    if granularity in temporal_filters:
-                        filter_to_remove = granularity
-                    else:
-                        # Use the first temporal filter
-                        filter_to_remove = temporal_filters[0]
 
             # Removes the temporal filter which may be an x-axis or
             # another temporal filter. A new filter based on the value of
@@ -541,27 +533,17 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             extra_form_data if isinstance(extra_form_data, dict) else {}
         )
         dashboard_time_override: bool = extra.get("time_range", object()) == time_range
-        cross_filter_columns: set[str] = {
-            identifier
-            for filter_object in extra.get("filters") or []
-            if isinstance(filter_object, dict)
-            and filter_object.get("op") == "TEMPORAL_RANGE"
-            and filter_object.get("val") == time_range
-            for identifier in get_column_identifiers(filter_object.get("col"))
-        }
+        # getattr: tests pass spec mocks, which lack attributes set in __init__.
         granularity: object = getattr(query_object, "granularity", None)
-        column_types: dict[str, bool] = get_column_types(datasource)
-        scope = get_time_scope(
-            form_data.get("x_axis"),
-            form_data.get("x_axis_time_filter_declined"),
+        scope = get_chart_time_scope(
+            form_data,
+            time_range,
             granularity
             if isinstance(granularity, str)
             and not getattr(query_object, "granularity_inferred", False)
-            else get_declared_time_column(form_data, column_types),
-            column_types,
-            getattr(datasource, "main_dttm_col", None),
-            bool(getattr(datasource, "always_filter_main_dttm", False)),
-            cross_filter_columns,
+            else None,
+            datasource,
+            form_data.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
         )
         temporal_filters: list[QueryObjectFilterClause] = [
             filter_object

@@ -268,22 +268,6 @@ class TimeScope:
     insert_main: bool = False
 
 
-# The time filter subject the MCP chart mapper records with a generated chart.
-MCP_TIME_FILTER_SUBJECT = "_mcp_dashboard_time_filter_subject"
-
-
-def get_declared_time_column(
-    form_data: Mapping[str, object], column_types: Mapping[str, bool]
-) -> str | None:
-    """Return a time column the chart declares in its form data, if any.
-
-    That is the datetime column an MCP generated chart binds its dashboard time
-    filter to, an explicit choice like the Time Column.
-    """
-    subject: object = form_data.get(MCP_TIME_FILTER_SUBJECT)
-    return subject if isinstance(subject, str) and column_types.get(subject) else None
-
-
 def get_time_scope(  # pylint: disable=too-many-arguments
     x_axis: object,
     declined: object,
@@ -356,6 +340,72 @@ def select_time_range_filters(
     if scope.insert_main and scope.main_column and scope.main_column not in present:
         inserts.append(scope.main_column)
     return targets, inserts
+
+
+def get_chart_time_scope(
+    form_data: Mapping[str, object],
+    time_range: str | None,
+    time_column: str | None,
+    datasource: object,
+    time_filter_subject: object = None,
+) -> TimeScope:
+    """Return the time scope of a chart from its form data and datasource.
+
+    :param form_data: the chart's form data: its ``x_axis``, the
+        ``x_axis_time_filter_declined`` answer and the ``extra_form_data``
+        whose temporal filters carrying ``time_range`` are cross-filters
+    :param time_column: the chart's explicit Time Column, if any
+    :param time_filter_subject: a column the chart declares as its time filter
+        subject (MCP generated charts); a Time Column if it is a datetime column
+    """
+    column_types: dict[str, bool] = get_column_types(datasource)
+    extra: object = form_data.get("extra_form_data")
+    filters: object = extra.get("filters") if isinstance(extra, Mapping) else None
+    if time_column is None and isinstance(time_filter_subject, str):
+        time_column = (
+            time_filter_subject if column_types.get(time_filter_subject) else None
+        )
+    return get_time_scope(
+        form_data.get("x_axis"),
+        form_data.get("x_axis_time_filter_declined"),
+        time_column,
+        column_types,
+        cast(str | None, getattr(datasource, "main_dttm_col", None)),
+        bool(getattr(datasource, "always_filter_main_dttm", False)),
+        {
+            identifier
+            for filter_ in (filters if isinstance(filters, list) else [])
+            if isinstance(filter_, Mapping)
+            and filter_.get("op") == FilterOperator.TEMPORAL_RANGE
+            and filter_.get("val") == time_range
+            for identifier in get_column_identifiers(filter_.get("col"))
+        },
+    )
+
+
+def get_time_column_filter(
+    x_axis: object,
+    time_column: str,
+    datetime_columns: Collection[str],
+    filter_columns: Sequence[object],
+) -> object:
+    """Return the column of the time filter a Time Column replaces, if any.
+
+    That is a temporal x-axis, else the Time Column itself if a filter is on
+    it, else the first temporal filter's column.
+
+    :param filter_columns: the columns of the chart's ``TEMPORAL_RANGE`` filters
+    """
+    expression: object = (
+        cast(Mapping[str, object], x_axis).get("sqlExpression")
+        if isinstance(x_axis, Mapping)
+        else x_axis
+    )
+    if isinstance(expression, str) and expression in datetime_columns:
+        return expression
+    if not filter_columns:
+        return None
+    return time_column if time_column in filter_columns else filter_columns[0]
 
 
 def get_since_until_from_time_range(

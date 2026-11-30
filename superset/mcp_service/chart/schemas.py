@@ -52,7 +52,11 @@ from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 from typing_extensions import Self, TypedDict
 
-from superset.constants import NO_TIME_RANGE, TimeGrain
+from superset.constants import (
+    MCP_DASHBOARD_TIME_FILTER_SUBJECT,
+    NO_TIME_RANGE,
+    TimeGrain,
+)
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
 from superset.mcp_service.common.cache_schemas import (
     CacheStatus,
@@ -2383,8 +2387,8 @@ class SunburstLegacySavedFields(BaseModel):
 
 
 _NATIVE_FORM_DATA_MARKER = "_mcp_native_form_data"
-# Provenance key the MCP mapper writes for its generated dashboard time binding.
-MCP_DASHBOARD_TIME_FILTER_SUBJECT = "_mcp_dashboard_time_filter_subject"
+# MCP_DASHBOARD_TIME_FILTER_SUBJECT (superset.constants) is the provenance key
+# the MCP mapper writes for its generated dashboard time binding.
 _SUNBURST_IGNORED_LEGACY_FIELDS = frozenset(
     {
         "country_fieldtype",

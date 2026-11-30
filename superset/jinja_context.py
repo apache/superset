@@ -103,6 +103,25 @@ JsonValue = Union[
 ]
 
 
+def _chart_form_data() -> dict[str, Any] | None:
+    """Return the chart's form data a chart data request carries next to its queries.
+
+    The macros read the first query, which lacks the chart's x-axis; this form
+    data scopes a dashboard time range to the chart's time columns, as the query
+    context factory does. Async workers keep the request body on ``g``.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.views.utils import get_request_json_body
+
+    body: object = (
+        get_request_json_body()
+        if has_request_context()
+        else getattr(g, "form_data", None)
+    )
+    form_data: object = body.get("form_data") if isinstance(body, dict) else None
+    return form_data if isinstance(form_data, dict) else None
+
+
 @lru_cache(maxsize=LRU_CACHE_MAX_SIZE)
 def context_addons() -> dict[str, Any]:
     return current_app.config.get("JINJA_CONTEXT_ADDONS", {})
@@ -678,7 +697,7 @@ class ExtraCache:
 
         form_data, _ = get_form_data()
         convert_legacy_filters_into_adhoc(form_data)
-        merge_extra_filters(form_data, self.table)
+        merge_extra_filters(form_data, self.table, _chart_form_data())
 
         filters: list[Filter] = []
 
@@ -789,7 +808,7 @@ class ExtraCache:
 
         form_data, _ = get_form_data()
         convert_legacy_filters_into_adhoc(form_data)
-        merge_extra_filters(form_data, self.table)
+        merge_extra_filters(form_data, self.table, _chart_form_data())
         time_range = form_data.get("time_range")
         if column:
             flt: AdhocFilterClause | None = next(

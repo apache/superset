@@ -2343,3 +2343,21 @@ def test_time_column_override_re_subjects_only_the_time_filters() -> None:
     assert [
         (flt["subject"], flt["comparator"]) for flt in form_data["adhoc_filters"]
     ] == [("created_at", "Last week"), ("updated_at", "2000-01-01 : 2001-01-01")]
+
+
+def test_time_column_override_re_subjects_the_chart_time_filter() -> None:
+    """Without a scope column filter, the override takes the first time filter."""
+    form_data: dict[str, Any] = {
+        "viz_type": "table",
+        "adhoc_filters": [
+            _temporal_adhoc_filter("updated_at", "2000-01-01 : 2001-01-01")
+        ],
+        "extra_form_data": {
+            "granularity_sqla": "created_at",
+            "time_range": "Last week",
+        },
+    }
+    merge_extra_form_data(form_data, _time_scope_dataset())
+    assert [
+        (flt["subject"], flt["comparator"]) for flt in form_data["adhoc_filters"]
+    ] == [("created_at", "Last week")]

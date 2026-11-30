@@ -2257,6 +2257,7 @@ WEEK_GRAINS = (
 
 def _recorded_targets(query_object: QueryObject) -> frozenset[str] | None:
     """The filters the query context factory applied the time range to, if any."""
+    # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
     targets: object = getattr(query_object, "time_range_targets", None)
     return targets if isinstance(targets, frozenset) else None
 
@@ -2284,6 +2285,7 @@ def _compared_axis_column(
     groupby), when a compared filter is on it, so the comparison bounds the
     columns the main query bounds and no other.
     """
+    # getattr: tests pass MagicMock and spec mocks, which lack these attributes.
     x_axis: object = getattr(query_object, "x_axis", None)
     if x_axis is not None:
         column: str | None = get_usable_axis_column(
