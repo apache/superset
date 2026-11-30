@@ -11160,6 +11160,11 @@ msgstr ""
 msgid "Partition pruning on %(mapped)s has not been confirmed. Preview its value transform to check it."
 msgstr ""
 
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
 msgstr ""
 

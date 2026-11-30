@@ -242,7 +242,9 @@ def plan_inline_export(dashboard: Any) -> InlineExportPlan:
     skipped: dict[int, str] = {}
     requested_rows = 0
     for chart in get_charts_in_layout_order(dashboard):
-        if semantic_chart_refusal(chart.datasource_type, chart.viz_type):
+        if semantic_chart_refusal(
+            chart.datasource_type, chart.viz_type, chart.form_data
+        ):
             skipped[chart.id] = email.ERROR_UNSUPPORTED_CHART_TYPE
             continue
         try:

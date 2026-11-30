@@ -64,7 +64,9 @@ def is_semantic_image_unavailable(resource: "Slice | Dashboard") -> bool:
         return False
     for chart in charts:
         try:
-            validate_semantic_chart_type(chart.datasource_type, chart.viz_type)
+            validate_semantic_chart_type(
+                chart.datasource_type, chart.viz_type, chart.form_data
+            )
         except QueryObjectValidationError as error:
             # Image APIs use FAB's safe decorator, which translates BadRequest.
             raise SemanticChartImageError(error.message) from error

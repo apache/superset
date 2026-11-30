@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, TYPE_CHECKING
 
 from flask_babel import lazy_gettext as _
@@ -58,40 +59,69 @@ UNSUPPORTED_SEMANTIC_CHART_TYPES: dict[str, LazyString] = {
     ),
 }
 
+PARTITION_TIME_SERIES_REFUSAL: LazyString = _(
+    "Partition time-series options are not yet supported on semantic views. "
+    'Choose "Not Time Series" or use a Line or Bar chart.'
+)
 
-def validate_semantic_chart_type(datasource_type: str, viz_type: object) -> None:
+
+def _refusal(viz_type: str, form_data: Mapping[str, Any] | None) -> LazyString | None:
+    """Return the refusal for a chart type and its saved options, if any.
+
+    Partition sends a time-series query for every option except "Not Time
+    Series", and its transform reads a timestamp column that semantic views
+    never return, so only those options are refused.
+    """
+    if message := UNSUPPORTED_SEMANTIC_CHART_TYPES.get(viz_type):
+        return message
+    time_series_option: object = (form_data or {}).get("time_series_option")
+    if viz_type == "partition" and time_series_option not in (None, "not_time"):
+        return PARTITION_TIME_SERIES_REFUSAL
+    return None
+
+
+def validate_semantic_chart_type(
+    datasource_type: str,
+    viz_type: object,
+    form_data: Mapping[str, Any] | None = None,
+) -> None:
     """Reject visualizations whose input contract semantic views cannot supply."""
     if datasource_type != "semantic_view" or viz_type is None:
         return
     if not isinstance(viz_type, str):
         raise QueryObjectValidationError(str(_("Chart type must be a string.")))
-    message: LazyString | None = UNSUPPORTED_SEMANTIC_CHART_TYPES.get(viz_type)
-    if message:
+    if message := _refusal(viz_type, form_data):
         raise QueryObjectValidationError(str(message))
 
 
-def semantic_chart_refusal(datasource_type: object, viz_type: object) -> str | None:
-    """Return why a chart type cannot run on a semantic view, or ``None``."""
+def semantic_chart_refusal(
+    datasource_type: object,
+    viz_type: object,
+    form_data: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Return why a chart cannot run on a semantic view, or ``None``."""
     if datasource_type != "semantic_view" or not isinstance(viz_type, str):
         return None
-    message: LazyString | None = UNSUPPORTED_SEMANTIC_CHART_TYPES.get(viz_type)
+    message: LazyString | None = _refusal(viz_type, form_data)
     return str(message) if message else None
 
 
 def validate_query_context_chart_type(query_context: QueryContext) -> None:
     """Refuse a query context whose chart type semantic views cannot supply.
 
-    The request's ``viz_type`` wins, so Explore can switch a saved chart to a
-    supported type; the saved chart's type is the fallback when the request
-    carries none.
+    The request's ``viz_type`` and options win, so Explore can switch a saved
+    chart to a supported type or option; the saved chart's type and options are
+    the fallback when the request carries no type.
     """
     datasource_type: str = query_context.datasource.type
     if datasource_type != "semantic_view":
         return
-    viz_type: object = (query_context.form_data or {}).get("viz_type")
+    form_data: Mapping[str, Any] = query_context.form_data or {}
+    viz_type: object = form_data.get("viz_type")
     if not viz_type and query_context.slice_ is not None:
         viz_type = query_context.slice_.viz_type
-    validate_semantic_chart_type(datasource_type, viz_type)
+        form_data = query_context.slice_.form_data
+    validate_semantic_chart_type(datasource_type, viz_type, form_data)
 
 
 def pin_saved_chart_type(

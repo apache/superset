@@ -622,3 +622,16 @@ def test_plan_skips_an_unsupported_semantic_chart(charts: mock.MagicMock) -> Non
     assert plan.skipped == {20: email.ERROR_UNSUPPORTED_CHART_TYPE}
     assert 20 not in plan.query_contexts
     assert plan.requested_rows == 100
+
+
+def test_plan_skips_a_time_option_semantic_partition(charts: mock.MagicMock) -> None:
+    """A Partition using a time option is refused on a semantic view."""
+    refused = _chart(20, {"row_limit": 500})
+    refused.datasource_type = "semantic_view"
+    refused.viz_type = "partition"
+    refused.form_data = {"time_series_option": "time_series"}
+    charts.return_value = [_chart(10, {"row_limit": 100}), refused]
+
+    plan = plan_inline_export(mock.MagicMock())
+
+    assert plan.skipped == {20: email.ERROR_UNSUPPORTED_CHART_TYPE}

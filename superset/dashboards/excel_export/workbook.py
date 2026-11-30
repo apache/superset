@@ -249,7 +249,7 @@ def _skip_reason(chart: Any, skipped: dict[int, str]) -> str | None:
     """Return why a chart is left out without running, or ``None``."""
     if (reason := skipped.get(chart.id)) is not None:
         return reason
-    if semantic_chart_refusal(chart.datasource_type, chart.viz_type):
+    if semantic_chart_refusal(chart.datasource_type, chart.viz_type, chart.form_data):
         # An expected policy outcome, not a server error to log.
         return email.ERROR_UNSUPPORTED_CHART_TYPE
     return None

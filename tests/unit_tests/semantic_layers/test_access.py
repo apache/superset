@@ -68,3 +68,30 @@ def test_unsupported_chart_image_translates_validation_error() -> None:
     )
     assert str(error.value) == error.value.description
     assert isinstance(error.value.__cause__, QueryObjectValidationError)
+
+
+@pytest.mark.parametrize(
+    ("time_series_option", "refused"), [("point_diff", True), ("not_time", False)]
+)
+def test_partition_chart_image_follows_its_saved_time_option(
+    time_series_option: str, refused: bool
+) -> None:
+    """A time-option Partition image is refused; the default option renders."""
+    from superset.models.slice import Slice
+    from superset.semantic_layers.access import is_semantic_image_unavailable
+    from superset.utils import json
+
+    chart: Slice = Slice(
+        datasource_type="semantic_view",
+        viz_type="partition",
+        params=json.dumps({"time_series_option": time_series_option}),
+    )
+    with patch(
+        "superset.semantic_layers.access.is_semantic_layers_enabled",
+        return_value=True,
+    ):
+        if refused:
+            with pytest.raises(BadRequest, match="Partition time-series"):
+                is_semantic_image_unavailable(chart)
+        else:
+            assert is_semantic_image_unavailable(chart) is False

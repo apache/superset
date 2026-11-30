@@ -1446,6 +1446,7 @@ class BaseReportState:
         if refusal := semantic_chart_refusal(
             self._report_schedule.chart.datasource_type,
             self._report_schedule.chart.viz_type,
+            self._report_schedule.chart.form_data,
         ):
             raise failed_error(refusal)
 
