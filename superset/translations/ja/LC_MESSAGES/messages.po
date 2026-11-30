@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-26 10:45-0700\n"
+"POT-Creation-Date: 2026-11-30 09:04-0700\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -201,6 +201,14 @@ msgstr "行の合計に対する %"
 msgid "% of total"
 msgstr "合計に対する %"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -252,6 +260,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "%(label)s ファイル"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -313,6 +325,10 @@ msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d 秒"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s はこのデータベース内に存在しません。"
 
@@ -345,10 +361,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d 行が返されました"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "「%(undefinedParameter)s」の代わりに「%(suggestion)s」を使用しますか？"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -469,6 +493,10 @@ msgstr[0] "影響を受けるチャート %s 件"
 msgid "%s aggregates(s)"
 msgstr "%s 個の集計"
 
+#, python-format
+msgid "%s change(s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart"
@@ -519,6 +547,10 @@ msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] "依存アセットのうち %s 件は表示できません。管理者に問い合わせてください。"
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -533,6 +565,10 @@ msgstr[0] "%s 時間前"
 #, python-format
 msgid "%s imported"
 msgstr "%s をインポートしました"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, python-format
 msgid "%s item"
@@ -649,6 +685,14 @@ msgstr "%s タブが選択されました"
 #, python-format
 msgid "%s updated"
 msgstr "%s を更新しました"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1473,6 +1517,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "キー順 (a-z)"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "かつ"
 
@@ -1671,6 +1721,9 @@ msgstr "注釈レイヤーを追加"
 msgid "Add another notification method"
 msgstr "別の通知方法を追加"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "「データソースの編集」モーダルで計算列をデータセットに追加"
 
@@ -1751,6 +1804,9 @@ msgstr ""
 msgid "Add item"
 msgstr "項目を追加"
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr "メトリクスを追加"
 
@@ -1828,6 +1884,11 @@ msgstr "追加済み"
 #, fuzzy, python-format
 msgid "Added %s '%s'"
 msgstr "%s「%s」を追加しました"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2163,6 +2224,13 @@ msgstr "すべてのフィルター"
 msgid "All groupable columns"
 msgstr "グループ化可能なすべての列"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "すべてのパネル"
 
@@ -2445,6 +2513,10 @@ msgstr "編集者の値を取得中にエラーが発生しました: %s"
 
 msgid "An error occurred while fetching function names."
 msgstr "関数名の取得中にエラーが発生しました。"
+
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
 
 #, python-format
 msgid "An error occurred while fetching row level security subject values: %s"
@@ -2825,11 +2897,17 @@ msgid ""
 "to target specific components."
 msgstr "ダッシュボードにカスタムCSSを適用します。クラス名や要素セレクタを使用して、特定のコンポーネントを指定できます。"
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "フィルターを適用"
 
 msgid "Apply metrics on"
 msgstr "メトリクスの適用対象"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "4月"
@@ -2925,6 +3003,9 @@ msgstr "選択した %s を削除してもよろしいですか？"
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "選択した注釈を削除してもよろしいですか？"
 
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
+
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "選択したチャートを削除してもよろしいですか？"
 
@@ -3014,6 +3095,9 @@ msgstr "矢印"
 
 #, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
+msgstr ""
+
+msgid "Ask the chat to add widgets to it."
 msgstr ""
 
 msgid "Assign a set of parameters as"
@@ -3151,6 +3235,9 @@ msgstr "戻る"
 
 msgid "Back to all"
 msgstr "すべてに戻る"
+
+msgid "Back to current"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3646,6 +3733,24 @@ msgstr "既定のフォルダー内に入れ子でフォルダーを作成する
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "時間文字列 [%(human_readable)s] を解析できません"
 
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
+
 msgid "Captcha"
 msgstr "キャプチャ"
 
@@ -3811,13 +3916,22 @@ msgstr "最終更新者"
 msgid "Changed color palette"
 msgstr "カラーパレットを変更しました"
 
+msgid "Changed details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "'%s' のフィルターを変更しました"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
 msgstr "最終更新日"
+
+msgid "Changed settings"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3850,6 +3964,9 @@ msgstr "これらの設定を変更すると、他者が所有するチャート
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "このダッシュボードの変更は禁止されています"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "このチャートの変更は禁止されています"
@@ -3890,6 +4007,9 @@ msgstr "このタスクの変更は禁止されています"
 #, fuzzy
 msgid "Changing this theme is forbidden"
 msgstr "このテーマの変更は許可されていません"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 msgid "Character to interpret as decimal point"
 msgstr "小数点として解釈する文字"
@@ -4194,6 +4314,9 @@ msgstr "既存のダッシュボードフィルターから選択して、レポ
 msgid "Choose how many X-Axis labels to show"
 msgstr "X軸ラベルの表示数を選択"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "インデックス列を選択"
 
@@ -4221,8 +4344,31 @@ msgstr "シート名を選択"
 msgid "Choose the annotation layer type"
 msgstr "注釈レイヤーの種類を選択"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "凡例値の表示形式を選択"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "凡例の表示位置を選択"
@@ -5193,6 +5339,11 @@ msgstr ""
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "データベース「%(database)s」に接続できませんでした"
 
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
+
 msgid "Could not fetch all saved charts"
 msgstr "保存済みチャートをすべて取得できませんでした"
 
@@ -5264,6 +5415,10 @@ msgid ""
 "Could not verify which dimensions are compatible. All dimensions are "
 "shown."
 msgstr "どのディメンションが互換性があるかを確認できませんでした。すべてのディメンションを表示しています。"
+
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
 
 msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
@@ -5700,6 +5855,9 @@ msgstr "ダッシュボード内のチャートカスタマイズを更新でき
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "ダッシュボードの配色設定を更新できませんでした。"
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "ダッシュボードを削除できませんでした。"
@@ -6187,6 +6345,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "「フィルターに既定値を設定する」にチェックがある場合、既定値の指定は必須です"
 
@@ -6345,6 +6506,12 @@ msgstr "すべてのトークンを削除"
 msgid "Delete annotation"
 msgstr "注釈を削除"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Delete component"
@@ -6428,6 +6595,11 @@ msgstr[0] "%(num)d 個の注釈を削除しました"
 msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "%(num)d 個の注釈レイヤーを削除しました"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6618,6 +6790,9 @@ msgstr "デザインを"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "先にそれらを切り離すか削除してください。"
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "詳細"
@@ -6927,6 +7102,15 @@ msgstr "下書き"
 msgid "Draft dashboard access"
 msgstr ""
 
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Drag %s folder"
@@ -7018,6 +7202,9 @@ msgstr[0] "ここに列またはメトリクスをドロップするかクリッ
 
 msgid "Drop a temporal column here or click"
 msgstr "ここに時間列をドロップするかクリックしてください"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "ここに列またはメトリクスをドロップするかクリックしてください"
@@ -7142,6 +7329,9 @@ msgstr "エラー"
 msgid "ERROR: %s"
 msgstr "エラー: %s"
 
+msgid "Each level needs an id_column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Each metric's own"
@@ -7212,6 +7402,9 @@ msgstr "注釈レイヤーを編集"
 msgid "Edit annotation layer properties"
 msgstr "注釈レイヤーのプロパティを編集"
 
+msgid "Edit canvas"
+msgstr ""
+
 msgid "Edit chart"
 msgstr "チャートを編集"
 
@@ -7271,6 +7464,14 @@ msgstr "編集可能"
 
 msgid "Edited"
 msgstr "編集済み"
+
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+
+msgid "Edited widget content"
+msgstr ""
 
 msgid "Editing 1 filter:"
 msgstr "1個のフィルターを編集しています:"
@@ -7907,6 +8108,9 @@ msgstr "JSON を展開"
 msgid "Expand all"
 msgstr "すべて展開"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "データパネルを開く"
 
@@ -7918,6 +8122,10 @@ msgstr "行を展開して編集"
 
 msgid "Expand settings"
 msgstr "設定を展開"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7967,6 +8175,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "探索"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "データ探索ビューで結果を確認する"
@@ -9316,6 +9527,9 @@ msgstr "タイムシフト(時間差比較)の表示方法: 個別の線とし�
 msgid "Huge"
 msgstr "巨大"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -9664,6 +9878,9 @@ msgstr "間隔の終了列"
 msgid "Interval bounds"
 msgstr "間隔の境界"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "間隔の色"
 
@@ -9704,6 +9921,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -9718,6 +9938,10 @@ msgstr "無効な証明書"
 
 msgid "Invalid color"
 msgstr "無効な色"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -9931,6 +10155,9 @@ msgstr "問題 1000 - データセットが大きすぎてクエリを実行で�
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "問題 1001 - データベースに異常な負荷がかかっています。"
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -10378,6 +10605,27 @@ msgstr "以下 (≦)"
 msgid "Less than (<)"
 msgstr "未満 (＜)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 msgid "Liberty (OpenFreeMap)"
 msgstr "Liberty (OpenFreeMap)"
 
@@ -10502,6 +10750,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "リンクがコピーされました！"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "一覧"
 
@@ -10571,6 +10826,10 @@ msgstr "セマンティックキャッシュから読み込みました"
 
 msgid "Loading"
 msgstr "読み込み中..."
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10920,6 +11179,9 @@ msgstr "上限値は下限値より大きくする必要があります"
 msgid "Max bound should be greater than target value"
 msgstr "上限値は目標値より大きくする必要があります"
 
+msgid "Max from metric"
+msgstr ""
+
 msgid "Max value"
 msgstr "最大値"
 
@@ -10967,8 +11229,10 @@ msgstr "円の最大半径(ピクセル単位)。ズームレベルが変わっ�
 msgid "Maximum value"
 msgstr "最大値"
 
-msgid "Maximum value on the gauge axis"
-msgstr "ゲージ軸の最大値"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -11201,6 +11465,9 @@ msgstr "下限値は上限値より小さくする必要があります"
 msgid "Min bound should be smaller than target value"
 msgstr "下限値は目標値より小さくする必要があります"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "最小期間"
 
@@ -11272,8 +11539,10 @@ msgstr "最小値"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "グラフに表示するラベルの最小値。"
 
-msgid "Minimum value on the gauge axis"
-msgstr "ゲージ軸の最小値"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "パスの最小幅サイズ (ピクセルまたはメートル単位)。"
@@ -11397,6 +11666,12 @@ msgstr "マッピングをこの列に移動 →"
 msgid "Move only"
 msgstr "移動のみ"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Moved %s '%s'"
@@ -11498,6 +11773,9 @@ msgstr "数値型"
 msgid "Name"
 msgstr "名前"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "名前は必須です"
 
@@ -11524,6 +11802,9 @@ msgstr "ターゲットノードの名前"
 
 msgid "Name of your tag"
 msgstr "タグの名前"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -11632,6 +11913,14 @@ msgstr ""
 
 msgid "No"
 msgstr "いいえ"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -12070,6 +12359,10 @@ msgstr "次を含まない (Not in)"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "このデータセットに存在しないため、閲覧者には次が表示されません: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "NULLではない"
 
@@ -12089,6 +12382,9 @@ msgstr "最新ではありません"
 
 msgid "Nothing here yet"
 msgstr "ここにはまだ何もありません"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "トリガーされた項目はありません"
@@ -12482,6 +12778,12 @@ msgstr "演算子"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "集計「%(name)s」に対する演算子が定義されていません"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -12506,12 +12808,29 @@ msgstr "チャートを複数のローソク足系列に分割する任意のデ
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr "各点のサイズを調整するために使用するオプションのメトリクス。点の面積は、最小点サイズと最大点サイズの間で線形にスケーリングされます。"
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "データ列の任意の名称。"
@@ -13046,6 +13365,9 @@ msgstr "各系列の高さ(ピクセル単位)"
 msgid "Pixels"
 msgstr "ピクセル"
 
+msgid "Placements you edited were changed since your revision."
+msgstr ""
+
 msgid "Plain"
 msgstr "プレーン"
 
@@ -13174,6 +13496,9 @@ msgstr "データの各行の個々のメトリクスを垂直にプロットし
 
 msgid "Plugins"
 msgstr "プラグイン"
+
+msgid "Plural name"
+msgstr ""
 
 msgid "Point Cluster Map"
 msgstr "ポイントクラスターマップ"
@@ -13553,6 +13878,10 @@ msgstr "範囲種類"
 msgid "Ranges"
 msgstr "範囲"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "ランキング"
 
@@ -13598,10 +13927,23 @@ msgstr ""
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "レイアウトを再配置しました"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13650,6 +13992,9 @@ msgstr "長方形"
 
 msgid "Recurring (every)"
 msgstr "繰り返し (毎)"
+
+msgid "Redo"
+msgstr ""
 
 msgid "Redo the action"
 msgstr "操作をやり直す"
@@ -13816,6 +14161,13 @@ msgstr "グループを削除"
 msgid "Remove item"
 msgstr "項目を削除"
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Remove mapping"
@@ -13835,10 +14187,21 @@ msgstr "ログからクエリを削除"
 msgid "Remove sheet"
 msgstr "シートを削除"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "%s '%s' を削除しました"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13887,6 +14250,10 @@ msgstr "タブの名前を変更"
 #, fuzzy
 msgid "Renamed chart"
 msgstr "チャート名を変更しました"
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
 
 msgid "Render HTML"
 msgstr "HTMLをレンダリング"
@@ -14199,6 +14566,13 @@ msgstr "%(app_name)s のパスワードをリセット"
 msgid "Resize"
 msgstr "サイズ変更"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 msgid "Resource already has an attached report."
 msgstr "リソースには既にレポートが添付されています。"
 
@@ -14221,6 +14595,22 @@ msgstr "このバージョンを復元"
 msgid "Restore this version?"
 msgstr "このバージョンを復元しますか？"
 
+#, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored to '%s' version"
@@ -14236,6 +14626,10 @@ msgstr "バージョン %s に復元しました"
 msgid "Restored version"
 msgstr "復元されたバージョン"
 
+#, python-format
+msgid "Restored version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored version · %s"
@@ -14247,6 +14641,11 @@ msgid ""
 "Restoring creates a new version. Your existing version history will not "
 "be lost."
 msgstr "復元すると新しいバージョンが作成されます。既存のバージョン履歴は失われません。"
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -14479,6 +14878,12 @@ msgstr "行 (垂直レイアウト)"
 
 msgid "Rows per page, 0 means no pagination"
 msgstr "1ページあたりの行数(0 はページネーションなし)"
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
 
 msgid "Rows subtotal position"
 msgstr "行の小計の位置"
@@ -14850,6 +15255,13 @@ msgstr "保存済みクエリが見つかりません。"
 msgid "Saved query parameters are invalid."
 msgstr "保存済みクエリのパラメータが無効です。"
 
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -14859,6 +15271,9 @@ msgid ""
 "select current member IDs and supply semantic_selection_version from "
 "datasource metadata or MCP list_metrics."
 msgstr "保存されているセマンティック選択は、古いID形式を使用しています。リセットして、メトリクスとディメンションを明示的に選択し直してから、チャートを保存してください。表示タイトルを自動的に復元することはできません。APIリクエストの場合は、現在のメンバーIDを選択し、データソースのメタデータまたはMCPのlist_metricsから取得したsemantic_selection_versionを指定してください。"
+
+msgid "Saving your changes…"
+msgstr ""
 
 msgid "Saving..."
 msgstr "保存中..."
@@ -16079,6 +16494,9 @@ msgstr "軸の主目盛りを表示します。"
 msgid "Show the numbers along the value axis."
 msgstr "値軸に沿って数値を表示します。"
 
+msgid "Show the published canvas"
+msgstr ""
+
 msgid "Show total"
 msgstr "合計を表示"
 
@@ -16311,6 +16729,9 @@ msgid ""
 "cancelled. Copy your edits, close this dialog, and reopen the dataset to "
 "reapply them."
 msgstr "このデータセットを開いた後に、他のユーザーまたは別のブラウザタブが保存しました。今保存するとそれらの変更が取り消されてしまうため、保存はキャンセルされました。編集内容をコピーし、このダイアログを閉じて、データセットを開き直してから再適用してください。"
+
+msgid "Something went wrong"
+msgstr ""
 
 msgid ""
 "Something went wrong loading the dashboard. Check the dev console for "
@@ -17060,6 +17481,9 @@ msgstr "目標の色"
 msgid "Target category"
 msgstr "目標のカテゴリー"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "目標値"
 
@@ -17193,6 +17617,15 @@ msgstr "テキストの配置"
 
 msgid "Text embedded in email"
 msgstr "メールに埋め込まれるテキスト"
+
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -17392,6 +17825,16 @@ msgid ""
 "version, then retry."
 msgstr ""
 
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
@@ -17461,6 +17904,10 @@ msgid ""
 msgstr ""
 "このチャートの色は、関連するダッシュボードのカスタムラベル色によって上書きされる可能性があります。\n"
 "    詳細設定の JSON メタデータを確認してください。"
+
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
 
 msgid "The column header label"
 msgstr "列ヘッダーのラベル"
@@ -17595,6 +18042,12 @@ msgstr "データベースが削除されました。"
 msgid "The database was not found."
 msgstr "データベースが見つかりませんでした。"
 
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
+
 msgid "The dataset associated with this chart no longer exists"
 msgstr "このチャートに関連付けられたデータセットはもう存在しません"
 
@@ -17669,6 +18122,9 @@ msgstr "ダッシュボードの表示名"
 
 msgid "The distance between cells, in pixels"
 msgstr "セル間の距離(ピクセル)"
+
+msgid "The draft changed since your revision; reload it."
+msgstr ""
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -18621,6 +19077,15 @@ msgstr "表示されるレイヤーのタイトル"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X軸の目盛りの配置方法"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 msgid "The width of the Isoline in pixels"
 msgstr "等値線の幅 (ピクセル単位)"
 
@@ -18655,6 +19120,9 @@ msgstr "テーマを作成できませんでした。"
 #, fuzzy
 msgid "Theme could not be updated."
 msgstr "テーマを更新できませんでした。"
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "テーマをインポートしました"
@@ -18823,6 +19291,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "タスクのキャンセル中に問題が発生しました: %s"
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr "%s の削除中に問題が発生しました"
 
@@ -18849,6 +19321,10 @@ msgstr "選択した %s の削除中に問題が発生しました: %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "選択した注釈の削除中に問題が発生しました: %s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -19084,6 +19560,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr "この操作は元に戻せません。"
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
 msgid ""
@@ -19104,6 +19589,10 @@ msgstr "このチャートは、同じ名前の列を含むデータセットを
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -19144,6 +19633,11 @@ msgstr "このチャートのみ"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -19357,12 +19851,21 @@ msgstr "このデータセットはパーティション化されています。
 msgid "This defines the element to be plotted on the chart"
 msgstr "チャートにプロットされる要素を定義します"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
 "This dimension is not compatible with the current selections. Select a "
 "compatible dimension."
 msgstr "このディメンションは現在の選択と互換性がありません。互換性のあるディメンションを選択してください。"
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -19563,6 +20066,9 @@ msgid ""
 "before. Please validate them, then accept this notice or save the chart."
 msgstr "このピボットテーブルでは、テーブルごとの従来の集計設定が使用されていました。アップグレード前のバージョンによっては、この設定が古い、または正しくない場合があります。現在は正しく計算されるため、合計や小計が以前と異なって表示される場合があります。内容を確認したうえで、この通知を承認するか、チャートを保存してください。"
 
+msgid "This placement has no data binding."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -19724,6 +20230,9 @@ msgstr "この視覚化タイプはサポートされていません。"
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] "原因として以下が考えられます:"
+
+msgid "This widget is unavailable"
+msgstr ""
 
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
@@ -20134,11 +20643,20 @@ msgstr "ピボットを転置"
 msgid "Treat values as categorical."
 msgstr "値をカテゴリとして扱います。"
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "ツリーチャート"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "ツリーレイアウト"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "ツリーの方向"
@@ -20680,6 +21198,9 @@ msgstr "無題のデータセット"
 msgid "Untitled Query"
 msgstr "無題のクエリ"
 
+msgid "Untitled canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Untitled chart"
@@ -20697,6 +21218,9 @@ msgstr "無題のデータセット"
 
 msgid "Untitled query"
 msgstr "無題のクエリ"
+
+msgid "Untitled tab"
+msgstr ""
 
 msgid "Unverified"
 msgstr "未検証"
@@ -21116,6 +21640,10 @@ msgstr "他のフィルターで選択された内容に応じて、関連する
 msgid "Version"
 msgstr "バージョン"
 
+#, python-format
+msgid "Version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Version history"
@@ -21195,6 +21723,10 @@ msgid ""
 "are defined, the dashboard is accessible to all users with appropriate "
 "datasource permissions."
 msgstr "閲覧者は、ダッシュボードを閲覧できるサブジェクトのリストです。閲覧者が定義されていない場合、適切なデータソース権限を持つすべてのユーザーがダッシュボードにアクセスできます。"
+
+#, python-format
+msgid "Viewing %s"
+msgstr ""
 
 msgid "Viewport"
 msgstr "ビューポート"
@@ -21737,6 +22269,21 @@ msgstr "ひげ / 外れ値のオプション"
 msgid "Why do I need to create a database?"
 msgstr "なぜデータベースを作成する必要があるのですか？"
 
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
 msgid "Width"
 msgstr "幅"
 
@@ -21923,6 +22470,9 @@ msgstr "はい、キャンセルします"
 msgid "Yes, overwrite changes"
 msgstr "はい、変更を上書きします"
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "%s 個の %s にタグを追加しています"
@@ -22074,6 +22624,9 @@ msgstr "次のテーブルへのアクセス権がありません: %s。"
 #, fuzzy
 msgid "You do not have permission to access this datasource"
 msgstr "このデータソースにアクセスする権限がありません"
+
+msgid "You do not have permission to change this layout."
+msgstr ""
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -22653,6 +23206,12 @@ msgstr "真偽値型アイコン"
 msgid "bottom"
 msgstr "下"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "変更を保存するまでは、ボタン (Cmd + Z) で操作可能です。"
 
@@ -22667,6 +23226,9 @@ msgstr[0] "%s 個のデータセットが関連付けられているため削除
 
 msgid "cannot be empty"
 msgstr "空にできません"
+
+msgid "canvases"
+msgstr ""
 
 msgid "cell bar"
 msgstr "セルバー"
@@ -23020,6 +23582,9 @@ msgstr "緑 — 増加 / 赤 — 減少"
 msgid "greeting"
 msgstr "挨拶"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -23177,6 +23742,9 @@ msgstr "複数値タイプのアイコン"
 msgid "must have a value"
 msgstr "値を設定してください"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "名前"
 
@@ -23306,6 +23874,10 @@ msgstr "クエリ"
 
 msgid "query"
 msgstr "クエリ"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -23508,6 +24080,12 @@ msgstr "まで"
 
 msgid "top"
 msgstr "上"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 msgid "undo"
 msgstr "元に戻す"

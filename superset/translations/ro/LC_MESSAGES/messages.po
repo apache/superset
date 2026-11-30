@@ -22,7 +22,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-26 10:45-0700\n"
+"POT-Creation-Date: 2026-11-30 09:04-0700\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: ro\n"
@@ -230,6 +230,14 @@ msgstr "% din totalul rândului"
 msgid "% of total"
 msgstr "Afișează total"
 
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -289,6 +297,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "fișier %(label)s"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -363,6 +375,10 @@ msgstr[1] "%(num)d secunde"
 msgstr[2] "%(num)d de secunde"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s nu există în această bază de date."
 
@@ -400,10 +416,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d rânduri returnate"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s în loc de \"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -544,6 +568,10 @@ msgstr[2] "%s de grafice afectate"
 msgid "%s aggregates(s)"
 msgstr "%s agregat(e)"
 
+#, python-format
+msgid "%s change(s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart"
@@ -620,6 +648,10 @@ msgstr[2] ""
 "%s de resurse dependente sunt unele pe care nu le puteți vedea. Cereți "
 "ajutorul unui administrator."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -642,6 +674,10 @@ msgstr[2] "acum %s de ore"
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "%s importate"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, it, ja,
 # sr, sr_Latn]
@@ -814,6 +850,14 @@ msgstr "%s filă selectată"
 #, python-format
 msgid "%s updated"
 msgstr "%s actualizat"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1768,6 +1812,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "A-Z"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "ȘI"
 
@@ -2006,6 +2056,9 @@ msgstr "Adaugă strat de adnotare"
 msgid "Add another notification method"
 msgstr "Adaugă o altă metodă de notificare"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr ""
 "Adaugă coloane calculate la setul de date în modala \"Editare sursă de "
@@ -2109,6 +2162,9 @@ msgstr ""
 msgid "Add item"
 msgstr "Adaugă element"
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr "Adaugă indicator"
 
@@ -2201,6 +2257,13 @@ msgstr "Adăugat"
 #, fuzzy, python-format
 msgid "Added %s '%s'"
 msgstr "S-a adăugat %s '%s'"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2572,6 +2635,13 @@ msgstr "Toate filtrele"
 msgid "All groupable columns"
 msgstr "Toate coloanele care pot fi grupate"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "Toate panourile"
 
@@ -2906,6 +2976,10 @@ msgstr "A apărut o eroare la preluarea valorilor editorilor: %s"
 
 msgid "An error occurred while fetching function names."
 msgstr "A apărut o eroare la preluarea numelor de funcții."
+
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -3357,11 +3431,17 @@ msgstr ""
 "Aplică CSS personalizat la panoul de control. Folosește nume de clase sau"
 " selectori de elemente pentru a ținti componente specifice."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Aplică filtre"
 
 msgid "Apply metrics on"
 msgstr "Aplică indicatori pe"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "Aprilie"
@@ -3461,6 +3541,9 @@ msgstr "Sigur doriți să ștergeți %s-ul selectat?"
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "Sigur doriți să ștergeți adnotările selectate?"
+
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "Sigur doriți să ștergeți graficele selectate?"
@@ -3572,6 +3655,9 @@ msgstr "Săgeată"
 
 #, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
+msgstr ""
+
+msgid "Ask the chat to add widgets to it."
 msgstr ""
 
 msgid "Assign a set of parameters as"
@@ -3724,6 +3810,9 @@ msgstr "Înapoi"
 
 msgid "Back to all"
 msgstr "Înapoi la toate"
+
+msgid "Back to current"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4298,6 +4387,24 @@ msgstr "Nu se pot cuibări foldere în folderele implicite"
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Nu se poate analiza șirul de timp [%(human_readable)s]"
 
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # it, ja, lv, ru, sk, sr, sr_Latn, uk]
 #, fuzzy
@@ -4466,13 +4573,22 @@ msgstr "Modificat de"
 msgid "Changed color palette"
 msgstr "Am modificat paleta de culori"
 
+msgid "Changed details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "Am modificat filtrul pentru „%s”"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
 msgstr "Modificat pe"
+
+msgid "Changed settings"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4511,6 +4627,9 @@ msgstr ""
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "Schimbarea acestui Panou de Control este interzisă"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "Schimbarea acestui grafic este interzisă"
@@ -4564,6 +4683,9 @@ msgstr "Modificarea acestei sarcini este interzisă"
 #, fuzzy
 msgid "Changing this theme is forbidden"
 msgstr "Modificarea acestei teme este interzisă"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 msgid "Character to interpret as decimal point"
 msgstr "Caracter de interpretat ca punct zecimal"
@@ -4898,6 +5020,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Alege câte etichete X-Axis să afișezi"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Alege coloana de index"
 
@@ -4930,8 +5055,31 @@ msgstr "Alege numele foii"
 msgid "Choose the annotation layer type"
 msgstr "Alege tipul stratului de adnotare"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Alege formatul pentru valorile legendei"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Alege poziția legendei"
@@ -6047,6 +6195,11 @@ msgstr ""
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "Nu s-a putut conecta la baza de date: \"%(database)s\""
 
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
+
 msgid "Could not fetch all saved charts"
 msgstr "Nu s-au putut prelua toate graficele salvate"
 
@@ -6131,6 +6284,10 @@ msgid ""
 msgstr ""
 "Nu s-a putut verifica ce dimensiuni sunt compatibile. Sunt afișate toate "
 "dimensiunile."
+
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
 
 msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
@@ -6643,6 +6800,9 @@ msgstr "Personalizările graficelor tabloului de bord nu au putut fi actualizate
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Configurația culorii panoului de control nu a putut fi actualizată."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Panoul de control nu a putut fi șters."
@@ -7214,6 +7374,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr ""
 "Valoarea implicită trebuie setată când \"Filtrul are valoare implicită\" "
@@ -7430,6 +7593,12 @@ msgstr "Ștergeți toate token-urile"
 msgid "Delete annotation"
 msgstr "Șterge adnotare"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Delete component"
@@ -7528,6 +7697,13 @@ msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "Șters %(num)d strat de adnotare"
 msgstr[1] "Șterse %(num)d straturi de adnotare"
 msgstr[2] "Șterse %(num)d de straturi de adnotare"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -7760,6 +7936,9 @@ msgstr "Proiectează cu"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Detașați-le sau ștergeți-le mai întâi."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Detalii"
@@ -8144,6 +8323,15 @@ msgstr "Ciornă"
 msgid "Draft dashboard access"
 msgstr ""
 
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Drag %s folder"
@@ -8256,6 +8444,9 @@ msgstr[2] "Plasează coloane/indicatori aici sau fă clic"
 
 msgid "Drop a temporal column here or click"
 msgstr "Plasează o coloană temporală aici sau fă clic"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "Plasează coloane/indicatori aici sau fă clic"
@@ -8420,6 +8611,9 @@ msgstr "EROARE"
 msgid "ERROR: %s"
 msgstr "EROARE: %s"
 
+msgid "Each level needs an id_column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Each metric's own"
@@ -8492,6 +8686,9 @@ msgstr "Editează strat de adnotare"
 msgid "Edit annotation layer properties"
 msgstr "Editează proprietățile stratului de adnotare"
 
+msgid "Edit canvas"
+msgstr ""
+
 msgid "Edit chart"
 msgstr "Editează grafic"
 
@@ -8557,6 +8754,16 @@ msgstr "Editabil"
 
 msgid "Edited"
 msgstr "Editat"
+
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Edited widget content"
+msgstr ""
 
 msgid "Editing 1 filter:"
 msgstr "Editare 1 filtru:"
@@ -9263,6 +9470,9 @@ msgstr "Extinde JSON"
 msgid "Expand all"
 msgstr "Extinde tot"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "Extinde panoul de date"
 
@@ -9277,6 +9487,10 @@ msgstr "Extindeți rândul pentru editare"
 
 msgid "Expand settings"
 msgstr "Extinde setările"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9333,6 +9547,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "Explorează"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Explorează setul de rezultate în vederea de explorare a datelor"
@@ -10896,6 +11113,9 @@ msgstr ""
 msgid "Huge"
 msgstr "Uriaș"
 
+msgid "ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "ISO 3166-2"
@@ -11308,6 +11528,9 @@ msgstr "Coloană Sfârșit Interval"
 msgid "Interval bounds"
 msgstr "Limite interval"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "Culori interval"
 
@@ -11355,6 +11578,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -11369,6 +11595,10 @@ msgstr "Certificat invalid"
 
 msgid "Invalid color"
 msgstr "Culoare invalidă"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -11593,6 +11823,9 @@ msgstr "Problemă 1000 - Setul de date este prea mare pentru interogare."
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Problemă 1001 - Baza de date este sub o încărcare neobișnuită."
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -12091,6 +12324,27 @@ msgstr "Mai mic sau egal (<=)"
 msgid "Less than (<)"
 msgstr "Mai mic decât (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
 #, fuzzy
@@ -12245,6 +12499,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Link copiat!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "Listă"
 
@@ -12322,6 +12583,10 @@ msgstr "Încărcat din cache-ul semantic"
 #, fuzzy
 msgid "Loading"
 msgstr "Se încarcă"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12719,6 +12984,9 @@ msgstr "Limita superioară ar trebui să fie mai mare decât limita inferioară"
 msgid "Max bound should be greater than target value"
 msgstr "Limita superioară ar trebui să fie mai mare decât valoarea țintă"
 
+msgid "Max from metric"
+msgstr ""
+
 msgid "Max value"
 msgstr "Valoare maximă"
 
@@ -12775,8 +13043,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Valoare maximă"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Valoare maximă pe axa cadranului"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -13040,6 +13310,9 @@ msgstr "Limita inferioară ar trebui să fie mai mică decât limita superioară
 msgid "Min bound should be smaller than target value"
 msgstr "Limita inferioară ar trebui să fie mai mică decât valoarea țintă"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Perioade min"
 
@@ -13122,8 +13395,10 @@ msgstr "Valoare minimă"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Valoare minimă pentru ca eticheta să fie afișată pe grafic."
 
-msgid "Minimum value on the gauge axis"
-msgstr "Valoare minimă pe axa cadranului"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
@@ -13267,6 +13542,12 @@ msgstr "Mutați maparea la această coloană →"
 msgid "Move only"
 msgstr "Mută doar"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Moved %s '%s'"
@@ -13374,6 +13655,9 @@ msgstr "NUMERIC"
 msgid "Name"
 msgstr "Nume"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Numele este obligatoriu"
 
@@ -13403,6 +13687,9 @@ msgstr "Numele nodurilor țintă"
 
 msgid "Name of your tag"
 msgstr "Numele etichetei tale"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13524,6 +13811,14 @@ msgstr ""
 
 msgid "No"
 msgstr "Nu"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -14034,6 +14329,10 @@ msgstr ""
 "Nu se află în acest set de date, deci cei care vizualizează nu vor vedea:"
 " %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Nu null"
 
@@ -14053,6 +14352,9 @@ msgstr "Nu este la zi"
 
 msgid "Nothing here yet"
 msgstr "Nimic aici încă"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "Nimic declanșat"
@@ -14497,6 +14799,12 @@ msgstr "Operator"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Operator nedefinit pentru agregator: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -14523,6 +14831,11 @@ msgstr "Dimensiune opțională care împarte graficul în mai multe serii de lum
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -14532,6 +14845,18 @@ msgstr ""
 "Metrică opțională folosită pentru a scala dimensiunea fiecărui punct. "
 "Ariile punctelor sunt scalate liniar între dimensiunea minimă și cea "
 "maximă a punctului."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "Nume opțional al coloanei de date."
@@ -15142,6 +15467,9 @@ msgstr "Înălțime pixel pentru fiecare serie"
 msgid "Pixels"
 msgstr "Pixeli"
 
+msgid "Placements you edited were changed since your revision."
+msgstr ""
+
 msgid "Plain"
 msgstr "Simplu"
 
@@ -15302,6 +15630,9 @@ msgstr ""
 
 msgid "Plugins"
 msgstr "Plugin-uri"
+
+msgid "Plural name"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
@@ -15709,6 +16040,10 @@ msgstr "Tip interval"
 msgid "Ranges"
 msgstr "Intervale"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "Clasament"
 
@@ -15757,10 +16092,23 @@ msgstr ""
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "Aspect rearanjat"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15813,6 +16161,9 @@ msgstr "Dreptunghi"
 
 msgid "Recurring (every)"
 msgstr "Recurent (fiecare)"
+
+msgid "Redo"
+msgstr ""
 
 msgid "Redo the action"
 msgstr "Refă acțiunea"
@@ -16004,6 +16355,13 @@ msgstr "Elimină grupul"
 msgid "Remove item"
 msgstr "Elimină element"
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Remove mapping"
@@ -16031,10 +16389,23 @@ msgstr "Elimină interogarea din jurnal"
 msgid "Remove sheet"
 msgstr "Elimină foaia"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "%s „%s” eliminat"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16085,6 +16456,10 @@ msgstr "Redenumește tab"
 #, fuzzy
 msgid "Renamed chart"
 msgstr "Grafic redenumit"
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
 
 msgid "Render HTML"
 msgstr "Randare HTML"
@@ -16437,6 +16812,13 @@ msgstr "Resetați parola %(app_name)s"
 msgid "Resize"
 msgstr "Redimensionare"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 msgid "Resource already has an attached report."
 msgstr "Resursa are deja un raport atașat."
 
@@ -16464,6 +16846,24 @@ msgstr "Restaurați această versiune"
 msgid "Restore this version?"
 msgstr "Restaurați această versiune?"
 
+#, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored to '%s' version"
@@ -16479,6 +16879,10 @@ msgstr "Restaurat la versiunea %s"
 msgid "Restored version"
 msgstr "Versiune restaurată"
 
+#, python-format
+msgid "Restored version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored version · %s"
@@ -16492,6 +16896,11 @@ msgid ""
 msgstr ""
 "Restaurarea creează o versiune nouă. Istoricul versiunilor existente nu "
 "va fi pierdut."
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -16769,6 +17178,12 @@ msgstr "Rânduri (aspect vertical)"
 
 msgid "Rows per page, 0 means no pagination"
 msgstr "Rânduri pe pagină, 0 înseamnă fără paginare"
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
 
 msgid "Rows subtotal position"
 msgstr "Poziție subtotal rânduri"
@@ -17169,6 +17584,13 @@ msgstr "Interogarea salvată nu a fost găsită."
 msgid "Saved query parameters are invalid."
 msgstr "Parametrii interogării salvate sunt invalizi."
 
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -17184,6 +17606,9 @@ msgstr ""
 "Pentru cererile API, selectați ID-urile curente ale membrilor și "
 "furnizați semantic_selection_version din metadatele sursei de date sau "
 "din MCP list_metrics."
+
+msgid "Saving your changes…"
+msgstr ""
 
 msgid "Saving..."
 msgstr "Se salvează..."
@@ -18705,6 +19130,9 @@ msgstr "Afișează gradațiile principale pe axe."
 msgid "Show the numbers along the value axis."
 msgstr "Afișează numerele de-a lungul axei valorilor."
 
+msgid "Show the published canvas"
+msgstr ""
+
 msgid "Show total"
 msgstr "Afișează total"
 
@@ -18995,6 +19423,9 @@ msgstr ""
 "după ce l-ați deschis. Salvarea acum ar anula acele modificări, așa că a "
 "fost anulată. Copiați modificările dvs., închideți această fereastră și "
 "redeschideți setul de date pentru a le aplica din nou."
+
+msgid "Something went wrong"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19852,6 +20283,9 @@ msgstr "Culoare țintă"
 msgid "Target category"
 msgstr "Categorie țintă"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Valoare țintă"
 
@@ -20023,6 +20457,15 @@ msgstr "Aliniere text"
 
 msgid "Text embedded in email"
 msgstr "Text încorporat în email"
+
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20260,6 +20703,16 @@ msgid ""
 "version, then retry."
 msgstr ""
 
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
@@ -20357,6 +20810,10 @@ msgstr ""
 "Culorile acestui grafic pot fi suprascrise de culorile personalizate ale "
 "etichetelor panoului de control asociat.\n"
 "    Verificați datele JSON din setările Avansate."
+
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
 
 msgid "The column header label"
 msgstr "Eticheta antetului coloanei"
@@ -20513,6 +20970,12 @@ msgstr "Baza de date a fost ștearsă."
 msgid "The database was not found."
 msgstr "Baza de date nu a fost găsită."
 
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
+
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Setul de date asociat cu acest grafic nu mai există"
 
@@ -20605,6 +21068,9 @@ msgstr "Numele de afișare al panoului dvs. de control"
 
 msgid "The distance between cells, in pixels"
 msgstr "Distanța dintre celule, în pixeli"
+
+msgid "The draft changed since your revision; reload it."
+msgstr ""
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -21775,6 +22241,15 @@ msgstr "Titlul vizibil al stratului"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Modul în care gradațiile sunt aranjate pe axa X"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 msgid "The width of the Isoline in pixels"
 msgstr "Lățimea izolinei în pixeli"
 
@@ -21814,6 +22289,9 @@ msgstr "Tema nu a putut fi creată."
 #, fuzzy
 msgid "Theme could not be updated."
 msgstr "Tema nu a putut fi actualizată."
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "Temă importată"
@@ -22013,6 +22491,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "A apărut o problemă la anularea sarcinii: %s"
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr "A apărut o problemă la ștergerea %s"
 
@@ -22041,6 +22523,10 @@ msgstr "A apărut o problemă la ștergerea %s selectat(e): %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "A apărut o problemă la ștergerea adnotărilor selectate: %s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -22332,6 +22818,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr "Această acțiune nu poate fi anulată."
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
 msgid ""
@@ -22356,6 +22851,10 @@ msgstr ""
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -22401,6 +22900,11 @@ msgstr "Doar acest grafic"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -22675,6 +23179,9 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "Aceasta definește elementul de reprezentat pe grafic"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22683,6 +23190,12 @@ msgid ""
 msgstr ""
 "Această dimensiune nu este compatibilă cu selecțiile curente. Selectați o"
 " dimensiune compatibilă."
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -22965,6 +23478,9 @@ msgstr ""
 "subtotalurile pot arăta diferit față de înainte. Vă rugăm să le "
 "verificați, apoi acceptați această notificare sau salvați graficul."
 
+msgid "This placement has no data binding."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -23166,6 +23682,9 @@ msgid_plural "This may be triggered by:"
 msgstr[0] "Aceasta a fost declanșată de:"
 msgstr[1] "Acestea pot fi declanșate de:"
 msgstr[2] "Acestea pot fi declanșate de către:"
+
+msgid "This widget is unavailable"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
@@ -23649,11 +24168,20 @@ msgstr "Transpune pivot"
 msgid "Treat values as categorical."
 msgstr "Tratează valorile ca categoriale."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Grafic arbore"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Layout arbore"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Orientare arbore"
@@ -24311,6 +24839,9 @@ msgstr "Set de Date Fără Titlu"
 msgid "Untitled Query"
 msgstr "Interogare Fără Titlu"
 
+msgid "Untitled canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Untitled chart"
@@ -24328,6 +24859,9 @@ msgstr "Set de date fără titlu"
 
 msgid "Untitled query"
 msgstr "interogare fără titlu"
+
+msgid "Untitled tab"
+msgstr ""
 
 msgid "Unverified"
 msgstr "Neverificat"
@@ -24813,6 +25347,10 @@ msgstr ""
 msgid "Version"
 msgstr "Versiune"
 
+#, python-format
+msgid "Version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Version history"
@@ -24899,6 +25437,10 @@ msgstr ""
 "de bord. Dacă nu sunt definiți vizualizatori, tabloul de bord este "
 "accesibil tuturor utilizatorilor cu permisiuni adecvate pentru sursa de "
 "date."
+
+#, python-format
+msgid "Viewing %s"
+msgstr ""
 
 msgid "Viewport"
 msgstr "Viewport"
@@ -25576,6 +26118,21 @@ msgstr "Opțiuni whisker/valori aberante"
 msgid "Why do I need to create a database?"
 msgstr "De ce trebuie să creez o bază de date?"
 
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
 msgid "Width"
 msgstr "Lățime"
 
@@ -25771,6 +26328,9 @@ msgstr "Da, anulează"
 msgid "Yes, overwrite changes"
 msgstr "Da, suprascrie modificările"
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "Adăugați tag-uri la %s %ss"
@@ -25964,6 +26524,9 @@ msgstr "Nu aveți acces la următoarele tabele: %s."
 #, fuzzy
 msgid "You do not have permission to access this datasource"
 msgstr "Nu aveți permisiunea de a accesa această sursă de date"
+
+msgid "You do not have permission to change this layout."
+msgstr ""
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -26668,6 +27231,12 @@ msgstr "iconiță tip boolean"
 msgid "bottom"
 msgstr "jos"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "buton (cmd + z) până salvați modificările."
 
@@ -26686,6 +27255,9 @@ msgstr[2] ""
 
 msgid "cannot be empty"
 msgstr "nu poate fi gol"
+
+msgid "canvases"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, it, ja,
 # sr, sr_Latn]
@@ -27082,6 +27654,9 @@ msgstr "verde – creștere / roșu – scădere"
 msgid "greeting"
 msgstr "salut"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -27255,6 +27830,9 @@ msgstr "pictogramă pentru tip cu valori multiple"
 msgid "must have a value"
 msgstr "trebuie să aibă o valoare"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "nume"
 
@@ -27411,6 +27989,10 @@ msgstr "interogări"
 
 msgid "query"
 msgstr "interogare"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -27636,6 +28218,12 @@ msgstr "la"
 
 msgid "top"
 msgstr "sus"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 msgid "undo"
 msgstr "anulează"

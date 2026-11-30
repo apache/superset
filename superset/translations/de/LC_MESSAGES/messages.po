@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-26 10:45-0700\n"
+"POT-Creation-Date: 2026-11-30 09:04-0700\n"
 "PO-Revision-Date: 2023-04-07 19:45+0200\n"
 "Last-Translator: Holger Bruch <holger.bruch@wattbewerb.de>\n"
 "Language: de\n"
@@ -208,6 +208,14 @@ msgid "% of total"
 msgstr "% von Gesamtsumme"
 
 #, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
+
+#, python-format
 msgid ""
 "%(column)s is an array column, which cannot be compared against the "
 "single value a transform returns. Mirrored filters on this mapping would "
@@ -261,6 +269,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "%(label)s Datei"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid "%(name)s deleted successfully"
@@ -323,6 +335,10 @@ msgstr[0] "%(num)d Sekunde"
 msgstr[1] "%(num)d Sekunden"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s existiert nicht in dieser Datenbank."
 
@@ -358,10 +374,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d Zeilen zurückgegeben"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s anstelle von \"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -480,6 +504,10 @@ msgid "%s aggregates(s)"
 msgstr "%s Aggregat(e)"
 
 #, python-format
+msgid "%s change(s)"
+msgstr ""
+
+#, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] "%s Diagramm"
@@ -537,6 +565,10 @@ msgstr[1] ""
 "einen Administrator."
 
 #, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
 msgid "%s field"
 msgid_plural "%s fields"
 msgstr[0] "%s Feld"
@@ -551,6 +583,10 @@ msgstr[1] "vor %s Stunden"
 #, python-format
 msgid "%s imported"
 msgstr "%s importiert"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, python-format
 msgid "%s item"
@@ -685,6 +721,14 @@ msgstr "%s Registerkarten ausgewählt"
 #, python-format
 msgid "%s updated"
 msgstr "%s aktualisiert"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 #, python-format
 msgid "%s — click the chart to return"
@@ -1557,6 +1601,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "A-Z"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "UND"
 
@@ -1758,6 +1808,9 @@ msgstr "Anmerkungsebene hinzufügen"
 msgid "Add another notification method"
 msgstr "Eine weitere Benachrichtigungsmethode hinzufügen"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr ""
 "Berechnete Spalten im Dialog \"Datenquelle bearbeiten\" zum Datensatz "
@@ -1850,6 +1903,9 @@ msgstr ""
 msgid "Add item"
 msgstr "Element hinzufügen"
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr "Metrik hinzufügen"
 
@@ -1927,6 +1983,12 @@ msgstr "Hinzugefügt"
 #, python-format
 msgid "Added %s '%s'"
 msgstr "%s '%s' hinzugefügt"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "Added '%s' dimension"
@@ -2253,6 +2315,13 @@ msgstr "Alle Filter"
 msgid "All groupable columns"
 msgstr "Alle gruppierbaren Spalten"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "Alle Bereiche"
 
@@ -2560,6 +2629,10 @@ msgstr "Beim Abrufen von Bearbeiter*innenwerten ist ein Fehler aufgetreten: %s"
 
 msgid "An error occurred while fetching function names."
 msgstr "Fehler bei Abruf von Funktionsnamen."
+
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
 
 # pt, pt_BR, sl, zh]
 #, python-format
@@ -2967,11 +3040,17 @@ msgstr ""
 "Klassennamen oder Elementselektoren, um bestimmte Komponenten "
 "anzusprechen."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Filter anwenden"
 
 msgid "Apply metrics on"
 msgstr "Metriken anwenden auf"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "April"
@@ -3052,6 +3131,9 @@ msgstr "Möchten Sie die/das ausgewählte %s wirklich löschen?"
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "Möchten Sie die ausgewählten Anmerkungen wirklich löschen?"
+
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "Möchten Sie die ausgewählten Diagramme wirklich löschen?"
@@ -3159,6 +3241,9 @@ msgstr "Pfeil"
 
 #, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
+msgstr ""
+
+msgid "Ask the chat to add widgets to it."
 msgstr ""
 
 msgid "Assign a set of parameters as"
@@ -3294,6 +3379,9 @@ msgstr "Zurück"
 
 msgid "Back to all"
 msgstr "Zurück zu allen"
+
+msgid "Back to current"
+msgstr ""
 
 msgid "Back to sign in"
 msgstr "Zurück zur Anmeldung"
@@ -3840,6 +3928,24 @@ msgstr "Ordner können nicht in Standardordnern verschachtelt werden"
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Zeitzeichenfolge [%(human_readable)s] kann nicht geparst werden"
 
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
+
 msgid "Captcha"
 msgstr "Captcha"
 
@@ -3984,12 +4090,21 @@ msgstr "Geändert durch"
 msgid "Changed color palette"
 msgstr "Farbpalette geändert"
 
+msgid "Changed details"
+msgstr ""
+
 #, python-format
 msgid "Changed filter on '%s'"
 msgstr "Filter für '%s' geändert"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
 msgstr "Geändert am"
+
+msgid "Changed settings"
+msgstr ""
 
 msgid "Changed the time range"
 msgstr "Zeitraum geändert"
@@ -4024,6 +4139,9 @@ msgstr ""
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "Das Ändern dieses Dashboards ist verboten"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "Das Ändern dieses Diagramms ist verboten"
@@ -4064,6 +4182,9 @@ msgstr "Das Ändern dieser Aufgabe ist verboten"
 
 msgid "Changing this theme is forbidden"
 msgstr "Das Ändern dieses Designs ist nicht erlaubt"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 msgid "Character to interpret as decimal point"
 msgstr "Zeichen, das als Dezimaltrenner zu interpretieren ist"
@@ -4368,6 +4489,9 @@ msgstr ""
 "Wählen Sie aus, wie viele Beschriftungen auf der x-Achse angezeigt werden"
 " sollen"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Index Spalte auswählen"
 
@@ -4399,8 +4523,31 @@ msgstr "Blattname wählen"
 msgid "Choose the annotation layer type"
 msgstr "Auswählen des Anmerkungsebenen-Typs"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Format für Legendenwerte auswählen"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Wählen Sie die Position der Legende"
@@ -5377,6 +5524,11 @@ msgstr ""
 "Es konnte keine Verbindung zur Datenbank \"%(database)s\" hergestellt "
 "werden."
 
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
+
 msgid "Could not fetch all saved charts"
 msgstr "Nicht alle gespeicherten Diagramme konnten abgerufen werden"
 
@@ -5450,6 +5602,10 @@ msgid ""
 msgstr ""
 "Es konnte nicht geprüft werden, welche Dimensionen kompatibel sind. Alle "
 "Dimensionen werden angezeigt."
+
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
 
 msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
@@ -5893,6 +6049,9 @@ msgstr "Die Anpassungen der Dashboard-Diagramme konnten nicht aktualisiert werde
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Die Farbkonfiguration des Dashboards konnte nicht aktualisiert werden."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Dashboard konnte nicht gelöscht werden."
@@ -6394,6 +6553,9 @@ msgstr ""
 msgid "Default schema (database) to connect to"
 msgstr ""
 
+msgid "Default sort"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr ""
 "Standardwert muss festgelegt werden, wenn \"Filter hat Standardwert\" "
@@ -6585,6 +6747,12 @@ msgstr "Alle Tokens löschen"
 msgid "Delete annotation"
 msgstr "Anmerkung löschen"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 msgid "Delete component"
 msgstr "Komponente löschen"
 
@@ -6670,6 +6838,12 @@ msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "%(num)d Anmerkungsebene gelöscht"
 msgstr[1] "%(num)d Anmerkungsebenen gelöscht"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6876,6 +7050,9 @@ msgstr "Entwerfen Sie mit dem "
 
 msgid "Detach or delete them first."
 msgstr "Trennen oder löschen Sie sie zuerst."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Details"
@@ -7207,6 +7384,15 @@ msgstr "Entwurf"
 msgid "Draft dashboard access"
 msgstr ""
 
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
+msgstr ""
+
 #, python-format
 msgid "Drag %s folder"
 msgstr "Ordner %s ziehen"
@@ -7307,6 +7493,9 @@ msgstr[1] "Spalten/Metriken hierhin ziehen oder klicken"
 
 msgid "Drop a temporal column here or click"
 msgstr "Legen Sie hier eine Spalte ab oder klicken Sie"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "Spalten/Metriken hierhin ziehen und ablegen oder klicken"
@@ -7451,6 +7640,9 @@ msgstr "FEHLER"
 msgid "ERROR: %s"
 msgstr "FEHLER: %s"
 
+msgid "Each level needs an id_column"
+msgstr ""
+
 msgid "Each metric's own"
 msgstr "Jeweils eigene Metrik"
 
@@ -7519,6 +7711,9 @@ msgstr "Anmerkungsebene bearbeiten"
 msgid "Edit annotation layer properties"
 msgstr "Eigenschaften der Anmerkungsebene bearbeiten"
 
+msgid "Edit canvas"
+msgstr ""
+
 msgid "Edit chart"
 msgstr "Diagramm bearbeiten"
 
@@ -7579,6 +7774,15 @@ msgstr "Bearbeitbar"
 
 msgid "Edited"
 msgstr "Bearbeitet"
+
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Edited widget content"
+msgstr ""
 
 msgid "Editing 1 filter:"
 msgstr "Bearbeiten von einem 1 Filter:"
@@ -8211,6 +8415,9 @@ msgstr "JSON aufklappen"
 msgid "Expand all"
 msgstr "Alle aufklappen"
 
+msgid "Expand all to level"
+msgstr ""
+
 msgid "Expand data panel"
 msgstr "Datenbereich aufklappen"
 
@@ -8222,6 +8429,10 @@ msgstr "Zeile zum Bearbeiten erweitern"
 
 msgid "Expand settings"
 msgstr "Einstellungen aufklappen"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 msgid "Expected geographic query data to be a list of records"
 msgstr ""
@@ -8271,6 +8482,9 @@ msgstr ""
 
 msgid "Explore"
 msgstr "Erkunden"
+
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Untersuchen der Ergebnismenge in der Datenexplorations-Ansicht"
@@ -9627,6 +9841,9 @@ msgstr ""
 msgid "Huge"
 msgstr "Riesig"
 
+msgid "ID column"
+msgstr ""
+
 msgid "ISO 3166-2"
 msgstr "ISO 3166-2"
 
@@ -9961,6 +10178,9 @@ msgstr "Spalte \"Intervallende\""
 msgid "Interval bounds"
 msgstr "Intervallgrenzen"
 
+msgid "Interval bounds as percentages"
+msgstr ""
+
 msgid "Interval colors"
 msgstr "Intervallfarben"
 
@@ -10003,6 +10223,9 @@ msgstr ""
 msgid "Invalid Teams recipient configuration"
 msgstr ""
 
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 #, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
 msgstr "Ungültige Ad-hoc-Metrik %(label)s: `expressionType` fehlt"
@@ -10016,6 +10239,10 @@ msgstr "Ungültiges Zertifikat"
 
 msgid "Invalid color"
 msgstr "Ungültige Farbe"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -10220,6 +10447,9 @@ msgstr "Problem 1000 - Die Datenquelle ist zu groß, um sie abzufragen."
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Problem 1001 - Die Datenbank ist ungewöhnlich belastet."
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -10634,6 +10864,27 @@ msgstr "Kleiner oder gleich (<=)"
 msgid "Less than (<)"
 msgstr "Kleiner als (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 msgid "Liberty (OpenFreeMap)"
 msgstr "Liberty (OpenFreeMap)"
 
@@ -10771,6 +11022,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Link kopiert!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "Auflisten"
 
@@ -10835,6 +11093,10 @@ msgstr "Aus dem semantischen Cache geladen"
 
 msgid "Loading"
 msgstr "Lädt"
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 msgid "Loading dependent semantic views"
 msgstr "Abhängige semantische Ansichten werden geladen"
@@ -11169,6 +11431,9 @@ msgstr "Die Obergrenze sollte größer als die Untergrenze sein"
 msgid "Max bound should be greater than target value"
 msgstr "Die Obergrenze sollte größer als der Zielwert sein"
 
+msgid "Max from metric"
+msgstr ""
+
 msgid "Max value"
 msgstr "Maximalwert"
 
@@ -11213,8 +11478,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Maximalwert"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Maximalwert auf der Messgerät-Skala"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -11448,6 +11715,9 @@ msgstr "Die Untergrenze sollte kleiner als die Obergrenze sein"
 msgid "Min bound should be smaller than target value"
 msgstr "Die Untergrenze sollte kleiner als der Zielwert sein"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Mindestzeiträume"
 
@@ -11519,8 +11789,10 @@ msgstr "Minimalwert"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Mindestwert für die Beschriftung, die im Diagramm angezeigt werden soll."
 
-msgid "Minimum value on the gauge axis"
-msgstr "Minimalwert auf der Messgerät-Skala"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "Mindestbreite des Pfades, in Pixeln oder Metern."
@@ -11640,6 +11912,12 @@ msgstr "Zuordnung zu dieser Spalte verschieben →"
 msgid "Move only"
 msgstr "Nur verschieben"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 #, python-format
 msgid "Moved %s '%s'"
 msgstr "%s „%s“ verschoben"
@@ -11743,6 +12021,9 @@ msgstr "NUMERISCH"
 msgid "Name"
 msgstr "Name"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Name ist erforderlich"
 
@@ -11769,6 +12050,9 @@ msgstr "Name der Zielknoten"
 
 msgid "Name of your tag"
 msgstr "Name deines Schlagworts"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -11875,6 +12159,14 @@ msgstr ""
 
 msgid "No"
 msgstr "Nein"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -12321,6 +12613,10 @@ msgstr ""
 "Nicht in diesem Datensatz enthalten, daher sehen Betrachter Folgendes "
 "nicht: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Nicht NULL"
 
@@ -12338,6 +12634,9 @@ msgstr "Nicht aktuell"
 
 msgid "Nothing here yet"
 msgstr "Hier ist noch nichts"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "Nichts ausgelöst"
@@ -12742,6 +13041,12 @@ msgstr "Operator"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Operator undefiniert für Aggregator: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -12769,12 +13074,29 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
+msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr ""
 "Optionale Metrik zur Skalierung der Größe der einzelnen Punkte. Die "
 "Punktflächen werden linear zwischen der minimalen und der maximalen "
 "Punktgröße skaliert."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "Optionaler Name der Datenspalte."
@@ -13326,6 +13648,9 @@ msgstr "Pixelhöhe jeder Serie"
 msgid "Pixels"
 msgstr "Pixel"
 
+msgid "Placements you edited were changed since your revision."
+msgstr ""
+
 msgid "Plain"
 msgstr "Unformatiert"
 
@@ -13481,6 +13806,9 @@ msgstr ""
 
 msgid "Plugins"
 msgstr "Plugins"
+
+msgid "Plural name"
+msgstr ""
 
 msgid "Point Cluster Map"
 msgstr "Punkt-Cluster-Karte"
@@ -13849,6 +14177,10 @@ msgstr "Bereichstyp"
 msgid "Ranges"
 msgstr "Bereiche"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "Rangliste"
 
@@ -13898,8 +14230,21 @@ msgstr ""
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 msgid "Rearranged layout"
 msgstr "Layout neu angeordnet"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 msgid ""
 "Rebase each series to its percent change from a baseline point, like the "
@@ -13939,6 +14284,9 @@ msgstr "Rechteck"
 
 msgid "Recurring (every)"
 msgstr "Wiederkehrend (alle)"
+
+msgid "Redo"
+msgstr ""
 
 msgid "Redo the action"
 msgstr "Aktion wiederholen"
@@ -14098,6 +14446,13 @@ msgstr "Gruppe entfernen"
 msgid "Remove item"
 msgstr "Element entfernen"
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 msgid "Remove mapping"
 msgstr "Zuordnung entfernen"
 
@@ -14117,9 +14472,21 @@ msgstr "Abfrage aus Protokoll entfernen"
 msgid "Remove sheet"
 msgstr "Tabellenblatt entfernen"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 #, python-format
 msgid "Removed %s '%s'"
 msgstr "%s '%s' entfernt"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "Removed '%s' dimension"
@@ -14157,6 +14524,10 @@ msgstr "Registerkarte umbenennen"
 
 msgid "Renamed chart"
 msgstr "Diagramm umbenannt"
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
 
 msgid "Render HTML"
 msgstr "HTML rendern"
@@ -14462,6 +14833,13 @@ msgstr "%(app_name)s-Passwort zurücksetzen"
 msgid "Resize"
 msgstr "Größe ändern"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 msgid "Resource already has an attached report."
 msgstr "Resource verfügt bereits über einen angefügten Bericht."
 
@@ -14483,6 +14861,23 @@ msgid "Restore this version?"
 msgstr "Diese Version wiederherstellen?"
 
 #, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
+#, python-format
 msgid "Restored to '%s' version"
 msgstr "Auf Version '%s' wiederhergestellt"
 
@@ -14494,6 +14889,10 @@ msgid "Restored version"
 msgstr "Wiederhergestellte Version"
 
 #, python-format
+msgid "Restored version %s"
+msgstr ""
+
+#, python-format
 msgid "Restored version · %s"
 msgstr "Wiederhergestellte Version · %s"
 
@@ -14503,6 +14902,11 @@ msgid ""
 msgstr ""
 "Beim Wiederherstellen wird eine neue Version erstellt. Ihr bisheriger "
 "Versionsverlauf bleibt erhalten."
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -14732,6 +15136,12 @@ msgstr "Zeilen (Vertikales Layout)"
 
 msgid "Rows per page, 0 means no pagination"
 msgstr "Zeilen pro Seite, 0 bedeutet keine Paginierung"
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
 
 msgid "Rows subtotal position"
 msgstr "Zeilen Zwischensummenposition"
@@ -15095,6 +15505,13 @@ msgid "Saved query parameters are invalid."
 msgstr "Gespeicherte Abfrageparameter sind ungültig."
 
 msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
+msgid ""
 "Saved semantic selections use an older identity format. Reset and "
 "explicitly reselect the metrics and dimensions, then save the chart. "
 "Display titles cannot be recovered automatically. For API requests, "
@@ -15108,6 +15525,9 @@ msgstr ""
 "Sie bei API-Anfragen aktuelle Mitglieds-IDs aus und geben Sie "
 "semantic_selection_version aus den Datenquellen-Metadaten oder MCP "
 "list_metrics an."
+
+msgid "Saving your changes…"
+msgstr ""
 
 msgid "Saving..."
 msgstr "Speichern..."
@@ -16382,6 +16802,9 @@ msgstr "Die Hauptteilstriche auf den Achsen anzeigen."
 msgid "Show the numbers along the value axis."
 msgstr "Die Zahlen entlang der Werteachse anzeigen."
 
+msgid "Show the published canvas"
+msgstr ""
+
 msgid "Show total"
 msgstr "Gesamtsumme anzeigen"
 
@@ -16634,6 +17057,9 @@ msgstr ""
 "diese Änderungen rückgängig gemacht, daher wurde der Vorgang abgebrochen."
 " Kopieren Sie Ihre Änderungen, schließen Sie diesen Dialog und öffnen Sie"
 " den Datensatz erneut, um sie erneut anzuwenden."
+
+msgid "Something went wrong"
+msgstr ""
 
 # pt, pt_BR, sl, zh]
 msgid ""
@@ -17403,6 +17829,9 @@ msgstr "Zielfarbe"
 msgid "Target category"
 msgstr "Zielkategorie"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Zielwert"
 
@@ -17540,6 +17969,15 @@ msgstr "Textausrichtung"
 
 msgid "Text embedded in email"
 msgstr "In E-Mail eingebetteter Text"
+
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
 
 #, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
@@ -17751,6 +18189,16 @@ msgid ""
 "version, then retry."
 msgstr ""
 
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
@@ -17843,6 +18291,10 @@ msgstr ""
 "benutzerdefinierte Beschriftungsfarben des zugehörigen Dashboards "
 "überschrieben. Überprüfen Sie die JSON-Metadaten in den erweiterten "
 "Einstellungen."
+
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
 
 msgid "The column header label"
 msgstr "Die Spaltenüberschrift"
@@ -17988,6 +18440,12 @@ msgstr "Die Datenbank wurde gelöscht."
 msgid "The database was not found."
 msgstr "Datenbank nicht gefunden."
 
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
+
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Der diesem Diagramm zugeordnete Datensatz existiert nicht mehr"
 
@@ -18077,6 +18535,9 @@ msgstr "Der Anzeigename Ihres Dashboards"
 
 msgid "The distance between cells, in pixels"
 msgstr "Der Abstand zwischen Zellen in Pixel"
+
+msgid "The draft changed since your revision; reload it."
+msgstr ""
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -19194,6 +19655,15 @@ msgstr "Der sichtbare Titel der Ebene"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Die Art und Weise, wie die Ticks auf der x-Achse angeordnet sind"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 msgid "The width of the Isoline in pixels"
 msgstr "Die Breite der Isoline in Pixeln"
 
@@ -19226,6 +19696,9 @@ msgstr "Das Design konnte nicht erstellt werden."
 
 msgid "Theme could not be updated."
 msgstr "Das Design konnte nicht aktualisiert werden."
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "Design importiert"
@@ -19418,6 +19891,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "Beim Abbrechen der Aufgabe ist ein Problem aufgetreten: %s"
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr "Beim Löschen von %s ist ein Problem aufgetreten"
 
@@ -19446,6 +19923,10 @@ msgstr "Beim Löschen der ausgewählten %s ist ein Problem aufgetreten: %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "Beim Löschen der ausgewählten Anmerkungen ist ein Problem aufgetreten: %s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -19705,6 +20186,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr "Dies kann nicht rückgängig gemacht werden."
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
 msgid ""
@@ -19729,6 +20219,10 @@ msgstr ""
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -19770,6 +20264,11 @@ msgstr "Nur dieses Diagramm"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
 msgstr ""
 
 msgid ""
@@ -20028,12 +20527,21 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "Definiert das Element, das im Diagramm dargestellt werden soll"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 msgid ""
 "This dimension is not compatible with the current selections. Select a "
 "compatible dimension."
 msgstr ""
 "Diese Dimension ist mit der aktuellen Auswahl nicht kompatibel. Wählen "
 "Sie eine kompatible Dimension."
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -20267,6 +20775,9 @@ msgstr ""
 "Summen und Zwischensummen anders aussehen als zuvor. Bitte prüfen Sie sie"
 " und bestätigen Sie dann diesen Hinweis oder speichern Sie das Diagramm."
 
+msgid "This placement has no data binding."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -20445,6 +20956,9 @@ msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] "Dies wurde ausgelöst durch:"
 msgstr[1] "Dies kann ausgelöst werden durch:"
+
+msgid "This widget is unavailable"
+msgstr ""
 
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
@@ -20878,11 +21392,20 @@ msgstr "Pivot transponieren"
 msgid "Treat values as categorical."
 msgstr "Werte als kategorisch behandeln."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Baumdiagramm"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Baum-Layout"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Baumausrichtung"
@@ -21445,6 +21968,9 @@ msgstr "Unbenannter Datensatz"
 msgid "Untitled Query"
 msgstr "Unbenannte Abfrage"
 
+msgid "Untitled canvas"
+msgstr ""
+
 msgid "Untitled chart"
 msgstr "Unbenanntes Diagramm"
 
@@ -21456,6 +21982,9 @@ msgstr "Unbenannter Datensatz"
 
 msgid "Untitled query"
 msgstr "Unbenannte Abfrage"
+
+msgid "Untitled tab"
+msgstr ""
 
 msgid "Unverified"
 msgstr "Nicht verifiziert"
@@ -21905,6 +22434,10 @@ msgstr ""
 msgid "Version"
 msgstr "Version"
 
+#, python-format
+msgid "Version %s"
+msgstr ""
+
 msgid "Version history"
 msgstr "Versionsverlauf"
 
@@ -21979,6 +22512,10 @@ msgstr ""
 "anzeigen können. Wenn keine Betrachter*innen definiert sind, ist das "
 "Dashboard für alle Benutzer*innen mit passenden "
 "Datenquellenberechtigungen zugänglich."
+
+#, python-format
+msgid "Viewing %s"
+msgstr ""
 
 msgid "Viewport"
 msgstr "Ansichtsfenster"
@@ -22629,6 +23166,21 @@ msgstr "Whisker/Ausreißer-Optionen"
 msgid "Why do I need to create a database?"
 msgstr "Warum muss ich eine Datenbank erstellen?"
 
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
 msgid "Width"
 msgstr "Breite"
 
@@ -22806,6 +23358,9 @@ msgstr "Ja, abbrechen"
 
 msgid "Yes, overwrite changes"
 msgstr "Ja, Änderungen überschreiben"
+
+msgid "You"
+msgstr ""
 
 #, python-format
 msgid "You are adding tags to %s %ss"
@@ -22988,6 +23543,9 @@ msgstr "Sie haben keinen Zugriff auf die folgenden Tabellen: %s."
 
 msgid "You do not have permission to access this datasource"
 msgstr "Sie haben keine Berechtigung, auf diese Datenquelle zuzugreifen"
+
+msgid "You do not have permission to change this layout."
+msgstr ""
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -23584,6 +24142,12 @@ msgstr "Symbol für booleschen Typ"
 msgid "bottom"
 msgstr "Unten"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "Schaltfläche drücken (cmd + z), bevor Sie Ihre Änderungen speichern."
 
@@ -23598,6 +24162,9 @@ msgstr[1] "kann nicht gelöscht werden, da noch %s Datensätze damit verknüpft 
 
 msgid "cannot be empty"
 msgstr "darf nicht leer sein"
+
+msgid "canvases"
+msgstr ""
 
 msgid "cell bar"
 msgstr "Zellenbalken"
@@ -23942,6 +24509,9 @@ msgstr "grün – Anstieg / rot – Rückgang"
 msgid "greeting"
 msgstr "greeting"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 msgid "header"
 msgstr "Überschrift"
 
@@ -24095,6 +24665,9 @@ msgstr "Symbol für Mehrfachwerttyp"
 msgid "must have a value"
 msgstr "Muss einen Wert haben"
 
+msgid "n must be a positive integer"
+msgstr ""
+
 msgid "name"
 msgstr "Name"
 
@@ -24230,6 +24803,10 @@ msgstr "Abfragen"
 
 msgid "query"
 msgstr "Abfrage"
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -24418,6 +24995,12 @@ msgstr "bis"
 
 msgid "top"
 msgstr "Oben"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 msgid "undo"
 msgstr "Rückgängig"
