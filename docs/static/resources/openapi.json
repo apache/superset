@@ -18591,6 +18591,18 @@
                 "properties": {
                   "runtime_filters": {
                     "items": {
+                      "oneOf": [
+                        {
+                          "required": [
+                            "values"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "timeRange"
+                          ]
+                        }
+                      ],
                       "properties": {
                         "column": {
                           "type": "string"
@@ -18606,6 +18618,10 @@
                           "type": "array"
                         }
                       },
+                      "required": [
+                        "datasetId",
+                        "column"
+                      ],
                       "type": "object"
                     },
                     "type": "array"

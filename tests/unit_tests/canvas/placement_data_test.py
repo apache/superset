@@ -352,6 +352,44 @@ def test_a_filter_on_a_column_the_dataset_lacks_is_an_error_not_unfiltered_rows(
     assert "nonexistent" in response.json["message"]
 
 
+@pytest.mark.parametrize("source", ["runtime", "binding"])
+def test_a_time_range_on_a_column_that_is_not_temporal_is_an_error(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    can_view_query: MagicMock,
+    source: str,
+) -> None:
+    """Run anyway, it would compare the column as text and match nothing."""
+    body: dict[str, Any] = {}
+    if source == "runtime":
+        body["runtime_filters"] = [
+            {
+                "datasetId": aggregate_table.id,
+                "column": "category",
+                "timeRange": "Last month",
+            }
+        ]
+    else:
+        widget = session.query(Widget).one()
+        props = deepcopy(widget.props)
+        props["dataBinding"]["filters"] = [
+            {"column": "category", "op": "TEMPORAL_RANGE", "value": "Last month"}
+        ]
+        widget.props = props
+        session.commit()
+
+    response = client.post(
+        f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data", json=body
+    )
+
+    assert response.status_code == 400
+    assert "category" in response.json["message"]
+    assert "temporal" in response.json["message"]
+
+
 def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     payload = query_context_payload(
         BINDING,
@@ -412,6 +450,22 @@ def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
                 "timeRange": "2024-04-01 : 2024-02-01",
             },
             id="reversed",
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "2024-01-01T00:00:00Z : today",
+            },
+            id="mixed-timezones",
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "LASTDAY(DATETIME('9999-12-31'), week) : today",
+            },
+            id="out-of-range",
         ),
     ],
 )

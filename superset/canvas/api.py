@@ -1163,6 +1163,10 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                       type: array
                       items:
                         type: object
+                        required: [datasetId, column]
+                        oneOf:
+                          - required: [values]
+                          - required: [timeRange]
                         properties:
                           datasetId:
                             type: integer

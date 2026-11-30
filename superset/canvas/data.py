@@ -202,11 +202,28 @@ def run_binding(
     from superset.charts.schemas import ChartDataQueryContextSchema
     from superset.commands.chart.data.get_data_command import ChartDataCommand
 
-    query_context = ChartDataQueryContextSchema().load(
-        query_context_payload(binding, runtime_filters)
-    )
+    payload = query_context_payload(binding, runtime_filters)
+    query_context = ChartDataQueryContextSchema().load(payload)
     command = ChartDataCommand(query_context)
     command.validate()
+    # The pipeline runs a time range on any column: on a text column it
+    # compares as text and quietly matches nothing.
+    temporal = getattr(query_context.datasource, "dttm_cols", None)
+    if temporal is not None and (
+        not_temporal := sorted(
+            {
+                str(query_filter["col"])
+                for query_filter in payload["queries"][0]["filters"]
+                if query_filter["op"] == "TEMPORAL_RANGE"
+                and query_filter["col"] not in temporal
+            }
+        )
+    ):
+        raise QueryObjectValidationError(
+            "A time range filters on "
+            + ", ".join(not_temporal)
+            + ", which is not a temporal column of the dataset"
+        )
     result = command.run()["queries"][0]
     # The query pipeline drops a filter on a column the dataset doesn't have
     # and reports it; the rows would otherwise pass for filtered ones.

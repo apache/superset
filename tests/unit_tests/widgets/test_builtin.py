@@ -287,7 +287,15 @@ def test_filter_time_range_column_enum_blank_on_access_denied(mocker) -> None:
     assert schema["properties"]["column"]["enum"] == []
 
 
-@pytest.mark.parametrize("default", ["past month", "2024-04-01 : 2024-02-01"])
+@pytest.mark.parametrize(
+    "default",
+    [
+        "past month",
+        "2024-04-01 : 2024-02-01",
+        "2024-01-01T00:00:00Z : today",
+        "LASTDAY(DATETIME('9999-12-31'), week) : today",
+    ],
+)
 def test_filter_time_range_refuses_an_unresolvable_default(default: str) -> None:
     from pydantic import ValidationError
 

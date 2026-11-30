@@ -675,7 +675,8 @@ def parse_time_range(value: str) -> str:
 
     try:
         get_since_until(time_range=value)
-    except (MarshmallowValidationError, ValueError) as ex:
+    # Mixed naive/aware datetimes raise TypeError, years past 9999 OverflowError.
+    except (MarshmallowValidationError, ValueError, TypeError, OverflowError) as ex:
         detail = (
             " ".join(str(message) for message in ex.messages)
             if isinstance(ex, MarshmallowValidationError)
