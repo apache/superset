@@ -1577,9 +1577,7 @@ test('isConditionComplete returns false for undefined or partial conditions', ()
   expect(isConditionComplete(undefined)).toBe(false);
   expect(isConditionComplete({})).toBe(false);
   expect(isConditionComplete({ column: 'sales' })).toBe(false);
-  expect(isConditionComplete({ operator: Comparator.GreaterThan })).toBe(
-    false,
-  );
+  expect(isConditionComplete({ operator: Comparator.GreaterThan })).toBe(false);
   expect(
     isConditionComplete({ column: 'sales', operator: Comparator.GreaterThan }),
   ).toBe(false);
