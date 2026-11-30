@@ -18495,6 +18495,9 @@ msgstr ""
 msgid "With a subheader"
 msgstr ""
 
+msgid "With server pagination, percentage metrics would be calculated over the current page only. Set \"Percentage metric calculation\" to \"All records\", or turn off server pagination."
+msgstr ""
+
 msgid "Word Cloud"
 msgstr ""
 
