@@ -328,6 +328,12 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const { form_data, actions } = props;
   const { setControlValue } = actions;
   const { x_axis, adhoc_filters, granularity_sqla } = form_data;
+  // The x-axis whose time filter the author declined: a dashboard time range
+  // then adds none for it, as the prompt below says.
+  const declinedXAxis = form_data.x_axis_time_filter_declined;
+  const canRecordDeclinedXAxis = Boolean(
+    props.controls.x_axis_time_filter_declined,
+  );
 
   const previousXAxis = usePrevious(x_axis);
 
@@ -397,6 +403,18 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
 
   useEffect(() => {
     if (
+      canRecordDeclinedXAxis &&
+      declinedXAxis &&
+      previousXAxis !== undefined &&
+      x_axis !== previousXAxis &&
+      declinedXAxis !== x_axis
+    ) {
+      // A new x-axis is offered its time filter again.
+      setControlValue('x_axis_time_filter_declined', undefined, undefined, {
+        programmatic: true,
+      });
+    }
+    if (
       x_axis &&
       x_axis !== previousXAxis &&
       isTemporalColumn(x_axis, props.exploreState.datasource)
@@ -407,7 +425,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
           filter.operator === Operators.TemporalRange &&
           filter.subject === x_axis,
       );
-      if (noFilter) {
+      if (noFilter && declinedXAxis !== x_axis) {
         showConfirm({
           title: t('The X-axis is not on the filters list'),
           body: t(
@@ -424,7 +442,14 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
                 expressionType: 'SIMPLE',
               },
             ]);
+            if (canRecordDeclinedXAxis && declinedXAxis) {
+              setControlValue('x_axis_time_filter_declined', undefined);
+            }
           },
+          // Closing the prompt without Yes also leaves the x-axis unfiltered.
+          onCancel: canRecordDeclinedXAxis
+            ? () => setControlValue('x_axis_time_filter_declined', x_axis)
+            : undefined,
           confirmText: t('Yes'),
           cancelText: t('No'),
         });
@@ -433,6 +458,8 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   }, [
     x_axis,
     adhoc_filters,
+    canRecordDeclinedXAxis,
+    declinedXAxis,
     setControlValue,
     defaultTimeFilter,
     previousXAxis,

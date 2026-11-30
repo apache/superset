@@ -504,6 +504,15 @@ const _mcp_dashboard_time_filter_subject: SharedControlConfig<'HiddenControl'> =
     ),
   };
 
+const x_axis_time_filter_declined: SharedControlConfig<'HiddenControl'> = {
+  type: 'HiddenControl',
+  hidden: true,
+  renderTrigger: false,
+  description: t(
+    'The x-axis whose time filter the chart author declined to add, so a dashboard time range does not add one either.',
+  ),
+};
+
 const zoomable: SharedControlConfig<'CheckboxControl'> = {
   type: 'CheckboxControl',
   label: t('Data Zoom'),
@@ -592,6 +601,7 @@ const controlConfigs = {
   legacy_order_by: dndSortByControl,
   truncate_metric,
   x_axis: dndXAxisControl,
+  x_axis_time_filter_declined,
   zoomable,
   show_empty_columns,
   temporal_columns_lookup,

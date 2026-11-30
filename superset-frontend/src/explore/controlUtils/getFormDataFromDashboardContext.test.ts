@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { JsonObject, VizType } from '@superset-ui/core';
+import { ensureIsArray, JsonObject, VizType } from '@superset-ui/core';
 import { getExploreFormData } from 'spec/fixtures/mockExploreFormData';
 import { getDashboardFormData } from 'spec/fixtures/mockDashboardFormData';
 import { getFormDataWithDashboardContext } from './getFormDataWithDashboardContext';
@@ -280,3 +280,132 @@ test.each(['legacy', 'native'])(
     ]);
   },
 );
+
+const timeScopeDataset = {
+  main_dttm_col: 'ds',
+  columns: [
+    { column_name: 'ds', is_dttm: true },
+    { column_name: 'created_at', is_dttm: true },
+    { column_name: 'updated_at', is_dttm: true },
+  ],
+};
+
+const temporalFilter = (subject: string, comparator: string) => ({
+  clause: 'WHERE' as const,
+  expressionType: 'SIMPLE' as const,
+  operator: 'TEMPORAL_RANGE' as const,
+  subject,
+  comparator,
+});
+
+const comparators = (formData: JsonObject) =>
+  ensureIsArray(formData.adhoc_filters).map(
+    (filter: { subject: string; comparator: string }) => [
+      filter.subject,
+      filter.comparator,
+    ],
+  );
+
+test('the dashboard time range lands on the time columns only (M37)', () => {
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      x_axis: 'created_at',
+      granularity_sqla: undefined,
+      adhoc_filters: [
+        temporalFilter('ds', 'No filter'),
+        temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+      ],
+    }),
+    { extra_form_data: { time_range: 'Last week' } },
+    undefined,
+    timeScopeDataset,
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['updated_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});
+
+test('without the dataset every time range filter takes the range', () => {
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      x_axis: 'created_at',
+      granularity_sqla: undefined,
+      adhoc_filters: [
+        temporalFilter('ds', 'No filter'),
+        temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+      ],
+    }),
+    { extra_form_data: { time_range: 'Last week' } },
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['updated_at', 'Last week'],
+  ]);
+});
+
+test('a declined x-axis leaves the time columns unknown, as before', () => {
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      x_axis: 'created_at',
+      x_axis_time_filter_declined: 'created_at',
+      granularity_sqla: undefined,
+      adhoc_filters: [temporalFilter('updated_at', '2000-01-01 : 2001-01-01')],
+    }),
+    { extra_form_data: { time_range: 'Last week' } },
+    undefined,
+    timeScopeDataset,
+  );
+  expect(comparators(result)).toEqual([['updated_at', 'Last week']]);
+});
+
+test('a cross-filtered column takes the clicked bucket', () => {
+  const bucket = '2004-03-01T00:00:00 : 2004-04-01T00:00:00';
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      x_axis: 'created_at',
+      granularity_sqla: undefined,
+      adhoc_filters: [
+        temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+        temporalFilter('created_at', 'Last year'),
+      ],
+    }),
+    {
+      extra_form_data: {
+        time_range: bucket,
+        filters: [{ col: 'updated_at', op: 'TEMPORAL_RANGE', val: bucket }],
+      },
+    },
+    undefined,
+    timeScopeDataset,
+  );
+  expect(comparators(result)).toEqual([
+    ['updated_at', bucket],
+    ['created_at', bucket],
+    ['updated_at', bucket],
+  ]);
+});
+
+test('a Custom SQL x-axis leaves the column it reads to the backend', () => {
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      x_axis: {
+        expressionType: 'SQL',
+        sqlExpression: 'DATE(created_at)',
+        label: 'day',
+      },
+      granularity_sqla: undefined,
+      adhoc_filters: [
+        temporalFilter('ds', 'No filter'),
+        temporalFilter('created_at', '2000-01-01 : 2001-01-01'),
+      ],
+    }),
+    { extra_form_data: { time_range: 'Last week' } },
+    undefined,
+    timeScopeDataset,
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['created_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});

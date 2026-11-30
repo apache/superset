@@ -17,12 +17,14 @@
  * under the License.
  */
 import { isEqual } from 'lodash-es';
+import type { Dataset } from '@superset-ui/chart-controls';
 import {
   AdhocFilter,
   ensureIsArray,
   EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
   EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
   isDefined,
+  isAdhocColumn,
   isFreeFormAdhocFilter,
   isSimpleAdhocFilter,
   JsonObject,
@@ -171,14 +173,78 @@ const mergeNativeFiltersToFormData = (
   return nativeFiltersData;
 };
 
+/**
+ * The chart's time columns a dashboard time range lands on, as the backend's
+ * time scope: the Time Column, a physical temporal x-axis (unless its author
+ * declined its time filter), the dataset's main datetime column and the
+ * cross-filtered columns. Undefined when unknown, in which case every
+ * TEMPORAL_RANGE filter takes the range. The datetime column a Custom SQL
+ * x-axis reads is not resolved here: the backend applies the range to it, while
+ * its filter keeps the saved value in Explore.
+ */
+const getTimeScopeColumns = (
+  exploreFormData: QueryFormData,
+  extraFormData: JsonObject,
+  dataset?: Pick<Dataset, 'columns' | 'main_dttm_col'>,
+): Set<string> | undefined => {
+  if (!dataset) {
+    return undefined;
+  }
+  const datetimeColumns = new Set(
+    ensureIsArray(dataset.columns)
+      .filter(column => column.is_dttm)
+      .map(column => column.column_name),
+  );
+  // The query's granularity, as buildQueryObject derives it.
+  const timeColumn = [
+    extraFormData.granularity_sqla,
+    exploreFormData.granularity,
+    exploreFormData.granularity_sqla,
+  ].find(column => typeof column === 'string' && column);
+  const { x_axis: xAxis } = exploreFormData;
+  const axisColumn =
+    typeof xAxis === 'string' &&
+    datetimeColumns.has(xAxis) &&
+    exploreFormData.x_axis_time_filter_declined !== xAxis
+      ? xAxis
+      : undefined;
+  if (!timeColumn && !axisColumn && !isAdhocColumn(xAxis)) {
+    return undefined;
+  }
+  const crossFilteredColumns = ensureIsArray<QueryObjectFilterClause>(
+    extraFormData.filters,
+  )
+    .filter(
+      filter =>
+        filter.op === 'TEMPORAL_RANGE' &&
+        'val' in filter &&
+        filter.val === extraFormData.time_range,
+    )
+    .map(filter => filter.col);
+  return new Set(
+    [
+      timeColumn,
+      axisColumn,
+      datetimeColumns.has(dataset.main_dttm_col)
+        ? dataset.main_dttm_col
+        : undefined,
+      ...crossFilteredColumns,
+    ].filter((column): column is string => typeof column === 'string'),
+  );
+};
+
 const applyTimeRangeFilters = (
   dashboardFormData: JsonObject,
   adhocFilters: AdhocFilter[],
+  timeScopeColumns?: Set<string>,
 ) => {
   const extraFormData = dashboardFormData.extra_form_data || {};
   if ('time_range' in extraFormData) {
     return adhocFilters.map((filter: SimpleAdhocFilter) => {
-      if (filter.operator === 'TEMPORAL_RANGE') {
+      if (
+        filter.operator === 'TEMPORAL_RANGE' &&
+        (!timeScopeColumns || timeScopeColumns.has(filter.subject))
+      ) {
         return {
           ...filter,
           comparator: extraFormData.time_range,
@@ -195,6 +261,7 @@ export const getFormDataWithDashboardContext = (
   exploreFormData: QueryFormData,
   dashboardContextFormData: JsonObject,
   saveAction?: string | null,
+  dataset?: Pick<Dataset, 'columns' | 'main_dttm_col'>,
 ) => {
   const filterBoxData = mergeFilterBoxToFormData(
     exploreFormData,
@@ -210,6 +277,12 @@ export const getFormDataWithDashboardContext = (
     dashboardContextFormData.viz_type === 'deck_multi';
 
   const deckSlices = exploreFormData?.deck_slices;
+
+  const timeScopeColumns = getTimeScopeColumns(
+    exploreFormData,
+    dashboardContextFormData.extra_form_data || {},
+    dataset,
+  );
 
   const adhocFilters = [
     ...Object.keys(exploreFormData),
@@ -230,7 +303,11 @@ export const getFormDataWithDashboardContext = (
           const afterDuplicates = removeAdhocFilterDuplicates(beforeDuplicates);
 
           const final = removeExtraFieldForNewCharts(
-            applyTimeRangeFilters(dashboardContextFormData, afterDuplicates),
+            applyTimeRangeFilters(
+              dashboardContextFormData,
+              afterDuplicates,
+              timeScopeColumns,
+            ),
             exploreFormData.slice_id === 0,
           );
 

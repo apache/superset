@@ -260,6 +260,13 @@ export default function DrillDetailPane({
           ...(drillPayload.x_axis !== undefined && {
             x_axis: drillPayload.x_axis,
           }),
+          ...(drillPayload.x_axis_time_filter_declined !== undefined && {
+            x_axis_time_filter_declined:
+              drillPayload.x_axis_time_filter_declined,
+          }),
+          ...(drillPayload.extra_form_data && {
+            extra_form_data: drillPayload.extra_form_data,
+          }),
           ...(dashboardId && { dashboardId }),
         },
       };

@@ -182,6 +182,7 @@ export default function ExplorePage() {
                 result.form_data,
                 dashboardContextFormData,
                 saveAction,
+                result.dataset,
               )
             : result.form_data;
 

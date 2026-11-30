@@ -599,3 +599,50 @@ test('drill detail renders a readable Hive strict-mode error', async () => {
   );
   expect(screen.queryByText(/TExecuteStatementResp/)).not.toBeInTheDocument();
 });
+
+test('export carries the time scope inputs the chart query uses', async () => {
+  fetchWithData();
+  const postFormSpy = jest
+    .spyOn(SupersetClient, 'postForm')
+    .mockImplementation(() => Promise.resolve());
+  const extraFormData = {
+    time_range: 'Last week',
+    filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+  };
+  render(
+    <DrillDetailPane
+      initialFilters={[]}
+      formData={
+        {
+          ...chart.form_data,
+          x_axis: 'ds',
+          x_axis_time_filter_declined: 'ds',
+          extra_form_data: extraFormData,
+        } as unknown as QueryFormData
+      }
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        user: { roles: { Admin: [['can_csv', 'Superset']] } },
+        common: { conf: { SAMPLES_ROW_LIMIT: 10, ROW_LIMIT: 50000 } },
+        dashboardInfo: { id: 123 },
+      },
+    },
+  );
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Download' }),
+  );
+  await userEvent.click(await screen.findByText('Export to CSV'));
+
+  expect(postFormSpy).toHaveBeenCalledTimes(1);
+  const body = postFormSpy.mock.calls[0][1] as { form_data: string };
+  expect(JSON.parse(body.form_data).form_data).toEqual({
+    viz_type: chart.form_data.viz_type,
+    x_axis: 'ds',
+    x_axis_time_filter_declined: 'ds',
+    extra_form_data: extraFormData,
+    dashboardId: 123,
+  });
+  postFormSpy.mockRestore();
+});
