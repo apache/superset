@@ -18137,7 +18137,7 @@
     },
     "/api/v1/canvas/draft/commit": {
       "post": {
-        "description": "Replays the draft's operations on the canvas and deletes the draft. Rejected with 409 for a stale draft revision, if the canvas or a widget the draft changed was saved since the draft started, or if something that has to be published with the canvas refuses (`DraftCommitRefused`, with the refusal's `refusalCode` and `message`). An empty draft closes without a write and returns the published revision observed by the command.",
+        "description": "Replays the draft's operations on the canvas and deletes the draft. Rejected with 409 for a stale draft revision, or if the canvas or a widget the draft changed was saved since the draft started. An empty draft closes without a write and returns the published revision observed by the command.",
         "responses": {
           "200": {
             "description": "The canvas revision after the commit"
@@ -18146,7 +18146,7 @@
             "$ref": "#/components/responses/404"
           },
           "409": {
-            "description": "The draft, canvas, or a changed widget conflicts, or something published with the canvas refuses the commit"
+            "description": "The draft, canvas, or a changed widget conflicts"
           },
           "422": {
             "description": "An operation no longer applies"
@@ -18189,7 +18189,7 @@
         },
         "responses": {
           "200": {
-            "description": "The draft after the step, as the definition response, with `steppedWidgetIds`: the saved widget whose content a step recorded for it moved, which the step doesn't show otherwise"
+            "description": "The draft after the step, as the definition response"
           },
           "400": {
             "$ref": "#/components/responses/400"
@@ -18198,7 +18198,7 @@
             "$ref": "#/components/responses/404"
           },
           "409": {
-            "description": "The draft or the canvas changed, or a step recorded for a widget's content couldn't be undone or redone"
+            "description": "The draft or the canvas changed"
           }
         },
         "security": [
@@ -18238,7 +18238,7 @@
         },
         "responses": {
           "200": {
-            "description": "The draft after the step, as the definition response, with `steppedWidgetIds`: the saved widget whose content a step recorded for it moved, which the step doesn't show otherwise"
+            "description": "The draft after the step, as the definition response"
           },
           "400": {
             "$ref": "#/components/responses/400"
@@ -18247,7 +18247,7 @@
             "$ref": "#/components/responses/404"
           },
           "409": {
-            "description": "The draft or the canvas changed, or a step recorded for a widget's content couldn't be undone or redone"
+            "description": "The draft or the canvas changed"
           }
         },
         "security": [

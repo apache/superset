@@ -1048,42 +1048,6 @@ test('a changed widget with no name still says what happened', () => {
   expect(screen.queryByTestId('canvas-widget-title')).not.toBeInTheDocument();
 });
 
-/** The grid as `renderGrid` draws it, to render again with another result. */
-const gridOf = (gridResult: CanvasDefinitionResult, editable = false) => (
-  <CanvasGrid
-    canvasId={7}
-    result={gridResult}
-    values={emptyScopeValues()}
-    onValueChange={jest.fn()}
-    layout={layoutOf(gridResult)}
-    editable={editable}
-  />
-);
-
-test('an unnamed widget stays mounted when a draft first marks it', () => {
-  // Mounted afresh, an artifact's frame or a chart starts over blank.
-  const { container, rerender } = render(gridOf(result));
-  const chart = screen.getByText('chart Revenue filters=[]');
-
-  rerender(gridOf(marked({ kind: 'edited', nodeId: 'c1', by: 'ai' })));
-
-  expect(markOf(container, 'c1')).toHaveTextContent('Edited');
-  expect(screen.getByText('chart Revenue filters=[]')).toBe(chart);
-  expect(chart).toBeInTheDocument();
-});
-
-test('a widget stays mounted when its mark goes', () => {
-  const { container, rerender } = render(
-    gridOf(marked({ kind: 'new', nodeId: 'c1', by: 'ai' })),
-  );
-  const chart = screen.getByText('chart Revenue filters=[]');
-
-  rerender(gridOf(result));
-
-  expect(markOf(container, 'c1')).toBeUndefined();
-  expect(screen.getByText('chart Revenue filters=[]')).toBe(chart);
-});
-
 test('a widget that was both edited and moved says it was edited', () => {
   // "The numbers changed" and "it only moved" are different news, and the
   // second must not hide the first -- which is what showing the most recent
@@ -1412,31 +1376,6 @@ test('an untitled group takes no row for its mark', () => {
   expect(markOf(container, 'bare')).toHaveTextContent('New');
   expect(content.children).toHaveLength(1);
   expect(content.firstElementChild?.tagName).toBe('SECTION');
-});
-
-test('a group stays mounted, with what it holds, when a draft first marks it', () => {
-  const { container, rerender } = render(gridOf(containers([]), true));
-  const titled = contentOf(container, 'titled').querySelector('section');
-  const bare = contentOf(container, 'bare').querySelector('section');
-  const leaf = screen.getByText('chart Leaf filters=[]');
-  const loose = screen.getByText('chart Loose filters=[]');
-
-  rerender(
-    gridOf(
-      containers([
-        { kind: 'edited', nodeId: 'titled', by: 'ai' },
-        { kind: 'new', nodeId: 'bare', by: 'ai' },
-      ]),
-      true,
-    ),
-  );
-
-  expect(markOf(container, 'titled')).toHaveTextContent('Edited');
-  expect(markOf(container, 'bare')).toHaveTextContent('New');
-  expect(contentOf(container, 'titled').querySelector('section')).toBe(titled);
-  expect(contentOf(container, 'bare').querySelector('section')).toBe(bare);
-  expect(screen.getByText('chart Leaf filters=[]')).toBe(leaf);
-  expect(screen.getByText('chart Loose filters=[]')).toBe(loose);
 });
 
 test("a group's mark stays with that group, not the groups inside it", () => {

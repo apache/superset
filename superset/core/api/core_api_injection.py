@@ -456,40 +456,6 @@ def inject_canvas_implementations() -> None:
     core_placements_module.editable_widgets = editable_widgets
 
 
-def inject_canvas_draft_implementations() -> None:
-    """
-    Replace the abstract canvas draft API in ``superset_core.canvas.drafts``
-    with the host's: who hears of canvas draft events, the handlers of the
-    steps recorded in a draft's history, the recording itself, and who is
-    asked before a commit.
-    """
-    from dataclasses import replace
-
-    import superset_core.canvas.drafts as core_drafts_module
-    from superset_core.canvas.drafts import DraftNotFoundError, DraftStep, StepAuthor
-
-    from superset.canvas import draft_hooks
-
-    def record_step(token: str, step: DraftStep, *, by: StepAuthor = "user") -> int:
-        from superset.commands.canvas.draft import RecordCanvasDraftStepCommand
-        from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
-
-        # Prefixed in the caller's context as its handler's kind was where it
-        # registered, so that the step reaches that handler.
-        step = replace(step, kind=draft_hooks.step_kind(step.kind))
-        try:
-            return RecordCanvasDraftStepCommand(token, step, by=by).run().revision
-        except (ObjectNotFoundError, ForbiddenError) as ex:
-            raise DraftNotFoundError() from ex
-
-    core_drafts_module.on_draft_event = draft_hooks.on_draft_event
-    core_drafts_module.register_step_handler = draft_hooks.register_step_handler
-    core_drafts_module.record_step = record_step
-    core_drafts_module.register_commit_participant = (
-        draft_hooks.register_commit_participant
-    )
-
-
 def inject_storage_implementations() -> None:
     """
     Replace abstract storage classes in superset_core.extensions.storage with concrete
@@ -592,7 +558,6 @@ def initialize_core_api_dependencies() -> None:
     inject_semantic_layer_implementations()
     inject_widget_implementations()
     inject_canvas_implementations()
-    inject_canvas_draft_implementations()
     inject_security_implementations()
     inject_storage_implementations()
     inject_realtime_implementations()

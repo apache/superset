@@ -16,18 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
-import {
-  canvas,
-  fireDraftDiscarded,
-  fireDraftPublished,
-  fireDraftStepRedone,
-  fireDraftStepUndone,
-  getWidgetRenderer,
-  preparePublish,
-  setActiveCanvas,
-} from 'src/core';
+import { canvas, getWidgetRenderer, setActiveCanvas } from 'src/core';
 
 const Kpi = () => null;
 
@@ -137,100 +127,6 @@ test('active canvas changes fire on the open draft and a version preview', () =>
     [published],
   ]);
   subscription.dispose();
-});
-
-test('each thing the page does to its draft fires its own event', () => {
-  const heard: [string, canvasApi.CanvasDraftEvent][] = [];
-  const subscriptions = [
-    canvas.onDidPublishDraft(event => heard.push(['published', event])),
-    canvas.onDidDiscardDraft(event => heard.push(['discarded', event])),
-    canvas.onDidUndoDraftStep(event => heard.push(['undone', event])),
-    canvas.onDidRedoDraftStep(event => heard.push(['redone', event])),
-  ];
-  const draft = { canvasId: 7, token: 'tok-123' };
-  const stepped = { ...draft, steppedWidgetIds: ['w-1'] };
-
-  fireDraftStepUndone(stepped);
-  fireDraftStepRedone({ ...draft, steppedWidgetIds: [] });
-  fireDraftPublished(draft);
-  fireDraftDiscarded(draft);
-
-  expect(heard).toEqual([
-    ['undone', stepped],
-    ['redone', { ...draft, steppedWidgetIds: [] }],
-    ['published', draft],
-    ['discarded', draft],
-  ]);
-  subscriptions.forEach(subscription => subscription.dispose());
-});
-
-test('a draft event reaches every listener, past one that throws, until disposed', () => {
-  const logged = jest.spyOn(logging, 'error').mockImplementation(() => {});
-  const failing = canvas.onDidUndoDraftStep(() => {
-    throw new Error('listener bug');
-  });
-  const listener = jest.fn();
-  const subscription = canvas.onDidUndoDraftStep(listener);
-  const event: canvasApi.CanvasDraftStepEvent = {
-    canvasId: 7,
-    token: 'tok-123',
-    steppedWidgetIds: ['w-1'],
-  };
-
-  fireDraftStepUndone(event);
-  subscription.dispose();
-  fireDraftStepUndone(event);
-
-  expect(listener.mock.calls).toEqual([[event]]);
-  expect(logged).toHaveBeenCalled();
-  failing.dispose();
-  logged.mockRestore();
-});
-
-const draft: canvasApi.CanvasDraftPublish = {
-  canvasId: 7,
-  token: 'tok-123',
-  widgets: [{ nodeId: 'notes', widgetId: 'w-1', widgetType: 'acme.notes' }],
-};
-
-const part = (title: string): canvasApi.CanvasPublishPart => ({
-  title,
-  lines: [`${title} goes public`],
-  publish: () => Promise.resolve(),
-});
-
-test('publish participants say what a draft publishes, until disposed', async () => {
-  const notes = canvas.registerPublishParticipant({
-    prepare: async ({ widgets }) =>
-      widgets.some(widget => widget.widgetType === 'acme.notes')
-        ? [part('Notes')]
-        : [],
-  });
-  const quiet = canvas.registerPublishParticipant({
-    prepare: async () => [],
-  });
-
-  expect((await preparePublish(draft)).map(({ title }) => title)).toEqual([
-    'Notes',
-  ]);
-
-  notes.dispose();
-  quiet.dispose();
-  expect(await preparePublish(draft)).toEqual([]);
-});
-
-test('a participant that fails fails the whole publish, before anything is published', async () => {
-  const fine = jest.fn(async () => [part('Notes')]);
-  const first = canvas.registerPublishParticipant({ prepare: fine });
-  const broken = canvas.registerPublishParticipant({
-    prepare: () => Promise.reject(new Error('Notes are unreachable')),
-  });
-
-  await expect(preparePublish(draft)).rejects.toThrow('Notes are unreachable');
-  expect(fine).toHaveBeenCalledWith(draft);
-
-  first.dispose();
-  broken.dispose();
 });
 
 test('extensions get the widget host with the rest of the canvas namespace', () => {

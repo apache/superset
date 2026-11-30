@@ -84,9 +84,7 @@ from superset.commands.canvas.exceptions import (
     CanvasVersionNotFoundError,
     DefinitionConflictError,
     DefinitionInvalidError,
-    DraftCommitRefusedError,
     DraftConflictError,
-    DraftStepFailedError,
     WidgetTypeUnavailableError,
 )
 from superset.commands.canvas.placement_data import GetPlacementDataCommand
@@ -222,9 +220,7 @@ def _handle_canvas_errors(
         except (
             DefinitionConflictError,
             DefinitionInvalidError,
-            DraftCommitRefusedError,
             DraftConflictError,
-            DraftStepFailedError,
         ) as ex:
             _report_canvas_error(self, ex, ex.status)
             return self.response(ex.status, **ex.to_payload())
@@ -979,18 +975,13 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                       type: integer
           responses:
             200:
-              description: >-
-                The draft after the step, as the definition response, with
-                `steppedWidgetIds`: the saved widget whose content a step
-                recorded for it moved, which the step doesn't show otherwise
+              description: The draft after the step, as the definition response
             400:
               $ref: '#/components/responses/400'
             404:
               $ref: '#/components/responses/404'
             409:
-              description: >-
-                The draft or the canvas changed, or a step recorded for a
-                widget's content couldn't be undone or redone
+              description: The draft or the canvas changed
         """
         return self._rewind_draft(forward=False, report=add_extra_log_payload)
 
@@ -1025,18 +1016,13 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                       type: integer
           responses:
             200:
-              description: >-
-                The draft after the step, as the definition response, with
-                `steppedWidgetIds`: the saved widget whose content a step
-                recorded for it moved, which the step doesn't show otherwise
+              description: The draft after the step, as the definition response
             400:
               $ref: '#/components/responses/400'
             404:
               $ref: '#/components/responses/404'
             409:
-              description: >-
-                The draft or the canvas changed, or a step recorded for a
-                widget's content couldn't be undone or redone
+              description: The draft or the canvas changed
         """
         return self._rewind_draft(forward=True, report=add_extra_log_payload)
 
@@ -1045,24 +1031,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             body = CommitDraftRequest.model_validate(request.get_json(silent=True))
         except PydanticValidationError as ex:
             return self.response(400, message=request_errors(ex))
-        command = RewindCanvasDraftCommand(
+        draft = RewindCanvasDraftCommand(
             _draft_token(), body.revision, forward=forward
-        )
-        draft = command.run()
+        ).run()
         report(canvas_id=draft.canvas_id)
-        recorded = command.recorded
-        return self.response(
-            200,
-            result={
-                **draft_payload(draft),
-                # A step recorded for a widget's content moves nothing the
-                # definition shows, so the page is told which widget to fetch
-                # again.
-                "steppedWidgetIds": (
-                    [recorded.widget_id] if recorded and recorded.widget_id else []
-                ),
-            },
-        )
+        return self.response(200, result=draft_payload(draft))
 
     @expose("/draft/commit", methods=("POST",))
     @protect()
@@ -1081,10 +1054,8 @@ class CanvasRestApi(BaseSupersetModelRestApi):
           summary: Commit a canvas draft
           description: >-
             Replays the draft's operations on the canvas and deletes the draft.
-            Rejected with 409 for a stale draft revision, if the canvas or a
-            widget the draft changed was saved since the draft started, or if
-            something that has to be published with the canvas refuses
-            (`DraftCommitRefused`, with the refusal's `refusalCode` and `message`).
+            Rejected with 409 for a stale draft revision, or if the canvas or
+            a widget the draft changed was saved since the draft started.
             An empty draft closes without a write and returns the published
             revision observed by the command.
           responses:
@@ -1093,9 +1064,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             404:
               $ref: '#/components/responses/404'
             409:
-              description: >-
-                The draft, canvas, or a changed widget conflicts, or something
-                published with the canvas refuses the commit
+              description: The draft, canvas, or a changed widget conflicts
             422:
               description: An operation no longer applies
         """

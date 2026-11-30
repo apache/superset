@@ -19,8 +19,7 @@
 
 /**
  * @fileoverview Host implementation of the `canvas` extension namespace:
- * widget renderers by type, the canvas the user has open, what the canvas
- * page does to its draft, and what is published with a draft.
+ * widget renderers by type, and the canvas the user has open.
  */
 
 import {
@@ -33,7 +32,7 @@ import {
 import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
-import { createEventEmitter, createValueEventEmitter } from '../utils';
+import { createValueEventEmitter } from '../utils';
 import type { CanvasRendererProps } from './types';
 import { registerSavedWidgetRenderer } from './savedWidgetRenderers';
 
@@ -114,44 +113,6 @@ export const setActiveCanvas = (value: canvasApi.ActiveCanvas | undefined) => {
   activeCanvas.fire(value);
 };
 
-const draftPublished = createEventEmitter<canvasApi.CanvasDraftEvent>();
-const draftDiscarded = createEventEmitter<canvasApi.CanvasDraftEvent>();
-const draftStepUndone = createEventEmitter<canvasApi.CanvasDraftStepEvent>();
-const draftStepRedone = createEventEmitter<canvasApi.CanvasDraftStepEvent>();
-
-/** Called by the canvas page once it published its draft. */
-export const fireDraftPublished = draftPublished.fire;
-/** Called by the canvas page once it discarded its draft. */
-export const fireDraftDiscarded = draftDiscarded.fire;
-/** Called by the canvas page once it undid a step of its draft. */
-export const fireDraftStepUndone = draftStepUndone.fire;
-/** Called by the canvas page once it redid a step of its draft. */
-export const fireDraftStepRedone = draftStepRedone.fire;
-
-const publishParticipants = new Set<canvasApi.CanvasPublishParticipant>();
-
-const registerPublishParticipant: typeof canvasApi.registerPublishParticipant =
-  participant => {
-    publishParticipants.add(participant);
-    return new Disposable(() => {
-      publishParticipants.delete(participant);
-    });
-  };
-
-/**
- * What publishing `draft` also publishes, as every participant answers it.
- * One that fails fails them all: what it would have published can't be
- * listed, so nothing may be published.
- */
-export const preparePublish = async (
-  draft: canvasApi.CanvasDraftPublish,
-): Promise<canvasApi.CanvasPublishPart[]> => {
-  const answers = await Promise.all(
-    [...publishParticipants].map(participant => participant.prepare(draft)),
-  );
-  return answers.flat();
-};
-
 // Loaded on first use, with the canvas code it shares, so that a page that
 // never shows a widget doesn't load it.
 const LazyWidgetHost = lazy(() => import('src/features/canvas/WidgetHost'));
@@ -174,10 +135,5 @@ export const canvas: typeof canvasApi & {
   registerSavedWidgetRenderer,
   getActiveCanvas: activeCanvas.getCurrent,
   onDidChangeActiveCanvas: activeCanvas.subscribe,
-  onDidPublishDraft: draftPublished.subscribe,
-  onDidDiscardDraft: draftDiscarded.subscribe,
-  onDidUndoDraftStep: draftStepUndone.subscribe,
-  onDidRedoDraftStep: draftStepRedone.subscribe,
-  registerPublishParticipant,
   WidgetHost,
 };
