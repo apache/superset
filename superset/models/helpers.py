@@ -3882,7 +3882,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             and x_axis_label in offset_df
             and (
                 x_axis_is_temporal
-                or pd.api.types.is_datetime64_any_dtype(offset_df[x_axis_label])
+                or dataframe_utils.is_datetime_series(offset_df[x_axis_label])
             )
         ):
             temporal_cols.append(cast(str, x_axis_label))
