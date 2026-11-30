@@ -18,17 +18,17 @@
  */
 import { QueryFormData } from '@superset-ui/core';
 import { Dataset } from '@superset-ui/chart-controls';
-import { fetchSecondaryDataset } from '../../../src/MixedTimeseries/multiDataset/datasetMetadata';
+import { fetchDatasetMetadata } from '../../../src/MixedTimeseries/multiDataset/datasetMetadata';
 import { prepareMultiDatasetRequests } from '../../../src/MixedTimeseries/multiDataset/prepare';
 import { MultiDatasetValidationError } from '../../../src/MixedTimeseries/multiDataset/types';
 
 jest.mock('../../../src/MixedTimeseries/multiDataset/datasetMetadata', () => ({
-  fetchSecondaryDataset: jest.fn(),
-  secondaryDatasetCache: new Map(),
+  fetchDatasetMetadata: jest.fn(),
+  datasetMetadataCache: new Map(),
 }));
 
-const mockedFetch = fetchSecondaryDataset as jest.MockedFunction<
-  typeof fetchSecondaryDataset
+const mockedFetch = fetchDatasetMetadata as jest.MockedFunction<
+  typeof fetchDatasetMetadata
 >;
 
 const datasetA = {
@@ -141,15 +141,26 @@ test('compatibility and time grain problems are reported together', async () => 
   expect(errors).toHaveLength(2);
 });
 
-test('without Dataset A metadata only the Dataset B checks run', async () => {
-  mockedFetch.mockResolvedValue(datasetB);
+test('loads Dataset A metadata when the caller does not provide it', async () => {
+  mockedFetch.mockImplementation((uid: string) =>
+    Promise.resolve(uid === '1__table' ? datasetA : datasetB),
+  );
 
   await expect(
     prepareMultiDatasetRequests(formData(), null),
   ).resolves.toBeDefined();
 
+  expect(mockedFetch).toHaveBeenNthCalledWith(1, '1__table');
+  expect(mockedFetch).toHaveBeenNthCalledWith(2, '2__table');
+});
+
+test('reports Dataset A metadata that cannot be loaded', async () => {
+  mockedFetch.mockRejectedValueOnce(new Error('404'));
+
   const errors = await errorsOf(
-    prepareMultiDatasetRequests(formData({ x_axis_b: 'nope' }), undefined),
+    prepareMultiDatasetRequests(formData(), undefined),
   );
-  expect(errors).toEqual(['Column "nope" was not found in Dataset B.']);
+
+  expect(errors).toEqual(['Could not load the metadata of Dataset A.']);
+  expect(mockedFetch).toHaveBeenCalledTimes(1);
 });

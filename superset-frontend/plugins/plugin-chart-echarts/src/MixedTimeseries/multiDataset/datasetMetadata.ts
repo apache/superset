@@ -20,22 +20,22 @@ import { SupersetClient } from '@superset-ui/core';
 import { Dataset } from '@superset-ui/chart-controls';
 
 /**
- * Dataset B metadata, keyed by datasource uid ("<id>__<type>"). Shared by the
+ * Dataset metadata, keyed by datasource uid ("<id>__<type>"). Shared by the
  * control panel and the run-time checks so a dataset is fetched once.
  */
-export const secondaryDatasetCache = new Map<string, Dataset>();
-const secondaryDatasetRequests = new Map<string, Promise<Dataset>>();
+export const datasetMetadataCache = new Map<string, Dataset>();
+const datasetMetadataRequests = new Map<string, Promise<Dataset>>();
 
 /**
- * Loads the metadata of a secondary dataset from the explore API, caching the
- * result and sharing one in-flight request per dataset.
+ * Loads dataset metadata from the explore API, caching the result and sharing
+ * one in-flight request per dataset.
  *
  * @throws Error when the response carries no dataset
  */
-export function fetchSecondaryDataset(uid: string): Promise<Dataset> {
-  const cached = secondaryDatasetCache.get(uid);
+export function fetchDatasetMetadata(uid: string): Promise<Dataset> {
+  const cached = datasetMetadataCache.get(uid);
   if (cached) return Promise.resolve(cached);
-  const pending = secondaryDatasetRequests.get(uid);
+  const pending = datasetMetadataRequests.get(uid);
   if (pending) return pending;
 
   const [id, type = 'table'] = uid.split('__');
@@ -49,12 +49,12 @@ export function fetchSecondaryDataset(uid: string): Promise<Dataset> {
       if (!dataset) {
         throw new Error(`No dataset metadata returned for ${uid}`);
       }
-      secondaryDatasetCache.set(uid, dataset);
+      datasetMetadataCache.set(uid, dataset);
       return dataset;
     })
     .finally(() => {
-      secondaryDatasetRequests.delete(uid);
+      datasetMetadataRequests.delete(uid);
     });
-  secondaryDatasetRequests.set(uid, request);
+  datasetMetadataRequests.set(uid, request);
   return request;
 }

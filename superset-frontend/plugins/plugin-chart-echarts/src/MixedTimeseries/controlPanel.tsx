@@ -55,8 +55,8 @@ import {
   suggestXAxisColumn,
 } from './multiDataset/compatibility';
 import {
-  fetchSecondaryDataset,
-  secondaryDatasetCache,
+  datasetMetadataCache,
+  fetchDatasetMetadata,
 } from './multiDataset/datasetMetadata';
 import { EchartsTimeseriesSeriesType } from '../Timeseries/types';
 import {
@@ -171,7 +171,7 @@ function isSecondaryDatasetReady(
   state: Pick<ControlPanelState, 'controls' | 'form_data'> | undefined,
 ): boolean {
   const uid = getSecondaryDatasourceUid(state);
-  return Boolean(uid && secondaryDatasetCache.get(uid));
+  return Boolean(uid && datasetMetadataCache.get(uid));
 }
 
 /** Keeps the existing Query B controls visible unless Dataset B is loading. */
@@ -192,7 +192,7 @@ function getActiveSecondaryDataset(
 ): Dataset | undefined {
   if (!isSecondaryDatasetEnabled(state)) return undefined;
   const uid = getSecondaryDatasourceUid(state);
-  return uid ? secondaryDatasetCache.get(uid) : undefined;
+  return uid ? datasetMetadataCache.get(uid) : undefined;
 }
 
 /** Dataset B columns that can stand in for Query A's X-axis. */
@@ -216,7 +216,7 @@ function getSecondaryXAxisColumns(
 function resolveQueryBState(state: ControlPanelState): ControlPanelState {
   if (!isSecondaryDatasetEnabled(state)) return state;
   const uid = getSecondaryDatasourceUid(state);
-  const dataset = uid ? secondaryDatasetCache.get(uid) : undefined;
+  const dataset = uid ? datasetMetadataCache.get(uid) : undefined;
   if (!dataset) return state;
   return {
     ...state,
@@ -306,7 +306,7 @@ function SecondaryDatasourceControl({
   // re-render (ad-hoc axes are objects, so compare them by content).
   const sharedXAxisKey = JSON.stringify(sharedXAxis ?? null);
   const [loadedUid, setLoadedUid] = useState<string | undefined>(() =>
-    value && secondaryDatasetCache.get(value) ? value : undefined,
+    value && datasetMetadataCache.get(value) ? value : undefined,
   );
   const [selectedOption, setSelectedOption] =
     useState<SecondaryDatasetOption>();
@@ -314,7 +314,7 @@ function SecondaryDatasourceControl({
   useEffect(() => {
     if (!value) return undefined;
     let cancelled = false;
-    fetchSecondaryDataset(value)
+    fetchDatasetMetadata(value)
       .then(dataset => {
         if (cancelled) return;
         setLoadedUid(value);
@@ -349,7 +349,7 @@ function SecondaryDatasourceControl({
   }, [sharedXAxisKey, value]);
 
   const dataset =
-    value && loadedUid === value ? secondaryDatasetCache.get(value) : undefined;
+    value && loadedUid === value ? datasetMetadataCache.get(value) : undefined;
   const selectedLabel =
     dataset?.table_name || dataset?.datasource_name || dataset?.name || value;
   const selectedValue = value

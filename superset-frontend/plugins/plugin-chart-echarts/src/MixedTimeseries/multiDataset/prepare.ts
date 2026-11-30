@@ -20,7 +20,7 @@ import { t } from '@apache-superset/core/translation';
 import { QueryFormData } from '@superset-ui/core';
 import { Dataset } from '@superset-ui/chart-controls';
 import { checkCompatibility, checkTimeGrainSupport } from './compatibility';
-import { fetchSecondaryDataset } from './datasetMetadata';
+import { fetchDatasetMetadata } from './datasetMetadata';
 import { MixedTimeseriesRequestPlanner } from './planner';
 import { MultiDatasetValidationError } from './types';
 
@@ -39,12 +39,13 @@ export interface MultiDatasetRequests {
  * two requests when they all pass.
  *
  * 1. The configuration is complete (`planner.validate`).
- * 2. Dataset B's metadata is loaded, from cache or the explore API.
+ * 2. Dataset A and B metadata are loaded, using the caller's Dataset A
+ *    metadata when available and the explore API as a fallback.
  * 3. The two X-axes can be combined and Dataset B's database supports the
  *    time grain (`checkCompatibility`, `checkTimeGrainSupport`).
  *
- * `datasetA` is Dataset A's metadata when the caller has it. Without it only
- * the checks that need Dataset B alone run.
+ * `datasetA` is Dataset A's metadata when the caller has it. When it is absent,
+ * the same cached loader used for Dataset B retrieves it before validation.
  *
  * @throws MultiDatasetValidationError listing every problem found
  */
@@ -56,9 +57,20 @@ export async function prepareMultiDatasetRequests(
   planner.validate();
 
   const data = formData as Record<string, unknown>;
+  let resolvedDatasetA = datasetA;
+  if (!resolvedDatasetA) {
+    try {
+      resolvedDatasetA = await fetchDatasetMetadata(data.datasource as string);
+    } catch {
+      throw new MultiDatasetValidationError([
+        t('Could not load the metadata of Dataset A.'),
+      ]);
+    }
+  }
+
   let datasetB: Dataset;
   try {
-    datasetB = await fetchSecondaryDataset(data.datasource_b as string);
+    datasetB = await fetchDatasetMetadata(data.datasource_b as string);
   } catch {
     throw new MultiDatasetValidationError([
       t('Could not load the metadata of Dataset B.'),
@@ -66,7 +78,7 @@ export async function prepareMultiDatasetRequests(
   }
 
   const errors = [
-    ...checkCompatibility(datasetA ?? { columns: [] }, datasetB, formData),
+    ...checkCompatibility(resolvedDatasetA, datasetB, formData),
     ...checkTimeGrainSupport(datasetB, data.time_grain_sqla),
   ];
   if (errors.length > 0) {
