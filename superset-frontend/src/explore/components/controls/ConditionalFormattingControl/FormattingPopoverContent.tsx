@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -26,6 +26,8 @@ import {
   ObjectFormattingEnum,
   ColorSchemeEnum,
   BoundUnit,
+  ConditionJoin,
+  FormattingCondition,
 } from '@superset-ui/chart-controls';
 import {
   Select,
@@ -522,6 +524,99 @@ const renderOperatorFields = (
   );
 };
 
+// Second condition operators; None is left out (it means no comparison)
+const getSecondOperatorOptions = (columnType?: GenericDataType) => {
+  if (columnType === GenericDataType.String) {
+    return stringOperatorOptions.filter(
+      option => option.value !== Comparator.None,
+    );
+  }
+  if (columnType === GenericDataType.Boolean) {
+    return booleanOperatorOptions;
+  }
+  return operatorOptions.filter(option => option.value !== Comparator.None);
+};
+
+const conditionJoinOptions = [
+  { value: ConditionJoin.And, label: t('AND') },
+  { value: ConditionJoin.Or, label: t('OR') },
+];
+
+// Value inputs of the second condition, by column type and operator
+const renderSecondValueFields = (
+  columnType?: GenericDataType,
+  operator?: Comparator,
+) => {
+  if (columnType === GenericDataType.Boolean) {
+    return null;
+  }
+  if (isOperatorMultiValue(operator)) {
+    return (
+      <Row gutter={12}>
+        <Col span={12}>
+          <FormItem
+            name={['additionalCondition', 'targetValueLeft']}
+            label={t('Left value')}
+            rules={rulesRequired}
+          >
+            <FullWidthInputNumber />
+          </FormItem>
+        </Col>
+        <Col span={12}>
+          <FormItem
+            name={['additionalCondition', 'targetValueRight']}
+            label={t('Right value')}
+            rules={rulesRequired}
+          >
+            <FullWidthInputNumber />
+          </FormItem>
+        </Col>
+      </Row>
+    );
+  }
+  if (columnType === GenericDataType.String) {
+    return (
+      <FormItem
+        name={['additionalCondition', 'targetValue']}
+        label={t('Target value')}
+        rules={rulesRequired}
+      >
+        <FullWidthInput />
+      </FormItem>
+    );
+  }
+  return (
+    <FormItem
+      name={['additionalCondition', 'targetValue']}
+      label={t('Target value')}
+      rules={rulesRequired}
+    >
+      <FullWidthInputNumber />
+    </FormItem>
+  );
+};
+
+// Keep only the fields the second operator uses, so stale values are dropped
+const cleanSecondCondition = (
+  second: FormattingCondition | undefined,
+  columnType?: GenericDataType,
+): FormattingCondition => {
+  const result: FormattingCondition = {
+    column: second?.column,
+    operator: second?.operator,
+  };
+  if (columnType === GenericDataType.Boolean) {
+    return result;
+  }
+  if (isOperatorMultiValue(second?.operator)) {
+    result.targetValueLeft = second?.targetValueLeft;
+    result.targetValueRight = second?.targetValueRight;
+    return result;
+  }
+  result.targetValue = second?.targetValue;
+  return result;
+};
+
 const omitFormattingTargets = (
   values: ConditionalFormattingConfig,
 ): ConditionalFormattingConfig => {
@@ -539,6 +634,7 @@ export const FormattingPopoverContent = ({
   allColumns = [],
   metricOnly = false,
   serverPagination = false,
+  allowAdditionalCondition = false,
 }: {
   config?: ConditionalFormattingConfig;
   onChange: (config: ConditionalFormattingConfig) => void;
@@ -551,6 +647,7 @@ export const FormattingPopoverContent = ({
    */
   metricOnly?: boolean;
   serverPagination?: boolean;
+  allowAdditionalCondition?: boolean;
 }) => {
   const [form] = Form.useForm();
   const colors = colorScheme();
@@ -581,6 +678,24 @@ export const FormattingPopoverContent = ({
     colorSchemeValue !== ColorSchemeEnum.Green &&
     colorSchemeValue !== ColorSchemeEnum.Red;
 
+  const [showSecond, setShowSecond] = useState(!!config?.additionalCondition);
+  const mainOperator =
+    Form.useWatch<Comparator>('operator', form) ?? config?.operator;
+  const canAddSecond =
+    allowAdditionalCondition &&
+    showOperatorFields &&
+    !isOperatorNone(mainOperator);
+  const secondActive = showSecond && canAddSecond;
+  const secondColumn =
+    Form.useWatch(['additionalCondition', 'column'], form) ??
+    config?.additionalCondition?.column;
+  const secondOperator =
+    Form.useWatch<Comparator>(['additionalCondition', 'operator'], form) ??
+    config?.additionalCondition?.operator;
+  const secondColumnType = columns.find(
+    item => item.value === secondColumn,
+  )?.dataType;
+
   const columnType = useMemo(
     () => columns.find(item => item.value === column)?.dataType,
     [columns, column],
@@ -604,12 +719,21 @@ export const FormattingPopoverContent = ({
     [column, numericColumns, objectFormatting],
   );
 
-  const handleFinish = useCallback(
-    (values: ConditionalFormattingConfig) => {
-      onChange(metricOnly ? omitFormattingTargets(values) : values);
-    },
-    [metricOnly, onChange],
-  );
+  const handleFinish = (values: ConditionalFormattingConfig) => {
+    const result: ConditionalFormattingConfig = { ...values };
+    delete result.additionalCondition;
+    delete result.conditionJoin;
+    if (secondActive) {
+      result.additionalCondition = cleanSecondCondition(
+        form.getFieldValue('additionalCondition'),
+        secondColumnType,
+      );
+      result.conditionJoin =
+        form.getFieldValue('conditionJoin') ?? ConditionJoin.And;
+      result.useGradient = false;
+    }
+    onChange(metricOnly ? omitFormattingTargets(result) : result);
+  };
   const handleColumnChange = (value: string) => {
     const newColumnType = columns.find(item => item.value === value)?.dataType;
     const currentColumnType = columns.find(
@@ -652,6 +776,39 @@ export const FormattingPopoverContent = ({
         });
       }
     }
+  };
+
+  const handleAddSecond = () => {
+    const [firstColumn] = columns;
+    form.setFieldsValue({
+      additionalCondition: {
+        column: firstColumn?.value,
+        operator: getSecondOperatorOptions(firstColumn?.dataType)[0]?.value,
+      },
+      conditionJoin: ConditionJoin.And,
+    });
+    setShowSecond(true);
+  };
+
+  const handleSecondColumnChange = (value: string) => {
+    const newColumnType = columns.find(item => item.value === value)?.dataType;
+    form.setFieldsValue({
+      additionalCondition: {
+        column: value,
+        operator: getSecondOperatorOptions(newColumnType)[0]?.value,
+        targetValue: undefined,
+        targetValueLeft: undefined,
+        targetValueRight: undefined,
+      },
+    });
+  };
+
+  const handleRemoveSecond = () => {
+    form.setFieldsValue({
+      additionalCondition: undefined,
+      conditionJoin: undefined,
+    });
+    setShowSecond(false);
   };
 
   const getColumnOptions = useCallback(
@@ -752,7 +909,7 @@ export const FormattingPopoverContent = ({
           </Col>
         </Row>
       ) : null}
-      {(metricOnly || visibleUseGradient) && (
+      {(metricOnly || visibleUseGradient) && !secondActive && (
         <Row gutter={20}>
           <Col span={1}>
             <FormItem
@@ -782,6 +939,57 @@ export const FormattingPopoverContent = ({
           </Row>
         )}
       </FormItem>
+      {canAddSecond && !showSecond && (
+        <FormItem>
+          <Button onClick={handleAddSecond}>{t('Add condition')}</Button>
+        </FormItem>
+      )}
+      {secondActive && (
+        <>
+          <Row gutter={12}>
+            <Col span={8}>
+              <FormItem
+                name="conditionJoin"
+                label={t('Join')}
+                rules={rulesRequired}
+              >
+                <Select ariaLabel={t('Join')} options={conditionJoinOptions} />
+              </FormItem>
+            </Col>
+            <Col span={16}>
+              <FormItem
+                name={['additionalCondition', 'column']}
+                label={t('Second column')}
+                rules={rulesRequired}
+              >
+                <Select
+                  ariaLabel={t('Second column')}
+                  options={columns}
+                  onChange={value => {
+                    handleSecondColumnChange(value as string);
+                  }}
+                />
+              </FormItem>
+            </Col>
+          </Row>
+          <FormItem
+            name={['additionalCondition', 'operator']}
+            label={t('Second operator')}
+            rules={rulesRequired}
+          >
+            <Select
+              ariaLabel={t('Second operator')}
+              options={getSecondOperatorOptions(secondColumnType)}
+            />
+          </FormItem>
+          {renderSecondValueFields(secondColumnType, secondOperator)}
+          <FormItem>
+            <Button onClick={handleRemoveSecond}>
+              {t('Remove condition')}
+            </Button>
+          </FormItem>
+        </>
+      )}
       <FormItem>
         <JustifyEnd>
           <Button htmlType="submit" buttonStyle="primary">

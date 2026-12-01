@@ -25,6 +25,8 @@ import {
   ObjectFormattingEnum,
   BoundUnit,
   PercentDenominator,
+  FormattingCondition,
+  ConditionJoin,
 } from '@superset-ui/chart-controls';
 import { GenericDataType } from '@apache-superset/core/common';
 import { type RGBColor } from '@superset-ui/core/components';
@@ -49,6 +51,8 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  additionalCondition?: FormattingCondition;
+  conditionJoin?: ConditionJoin;
 };
 
 export type ConditionalFormattingControlProps = ControlComponentProps<
@@ -67,6 +71,8 @@ export type ConditionalFormattingControlProps = ControlComponentProps<
    */
   metricOnly?: boolean;
   serverPagination?: boolean;
+  // Show the second condition UI; only Table sets this
+  allowAdditionalCondition?: boolean;
 };
 
 export type FormattingPopoverProps = PopoverProps & {
@@ -83,6 +89,8 @@ export type FormattingPopoverProps = PopoverProps & {
    */
   metricOnly?: boolean;
   serverPagination?: boolean;
+  // Show the second condition UI; only Table sets this
+  allowAdditionalCondition?: boolean;
 };
 
 export interface ColumnOption {

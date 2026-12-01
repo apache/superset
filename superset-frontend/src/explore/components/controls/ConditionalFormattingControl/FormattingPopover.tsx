@@ -31,6 +31,7 @@ export const FormattingPopover = ({
   allColumns,
   metricOnly,
   serverPagination,
+  allowAdditionalCondition,
   ...props
 }: FormattingPopoverProps) => {
   const [visible, setVisible] = useState(false);
@@ -55,6 +56,7 @@ export const FormattingPopover = ({
           allColumns={allColumns}
           metricOnly={metricOnly}
           serverPagination={serverPagination}
+          allowAdditionalCondition={allowAdditionalCondition}
         />
       }
       open={visible}

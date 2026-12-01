@@ -1329,3 +1329,67 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
     ).toHaveTextContent('Column sum');
   });
 });
+
+test('does not show Add condition without allowAdditionalCondition', () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      onChange={mockOnChange}
+    />,
+  );
+
+  expect(screen.getByText('Apply')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+});
+
+test('does not show Add condition when the main operator is None', () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.None,
+      }}
+      columns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(screen.getByText('Apply')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+});
+
+test('shows Add condition for a comparison operator, and clicking it shows the second condition and hides Use gradient', async () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(await screen.findByText('Use gradient')).toBeInTheDocument();
+  const addButton = screen.getByText('Add condition');
+  expect(addButton).toBeInTheDocument();
+  expect(screen.queryByLabelText('Join')).not.toBeInTheDocument();
+
+  await userEvent.click(addButton);
+
+  expect(await screen.findByLabelText('Join')).toBeInTheDocument();
+  expect(screen.getByLabelText('Second column')).toBeInTheDocument();
+  expect(screen.getByLabelText('Second operator')).toBeInTheDocument();
+  expect(screen.getByText('Remove condition')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+  expect(screen.queryByText('Use gradient')).not.toBeInTheDocument();
+});

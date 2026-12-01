@@ -82,6 +82,7 @@ const ConditionalFormattingControl = ({
   allColumns,
   metricOnly,
   serverPagination,
+  allowAdditionalCondition,
   ...props
 }: ConditionalFormattingControlProps) => {
   const [conditionalFormattingConfigs, setConditionalFormattingConfigs] =
@@ -180,6 +181,7 @@ const ConditionalFormattingControl = ({
               allColumns={allColumns}
               metricOnly={metricOnly}
               serverPagination={serverPagination}
+              allowAdditionalCondition={allowAdditionalCondition}
             >
               <OptionControlContainer withCaret>
                 <Label>{createLabel(config)}</Label>
@@ -199,6 +201,7 @@ const ConditionalFormattingControl = ({
           allColumns={allColumns}
           metricOnly={metricOnly}
           serverPagination={serverPagination}
+          allowAdditionalCondition={allowAdditionalCondition}
         >
           <AddControlLabel>
             <Icons.PlusOutlined
