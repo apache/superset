@@ -28,6 +28,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   getClientErrorObject,
+  isMatrixifyEnabled,
+  type MatrixifyFormData,
   QueryData,
   QueryFormData,
   SuperChart,
@@ -75,6 +77,8 @@ export default function AssetChart({
 
   const vizType = formData?.viz_type;
   const wantedDatasource = datasourceKey(formData?.datasource);
+  // Read the same way Explore reads it, off the raw snake_case form data.
+  const matrixify = isMatrixifyEnabled(formData as MatrixifyFormData);
 
   useEffect(() => {
     fetchIdRef.current += 1;
@@ -119,27 +123,40 @@ export default function AssetChart({
         }
       };
 
+      // A Matrixify chart has no parent query. Explore skips it outright --
+      // `chartUpdateSucceeded([], id)` -- because `SuperChart` renders the
+      // grid through `MatrixifyGridRenderer`, which ignores `queriesData`
+      // and lets each cell fetch its own result. Asking for it here would
+      // buy nothing and cost two ways: a slow query holds the grid on the
+      // spinner, and a failing one replaces a grid that would have drawn
+      // with that query's error.
+      //
+      // The datasource lookup stays. It labels the chart, it is one cheap
+      // request rather than a query, and it already settles its own failure
+      // above, so it cannot put the grid into either of those states.
       const [meta, result] = await Promise.all([
         wantedMetadata(),
-        requestChartDataResolved(
-          {
-            // `QueryFormData` requires `viz_type` and `datasource`; the
-            // published type leaves both optional because a caller may
-            // legitimately omit them. `viz_type` is established by the guard
-            // above, and the query is the right place for a missing
-            // `datasource` to be refused, so this is the one narrowing that
-            // stays.
-            formData: formData as QueryFormData,
-            // The same signal has to be given twice, as Explore's own
-            // `exploreJSON` gives it: `requestParams` is spread into the
-            // `SupersetClient.post` settings, so this is what cancels the
-            // request itself, while the second argument only cancels the
-            // wait for an async query's result. Passing one without the
-            // other leaves half the work running.
-            requestParams: { signal: controller.signal },
-          },
-          controller.signal,
-        ),
+        matrixify
+          ? Promise.resolve([] as QueryData[])
+          : requestChartDataResolved(
+              {
+                // `QueryFormData` requires `viz_type` and `datasource`; the
+                // published type leaves both optional because a caller may
+                // legitimately omit them. `viz_type` is established by the guard
+                // above, and the query is the right place for a missing
+                // `datasource` to be refused, so this is the one narrowing that
+                // stays.
+                formData: formData as QueryFormData,
+                // The same signal has to be given twice, as Explore's own
+                // `exploreJSON` gives it: `requestParams` is spread into the
+                // `SupersetClient.post` settings, so this is what cancels the
+                // request itself, while the second argument only cancels the
+                // wait for an async query's result. Passing one without the
+                // other leaves half the work running.
+                requestParams: { signal: controller.signal },
+              },
+              controller.signal,
+            ),
       ]);
       if (fetchId !== fetchIdRef.current) {
         return;
@@ -174,7 +191,7 @@ export default function AssetChart({
       fetchIdRef.current += 1;
       controller.abort();
     };
-  }, [formData, vizType, wantedDatasource]);
+  }, [formData, vizType, wantedDatasource, matrixify]);
 
   return (
     <div

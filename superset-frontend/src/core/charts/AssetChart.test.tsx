@@ -290,3 +290,67 @@ test('aborts its query when it unmounts', async () => {
 
   expect(signal.aborted).toBe(true);
 });
+
+// A Matrixify chart draws through `MatrixifyGridRenderer`, which ignores
+// `queriesData` and lets each cell fetch its own result. Explore skips the
+// parent query for exactly that reason; so does this.
+const MATRIXIFY_FORM_DATA = {
+  viz_type: 'table',
+  datasource: '1__table',
+  matrixify_enable: true,
+  matrixify_mode_rows: 'metrics',
+  matrixify_rows: ['count'],
+};
+
+test('a Matrixify chart is drawn without asking for a parent query', async () => {
+  renderChart(MATRIXIFY_FORM_DATA as chartsApi.ChartFormData);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('super-chart')).toBeInTheDocument();
+  });
+  expect(requestChartDataResolved).not.toHaveBeenCalled();
+  // `queriesData` still has to be an array: the grid reads nothing from it,
+  // but SuperChart is handed it either way.
+  expect(screen.getByTestId('super-chart')).toHaveTextContent('rows=0');
+});
+
+test('a Matrixify grid does not wait on a query that never resolves', async () => {
+  // The failure this guards: the parent query hangs and the grid sits on the
+  // spinner, when it had everything it needed to draw.
+  (requestChartDataResolved as jest.Mock).mockReturnValue(
+    new Promise(() => {}),
+  );
+
+  renderChart(MATRIXIFY_FORM_DATA as chartsApi.ChartFormData);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('super-chart')).toBeInTheDocument();
+  });
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+test('a Matrixify grid is not replaced by a parent query error', async () => {
+  // The other half: a query nobody reads fails, and its error takes the
+  // place of a grid that would have drawn.
+  (requestChartDataResolved as jest.Mock).mockRejectedValue(
+    new Error('parent query failed'),
+  );
+
+  renderChart(MATRIXIFY_FORM_DATA as chartsApi.ChartFormData);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('super-chart')).toBeInTheDocument();
+  });
+  expect(screen.queryByTestId('asset-chart-error')).not.toBeInTheDocument();
+});
+
+test('a chart that is not Matrixify still runs its query', async () => {
+  renderChart({
+    ...MATRIXIFY_FORM_DATA,
+    matrixify_enable: false,
+  } as chartsApi.ChartFormData);
+
+  await waitFor(() => {
+    expect(requestChartDataResolved).toHaveBeenCalled();
+  });
+});
