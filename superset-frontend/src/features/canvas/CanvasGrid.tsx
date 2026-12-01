@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useMemo, useState } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -27,6 +27,7 @@ import type {
 import { t } from '@apache-superset/core/translation';
 import { css, styled, SupersetTheme } from '@apache-superset/core/theme';
 import { ErrorBoundary } from 'src/components/ErrorBoundary';
+import { Tooltip } from '@superset-ui/core/components';
 import { useWidgetRenderers } from 'src/core';
 import CanvasGridSurface from './CanvasGridSurface';
 import type { CanvasLayout } from './useCanvasLayout';
@@ -38,6 +39,7 @@ import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
 import { CARD_PADDING_UNITS } from './widgetChrome';
+import ChangeTag from './ChangeTag';
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -62,7 +64,10 @@ const NO_EVENTS: CanvasEvent[] = [];
 const NO_MARKS: Record<string, DraftChange['kind']> = {};
 
 /** Leaf widgets that label themselves rather than take the card's title row. */
-const SELF_TITLED: ReadonlySet<string> = new Set(['filter.select']);
+const SELF_TITLED: ReadonlySet<string> = new Set([
+  'filter.select',
+  'filter.time_range',
+]);
 
 /** The key the root grid's child order is reported under. */
 const ROOT_NODE_ID = 'root';
@@ -165,18 +170,31 @@ const ALIGNMENT = {
  * The alignment is the row's rather than the text's, as `display.titleAlign`
  * asks.
  */
-const TitleRow = styled.div<{ $align: 'left' | 'center' | 'right' }>`
-  ${({ $align }) => css`
+const TitleRow = styled.div<{
+  $align: 'left' | 'center' | 'right';
+  $clearance: number;
+}>`
+  ${({ theme, $align, $clearance }) => css`
     flex: none;
     display: flex;
     align-items: center;
     justify-content: ${ALIGNMENT[$align]};
+    gap: ${theme.marginXS}px;
     min-width: 0;
+    padding-right: ${theme.sizeUnit * $clearance}px;
+
+    .ant-tag {
+      flex: none;
+      margin: 0;
+    }
   `}
 `;
 
+/** Title-row room, in size units, kept clear of the controls drawn over it. */
+const TITLE_CLEARANCE = { view: 8, edit: 13 } as const;
+
 /** A widget's name, cut short rather than wrapped onto a second line. */
-const WidgetTitle = styled.div`
+const TitleText = styled.div`
   ${({ theme }) => css`
     min-width: 0;
     overflow: hidden;
@@ -188,6 +206,25 @@ const WidgetTitle = styled.div`
     white-space: nowrap;
   `}
 `;
+
+/** A widget's name, with the whole of it in a tooltip once it is cut short. */
+function WidgetTitle({ title }: { title: string }) {
+  const [cut, setCut] = useState(false);
+  return (
+    <Tooltip title={cut ? title : undefined} placement="topLeft">
+      <TitleText
+        data-test="canvas-widget-title"
+        onMouseEnter={event =>
+          setCut(
+            event.currentTarget.scrollWidth > event.currentTarget.clientWidth,
+          )
+        }
+      >
+        {title}
+      </TitleText>
+    </Tooltip>
+  );
+}
 
 const CardBody = styled.div`
   flex: 1;
@@ -387,6 +424,11 @@ export default function CanvasGrid({
   const isLeaf = (nodeId: string) =>
     definition.nodes[nodeId]?.children === undefined &&
     gridColumns[nodeId] === undefined;
+  /** Whether a card's title row carries its change tag. */
+  const titledCard = (nodeId: string) =>
+    isLeaf(nodeId) &&
+    Boolean(titles[nodeId]) &&
+    !SELF_TITLED.has(widgetTypes[nodeId] ?? '');
 
   const filtersByNode = useMemo(
     () => valuesByNode(filterScopes, values.filter),
@@ -428,6 +470,7 @@ export default function CanvasGrid({
       rowUnit={rowUnit}
       isContainer={nodeId => gridColumns[nodeId] !== undefined}
       isCard={isLeaf}
+      titlesOwnMark={titledCard}
       // What the widget is, rather than its id: the id is a slug nobody chose.
       labelOf={nodeId => widgetTypes[nodeId] ?? nodeId}
       placements={fitted}
@@ -570,10 +613,14 @@ export default function CanvasGrid({
         data-change={mark}
       >
         {title && !SELF_TITLED.has(widgetType) && (
-          <TitleRow $align={display.titleAlign ?? 'left'}>
-            <WidgetTitle title={title} data-test="canvas-widget-title">
-              {title}
-            </WidgetTitle>
+          <TitleRow
+            $align={display.titleAlign ?? 'left'}
+            $clearance={TITLE_CLEARANCE[editable ? 'edit' : 'view']}
+          >
+            <WidgetTitle title={title} />
+            {mark && mark !== 'removed' && (
+              <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+            )}
           </TitleRow>
         )}
         <CardBody data-test="canvas-widget-body">{widget}</CardBody>

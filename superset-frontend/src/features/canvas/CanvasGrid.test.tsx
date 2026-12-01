@@ -1028,12 +1028,28 @@ test('a widget carries the mark of what just happened to it', () => {
 
   const mark = markOf(container, 'c1') as HTMLElement;
   expect(mark).toHaveTextContent('Moved');
-  // Over the widget, beside its handles, not in its title row: the widget
-  // reserves no room for it.
-  expect(contentOf(container, 'c1')).not.toContainElement(mark);
+  // In the title row, after the name, so a long name is cut before the tag.
+  const title = screen.getByTestId('canvas-widget-title');
+  expect(title.parentElement).toContainElement(mark);
   expect(
-    screen.getByTestId('canvas-widget-title').parentElement,
-  ).not.toContainElement(mark);
+    title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('a long title is cut short with the whole of it in a tooltip', async () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    titles: { c1: 'A title far too long for the card it sits on' },
+  });
+  const title = screen.getByTestId('canvas-widget-title');
+  Object.defineProperty(title, 'scrollWidth', { value: 400 });
+  Object.defineProperty(title, 'clientWidth', { value: 100 });
+
+  fireEvent.mouseEnter(title);
+
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'A title far too long for the card it sits on',
+  );
 });
 
 test('a changed widget with no name still says what happened', () => {

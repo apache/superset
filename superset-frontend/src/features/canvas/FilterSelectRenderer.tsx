@@ -19,40 +19,13 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
-import { css, styled } from '@apache-superset/core/theme';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select } from '@superset-ui/core/components';
 import type { SelectFilterValue } from './echarts/chartData';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
-
-const Wrapper = styled.div`
-  ${({ theme }) => css`
-    display: flex;
-    flex-direction: column;
-    gap: ${theme.sizeUnit}px;
-    min-width: ${theme.sizeUnit * 50}px;
-  `}
-`;
-
-const Label = styled.span`
-  ${({ theme }) => css`
-    color: ${theme.colorTextSecondary};
-    font-size: ${theme.fontSizeSM}px;
-    font-weight: ${theme.fontWeightNormal};
-    line-height: ${theme.lineHeightSM};
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  `}
-`;
-
-/** `order_date` as "Order date", for a filter nobody named. */
-export const humanize = (column: string): string => {
-  const words = column.replace(/[_-]+/g, ' ').trim().toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};
+import FilterField, { filterLabel } from './FilterField';
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -156,12 +129,9 @@ function FilterSelect({
     [fetched, optionsKey],
   );
 
-  const label = title || humanize(column) || t('Filter');
+  const label = filterLabel(title, column);
   return (
-    <Wrapper>
-      <Label title={label} data-test="canvas-filter-label">
-        {label}
-      </Label>
+    <FilterField label={label}>
       <Select
         ariaLabel={label}
         mode="multiple"
@@ -174,7 +144,7 @@ function FilterSelect({
           setSelected(values);
         }}
       />
-    </Wrapper>
+    </FilterField>
   );
 }
 

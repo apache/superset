@@ -56,8 +56,8 @@ import {
 } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { addAlpha } from '@superset-ui/core';
-import { Icons, Tag } from '@superset-ui/core/components';
-import { MARKS } from './changeMarks';
+import { Icons } from '@superset-ui/core/components';
+import ChangeTag from './ChangeTag';
 import type {
   DraftChange,
   GestureKind,
@@ -878,15 +878,6 @@ const Mark = styled.div<HandleProps>`
       margin: 0;
       ${pill(theme)}
     }
-
-    /* Status text dark enough to read on the pill. */
-    .ant-tag-success {
-      color: ${theme.colorSuccessTextActive};
-    }
-
-    .ant-tag-processing {
-      color: ${theme.colorInfoTextActive};
-    }
   `}
 `;
 
@@ -1000,6 +991,8 @@ export interface CanvasGridSurfaceProps {
   isContainer?: (nodeId: string) => boolean;
   /** Whether a child sits on a padded card, whose title row the handles join. */
   isCard?: (nodeId: string) => boolean;
+  /** Whether a child shows its change tag in its own title row. */
+  titlesOwnMark?: (nodeId: string) => boolean;
   /** What to call a widget out loud, for the selection's accessible name. */
   labelOf?: (nodeId: string) => string;
   /** Each changed widget's change in the draft, for its mark. */
@@ -1051,6 +1044,7 @@ export default function CanvasGridSurface({
   parentId,
   isContainer = () => false,
   isCard = () => false,
+  titlesOwnMark = () => false,
   labelOf = nodeId => nodeId,
   onPlace,
   onSwap,
@@ -1941,11 +1935,9 @@ export default function CanvasGridSurface({
               >
                 {rendered.get(childId)}
               </WidgetBody>
-              {mark && mark !== 'removed' && (
+              {mark && mark !== 'removed' && !titlesOwnMark(childId) && (
                 <Mark depth={depth} shift={handleShift} rowTop={handlesTop}>
-                  <Tag color={MARKS[mark].color} data-test="canvas-widget-mark">
-                    {MARKS[mark].label()}
-                  </Tag>
+                  <ChangeTag kind={mark} data-test="canvas-widget-mark" />
                 </Mark>
               )}
               {editable && placements[childId] && (

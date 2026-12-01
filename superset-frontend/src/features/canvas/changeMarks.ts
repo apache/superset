@@ -29,8 +29,8 @@
  * - **New** and **Edited** changed what a widget shows. They take the status
  *   colours, which the widget's card border repeats, and they outrank a
  *   layout change on the same widget.
- * - **Moved** and **Resized** changed only where a widget sits, so they stay
- *   grey: the word tells them apart.
+ * - **Moved** and **Resized** changed only where a widget sits. They take
+ *   gold and purple, told apart at a glance, with no card border.
  * - **Removed** is the one that cannot be seen on the canvas at all, since
  *   the widget is gone from it, so the list is the only place it is said.
  */
@@ -38,7 +38,7 @@ import { t } from '@apache-superset/core/translation';
 import type { DraftChange } from './types';
 
 /** antd `Tag` colours. */
-type MarkColor = 'success' | 'processing' | 'error' | 'default';
+type MarkColor = 'success' | 'processing' | 'warning' | 'purple' | 'error';
 
 export const MARKS: Record<
   DraftChange['kind'],
@@ -46,8 +46,8 @@ export const MARKS: Record<
 > = {
   new: { label: () => t('New'), color: 'success' },
   edited: { label: () => t('Edited'), color: 'processing' },
-  moved: { label: () => t('Moved'), color: 'default' },
-  resized: { label: () => t('Resized'), color: 'default' },
+  moved: { label: () => t('Moved'), color: 'warning' },
+  resized: { label: () => t('Resized'), color: 'purple' },
   removed: { label: () => t('Removed'), color: 'error' },
 };
 
