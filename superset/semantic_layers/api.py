@@ -25,7 +25,6 @@ from typing import Any, ParamSpec
 from uuid import UUID, uuid4
 
 from flask import (
-    Blueprint,
     current_app,
     make_response,
     redirect,
@@ -34,8 +33,7 @@ from flask import (
     Response,
     url_for,
 )
-from flask_appbuilder import AppBuilder
-from flask_appbuilder.api import BaseApi, expose, protect, rison, safe
+from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import lazy_gettext as t, ngettext
@@ -43,6 +41,7 @@ from marshmallow import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import load_only, Query
 from superset_core.semantic_layers.config import SemanticCredentialReadiness
+from superset_core.semantic_layers.oauth2 import OAuth2Config
 from superset_core.semantic_layers.transport import ProviderRequestError
 
 from superset import db, event_logger, security_manager
@@ -72,7 +71,6 @@ from superset.commands.semantic_layer.exceptions import (
 )
 from superset.commands.semantic_layer.update import (
     ClearSemanticLayerCacheCommand,
-    unmask_stored_configuration,
     UpdateSemanticLayerCommand,
     UpdateSemanticViewCommand,
 )
@@ -84,12 +82,14 @@ from superset.exceptions import OAuth2RedirectError, SupersetSecurityException
 from superset.models.core import Database
 from superset.semantic_layers.access import is_semantic_layers_enabled
 from superset.semantic_layers.dimension_resolution import grain_preference
+from superset.semantic_layers.drafts import SemanticLayerDraft  # noqa: F401
 from superset.semantic_layers.exceptions import (
     log_provider_failure,
     provider_request_message,
 )
 from superset.semantic_layers.masking import credential_readiness, mask_configuration
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.semantic_layers.oauth2_client import OAuth2Attempt  # noqa: F401
 from superset.semantic_layers.registry import registry, semantic_layer_context
 from superset.semantic_layers.schemas import (
     SemanticLayerPostSchema,
@@ -844,6 +844,10 @@ class SemanticLayerRestApi(BaseSupersetApi):
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "types": "read",
+        "create_draft": "write",
+        "change_draft": "write",
+        "draft_action": "write",
+        "oauth2_callback": "read",
         "clear_cache": "write",
         "configuration_schema": "read",
         "configuration_action": "write",
@@ -863,6 +867,312 @@ class SemanticLayerRestApi(BaseSupersetApi):
     openapi_spec_tag = "Semantic Layers"
     add_model_schema = SemanticLayerPostSchema()
     edit_model_schema = SemanticLayerPutSchema()
+
+    @expose("/drafts", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @requires_json
+    def create_draft(self) -> FlaskResponse:
+        """Create private staged configuration.
+        ---
+        post:
+          summary: Create an owned private configuration draft
+          parameters: []
+          responses:
+            '201':
+              description: Create an owned private configuration draft
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          uuid: &id001
+                            type: string
+                            format: uuid
+                          expires_on:
+                            type: string
+                            format: date-time
+                        required:
+                        - uuid
+            '400':
+              $ref: '#/components/responses/400'
+            '401':
+              $ref: '#/components/responses/401'
+            '403':
+              $ref: '#/components/responses/403'
+            '404':
+              $ref: '#/components/responses/404'
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                    configuration:
+                      type: object
+                    semantic_layer_uuid: *id001
+                  required:
+                  - configuration
+        """
+        from superset.semantic_layers.drafts import save_draft
+
+        try:
+            draft = save_draft(request.json or {})
+            return self.response(
+                201,
+                result={
+                    "uuid": str(draft.uuid),
+                    "expires_on": draft.expires_on.isoformat(),
+                },
+            )
+        except ValueError:
+            db.session.rollback()
+            return self.response_400(message="Unable to stage this connection")
+
+    @expose("/drafts/<uuid>", methods=("PUT", "DELETE"))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    def change_draft(self, uuid: str) -> FlaskResponse:
+        """Update or discard an owned draft.
+        ---
+        put:
+          summary: Update staged configuration
+          parameters:
+          - in: path
+            name: uuid
+            required: true
+            schema: &id001
+              type: string
+              format: uuid
+          responses:
+            '200':
+              description: Update staged configuration
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          uuid: *id001
+                          expires_on:
+                            type: string
+                            format: date-time
+                        required:
+                        - uuid
+            '400':
+              $ref: '#/components/responses/400'
+            '401':
+              $ref: '#/components/responses/401'
+            '403':
+              $ref: '#/components/responses/403'
+            '404':
+              $ref: '#/components/responses/404'
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                    configuration:
+                      type: object
+                    semantic_layer_uuid: *id001
+                  required:
+                  - configuration
+        delete:
+          summary: Discard staged configuration and credentials
+          parameters:
+          - in: path
+            name: uuid
+            required: true
+            schema: *id001
+          responses:
+            '200':
+              description: Discard staged configuration and credentials
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          uuid: *id001
+                        required: []
+            '400':
+              $ref: '#/components/responses/400'
+            '401':
+              $ref: '#/components/responses/401'
+            '403':
+              $ref: '#/components/responses/403'
+            '404':
+              $ref: '#/components/responses/404'
+        """
+        from superset.semantic_layers.drafts import discard_draft, save_draft
+
+        try:
+            if request.method == "DELETE":
+                discard_draft(uuid)
+            else:
+                save_draft(request.get_json() or {}, uuid)
+            return self.response(200, result={"uuid": uuid})
+        except ValueError:
+            db.session.rollback()
+            return self.response_400(message="Configuration draft is unavailable")
+
+    @expose("/drafts/<uuid>/actions/<action_id>", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    def draft_action(self, uuid: str, action_id: str) -> FlaskResponse:
+        """Authorize a private draft without saving a visible connection.
+        ---
+        post:
+          summary: Authorize an owned private configuration draft
+          parameters:
+          - in: path
+            name: uuid
+            required: true
+            schema: &id001
+              type: string
+              format: uuid
+          - in: path
+            name: action_id
+            required: true
+            schema:
+              type: string
+          responses:
+            '200':
+              description: Authorize an owned private configuration draft
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          redirect_url:
+                            type: string
+                            format: uri
+                          tab_id: *id001
+                        required:
+                        - redirect_url
+                        - tab_id
+            '400':
+              $ref: '#/components/responses/400'
+            '401':
+              $ref: '#/components/responses/401'
+            '403':
+              $ref: '#/components/responses/403'
+            '404':
+              $ref: '#/components/responses/404'
+        """
+        from superset.semantic_layers.drafts import load_draft
+        from superset.semantic_layers.oauth2_client import (
+            oauth_config,
+            start_authorization,
+        )
+
+        try:
+            draft = load_draft(db.session, uuid)
+            cls = registry[draft.type]
+            configuration = json.loads(draft.configuration)
+            tab_id = str(uuid4())
+            with semantic_layer_context(draft.type, uuid):
+                if oauth_config(cls, configuration) is not None:
+                    if action_id != "oauth2":
+                        raise ValueError("Unknown action")
+                    target = start_authorization(cls, configuration, tab_id)
+                else:
+                    result = cls.execute_configuration_action(
+                        action_id,
+                        _parse_partial_config(cls, configuration),
+                        self._oauth2_completion_url(tab_id),
+                    )
+                    target = result.redirect_url
+            return self.response(200, result={"redirect_url": target, "tab_id": tab_id})
+        except ValueError:
+            return self.response_400(message="Unable to start authorization")
+
+    @expose("/oauth2/callback", methods=("GET",))
+    @protect_read("SemanticLayer", "SemanticView")
+    @_requires_semantic_layers
+    @safe
+    def oauth2_callback(self) -> FlaskResponse:
+        """Validate one-use state and complete a host-managed exchange.
+        ---
+        get:
+          summary: Complete personal OAuth authorization
+          parameters:
+          - in: query
+            name: state
+            required: false
+            schema:
+              type: string
+          - in: query
+            name: code
+            required: false
+            schema:
+              type: string
+          - in: query
+            name: error
+            required: false
+            schema:
+              type: string
+          responses:
+            '302':
+              description: Complete personal OAuth authorization
+            '400':
+              $ref: '#/components/responses/400'
+            '401':
+              $ref: '#/components/responses/401'
+            '403':
+              $ref: '#/components/responses/403'
+            '404':
+              $ref: '#/components/responses/404'
+        """
+        from superset.semantic_layers.drafts import load_draft
+        from superset.semantic_layers.oauth2_client import (
+            consume_attempt,
+            finish_authorization,
+        )
+
+        try:
+            payload = consume_attempt(request.args.get("state", ""))
+            if request.args.get("error") or not request.args.get("code"):
+                return self.response_400(message="Authorization was not completed")
+            resource = payload["resource"]
+            layer = SemanticLayerDAO.find_by_uuid(resource)
+            if layer is not None:
+                layer, error = self._action_layer(resource, payload.get("view_uuid"))
+                if error is not None:
+                    return error
+            else:
+                layer = load_draft(db.session, resource)
+            assert layer is not None
+            configuration = json.loads(layer.configuration)
+            with semantic_layer_context(layer.type, resource):
+                tab_id = finish_authorization(
+                    registry[layer.type], configuration, payload, request.args["code"]
+                )
+            return redirect(self._oauth2_completion_url(tab_id))
+        except (ValueError, ProviderRequestError):
+            return self.response_400(
+                message="Unable to complete authorization; start again"
+            )
 
     @expose("/types", methods=("GET",))
     @protect()
@@ -906,6 +1216,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                   properties:
                     type:
                       type: string
+                    draft_uuid:
+                      type: string
+                      format: uuid
                     configuration:
                       type: object
           responses:
@@ -920,10 +1233,15 @@ class SemanticLayerRestApi(BaseSupersetApi):
         sl_type = body.get("type")
 
         cls = registry.get(sl_type)  # type: ignore[arg-type]
-        if not cls:
+        if not cls or not isinstance(sl_type, str):
             return self.response_400(message=f"Unknown type: {sl_type}")
 
-        with semantic_layer_context(sl_type):  # type: ignore[arg-type]
+        draft_uuid = body.get("draft_uuid")
+        try:
+            body = self._draft_configuration(body, sl_type)
+        except ValueError:
+            return self.response_400(message="Configuration draft is unavailable")
+        with semantic_layer_context(sl_type, draft_uuid):  # type: ignore[arg-type]
             # Enriching the schema hands the submitted configuration to the
             # provider, which may contact the hosts it names. That is part of
             # configuring a layer, so it requires write access; read-only callers
@@ -942,11 +1260,27 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     readiness = SemanticCredentialReadiness.UNRESOLVED
 
             warning: str | None = None
+            credentials: dict[str, Any] = {}
+            if parsed_config is not None:
+                from superset_core.semantic_layers.layer import (
+                    SemanticLayerAuthenticationRequiredError,
+                )
+
+                from superset.semantic_layers.oauth2_client import discovery_credentials
+
+                try:
+                    credentials = discovery_credentials(
+                        cls, parsed_config.model_dump(mode="python")
+                    )
+                except SemanticLayerAuthenticationRequiredError:
+                    readiness = SemanticCredentialReadiness.UNRESOLVED
+                    credentials = {"credentials": None}
             try:
                 schema: dict[str, Any] = cls.get_configuration_schema(
                     parsed_config,
                     transport=build_provider_transport(),
                     readiness=readiness,
+                    **credentials,
                 )
             except Exception as ex:  # pylint: disable=broad-except
                 # Keep public guidance stable; the server log has safe failure locations.
@@ -971,10 +1305,22 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     readiness=SemanticCredentialReadiness.UNRESOLVED,
                 )
 
-            actions = [
-                asdict(action)
-                for action in cls.get_configuration_actions(parsed_config)
-            ]
+            if parsed_config is not None and isinstance(
+                cls.get_oauth2_config(parsed_config), OAuth2Config
+            ):
+                from superset.semantic_layers.oauth2_client import configuration_actions
+
+                actions = [
+                    asdict(action)
+                    for action in configuration_actions(
+                        cls, parsed_config.model_dump(mode="json")
+                    )
+                ]
+            else:
+                actions = [
+                    asdict(action)
+                    for action in cls.get_configuration_actions(parsed_config)
+                ]
 
         payload: dict[str, Any] = {"result": schema, "actions": actions}
         if warning:
@@ -983,11 +1329,24 @@ class SemanticLayerRestApi(BaseSupersetApi):
         resp.headers["Content-Type"] = "application/json; charset=utf-8"
         return resp
 
+    @staticmethod
+    def _draft_configuration(body: dict[str, Any], sl_type: str) -> dict[str, Any]:
+        """Resolve private staged configuration after checking its owner and type."""
+        from superset.semantic_layers.drafts import load_draft
+
+        if identifier := body.get("draft_uuid"):
+            draft = load_draft(db.session, identifier)
+            if draft.type != sl_type:
+                raise ValueError("Draft type mismatch")
+            return {**body, "configuration": json.loads(draft.configuration)}
+        return body
+
     @expose(
         "/type/<sl_type>/actions/<action_id>",
         methods=("POST",),
     )
     @protect()
+    @_requires_semantic_layers
     @safe
     @handle_api_exception
     @statsd_metrics
@@ -997,10 +1356,11 @@ class SemanticLayerRestApi(BaseSupersetApi):
         sl_type: str,
         action_id: str,
     ) -> FlaskResponse:
-        """Start a configuration action before a semantic layer exists.
+        """Require an owned draft before starting a pre-save authorization.
         ---
         post:
-          summary: Start a semantic layer configuration action
+          summary: Require a private draft for pre-save authorization
+          deprecated: true
           parameters:
           - in: path
             name: sl_type
@@ -1012,91 +1372,11 @@ class SemanticLayerRestApi(BaseSupersetApi):
             required: true
             schema:
               type: string
-          requestBody:
-            required: true
-            content:
-              application/json:
-                schema:
-                  type: object
-                  properties:
-                    configuration:
-                      type: object
-                    semantic_layer_uuid:
-                      type: string
-                      format: uuid
-                      description: Existing layer whose masked configuration to resolve
           responses:
-            200:
-              description: Authorization URL and connection correlation ID
-              content:
-                application/json:
-                  schema:
-                    type: object
-                    properties:
-                      result:
-                        type: object
-                        properties:
-                          redirect_url:
-                            type: string
-                            format: uri
-                          tab_id:
-                            type: string
-                            format: uuid
-            400:
-              $ref: '#/components/responses/400'
-            401:
-              $ref: '#/components/responses/401'
-            403:
-              $ref: '#/components/responses/403'
-            404:
-              $ref: '#/components/responses/404'
-            500:
-              $ref: '#/components/responses/500'
+            '400':
+              description: Create a private draft before authorizing
         """
-        cls = registry.get(sl_type)
-        if not cls:
-            return self.response_400(message=f"Unknown type: {sl_type}")
-
-        body = request.json or {}
-        configuration = body.get("configuration") or {}
-        if not isinstance(configuration, dict):
-            return self.response_400(message="Configuration must be an object")
-
-        if semantic_layer_uuid := body.get("semantic_layer_uuid"):
-            layer = SemanticLayerDAO.find_by_uuid(semantic_layer_uuid)
-            if not layer:
-                return self.response_404()
-            try:
-                layer.raise_for_access()
-            except SupersetSecurityException as ex:
-                return self.response(403, message=ex.message)
-            if layer.type != sl_type:
-                return self.response_400(
-                    message="Semantic layer type does not match the requested type"
-                )
-            try:
-                configuration = unmask_stored_configuration(
-                    layer.configuration,
-                    configuration,
-                    layer.type,
-                )
-            except SemanticLayerInvalidError as ex:
-                return self.response_400(message=str(ex))
-
-        tab_id = str(uuid4())
-        completion_url = self._oauth2_completion_url(tab_id)
-        with semantic_layer_context(sl_type):
-            parsed_config = _parse_partial_config(cls, configuration)
-            try:
-                result = cls.execute_configuration_action(
-                    action_id,
-                    parsed_config,
-                    completion_url,
-                )
-            except ValueError as ex:
-                return self.response_400(message=str(ex))
-
-        return self.response(200, result={**asdict(result), "tab_id": tab_id})
+        return self.response_400(message="Create a private draft before authorizing")
 
     @expose("/<uuid>/actions", methods=("GET",))
     @protect_read("SemanticLayer", "SemanticView")
@@ -1171,10 +1451,22 @@ class SemanticLayerRestApi(BaseSupersetApi):
 
         with semantic_layer_context(layer.type, str(layer.uuid)):
             parsed_config = _parse_partial_config(cls, configuration or {})
-            actions = [
-                asdict(action)
-                for action in cls.get_configuration_actions(parsed_config)
-            ]
+            if parsed_config is not None and isinstance(
+                cls.get_oauth2_config(parsed_config), OAuth2Config
+            ):
+                from superset.semantic_layers.oauth2_client import configuration_actions
+
+                actions = [
+                    asdict(action)
+                    for action in configuration_actions(
+                        cls, parsed_config.model_dump(mode="json")
+                    )
+                ]
+            else:
+                actions = [
+                    asdict(action)
+                    for action in cls.get_configuration_actions(parsed_config)
+                ]
         return self.response(200, result=actions)
 
     @expose("/<uuid>/actions/<action_id>", methods=("POST",))
@@ -1254,6 +1546,23 @@ class SemanticLayerRestApi(BaseSupersetApi):
         with semantic_layer_context(layer.type, str(layer.uuid)):
             parsed_config = _parse_partial_config(cls, configuration or {})
             try:
+                from superset.semantic_layers.oauth2_client import start_authorization
+
+                if isinstance(cls.get_oauth2_config(parsed_config), OAuth2Config):
+                    if action_id != "oauth2":
+                        raise ValueError("Unknown action")
+                    return self.response(
+                        200,
+                        result={
+                            "redirect_url": start_authorization(
+                                cls,
+                                configuration,
+                                tab_id,
+                                request.args.get("view_uuid"),
+                            ),
+                            "tab_id": tab_id,
+                        },
+                    )
                 result = cls.execute_configuration_action(
                     action_id,
                     parsed_config,
@@ -1274,7 +1583,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
         self, uuid: str, view_uuid: str | None = None
     ) -> tuple[SemanticLayer | None, FlaskResponse | None]:
         """Authorize a personal action using its originating data resource."""
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
+        if not is_semantic_layers_enabled():
             return None, self.response_404()
         if get_user_id() is None:
             return None, self.response_401()
@@ -1374,6 +1683,16 @@ class SemanticLayerRestApi(BaseSupersetApi):
         with semantic_layer_context(layer.type, str(layer.uuid)):
             parsed_config = _parse_partial_config(cls, configuration)
             try:
+                from superset.semantic_layers.oauth2_client import start_authorization
+
+                if isinstance(cls.get_oauth2_config(parsed_config), OAuth2Config):
+                    if action_id != "oauth2":
+                        raise ValueError("Unknown action")
+                    return redirect(
+                        start_authorization(
+                            cls, configuration, tab_id, request.args.get("view_uuid")
+                        )
+                    )
                 result = cls.execute_configuration_action(
                     action_id, parsed_config, self._oauth2_completion_url(tab_id)
                 )
@@ -1412,7 +1731,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
             500:
               $ref: '#/components/responses/500'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
+        if not is_semantic_layers_enabled():
             return self.response_404()
         if get_user_id() is None:
             return self.response_401()
@@ -1472,11 +1791,17 @@ class SemanticLayerRestApi(BaseSupersetApi):
 
         try:
             with semantic_layer_context(layer.type, str(layer.uuid)):
+                from superset.semantic_layers.oauth2_client import discovery_credentials
+
+                credentials = discovery_credentials(
+                    cls, json.loads(layer.configuration)
+                )
                 schema: dict[str, Any] = cls.get_runtime_schema(
                     layer.implementation.configuration,  # type: ignore[attr-defined]
                     runtime_data,
                     transport=build_provider_transport(),
                     readiness=credential_readiness(json.loads(layer.configuration)),
+                    **credentials,
                 )
         except OAuth2RedirectError:
             raise
@@ -1604,6 +1929,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                       type: string
                     type:
                       type: string
+                    draft_uuid:
+                      type: string
+                      format: uuid
                     configuration:
                       type: object
                     cache_timeout:
@@ -1663,6 +1991,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                       type: string
                     description:
                       type: string
+                    draft_uuid:
+                      type: string
+                      format: uuid
                     configuration:
                       type: object
                     cache_timeout:

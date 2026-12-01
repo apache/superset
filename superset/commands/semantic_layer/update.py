@@ -137,6 +137,7 @@ class UpdateSemanticLayerCommand(BaseCommand):
     def __init__(self, uuid: str, data: dict[str, Any]):
         self._uuid = uuid
         self._properties = data.copy()
+        self._draft_uuid = self._properties.pop("draft_uuid", None)
         self._model: SemanticLayer | None = None
 
     @transaction(
@@ -167,6 +168,17 @@ class UpdateSemanticLayerCommand(BaseCommand):
                 self._properties.pop("configuration")
             else:
                 self._model.clear_metadata_cache()
+        if self._draft_uuid is not None:
+            from superset.semantic_layers.drafts import promote_draft
+
+            promote_draft(
+                str(self._draft_uuid),
+                self._model,
+                json.loads(
+                    self._properties.get("configuration", self._model.configuration)
+                ),
+                creating=False,
+            )
         return SemanticLayerDAO.update(self._model, attributes=self._properties)
 
     def validate(self) -> None:
@@ -188,7 +200,9 @@ class UpdateSemanticLayerCommand(BaseCommand):
             sl_type: str = self._model.type
             if sl_type not in registry:
                 raise SemanticLayerInvalidError(f"Unknown type: {sl_type}")
-            with semantic_layer_context(sl_type):
+            with semantic_layer_context(
+                sl_type, str(self._draft_uuid or self._model.uuid)
+            ):
                 validate_configuration(registry[sl_type], configuration)
 
 

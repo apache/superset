@@ -199,8 +199,9 @@ def get_cached_column_values(
     the key partitions entries by effective RLS (the datasource's own rules and
     those of the tables its SQL reads) and, when per-user caching is enabled
     (``CACHE_QUERY_BY_USER``, ``CACHE_IMPERSONATION`` with impersonation, or the
-    database's ``per_user_caching``), and always for semantic views, by user. Neither partition is an access
-    check; authorization still happens before any lookup. ``search`` must
+    database's ``per_user_caching``), and always for semantic views, by user.
+    Neither partition is an access check; authorization still happens before any
+    lookup. ``search`` must
     already be stripped, with ``None`` for "no search", so equal queries
     produce equal keys.
 

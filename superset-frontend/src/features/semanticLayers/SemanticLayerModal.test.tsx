@@ -231,7 +231,7 @@ test('Save waits for debounced schema discovery and reconciled fields', async ()
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(2));
   expect(save).toBeDisabled();
   await act(async () =>
-    finishSchema({ json: { result: schemaWithExternalDeps } }),
+    finishSchema({ json: { result: { type: 'object', properties: {} } } }),
   );
   await waitFor(() => expect(save).toBeEnabled());
 });
@@ -1274,10 +1274,13 @@ test('canceling schema loading does not leave a reopened type picker spinning', 
 });
 
 test('starts a required semantic layer configuration action', async () => {
+  jest.spyOn(SupersetClient, 'put').mockResolvedValue({
+    json: { result: { uuid: 'private-draft' } },
+  } as never);
   mockedPost
     .mockResolvedValueOnce({
       json: {
-        result: schemaWithExternalDeps,
+        result: exampleSchema,
         actions: [
           {
             id: 'oauth2',
@@ -1288,6 +1291,7 @@ test('starts a required semantic layer configuration action', async () => {
         ],
       },
     })
+    .mockResolvedValueOnce({ json: { result: { uuid: 'private-draft' } } })
     .mockResolvedValueOnce({
       json: {
         result: {
@@ -1312,11 +1316,16 @@ test('starts a required semantic layer configuration action', async () => {
 
   await waitFor(() => {
     expect(mockedPost).toHaveBeenNthCalledWith(2, {
-      endpoint: '/api/v1/semantic_layer/type/example/actions/oauth2',
+      endpoint: '/api/v1/semantic_layer/drafts',
       jsonPayload: {
+        type: 'example',
         configuration: expect.any(Object),
         semantic_layer_uuid: props.semanticLayerUuid,
       },
+    });
+    expect(mockedPost).toHaveBeenNthCalledWith(3, {
+      endpoint: '/api/v1/semantic_layer/drafts/private-draft/actions/oauth2',
+      jsonPayload: {},
     });
     expect(open).toHaveBeenCalledWith('', '_blank');
     expect(popup.opener).toBeNull();
@@ -1354,7 +1363,7 @@ test('allows another connection attempt after the popup is cancelled', async () 
   mockedPost
     .mockResolvedValueOnce({
       json: {
-        result: schemaWithExternalDeps,
+        result: exampleSchema,
         actions: [
           {
             id: 'oauth2',
@@ -1365,6 +1374,7 @@ test('allows another connection attempt after the popup is cancelled', async () 
         ],
       },
     })
+    .mockResolvedValueOnce({ json: { result: { uuid: 'private-draft' } } })
     .mockResolvedValueOnce({
       json: {
         result: {

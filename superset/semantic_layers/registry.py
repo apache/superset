@@ -73,8 +73,14 @@ def semantic_layer_context(
         if manifest is not None
         else nullcontext()
     )
-    with check_for_oauth2(layer_uuid, view_uuid), context:
-        yield
+    from superset.extensions.storage.secrets import semantic_secret_resource
+
+    token = semantic_secret_resource.set(layer_uuid or "")
+    try:
+        with check_for_oauth2(layer_uuid, view_uuid), context:
+            yield
+    finally:
+        semantic_secret_resource.reset(token)
 
 
 def _contextual_attribute(

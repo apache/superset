@@ -185,6 +185,7 @@ class LegacyLayer(SemanticLayer[LegacyConfiguration, LegacyView]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         return {"type": "object"}
 
@@ -196,6 +197,7 @@ class LegacyLayer(SemanticLayer[LegacyConfiguration, LegacyView]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         return {"type": "object"}
 

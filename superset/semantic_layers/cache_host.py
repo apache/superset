@@ -194,9 +194,16 @@ def _scope_material(
             # not vary by principal; Superset-side row-level security is a
             # per-principal variation the provider cannot see, so it wins.
             return None
+        # Personal semantic results retain a host partition even if the provider
+        # advertises globally reusable containment results.
+        if getattr(layer, "_superset_personal_oauth", False) is True:
+            context = _execution_context(datasource)
+            if context is None:
+                return None
+            return {"scope": "personal", "host_identity": context.host_identity}
         return {"scope": "global"}
     if scope is SemanticCacheScope.EXECUTION_CONTEXT:
-        context: SemanticCacheExecutionContext | None = _execution_context(datasource)
+        context = _execution_context(datasource)
         if context is None:
             return None
         context_material: object = layer.get_semantic_cache_context_identity(context)

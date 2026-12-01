@@ -346,6 +346,17 @@ def prune_key_value(
 
     try:
         KeyValuePruneCommand(max_rows_per_run).run()
+        from sqlalchemy import delete
+
+        from superset import db
+        from superset.semantic_layers.drafts import prune_drafts
+        from superset.semantic_layers.oauth2_client import OAuth2Attempt
+
+        prune_drafts()
+        db.session.execute(
+            delete(OAuth2Attempt).where(OAuth2Attempt.expires_on <= datetime.utcnow())
+        )
+        db.session.commit()  # pylint: disable=consider-using-transaction
     except CommandException as ex:
         logger.exception("An error occurred while pruning the key-value store: %s", ex)
 

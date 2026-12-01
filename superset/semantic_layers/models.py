@@ -206,6 +206,9 @@ class SemanticLayer(AuditMixinNullable, Model):
     # migrations as the configuration schema evolves over time.
     configuration_version = Column(Integer, nullable=False, default=1)
     cache_version: Mapped[int] = Column(Integer, nullable=False, server_default="0")
+    credential_generation: Mapped[uuid.UUID] = Column(
+        UUIDType(binary=True), nullable=False, default=lambda: uuid.uuid4()
+    )
     cache_timeout = Column(Integer, nullable=True)
 
     # Permission string for FAB's datasource_access PVM mechanism.
@@ -264,6 +267,23 @@ class SemanticLayer(AuditMixinNullable, Model):
     ) -> None:
         from superset import security_manager
 
+        state = sa.inspect(target)
+        config_changed = (
+            state.attrs.configuration.history.has_changes()
+            or state.attrs.type.history.has_changes()
+        )
+        if (
+            config_changed
+            and not state.attrs.credential_generation.history.has_changes()
+        ):
+            from superset.extensions.storage.secret_model import ExtensionSecret
+
+            target.credential_generation = uuid.uuid4()
+            connection.execute(
+                sa.delete(ExtensionSecret).where(
+                    ExtensionSecret.resource == str(target.uuid)
+                )
+            )
         security_manager.semantic_layer_before_update(mapper, connection, target)
 
     @staticmethod
@@ -273,7 +293,13 @@ class SemanticLayer(AuditMixinNullable, Model):
         target: "SemanticLayer",
     ) -> None:
         from superset import security_manager
+        from superset.extensions.storage.secret_model import ExtensionSecret
 
+        connection.execute(
+            sa.delete(ExtensionSecret).where(
+                ExtensionSecret.resource == str(target.uuid)
+            )
+        )
         security_manager.semantic_layer_before_delete(mapper, connection, target)
 
     @staticmethod
@@ -322,7 +348,9 @@ class SemanticLayer(AuditMixinNullable, Model):
     def implementation(self) -> SemanticLayerABC[Any, SemanticViewABC]:
         """Return the operation's guarded, identity-bound provider layer."""
         return contextualize_semantic_layer(
-            self.type, SemanticBindingMemo.for_layer(self).bind(self)[0], str(self.uuid)
+            self.type,
+            SemanticBindingMemo.for_layer(self).bind(self)[0],
+            str(self.uuid) if self.uuid is not None else None,
         )
 
 
@@ -420,7 +448,7 @@ class SemanticView(AuditMixinNullable, Model):
         layer: SemanticLayerABC[Any, Any]
         views: dict[tuple[str, str], SemanticViewABC]
         layer, views = SemanticBindingMemo.for_layer(self.semantic_layer).bind(
-            self.semantic_layer, str(self.uuid)
+            self.semantic_layer, str(self.uuid) if self.uuid is not None else None
         )
         self._capture_metadata_generation()
         configuration: dict[str, Any] = json.loads(self.configuration)

@@ -1317,14 +1317,26 @@ result serialization and chart number formatting are unchanged. Re-run queries
 whose cached JSON results were produced before upgrading all workers.
 
 
-### Downgrading backend-only extension secrets
+### Personal OAuth for semantic layer extensions
 
-Migration `4c8f2a1d9b73` adds backend-only extension storage for personal secrets,
-including OAuth tokens. Downgrading past this migration permanently deletes all
-storage rows marked `store=secrets` before removing the store discriminator.
-This prevents secrets from becoming readable through the older browser storage
-API. Back up the metadata database before downgrading. Users must reconnect their
-personal accounts if they upgrade again after the downgrade.
+Semantic layer providers can declare `OAuth2Config` and the `PERSONAL_OAUTH2`
+execution method to use host-managed PKCE, one-use state, token exchange and
+serialized refresh. Personal grants are scoped to the active metastore,
+extension, user, connection UUID and credential generation. Providers receive
+`OAuth2Credentials`; access and refresh tokens never enter browser storage.
+See [personal OAuth connections](./docs/developer_docs/extensions/contribution-types.md#personal-oauth2-connections).
+
+Migration `4c8f2a1d9b73` creates dedicated encrypted secrets, private configuration
+drafts and short-lived OAuth attempts. It leaves the browser persistent-storage
+schema unchanged. Connect before Save uses a private draft; Save promotes it
+atomically. Configuration changes invalidate saved grants and pending callbacks.
+Drafts expire after 24 hours and attempts after five minutes; the `prune_key_value`
+maintenance task removes expired private records.
+
+Downgrading past this migration permanently drops these private tables. Back up
+the metastore before downgrading. Users must reconnect after upgrading again.
+Tokens stored by an earlier development version of this PR are not migrated;
+reconnect personal accounts after upgrading.
 
 ### Version history retention setting
 

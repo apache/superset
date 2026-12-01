@@ -401,14 +401,8 @@ def test_semantic_layer_implementation(
     with patch.dict(
         "superset.semantic_layers.models.registry", {"test_type": mock_class}
     ):
-        assert (
-            cast(ContextualSemanticLayer, layer.implementation)._implementation
-            is mock_impl
-        )
-        assert (
-            cast(ContextualSemanticLayer, layer.implementation)._implementation
-            is mock_impl
-        )
+        assert layer.implementation is mock_impl
+        assert layer.implementation is mock_impl
     mock_class.from_configuration.assert_called_once_with(
         {"key": "value"},
         cache_token=layer.metadata_generation,
@@ -3580,6 +3574,7 @@ def test_temporal_preference_survives_grain_variant_order(
         ("order_date", "order_date"),
         ("ship_date", "ship_date"),
     ]
+
 
 def test_personal_results_have_distinct_query_cache_keys(
     mocker: MockerFixture, explicit_model_namespace: None

@@ -239,6 +239,69 @@ export default function SemanticLayerModal({
     dynamicDepsRef.current = getDynamicDependencies(rawSchema);
   }, []);
 
+  const draftRef = useRef<string>();
+  const draftQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const discardDraft = useCallback(() => {
+    const identifier = draftRef.current;
+    draftRef.current = undefined;
+    if (identifier) {
+      SupersetClient.delete({
+        endpoint: `/api/v1/semantic_layer/drafts/${identifier}`,
+      }).catch(() => undefined);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      formSessionRef.current += 1;
+      discardDraft();
+    },
+    [discardDraft, semanticLayerUuid],
+  );
+
+  const ensureDraft = useCallback(
+    (type: string, configuration: Record<string, unknown>): Promise<string> => {
+      const session = formSessionRef.current;
+      const pending = draftQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (session !== formSessionRef.current)
+            throw new Error('Dialog closed');
+          const identifier = draftRef.current;
+          const request = {
+            endpoint: identifier
+              ? `/api/v1/semantic_layer/drafts/${identifier}`
+              : '/api/v1/semantic_layer/drafts',
+            jsonPayload: {
+              type,
+              configuration,
+              ...(semanticLayerUuid
+                ? { semantic_layer_uuid: semanticLayerUuid }
+                : {}),
+            },
+          };
+          const { json } = identifier
+            ? await SupersetClient.put(request)
+            : await SupersetClient.post(request);
+          const draft: unknown = json.result?.uuid;
+          if (typeof draft !== 'string')
+            throw new Error('Invalid configuration draft');
+          if (session !== formSessionRef.current) {
+            SupersetClient.delete({
+              endpoint: `/api/v1/semantic_layer/drafts/${draft}`,
+            }).catch(() => undefined);
+            throw new Error('Dialog closed');
+          }
+          draftRef.current = draft;
+          return draft;
+        });
+      draftQueueRef.current = pending;
+      return pending;
+    },
+    [semanticLayerUuid],
+  );
+
   const fetchConfigSchema = useCallback(
     async (type: string, configuration?: Record<string, unknown>) => {
       schemaRequestRef.current += 1;
@@ -247,9 +310,17 @@ export default function SemanticLayerModal({
       if (isInitialFetch) setLoading(true);
       else setRefreshingSchema(true);
       try {
+        const draft =
+          configuration && draftRef.current
+            ? await ensureDraft(type, configuration)
+            : undefined;
         const { json } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_layer/schema/configuration',
-          jsonPayload: { type, configuration },
+          jsonPayload: {
+            type,
+            configuration,
+            ...(draft ? { draft_uuid: draft } : {}),
+          },
         });
         if (request !== schemaRequestRef.current) return;
         applySchema(json.result);
@@ -272,7 +343,7 @@ export default function SemanticLayerModal({
         }
       }
     },
-    [addDangerToast, applySchema],
+    [addDangerToast, applySchema, ensureDraft],
   );
 
   const fetchExistingLayer = useCallback(
@@ -326,6 +397,7 @@ export default function SemanticLayerModal({
         fetchTypes();
       }
     } else {
+      discardDraft();
       formSessionRef.current += 1;
       typeRequestRef.current += 1;
       schemaRequestRef.current += 1;
@@ -354,7 +426,14 @@ export default function SemanticLayerModal({
       autoFilledNameRef.current = '';
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     }
-  }, [show, fetchTypes, isEditMode, semanticLayerUuid, fetchExistingLayer]);
+  }, [
+    show,
+    fetchTypes,
+    isEditMode,
+    semanticLayerUuid,
+    fetchExistingLayer,
+    discardDraft,
+  ]);
 
   useEffect(
     () => () => {
@@ -427,6 +506,7 @@ export default function SemanticLayerModal({
   };
 
   const handleBack = () => {
+    discardDraft();
     formSessionRef.current += 1;
     schemaRequestRef.current += 1;
     setRefreshingSchema(false);
@@ -447,24 +527,39 @@ export default function SemanticLayerModal({
     const request = saveRequestRef.current;
     setSaving(true);
     try {
+      const draft =
+        draftRef.current && selectedType
+          ? await ensureDraft(selectedType, formData)
+          : undefined;
       if (isEditMode && semanticLayerUuid) {
         await SupersetClient.put({
           endpoint: `/api/v1/semantic_layer/${semanticLayerUuid}`,
-          jsonPayload: { name, configuration: formData },
+          jsonPayload: {
+            name,
+            configuration: formData,
+            ...(draft ? { draft_uuid: draft } : {}),
+          },
         });
         if (request !== saveRequestRef.current) {
           // Cancel refreshed the parent before the update committed.
           onUpdatedRef.current?.();
           return;
         }
+        draftRef.current = undefined;
         addSuccessToast(t('Semantic layer updated'));
       } else {
         await SupersetClient.post({
           endpoint: '/api/v1/semantic_layer/',
-          jsonPayload: { name, type: selectedType, configuration: formData },
+          jsonPayload: {
+            name,
+            type: selectedType,
+            configuration: formData,
+            ...(draft ? { draft_uuid: draft } : {}),
+          },
         });
         // The server created the layer even if this dialog was closed. Only
         // the parent may refresh the picker; stale dialog UI remains ignored.
+        draftRef.current = undefined;
         onCreatedRef.current?.();
         if (request !== saveRequestRef.current) return;
         addSuccessToast(t('Semantic layer created'));
@@ -495,16 +590,10 @@ export default function SemanticLayerModal({
 
     setRunningActionId(action.id);
     try {
+      const draft = await ensureDraft(selectedType, formData);
       const { json } = await SupersetClient.post({
-        endpoint: `/api/v1/semantic_layer/type/${encodeURIComponent(
-          selectedType,
-        )}/actions/${encodeURIComponent(action.id)}`,
-        jsonPayload: {
-          configuration: formData,
-          ...(semanticLayerUuid
-            ? { semantic_layer_uuid: semanticLayerUuid }
-            : {}),
-        },
+        endpoint: `/api/v1/semantic_layer/drafts/${draft}/actions/${encodeURIComponent(action.id)}`,
+        jsonPayload: {},
       });
       const redirectUrl = json.result?.redirect_url;
       if (typeof redirectUrl !== 'string') {

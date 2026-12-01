@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 class CreateSemanticLayerCommand(BaseCommand):
     def __init__(self, data: dict[str, Any]):
         self._properties = data.copy()
+        self._draft_uuid = self._properties.pop("draft_uuid", None)
 
     @transaction(
         on_error=partial(
@@ -62,6 +63,21 @@ class CreateSemanticLayerCommand(BaseCommand):
             self._properties["configuration"] = json.dumps(
                 self._properties["configuration"]
             )
+        if self._draft_uuid is not None:
+            from superset import db
+            from superset.semantic_layers.drafts import promote_draft
+            from superset.semantic_layers.models import SemanticLayer
+
+            model = SemanticLayer(**self._properties)
+            promote_draft(
+                str(self._draft_uuid),
+                model,
+                json.loads(self._properties["configuration"]),
+                creating=True,
+            )
+            db.session.add(model)
+            db.session.flush()
+            return model
         return SemanticLayerDAO.create(attributes=self._properties)
 
     def validate(self) -> None:
@@ -75,7 +91,9 @@ class CreateSemanticLayerCommand(BaseCommand):
 
         # Validate configuration against the plugin
         cls = registry[sl_type]
-        with semantic_layer_context(sl_type):
+        with semantic_layer_context(
+            sl_type, str(self._draft_uuid) if self._draft_uuid else None
+        ):
             validate_configuration(cls, self._properties["configuration"])
 
 

@@ -50,6 +50,26 @@ ROUTES: tuple[tuple[str, str], ...] = (
     ("PUT", "/api/v1/semantic_view/17"),
     ("DELETE", "/api/v1/semantic_view/17"),
     ("DELETE", "/api/v1/semantic_view/"),
+    ("POST", "/api/v1/semantic_layer/drafts"),
+    ("PUT", "/api/v1/semantic_layer/drafts/test-layer"),
+    ("DELETE", "/api/v1/semantic_layer/drafts/test-layer"),
+    ("POST", "/api/v1/semantic_layer/drafts/test-layer/actions/<action_id>"),
+    ("POST", "/api/v1/semantic_layer/type/<sl_type>/actions/<action_id>"),
+    ("GET", "/api/v1/semantic_layer/test-layer/actions"),
+    ("HEAD", "/api/v1/semantic_layer/test-layer/actions"),
+    ("POST", "/api/v1/semantic_layer/test-layer/actions/<action_id>"),
+    ("GET", "/api/v1/semantic_layer/test-layer/oauth2/<action_id>"),
+    ("HEAD", "/api/v1/semantic_layer/test-layer/oauth2/<action_id>"),
+    ("GET", "/api/v1/semantic_layer/oauth2/callback"),
+    ("HEAD", "/api/v1/semantic_layer/oauth2/callback"),
+    (
+        "GET",
+        "/api/v1/semantic_layer/oauth2/complete/11111111-1111-1111-1111-111111111111",
+    ),
+    (
+        "HEAD",
+        "/api/v1/semantic_layer/oauth2/complete/11111111-1111-1111-1111-111111111111",
+    ),
     ("GET", "/api/v1/semantic_layer/types"),
     ("HEAD", "/api/v1/semantic_layer/types"),
     ("POST", "/api/v1/semantic_layer/schema/configuration"),
@@ -195,8 +215,10 @@ def test_every_registered_route_is_in_guard_matrix(app: SupersetApp) -> None:
                     expected.add(
                         (
                             method,
-                            rule.rule.replace("<int:pk>", "17").replace(
-                                "<uuid>", "test-layer"
+                            rule.rule.replace("<int:pk>", "17")
+                            .replace("<uuid>", "test-layer")
+                            .replace(
+                                "<uuid:tab_id>", "11111111-1111-1111-1111-111111111111"
                             ),
                         )
                     )
