@@ -32,6 +32,7 @@ canvas on commit; a widget created in a draft that is discarded never exists.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -44,13 +45,14 @@ from pydantic import TypeAdapter
 from superset_core.canvas import StoredWidget
 
 from superset import security_manager
+from superset.canvas.definition.ops import current_props
 from superset.canvas.definition.pending import (
     HidingWidgetResolver,
     pending_from_value,
     pending_to_value,
     PendingWidgetResolver,
 )
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import Operation, ROOT_ID
 from superset.canvas.definition.scopes import resolve_scopes
@@ -80,6 +82,8 @@ KEY_PREFIX = "canvas_draft:"
 DRAFT_LOCK_TIMEOUT_SECONDS = 30
 OPERATIONS = TypeAdapter(list[Operation])
 
+
+logger = logging.getLogger(__name__)
 
 #: A step read from a draft written before steps were summarised.
 _UNKNOWN_STEP: dict[str, Any] = {"by": "user", "changes": []}
@@ -401,6 +405,41 @@ def draft_payload(draft: CanvasDraft, resolved: bool = True) -> dict[str, Any]:
         payload.update(resolve_scopes(draft.definition, resolver=resolver))
         payload.update(render_context(draft.definition, resolver=resolver))
     return payload
+
+
+#: What one widget can put in front of the editor before a save.
+MAX_SAVE_NOTES = 5
+MAX_SAVE_NOTE_LENGTH = 300
+
+
+def save_notes(draft: CanvasDraft) -> list[dict[str, Any]]:
+    """
+    The notes each widget the draft would save gives its editor before they
+    save (``Widget.save_notes``), for the widgets still placed. A type that
+    is gone, props it can't upgrade, or a type that fails to answer give
+    none: the notes are information, and saving checks the widgets itself.
+    """
+    placed = {node.get("widgetId") for node in draft.definition["nodes"].values()}
+    widget_types = get_widget_types()
+    result: list[dict[str, Any]] = []
+    for widget_id, stored in draft.widgets.items():
+        widget = widget_types.get(stored.widget_type)
+        if widget_id not in placed or widget is None:
+            continue
+        try:
+            props = current_props(widget, stored.props, stored.schema_version)
+            notes = widget.save_notes(props)
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Widget type %s gave no save notes", stored.widget_type)
+            continue
+        notes = [
+            note.strip()[:MAX_SAVE_NOTE_LENGTH]
+            for note in notes
+            if isinstance(note, str) and note.strip()
+        ][:MAX_SAVE_NOTES]
+        if notes:
+            result.append({"widgetId": widget_id, "name": stored.name, "notes": notes})
+    return sorted(result, key=lambda entry: (entry["name"], entry["widgetId"]))
 
 
 class CreateCanvasDraftCommand:

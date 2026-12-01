@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { fireEvent, render, screen } from 'spec/helpers/testing-library';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import DraftBanner from './DraftBanner';
 import type { DraftChange } from './types';
 
@@ -252,4 +257,50 @@ test('the change list lines its columns up across rows', () => {
   expect(getComputedStyle(list.firstElementChild as Element).display).toBe(
     'contents',
   );
+});
+
+test('saving with no notes publishes straight away', async () => {
+  const saveNotes = jest.fn().mockResolvedValue([]);
+  renderBanner({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+
+  await waitFor(() => expect(actions.publish).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('canvas-save-notes')).not.toBeInTheDocument();
+});
+
+test('notes from the changed widgets are read before the save goes ahead', async () => {
+  const saveNotes = jest.fn().mockResolvedValue([
+    {
+      widgetId: 'app-1',
+      name: 'Sales app',
+      notes: ['Loads code from cdn.example.org'],
+    },
+  ]);
+  renderBanner({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+
+  const notes = await screen.findByTestId('canvas-save-notes');
+  expect(notes).toHaveTextContent('Sales app');
+  expect(notes).toHaveTextContent('Loads code from cdn.example.org');
+  expect(actions.publish).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByTestId('modal-confirm-button'));
+  await waitFor(() => expect(actions.publish).toHaveBeenCalledTimes(1));
+});
+
+test('closing the notes saves nothing', async () => {
+  const saveNotes = jest
+    .fn()
+    .mockResolvedValue([
+      { widgetId: 'app-1', name: 'Sales app', notes: ['Loads code'] },
+    ]);
+  renderBanner({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+  await screen.findByTestId('canvas-save-notes');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  expect(actions.publish).not.toHaveBeenCalled();
 });

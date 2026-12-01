@@ -651,6 +651,25 @@ def test_draft_conflict_response_preserves_legacy_fields_and_revision_provenance
     assert response.json == expected
 
 
+def test_a_draft_answers_its_save_notes(
+    client: Any, full_api_access: None, mocker: MockerFixture
+) -> None:
+    draft = MagicMock(canvas_id=7)
+    mocker.patch("superset.canvas.api.load_draft", return_value=draft)
+    notes = [{"widgetId": "app-1", "name": "App", "notes": ["Loads a CDN"]}]
+    save_notes = mocker.patch("superset.canvas.api.save_notes", return_value=notes)
+
+    response = client.get(f"{BASE}/draft/notes", headers={"X-Canvas-Draft": "token"})
+
+    assert response.status_code == 200
+    assert response.json == {"result": notes}
+    save_notes.assert_called_once_with(draft)
+
+
+def test_save_notes_need_a_draft(client: Any, full_api_access: None) -> None:
+    assert client.get(f"{BASE}/draft/notes").status_code == 404
+
+
 @pytest.mark.parametrize("unavailable", [True, False])
 def test_draft_and_canvas_not_found_responses_remain_distinct(
     client: Any, full_api_access: None, mocker: MockerFixture, unavailable: bool

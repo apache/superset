@@ -85,6 +85,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   `protect=False`. The decorated function carries the View's URI as `uri`.
 - `superset_core.mcp.decorators.content_version`, a View's version segment taken
   from a digest of its content: MCP Apps hosts cache Views by URI.
+- `Widget.save_notes(props)`: plain-text notes a widget type gives the editor,
+  read-only, before they save a canvas that changed a widget of that type, such
+  as what it asks of viewers. None by default.
 
 ### Compatibility
 

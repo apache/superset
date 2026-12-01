@@ -70,6 +70,7 @@ from superset.commands.canvas.draft import (
     draft_payload,
     load_draft,
     RewindCanvasDraftCommand,
+    save_notes,
 )
 from superset.commands.canvas.exceptions import (
     CanvasCreateFailedError,
@@ -335,6 +336,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "get_schema",
         "create_draft",
         "get_draft",
+        "get_draft_save_notes",
         "apply_draft_operations",
         "undo_draft",
         "redo_draft",
@@ -355,6 +357,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "get_schema": "read",
         "create_draft": "write",
         "get_draft": "write",
+        "get_draft_save_notes": "write",
         "apply_draft_operations": "write",
         "undo_draft": "write",
         "redo_draft": "write",
@@ -895,6 +898,38 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         draft = load_draft(_draft_token())
         add_extra_log_payload(canvas_id=draft.canvas_id)
         return self.response(200, result=draft_payload(draft))
+
+    @expose("/draft/notes", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.get_draft_save_notes"
+        ),
+        log_to_statsd=False,
+        allow_extra_payload=True,
+    )
+    @_handle_canvas_errors
+    def get_draft_save_notes(self, *, add_extra_log_payload: LogPayload) -> Response:
+        """Get the notes the draft's widgets give before it is saved.
+        ---
+        get:
+          summary: Get a canvas draft's save notes
+          description: >-
+            For each widget the draft named by the `X-Canvas-Draft` header
+            would save, the plain-text notes its widget type gives the editor
+            before saving, such as what it asks of viewers. Read-only; they
+            never block a commit.
+          responses:
+            200:
+              description: The widgets that give notes, with their notes
+            404:
+              $ref: '#/components/responses/404'
+        """
+        draft = load_draft(_draft_token())
+        add_extra_log_payload(canvas_id=draft.canvas_id)
+        return self.response(200, result=save_notes(draft))
 
     @expose("/draft", methods=("PATCH",))
     @protect()

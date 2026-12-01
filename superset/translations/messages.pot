@@ -2850,6 +2850,9 @@ msgstr ""
 msgid "Before"
 msgstr ""
 
+msgid "Before you save"
+msgstr ""
+
 msgid "Big Number"
 msgstr ""
 
@@ -18500,6 +18503,9 @@ msgid "Widget parameters are invalid."
 msgstr ""
 
 msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
+msgid "Widgets you changed say this about what they ask of viewers."
 msgstr ""
 
 msgid "Width"
