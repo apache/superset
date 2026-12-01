@@ -108,3 +108,32 @@ test('unknown member evidence retains independent dimension grain support', () =
     }),
   ).toEqual({ choices: [['P1M', 'Month']], clearable: false });
 });
+
+test('an adhoc axis resolves support by its SQL expression', () => {
+  expect(
+    semanticGrainProps({
+      ...state,
+      controls: {
+        x_axis: { value: { label: 'Event', sqlExpression: 'event_time' } },
+      },
+    }),
+  ).toEqual({ choices: [['P1M', 'Month']], clearable: false });
+});
+
+test('an axis object without a SQL expression keeps the catalog', () => {
+  expect(
+    semanticGrainProps({
+      ...state,
+      controls: { x_axis: { value: { label: 'Event' } } },
+    }),
+  ).toEqual({ choices, clearable: true });
+});
+
+test('verified support without catalog grains reports no choices', () => {
+  expect(
+    semanticGrainProps({
+      ...state,
+      datasource: { type: 'semantic_view' },
+    }),
+  ).toEqual({ choices: null, clearable: false });
+});
