@@ -90,11 +90,15 @@ def _orm_column(column_name: str, column_type: str) -> SimpleNamespace:
     return SimpleNamespace(column_name=column_name, type=column_type)
 
 
-def _prepare_for_columns(columns: list[Any]) -> "QueryObject":
+def _prepare_for_columns(
+    columns: list[Any],
+    extras: dict[str, Any] | None = None,
+) -> "QueryObject":
     datasource = SimpleNamespace(columns=columns)
     query_obj = SimpleNamespace(
         columns=[],
         datasource=datasource,
+        extras=extras if extras is not None else {},
         is_timeseries=True,
         metrics=["count"],
         orderby=[],
@@ -257,3 +261,31 @@ def test_prepare_drill_detail_query_matches_unreflectable_on_type_not_name() -> 
     )
 
     assert prepared.orderby == [("unknown", True)]
+
+
+def test_prepare_drill_detail_query_opts_in_to_offset_fallback_when_unordered() -> None:
+    """
+    With no orderable column the query carries a server-side marker so engines
+    that reject OFFSET without an ORDER BY can apply a placeholder ordering.
+    """
+    original_extras: dict[str, Any] = {"time_grain_sqla": "P1D"}
+
+    prepared = _prepare_for_columns(
+        [_dict_column("payload", "JSON"), _dict_column("tags", "ARRAY<STRING>")],
+        extras=original_extras,
+    )
+
+    assert prepared.orderby == []
+    assert prepared.extras == {"time_grain_sqla": "P1D", "offset_order_fallback": True}
+    # the caller's extras are shared with the original query object, not mutated
+    assert original_extras == {"time_grain_sqla": "P1D"}
+
+
+def test_prepare_drill_detail_query_omits_offset_fallback_when_ordered() -> None:
+    """The marker is only set when ordering was dropped."""
+    prepared = _prepare_for_columns(
+        [_dict_column("payload", "JSON"), _dict_column("campaign", "STRING")]
+    )
+
+    assert prepared.orderby == [("campaign", True)]
+    assert "offset_order_fallback" not in prepared.extras

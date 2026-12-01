@@ -35,7 +35,12 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.elements import Cast, ColumnElement
 from sqlalchemy.sql.visitors import iterate
 
-from superset.superset_typing import AdhocColumn, AdhocMetric, OrderBy
+from superset.superset_typing import (
+    AdhocColumn,
+    AdhocMetric,
+    OrderBy,
+    QueryObjectDict,
+)
 from superset.utils.core import (
     FilterOperator,
     GenericDataType,
@@ -7007,6 +7012,86 @@ def test_query_system_sampling_uses_read_limit_retry(
     retry.reset_mock()
     table.query({"columns": ["a"], "is_timeseries": False, "row_limit": 10})
     retry.assert_not_called()
+
+
+def _mssql_table() -> Any:
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    database = Database(
+        database_name="mssql_db",
+        sqlalchemy_uri="mssql+pymssql://user:password@host:1433/db",
+    )
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a")],
+    )
+
+
+def _offset_query(extras: dict[str, Any]) -> QueryObjectDict:
+    return cast(
+        QueryObjectDict,
+        {
+            "columns": ["a"],
+            "extras": extras,
+            "is_timeseries": False,
+            "orderby": [],
+            "row_limit": 5,
+            "row_offset": 10,
+        },
+    )
+
+
+def test_offset_without_orderby_uses_engine_fallback_when_opted_in(
+    app_context: None,
+) -> None:
+    """
+    SQL Server cannot page with OFFSET without an ORDER BY. A query that opts in
+    (nothing orderable) gets the engine's placeholder ordering, which imposes no
+    real order.
+    """
+    table = _mssql_table()
+
+    sql = table.get_query_str_extended(
+        _offset_query({"offset_order_fallback": True})
+    ).sql
+
+    assert "ORDER BY (SELECT NULL)" in sql
+
+
+def test_offset_without_orderby_has_no_fallback_unless_opted_in(
+    app_context: None,
+) -> None:
+    """Ordinary queries never receive a placeholder ordering."""
+    from sqlalchemy.exc import CompileError
+
+    table = _mssql_table()
+
+    with pytest.raises(CompileError, match="requires an order_by"):
+        table.get_query_str_extended(_offset_query({}))
+
+
+def test_offset_fallback_ignored_by_engines_without_one(
+    database: Database,
+    app_context: None,
+) -> None:
+    """Engines that do not declare a fallback ignore the marker."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a")],
+    )
+
+    sql = table.get_query_str_extended(
+        _offset_query({"offset_order_fallback": True})
+    ).sql
+
+    assert "ORDER BY" not in sql
 
 
 def test_query_system_sampling_skips_virtual_dataset(

@@ -594,6 +594,17 @@ def test_chart_data_extras_rejects_system_sampling(app_context: None) -> None:
     assert "system_sampling" in exc_info.value.messages
 
 
+def test_chart_data_extras_rejects_offset_order_fallback(app_context: None) -> None:
+    """
+    ``extras["offset_order_fallback"]`` is a server-side marker (set by the
+    drill-detail query action). It must never be settable through the chart-data
+    API: this pins the schema's unknown-field rejection.
+    """
+    with pytest.raises(ValidationError) as exc_info:
+        ChartDataExtrasSchema().load({"offset_order_fallback": True})
+    assert "offset_order_fallback" in exc_info.value.messages
+
+
 def _no_config_app(mocker: MockerFixture) -> None:
     """Make ``current_app.config`` raise as it does outside an app context."""
     app = mocker.MagicMock()
