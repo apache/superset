@@ -8538,6 +8538,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # The denominators of "Row limit" percentages on a paged chart: each
             # metric summed over the same ordered, limited rows the pages are
             # cut from. SUM skips NULLs, as the unpaged sum treats them as 0.
+            # The SUM keeps the engine's result type: on SQL Server an INT total
+            # above 2**31 - 1 raises an overflow error rather than a wrong value.
             if not db_engine_spec.allows_subqueries:
                 raise QueryObjectValidationError(
                     _("Database does not support subqueries")

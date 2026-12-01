@@ -420,3 +420,72 @@ test('zebra_striping defaults to false and has no visibility gate', () => {
   expect(control.config.renderTrigger).toBe(true);
   expect(control.config.visibility).toBeUndefined();
 });
+
+const PAGED_ROW_LIMIT_PERCENTAGES = {
+  query_mode: { value: QueryMode.Aggregate },
+  groupby: { value: ['region'] },
+  metrics: { value: [] },
+  percent_metrics: { value: ['revenue'] },
+  server_pagination: { value: true },
+  percent_metric_calculation: { value: 'row_limit' },
+  row_limit: { value: 1000 },
+  time_compare: { value: [] },
+};
+
+function percentMetricsWarning(
+  controls: Record<string, unknown>,
+): string | undefined {
+  const control = findControl(config, 'percent_metrics');
+  const mapStateToProps = control.config.mapStateToProps!;
+  return mapStateToProps(
+    {
+      controls,
+      datasource: { columns: [], metrics: [] },
+    } as unknown as ControlPanelState,
+    {
+      value: (controls.percent_metrics as ControlState)?.value,
+    } as ControlState,
+  ).warning;
+}
+
+test('percent_metrics warns that time comparison fails with paged row-limit percentages', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/time comparison, so this chart will show an error/);
+});
+
+test('percent_metrics notes that some sources cannot compute paged row-limit percentages', () => {
+  expect(percentMetricsWarning(PAGED_ROW_LIMIT_PERCENTAGES)).toMatch(
+    /Some data sources and databases can't compute this/,
+  );
+});
+
+test.each([
+  ['server pagination is off', { server_pagination: { value: false } }],
+  [
+    'percentages use all records',
+    { percent_metric_calculation: { value: 'all_records' } },
+  ],
+  ['there is no row limit', { row_limit: { value: 0 } }],
+  ['there are no percentage metrics', { percent_metrics: { value: [] } }],
+])('percent_metrics has no warning when %s', (_, override) => {
+  expect(
+    percentMetricsWarning({ ...PAGED_ROW_LIMIT_PERCENTAGES, ...override }),
+  ).toBeUndefined();
+});
+
+test('percent_metrics re-derives its warning when the controls it reads change', () => {
+  expect(
+    findControl(config, 'percent_metrics').config.validationDependencies,
+  ).toEqual(
+    expect.arrayContaining([
+      'server_pagination',
+      'percent_metric_calculation',
+      'row_limit',
+      'time_compare',
+    ]),
+  );
+});

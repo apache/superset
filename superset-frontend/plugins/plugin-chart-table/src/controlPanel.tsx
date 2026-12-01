@@ -135,6 +135,34 @@ const allColumnsControl: typeof sharedControls.groupby = {
   rerender: ['order_by_cols'],
 };
 
+/**
+ * "Row limit" percentages on a server-paginated chart are shares of every row
+ * within the row limit. The backend refuses the combinations it can't compute;
+ * Explore can only see time comparison, so the other cases (some data sources
+ * and databases) get a general note.
+ */
+function getPercentMetricsWarning(
+  controls: ControlStateMapping,
+): string | undefined {
+  if (
+    !controls?.server_pagination?.value ||
+    (controls?.percent_metric_calculation?.value || 'row_limit') !==
+      'row_limit' ||
+    !(Number(controls?.row_limit?.value ?? 0) > 0) ||
+    ensureIsArray(controls?.percent_metrics?.value).length === 0
+  ) {
+    return undefined;
+  }
+  if (!isEmpty(controls?.time_compare?.value)) {
+    return t(
+      'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
+    );
+  }
+  return t(
+    "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error.",
+  );
+}
+
 const percentMetricsControl: typeof sharedControls.metrics = {
   ...sharedControls.metrics,
   label: t('Percentage metrics'),
@@ -156,8 +184,15 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
+    warning: getPercentMetricsWarning(controls),
   }),
   rerender: ['groupby', 'metrics'],
+  validationDependencies: [
+    'server_pagination',
+    'percent_metric_calculation',
+    'row_limit',
+    'time_compare',
+  ],
   default: [],
   validators: [],
 };
