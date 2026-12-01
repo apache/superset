@@ -23,6 +23,8 @@ import { useHistory, useLocation } from 'react-router-dom';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import { t } from '@apache-superset/core/translation';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import { isEmpty } from 'lodash-es';
 import { URL_PARAMS } from 'src/constants';
 import { useShareMenuItems } from 'src/dashboard/components/menu/ShareMenuItems';
@@ -222,6 +224,9 @@ export const useHeaderActionsMenu = ({
     label: modalComponent,
   });
 
+  // Subscribed, not read in the memo: an extension may register later.
+  const contributedItems = useViews(ViewLocations.dashboard.headerActions);
+
   const menu = useMemo(() => {
     const isEmbedded = !dashboardInfo?.userId;
 
@@ -401,6 +406,18 @@ export const useHeaderActionsMenu = ({
       });
     }
 
+    // The contributed component is the item's label, so it owns its own
+    // click handling without this menu knowing what it does.
+    if (contributedItems?.length) {
+      menuItems.push({ type: 'divider' });
+      contributedItems.forEach(view => {
+        menuItems.push({
+          key: view.id,
+          label: resolveView(view.id, { assetId: dashboardId }),
+        });
+      });
+    }
+
     return (
       <Menu
         selectable={false}
@@ -410,6 +427,7 @@ export const useHeaderActionsMenu = ({
       />
     );
   }, [
+    contributedItems,
     addDangerToast,
     addSuccessToast,
     colorNamespace,
