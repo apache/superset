@@ -401,7 +401,10 @@ def inject_canvas_implementations() -> None:
     ) -> tuple[str, StoredWidget]:
         from superset.commands.canvas.placement_data import load_placement
         from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
+        from superset.extensions import feature_flag_manager
 
+        if not feature_flag_manager.is_feature_enabled("CANVAS"):
+            raise PlacementNotFoundError(placement_id)
         try:
             version_uuid = UUID(version) if version else None
         except ValueError as ex:
@@ -418,7 +421,10 @@ def inject_canvas_implementations() -> None:
 
     def editable_widgets(widget_ids: Iterable[str]) -> set[str]:
         from superset.canvas.definition.registry import get_widget_resolver
+        from superset.extensions import feature_flag_manager
 
+        if not feature_flag_manager.is_feature_enabled("CANVAS"):
+            return set()
         return get_widget_resolver().editable(widget_ids)
 
     core_placements_module.load_placed_widget = load_placed_widget

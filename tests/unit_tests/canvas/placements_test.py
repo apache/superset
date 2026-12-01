@@ -246,6 +246,22 @@ def test_extensions_learn_which_widgets_the_caller_may_change(
     assert placements.editable_widgets(set()) == set()
 
 
+def test_nothing_is_placed_while_canvases_are_off(
+    full_api_access: None,
+    canvas: Any,
+    placements: Any,
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.extensions.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+
+    with pytest.raises(placements.PlacementNotFoundError):
+        placements.load_placed_widget("100", "chart")
+    assert placements.editable_widgets({"chart-1"}) == set()
+
+
 def test_extensions_get_no_unfiltered_read_of_saved_widgets() -> None:
     """Canvases read placed widgets without an access filter, since a canvas
     grants read access to what it places; that resolver stays the host's."""
