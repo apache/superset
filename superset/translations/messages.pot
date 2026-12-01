@@ -348,6 +348,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
+
+#, python-format
 msgid "%s ENCRYPTED EXTRA"
 msgstr ""
 
