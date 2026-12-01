@@ -51,6 +51,7 @@ import {
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
+  ComparisonType,
   ensureIsArray,
   isAdhocColumn,
   isPhysicalColumn,
@@ -213,6 +214,7 @@ const allColumnsControl: typeof sharedControls.groupby = {
  */
 function getPercentMetricsWarning(
   controls: ControlStateMapping,
+  formData: QueryFormData,
 ): string | undefined {
   if (
     !controls?.server_pagination?.value ||
@@ -228,9 +230,14 @@ function getPercentMetricsWarning(
   if (
     isTimeComparison(
       {
-        comparison_type: controls.comparison_type?.value,
-        time_compare: controls.time_compare?.value,
-      } as QueryFormData,
+        ...formData,
+        comparison_type: controls.comparison_type?.value as
+          | ComparisonType
+          | undefined,
+        time_compare: controls.time_compare?.value as
+          | QueryFormData['time_compare']
+          | undefined,
+      },
       { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
     )
   ) {
@@ -256,7 +263,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   // The warning reads other controls, so recompute at render from the current
   // controls rather than track each one as a dependency.
   shouldMapStateToProps: () => true,
-  mapStateToProps: ({ datasource, controls }, controlState) => ({
+  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -267,7 +274,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
-    warning: getPercentMetricsWarning(controls),
+    warning: getPercentMetricsWarning(controls, form_data),
   }),
   rerender: ['groupby', 'metrics'],
   default: [],
