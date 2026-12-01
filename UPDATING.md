@@ -37,7 +37,6 @@ assists people when migrating to a new version.
   configurations are refused instead of automatically converted. Complete
   host/provider and cache migration is required before deploying this SDK
   change.
-
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a

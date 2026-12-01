@@ -324,7 +324,8 @@ def preview_widget(
     Also returns ``query``, the query that ran, when the user can view
     queries: use it when asked what a chart computes. ``filters`` narrows the
     query the way the canvas's filters do, one ``{datasetId, column, values}``
-    per filter value; filters on other datasets don't apply.
+    per select filter value or ``{datasetId, column, timeRange}`` per time
+    range filter value; filters on other datasets don't apply.
     """
     result, image = _preview_widget_impl(
         canvas_id, placement_id, dark, draft_token, filters
