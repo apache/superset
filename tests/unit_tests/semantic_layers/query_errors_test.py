@@ -1264,6 +1264,8 @@ def test_host_guidance_works_with_an_sdk_that_predates_newer_codes(
     """A host paired with an older SDK enum must not fail on any code."""
     from enum import Enum
 
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
     from superset.semantic_layers import exceptions
 
     class OlderCode(str, Enum):
@@ -1274,10 +1276,13 @@ def test_host_guidance_works_with_an_sdk_that_predates_newer_codes(
         INVALID_QUERY = "INVALID_QUERY"
 
     monkeypatch.setattr(exceptions, "SemanticQueryErrorCode", OlderCode)
-    assert exceptions.rejection_message(OlderCode.INVALID_FILTER).startswith(
+    # The stand-in enum plays the SDK's role, so present it under that type.
+    older_filter = cast(SemanticQueryErrorCode, OlderCode.INVALID_FILTER)
+    older_query = cast(SemanticQueryErrorCode, OlderCode.INVALID_QUERY)
+    assert exceptions.rejection_message(older_filter).startswith(
         "A semantic query filter is invalid."
     )
-    assert exceptions.rejection_message(OlderCode.INVALID_QUERY).startswith(
+    assert exceptions.rejection_message(older_query).startswith(
         "The semantic query is invalid."
     )
 
