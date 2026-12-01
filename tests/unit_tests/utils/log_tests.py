@@ -1728,3 +1728,57 @@ def test_redact_request_payload_redacts_template_params_like_json_fields() -> No
             assert log_module.redact_request_payload({field: bad}) == {field: _M}
         for empty in ("", None):
             assert log_module.redact_request_payload({field: empty}) == {field: empty}
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        '[{"password":"REVIEW-ONLY"}',  # truncated
+        '{"password":"REVIEW-ONLY"}',  # an object, not a list of events
+        '["REVIEW-ONLY"]',  # a list of non-objects
+        "REVIEW-ONLY",  # not JSON
+    ],
+)
+def test_log_with_context_drops_an_undecodable_event_batch(
+    app_context: None, mocker: MockerFixture, events: str
+) -> None:
+    form = {"explode": "events", "events": events, "source": "spa"}
+    received, persisted = _logged_outputs(mocker, "/api/v1/log/", form=form)
+    assert _MARKER not in received
+    assert _MARKER not in persisted
+    assert '"events"' not in received
+
+
+def test_log_with_context_still_explodes_a_valid_event_batch(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    events = json.dumps(
+        [
+            {"event_name": "mount", "ts": 1, "password": _MARKER},
+            {"event_name": "click", "ts": 2},
+        ]
+    )
+    form = {"explode": "events", "events": events}
+    received, persisted = _logged_outputs(
+        mocker, "/api/v1/log/", form=form, expect_route=False
+    )
+    assert _MARKER not in received
+    assert _MARKER not in persisted
+    assert "mount" in persisted
+    assert "click" in persisted
+
+
+def test_log_with_context_keeps_an_empty_event_batch_empty(
+    app_context: None,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class CapturingEventLogger(AbstractEventLogger):
+        def log(self, *args: Any, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+    with current_app.test_request_context(
+        "/api/v1/log/", method="POST", data={"explode": "events", "events": "[]"}
+    ):
+        CapturingEventLogger().log_with_context(action="probe", log_to_statsd=False)
+    assert seen["records"] == []

@@ -440,6 +440,32 @@ def _fallback_identifiers(
     return [record]
 
 
+def _decode_event_batch(raw: Any) -> list[dict[str, Any]] | None:
+    """The events of a batch, JSON text or a list of objects, else ``None``."""
+    try:
+        events = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:  # pylint: disable=broad-except
+        return None
+    if isinstance(events, list) and all(isinstance(event, dict) for event in events):
+        return events
+    return None
+
+
+def _log_records(
+    payload: dict[str, Any], fallback: Callable[[], list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """
+    The records to log: the events of the batch the request asks to explode, or the
+    payload itself. A batch that cannot be decoded is dropped, not logged as it came,
+    and only the validated identifiers of the request are logged in its place.
+    """
+    explode_by = payload.get("explode")
+    if not (isinstance(explode_by, str) and explode_by in payload):
+        return [payload]
+    events = _decode_event_batch(payload[explode_by])
+    return fallback() if events is None else events
+
+
 def _redact_log_value(value: Any, fallback: Callable[[], Any]) -> Any:
     """Redact ``value``; if redaction itself fails, return ``fallback()``."""
     try:
@@ -672,17 +698,10 @@ class AbstractEventLogger(ABC):
         if log_to_statsd:
             stats_logger_manager.instance.incr(action)
 
-        try:
-            # bulk insert
-            explode_by = payload.get("explode")
-            records = json.loads(payload.get(explode_by))  # type: ignore
-        except Exception:  # pylint: disable=broad-except
-            records = [payload]
+        def fallback() -> list[dict[str, Any]]:
+            return _fallback_identifiers(payload, object_ref, dashboard_id, slice_id)
 
-        records = _redact_log_value(
-            records,
-            lambda: _fallback_identifiers(payload, object_ref, dashboard_id, slice_id),
-        )
+        records = _redact_log_value(_log_records(payload, fallback), fallback)
 
         self.log(
             user_id,
