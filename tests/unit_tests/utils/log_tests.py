@@ -1008,6 +1008,69 @@ def test_redaction_mask_matches_password_mask() -> None:
     assert log_module.REDACTION_MASK == PASSWORD_MASK
 
 
+_STDOUT_MARKER = "REVIEW-ONLY"
+_FIXED_LATER = pytest.mark.xfail(strict=True, reason="fixed in step B/C")
+
+
+@pytest.mark.parametrize(
+    "route,json_body,form,kept",
+    [
+        pytest.param(
+            "/api/v1/database/",
+            {
+                "engine": "postgresql",
+                "parameters": {"host": "db.invalid", "password": _STDOUT_MARKER},
+            },
+            None,
+            "db.invalid",
+            id="parameters_password",
+        ),
+        pytest.param(
+            "/api/v1/chart/data",
+            None,
+            {"guest_token": f"eyJ.{_STDOUT_MARKER}.sig", "filename": "export.csv"},
+            "export.csv",
+            id="guest_token",
+            marks=_FIXED_LATER,
+        ),
+        pytest.param(
+            "/api/v1/sqllab/execute/",
+            {
+                "database_id": 1,
+                "sql": "SELECT 1",
+                "templateParams": json.dumps(
+                    {"password": _STDOUT_MARKER, "region": "eu"}
+                ),
+            },
+            None,
+            "SELECT 1",
+            id="templateParams",
+            marks=_FIXED_LATER,
+        ),
+    ],
+)
+def test_stdout_event_logger_prints_no_marker(
+    app_context: None,
+    capsys: pytest.CaptureFixture[str],
+    route: str,
+    json_body: dict[str, Any] | None,
+    form: dict[str, str] | None,
+    kept: str,
+) -> None:
+    """The text ``StdOutEventLogger`` prints, which CodeQL treats as a log sink."""
+    sent = json.dumps(json_body if json_body is not None else form)
+    assert _STDOUT_MARKER in sent  # the request really carries the value
+    with current_app.test_request_context(
+        route, method="POST", json=json_body, data=form
+    ):
+        StdOutEventLogger().log_with_context(action="probe", log_to_statsd=False)
+    printed = capsys.readouterr().out
+    assert "StdOutEventLogger" in printed
+    assert route in printed
+    assert kept in printed  # non-secret fields are still logged
+    assert _STDOUT_MARKER not in printed
+
+
 _M = PASSWORD_MASK
 
 
