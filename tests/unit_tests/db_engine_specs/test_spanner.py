@@ -62,3 +62,84 @@ def test_spanner_get_user_view_names(schema: str) -> None:
 
     inspector.get_view_names.assert_called_once_with(schema)
     inspector.engine.connect.assert_not_called()
+
+def test_spanner_get_system_view_columns_from_empty_result() -> None:
+    """Reflection comes back empty for SPANNER_SYS, so columns are taken from the cursor."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.sql.parse import Table
+
+    type_code = pytest.importorskip("google.cloud.spanner_v1.types").TypeCode
+    inspector = MagicMock()
+    inspector.get_columns.return_value = []
+    quote = inspector.engine.dialect.identifier_preparer.quote_identifier
+    quote.side_effect = lambda name: f"`{name}`"
+    connection = inspector.engine.connect.return_value.__enter__.return_value
+    result = connection.exec_driver_sql.return_value.__enter__.return_value
+    result.cursor.description = [
+        ("IS_DEFAULT", type_code.BOOL),
+        ("RELEASE_DATE", type_code.DATE),
+        ("VERSION", type_code.INT64),
+    ]
+
+    columns = SpannerEngineSpec.get_columns(
+        inspector, Table("SUPPORTED_OPTIMIZER_VERSIONS", "SPANNER_SYS")
+    )
+    assert columns[0]["name"] == "IS_DEFAULT"
+    assert columns[0]["type"] == "BOOL"
+    assert columns[0]["is_dttm"] is False
+    assert columns[1]["name"] == "RELEASE_DATE"
+    assert columns[1]["type"] == "DATE"
+    assert columns[1]["is_dttm"] is True
+    assert columns[2]["name"] == "VERSION"
+    assert columns[2]["type"] == "INT64"
+    assert columns[2]["is_dttm"] is False
+    connection.exec_driver_sql.assert_called_once_with(
+        "SELECT * FROM `SPANNER_SYS`.`SUPPORTED_OPTIMIZER_VERSIONS` LIMIT 0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("schema", "reflected"),
+    [
+        ("", []),
+        ("analytics", []),
+        ("INFORMATION_SCHEMA", [{"name": "TABLE_NAME"}]),
+    ],
+)
+
+def test_spanner_get_columns_prefers_driver_reflection(
+    schema: str, reflected: list[dict[str, str]]
+) -> None:
+    """Prefer driver reflection for the default schema and named user schemas."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.sql.parse import Table
+
+    inspector = MagicMock()
+    inspector.get_columns.return_value = reflected
+    columns = SpannerEngineSpec.get_columns(inspector, Table("TABLES", schema))
+
+    names = [col["column_name"] for col in columns]
+    assert names == [col["name"] for col in reflected]
+    inspector.get_columns.assert_called_once_with("TABLES", schema)
+    inspector.engine.connect.assert_not_called()
+
+
+def test_spanner_preview_preserves_googlesql_identifiers() -> None:
+    """Preserve GoogleSQL identifiers in the preview query."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.sql.parse import Table
+
+    database = MagicMock()
+    dialect = MagicMock()
+    dialect.identifier_preparer.quote_schema.return_value = "`INFORMATION_SCHEMA`"
+    dialect.identifier_preparer.quote.return_value = "`TABLES`"
+    sql = "SELECT * FROM `INFORMATION_SCHEMA`.`TABLES` LIMIT 1"
+    database.compile_sqla_query.return_value = sql
+
+    preview = SpannerEngineSpec.select_star(
+        database,
+        Table("TABLES", "INFORMATION_SCHEMA"),
+        dialect,
+        latest_partition=False,
+    )
+    assert preview == sql
