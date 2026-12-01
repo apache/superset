@@ -75,9 +75,8 @@ export type SliceAdderProps = {
 };
 
 const createFilter =
-  (term: string, keys: string[]) =>
-  (item: Record<string, unknown>) =>
-    keys.some((key) =>
+  (term: string, keys: string[]) => (item: Record<string, unknown>) =>
+    keys.some(key =>
       String(item[key] ?? '')
         .toLowerCase()
         .includes(term.toLowerCase()),
