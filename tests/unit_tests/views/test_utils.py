@@ -380,3 +380,45 @@ def test_get_dashboard_extra_filters_and_time_range_ignores_unusable_time_range(
         result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
 
     assert result == ([], None)
+
+
+def test_get_dashboard_extra_filters_and_time_range_ignores_invalid_json_metadata(
+    session: Session,
+) -> None:
+    """Unparseable dashboard metadata yields no clauses and no time range."""
+    Dashboard.metadata.create_all(session.get_bind())
+
+    dataset = SqlaTable(
+        table_name="invalid_metadata_table",
+        database=Database(
+            database_name="invalid_metadata_db", sqlalchemy_uri="sqlite://"
+        ),
+    )
+    db.session.add(dataset)
+    db.session.flush()
+
+    chart = Slice(
+        slice_name="chart_with_invalid_metadata",
+        datasource_id=dataset.id,
+        datasource_type="table",
+    )
+    dashboard = Dashboard(
+        dashboard_title="invalid_metadata_dash",
+        slices=[chart],
+        published=True,
+        json_metadata="not-json",
+        position_json="{}",
+    )
+    db.session.add_all([chart, dashboard])
+    db.session.flush()
+
+    with (
+        patch("superset.views.utils.security_manager.raise_for_access"),
+        patch(
+            "superset.views.utils.get_dashboard_filter_context"
+        ) as mock_get_filter_context,
+    ):
+        result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
+
+    assert result == ([], None)
+    mock_get_filter_context.assert_not_called()

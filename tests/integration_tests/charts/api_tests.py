@@ -3040,18 +3040,18 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
         ]
 
+        # The dashboard marks its filter clauses as isExtra
+        dashboard_clauses = [
+            {"col": "name", "op": "in", "val": ["Alice"], "isExtra": True},
+            {"col": "gender", "op": "IN", "val": ["girl"], "isExtra": True},
+        ]
         browser_query_context = json.loads(chart.query_context)
         browser_query_context["force"] = False
         for query in browser_query_context["queries"]:
-            query["filters"] = [
-                legacy_filter,
-                native_filter,
-                *(query.get("filters") or []),
-            ]
+            query["filters"] = [*dashboard_clauses, *(query.get("filters") or [])]
 
         assert browser_query_context["queries"][0]["filters"] == [
-            legacy_filter,
-            native_filter,
+            *dashboard_clauses,
             *chart_filters,
         ]
 
@@ -3145,6 +3145,11 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
 
         # The dashboard's initial load sends its Time Range default per query,
         # and the default in extra_form_data, ahead of the chart's saved filters.
+        # It marks its filter clauses as isExtra
+        dashboard_clauses = [
+            {"col": "name", "op": "in", "val": ["Alice"], "isExtra": True},
+            {"col": "gender", "op": "IN", "val": ["girl"], "isExtra": True},
+        ]
         browser_query_context = json.loads(chart.query_context)
         browser_query_context["force"] = False
         browser_query_context["form_data"] = {
@@ -3152,15 +3157,10 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         }
         for query in browser_query_context["queries"]:
             query["time_range"] = dashboard_time_range
-            query["filters"] = [
-                legacy_filter,
-                native_filter,
-                *(query.get("filters") or []),
-            ]
+            query["filters"] = [*dashboard_clauses, *(query.get("filters") or [])]
 
         assert browser_query_context["queries"][0]["filters"] == [
-            legacy_filter,
-            native_filter,
+            *dashboard_clauses,
             *chart_filters,
         ]
 

@@ -792,7 +792,7 @@ def test_get_dashboard_filter_context_chart_not_in_layout_receives_root_filters(
 
 
 def test_apply_time_range_override_updates_bounded_range() -> None:
-    """A bounded saved range is replaced and stays the chart's own predicate."""
+    """A bounded saved range keeps its value and stays the chart's own predicate."""
     query_context: dict[str, Any] = {
         "queries": [
             {
@@ -812,7 +812,7 @@ def test_apply_time_range_override_updates_bounded_range() -> None:
             {
                 "time_range": DASHBOARD_TIME_RANGE,
                 "filters": [
-                    {"col": "ds", "op": "TEMPORAL_RANGE", "val": DASHBOARD_TIME_RANGE},
+                    {"col": "ds", "op": "TEMPORAL_RANGE", "val": CHART_TIME_RANGE},
                     {"col": "gender", "op": "IN", "val": ["girl"]},
                 ],
             }
@@ -821,8 +821,8 @@ def test_apply_time_range_override_updates_bounded_range() -> None:
 
 
 def test_apply_time_range_override_marks_unbounded_range() -> None:
-    """A saved "No filter" predicate is marked as dashboard-supplied before its
-    value is replaced."""
+    """A saved "No filter" predicate keeps its value and is marked as
+    dashboard-supplied."""
     query_context: dict[str, Any] = {
         "queries": [
             {
@@ -842,7 +842,7 @@ def test_apply_time_range_override_marks_unbounded_range() -> None:
                     {
                         "col": "ds",
                         "op": "TEMPORAL_RANGE",
-                        "val": DASHBOARD_TIME_RANGE,
+                        "val": "No filter",
                         "isExtra": True,
                     }
                 ],

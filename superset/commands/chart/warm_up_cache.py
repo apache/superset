@@ -95,6 +95,14 @@ class ChartWarmUpCacheCommand(BaseCommand):
                     else predicate
                     for predicate in dashboard_filters
                 ]
+            # The dashboard marks its filter clauses as ``isExtra``, which is
+            # part of the cache key.
+            dashboard_filters = [
+                {**predicate, "isExtra": True}
+                if isinstance(predicate, Mapping)
+                else predicate
+                for predicate in dashboard_filters
+            ]
             for query in query_context.queries:
                 query.filter = (
                     cast(list[QueryObjectFilterClause], dashboard_filters)

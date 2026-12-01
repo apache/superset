@@ -54,14 +54,13 @@ def test_warmup_filters_cannot_reintroduce_private_literal_mode(
             chart, 42, json.dumps([predicate, ordinary]) if explicit_filters else None
         )._warm_up_non_legacy_cache(chart)
     assert query.filter == [
-        {"col": "country", "op": "IN", "val": "France"},
-        ordinary,
+        {"col": "country", "op": "IN", "val": "France", "isExtra": True},
+        {**ordinary, "isExtra": True},
         saved,
     ]
     assert predicate["is_literal"] is True
+    assert "isExtra" not in ordinary
     assert query.filter[2] is saved
-    if not explicit_filters:
-        assert query.filter[1] is ordinary
     command.return_value.validate.assert_called_once()
     command.return_value.run.assert_called_once()
 
@@ -103,10 +102,13 @@ def test_prepends_dashboard_filters_to_non_legacy_chart(
         # Execute with dashboard_id
         result = ChartWarmUpCacheCommand(chart, 42, None).run()
 
-        # VALIDATE: Dashboard filters precede the chart's saved filters
-        assert mock_query.filter == [legacy_filter, native_filter, chart_filter]
-        assert mock_query.filter[0] is legacy_filter
-        assert mock_query.filter[1] is native_filter
+        # VALIDATE: Dashboard filters are marked as isExtra and precede the
+        # chart's saved filters
+        assert mock_query.filter == [
+            {**legacy_filter, "isExtra": True},
+            {**native_filter, "isExtra": True},
+            chart_filter,
+        ]
         assert mock_query.filter[2] is chart_filter
 
         # VALIDATE: get_dashboard_extra_filters_and_time_range was called correctly
@@ -160,7 +162,7 @@ def test_passes_dashboard_time_range_to_query_context(
         )
 
         # VALIDATE: Dashboard filter clauses are still applied
-        assert mock_query.filter == [native_filter]
+        assert mock_query.filter == [{**native_filter, "isExtra": True}]
 
         # VALIDATE: Result is correct
         assert result["viz_error"] is None
@@ -236,9 +238,14 @@ def test_extra_filters_parameter_takes_precedence(
         # VALIDATE: get_dashboard_extra_filters_and_time_range should NOT be called
         mock_get_dashboard_filters.assert_not_called()
 
-        # VALIDATE: extra_filters were parsed and applied
+        # VALIDATE: extra_filters were parsed, marked as isExtra and applied
         assert len(mock_query.filter) == 1
-        assert mock_query.filter[0] == {"col": "state", "op": "==", "val": "CA"}
+        assert mock_query.filter[0] == {
+            "col": "state",
+            "op": "==",
+            "val": "CA",
+            "isExtra": True,
+        }
 
         # VALIDATE: Explicit extra_filters keep the chart's saved time range
         mock_get_query_context.assert_called_once_with(time_range_override=None)
