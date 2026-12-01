@@ -38,8 +38,11 @@ import {
 } from '@ant-design/icons';
 import {
   ColorFormatters,
+  FormattingIcon,
   getTextColorForBackground,
+  IconFormatters,
   ObjectFormattingEnum,
+  RenderFormattingIcon,
   ResolvedColorFormatterResult,
 } from '@superset-ui/chart-controls';
 import { MetricsLayoutEnum } from '../types';
@@ -92,6 +95,7 @@ interface TableOptions {
   omittedHighlightHeaderGroups?: string[];
   highlightedHeaderCells?: Record<string, unknown[]>;
   cellColorFormatters?: Record<string, ColorFormatters>;
+  cellIconFormatters?: Record<string, IconFormatters>;
   dateFormatters?: Record<string, ((val: unknown) => string) | undefined>;
   cellBackgroundColor?: string;
   cellTextColor?: string;
@@ -378,6 +382,34 @@ function displayHeaderCell(
   ) : (
     labelContent
   );
+}
+
+/**
+ * Icons to show next to a cell, split by position. A rule applies when its
+ * column is one of the cell's keys and its condition holds for the value.
+ */
+export function getCellIcons(
+  keys: string[],
+  aggValue: string | number | null,
+  cellIconFormatters: Record<string, IconFormatters> | undefined,
+): { prefix: FormattingIcon[]; suffix: FormattingIcon[] } {
+  const icons = {
+    prefix: [] as FormattingIcon[],
+    suffix: [] as FormattingIcon[],
+  };
+  if (!cellIconFormatters) return icons;
+  for (const iconFormatters of Object.values(cellIconFormatters)) {
+    if (!Array.isArray(iconFormatters)) continue;
+    for (const key of keys) {
+      for (const formatter of iconFormatters) {
+        if (formatter.column === key) {
+          const icon = formatter.getIconFromValue(aggValue);
+          if (icon) icons[formatter.iconAlign].push(icon);
+        }
+      }
+    }
+  }
+  return icons;
 }
 
 export function getCellColor(
@@ -1580,6 +1612,7 @@ export function TableRenderer(props: TableRendererProps) {
         omittedHighlightHeaderGroups = [],
         highlightedHeaderCells,
         cellColorFormatters,
+        cellIconFormatters,
         dateFormatters,
         cellBackgroundColor = supersetTheme.colorBgBase,
         cellTextColor = supersetTheme.colorPrimaryText,
@@ -1717,6 +1750,11 @@ export function TableRenderer(props: TableRendererProps) {
           cellColorFormatters,
           cellBackgroundColor,
         );
+        const { prefix: prefixIcons, suffix: suffixIcons } = getCellIcons(
+          keys,
+          aggValue,
+          cellIconFormatters,
+        );
 
         const style = agg.isSubtotal
           ? {
@@ -1735,7 +1773,17 @@ export function TableRenderer(props: TableRendererProps) {
             onContextMenu={e => onContextMenu(e, colKey, rowKey)}
             style={style}
           >
+            {prefixIcons.map((icon, i) => (
+              <span key={`prefix-${i}`} className="pvtFormattingIcon">
+                <RenderFormattingIcon icon={icon} />
+              </span>
+            ))}
             {displayCell(agg.format(aggValue, agg), settingsAllowRenderHtml)}
+            {suffixIcons.map((icon, i) => (
+              <span key={`suffix-${i}`} className="pvtFormattingIcon">
+                <RenderFormattingIcon icon={icon} />
+              </span>
+            ))}
           </td>
         );
       });

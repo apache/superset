@@ -1062,6 +1062,7 @@ const config: ControlPanelConfig = {
                     explore?.controls?.server_pagination?.value,
                   ),
                   allowAdditionalCondition: true,
+                  showFormattingIcon: true,
                 };
               },
             },
