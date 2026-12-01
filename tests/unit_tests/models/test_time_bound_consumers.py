@@ -969,7 +969,20 @@ def test_review_inherited_pairs_sql_buckets_exactly(
         expected = pd.DataFrame(
             rows, columns=["__timestamp", "value", "value__inherit"]
         )
+        if full_range and len(offsets) > 1:
+            # Plain comparisons retain display-clock alignment and can add their
+            # own full-range rows beyond the inherited SQL bucket window.
+            plain_only = result.value.isna() & result["value__inherit"].isna()
+            assert result.loc[plain_only, "value__1 week ago"].notna().all()
+            result = result.loc[~plain_only]
         order = ["__timestamp", "value", "value__inherit"]
+        if full_range and len(offsets) > 1:
+            # Two distinct plain-offset buckets can share a display timestamp
+            # at a DST fold. Keep both series values, but verify the inherited
+            # bucket pairing once; the plain series is checked independently.
+            repeated = result[result[order].duplicated(keep=False)]
+            assert not repeated[order + ["value__1 week ago"]].duplicated().any()
+            result = result.drop_duplicates(subset=order)
         pd.testing.assert_frame_equal(
             result[order].sort_values(order).reset_index(drop=True),
             expected.sort_values(order).reset_index(drop=True),
@@ -1095,10 +1108,10 @@ def test_review_inherited_full_range_requeries_offsets_without_sql_buckets(
     )
 
 
-@pytest.mark.parametrize("offsets", [[], ["inherit"]])
+@pytest.mark.parametrize("offsets", [None, [], ["inherit"]])
 def test_review_plain_offset_normalization_skips_sql_bucket_metadata(
     app: Flask,
-    offsets: list[str],
+    offsets: list[str] | None,
 ) -> None:
     """Ordinary comparisons do not retain per-row inherited alignment data."""
     table, _ = _dataset()
@@ -1108,6 +1121,7 @@ def test_review_plain_offset_normalization_skips_sql_bucket_metadata(
         columns=["__timestamp"],
         metrics=[],
         time_offsets=offsets,
+        extras={"time_grain_sqla": "PT1H"},
         from_dttm=datetime(2024, 4, 1),
         to_dttm=datetime(2024, 4, 2),
         inner_from_dttm=datetime(2024, 4, 1),
@@ -1119,6 +1133,185 @@ def test_review_plain_offset_normalization_skips_sql_bucket_metadata(
     with app.app_context():
         result = table.normalize_df(frame, query)
     assert "_sql_time_columns" not in result.attrs
+
+
+def _execute_review_time_comparison(
+    table: SqlaTable, query: QueryObject
+) -> tuple[pd.DataFrame, list[pd.DataFrame]]:
+    """Execute generated SQL and preserve the engine's timestamp-shift metadata."""
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE events (ts TEXT)")
+        connection.executemany(
+            "INSERT INTO events VALUES (?)",
+            [
+                (stamp.strftime("%Y-%m-%d %H:%M:%S"),)
+                for stamp in pd.date_range("2024-03-01", "2024-11-05", freq="h")
+            ],
+        )
+        raw_frames: list[pd.DataFrame] = []
+
+        def execute(request: QueryObjectDict) -> SimpleNamespace:
+            generated = table.get_query_str_extended(request)
+            frame = pd.read_sql_query(generated.sql, connection)
+            frame["__timestamp"] = pd.to_datetime(frame["__timestamp"])
+            raw_frames.append(frame.copy())
+            return SimpleNamespace(
+                df=frame,
+                query=generated.sql,
+                sql_shifted_temporal_labels=generated.sql_shifted_temporal_labels,
+            )
+
+        current = execute(query.to_dict())
+        main = table.normalize_df(
+            current.df, query, current.sql_shifted_temporal_labels
+        )
+        with (
+            patch(
+                "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+                return_value=SimpleNamespace(is_loaded=False),
+            ),
+            patch.object(table, "query", side_effect=execute),
+        ):
+            result = table.processing_time_offsets(main, query)["df"]
+        return result, raw_frames
+
+
+def _review_comparison_query(
+    table: SqlaTable,
+    grain: str,
+    time_range: str,
+    offsets: list[str],
+    full_range: bool = False,
+) -> QueryObject:
+    start, end = get_since_until(time_range)
+    return QueryObject(
+        datasource=table,
+        granularity="ts",
+        time_range=time_range,
+        from_dttm=start,
+        to_dttm=end,
+        time_offsets=offsets,
+        time_compare_full_range=full_range,
+        columns=["__timestamp"],
+        is_timeseries=True,
+        row_limit=10000,
+        extras={"time_grain_sqla": grain},
+        order_desc=False,
+        metrics=[
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "MAX(CAST(strftime('%s', ts) AS INTEGER))",
+                "label": "value",
+            }
+        ],
+    )
+
+
+@pytest.mark.parametrize("hour_offset", [8, -5])
+def test_review_inherited_day_buckets_include_sql_hour_offset(
+    app: Flask, hour_offset: int
+) -> None:
+    """Inherited Day pairs use the buckets of the shifted SQL column."""
+    table, _ = _dataset(offset=hour_offset)
+    query = _review_comparison_query(
+        table,
+        "P1D",
+        "2024-04-01T00:00:00+08:00 : 2024-04-07T12:00:00+08:00",
+        ["inherit"],
+    )
+    with app.app_context():
+        result, frames = _execute_review_time_comparison(table, query)
+    previous = dict(zip(frames[1]["__timestamp"], frames[1].value, strict=True))
+    expected = {
+        value: previous.get(stamp - pd.Timedelta(days=7), float("nan"))
+        for stamp, value in zip(frames[0]["__timestamp"], frames[0].value, strict=True)
+    }
+    rows = result[result.value.notna()].sort_values("value")
+    assert len(rows) == len(frames[0])
+    pd.testing.assert_series_equal(
+        rows["value__inherit"].reset_index(drop=True),
+        pd.Series([expected[value] for value in rows.value], name="value__inherit"),
+        check_dtype=False,
+    )
+
+
+@pytest.mark.parametrize("full_range", [False, True])
+@pytest.mark.parametrize(
+    "offsets", [["1 week ago", "inherit"], ["inherit", "1 week ago"]]
+)
+@pytest.mark.parametrize(
+    "zone,time_range",
+    [
+        (
+            "America/New_York",
+            "2024-03-11T00:00:00-04:00 : 2024-03-18T00:00:00-04:00",
+        ),
+        (
+            "Europe/Berlin",
+            "2024-10-28T00:00:00+01:00 : 2024-11-04T00:00:00+01:00",
+        ),
+    ],
+)
+def test_review_inherit_preserves_other_hourly_comparisons(
+    app: Flask, full_range: bool, offsets: list[str], zone: str, time_range: str
+) -> None:
+    """Adding inherit keeps a plain comparison's local-clock alignment across DST."""
+    table, _ = _dataset('{"timezone": "' + zone + '"}')
+    with app.app_context():
+        plain, _ = _execute_review_time_comparison(
+            table,
+            _review_comparison_query(
+                table, "PT1H", time_range, ["1 week ago"], full_range
+            ),
+        )
+        combined, _ = _execute_review_time_comparison(
+            table,
+            _review_comparison_query(table, "PT1H", time_range, offsets, full_range),
+        )
+    columns = ["__timestamp", "value", "value__1 week ago"]
+    pd.testing.assert_frame_equal(
+        combined.loc[combined.value.notna(), columns]
+        .sort_values(columns)
+        .reset_index(drop=True),
+        plain.loc[plain.value.notna(), columns]
+        .sort_values(columns)
+        .reset_index(drop=True),
+        check_dtype=False,
+    )
+    if full_range:
+        plain_columns = ["__timestamp", "value__1 week ago"]
+        pd.testing.assert_frame_equal(
+            combined.loc[combined["value__1 week ago"].notna(), plain_columns]
+            .sort_values(plain_columns)
+            .reset_index(drop=True),
+            plain.loc[plain["value__1 week ago"].notna(), plain_columns]
+            .sort_values(plain_columns)
+            .reset_index(drop=True),
+            check_dtype=False,
+        )
+    assert combined.columns.tolist() == ["__timestamp", "value"] + [
+        f"value__{offset}" for offset in offsets
+    ]
+
+
+@pytest.mark.parametrize("zone", ["Atlantic/Azores", "America/New_York", "UTC"])
+def test_review_plain_day_comparison_keeps_sql_bucket_dates(
+    app: Flask, zone: str
+) -> None:
+    """Display dates crossing UTC midnight cannot select another SQL day."""
+    table, _ = _dataset('{"timezone": "' + zone + '"}')
+    query = _review_comparison_query(
+        table,
+        "P1D",
+        "2024-04-01T00:00:00+00:00 : 2024-04-04T00:00:00+00:00",
+        ["1 week ago"],
+    )
+    with app.app_context():
+        result, _ = _execute_review_time_comparison(table, query)
+    assert (
+        result["value__1 week ago"].tolist()
+        == (result.value - pd.Timedelta(days=7).total_seconds()).tolist()
+    )
 
 
 def test_review_date_scope_aware_offsets_survive_reparse() -> None:

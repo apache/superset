@@ -3337,14 +3337,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 if hasattr(col, "datetime_format") and col.datetime_format:
                     format_map[col.column_name] = col.datetime_format
 
-        if retain_sql_buckets or (
-            "inherit" in query_object.time_offsets
-            and self.get_time_grain(query_object)
+        time_offsets = query_object.time_offsets or []
+        time_grain = self.get_time_grain(query_object) if time_offsets else None
+        inherited_buckets = (
+            "inherit" in time_offsets
+            and time_grain
             and any(
                 bound is not None and bound.utcoffset() is not None
                 for bound in (query_object.from_dttm, query_object.to_dttm)
             )
-        ):
+        )
+        day_buckets = time_grain == TimeGrain.DAY and (dataset_timezone or self.offset)
+        if retain_sql_buckets or inherited_buckets or day_buckets:
             self._retain_sql_time_columns(df, dttm_cols)
 
         normalize_dttm_col(
@@ -3878,7 +3882,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     def _inherit_alignment_offset(
         self, start: datetime, previous_start: datetime, grain: str
     ) -> str:
-        """Measure bucket displacement in the UTC coordinate frame used by SQL."""
+        """Measure displacement after the Hour Offset applied before SQL truncation."""
+        hour_offset = timedelta(hours=self.offset or 0)
+        start += hour_offset
+        previous_start += hour_offset
         calendar_months: dict[str, int] = {
             TimeGrain.MONTH: 1,
             TimeGrain.QUARTER: 3,
@@ -4337,18 +4344,29 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         )
         original_columns = list(df.columns)
 
-        for offset, offset_df in offset_dfs.items():
-            display_metadata = df.attrs.get("_sql_time_columns", {})
-            # Keep every join in the same SQL bucket coordinates, including
-            # rows introduced by an earlier full-range comparison.
-            use_sql_buckets = bool(
-                (
-                    display_metadata
-                    or (alignment_offsets and offset in alignment_offsets)
+        # Resolve SQL-coordinate comparisons before display-clock comparisons so
+        # an ordinary offset never changes coordinates merely because inherit is used.
+        sql_bucket_offsets = {
+            offset
+            for offset in offset_dfs
+            if not join_column_producer
+            and join_keys
+            and (
+                (alignment_offsets and offset in alignment_offsets)
+                or (
+                    time_grain == TimeGrain.DAY
+                    and df.attrs.get("_sql_time_columns")
+                    and not self.is_valid_date_range(offset)
                 )
-                and not join_column_producer
-                and join_keys
             )
+        }
+        ordered_offsets = sorted(
+            offset_dfs, key=lambda offset: offset not in sql_bucket_offsets
+        )
+        for offset in ordered_offsets:
+            offset_df = offset_dfs[offset]
+            display_metadata = df.attrs.get("_sql_time_columns", {})
+            use_sql_buckets = offset in sql_bucket_offsets
             offset = (alignment_offsets or {}).get(offset, offset)
             is_date_range_offset = self.is_valid_date_range(
                 offset
@@ -4426,6 +4444,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if not use_sql_buckets and display_metadata:
                 df.attrs["_sql_time_columns"] = display_metadata
 
+        column_order = list(
+            dict.fromkeys(
+                original_columns
+                + [column for frame in offset_dfs.values() for column in frame.columns]
+                + list(df.columns)
+            )
+        )
+        column_order = [column for column in column_order if column in df.columns]
+        if list(df.columns) != column_order:
+            df = df[column_order]
         return df
 
     @staticmethod
