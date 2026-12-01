@@ -125,6 +125,8 @@ def _prepare_for_columns(columns: list[Any]) -> "QueryObject":
         "xml",
         "XMLTYPE",
         "xmltype",
+        "UNKNOWN",
+        "unknown",
     ],
 )
 def test_prepare_drill_detail_query_skips_unorderable_first_column(
@@ -218,7 +220,7 @@ def test_prepare_drill_detail_query_treats_regular_types_as_orderable(
 )
 @pytest.mark.parametrize(
     "orderable_type",
-    ["JSONB", "jsonb", "INTEGER[]", "text[]", "bitmap"],
+    ["JSONB", "jsonb", "INTEGER[]", "text[]", "bitmap", "unknown_status"],
 )
 def test_prepare_drill_detail_query_keeps_ordering_for_lookalike_orderable_types(
     column_factory: Callable[[str, str], Any],
@@ -231,3 +233,27 @@ def test_prepare_drill_detail_query_keeps_ordering_for_lookalike_orderable_types
     prepared = _prepare_for_columns([column_factory("payload", orderable_type)])
 
     assert prepared.orderby == [("payload", True)]
+
+
+def test_prepare_drill_detail_query_does_not_order_when_all_unreflectable() -> None:
+    """Columns whose type could not be reflected are never ordered by."""
+    prepared = _prepare_for_columns(
+        [
+            _dict_column("payload", "UNKNOWN"),
+            _dict_column("extra", "UNKNOWN"),
+        ]
+    )
+
+    assert prepared.orderby == []
+
+
+def test_prepare_drill_detail_query_matches_unreflectable_on_type_not_name() -> None:
+    """A column merely named like an unorderable type stays orderable."""
+    prepared = _prepare_for_columns(
+        [
+            _dict_column("unknown", "STRING"),
+            _dict_column("json", "INT64"),
+        ]
+    )
+
+    assert prepared.orderby == [("unknown", True)]
