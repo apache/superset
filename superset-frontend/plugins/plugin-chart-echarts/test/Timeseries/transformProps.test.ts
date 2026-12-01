@@ -4270,6 +4270,38 @@ test('boundary label alignment is skipped for bar series so the first and last l
   expect(line.axisLabel.showMaxLabel).toBe(true);
 });
 
+test('boundary label alignment is kept for dense bar series whose buckets are narrower than the boundary labels (#46744)', () => {
+  // A few months of daily bars leave a few px per bucket, while the forced
+  // last label ("Tue 31 Dec 2024") is ~100px wide. Centered, it would run past
+  // the last bar's half-bucket padding and clip again (#39899).
+  const dayData = Array.from({ length: 92 }, (_, i) => ({
+    __timestamp: Date.UTC(2024, 9, 1 + i),
+    sales: 100 + i,
+  }));
+  const xAxis = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.DAY,
+        xAxisTimeFormat: 'smart_date',
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        orientation: OrientationType.Vertical,
+      },
+      queriesData: [
+        createTestQueryData(dayData, {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        }),
+      ],
+    }),
+  ).echartOptions.xAxis as any;
+
+  expect(xAxis.axisLabel.alignMinLabel).toBe('left');
+  expect(xAxis.axisLabel.alignMaxLabel).toBe('right');
+  expect(xAxis.axisLabel.showMinLabel).toBe(true);
+  expect(xAxis.axisLabel.showMaxLabel).toBe(true);
+});
+
 describe('xAxisLabelInterval string "0" is converted to number 0', () => {
   const monthData = [
     { __timestamp: Date.UTC(2003, 4, 1), sales: 100 },

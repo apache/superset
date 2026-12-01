@@ -1466,7 +1466,7 @@ test('#39899 - x-axis dates do not overlap and last label stays visible at 0° r
   expect(axisLabel.hideOverlap).toBe(false);
 });
 
-test('#46744 - boundary label alignment is skipped when either query is drawn as bars (mixed)', () => {
+test('#46744 - boundary label alignment is skipped when either query is drawn as bars wide enough for the labels (mixed)', () => {
   const rows = Array.from({ length: 6 }, (_, i) => ({
     __timestamp: Date.UTC(2019 + i, 0, 1),
     sum__num: 100 + i,
@@ -1479,13 +1479,15 @@ test('#46744 - boundary label alignment is skipped when either query is drawn as
   const getAxisLabel = (
     seriesType: EchartsTimeseriesSeriesType,
     seriesTypeB: EchartsTimeseriesSeriesType,
+    data = queryData,
+    timeGrainSqla = TimeGranularity.YEAR,
   ) => {
     const chartProps = createEchartsTimeseriesTestChartProps<
       EchartsMixedTimeseriesFormData,
       EchartsMixedTimeseriesProps
     >({
       ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
-      defaultQueriesData: [queryData, queryData],
+      defaultQueriesData: [data, data],
       formData: {
         ...formData,
         x_axis: '__timestamp',
@@ -1496,9 +1498,9 @@ test('#46744 - boundary label alignment is skipped when either query is drawn as
         seriesType,
         seriesTypeB,
         xAxisLabelRotation: 0,
-        timeGrainSqla: TimeGranularity.YEAR,
+        timeGrainSqla,
       },
-      queriesData: [queryData, queryData],
+      queriesData: [data, data],
     });
     const { echartOptions } = transformProps(chartProps);
     return (echartOptions.xAxis as Record<string, any>).axisLabel;
@@ -1525,6 +1527,28 @@ test('#46744 - boundary label alignment is skipped when either query is drawn as
   );
   expect(lines.alignMinLabel).toBe('left');
   expect(lines.alignMaxLabel).toBe('right');
+
+  // Daily bars over a few months are narrower than the boundary labels, so
+  // centering those would clip them; the edge alignment stays.
+  const dayData = createTestQueryData(
+    Array.from({ length: 92 }, (_, i) => ({
+      __timestamp: Date.UTC(2024, 9, 1 + i),
+      sum__num: 100 + i,
+    })),
+    {
+      colnames: ['__timestamp', 'sum__num'],
+      coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+      label_map: { __timestamp: ['__timestamp'], sum__num: ['sum__num'] },
+    },
+  );
+  const denseBars = getAxisLabel(
+    EchartsTimeseriesSeriesType.Bar,
+    EchartsTimeseriesSeriesType.Line,
+    dayData,
+    TimeGranularity.DAY,
+  );
+  expect(denseBars.alignMinLabel).toBe('left');
+  expect(denseBars.alignMaxLabel).toBe('right');
 });
 
 test('#39899 - closely spaced x-axis time labels do not visually overlap (mixed)', () => {

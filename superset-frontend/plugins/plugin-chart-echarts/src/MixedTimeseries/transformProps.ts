@@ -69,6 +69,7 @@ import { BarValueLabelPosition } from '../Timeseries/types';
 import { parseAxisBound } from '../utils/controls';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import {
+  boundaryLabelsFitUnderBars,
   dedupSeries,
   extractDataTotalValues,
   extractSeries,
@@ -783,11 +784,15 @@ export default function transformProps(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  const plotWidth = Math.max(
+    width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft,
+    0,
+  );
   const deduplicatedFormatter = showMaxLabel
     ? createSpacedXAxisFormatter(
         xAxisFormatter,
         ...xAxisDomain,
-        Math.max(width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft, 0),
+        plotWidth,
         showAllLabels,
         boundaryFormatter,
       )
@@ -883,8 +888,14 @@ export default function transformProps(
     deduplicatedFormatter,
     false,
     zoomable,
-    seriesType === EchartsTimeseriesSeriesType.Bar ||
-      seriesTypeB === EchartsTimeseriesSeriesType.Bar,
+    (seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar) &&
+      boundaryLabelsFitUnderBars(
+        xAxisDomain,
+        resolvedTimeGrain,
+        plotWidth,
+        boundaryFormatter,
+      ),
   );
 
   const echartOptions: EChartsCoreOption = {
