@@ -27,7 +27,7 @@ import time
 from typing import Any
 
 from fastmcp import Context
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
@@ -62,6 +62,7 @@ from superset.mcp_service.dataset.schemas import (
     QueryDatasetRequest,
     QueryDatasetResponse,
 )
+from superset.mcp_service.middleware import _is_user_error_for_reporting
 from superset.mcp_service.privacy import (
     DATA_MODEL_METADATA_ERROR_TYPE,
     requires_data_model_metadata_access,
@@ -455,7 +456,8 @@ async def _query_dataset(  # noqa: C901
 
     except (CommandException, SupersetException) as exc:
         error_text = bounded_exception_message(exc)
-        await ctx.error("Query failed: %s" % (error_text,))
+        log = ctx.warning if _is_user_error_for_reporting(exc) else ctx.error
+        await log("Query failed: %s" % (error_text,))
         return DatasetError.create(
             error=f"Query execution failed: {error_text}",
             error_type="QueryError",
@@ -463,8 +465,13 @@ async def _query_dataset(  # noqa: C901
 
     except SQLAlchemyError as exc:
         error_text = bounded_exception_message(exc)
-        logger.error("Database error while querying dataset")
-        await ctx.error("Database error: %s" % (error_text,))
+        # A ProgrammingError means the DB rejected the SQL itself (bad syntax,
+        # unsupported construct) -- client-caused, not an infra problem.
+        is_user_error = isinstance(exc, ProgrammingError)
+        if not is_user_error:
+            logger.error("Database error while querying dataset")
+        log = ctx.warning if is_user_error else ctx.error
+        await log("Database error: %s" % (error_text,))
         return DatasetError.create(
             error=f"Database error: {error_text}",
             error_type="DatabaseError",
