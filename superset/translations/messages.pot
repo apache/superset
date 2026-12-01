@@ -10957,6 +10957,9 @@ msgstr ""
 msgid "Options"
 msgstr ""
 
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
 msgid "Or choose from a list of other databases we support:"
 msgstr ""
 
