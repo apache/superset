@@ -214,6 +214,7 @@ export default function CanvasBody({
       empty={layout.empty ?? result.empty}
       titles={result.titles}
       menuItems={menuItems}
+      onTidy={layout.tidy}
     />
   );
   return (

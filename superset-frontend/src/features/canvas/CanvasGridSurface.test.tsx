@@ -984,28 +984,29 @@ test('a pointer resting on a boundary does not flicker the whole grid', () => {
   // what makes holding still look like holding still.
   renderSurface();
   const handle = handles('Move widget')[0];
-  const previewRow = () =>
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow;
+  const previewCol = () =>
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn;
 
-  // The boundary between rows 3 and 4 sits two and a half rows down.
-  const boundary = ROW_PITCH * 2.5;
+  // Across, as a drop down into empty space floats back up: the boundary
+  // between columns 3 and 4 sits two and a half columns over.
+  const boundary = COL_PITCH * 2.5;
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary - 2 });
+  pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
 
-  const settled = previewRow();
+  const settled = previewCol();
   const walk: string[] = [];
   [2, -2, 2, -2, 2].forEach(nudgeBy => {
-    pointer(handle, 'pointermove', { clientX: 0, clientY: boundary + nudgeBy });
-    walk.push(previewRow());
+    pointer(handle, 'pointermove', { clientX: boundary + nudgeBy, clientY: 0 });
+    walk.push(previewCol());
   });
 
   expect(walk).toEqual(walk.map(() => settled));
 
   // Not frozen, though: a pointer that has plainly moved on takes the cell it
   // moved to.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 2.9 });
+  pointer(handle, 'pointermove', { clientX: COL_PITCH * 2.9, clientY: 0 });
 
-  expect(previewRow()).not.toBe(settled);
+  expect(previewCol()).not.toBe(settled);
 });
 
 test('a release inside the sticky band lands on the cell that was shown', () => {
@@ -1016,24 +1017,24 @@ test('a release inside the sticky band lands on the cell that was shown', () => 
   // rule out.
   const onPlace = renderSurface();
   const handle = handles('Move widget')[0];
-  const boundary = ROW_PITCH * 2.5;
+  const boundary = COL_PITCH * 2.5;
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary - 2 });
+  pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
   // Just over the boundary, where the far cell is nearer but not by enough.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary + 2 });
+  pointer(handle, 'pointermove', { clientX: boundary + 2, clientY: 0 });
 
   expect(
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow,
-  ).toBe('3/span 4');
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn,
+  ).toBe('3/span 6');
 
-  pointer(handle, 'pointerup', { clientX: 0, clientY: boundary + 2 });
+  pointer(handle, 'pointerup', { clientX: boundary + 2, clientY: 0 });
 
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {
-      col: 1,
-      row: 3,
+      col: 3,
+      row: 1,
       colSpan: 6,
       rowSpan: 4,
     },
@@ -1723,19 +1724,14 @@ test('the preview follows a scroll made without moving the pointer', () => {
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   // Armed by a pointer move, then scrolled with the pointer held still.
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH });
-  const previewRow = () =>
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow;
-  expect(previewRow()).toBe('2/span 4');
 
   scrollTo(ROW_PITCH * 2);
   fireEvent.scroll(onPlace.container.firstChild as HTMLElement);
 
-  // Two further rows of content have passed under the pointer.
-  expect(previewRow()).toBe('4/span 4');
-
   pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH });
 
-  // And the drop matches what was previewed.
+  // Two further rows of content passed under the pointer, and the drop
+  // aims there. (Into empty space, so the server floats it back up.)
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {

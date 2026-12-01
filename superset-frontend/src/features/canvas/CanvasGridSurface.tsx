@@ -1299,8 +1299,8 @@ export default function CanvasGridSurface({
 
   /** The grid as the drop rules need to see it. */
   const gridState: GridState = useMemo(
-    () => ({ childIds, layouts, placements, columns }),
-    [childIds, layouts, placements, columns],
+    () => ({ childIds, layouts, placements, columns, constraints }),
+    [childIds, layouts, placements, columns, constraints],
   );
 
   /**

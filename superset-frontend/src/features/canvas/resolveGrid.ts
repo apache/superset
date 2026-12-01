@@ -40,9 +40,12 @@
  *
  * Reading order decides who yields, so a drop also moves the dragged widget
  * within it: see `previewGrid`.
+ *
+ * A write compacts the grids it changes (`compactGrid`), and a widget dropped
+ * onto a row takes that row's height (`dropIntoRow`), so a preview does both.
  */
 
-import type { GridLayout, GridPlacement } from './types';
+import type { GridLayout, GridPlacement, SpanConstraints } from './types';
 
 export type { GridLayout };
 
@@ -150,6 +153,84 @@ export function resolveGrid(
 }
 
 /**
+ * `rects` with each moved up as far as it goes, settled by row and then
+ * column. Mirrors the server's `compact`: everything settled before a
+ * rectangle that shares a column with it ends above it, so it lands right
+ * under the lowest of those.
+ */
+export function compact(rects: GridPlacement[]): GridPlacement[] {
+  const order = rects
+    .map((_rect, index) => index)
+    .sort((a, b) => rects[a].row - rects[b].row || rects[a].col - rects[b].col);
+  const settled: GridPlacement[] = [];
+  const out = [...rects];
+  order.forEach(index => {
+    const rect = rects[index];
+    const row = settled.reduce(
+      (lowest, other) =>
+        other.col < rect.col + rect.colSpan &&
+        rect.col < other.col + other.colSpan
+          ? Math.max(lowest, other.row + other.rowSpan)
+          : lowest,
+      1,
+    );
+    out[index] = { ...rect, row };
+    settled.push(out[index]);
+  });
+  return out;
+}
+
+/** Where each child lands once the grid is resolved and compacted. */
+export const compactGrid = (
+  layouts: GridLayout[],
+  columns: number,
+): GridPlacement[] => compact(resolveGrid(layouts, columns));
+
+const sizeOf = (layout: GridLayout, columns: number): [number, number] => [
+  Math.min(layout.colSpan || columns, columns),
+  layout.rowSpan || 1,
+];
+
+const clampRows = (rowSpan: number, limits?: SpanConstraints): number =>
+  Math.max(
+    Math.min(rowSpan, limits?.maxRowSpan ?? rowSpan),
+    limits?.minRowSpan ?? 1,
+  );
+
+/**
+ * `layout` with the height of the row it is dropped onto. Mirrors the
+ * server's `drop_into_row`.
+ *
+ * Only a drop: a new position at the size it had (`previous` is its layout
+ * before, `undefined` when it comes from another grid); a resize keeps the
+ * height it asked for. The row is the siblings that start where its top
+ * lands, and it joins them if all fit side by side, taking the tallest.
+ */
+export function dropIntoRow(
+  siblingLayouts: GridLayout[],
+  previous: GridLayout | undefined,
+  layout: GridLayout,
+  columns: number,
+  limits?: SpanConstraints,
+): GridLayout {
+  if (layout.col === undefined || layout.col === null) return layout;
+  const [colSpan, rowSpan] = sizeOf(layout, columns);
+  if (previous) {
+    const [prevCols, prevRows] = sizeOf(previous, columns);
+    if (prevCols !== colSpan || prevRows !== rowSpan) return layout;
+    if (previous.col === layout.col && previous.row === layout.row)
+      return layout;
+  }
+  const row = resolveGrid(siblingLayouts, columns).filter(
+    rect => rect.row === layout.row,
+  );
+  const width = row.reduce((total, rect) => total + rect.colSpan, 0);
+  if (row.length === 0 || width + colSpan > columns) return layout;
+  const height = clampRows(Math.max(...row.map(rect => rect.rowSpan)), limits);
+  return height === rowSpan ? layout : { ...layout, rowSpan: height };
+}
+
+/**
  * Where a node dropped at `target` belongs in `rects`' reading order.
  *
  * `rects` is the siblings it lands among, resolved and in reading order,
@@ -220,21 +301,32 @@ const placeIndex = (
  * against the grid as it stands now. Replaying the very operations that are
  * about to be sent is what makes a preview the write's result rather than a
  * guess at it.
+ *
+ * Each is dropped into its row first (`dropIntoRow`, within `constraints`),
+ * and the grid is compacted at the end, as the write does.
  */
 export function replayPlacements(
   childIds: string[],
   layouts: Record<string, GridLayout>,
   columns: number,
   ops: PlaceOp[],
+  constraints: Record<string, SpanConstraints> = {},
 ): { order: string[]; placements: Record<string, GridPlacement> } {
   let order = [...childIds];
   const settled: Record<string, GridLayout> = { ...layouts };
 
-  ops.forEach(({ nodeId, layout }) => {
+  ops.forEach(({ nodeId, layout: requested }) => {
+    const others = order.filter(id => id !== nodeId);
+    const layout = dropIntoRow(
+      others.map(id => settled[id] ?? {}),
+      order.includes(nodeId) ? (settled[nodeId] ?? {}) : undefined,
+      requested,
+      columns,
+      constraints[nodeId],
+    );
     settled[nodeId] = layout;
     // Auto-placed nodes keep their order: they have no `col` to drop at.
     if (layout.col === undefined) return;
-    const others = order.filter(id => id !== nodeId);
     others.splice(
       placeIndex(
         others.map(id => settled[id] ?? {}),
@@ -247,7 +339,7 @@ export function replayPlacements(
     order = others;
   });
 
-  const resolved = resolveGrid(
+  const resolved = compactGrid(
     order.map(id => settled[id] ?? {}),
     columns,
   );
@@ -277,6 +369,8 @@ export function previewGrid(
   moving: string,
   target: GridPlacement,
   columns: number,
+  /** Span limits by node, as `CanvasLayout.layoutConstraints`. */
+  constraints?: Record<string, SpanConstraints>,
 ): Record<string, GridPlacement> {
   // Stored layouts, not resolved rectangles: an auto-placed child has no
   // `col`/`row` of its own, and feeding back the rectangle it happens to
@@ -289,9 +383,13 @@ export function previewGrid(
   );
   if (unknown) return placements;
 
-  return replayPlacements(childIds, layouts, columns, [
-    { nodeId: moving, layout: target },
-  ]).placements;
+  return replayPlacements(
+    childIds,
+    layouts,
+    columns,
+    [{ nodeId: moving, layout: target }],
+    constraints,
+  ).placements;
 }
 
 /**

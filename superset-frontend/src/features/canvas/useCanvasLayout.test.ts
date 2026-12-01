@@ -870,7 +870,8 @@ test('a gesture queued behind a failing write is dropped with it', async () => {
     result.current.place('trend', QUEUED);
   });
 
-  expect(result.current.placements.trend).toEqual(QUEUED);
+  // Shown at once, compacted up under the moved 'kpi' as the write will be.
+  expect(result.current.placements.trend).toEqual({ ...QUEUED, row: 5 });
 
   await act(async () => {
     fail();
@@ -1334,15 +1335,16 @@ test('a drop the settle pushes off its cell shows where it settled', () => {
   );
 
   // Onto the lower half of 'trend', which orders it after 'trend' and so
-  // pushes it below rather than pushing 'trend' aside.
+  // pushes it below rather than pushing 'trend' aside. Compaction then
+  // closes the gap it left above 'trend'.
   act(() =>
     result.current.place('kpi', { col: 1, row: 10, colSpan: 6, rowSpan: 4 }),
   );
 
-  expect(result.current.placements.trend).toEqual(TREND);
+  expect(result.current.placements.trend).toEqual({ ...TREND, row: 1 });
   expect(result.current.placements.kpi).toEqual({
     col: 1,
-    row: 13,
+    row: 9,
     colSpan: 6,
     rowSpan: 4,
   });
@@ -1371,12 +1373,13 @@ test('a grid added after the first render is still settled locally', () => {
   );
 
   rerender({ source: withGroup });
-  // Dropped onto 'b', which is pushed down out of its way.
-  act(() => result.current.place('a', B));
+  // Dropped onto the lower half of 'b', so it goes after 'b', and 'b'
+  // closes up into the row it left.
+  act(() => result.current.place('a', { ...B, row: 4 }));
 
   expect(result.current.placements.b).toEqual({
     col: 1,
-    row: 5,
+    row: 1,
     colSpan: 24,
     rowSpan: 2,
   });
@@ -1395,22 +1398,76 @@ test('the widgets a drop pushes aside hold where they were pushed to', () => {
     useCanvasLayout(7, resultAt(3), jest.fn()),
   );
 
-  expect(result.current.placements.trend).toEqual(TREND);
+  expect(result.current.placements.kpi).toEqual(KPI);
 
-  // 'kpi' is four rows at the top; dropped onto 'trend' it pushes it down.
-  act(() =>
-    result.current.place('kpi', { col: 1, row: 5, colSpan: 6, rowSpan: 4 }),
-  );
+  // 'trend' dropped onto 'kpi' at the top takes the spot and pushes it down.
+  act(() => result.current.place('trend', { ...TREND, row: 1 }));
 
-  expect(result.current.placements.kpi).toEqual({
-    col: 1,
-    row: 5,
-    colSpan: 6,
-    rowSpan: 4,
-  });
-  expect(result.current.placements.trend).not.toEqual(TREND);
+  expect(result.current.placements.trend).toEqual({ ...TREND, row: 1 });
+  expect(result.current.placements.kpi).toEqual({ ...KPI, row: 9 });
   // Its stored layout is left alone, though: what gets written for a pushed
   // widget is the server's to say, and an auto-placed one has no column of
   // its own to be given one here.
-  expect(result.current.layouts.trend).toEqual(TREND);
+  expect(result.current.layouts.kpi).toEqual(KPI);
+});
+
+test('tidy is sent as one tidy op, and the response settles the layout', async () => {
+  const tidied: GridPlacement = { col: 1, row: 1, colSpan: 24, rowSpan: 8 };
+  fetchMock.patch(endpoint, {
+    result: {
+      revision: 4,
+      ops: [{ op: 'tidy' }],
+      placements: { kpi: KPI, trend: { ...tidied, row: 5 } },
+      layouts: { kpi: KPI, trend: { ...tidied, row: 5 } },
+      childOrder: { root: ['kpi', 'trend'] },
+      layoutConstraints: {},
+    },
+  });
+  const { result } = renderHook(() =>
+    useCanvasLayout(7, resultAt(3), jest.fn()),
+  );
+
+  act(() => result.current.tidy());
+
+  // Not optimistic: nothing moves until the server says where.
+  expect(result.current.placements).toEqual({ kpi: KPI, trend: TREND });
+  expect(result.current.saving).toBe(true);
+
+  await waitFor(() => expect(result.current.saving).toBe(false));
+  const [call] = fetchMock.callHistory.calls();
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    base_revision: 3,
+    ops: [{ op: 'tidy' }],
+  });
+  expect(result.current.revision).toBe(4);
+  expect(result.current.childOrder).toEqual({ root: ['kpi', 'trend'] });
+});
+
+test('tidy goes to the draft while one is open', async () => {
+  fetchMock.patch('glob:*/api/v1/canvas/draft', {
+    result: { revision: 1, ops: [{ op: 'tidy' }], placements: {} },
+  });
+  const { result } = renderHook(() =>
+    useCanvasLayout(7, resultAt(0), jest.fn(), 'tok-123'),
+  );
+
+  act(() => result.current.tidy());
+
+  await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(1));
+  const [call] = fetchMock.callHistory.calls();
+  expect(call.url).toContain('/api/v1/canvas/draft');
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    revision: 0,
+    ops: [{ op: 'tidy' }],
+  });
+});
+
+test('tidy does nothing for someone who cannot edit', () => {
+  const { result } = renderHook(() =>
+    useCanvasLayout(7, resultAt(3, false), jest.fn()),
+  );
+
+  act(() => result.current.tidy());
+
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
 });

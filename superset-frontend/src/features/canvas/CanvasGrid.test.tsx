@@ -179,6 +179,7 @@ const layoutOf = (
   // write updates the layout at once, while the definition waits for a poll.
   changes: gridResult.changes,
   remove: jest.fn(),
+  tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
   adopt: jest.fn(),

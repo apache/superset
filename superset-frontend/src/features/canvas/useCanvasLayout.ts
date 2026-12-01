@@ -72,10 +72,17 @@ export type LayoutWrite =
        */
       partnerLayout: GridPlacement;
     }
-  | { kind: 'remove' };
+  | { kind: 'remove' }
+  /**
+   * Even out row heights and close gaps on every grid. Not optimistic: the
+   * response carries where everything settles. Queued under `root`, which no
+   * placement can be named.
+   */
+  | { kind: 'tidy' };
 
 const asOperation = (id: string, write: LayoutWrite) => {
   if (write.kind === 'remove') return { op: 'remove', id };
+  if (write.kind === 'tidy') return { op: 'tidy' };
   // One operation, not two places: the grid is resolved after every
   // operation, so sent apart the second would be decided against the grid the
   // first left behind -- which is not the grid either was chosen against.
@@ -97,7 +104,7 @@ const asOperation = (id: string, write: LayoutWrite) => {
  */
 const shownBy = (entries: Iterable<[string, LayoutWrite]>) =>
   [...entries].flatMap(([id, write]): [string, GridPlacement][] => {
-    if (write.kind === 'remove') return [];
+    if (write.kind === 'remove' || write.kind === 'tidy') return [];
     if (write.kind === 'swap') {
       return [
         [id, write.layout],
@@ -201,6 +208,7 @@ const settledBy = (
   order: Record<string, string[]>,
   layouts: Record<string, GridLayout>,
   columnsOf: (parentId: string) => number | undefined,
+  constraints: Record<string, SpanConstraints>,
 ): {
   placements: Record<string, GridPlacement>;
   order: Record<string, string[]>;
@@ -243,7 +251,13 @@ const settledBy = (
   places.forEach((ops, parent) => {
     const columns = columnsOf(parent);
     if (columns === undefined) return;
-    const replayed = replayPlacements(order[parent], layouts, columns, ops);
+    const replayed = replayPlacements(
+      order[parent],
+      layouts,
+      columns,
+      ops,
+      constraints,
+    );
     Object.assign(settled, replayed.placements);
     reorder(parent, replayed.order);
   });
@@ -332,6 +346,11 @@ export interface CanvasLayout {
    */
   /** Takes a widget off the canvas. Undo in the draft puts it back. */
   remove: (nodeId: string) => void;
+  /**
+   * Tidies up the whole layout in one undoable step: each row's widgets take
+   * its tallest height, then every gap closes upward.
+   */
+  tidy: () => void;
   /** Removed here, but still in the definition the grid renders from. */
   removed: ReadonlySet<string>;
   move: (
@@ -795,6 +814,7 @@ export function useCanvasLayout(
           order,
           newer?.layouts ?? fetchedLayouts.current,
           fetchedColumns.current,
+          newer?.layoutConstraints ?? fetchedConstraints.current,
         );
         return {
           revision: baseRevision() + 1,
@@ -919,6 +939,11 @@ export function useCanvasLayout(
     [write],
   );
 
+  const tidy = useCallback(
+    () => write([[ROOT_NODE_ID, { kind: 'tidy' }]], 'menu'),
+    [write],
+  );
+
   const dismissError = useCallback(() => {
     setError(undefined);
     setErrorAt(undefined);
@@ -937,7 +962,7 @@ export function useCanvasLayout(
     const present = (id: string) => id in result.placements;
     const fits = pending.entries.every(
       ([id, entry]) =>
-        (entry.kind === 'remove' || present(id)) &&
+        (entry.kind === 'remove' || entry.kind === 'tidy' || present(id)) &&
         (entry.kind !== 'swap' || present(entry.partner)) &&
         (entry.kind !== 'move' ||
           entry.parent === ROOT_NODE_ID ||
@@ -990,6 +1015,7 @@ export function useCanvasLayout(
     move,
     swap,
     remove,
+    tidy,
     removed,
     error,
     errorAt,

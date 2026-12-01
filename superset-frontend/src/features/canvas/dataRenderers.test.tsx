@@ -116,6 +116,7 @@ const layout: CanvasLayout = {
   customizationScopes: {},
   eventScopes: {},
   remove: jest.fn(),
+  tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
   adopt: jest.fn(),
