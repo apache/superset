@@ -42,6 +42,13 @@ from superset.semantic_layers.registry import (
 from tests.unit_tests.extensions.storage.conftest import create_manifest
 
 
+@pytest.fixture(autouse=True)
+def signed_in_oauth_caller(mocker):
+    """Existing redirect-contract tests represent an authenticated principal."""
+    mocker.patch("superset.utils.core.get_user_id", return_value=42)
+    mocker.patch("superset.security_manager.is_guest_user", return_value=False)
+
+
 def test_semantic_layer_context_restores_extension_and_user(app: Flask) -> None:
     """Registered extension providers receive their manifest and principal."""
     manifest = create_manifest("acme", "semantic")

@@ -1,0 +1,574 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""OAuth lifecycle tests with real private storage and isolated transactions."""
+
+from __future__ import annotations
+
+# ruff: noqa: S105, S106
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Iterator
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID, uuid4
+
+import pytest
+from flask import Flask
+from pydantic import BaseModel
+from sqlalchemy import create_engine, select, update
+from sqlalchemy.orm import Session
+from superset_core.semantic_layers.oauth2 import OAuth2Config
+from superset_core.semantic_layers.transport import ProviderResponse
+
+from superset.extensions.context import use_context
+from superset.extensions.storage.secret_model import ExtensionSecret
+from superset.extensions.storage.secrets import SecretsState, semantic_secret_resource
+from superset.semantic_layers.drafts import promote_draft, SemanticLayerDraft
+from superset.semantic_layers.models import SemanticLayer
+from superset.semantic_layers.oauth2_client import (
+    consume_attempt,
+    finish_authorization,
+    OAuth2Attempt,
+    resolve_credentials,
+    start_authorization,
+    TOKEN_KEY,
+)
+from superset.utils import json
+from tests.unit_tests.extensions.storage.conftest import (
+    create_context,
+    create_manifest,
+    set_user,
+)
+
+
+class Configuration(BaseModel):
+    """A provider with explicit protected destination identity."""
+
+    host: str = "https://data.example"
+
+
+class Provider:
+    """Minimal standard OAuth declaration, without provider callback code."""
+
+    configuration_class = Configuration
+
+    @classmethod
+    def get_oauth2_config(cls, config: Configuration) -> OAuth2Config:
+        """Bind tokens to both the issuer and the data-bearing origin."""
+        return OAuth2Config(
+            authorization_url="https://auth.example/authorize",
+            token_url="https://auth.example/token",
+            client_id="client",
+            client_secret="client-secret",
+            resource_origins=(config.host,),
+            scopes=("read",),
+        )
+
+
+@pytest.fixture
+def flow(app: Flask, tmp_path: Path, mocker: Any) -> Iterator[SimpleNamespace]:
+    """Real scoped tables with only the authenticated host and HTTP boundary mocked."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'oauth.db'}")
+    for table in [
+        SemanticLayer.__table__,
+        SemanticLayerDraft.__table__,
+        ExtensionSecret.__table__,
+        OAuth2Attempt.__table__,
+    ]:
+        table.create(engine)
+    session = Session(engine)
+    store = SimpleNamespace(session=session)
+    mocker.patch("superset.extensions.storage.secrets.db", store)
+    mocker.patch("superset.semantic_layers.oauth2_client.db", store)
+    mocker.patch("superset.semantic_layers.drafts.db", store)
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client.metadata_namespace",
+        return_value="customer-a",
+    )
+    mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client._authenticated_user", return_value=42
+    )
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"test": create_manifest()},
+    )
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"test": Provider})
+    transport = mocker.Mock()
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client.build_provider_transport",
+        return_value=transport,
+    )
+    app.config["SECRET_KEY"] = "test-secret"
+    with app.app_context():
+        draft = SemanticLayerDraft(
+            uuid=uuid4(),
+            user_fk=42,
+            type="test",
+            configuration='{"host":"https://data.example"}',
+            generation=uuid4(),
+            expires_on=datetime.utcnow() + timedelta(hours=1),
+        )
+        session.add(draft)
+        session.commit()
+        identifier = str(draft.uuid)
+    with app.test_request_context(), use_context(create_context()):
+        set_user(42)
+        token = semantic_secret_resource.set(identifier)
+        try:
+            yield SimpleNamespace(
+                app=app,
+                engine=engine,
+                session=session,
+                draft=draft,
+                identifier=identifier,
+                transport=transport,
+                config={"host": "https://data.example"},
+            )
+        finally:
+            semantic_secret_resource.reset(token)
+            session.close()
+            engine.dispose()
+
+
+def response(access: str, refresh: str | None = "rotated") -> ProviderResponse:
+    """Build a bounded token response returned by the host transport."""
+    payload = {"access_token": access, "expires_in": 3600, "token_type": "Bearer"}
+    if refresh is not None:
+        payload["refresh_token"] = refresh
+    return ProviderResponse(
+        200, {}, json.dumps(payload).encode(), "https://auth.example/token"
+    )
+
+
+def test_pkce_state_and_host_callback(flow: SimpleNamespace) -> None:
+    """State is opaque, one-use, and the verifier never reaches the browser."""
+    tab = str(uuid4())
+    url = start_authorization(Provider, flow.config, tab)
+    query = parse_qs(urlsplit(url).query)
+    assert query["code_challenge_method"] == ["S256"]
+    assert "client-secret" not in url
+    assert "code_verifier" not in query
+    payload = consume_attempt(query["state"][0])
+    assert payload["resource"] == flow.identifier
+    assert payload["tab_id"] == tab
+    with pytest.raises(ValueError, match="already completed"):
+        consume_attempt(query["state"][0])
+    flow.transport.request.return_value = response("access")
+    assert finish_authorization(Provider, flow.config, payload, "code") == tab
+    sent = flow.transport.request.call_args.kwargs
+    assert sent["form"]["code_verifier"] == payload["verifier"]
+    assert sent["form"]["grant_type"] == "authorization_code"
+    assert sent["budget"].max_bytes == 65536
+    credentials = resolve_credentials(Provider, flow.config)
+    assert credentials.access_token == "access"
+    assert "access" not in repr(credentials)
+
+
+@pytest.mark.parametrize(
+    "change", ["generation", "configuration", "user", "expiry", "namespace"]
+)
+def test_reject_obsolete_or_wrong_identity_callback(
+    flow: SimpleNamespace, mocker: Any, change: str
+) -> None:
+    """Callbacks bind the user, customer, configuration and generation."""
+    target = start_authorization(Provider, flow.config, str(uuid4()))
+    nonce = parse_qs(urlsplit(target).query)["state"][0]
+    if change == "user":
+        mocker.patch(
+            "superset.semantic_layers.oauth2_client._authenticated_user",
+            return_value=43,
+        )
+    elif change == "expiry":
+        with Session(flow.engine) as session:
+            session.execute(
+                update(OAuth2Attempt).values(
+                    expires_on=datetime.utcnow() - timedelta(seconds=1)
+                )
+            )
+            session.commit()
+    elif change == "namespace":
+        mocker.patch(
+            "superset.semantic_layers.oauth2_client.metadata_namespace",
+            return_value="customer-b",
+        )
+    if change in {"user", "expiry", "namespace"}:
+        with pytest.raises(ValueError, match="Authorization"):
+            consume_attempt(nonce)
+    else:
+        payload = consume_attempt(nonce)
+        if change == "generation":
+            with Session(flow.engine) as session:
+                session.execute(update(SemanticLayerDraft).values(generation=uuid4()))
+                session.commit()
+        config = (
+            {"host": "https://changed.example"}
+            if change == "configuration"
+            else flow.config
+        )
+        with pytest.raises(ValueError, match="Connection changed"):
+            finish_authorization(Provider, config, payload, "code")
+    flow.transport.request.assert_not_called()
+
+
+def test_refresh_rereads_and_preserves_rotating_token(flow: SimpleNamespace) -> None:
+    """An independent refresh is durable and omitted refresh tokens are retained."""
+    from superset.semantic_layers.oauth2_client import _binding
+
+    SecretsState.set(
+        TOKEN_KEY,
+        {
+            "access_token": "old",
+            "refresh_token": "refresh",
+            "expires_at": time.time() - 1,
+            "binding": _binding(Provider.get_oauth2_config(Configuration())),
+        },
+    )
+    assert SecretsState.get(TOKEN_KEY)["access_token"] == "old"
+    flow.transport.request.return_value = response("new", None)
+    assert resolve_credentials(Provider, flow.config).access_token == "new"
+    flow.session.rollback()
+    assert SecretsState.get(TOKEN_KEY)["refresh_token"] == "refresh"
+    assert SecretsState.get(TOKEN_KEY)["access_token"] == "new"
+    assert resolve_credentials(Provider, flow.config).access_token == "new"
+    flow.transport.request.assert_called_once()
+
+
+def test_new_connection_consumes_draft_without_copying_credentials(
+    flow: SimpleNamespace,
+) -> None:
+    """A saved layer reuses the reserved draft identity and tokens."""
+    SecretsState.set("example", "personal")
+    layer = SemanticLayer(
+        type="test", name="saved", configuration=json.dumps(flow.config)
+    )
+    promote_draft(flow.identifier, layer, flow.config, creating=True)
+    assert str(layer.uuid) == flow.identifier
+    assert layer.credential_generation == flow.draft.generation
+    flow.session.flush()
+    assert flow.session.get(SemanticLayerDraft, UUID(flow.identifier)) is None
+    assert flow.session.scalar(select(ExtensionSecret)).resource == str(layer.uuid)
+    flow.session.rollback()
+
+
+def test_layers_do_not_share_fixed_token_keys(flow: SimpleNamespace) -> None:
+    """The same extension and user cannot read another layer's fixed key."""
+    SecretsState.set("token", "first")
+    other_id = uuid4()
+    with Session(flow.engine) as session:
+        session.add(
+            SemanticLayerDraft(
+                uuid=other_id,
+                user_fk=42,
+                type="test",
+                configuration=json.dumps(flow.config),
+                generation=uuid4(),
+                expires_on=datetime.utcnow() + timedelta(hours=1),
+            )
+        )
+        session.commit()
+    token = semantic_secret_resource.set(str(other_id))
+    try:
+        assert SecretsState.get("token") is None
+    finally:
+        semantic_secret_resource.reset(token)
+
+
+def test_concurrent_requests_exchange_a_rotating_token_once(
+    flow: SimpleNamespace,
+) -> None:
+    """Concurrent requests reread the winner after its rotating-token refresh."""
+    from superset.semantic_layers.oauth2_client import _binding
+
+    SecretsState.set(
+        TOKEN_KEY,
+        {
+            "access_token": "old",
+            "refresh_token": "single-use",
+            "expires_at": time.time() - 1,
+            "binding": _binding(Provider.get_oauth2_config(Configuration())),
+        },
+    )
+    flow.transport.request.return_value = response("winner")
+    flow.session.rollback()
+
+    def resolve() -> str:
+        """Model a separate web/worker execution context."""
+        with flow.app.app_context(), use_context(create_context()):
+            set_user(42)
+            token = semantic_secret_resource.set(flow.identifier)
+            try:
+                return resolve_credentials(Provider, flow.config).access_token
+            finally:
+                semantic_secret_resource.reset(token)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(lambda _: resolve(), range(4))) == ["winner"] * 4
+    flow.transport.request.assert_called_once()
+
+
+def test_refused_personal_principals_get_no_authorization_link(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Embedded and anonymous callers receive a non-interactive refusal."""
+    from superset_core.semantic_layers.layer import (
+        SemanticLayerAuthenticationRequiredError,
+    )
+
+    from superset.exceptions import SupersetSecurityException
+    from superset.semantic_layers.oauth2 import check_for_oauth2
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=None)
+    with pytest.raises(SupersetSecurityException) as raised:
+        with check_for_oauth2(flow.identifier):
+            raise SemanticLayerAuthenticationRequiredError("oauth2")
+    assert raised.value.error.error_type.value != "OAUTH2_REDIRECT"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_edit_promotion_preserves_or_replaces_saved_grants(
+    flow: SimpleNamespace,
+    mocker: Any,
+    changed: bool,
+) -> None:
+    """Only changed configurations invalidate other users' saved grants."""
+    from superset.extensions.storage.secrets import (
+        decode_secret,
+        encode_secret,
+        SecretScope,
+    )
+
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    mocker.patch.object(SemanticLayer, "raise_for_access")
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    mocker.patch("superset.security_manager.semantic_layer_before_update")
+    identifier, generation = uuid4(), uuid4()
+    layer = SemanticLayer(
+        uuid=identifier,
+        name="saved",
+        type="test",
+        credential_generation=generation,
+        configuration=json.dumps(
+            {"host": "https://old.example"} if changed else flow.config
+        ),
+    )
+    flow.session.add(layer)
+    flow.draft.target_uuid = identifier
+    flow.draft.base_generation = generation
+    for user in [42, 43]:
+        scope = SecretScope("test-org.test-ext", user, str(identifier), str(generation))
+        flow.session.add(
+            ExtensionSecret(
+                extension_id=scope.extension_id,
+                user_fk=user,
+                resource=scope.resource,
+                generation=scope.generation,
+                key="token",
+                value=encode_secret("saved", scope, flow.session),
+            )
+        )
+    flow.session.commit()
+    # The editing user's new authorization stays private until Save.
+    SecretsState.set("token", "staged")
+    promote_draft(flow.identifier, layer, flow.config, creating=False)
+    layer.configuration = json.dumps(flow.config)
+    flow.session.commit()
+    entries = flow.session.scalars(select(ExtensionSecret)).all()
+    assert len(entries) == (1 if changed else 2)
+    own = next(entry for entry in entries if entry.user_fk == 42)
+    assert own.resource == str(identifier)
+    assert (
+        decode_secret(
+            own,
+            SecretScope(own.extension_id, 42, own.resource, own.generation),
+            flow.session,
+        )
+        == "staged"
+    )
+    assert (layer.credential_generation != generation) is changed
+
+
+@pytest.mark.parametrize("action", ["cancel", "expire", "rollback", "stale"])
+def test_draft_failure_paths_preserve_saved_connection(
+    flow: SimpleNamespace,
+    mocker: Any,
+    action: str,
+) -> None:
+    """Cancel, expiry and failed saves cannot replace a saved connection's grant."""
+    from superset.semantic_layers.drafts import discard_draft, load_draft, prune_drafts
+
+    SecretsState.set("token", "private")
+    if action == "cancel":
+        discard_draft(flow.identifier)
+    elif action == "expire":
+        flow.draft.expires_on = datetime.utcnow() - timedelta(seconds=1)
+        flow.session.commit()
+        with pytest.raises(ValueError, match="unavailable or expired"):
+            load_draft(flow.session, flow.identifier)
+        prune_drafts()
+        flow.session.commit()
+    elif action == "rollback":
+        layer = SemanticLayer(
+            type="test", name="saved", configuration=json.dumps(flow.config)
+        )
+        promote_draft(flow.identifier, layer, flow.config, creating=True)
+        flow.session.flush()
+        flow.session.rollback()
+        assert SecretsState.get("token") == "private"
+        assert load_draft(flow.session, flow.identifier) is not None
+        return
+    else:
+        mocker.patch(
+            "superset.commands.utils.current_user_can_modify_object", return_value=True
+        )
+        mocker.patch.object(SemanticLayer, "raise_for_access")
+        mocker.patch("superset.security_manager.semantic_layer_after_insert")
+        layer = SemanticLayer(
+            uuid=uuid4(),
+            type="test",
+            name="saved",
+            configuration="{}",
+            credential_generation=uuid4(),
+        )
+        flow.session.add(layer)
+        flow.draft.target_uuid = layer.uuid
+        flow.draft.base_generation = uuid4()
+        flow.session.commit()
+        with pytest.raises(ValueError, match="Connection changed"):
+            promote_draft(flow.identifier, layer, flow.config, creating=False)
+        assert SecretsState.get("token") == "private"
+        return
+    assert flow.session.scalar(select(ExtensionSecret)) is None
+    assert flow.session.get(SemanticLayerDraft, UUID(flow.identifier)) is None
+
+
+@pytest.mark.parametrize("status", [400, 401, 503])
+def test_refresh_refusal_clears_only_definitively_rejected_grants(
+    flow: SimpleNamespace,
+    status: int,
+) -> None:
+    """Reauthorization is durable while transient refresh failures preserve state."""
+    from superset_core.semantic_layers.layer import (
+        SemanticLayerAuthenticationRequiredError,
+    )
+    from superset_core.semantic_layers.transport import (
+        ProviderRequestError,
+        ProviderRequestFailure,
+    )
+
+    from superset.semantic_layers.oauth2_client import _binding
+
+    tokens = {
+        "access_token": "old",
+        "refresh_token": "refresh",
+        "expires_at": time.time() - 1,
+        "binding": _binding(Provider.get_oauth2_config(Configuration())),
+    }
+    SecretsState.set(TOKEN_KEY, tokens)
+    flow.transport.request.side_effect = ProviderRequestError(
+        ProviderRequestFailure.HTTP_STATUS, status=status
+    )
+    expected = (
+        ProviderRequestError
+        if status == 503
+        else SemanticLayerAuthenticationRequiredError
+    )
+    with pytest.raises(expected):
+        resolve_credentials(Provider, flow.config)
+    flow.session.rollback()
+    assert SecretsState.get(TOKEN_KEY) == (tokens if status == 503 else None)
+    flow.transport.request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "principal,guest", [(None, False), ("42", True), ("42", False)]
+)
+def test_personal_execution_policy_never_falls_back_to_shared_credentials(
+    flow: SimpleNamespace,
+    principal: str | None,
+    guest: bool,
+) -> None:
+    """Only signed-in, non-guest execution resolves to the declared personal method."""
+    from superset_core.semantic_layers.context import ExecutionMethod
+
+    from superset.semantic_layers.execution import Refused, resolve_method
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    layer = SemanticLayer(type="test", configuration=json.dumps(flow.config))
+    method = resolve_method(
+        layer, make_execution_context(principal_id=principal, is_guest=guest)
+    )
+    if principal is None or guest:
+        assert isinstance(method, Refused)
+    else:
+        assert method is ExecutionMethod.PERSONAL_OAUTH2
+
+
+def test_standard_configuration_form_can_render_before_a_draft_exists(
+    flow: SimpleNamespace,
+    mocker: Any,
+) -> None:
+    """Unbound schema discovery requests a connection without reading secrets."""
+    from superset_core.semantic_layers.layer import (
+        SemanticLayerAuthenticationRequiredError,
+    )
+
+    from superset.semantic_layers.oauth2_client import (
+        configuration_actions,
+        discovery_credentials,
+    )
+
+    read = mocker.patch("superset.semantic_layers.oauth2_client.locked_secret")
+    token = semantic_secret_resource.set("")
+    try:
+        with pytest.raises(SemanticLayerAuthenticationRequiredError):
+            discovery_credentials(Provider, flow.config)
+        assert configuration_actions(Provider, flow.config)[0].status == "required"
+    finally:
+        semantic_secret_resource.reset(token)
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}], indirect=True
+)
+def test_standard_oauth_schema_api_before_connect(
+    flow: SimpleNamespace,
+    client: Any,
+    full_api_access: None,
+    mocker: Any,
+) -> None:
+    """The initial personal OAuth form returns Connect without a private draft."""
+    schema = mocker.patch.object(
+        Provider,
+        "get_configuration_schema",
+        create=True,
+        return_value={"type": "object", "properties": {}},
+    )
+    result = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={"type": "test", "configuration": flow.config},
+    )
+    assert result.status_code == 200
+    assert result.json["actions"][0]["status"] == "required"
+    assert schema.call_args.kwargs["credentials"] is None
+    flow.transport.request.assert_not_called()

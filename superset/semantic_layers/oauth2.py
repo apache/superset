@@ -43,6 +43,20 @@ def check_for_oauth2(
     except SemanticLayerAuthenticationRequiredError as ex:
         if layer_uuid is None:
             raise
+        from superset import security_manager
+        from superset.utils.core import get_user_id
+
+        if get_user_id() is None or security_manager.is_guest_user():
+            from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+            from superset.exceptions import SupersetSecurityException
+
+            raise SupersetSecurityException(
+                SupersetError(
+                    message="Personal authorization requires a signed-in user.",
+                    error_type=SupersetErrorType.SEMANTIC_EXECUTION_REFUSED_ERROR,
+                    level=ErrorLevel.ERROR,
+                )
+            ) from None
         tab_id = str(uuid4())
         in_request = has_request_context()
         # Workers need only a browser-relative start URL. Resolve it without

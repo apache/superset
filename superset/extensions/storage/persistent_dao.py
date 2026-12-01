@@ -30,9 +30,6 @@ import backoff
 from flask import current_app
 from flask_babel import gettext as _
 from sqlalchemy import and_, desc, func, LargeBinary
-from sqlalchemy.engine import Dialect
-from sqlalchemy.orm import Session
-from superset_core.extensions.storage.models import StorageStore
 
 from superset import db
 from superset.daos.base import BaseDAO
@@ -79,8 +76,6 @@ class EncryptedBytesType(EncryptedType):
             value = value.decode()
         self._update_key()
         plaintext = self.engine.decrypt(value)
-        if plaintext.startswith(ENCRYPTED_VALUE_PREFIX):
-            plaintext = plaintext.removeprefix(ENCRYPTED_VALUE_PREFIX)
         try:
             return base64.b64decode(plaintext, validate=True)
         except binascii.Error:
@@ -168,8 +163,6 @@ MAX_KEY_LENGTH = 255
 #: a crashed holder doesn't block the same key for long.
 SET_LOCK_TTL_SECONDS = 5
 
-ENCRYPTED_VALUE_PREFIX = "superset-extension-storage:v1:"
-
 
 def _validate_key_length(key: str) -> None:
     """Validate key length against MAX_KEY_LENGTH. Raises if over."""
@@ -177,7 +170,7 @@ def _validate_key_length(key: str) -> None:
         raise ExtensionStorageKeyTooLong(MAX_KEY_LENGTH)
 
 
-def derive_user_key(secret: str, user_fk: int) -> str:
+def _derive_key(secret: str, user_fk: int) -> str:
     """Derive a per-user encryption key from the master secret and user ID.
 
     Uses HMAC-SHA256 so the derived key is cryptographically bound to both.
@@ -198,7 +191,7 @@ def _enc_type(user_fk: int | None) -> EncryptedBytesType:
     Shared rows (user_fk=None) use SECRET_KEY directly.
     """
     secret = current_app.config["SECRET_KEY"]
-    key = derive_user_key(secret, user_fk) if user_fk is not None else secret
+    key = _derive_key(secret, user_fk) if user_fk is not None else secret
     engine_name = current_app.config.get(
         "SQLALCHEMY_ENCRYPTED_FIELD_ENGINE", DEFAULT_ENCRYPTION_ENGINE_NAME
     )
@@ -209,20 +202,16 @@ def _enc_type(user_fk: int | None) -> EncryptedBytesType:
     )
 
 
-def _encrypt_value(value: bytes, user_fk: int | None, dialect: Dialect) -> bytes:
-    """Encrypt arbitrary bytes using the shared storage encoding."""
-    encrypted = _enc_type(user_fk).process_bind_param(value, dialect)
-    if not isinstance(encrypted, bytes):
-        raise TypeError("Encrypted extension storage values must be bytes")
-    return encrypted
+def _encrypt_value(value: bytes, user_fk: int | None, dialect: Any) -> bytes:
+    """Encrypt bytes with the persistent store's existing key derivation."""
+    return _enc_type(user_fk).process_bind_param(value, dialect)
 
 
-def _decrypt_value(value: bytes, user_fk: int | None, dialect: Dialect) -> bytes:
-    """Decrypt bytes written by ``_encrypt_value`` or the legacy implementation."""
-    plaintext = _enc_type(user_fk).process_result_value(value, dialect)
-    if not isinstance(plaintext, bytes):
-        raise TypeError("Decrypted extension storage values must be bytes")
-    return plaintext
+def _decrypt_value(value: bytes, user_fk: int | None, dialect: Any) -> bytes:
+    """Decrypt bytes with the persistent store's existing key derivation."""
+    decoded = _enc_type(user_fk).process_result_value(value, dialect)
+    assert decoded is not None
+    return decoded
 
 
 def _get_quota() -> int | None:
@@ -259,12 +248,7 @@ def _validate_value_size(encoded: bytes) -> None:
         raise ExtensionStorageValueTooLarge(max_size)
 
 
-def _check_quota(
-    extension_id: str,
-    new_size: int,
-    existing_size: int = 0,
-    session: Session | None = None,
-) -> None:
+def _check_quota(extension_id: str, new_size: int, existing_size: int = 0) -> None:
     """Raise if writing `new_size` bytes would push the extension over quota.
 
     `existing_size` is the size of the row being replaced (0 for inserts),
@@ -279,12 +263,11 @@ def _check_quota(
     grows with row count — acceptable at the row counts a single extension
     is expected to accumulate, but not a fully constant-time check.
     """
-    session = session if session is not None else db.session
     quota = _get_quota()
     if quota is None:
         return
     current_usage = (
-        session.query(func.coalesce(func.sum(ExtensionStorage.value_size), 0))
+        db.session.query(func.coalesce(func.sum(ExtensionStorage.value_size), 0))
         .filter(ExtensionStorage.extension_id == extension_id)
         .scalar()
     )
@@ -302,7 +285,9 @@ def _decrypt_if_needed(
     if not entry.is_encrypted:
         return entry.value
     try:
-        return _decrypt_value(entry.value, entry.user_fk, db.engine.dialect)
+        return _enc_type(entry.user_fk).process_result_value(
+            entry.value, db.engine.dialect
+        )
     except Exception:  # noqa: BLE001
         logger.error(
             "Failed to decrypt extension storage value for "
@@ -319,13 +304,11 @@ def _scope_filter(
     user_fk: int | None = None,
     resource_type: str | None = None,
     resource_uuid: str | None = None,
-    store: StorageStore = StorageStore.PERSISTENT,
 ) -> list[object]:
     """Build the SQLAlchemy filter list for a scoped lookup."""
     filters: list[object] = [
         ExtensionStorage.extension_id == extension_id,
         ExtensionStorage.key == key,
-        ExtensionStorage.store == store.value,
     ]
     if user_fk is None:
         filters.append(ExtensionStorage.user_fk.is_(None))
@@ -347,17 +330,13 @@ def _list_scope_filter(
     user_fk: int | None = None,
     resource_type: str | None = None,
     resource_uuid: str | None = None,
-    store: StorageStore = StorageStore.PERSISTENT,
 ) -> list[object]:
     """Build the SQLAlchemy filter list for a `list()` call.
 
     Same scope semantics as `_scope_filter` (an explicit None means "match
     the global/unset scope"), minus the `key` filter.
     """
-    filters: list[object] = [
-        ExtensionStorage.extension_id == extension_id,
-        ExtensionStorage.store == store.value,
-    ]
+    filters: list[object] = [ExtensionStorage.extension_id == extension_id]
     if user_fk is None:
         filters.append(ExtensionStorage.user_fk.is_(None))
     else:
@@ -429,7 +408,6 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        store: StorageStore = StorageStore.PERSISTENT,
     ) -> ExtensionStorage | None:
         """Return the raw storage entry. The value field may be encrypted."""
         entry = (
@@ -437,12 +415,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             .filter(
                 and_(
                     *_scope_filter(
-                        extension_id,
-                        key,
-                        user_fk,
-                        resource_type,
-                        resource_uuid,
-                        store,
+                        extension_id, key, user_fk, resource_type, resource_uuid
                     )
                 )
             )
@@ -457,11 +430,10 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        store: StorageStore = StorageStore.PERSISTENT,
     ) -> bytes | None:
         """Return the raw (decrypted) value bytes, or None if not found."""
         entry = ExtensionStorageDAO.get(
-            extension_id, key, user_fk, resource_type, resource_uuid, store
+            extension_id, key, user_fk, resource_type, resource_uuid
         )
         if entry is None:
             return None
@@ -474,14 +446,13 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        store: StorageStore = StorageStore.PERSISTENT,
     ) -> Any:
         """Return the value decoded with the codec it was written with.
 
         :returns: The decoded value, or None if not found.
         """
         entry = ExtensionStorageDAO.get(
-            extension_id, key, user_fk, resource_type, resource_uuid, store
+            extension_id, key, user_fk, resource_type, resource_uuid
         )
         if entry is None:
             return None
@@ -512,7 +483,6 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_uuid: str | None = None,
         page: int = 0,
         page_size: int = 10,
-        store: StorageStore = StorageStore.PERSISTENT,
     ) -> tuple[list[ExtensionStorageListEntry], int]:
         """List entries in the given scope, most recently changed first.
 
@@ -535,7 +505,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             combined value size exceeds MAX_LIST_PAYLOAD_SIZE.
         """
         filters = _list_scope_filter(
-            extension_id, user_fk, resource_type, resource_uuid, store
+            extension_id, user_fk, resource_type, resource_uuid
         )
         base_query = db.session.query(ExtensionStorage).filter(and_(*filters))
         total_count = base_query.count()
@@ -591,13 +561,8 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_type: str | None = None,
         resource_uuid: str | None = None,
         encrypt: bool = False,
-        store: StorageStore = StorageStore.PERSISTENT,
-        session: Session | None = None,
     ) -> ExtensionStorage:
-        """Upsert a storage entry.
-
-        Values are encrypted when ``encrypt`` is true. Values in the secrets
-        store are always encrypted regardless of the caller-supplied flag.
+        """Upsert a storage entry.  Encrypts value when encrypt=True.
 
         The select-then-insert/update below is guarded by a distributed lock
         scoped to the whole extension, for two independent reasons:
@@ -627,12 +592,12 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         :raises ExtensionStorageQuotaExceeded: if writing `value` would push
             the extension over its total storage quota.
         """
-        session = session if session is not None else db.session
         _validate_key_length(key)
         _validate_value_size(value)
-        encrypt = encrypt or store is StorageStore.SECRETS
         stored_value = (
-            _encrypt_value(value, user_fk, db.engine.dialect) if encrypt else value
+            _enc_type(user_fk).process_bind_param(value, db.engine.dialect)
+            if encrypt
+            else value
         )
 
         with DistributedLock(
@@ -641,16 +606,11 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             extension_id=extension_id,
         ):
             entry = (
-                session.query(ExtensionStorage)
+                db.session.query(ExtensionStorage)
                 .filter(
                     and_(
                         *_scope_filter(
-                            extension_id,
-                            key,
-                            user_fk,
-                            resource_type,
-                            resource_uuid,
-                            store,
+                            extension_id, key, user_fk, resource_type, resource_uuid
                         )
                     )
                 )
@@ -658,13 +618,12 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             )
             new_size = len(stored_value)
             existing_size = entry.value_size if entry is not None else 0
-            _check_quota(extension_id, new_size, existing_size, session=session)
+            _check_quota(extension_id, new_size, existing_size)
             if entry is not None:
                 entry.value = stored_value
                 entry.value_size = new_size
                 entry.codec = codec
                 entry.is_encrypted = encrypt
-                entry.store = store.value
             else:
                 entry = ExtensionStorage(
                     extension_id=extension_id,
@@ -676,15 +635,14 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                     resource_type=resource_type,
                     resource_uuid=resource_uuid,
                     is_encrypted=encrypt,
-                    store=store.value,
                 )
-                session.add(entry)
-            session.flush()
+                db.session.add(entry)
+            db.session.flush()
             # Committed here, inside the lock, rather than left to the
             # caller's @transaction(): that decorator only commits after
             # this whole function returns, which is after the lock above
             # has already been released — see the docstring.
-            session.commit()  # pylint: disable=consider-using-transaction
+            db.session.commit()  # pylint: disable=consider-using-transaction
             return entry
 
     # ── Create (disallowed) ─────────────────────────────────────────────────────
@@ -722,8 +680,6 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        store: StorageStore = StorageStore.PERSISTENT,
-        session: Session | None = None,
     ) -> bool:
         """Delete a single entry by key. Returns True if a row was removed.
 
@@ -732,18 +688,12 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         docstring), so two concurrent writes to the same scoped key can
         never land as duplicate rows in the first place.
         """
-        session = session if session is not None else db.session
         entry = (
-            session.query(ExtensionStorage)
+            db.session.query(ExtensionStorage)
             .filter(
                 and_(
                     *_scope_filter(
-                        extension_id,
-                        key,
-                        user_fk,
-                        resource_type,
-                        resource_uuid,
-                        store,
+                        extension_id, key, user_fk, resource_type, resource_uuid
                     )
                 )
             )
@@ -751,6 +701,6 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         )
         if entry is None:
             return False
-        session.delete(entry)
-        session.flush()
+        db.session.delete(entry)
+        db.session.flush()
         return True

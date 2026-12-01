@@ -30,6 +30,7 @@ from superset_core.semantic_layers.context import (
     SemanticCredentials,
     SemanticExecutionContext,
 )
+from superset_core.semantic_layers.oauth2 import OAuth2Config
 from superset_core.semantic_layers.transport import ProviderTransport
 from superset_core.semantic_layers.view import SemanticView
 
@@ -144,6 +145,13 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
     result_cache_version: ClassVar[str | None] = None
 
     @classmethod
+    def get_oauth2_config(
+        cls, configuration: ConfigT | None = None
+    ) -> "OAuth2Config | None":
+        """Declare personal OAuth settings, or None for connection auth."""
+        return None
+
+    @classmethod
     def get_configuration_actions(
         cls,
         configuration: ConfigT | None = None,
@@ -199,6 +207,7 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         """
         Get the JSON schema for the configuration needed to add the semantic layer.
@@ -242,6 +251,7 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         """
         Get the JSON schema for the runtime parameters needed to load semantic views.

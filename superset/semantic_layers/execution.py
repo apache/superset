@@ -237,7 +237,14 @@ MethodResolution: TypeAlias = ExecutionMethod | Refused
 def resolve_method(
     layer: SemanticLayer, context: SemanticExecutionContext
 ) -> MethodResolution:
-    """Connection credentials are the sole enabled policy in this delivery."""
+    """Resolve declared personal OAuth without falling back to shared credentials."""
+    from superset.semantic_layers.oauth2_client import oauth_config
+
+    config = oauth_config(registry[layer.type], json.loads(layer.configuration))
+    if config is not None:
+        if context.is_guest or context.principal_id is None:
+            return Refused("personal_authorization_required")
+        return ExecutionMethod.PERSONAL_OAUTH2
     return ExecutionMethod.CONNECTION
 
 
@@ -336,12 +343,28 @@ class SemanticBindingMemo:
                 provider_code(),
                 semantic_layer_context(layer.type, str(layer.uuid), view_uuid),
             ):
+                credentials = None
+                if method is ExecutionMethod.PERSONAL_OAUTH2:
+                    from superset.semantic_layers.oauth2_client import (
+                        resolve_credentials,
+                    )
+
+                    credentials = resolve_credentials(provider, configuration)
+                    cache_token = (
+                        f"{cache_token}:personal:{layer.credential_generation}:"
+                        f"{context.identity_digest}"
+                    )
                 bound: ProviderLayer[Any, Any] = provider.from_configuration(
                     configuration,
                     cache_token=cache_token,
                     context=context,
-                    credentials=None,
+                    credentials=credentials,
                     transport=build_provider_transport(),
                 )
+            setattr(  # noqa: B010 -- host marker, outside the provider SDK contract
+                bound,
+                "_superset_personal_oauth",
+                method is ExecutionMethod.PERSONAL_OAUTH2,
+            )
             self.bindings[key] = (bound, {})
         return self.bindings[key]

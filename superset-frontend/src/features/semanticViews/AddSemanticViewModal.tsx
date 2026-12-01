@@ -324,7 +324,7 @@ export default function AddSemanticViewModal({
           await captureAuthenticationError(
             error,
             () => {
-              fetchViews(uuid, rData, gen);
+              fetchViews(uuid, runtimeDataRef.current, gen);
             },
             isCurrent,
           )
