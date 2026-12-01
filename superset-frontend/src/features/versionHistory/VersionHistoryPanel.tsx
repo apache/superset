@@ -150,6 +150,7 @@ export interface VersionHistoryPanelProps {
    * than gain an unguarded one.
    */
   canRestore?: boolean;
+  focusCloseOnOpen?: boolean;
   onIncludeChange: (include: ActivityInclude) => void;
   /**
    * Free-text search is controlled by the container, which debounces it
@@ -175,6 +176,7 @@ export default function VersionHistoryPanel({
   activity,
   include,
   canRestore = false,
+  focusCloseOnOpen = false,
   onIncludeChange,
   searchTerm,
   onSearchChange,
@@ -189,8 +191,10 @@ export default function VersionHistoryPanel({
 }: VersionHistoryPanelProps) {
   const closeButtonRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    closeButtonRef.current?.focus({ preventScroll: true });
-  }, []);
+    if (focusCloseOnOpen) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusCloseOnOpen]);
 
   const closePanel = () => {
     onClose();

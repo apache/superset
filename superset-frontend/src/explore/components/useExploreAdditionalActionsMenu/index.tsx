@@ -1145,7 +1145,9 @@ export const useExploreAdditionalActionsMenu = (
         key: MENU_KEYS.VERSION_HISTORY,
         label: t('View version history'),
         onClick: () => {
-          dispatch(openVersionHistoryPanel('chart'));
+          dispatch(
+            openVersionHistoryPanel('chart', { focusCloseOnOpen: true }),
+          );
           setIsDropdownVisible(false);
         },
       });

@@ -144,7 +144,7 @@ test.each(['chart', 'dashboard'] as const)(
         <button type="button" id={VERSION_HISTORY_TRIGGER_IDS[entityType]}>
           Page actions
         </button>
-        <VersionHistoryPanel {...props} />
+        <VersionHistoryPanel {...props} focusCloseOnOpen />
       </>,
     );
 
@@ -157,6 +157,19 @@ test.each(['chart', 'dashboard'] as const)(
     expect(screen.getByRole('button', { name: 'Page actions' })).toHaveFocus();
   },
 );
+
+test('preserves existing focus when history opens automatically', () => {
+  render(<button type="button">Page actions</button>);
+  const actions = screen.getByRole('button', { name: 'Page actions' });
+  actions.focus();
+
+  render(<VersionHistoryPanel {...defaultProps([])} />);
+
+  expect(
+    screen.getByRole('button', { name: 'Close version history' }),
+  ).toBeVisible();
+  expect(actions).toHaveFocus();
+});
 
 test('chart groups expand to show granular action rows', async () => {
   const props = defaultProps([group()]);
