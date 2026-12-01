@@ -480,7 +480,7 @@ To modify an existing chart (add filters, change metrics, etc.):
    get_chart_info(request={{
      "identifier": <chart_id>,
      "select_columns": ["id", "slice_name", "viz_type", "datasource_id",
-                        "filters", "form_data"]
+                        "datasource_type", "filters", "form_data"]
    }}) -> examine the current configuration
    - form_data is returned as stored, using Superset's internal control names;
      it is not wrapped or rewritten. With form_data_key or permalink_key it is
@@ -502,12 +502,13 @@ To modify an existing chart (add filters, change metrics, etc.):
 update_chart semantics:
 - You do not need to restate the whole chart. config must still include
   chart_type and that type's required fields, and the metrics/dimensions/
-  columns you send replace the saved ones, so list every one the chart should
-  keep.
+  columns and filters you send replace the saved ones, so list every one the
+  chart should keep.
 - Omitted settings keep their saved values on both preview and save
   (filters, time range, display options, xy kind, table viz_type, big_number
-  show_trendline). Pass an explicit value to change or clear one, e.g.
-  filters=[] removes the saved filters.
+  show_trendline), except on a dataset_id/view_id rebind, which drops
+  dataset-bound settings such as filters and time range. Pass an explicit
+  value to change or clear one, e.g. filters=[] removes the saved filters.
 - To rename only, omit config and pass chart_name.
 - To add columns to a table chart, use add_columns instead of config; existing
   columns and metrics are kept.
@@ -515,7 +516,8 @@ update_chart semantics:
   shared display settings (color scheme, number/date/currency format, legend);
   give a complete config for the new type.
 To copy a chart, read it the same way, then call generate_chart with
-dataset_id=<datasource_id> and a config rebuilt from its form_data.
+dataset_id=<datasource_id> (or view_id=<datasource_id> when datasource_type
+is "semantic_view") and a config rebuilt from its form_data.
 Do NOT use execute_sql for chart modifications.
 Use update_chart instead.
 
