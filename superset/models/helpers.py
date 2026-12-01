@@ -8553,16 +8553,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # Reference the inner metrics by their (engine-adjusted) alias, not
             # through the derived table's column collection: engines that add
             # ORDER BY expressions to SELECT can select a dimension twice under
-            # one name, which that collection refuses to build.
-            quote = self.database.get_dialect().identifier_preparer.quote
+            # one name, which that collection refuses to build. A column bound
+            # to the derived table is quoted and escaped once by the compiler.
+            window = qry.alias("window_qry")
             sums = [
                 self.make_sqla_column_compatible(
-                    sa.func.sum(literal_column(f"window_qry.{quote(metric.name)}")),
+                    sa.func.sum(sa.column(metric.name, _selectable=window)),
                     metric.key,
                 )
                 for metric in metrics_exprs
             ]
-            qry = sa.select(*sums).select_from(qry.alias("window_qry"))
+            qry = sa.select(*sums).select_from(window)
             labels_expected = [metric.key for metric in metrics_exprs]
 
         filter_columns = [flt.get("col") for flt in filter] if filter else []

@@ -30,12 +30,14 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import pytest
+import sqlalchemy as sa
 from flask import current_app
 from flask_caching import Cache
 from pytest_mock import MockerFixture
@@ -437,3 +439,43 @@ def test_async_page_rejects_totals_that_are_not_window_totals(
     )
     with pytest.raises(SupersetException, match="Window totals"):
         _inject_contribution_totals(page_task.queries[0], grouped["cache_key"])
+
+
+@pytest.mark.parametrize(
+    "dialect",
+    [
+        pytest.param("postgresql+psycopg2", id="pyformat"),
+        pytest.param("mysql+mysqldb", id="format"),
+        pytest.param("sqlite", id="qmark"),
+    ],
+)
+@pytest.mark.parametrize("label", ["Revenue %", 'Rev "q"', "Rev `b`", "Rev ]x"])
+def test_window_sum_names_the_inner_alias_on_every_paramstyle(
+    app_context: None,
+    table: SqlaTable,
+    mocker: MockerFixture,
+    dialect: str,
+    label: str,
+) -> None:
+    """The outer SUM must name the inner alias exactly. On drivers whose
+    paramstyle doubles ``%``, a ``%`` in a metric label must not be escaped
+    twice, or the outer query names a column the inner query never defined."""
+    engine = sa.create_mock_engine(f"{dialect}://", executor=lambda *_: None)
+
+    @contextmanager
+    def sqla_engine(*_: Any, **__: Any) -> Iterator[Any]:
+        yield engine
+
+    mocker.patch.object(Database, "get_dialect", return_value=engine.dialect)
+    mocker.patch.object(Database, "get_sqla_engine", sqla_engine)
+    metric = {"expressionType": "SQL", "sqlExpression": "SUM(revenue)", "label": label}
+    window = {**paged_request(1)[2], "metrics": [metric], "orderby": [[metric, False]]}
+    query = query_context(table, [window]).queries[0]
+
+    sql = table.get_query_str(query.to_dict())
+
+    alias = engine.dialect.identifier_preparer.quote(label)
+    if engine.dialect.identifier_preparer._double_percents:  # noqa: SLF001
+        alias = alias.replace("%%", "%")  # as Database.compile_sqla_query does
+    assert f"AS {alias}" in sql
+    assert f"window_qry.{alias}" in sql
