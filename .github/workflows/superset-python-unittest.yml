@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
@@ -69,6 +69,8 @@ jobs:
         uses: $/.github/actions/setup-backend/
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Verify Teams SDK is available for authentication and delivery tests
+        run: python -c "import microsoft_teams.apps"
       - name: Install HiveServer2 transport test dependencies
         run: uv pip install --system -e ".[hive,impala]"
       - name: SDK unit tests
@@ -167,7 +169,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
         with:
           expand-composite-actions: true
 
