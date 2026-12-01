@@ -1052,7 +1052,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             {},
         ),
         SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX: (
-            __(
+            _(
                 "The query used a function (e.g. sequence()) that generated more "
                 "entries than the engine allows. Reduce the range or step size."
             ),
