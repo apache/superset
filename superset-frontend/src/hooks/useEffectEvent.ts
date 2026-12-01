@@ -32,7 +32,7 @@ type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
  * }, [onStateChanged, state]);
  * // ^ onStateChanged is guaranteed to never change and always be up to date!
  */
-// shortcut: inlined from use-event-callback, upgrade to React's useEvent when it ships
+// shortcut: inlined from use-event-callback, replace with React's useEffectEvent once stable (see React RFC #0000-useevent)
 export default function useEffectEvent<A extends any[], R>(
   fn: Fn<A, R>,
 ): Fn<A, R> {
