@@ -615,6 +615,7 @@ const config: ControlPanelConfig = {
                   removeIrrelevantConditions: chartStatus === 'success',
                   columnOptions: metricColumn,
                   verboseMap,
+                  showFormattingIcon: true,
                 };
               },
             },

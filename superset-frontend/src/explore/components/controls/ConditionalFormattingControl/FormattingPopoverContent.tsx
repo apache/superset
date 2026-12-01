@@ -28,6 +28,10 @@ import {
   BoundUnit,
   ConditionJoin,
   FormattingCondition,
+  FormattingIcon,
+  FormattingIconAlign,
+  FORMATTING_ICON_OPTIONS,
+  RenderFormattingIcon,
 } from '@superset-ui/chart-controls';
 import {
   Select,
@@ -39,6 +43,7 @@ import {
   Col,
   Row,
   Checkbox,
+  Radio,
   type FormProps,
 } from '@superset-ui/core/components';
 import { ConditionalFormattingConfig, ColumnOption } from './types';
@@ -660,6 +665,7 @@ export const FormattingPopoverContent = ({
   metricOnly = false,
   serverPagination = false,
   allowAdditionalCondition = false,
+  showFormattingIcon = false,
 }: {
   config?: ConditionalFormattingConfig;
   onChange: (config: ConditionalFormattingConfig) => void;
@@ -673,6 +679,8 @@ export const FormattingPopoverContent = ({
   metricOnly?: boolean;
   serverPagination?: boolean;
   allowAdditionalCondition?: boolean;
+  /** Show the icon fields (icon, position, and the "No color" option). */
+  showFormattingIcon?: boolean;
 }) => {
   const [form] = Form.useForm();
   const colors = colorScheme();
@@ -699,6 +707,13 @@ export const FormattingPopoverContent = ({
     initialObjectFormatting;
   const colorSchemeValue =
     Form.useWatch('colorScheme', form) ?? config?.colorScheme;
+  // A rule saved with an icon and no color is an icon-only rule.
+  const [noColor, setNoColor] = useState(
+    showFormattingIcon &&
+      !!config?.icon &&
+      config.icon !== FormattingIcon.None &&
+      config.colorScheme === undefined,
+  );
   const showOperatorFields =
     colorSchemeValue !== ColorSchemeEnum.Green &&
     colorSchemeValue !== ColorSchemeEnum.Red;
@@ -744,6 +759,17 @@ export const FormattingPopoverContent = ({
     [column, numericColumns, objectFormatting],
   );
 
+  const iconOptions = useMemo(
+    () => [
+      { value: FormattingIcon.None, label: t('None') },
+      ...FORMATTING_ICON_OPTIONS.map(icon => ({
+        value: icon,
+        label: <RenderFormattingIcon icon={icon} />,
+      })),
+    ],
+    [],
+  );
+
   const handleFinish = (values: ConditionalFormattingConfig) => {
     const result: ConditionalFormattingConfig = { ...values };
     delete result.additionalCondition;
@@ -760,6 +786,15 @@ export const FormattingPopoverContent = ({
     if (!allowAdditionalCondition && config?.additionalCondition) {
       result.additionalCondition = config.additionalCondition;
       result.conditionJoin = config.conditionJoin;
+    }
+    if (showFormattingIcon) {
+      if (noColor) {
+        delete result.colorScheme;
+      }
+      if (!result.icon || result.icon === FormattingIcon.None) {
+        delete result.icon;
+        delete result.iconAlign;
+      }
     }
     onChange(metricOnly ? omitFormattingTargets(result) : result);
   };
@@ -885,7 +920,7 @@ export const FormattingPopoverContent = ({
           <FormItem
             name="colorScheme"
             label={t('Color scheme')}
-            rules={rulesRequired}
+            rules={noColor ? [] : rulesRequired}
             initialValue={config?.colorScheme ?? defaultColorToken}
             tooltip={extraColorChoices.length > 0 ? trendColorsTooltip : ''}
           >
@@ -894,8 +929,17 @@ export const FormattingPopoverContent = ({
               presets={[...colors, ...extraColorChoices]}
               resolveThemeTokens
               outputFormat="hex"
+              disabled={noColor}
             />
           </FormItem>
+          {showFormattingIcon && (
+            <Checkbox
+              checked={noColor}
+              onChange={event => setNoColor(event.target.checked)}
+            >
+              {t('No color')}
+            </Checkbox>
+          )}
         </Col>
       </Row>
       {visibleAllColumns && showOperatorFields ? (
@@ -1024,6 +1068,51 @@ export const FormattingPopoverContent = ({
             </Button>
           </FormItem>
         </>
+      )}
+      {showFormattingIcon && (
+        <Row gutter={12}>
+          <Col span={12}>
+            <FormItem
+              name="icon"
+              label={t('Formatting icon')}
+              rules={
+                noColor
+                  ? [
+                      {
+                        validator: (_, value) =>
+                          value && value !== FormattingIcon.None
+                            ? Promise.resolve()
+                            : Promise.reject(new Error(t('Required'))),
+                      },
+                    ]
+                  : []
+              }
+              initialValue={config?.icon ?? FormattingIcon.None}
+            >
+              <Select ariaLabel={t('Formatting icon')} options={iconOptions} />
+            </FormItem>
+          </Col>
+          <Col span={12}>
+            <FormItem
+              name="iconAlign"
+              label={t('Position')}
+              initialValue={config?.iconAlign ?? 'prefix'}
+            >
+              <Radio.Group
+                options={[
+                  {
+                    value: 'prefix' as FormattingIconAlign,
+                    label: t('Prefix'),
+                  },
+                  {
+                    value: 'suffix' as FormattingIconAlign,
+                    label: t('Suffix'),
+                  },
+                ]}
+              />
+            </FormItem>
+          </Col>
+        </Row>
       )}
       <FormItem>
         <JustifyEnd>
