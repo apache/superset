@@ -27,8 +27,6 @@ import {
   ObjectFormattingEnum,
   BoundUnit,
   PercentDenominator,
-  FormattingCondition,
-  ConditionJoin,
 } from '@superset-ui/chart-controls';
 import { GenericDataType } from '@apache-superset/core/common';
 import { type RGBColor } from '@superset-ui/core/components';
