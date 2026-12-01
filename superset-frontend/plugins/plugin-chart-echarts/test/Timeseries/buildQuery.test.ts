@@ -259,3 +259,34 @@ describe('queryObject conversion', () => {
     });
   });
 });
+
+describe('Timeseries buildQuery x-axis sort by an unselected metric', () => {
+  const sortedFormData = {
+    datasource: '5__table',
+    granularity_sqla: 'ds',
+    viz_type: 'echarts_timeseries_bar',
+    metrics: ['count'],
+    x_axis: 'genre',
+    timeseries_limit_metric: 'na_sales',
+    x_axis_sort: 'na_sales',
+    x_axis_sort_asc: false,
+    order_desc: true,
+  };
+
+  test('queries the sort-only metric on a dataset', () => {
+    const [query] = buildQuery(sortedFormData).queries;
+    expect(query.metrics).toEqual(['count', 'na_sales']);
+    expect(query.orderby).toEqual([['na_sales', false]]);
+  });
+
+  test('does not add the sort-only metric on a semantic view, but keeps the ordering', () => {
+    const [query] = buildQuery({
+      ...sortedFormData,
+      datasource: '5__semantic_view',
+    }).queries;
+    expect(query.metrics).toEqual(['count']);
+    expect(query.orderby).toEqual([['na_sales', false]]);
+    // no post-processing step references the metric that was not queried
+    expect(JSON.stringify(query.post_processing)).not.toContain('na_sales');
+  });
+});

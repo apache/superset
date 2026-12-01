@@ -179,3 +179,27 @@ test('does not query a limit metric whose label matches the x-axis column being 
     }),
   ).toEqual([]);
 });
+
+test('returns no extra metrics on a semantic view', () => {
+  // An extra metric can change a semantic-layer provider's row set, so the
+  // sort-only metric is not queried there.
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: '7__semantic_view',
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+    }),
+  ).toEqual([]);
+});
+
+test('still returns the sort-only metric on a dataset', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: '7__table',
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+    }),
+  ).toEqual(['foo']);
+});
