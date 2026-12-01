@@ -145,6 +145,16 @@ class PlacementData:
     coltypes: dict[str, int] = field(default_factory=dict)
 
 
+def _query_filter(runtime: RuntimeFilter) -> dict[str, Any]:
+    if runtime.time_range is not None:
+        return {
+            "col": runtime.column,
+            "op": "TEMPORAL_RANGE",
+            "val": runtime.time_range,
+        }
+    return {"col": runtime.column, "op": "IN", "val": runtime.values}
+
+
 def query_context_payload(
     binding: dict[str, Any],
     runtime_filters: list[RuntimeFilter] | None = None,
@@ -178,19 +188,11 @@ def query_context_payload(
         else:
             clauses = having if fixed_filter.clause == "HAVING" else where
             clauses.append(f"({fixed_filter.sql})")
-    for runtime in runtime_filters or []:
-        if runtime.source != source:
-            continue
-        if runtime.time_range is not None:
-            filters.append(
-                {
-                    "col": runtime.column,
-                    "op": "TEMPORAL_RANGE",
-                    "val": runtime.time_range,
-                }
-            )
-        elif runtime.values:
-            filters.append({"col": runtime.column, "op": "IN", "val": runtime.values})
+    filters.extend(
+        _query_filter(runtime)
+        for runtime in runtime_filters or []
+        if runtime.source == source and (runtime.time_range or runtime.values)
+    )
 
     def label(metric: Any) -> Any:
         return metric.get("label") if isinstance(metric, dict) else metric
