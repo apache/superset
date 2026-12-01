@@ -28,6 +28,8 @@ import {
 } from '@superset-ui/core';
 import { useState, useMemo, useCallback, useRef } from 'react';
 import rison from 'rison';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { uniqBy } from 'lodash-es';
 import { useSelector } from 'react-redux';
 import {
@@ -86,7 +88,7 @@ import { Link, useHistory } from 'react-router-dom';
 import { dangerouslyGetItemDoNotUse } from 'src/utils/localStorageHelpers';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import PropertiesModal from 'src/explore/components/PropertiesModal';
-import Chart from 'src/types/Chart';
+import { Chart } from 'src/types/Chart';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { nativeFilterGate } from 'src/dashboard/components/nativeFilters/utils';
 import { TagTypeEnum } from 'src/components/Tag/TagType';
@@ -562,6 +564,7 @@ function ChartList(props: ChartListProps) {
         Cell: ({
           row: {
             original: {
+              id,
               url,
               slice_name: sliceName,
               localized_name: localizedName,
@@ -572,7 +575,15 @@ function ChartList(props: ChartListProps) {
           },
         }: any) => (
           <ListViewTitleCell
-            trailing={description && <InfoTooltip tooltip={description} />}
+            trailing={
+              <>
+                {description && <InfoTooltip tooltip={description} />}
+                <ViewListExtension
+                  viewId={ViewLocations.listView.chart.nameCell}
+                  viewProps={{ assetId: id }}
+                />
+              </>
+            }
           >
             <Link
               to={url}
@@ -790,6 +801,10 @@ function ChartList(props: ChartListProps) {
                   onClick={() => openChartDeleteModal(original)}
                 />
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.chart.actions}
+                viewProps={{ assetId: original.id }}
+              />
             </Actions>
           );
         },
@@ -1123,10 +1138,16 @@ function ChartList(props: ChartListProps) {
           name={chartCurrentlyDeleting.chart.slice_name}
           open
           description={
-            <ChartArchiveDescription
-              {...chartCurrentlyDeleting}
-              softDelete={softDelete}
-            />
+            <>
+              <ChartArchiveDescription
+                {...chartCurrentlyDeleting}
+                softDelete={softDelete}
+              />
+              <ViewListExtension
+                viewId={ViewLocations.listView.chart.deleteConfirmation}
+                viewProps={{ assetId: chartCurrentlyDeleting.chart.id }}
+              />
+            </>
           }
           onConfirm={() => {
             handleChartDelete(
