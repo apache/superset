@@ -35,8 +35,10 @@ assists people when migrating to a new version.
   only (path, URL rule, ids, engine and object reference). An accepted
   `events` batch is no longer copied into `curated_payload`, so a custom
   logger that lists `events` in `curated_payload_params` no longer finds that
-  key and should read the events from `records`. `DBEventLogger` and
-  `StdOutEventLogger` are not affected.
+  key and should read the events from `records`. The built-in loggers,
+  `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
+  neither reads `events` from `curated_payload`, so the removal of that key does
+  not affect them.
 
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
