@@ -24,6 +24,20 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Event loggers now receive redacted request payloads.
+  `AbstractEventLogger.log_with_context` masks sensitive values in the records
+  it passes to `log()`: values under sensitive key names, the credentials and
+  query values of a connection URI, and the JSON text of `extra`,
+  `engine_params`, `metadata_params`, `templateParams` and `template_params`.
+  Custom loggers should read the redacted `records`. Only `explode=events`
+  batches are expanded into records: any other `explode` selector, and an
+  `events` batch that cannot be decoded as a list of objects, logs identifiers
+  only (path, URL rule, ids, engine and object reference). An accepted
+  `events` batch is no longer copied into `curated_payload`, so a custom
+  logger that lists `events` in `curated_payload_params` no longer finds that
+  key and should read the events from `records`. `DBEventLogger` and
+  `StdOutEventLogger` are not affected.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a

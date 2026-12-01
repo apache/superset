@@ -593,7 +593,9 @@ def get_logger_from_status(
 
 
 class AbstractEventLogger(ABC):
-    # Parameters that are passed under the `curated_payload` arg to the log method
+    # Parameters that are passed under the `curated_payload` arg to the log method.
+    # The ``events`` batch of an ``explode=events`` request is not one of them: its
+    # events are the ``records``, and a logger that needs them reads ``records``.
     curated_payload_params = {
         "force",
         "standalone",
