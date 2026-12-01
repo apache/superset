@@ -289,4 +289,22 @@ describe('Timeseries buildQuery x-axis sort by an unselected metric', () => {
     // no post-processing step references the metric that was not queried
     expect(JSON.stringify(query.post_processing)).not.toContain('na_sales');
   });
+
+  test('keeps sorting by the scatter dot-size metric on a semantic view', () => {
+    // the dot-size metric is already queried, so sorting by it adds nothing
+    const [query] = buildQuery({
+      ...sortedFormData,
+      datasource: '5__semantic_view',
+      viz_type: 'echarts_timeseries_scatter',
+      size: 'na_sales',
+    }).queries;
+    expect(query.metrics).toEqual(['count', 'na_sales']);
+    expect(query.orderby).toEqual([['na_sales', false]]);
+    expect(
+      (query.post_processing || []).find(op => op?.operation === 'sort'),
+    ).toEqual({
+      operation: 'sort',
+      options: { by: 'na_sales', ascending: false },
+    });
+  });
 });

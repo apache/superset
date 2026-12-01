@@ -193,6 +193,18 @@ test('returns no extra metrics on a semantic view', () => {
   ).toEqual([]);
 });
 
+test('keeps a sort target already queried as the dot size on a semantic view', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: '7__semantic_view',
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+      size: 'foo',
+    }),
+  ).toEqual(['foo']);
+});
+
 test('still returns the sort-only metric on a dataset', () => {
   expect(
     extractExtraMetrics({
