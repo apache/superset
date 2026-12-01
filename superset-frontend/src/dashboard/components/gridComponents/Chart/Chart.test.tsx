@@ -687,6 +687,68 @@ test('should call exportChart with row_limit props.maxRows when exportFullCSV is
   stubbedExportCSV.mockRestore();
 });
 
+test('should skip streaming export for semantic_view charts above threshold', async () => {
+  Object.assign(globalThis, {
+    featureFlags: {
+      [FeatureFlag.AllowFullCsvExport]: true,
+    },
+  });
+  const stubbedExportCSV = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockResolvedValue(undefined);
+  const { findByText, getByRole } = setup(
+    {},
+    {
+      charts: {
+        ...defaultState.charts,
+        [queryId]: {
+          ...defaultState.charts[queryId],
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            datasource: '2__semantic_view',
+          },
+          queriesResponse: [{ sql_rowcount: 2000 }],
+        },
+      },
+      datasources: {
+        ...defaultState.datasources,
+        '2__semantic_view': {
+          ...mockDatasource['7__table'],
+          type: DatasourceType.SemanticView,
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+        common: {
+          conf: {
+            SUPERSET_WEBSERVER_TIMEOUT: 0,
+            SQL_MAX_ROW: 666,
+            CSV_STREAMING_ROW_THRESHOLD: 500,
+          },
+        },
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  const exportAction = await findByText(
+    'Export to full .CSV',
+    {},
+    { timeout: 5000 },
+  );
+  fireEvent.click(exportAction);
+  expect(stubbedExportCSV).toHaveBeenCalledTimes(1);
+  expect(stubbedExportCSV).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'full',
+      resultFormat: 'csv',
+      onStartStreamingExport: null,
+    }),
+  );
+  stubbedExportCSV.mockRestore();
+});
+
 test('should call exportChart when exportXLSX is clicked', async () => {
   const stubbedExportXLSX = jest
     .spyOn(exploreUtils, 'exportChart')

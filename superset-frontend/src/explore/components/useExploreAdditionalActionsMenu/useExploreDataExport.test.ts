@@ -58,13 +58,15 @@ jest.mock('src/explore/exploreUtils', () => ({
   getChartKey: jest.fn(() => 1),
 }));
 
+let mockSqlRowCount = 10;
+
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
   useSelector: jest.fn(callback =>
     callback({
       charts: {
         1: {
-          queriesResponse: [{ sql_rowcount: 10 }],
+          queriesResponse: [{ sql_rowcount: mockSqlRowCount }],
         },
       },
       explore: {
@@ -100,6 +102,7 @@ const defaultProps = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSqlRowCount = 10;
   mockExportChart.mockResolvedValue(undefined);
 });
 
@@ -220,4 +223,47 @@ test('exposes streaming export modal state and handlers', () => {
       onRetry: mockRetryExport,
     }),
   );
+});
+
+test('uses streaming export for SQL table charts at or above threshold', async () => {
+  mockSqlRowCount = 1500;
+  const { result } = renderHook(() => useExploreDataExport(defaultProps));
+
+  await act(async () => {
+    await result.current.exportCSV();
+  });
+
+  expect(mockExportChart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'full',
+      resultFormat: 'csv',
+      onStartStreamingExport: expect.any(Function),
+    }),
+  );
+});
+
+test('skips streaming export for semantic_view charts even above threshold', async () => {
+  mockSqlRowCount = 1500;
+  const { result } = renderHook(() =>
+    useExploreDataExport({
+      ...defaultProps,
+      latestQueryFormData: {
+        ...defaultProps.latestQueryFormData,
+        datasource: '1__semantic_view',
+      },
+    }),
+  );
+
+  await act(async () => {
+    await result.current.exportCSV();
+  });
+
+  expect(mockExportChart).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'full',
+      resultFormat: 'csv',
+      onStartStreamingExport: null,
+    }),
+  );
+  expect(mockStartExport).not.toHaveBeenCalled();
 });

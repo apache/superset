@@ -643,8 +643,16 @@ const Chart = (props: ChartProps) => {
           | undefined;
       }
 
+      const isSemanticView =
+        datasource?.type === DatasourceType.SemanticView ||
+        (typeof (formData as JsonObject)?.datasource === 'string' &&
+          ((formData as JsonObject).datasource as string).endsWith(
+            `__${DatasourceType.SemanticView}`,
+          ));
+
       // Handle streaming CSV exports based on row threshold
       const shouldUseStreaming =
+        !isSemanticView &&
         format === 'csv' &&
         !isPivot &&
         actualRowCount !== undefined &&
@@ -726,6 +734,7 @@ const Chart = (props: ChartProps) => {
       sliceSliceId,
       sliceVizType,
       isCached,
+      datasource?.type,
       formData,
       maxRows,
       dataMaskOwnState,

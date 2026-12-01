@@ -49,6 +49,7 @@ from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
+from superset.utils.core import DatasourceType
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 if TYPE_CHECKING:
@@ -1698,6 +1699,66 @@ def test_get_data_response_executes_multi_query_export(
     assert response is sent
     command.execute.assert_called_once()
     mock_stream.assert_not_called()
+
+
+def test_get_data_response_executes_semantic_view_above_streaming_threshold(
+    app: SupersetApp,
+) -> None:
+    """
+    Semantic views execute via a semantic layer provider rather than SQLAlchemy
+    and cannot compile standalone SQL via ``get_query_str()``. Keep CSV exports
+    on the non-streaming path even when ``expected_rows`` exceeds the threshold.
+    """
+    command = _csv_export_command()
+    command.query_context.datasource.type = DatasourceType.SEMANTIC_VIEW
+    api = ChartDataRestApi()
+    sent = MagicMock()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+        patch.object(api, "_create_streaming_csv_response") as mock_stream,
+        patch.object(api, "_send_chart_response", return_value=sent),
+    ):
+        response = api._get_data_response(command, expected_rows=380273)
+
+    assert response is sent
+    command.execute.assert_called_once()
+    mock_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "datasource_type,expected",
+    [
+        (DatasourceType.TABLE, True),
+        (DatasourceType.SEMANTIC_VIEW, False),
+    ],
+)
+def test_should_use_streaming_excludes_semantic_view(
+    app: SupersetApp,
+    datasource_type: DatasourceType,
+    expected: bool,
+) -> None:
+    query_context = MagicMock()
+    query_context.result_format = ChartDataResultFormat.CSV
+    query_context.datasource.type = datasource_type
+    query_context.form_data = {"row_limit": 100000}
+    result = {
+        "query_context": query_context,
+        "queries": [{"data": [{"rowcount": 150000}]}],
+    }
+
+    api = ChartDataRestApi()
+    with (
+        app.app_context(),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+    ):
+        assert (
+            api._should_use_streaming(
+                result, form_data={"viz_type": "table", "row_limit": 100000}
+            )
+            is expected
+        )
 
 
 @pytest.mark.parametrize(
