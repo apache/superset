@@ -72,6 +72,46 @@ def test_validate_logs_per_file_failures_as_warning(
 
 @patch.object(_ImportThingsCommand, "_get_uuids", return_value=set())
 @patch("superset.commands.importers.v1.load_configs")
+def test_validate_logs_missing_password_rejection_as_debug(
+    mock_load_configs: Any, mock_get_uuids: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The "must provide a password for a masked field" rejection is an
+    expected, user-recoverable outcome (re-importing without supplying a
+    replacement for a masked secret), not a server-side problem, so it's
+    logged at DEBUG here too, mirroring the overwrite-rejection carve-out."""
+
+    def _load_configs(
+        contents: Any, schemas: Any, passwords: Any, exceptions: Any, *args: Any
+    ) -> dict[str, Any]:
+        exceptions.append(
+            ValidationError(
+                {
+                    "databases/db.yaml": {
+                        "_schema": ["Must provide a password for the database"]
+                    }
+                }
+            )
+        )
+        return {}
+
+    mock_load_configs.side_effect = _load_configs
+
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(CommandInvalidError):
+        _ImportThingsCommand({"metadata.yaml": METADATA}).validate()
+
+    matching = [
+        r
+        for r in caplog.records
+        if "Validation failed for databases/db.yaml" in r.getMessage()
+    ]
+    assert matching, "no matching log record found"
+    assert all(r.levelno == logging.DEBUG for r in matching)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@patch.object(_ImportThingsCommand, "_get_uuids", return_value=set())
+@patch("superset.commands.importers.v1.load_configs")
 def test_validate_logs_non_mapping_errors_as_warning(
     mock_load_configs: Any, mock_get_uuids: Any, caplog: pytest.LogCaptureFixture
 ) -> None:

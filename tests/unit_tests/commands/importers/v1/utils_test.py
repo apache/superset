@@ -502,6 +502,64 @@ class TestLoadConfigs:
         _assert_logged_as_warning(caplog, "Schema validation failed")
 
     @patch("superset.commands.importers.v1.utils.db")
+    def test_missing_password_validation_failure_logged_as_debug(
+        self, mock_db: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The "must provide a password for a masked field" rejection raised
+        by ``ImportV1DatabaseSchema.validate_password`` (a `_schema`-level
+        error) is the expected, user-recoverable outcome of importing a
+        bundle without supplying a replacement value, not a server-side
+        problem. It must be logged at DEBUG, not WARNING, so it doesn't
+        reach error-tracking (e.g. Sentry) as noise."""
+        from marshmallow import fields, Schema, validates_schema
+        from marshmallow.exceptions import ValidationError
+
+        from superset.commands.importers.v1.utils import load_configs
+
+        class _MaskedPasswordSchema(Schema):
+            uuid = fields.UUID(required=True)
+            database_name = fields.String(required=True)
+            sqlalchemy_uri = fields.String(required=True)
+            password = fields.String(required=False, allow_none=True)
+
+            @validates_schema
+            def validate_password(self, data: Any, **kwargs: Any) -> None:
+                if data.get("password") is None:
+                    raise ValidationError("Must provide a password for the database")
+
+        mock_db.session.query.return_value.all.return_value = []
+
+        contents = {
+            "databases/masked.yaml": (
+                "uuid: 6ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c\n"
+                "database_name: masked\n"
+                "sqlalchemy_uri: postgres://XXXXXXXXXX@localhost/db\n"
+            ),
+        }
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.DEBUG)
+        configs = load_configs(
+            contents,
+            {"databases/": _MaskedPasswordSchema()},
+            {},
+            exceptions,
+            {},
+            {},
+            {},
+            {},
+        )
+
+        assert "databases/masked.yaml" not in configs
+        assert len(exceptions) == 1
+        matching = [
+            r for r in caplog.records if "Schema validation failed" in r.getMessage()
+        ]
+        assert matching, "no 'Schema validation failed' log record found"
+        assert all(r.levelno == logging.DEBUG for r in matching)
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    @patch("superset.commands.importers.v1.utils.db")
     def test_uuid_present_loads_successfully(self, mock_db: MagicMock) -> None:
         """Control: a well-formed databases config loads with no exceptions."""
         from marshmallow.exceptions import ValidationError
