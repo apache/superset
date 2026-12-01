@@ -1754,8 +1754,8 @@ class TestRolePermission(SupersetTestCase):
             # LOGIN_TOKEN feature flag is on *and* a resolver is configured, so
             # the surface is closed by default. Contract pinned by
             # tests/unit_tests/security/login_token_test.py.
-            ["SecurityRestApi", "login_token"],
-            ["SecurityRestApi", "login_with_token"],
+            ["LoginTokenRestApi", "login_token"],
+            ["LoginTokenRestApi", "login_with_token"],
             ["SupersetIndexView", "index"],
             ["SupersetIndexView", "patch_flask_locale"],
             ["DatabaseRestApi", "oauth2"],
