@@ -32,9 +32,19 @@ export const FormattingPopover = ({
   metricOnly,
   serverPagination,
   allowAdditionalCondition,
+  showFormattingIcon,
   ...props
 }: FormattingPopoverProps) => {
   const [visible, setVisible] = useState(false);
+  // The popover keeps its content mounted while closed, so remount it on every
+  // open to start from the saved rule instead of the previous edit's state.
+  const [openCycle, setOpenCycle] = useState(0);
+  const handleOpenChange = useCallback((open: boolean) => {
+    if (open) {
+      setOpenCycle(cycle => cycle + 1);
+    }
+    setVisible(open);
+  }, []);
 
   const handleSave = useCallback(
     (newConfig: ConditionalFormattingConfig) => {
@@ -49,6 +59,7 @@ export const FormattingPopover = ({
       title={title}
       content={
         <FormattingPopoverContent
+          key={openCycle}
           onChange={handleSave}
           config={config}
           columns={columns}
@@ -57,10 +68,11 @@ export const FormattingPopover = ({
           metricOnly={metricOnly}
           serverPagination={serverPagination}
           allowAdditionalCondition={allowAdditionalCondition}
+          showFormattingIcon={showFormattingIcon}
         />
       }
       open={visible}
-      onOpenChange={setVisible}
+      onOpenChange={handleOpenChange}
       trigger={['click']}
       overlayStyle={{ width: '450px' }}
       {...props}

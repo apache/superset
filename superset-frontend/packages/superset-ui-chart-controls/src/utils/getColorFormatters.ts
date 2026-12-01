@@ -523,7 +523,7 @@ export const getColorFunction = (
   };
 };
 
-const getRowColorFunction = (
+export const getRowColorFunction = (
   config: ConditionalFormattingConfig,
   data: DataRecord[],
   alpha?: boolean,
@@ -621,7 +621,8 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
           resolvedColorScheme = theme[config.colorScheme] as string;
         }
 
-        if (isConditionComplete(config)) {
+        // A rule without a color (e.g. an icon-only rule) has nothing to paint.
+        if (config.colorScheme !== undefined && isConditionComplete(config)) {
           const column = config.column!;
           const formatter: ColorFormatters[number] = {
             column,
