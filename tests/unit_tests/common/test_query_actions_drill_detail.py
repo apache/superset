@@ -147,8 +147,8 @@ def test_prepare_drill_detail_query_skips_unorderable_first_column(
 
     # every dataset column is still selected...
     assert prepared.columns == ["payload", "campaign", "clicks"]
-    # ...but the unorderable column is never used for ordering
-    assert "payload" not in [column for column, _ in prepared.orderby]
+    # ...but the unorderable column is skipped and the next orderable one is used
+    assert prepared.orderby == [("campaign", True)]
 
 
 def test_prepare_drill_detail_query_orders_by_first_orderable_column() -> None:
