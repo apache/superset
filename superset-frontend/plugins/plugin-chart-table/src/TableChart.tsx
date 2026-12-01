@@ -1219,8 +1219,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               formatter: ColorFormatters[number],
               valueToFormat: any,
             ) => {
-              const formatterResult =
-                formatter.getColorFromValue(valueToFormat);
+              const formatterResult = formatter.getColorFromRow
+                ? formatter.getColorFromRow(row.original)
+                : formatter.getColorFromValue(valueToFormat);
               if (!formatterResult) return;
 
               if (

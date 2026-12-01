@@ -21,7 +21,9 @@ import { ReactNode } from 'react';
 import { PopoverProps } from '@superset-ui/core/components/Popover';
 import {
   Comparator,
+  ConditionJoin,
   ControlComponentProps,
+  FormattingCondition,
   ObjectFormattingEnum,
   BoundUnit,
   PercentDenominator,
@@ -33,7 +35,7 @@ import { type RGBColor } from '@superset-ui/core/components';
 
 export type ConditionalFormattingConfig = {
   operator?: Comparator;
-  targetValue?: number;
+  targetValue?: number | string;
   targetValueLeft?: number;
   targetValueRight?: number;
   column?: string;
