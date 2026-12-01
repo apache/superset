@@ -685,6 +685,14 @@ def execute_sql_statements(  # noqa: C901
                 payload = handle_query_error(ex, query, payload, prefix_message)
                 return payload
 
+        # The cursor still holds the last statement's result metadata, which
+        # some engines need to type columns that ``cursor.description`` reports
+        # ambiguously (e.g. BigQuery arrays). Refine the columns stored on the
+        # query now, before the connection closes.
+        result_columns = db_engine_spec.refine_columns_from_cursor(
+            cursor, result_set.columns
+        )
+
         # A recorded Stop discards results even when an autocommit statement
         # has already changed the target database. It cannot undo those effects.
         if parsed_script.has_mutation() or query.select_as_cta:
@@ -704,7 +712,7 @@ def execute_sql_statements(  # noqa: C901
     query.rows = result_set.size
     query.progress = 100
     query.set_extra_json_key("progress", None)
-    query.set_extra_json_key("columns", result_set.columns)
+    query.set_extra_json_key("columns", result_columns)
     if query.select_as_cta:
         query.select_sql = database.select_star(
             Table(query.tmp_table_name, query.tmp_schema_name),

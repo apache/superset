@@ -1144,7 +1144,10 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         """
         Add the STRUCT members that ``cursor.description`` drops as dotted
         columns, matching what the inspector returns for physical tables.
+        REPEATED columns are typed as arrays first (see
+        ``refine_columns_from_cursor``).
         """
+        columns = cls.refine_columns_from_cursor(cursor, columns)
         schema = cls._get_cursor_schema(cursor)
         if not schema or len(schema) != len(columns):
             return columns
@@ -1154,6 +1157,38 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             expanded.append(col)
             expanded.extend(cls._expand_schema_field(field, col["column_name"], taken))
         return expanded
+
+    @classmethod
+    def refine_columns_from_cursor(
+        cls,
+        cursor: Any,
+        columns: list[ResultSetColumnType],
+    ) -> list[ResultSetColumnType]:
+        """
+        Type REPEATED columns as arrays.
+
+        ``cursor.description`` reports a REPEATED column as its element type
+        (e.g. ``STRING``), so an array would be stored as a scalar and later
+        treated as orderable, filterable as a string, and so on. The result
+        schema keeps the REPEATED mode; the inspector already types physical
+        table columns as ``ARRAY<...>``, so do the same here.
+        """
+        schema = cls._get_cursor_schema(cursor)
+        if not schema or len(schema) != len(columns):
+            return columns
+        return [
+            ResultSetColumnType(
+                {
+                    **col,
+                    "type": f"ARRAY<{field.field_type}>",
+                    "type_generic": None,
+                    "is_dttm": False,
+                }
+            )
+            if field.mode == "REPEATED"
+            else col
+            for col, field in zip(columns, schema, strict=True)
+        ]
 
     @staticmethod
     def _get_cursor_schema(cursor: Any) -> list[Any] | None:
