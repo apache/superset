@@ -46,7 +46,7 @@ jobs:
   backfill-translations:
     name: Backfill translations
     if: github.repository == 'apache/superset'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     timeout-minutes: 240
     permissions:
       contents: write # push the automated backfill branch
