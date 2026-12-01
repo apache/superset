@@ -68,6 +68,10 @@ import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { nanoid } from 'nanoid';
+import {
+  announceDeferred,
+  read as readDeferredWrite,
+} from 'src/core/deferredWrites';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from './dashboardLayout';
 import {
   dashboardInfoChanged,
@@ -583,6 +587,25 @@ export function saveDashboardRequest(
     };
 
     const onUpdateSuccess = (response: JsonObject): JsonObject => {
+      // A write the server accepted without applying. The body carries no
+      // updated dashboard to sync local state from, and what viewers see is
+      // unchanged. `Response.ok` is true for a 202, so without this the
+      // success path below reads a `result` that is not there.
+      const deferred = readDeferredWrite(response);
+      if (deferred) {
+        dispatch(saveDashboardFinished());
+        // Held, not lost: whoever deferred the write has the work. Leaving
+        // the dashboard dirty invites a second save, which is a second held
+        // write for the same edit.
+        dispatch(setUnsavedChanges(false));
+        // The holder's own sentence. Only they know what happens next.
+        dispatch(addSuccessToast(deferred.message));
+        dispatch(setOverrideConfirm(undefined));
+        // Said last, once the state above is settled: a listener reads the
+        // store, so announcing mid-sequence publishes a half-applied state.
+        announceDeferred(deferred);
+        return response;
+      }
       const updatedDashboard = (response.json as JsonObject)
         .result as JsonObject;
       const lastModifiedTime = (response.json as JsonObject)

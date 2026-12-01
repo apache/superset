@@ -41,6 +41,8 @@ import {
   saveFaveStar,
   savePublished,
   addSliceToDashboard,
+  SET_UNSAVED_CHANGES,
+  SAVE_DASHBOARD_FINISHED,
 } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
@@ -61,6 +63,7 @@ import mockDashboardData from 'spec/fixtures/mockDashboardData';
 import { getCrossFiltersConfiguration } from 'src/dashboard/util/crossFilters';
 import type { RootState } from 'src/dashboard/types';
 import { navigateTo, navigateWithState } from 'src/utils/navigationUtils';
+import { onDeferred } from 'src/core/deferredWrites';
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
@@ -1435,3 +1438,133 @@ test.each([
     );
   },
 );
+
+// A write the server accepted without applying answers 202 with no `result`.
+// These tests are flat rather than nested in a `describe`, matching the rest
+// of this file.
+const DEFERRED_PUT = {
+  response: { status: 202 },
+  json: {
+    deferred: true,
+    message: 'Changes saved. Viewers still see the live version.',
+    id: 21,
+    count: 1,
+  },
+} as unknown as JsonResponse;
+
+test('a deferred dashboard save does not apply the response it did not get', async () => {
+  const { getState, dispatch } = setup();
+  putStub.mockResolvedValue(DEFERRED_PUT);
+  // This module mock is shared across the file and is not reset between
+  // tests, so an earlier save's redirect would read as this one's.
+  (navigateWithState as jest.Mock).mockClear();
+
+  // The bug this guards: `result` is absent on a 202, so the success path
+  // read `undefined.json_metadata` and the save threw.
+  await expect(
+    saveDashboardRequest(
+      newDashboardData,
+      1,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState),
+  ).resolves.not.toThrow();
+
+  const types = dispatch.mock.calls.map(([action]: [{ type?: string }]) =>
+    typeof action === 'object' && action ? action.type : undefined,
+  );
+  expect(types).not.toContain('SET_DASHBOARD_METADATA');
+  expect(navigateWithState).not.toHaveBeenCalled();
+});
+
+test('a deferred dashboard save shows the holder\'s sentence, not "saved"', async () => {
+  const { getState, dispatch } = setup();
+  putStub.mockResolvedValue(DEFERRED_PUT);
+
+  await saveDashboardRequest(
+    newDashboardData,
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({
+        toastType: ToastType.Success,
+        text: 'Changes saved. Viewers still see the live version.',
+      }),
+    }),
+  );
+  const texts = dispatch.mock.calls
+    .map(([action]: [{ payload?: { text?: string } }]) => action?.payload?.text)
+    .filter(Boolean);
+  expect(texts).not.toContain('This dashboard was saved successfully.');
+});
+
+test('a deferred dashboard save settles the editor instead of leaving it dirty', async () => {
+  const { getState, dispatch } = setup();
+  putStub.mockResolvedValue(DEFERRED_PUT);
+
+  await saveDashboardRequest(
+    newDashboardData,
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(dispatch, getState);
+
+  // Held, not lost. A dashboard left dirty invites a second save, which is a
+  // second held write for the same edit.
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_UNSAVED_CHANGES,
+    payload: { hasUnsavedChanges: false },
+  });
+  expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+});
+
+test('a deferred dashboard save is announced to listening surfaces', async () => {
+  const { getState, dispatch } = setup();
+  putStub.mockResolvedValue(DEFERRED_PUT);
+  const heard: unknown[] = [];
+  const subscription = onDeferred(write => heard.push(write));
+
+  await saveDashboardRequest(
+    newDashboardData,
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(dispatch, getState);
+  subscription.dispose();
+
+  // Without this nothing watching the page learns the write was held, so a
+  // surface showing the author their own draft never re-reads.
+  expect(heard).toEqual([
+    {
+      message: 'Changes saved. Viewers still see the live version.',
+      reference: { id: 21 },
+      count: 1,
+    },
+  ]);
+});
+
+test('an applied dashboard save is unaffected by the deferred-write guard', async () => {
+  const { getState, dispatch } = setup();
+  putStub.mockResolvedValue({
+    json: {
+      result: { ...mockDashboardData, json_metadata: '{}' },
+      last_modified_time: 0,
+    },
+  } as unknown as JsonResponse);
+
+  await saveDashboardRequest(
+    newDashboardData,
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({
+        text: 'This dashboard was saved successfully.',
+      }),
+    }),
+  );
+});

@@ -275,7 +275,7 @@ export function useDeferral(
  * what happens next. The fallback is the host's, and deliberately says only
  * what the host can be sure of.
  */
-const read: api.DeferredWriteReader = response => {
+export const read: api.DeferredWriteReader = response => {
   if (!isDeferredWrite(response)) {
     return null;
   }
