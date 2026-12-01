@@ -144,7 +144,7 @@ def test_oauth2_callback_redacts_exchange_exception_from_all_logs(
         "client_secret": "client-secret",
     }
     database.db_engine_spec.get_oauth2_token.side_effect = HTTPError(
-        "provider-payload-sentinel"
+        "provider-payload-sentinel", response=mocker.MagicMock(status_code=400)
     )
     mocker.patch.object(
         DatabaseUserOAuth2TokensDAO,
