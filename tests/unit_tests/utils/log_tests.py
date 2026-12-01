@@ -1563,3 +1563,95 @@ def test_every_secret_bearing_database_field_is_masked(app_context: None) -> Non
 
     unmasked = _unmasked_paths(sorted(set(candidates) - set(_NOT_SECRET_FIELDS)))
     assert not unmasked, unmasked
+
+
+# --- Request fields that hold JSON text or a secret under a plain name --------------
+
+_MARKER = "REVIEW-ONLY"
+
+
+def _logged_outputs(
+    mocker: MockerFixture,
+    route: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    form: dict[str, str] | None = None,
+    expect_route: bool = True,
+) -> tuple[str, str]:
+    """
+    What an event logger's ``log`` receives and what ``DBEventLogger`` persists for
+    one request, each as text, so a test can look for a value in either.
+    """
+    sent = json.dumps(json_body) if json_body is not None else json.dumps(form)
+    assert _MARKER in sent  # the request really carries the value looked for
+    seen: dict[str, Any] = {}
+
+    class CapturingEventLogger(AbstractEventLogger):
+        def log(self, *args: Any, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+    saved = _capture_rows(mocker)
+    for logger_class in (CapturingEventLogger, DBEventLogger):
+        with current_app.test_request_context(
+            route, method="POST", json=json_body, data=form
+        ):
+            logger_class().log_with_context(action="probe", log_to_statsd=False)
+    received = json.dumps(seen, default=str)
+    persisted = _persisted(saved)
+    if expect_route:
+        assert route in received
+        assert route in persisted
+    return received, persisted
+
+
+@pytest.mark.parametrize("field", ["engine_params", "metadata_params"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        # unfinished text, as the Engine Parameters box keeps it mid-edit
+        '{"connect_args":{"password":"REVIEW-ONLY"}',
+        "not json REVIEW-ONLY",
+        '["REVIEW-ONLY"]',
+    ],
+)
+def test_log_with_context_masks_unparseable_json_text_in_extra(
+    app_context: None, mocker: MockerFixture, field: str, text: str
+) -> None:
+    body = {"engine": "postgresql", "extra": json.dumps({field: text})}
+    received, persisted = _logged_outputs(mocker, "/api/v1/database/", json_body=body)
+    assert _MARKER not in received
+    assert _MARKER not in persisted
+
+
+@pytest.mark.parametrize("field", ["engine_params", "metadata_params"])
+def test_log_with_context_redacts_json_text_in_extra_structurally(
+    app_context: None, mocker: MockerFixture, field: str
+) -> None:
+    text = json.dumps({"connect_args": {"password": _MARKER}, "pool_size": 5})
+    body = {"engine": "postgresql", "extra": json.dumps({field: text})}
+    received, persisted = _logged_outputs(mocker, "/api/v1/database/", json_body=body)
+    for output in (received, persisted):
+        assert _MARKER not in output
+        assert "pool_size" in output
+
+
+def test_redact_request_payload_masks_json_text_fields_in_extra() -> None:
+    unfinished = '{"connect_args":{"password":"REVIEW-ONLY"}'
+    for field in ("engine_params", "metadata_params"):
+        redacted = log_module.redact_request_payload(
+            {"extra": json.dumps({field: unfinished, "cost_estimate_enabled": True})}
+        )
+        assert json.loads(redacted["extra"]) == {
+            field: _M,
+            "cost_estimate_enabled": True,
+        }
+    # an object keeps its shape, with the secrets inside it masked
+    assert log_module.redact_request_payload(
+        {"extra": json.dumps({"engine_params": {"connect_args": {"password": "x"}}})}
+    ) == {"extra": json.dumps({"engine_params": {"connect_args": {"password": _M}}})}
+    # an empty value holds nothing to hide
+    assert json.loads(
+        log_module.redact_request_payload({"extra": json.dumps({"engine_params": ""})})[
+            "extra"
+        ]
+    ) == {"engine_params": ""}

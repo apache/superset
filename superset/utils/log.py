@@ -197,6 +197,11 @@ REDACTION_MASK = "X" * 10
 # JSON-string fields whose every leaf is a secret by construction.
 _ENCRYPTED_JSON_KEYS = frozenset({"encrypted_extra", "masked_encrypted_extra"})
 
+# Fields whose value is a JSON object or the text of one: ``engine_params`` and
+# ``metadata_params`` inside ``extra``, which the database dialog keeps as text
+# while it is being edited.
+_JSON_TEXT_KEYS = frozenset({"engine_params", "metadata_params"})
+
 # Empty values hold nothing to hide and are left as they are.
 _EMPTY_VALUES: tuple[Any, ...] = (None, "", {}, [])
 
@@ -286,6 +291,20 @@ def _redact_json_string(value: Any, *, all_leaves: bool, depth: int = 0) -> Any:
     return json.dumps(redacted)
 
 
+def _redact_json_text(value: Any, depth: int) -> Any:
+    """
+    Redact a field that holds a JSON object or the text of one.
+
+    An object keeps its shape. Text is parsed and redacted like ``extra``, and text
+    that does not parse to an object (an edit in progress, say) is masked whole.
+    """
+    if value in _EMPTY_VALUES:
+        return value
+    if isinstance(value, (dict, list, tuple)):
+        return _redact_value(value, depth)
+    return _redact_json_string(value, all_leaves=False, depth=depth)
+
+
 def _redact_parameters(parameters: Any, depth: int = 0) -> Any:
     """
     Mask a database form's ``parameters``, whose values build the connection URI.
@@ -322,6 +341,8 @@ def _redact_field(name: Any, item: Any, depth: int) -> Any:
         return _redact_json_string(item, all_leaves=False, depth=depth)
     if name in _ENCRYPTED_JSON_KEYS:
         return _redact_json_string(item, all_leaves=True, depth=depth)
+    if name in _JSON_TEXT_KEYS:
+        return _redact_json_text(item, depth)
     if name == "connect_args" and item not in _EMPTY_VALUES:
         return _mask_leaves(item, depth)
     if name in SENSITIVE_PAYLOAD_KEYS and item not in _EMPTY_VALUES:
