@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import TYPE_CHECKING
+import re
+from typing import Any, TYPE_CHECKING
 
 from sqlalchemy import text
 from sqlalchemy.engine.reflection import Inspector
@@ -23,7 +24,13 @@ from sqlalchemy.engine.reflection import Inspector
 from superset.db_engine_specs.base import BaseEngineSpec
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import Dialect
     from superset.models.core import Database
+    from superset.sql.parse import Table
+    from superset.superset_typing import ResultSetColumnType
+
+
+SYSTEM_SCHEMAS = {"INFORMATION_SCHEMA", "SPANNER_SYS"}
 
 
 class SpannerEngineSpec(BaseEngineSpec):
@@ -42,7 +49,7 @@ class SpannerEngineSpec(BaseEngineSpec):
         schema: str | None,
     ) -> set[str]:
         """List built-in views from Spanner's metadata inventory."""
-        if schema not in {"INFORMATION_SCHEMA", "SPANNER_SYS"}:
+        if schema not in SYSTEM_SCHEMAS:
             return super().get_view_names(database, inspector, schema)
 
         statement = text(
@@ -54,3 +61,81 @@ class SpannerEngineSpec(BaseEngineSpec):
                 return set(connection.execute(statement, {"schema": schema}).scalars())
         except Exception as ex:
                 raise cls.get_dbapi_mapped_exception(ex) from ex
+
+    @classmethod
+    def get_datatype(cls, type_code: Any) -> str | None:
+        """Translate the integer Spanner DB-API type codes to native names."""
+        if not isinstance(type_code, int):
+            return super().get_datatype(type_code)
+
+        from google.cloud.spanner_v1.types import TypeCode
+
+        try:
+            native_type = TypeCode(type_code)
+        except ValueError:
+            return None
+        return native_type.name if native_type != TypeCode.TYPE_CODE_UNSPECIFIED else None
+
+    @classmethod
+    def get_columns(
+        cls,
+        inspector: Inspector,
+        table: "Table",
+        options: dict[str, Any] | None = None,
+    ) -> list["ResultSetColumnType"]:
+        """Read result metadata when a system view is missing from column reflection."""
+        schema = table.schema
+        if schema in SYSTEM_SCHEMAS and not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", table.table
+        ):
+            return []
+
+        columns = super().get_columns(inspector, table, options)
+        if columns or schema is None or schema not in SYSTEM_SCHEMAS:
+            return columns
+
+        quote = inspector.engine.dialect.identifier_preparer.quote_identifier
+        query = f"SELECT * FROM {quote(schema)}.{quote(table.table)} LIMIT 0"
+        try:
+            with inspector.engine.connect() as connection:
+                with connection.exec_driver_sql(query) as result:
+                    if result.cursor is not None:
+                        for name, type_code, *_ in result.cursor.description or ():
+                            native_type = cls.get_datatype(type_code)
+                            spec = cls.get_column_spec(native_type)
+                            columns.append(
+                                {
+                                    "name": name,
+                                    "column_name": name,
+                                    "type": native_type,
+                                    "is_dttm": spec.is_dttm if spec else None,
+                                    "type_generic": spec.generic_type if spec else None,
+                                }
+                            )
+        except Exception as ex:
+            raise cls.get_dbapi_mapped_exception(ex) from ex
+        return columns
+
+    @classmethod
+    def select_star(
+        cls,
+        database: "Database",
+        table: "Table",
+        dialect: "Dialect",
+        limit: int = 100,
+        show_cols: bool = False,
+        indent: bool = True,
+        latest_partition: bool = True,
+        cols: list["ResultSetColumnType"] | None = None,
+    ) -> str:
+        """Preserve separately quoted schema and view names in system previews."""
+        return super().select_star(
+            database,
+            table,
+            dialect,
+            limit=limit,
+            show_cols=show_cols,
+            indent=indent and table.schema not in SYSTEM_SCHEMAS,
+            latest_partition=latest_partition,
+            cols=cols,
+        )
