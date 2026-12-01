@@ -361,6 +361,13 @@ def _prepare_drill_detail_query(
     # Order by the first orderable column so paging is deterministic; some
     # engines (e.g. MSSQL) require an ORDER BY when paging with an OFFSET.
     query_obj.orderby = [(orderable_cols[0], True)] if orderable_cols else []
+    if not orderable_cols:
+        # Without any ordering, engines that reject OFFSET paging unordered
+        # (e.g. SQL Server) need a placeholder ORDER BY. Mark the query so
+        # query generation can apply the engine's fallback. The shallow copy
+        # above shares the extras dict with the original query object, so
+        # build a new dict instead of mutating in place.
+        query_obj.extras = {**(query_obj.extras or {}), "offset_order_fallback": True}
     return query_obj
 
 

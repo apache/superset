@@ -289,3 +289,41 @@ def test_prepare_drill_detail_query_omits_offset_fallback_when_ordered() -> None
 
     assert prepared.orderby == [("campaign", True)]
     assert "offset_order_fallback" not in prepared.extras
+
+
+def test_drill_detail_offset_query_on_sql_server_without_orderable_column(
+    app_context: None,
+) -> None:
+    """
+    End to end through query preparation and SQL generation: a SQL Server dataset
+    with no orderable column pages with a placeholder ORDER BY instead of failing
+    to compile, and never orders by an unorderable column.
+    """
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    database = Database(
+        database_name="mssql_db",
+        sqlalchemy_uri="mssql+pymssql://user:password@host:1433/db",
+    )
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="payload", type="XML"),
+            TableColumn(column_name="notes", type="UNKNOWN"),
+        ],
+    )
+    query_context = MagicMock()
+    query_context.datasource = table
+    query_obj = QueryObject(
+        columns=["payload"], metrics=["count"], row_limit=5, row_offset=10
+    )
+
+    prepared = _prepare_drill_detail_query(query_context, query_obj)
+    sql = table.get_query_str_extended(prepared.to_dict()).sql
+
+    assert "ORDER BY (SELECT NULL)" in sql
+    assert "ORDER BY payload" not in sql

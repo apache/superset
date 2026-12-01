@@ -8355,6 +8355,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if row_limit and not use_grouping_sets:
             qry = qry.limit(row_limit)
         if row_offset and self.database.db_engine_spec.supports_offset:
+            if (
+                not orderby_exprs
+                and extras.get("offset_order_fallback")
+                and (fallback := db_engine_spec.offset_order_by_fallback)
+            ):
+                # System-authored query with nothing orderable (see the
+                # drill-detail query action): engines that reject OFFSET
+                # without an ORDER BY get a placeholder that imposes no order.
+                qry = qry.order_by(literal_column(fallback))
             qry = qry.offset(row_offset)
 
         if series_limit and groupby_series_columns:
