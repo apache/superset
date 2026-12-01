@@ -2030,11 +2030,15 @@ def csv_read_options(csv_export_config: dict[str, Any]) -> dict[str, Any]:
     ``QueryContextProcessor.get_data`` writes the CSV with every ``CSV_EXPORT``
     key. A configured quote character has to be read with the same character, or
     a quoted cell holding the separator splits. ``QUOTE_NONE`` quotes nothing,
-    and ``df_to_escaped_csv`` escapes the separator with a backslash instead, so
-    the reader quotes nothing either and takes the backslash as an escape.
+    and ``df_to_escaped_csv`` escapes the separator instead, so the reader quotes
+    nothing either and takes the configured ``escapechar``, or a backslash, as an
+    escape.
     """
     if csv_export_config.get("quoting") == QUOTE_NONE:
-        return {"quoting": QUOTE_NONE, "escapechar": "\\"}
+        return {
+            "quoting": QUOTE_NONE,
+            "escapechar": csv_export_config.get("escapechar") or "\\",
+        }
     return {"quotechar": csv_export_config.get("quotechar", '"')}
 
 

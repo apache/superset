@@ -6855,6 +6855,7 @@ def test_csv_export_quoting_survives_post_processing(
     query = apply_client_processing(result, form_data)["queries"][0]
 
     rows = list(csv.reader(StringIO(query["data"]), **dialect))
+    assert rows[0] == (["name", "amount"] if viz_type == "table" else ["", "amount"])
     assert dict(rows[1:]) == dict(zip(names, ["1", "2", "3", "4"], strict=True))
 
 
