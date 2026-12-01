@@ -209,3 +209,14 @@ def test_create_physical_spanner_dataset_checks_system_views(
         database=database, table=table, allow_editorship=False
     )
 
+
+def test_spanner_get_system_view_names_maps_query_errors() -> None:
+    """A failed system-schema query surfaces as the mapped DBAPI exception."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+
+    inspector = MagicMock()
+    connection = inspector.engine.connect.return_value.__enter__.return_value
+    connection.execute.side_effect = RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        SpannerEngineSpec.get_view_names(MagicMock(), inspector, "INFORMATION_SCHEMA")
