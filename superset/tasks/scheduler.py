@@ -237,6 +237,10 @@ def prune_query(
     stats_logger: BaseStatsLogger = current_app.config["STATS_LOGGER"]
     stats_logger.incr("prune_query")
 
+    if retention_period_days is None:
+        logger.warning("No retention_period_days configured for prune_query; skipping")
+        return
+
     try:
         QueryPruneCommand(retention_period_days).run()
     except CommandException as ex:
@@ -253,6 +257,10 @@ def prune_logs(
     stats_logger: BaseStatsLogger = current_app.config["STATS_LOGGER"]
     stats_logger.incr("prune_logs")
 
+    if retention_period_days is None:
+        logger.warning("No retention_period_days configured for prune_logs; skipping")
+        return
+
     try:
         LogPruneCommand(retention_period_days, max_rows_per_run).run()
     except CommandException as ex:
@@ -268,6 +276,10 @@ def prune_tasks(
 ) -> None:
     stats_logger: BaseStatsLogger = current_app.config["STATS_LOGGER"]
     stats_logger.incr("prune_tasks")
+
+    if retention_period_days is None:
+        logger.warning("No retention_period_days configured for prune_tasks; skipping")
+        return
 
     try:
         TaskPruneCommand(retention_period_days, max_rows_per_run).run()
