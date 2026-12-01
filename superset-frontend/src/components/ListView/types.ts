@@ -48,6 +48,17 @@ export interface ListViewFilter {
   toolTipDescription?: string;
   urlDisplay?: string;
   operator?: ListViewFilterOperator;
+  /**
+   * How the filter is presented in the filter bar:
+   * - `search`: the list's global search box, always visible ahead of the
+   *   pills. Use at most one per list, with an all-text `operator` that the
+   *   API resolves to a server-defined set of columns, and name those columns
+   *   in `toolTipDescription`. Any further `search` filter renders like `text`.
+   * - `text`: a free-text condition on a single field, rendered as a pill
+   *   labelled with `Header` that opens a text input.
+   * - `select`, `datetime_range`, `numerical_range`: pills opening an option
+   *   list, a date range picker or a min/max pair.
+   */
   input?:
     | 'text'
     | 'textarea'
@@ -74,6 +85,8 @@ export interface ListViewFilter {
   popupStyle?: React.CSSProperties;
   autoComplete?: string;
   inputName?: string;
+  /** Placeholder of a `search` or `text` input. */
+  placeholder?: string;
 }
 
 export type ListViewFilters = ListViewFilter[];
@@ -128,6 +141,10 @@ export enum ListViewFilterOperator {
   AllText = 'all_text',
   ChartAllText = 'chart_all_text',
   CanvasAllText = 'canvas_all_text',
+  UserAllText = 'user_all_text',
+  UserRegistrationAllText = 'user_registration_all_text',
+  GroupAllText = 'group_all_text',
+  RlsAllText = 'rls_all_text',
   ChartDatasource = 'chart_datasource',
   DatasetIsNullOrEmpty = 'dataset_is_null_or_empty',
   Between = 'between',

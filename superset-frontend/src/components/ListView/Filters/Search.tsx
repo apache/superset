@@ -19,6 +19,7 @@
 import {
   forwardRef,
   useImperativeHandle,
+  useRef,
   useState,
   useEffect,
   RefObject,
@@ -33,6 +34,7 @@ import {
   FormLabel,
   Icons,
   Flex,
+  type InputRef,
 } from '@superset-ui/core/components';
 import type { BaseFilter, FilterHandler } from './types';
 import { FilterContainer } from './Base';
@@ -44,6 +46,8 @@ interface SearchHeaderProps extends BaseFilter {
   name: string;
   toolTipDescription: string | undefined;
   autoComplete?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
 }
 
 function SearchFilter(
@@ -54,14 +58,26 @@ function SearchFilter(
     toolTipDescription,
     onSubmit,
     autoComplete = 'off',
+    placeholder,
+    autoFocus,
   }: SearchHeaderProps,
   ref: RefObject<FilterHandler>,
 ) {
   const theme = useTheme();
+  const inputRef = useRef<InputRef>(null);
   const [value, setValue] = useState(initialValue || '');
   useEffect(() => {
     setValue(initialValue || '');
   }, [initialValue]);
+  // Inside a filter popup the input mounts before the popup is positioned,
+  // so focus it a beat later and without scrolling to where it started.
+  useEffect(() => {
+    if (!autoFocus) return undefined;
+    const timeoutId = setTimeout(() => {
+      inputRef.current?.focus({ preventScroll: true });
+    }, 100);
+    return () => clearTimeout(timeoutId);
+  }, [autoFocus]);
   const handleSubmit = () => {
     if (value) {
       onSubmit(value.trim());
@@ -91,13 +107,15 @@ function SearchFilter(
     >
       <Flex>
         <FormLabel>{Header}</FormLabel>
-        {toolTipDescription && <InfoTooltip tooltip={toolTipDescription} />}
       </Flex>
       <Input
         allowClear
         data-test="filters-search"
-        placeholder={t('Type a value')}
+        // The filter bar hides the visible label, so name the input directly.
+        aria-label={Header}
+        placeholder={placeholder ?? t('Type a value')}
         autoComplete={autoComplete}
+        ref={inputRef}
         name={name}
         value={value}
         onChange={handleChange}
@@ -105,6 +123,13 @@ function SearchFilter(
         onBlur={handleSubmit}
         prefix={
           <Icons.SearchOutlined iconColor={theme.colorIcon} iconSize="l" />
+        }
+        // Inside the input so it stays visible when the label is hidden: it
+        // is where a search spanning several fields says which ones.
+        suffix={
+          toolTipDescription ? (
+            <InfoTooltip tooltip={toolTipDescription} placement="bottom" />
+          ) : undefined
         }
       />
     </FilterContainer>

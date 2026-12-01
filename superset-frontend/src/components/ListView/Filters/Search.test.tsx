@@ -228,3 +228,47 @@ test('handles programmatic value changes through clearFilter', async () => {
     expect(mockOnSubmit).toHaveBeenCalledWith('');
   });
 });
+
+test('names the input after its header, since the filter bar hides the label', () => {
+  setup();
+  expect(
+    screen.getByRole('textbox', { name: 'Search Header' }),
+  ).toBeInTheDocument();
+});
+
+test('uses the configured placeholder instead of the generic one', () => {
+  setup({ placeholder: 'Search users' });
+  expect(screen.getByPlaceholderText('Search users')).toBeInTheDocument();
+  expect(screen.queryByPlaceholderText('Type a value')).not.toBeInTheDocument();
+});
+
+test('shows the description inside the input, where a hidden label cannot take it', async () => {
+  setup({ toolTipDescription: 'Searches name and email' });
+  const icon = screen.getByTestId('info-tooltip-icon');
+  expect(
+    screen.getByRole('textbox', { name: 'Search Header' }).parentElement,
+  ).toContainElement(icon);
+
+  await userEvent.hover(icon);
+  expect(
+    await screen.findByText('Searches name and email'),
+  ).toBeInTheDocument();
+});
+
+test('focuses the input when autoFocus is set', async () => {
+  setup({ autoFocus: true });
+  await waitFor(() =>
+    expect(
+      screen.getByRole('textbox', { name: 'Search Header' }),
+    ).toHaveFocus(),
+  );
+});
+
+test('does not take focus by default', async () => {
+  setup();
+  // Outlast the delayed focus used for autoFocus.
+  await new Promise(resolve => setTimeout(resolve, 150));
+  expect(
+    screen.getByRole('textbox', { name: 'Search Header' }),
+  ).not.toHaveFocus();
+});

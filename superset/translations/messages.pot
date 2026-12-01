@@ -13138,13 +13138,22 @@ msgstr ""
 msgid "Search editors"
 msgstr ""
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr ""
 
 msgid "Search metrics by key or label"
 msgstr ""
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
+msgstr ""
+
+msgid "Search users"
 msgstr ""
 
 msgid "Search viewers"
@@ -13154,6 +13163,18 @@ msgid "Search..."
 msgstr ""
 
 msgid "Searches all text fields: Name, Description, Database & Schema"
+msgstr ""
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"

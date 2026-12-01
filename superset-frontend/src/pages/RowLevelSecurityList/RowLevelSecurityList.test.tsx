@@ -222,14 +222,31 @@ test('renders a "Rule" button to add a rule in bulk action', async () => {
 test('renders filter options', async () => {
   await renderAndWait();
 
-  // Compact filter UI: only the first search filter renders (Name),
-  // subsequent search filters (Group Key) are hidden — one search box per page.
-  const searchFilters = screen.queryAllByTestId('filters-search');
-  expect(searchFilters).toHaveLength(1);
+  // One global search box covers name, description, group key and clause.
+  expect(screen.queryAllByTestId('filters-search')).toHaveLength(1);
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
+    'placeholder',
+    'Search rules',
+  );
 
   // Select filters render as compact pill buttons (Filter Type, Subject, Modified by)
   const selectContainers = screen.queryAllByTestId('select-filter-container');
   expect(selectContainers).toHaveLength(3);
+});
+
+test('global search asks the server to match any rule text column', async () => {
+  await renderAndWait();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    'region{Enter}',
+  );
+
+  await waitFor(() =>
+    expect(getLatestRuleApiCall()?.query.filters).toEqual([
+      { col: 'name', opr: 'rls_all_text', value: 'region' },
+    ]),
+  );
 });
 
 test('selecting Subject filter encodes rel_m_m subjects in API call', async () => {

@@ -310,12 +310,16 @@ function RowLevelSecurityList(props: RLSProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Name'),
+        Header: t('Search'),
         key: 'search',
         id: 'name',
         input: 'search',
-        operator: FilterOperator.StartsWith,
+        operator: FilterOperator.RlsAllText,
         inputName: 'rls_list_search',
+        placeholder: t('Search rules'),
+        toolTipDescription: t(
+          'Searches name, description, group key and clause',
+        ),
       },
       {
         Header: t('Filter Type'),
@@ -349,13 +353,6 @@ function RowLevelSecurityList(props: RLSProps) {
         optionFilterProps: SUBJECT_OPTION_FILTER_PROPS,
         paginate: true,
         popupStyle: { minWidth: WIDER_DROPDOWN_WIDTH },
-      },
-      {
-        Header: t('Group Key'),
-        key: 'search',
-        id: 'group_key',
-        input: 'search',
-        operator: FilterOperator.StartsWith,
       },
       {
         Header: t('Modified by'),
