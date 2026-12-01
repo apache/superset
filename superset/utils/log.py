@@ -315,9 +315,11 @@ def _redact_events_field(value: Any, depth: int) -> Any:
     """
     Redact an ``events`` field that is logged as it is, not exploded into records.
 
-    JSON text (UTF-8 bytes included), a list of objects or an object is redacted by
-    key and keeps its type. Anything else, text that does not parse and a list that
-    holds more than objects included, is masked whole.
+    JSON text, UTF-8 ``bytes`` or ``bytearray``, a list of objects or an object is
+    redacted by key. Text stays text, and a list or an object keeps its type. Bytes
+    and bytearray are decoded, so they come back as JSON text (``str``), not as bytes.
+    Anything else, text that does not parse and a list that holds more than objects
+    included, is masked whole.
     """
     if value in _EMPTY_VALUES:
         return value
