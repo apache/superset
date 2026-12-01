@@ -59,6 +59,7 @@ export enum LocalStorageKeys {
   CommonResizableSidebarWidths = 'common__resizable_sidebar_widths',
   ChatState = 'chat__state',
   LastArchivedType = 'archive__last_type',
+  CanvasEditBannerDismissed = 'canvas__edit_banner_dismissed',
 }
 
 export type LocalStorageValues = {
@@ -82,6 +83,7 @@ export type LocalStorageValues = {
   dashboard__editor_show_only_my_charts: boolean;
   common__resizable_sidebar_widths: Record<string, number>;
   chat__state: { open: boolean; mode: string };
+  canvas__edit_banner_dismissed: Record<string, boolean>;
 };
 
 /*

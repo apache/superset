@@ -22,6 +22,7 @@ import type { ScopeKind } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { Button, EmptyState } from '@superset-ui/core/components';
+import type { MenuItem } from '@superset-ui/core/components/Menu';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { chat, useChat } from 'src/core';
 import { LOG_ACTIONS_CANVAS_CHAT_PANEL } from 'src/logger/LogUtils';
@@ -74,6 +75,8 @@ interface CanvasBodyProps {
    * lift all of that into the page, the page lends this a node in its header.
    */
   toolbarSlot?: HTMLElement | null;
+  /** The page's own entries for the header's `…` menu while viewing. */
+  menuItems?: MenuItem[];
   /**
    * What the page knows about the canvas, for telling extensions which one is
    * open. Left out while the page has nothing current to say.
@@ -115,6 +118,7 @@ export default function CanvasBody({
   onDraftClosed,
   isEmpty,
   toolbarSlot,
+  menuItems,
   active,
 }: CanvasBodyProps) {
   const layout = useCanvasLayout(canvasId, result, reload, draftToken);
@@ -206,6 +210,10 @@ export default function CanvasBody({
       history={history}
       actions={actions}
       starting={starting}
+      changes={layout.changes ?? result.changes}
+      empty={layout.empty ?? result.empty}
+      titles={result.titles}
+      menuItems={menuItems}
     />
   );
   return (
@@ -234,16 +242,7 @@ export default function CanvasBody({
           }
         />
       )}
-      {draftToken && !draftGone && (
-        <DraftBanner
-          history={history}
-          actions={actions}
-          saving={layout.saving}
-          changes={layout.changes ?? result.changes}
-          empty={layout.empty ?? result.empty}
-          titles={result.titles}
-        />
-      )}
+      {draftToken && !draftGone && <DraftBanner />}
       {isEmpty ? (
         <EmptyState
           size="medium"

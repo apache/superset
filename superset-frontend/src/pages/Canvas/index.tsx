@@ -29,12 +29,12 @@ import { css, styled } from '@apache-superset/core/theme';
 import type { ScopeKind } from 'src/core/canvas/types';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import {
-  Button,
   CertifiedBadge,
   EmptyState,
-  Icons,
   Loading,
+  Tag,
 } from '@superset-ui/core/components';
+import type { MenuItem } from '@superset-ui/core/components/Menu';
 import { chat, setActiveCanvas, useChat } from 'src/core';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
@@ -66,7 +66,7 @@ registerBuiltinRenderers();
 
 const Page = styled.div`
   ${({ theme }) => css`
-    padding: ${theme.sizeUnit * 4}px;
+    padding: ${theme.sizeUnit * 6}px;
     display: flex;
     flex-direction: column;
     gap: ${theme.sizeUnit * 4}px;
@@ -76,7 +76,7 @@ const Page = styled.div`
 const Header = styled.header`
   ${({ theme }) => css`
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: ${theme.sizeUnit * 2}px;
   `}
@@ -95,8 +95,11 @@ const TitleRow = styled.div`
   ${({ theme }) => css`
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: ${theme.sizeUnit * 2}px;
+
+    .ant-tag {
+      margin: 0;
+    }
   `}
 `;
 
@@ -294,6 +297,22 @@ function CanvasContent({ id }: { id: number }) {
     return result;
   };
   const certifiedBy = metadata.result?.certified_by;
+  const editing =
+    Boolean(draft.token) &&
+    !(state.draftToken === draft.token && state.refreshFailed === 'gone');
+  const menuItems: MenuItem[] = history.versions
+    ? [
+        {
+          key: 'version-history',
+          label: (
+            <span data-test="canvas-version-history-button">
+              {t('Version history')}
+            </span>
+          ),
+          onClick: () => setHistoryOpen(open => !open),
+        },
+      ]
+    : [];
   return (
     <CrudThemeProvider theme={metadata.result?.theme}>
       <Page data-test="canvas-page">
@@ -313,16 +332,10 @@ function CanvasContent({ id }: { id: number }) {
                 )}
                 {title}
               </Title>
-              {history.versions && (
-                <Button
-                  buttonStyle="tertiary"
-                  buttonSize="small"
-                  icon={<Icons.HistoryOutlined />}
-                  onClick={() => setHistoryOpen(open => !open)}
-                  data-test="canvas-version-history-button"
-                >
-                  {t('Version history')}
-                </Button>
+              {editing && (
+                <Tag color="processing" data-test="canvas-editing-tag">
+                  {t('Editing')}
+                </Tag>
               )}
             </TitleRow>
             {metadata.result?.description && (
@@ -356,6 +369,7 @@ function CanvasContent({ id }: { id: number }) {
           onDraftClosed={draft.clear}
           isEmpty={isEmpty}
           toolbarSlot={toolbarSlot}
+          menuItems={menuItems}
           versionUuid={preview?._version.version_uuid}
           active={active}
         />
