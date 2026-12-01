@@ -20,7 +20,7 @@ Global search on the admin list endpoints, through FAB's list route.
 These pin what the filter classes cannot on their own: the search is AND-ed
 with the other filters of the request and with the API's ``base_filters``,
 it pages and counts over every match, and a client cannot aim it at a
-column or operator the API does not offer.
+column the API does not offer.
 """
 
 from datetime import datetime
