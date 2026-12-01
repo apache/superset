@@ -98,7 +98,11 @@ from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
+from superset.exceptions import (
+    OAuth2RedirectError,
+    SupersetErrorException,
+    SupersetGenericDBErrorException,
+)
 from superset.extensions import (
     cache_manager,
     encrypted_field_factory,
@@ -1780,18 +1784,18 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             return inspector.has_table(table.table.lower(), table.schema or None)
 
     def has_view(self, table: Table) -> bool:
-        with self.get_sqla_engine(catalog=table.catalog, schema=table.schema) as engine:
-            with engine.connect() as connection:
-                try:
-                    views = engine.dialect.get_view_names(
-                        connection=connection,
-                        schema=table.schema,
-                    )
-                except Exception:  # pylint: disable=broad-except
-                    logger.warning("Has view failed", exc_info=True)
-                    views = []
-
-        return table.table in views
+        with self.get_inspector(catalog=table.catalog, schema=table.schema) as inspector:
+            try:
+                return table.table in self.db_engine_spec.get_view_names(
+                    database=self,
+                    inspector=inspector,
+                    schema=table.schema,
+                )
+            except OAuth2RedirectError:
+                raise
+            except Exception:  # pylint: disable=broad-except
+                logger.warning("Has view failed", exc_info=True)
+                return False
 
     def get_dialect(self) -> Dialect:
         sqla_url = make_url_safe(self.sqlalchemy_uri_decrypted)
