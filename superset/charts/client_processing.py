@@ -2150,15 +2150,8 @@ def apply_client_processing(  # noqa: C901
             # fetches its own JSON result rather than reading them off an
             # attachment.
             #
-            # Parsing anyway can only lose. ``read_csv`` below is handed ``sep``
-            # and ``decimal`` but not the ``quotechar``, ``quoting``,
-            # ``escapechar`` or ``lineterminator`` the writer took from
-            # ``CSV_EXPORT``, so under a custom quote a cell holding the
-            # separator splits: it raises ``ParserError`` and fails the report
-            # where the row is not the first, and where it is, the extra field
-            # is read as an index and the value lands in the wrong column. A
-            # large workbook also spends seconds in ``read_excel`` for a frame
-            # that is thrown away.
+            # Parsing anyway can only lose: the frame is thrown away for these
+            # formats, and a large workbook can spend seconds in ``read_excel``.
             continue
 
         data = query["data"]
@@ -2187,6 +2180,11 @@ def apply_client_processing(  # noqa: C901
 
         sep = csv_export_config.get("sep", ",")
         decimal = csv_export_config.get("decimal", ".")
+        csv_dialect_config = {
+            key: csv_export_config[key]
+            for key in ("quotechar", "quoting", "escapechar", "doublequote")
+            if key in csv_export_config
+        }
 
         if query["result_format"] == ChartDataResultFormat.JSON:
             df = pd.DataFrame.from_dict(data)
@@ -2201,6 +2199,7 @@ def apply_client_processing(  # noqa: C901
                 na_values=na_values,
                 sep=sep,
                 decimal=decimal,
+                **csv_dialect_config,
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             df = _read_excel_for_client_processing(

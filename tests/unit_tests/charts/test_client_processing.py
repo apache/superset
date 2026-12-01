@@ -3073,6 +3073,29 @@ def test_apply_client_processing_csv_format_show_values_as():
     )
 
 
+@with_config({"CSV_EXPORT": {"encoding": "utf-8", "quotechar": "'"}})
+def test_apply_client_processing_csv_honors_configured_quotechar():
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.CSV,
+                "data": "name,amount\nAdams,1\n'Doe, Jane',2\nSmith,3\n",
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["name"],
+        "groupbyColumns": [],
+        "metrics": ["amount"],
+        "metricsLayout": "COLUMNS",
+    }
+
+    processed = apply_client_processing(result, form_data)
+
+    assert "Doe, Jane" in processed["queries"][0]["data"]
+
+
 def test_table():
     """
     Test that the table reports honor `d3NumberFormat`.
