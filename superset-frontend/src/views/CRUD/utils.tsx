@@ -47,6 +47,10 @@ import getBootstrapData from 'src/utils/getBootstrapData';
 import { RecentActivity, WelcomeTable } from 'src/features/home/types';
 import { normalizeSubjectToPickerValue } from 'src/features/subjects/SubjectPicker/utils';
 import {
+  announceDeferred,
+  read as readDeferredWrite,
+} from 'src/core/deferredWrites';
+import {
   Dashboard,
   EncryptedExtraField,
   FileEncryptedExtraFields,
@@ -378,10 +382,16 @@ export function handleChartDelete(
   SupersetClient.delete({
     endpoint: `/api/v1/chart/${id}`,
   }).then(
-    () => {
+    response => {
       if (chartFilter === 'Mine') refreshData(filters);
       else if (chartFilter && getData) getData(chartFilter as TableTab);
       else refreshData();
+      const deferred = readDeferredWrite(response);
+      if (deferred) {
+        addSuccessToast(deferred.message);
+        announceDeferred(deferred);
+        return;
+      }
       rememberArchivedType('chart');
       const toast = deletedToastContent(sliceName, 'chart');
       addSuccessToast(toast.text, toast.options);
@@ -404,7 +414,7 @@ export function handleDashboardDelete(
   return SupersetClient.delete({
     endpoint: `/api/v1/dashboard/${id}`,
   }).then(
-    () => {
+    response => {
       const filters = {
         pageIndex: 0,
         pageSize: PAGE_SIZE,
@@ -426,6 +436,12 @@ export function handleDashboardDelete(
       else if (dashboardFilter === 'Other' && getData)
         getData(dashboardFilter as TableTab);
       else refreshData();
+      const deferred = readDeferredWrite(response);
+      if (deferred) {
+        addSuccessToast(deferred.message);
+        announceDeferred(deferred);
+        return;
+      }
       rememberArchivedType('dashboard');
       const toast = deletedToastContent(dashboardTitle, 'dashboard');
       addSuccessToast(toast.text, toast.options);

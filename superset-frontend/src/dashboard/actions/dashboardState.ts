@@ -263,11 +263,20 @@ export function savePublished(
         published: isPublished,
       }),
     })
-      .then(() => {
+      .then((response: JsonObject) => {
         // Only update state if this is still the current dashboard
         // This prevents stale responses from affecting the UI after navigation
         const currentId = getState().dashboardInfo?.id;
         if (currentId === id) {
+          // Held, so the dashboard is still as published as it was. Saying
+          // otherwise would be wrong twice: the sentence, and a toggle moved
+          // to a state the server did not accept.
+          const deferred = readDeferredWrite(response);
+          if (deferred) {
+            dispatch(addSuccessToast(deferred.message));
+            announceDeferred(deferred);
+            return;
+          }
           dispatch(
             addSuccessToast(
               isPublished
