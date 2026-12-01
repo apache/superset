@@ -38,6 +38,28 @@ test('sends the select filter values that have a selection', () => {
   ).toEqual([{ datasetId: 13, column: 'country', values: ['USA', 'France'] }]);
 });
 
+test('sends the time range filter values that have a range', () => {
+  expect(
+    runtimeFilters([
+      {
+        value: { datasetId: 13, column: 'order_date', timeRange: 'Last month' },
+      },
+      { value: { datasetId: 7, column: 'order_date', timeRange: '' } },
+      { value: { datasetId: 7, column: 'order_date' } },
+    ]),
+  ).toEqual([{ datasetId: 13, column: 'order_date', timeRange: 'Last month' }]);
+});
+
+test('drops filter values not yet bound to a dataset column', () => {
+  expect(
+    runtimeFilters([
+      { value: { datasetId: NaN, column: '', timeRange: 'Last week' } },
+      { value: { datasetId: 13, column: '', timeRange: 'Last month' } },
+      { value: { datasetId: NaN, column: '', values: ['USA'] } },
+    ]),
+  ).toEqual([]);
+});
+
 test('reads the placement data route, with the draft token in a header', async () => {
   const endpoint = 'glob:*/api/v1/canvas/7/placement/revenue%2F1/data';
   fetchMock.post(endpoint, {

@@ -57,6 +57,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 )
 from superset.models.canvas import Canvas
 from superset.utils import json
+from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +310,17 @@ def _preview_widget_impl(
             "registered here, or is turned off",
             "error_type": "WidgetTypeUnavailableError",
         }, None
+    if widget_type == "echarts" and (
+        found := javascript_functions(props.get("echartsOptions"))
+    ):
+        return {
+            **result,
+            "error": (
+                f"echartsOptions.{found[0]} is a JavaScript function, which the "
+                f"widget shows as text instead of running; {FUNCTION_ALTERNATIVES}"
+            ),
+            "error_type": "WidgetContentError",
+        }, None
     request = BindingRequest(
         str(source.canvas.id),
         placement_id,
@@ -366,7 +378,8 @@ def preview_widget(
     queries: use it when asked what a chart computes. The queries are the
     ones the widget's type builds; a type that builds several has each one's
     results in ``datasets``. ``filters`` narrows the queries the way the
-    canvas's filters do, one ``{datasetId, column, values}`` per filter value;
+    canvas's filters do, one ``{datasetId, column, values}`` per select filter
+    value or ``{datasetId, column, timeRange}`` per time range filter value;
     filters on other datasets don't apply.
     """
     result, image = _preview_widget_impl(

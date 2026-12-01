@@ -2855,6 +2855,9 @@ msgstr ""
 msgid "Big Number with Trendline"
 msgstr ""
 
+msgid "BigQuery quota exceeded while listing projects. Please retry later or request a quota increase from Google Cloud."
+msgstr ""
+
 msgid "Bins"
 msgstr ""
 
@@ -7710,7 +7713,7 @@ msgstr ""
 msgid "Font size for the smallest value in the list"
 msgstr ""
 
-msgid "For Bigquery, Presto and Postgres, shows a button to compute cost before running a query."
+msgid "For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
@@ -15054,10 +15057,6 @@ msgid "The CSS for individual dashboards can be altered here, or in the dashboar
 msgstr ""
 
 msgid "The CTAS (create table as select) doesn't have a SELECT statement at the end. Please make sure your query has a SELECT as its last statement. Then, try running your query again."
-msgstr ""
-
-#, python-format
-msgid "The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be combined with a GROUP BY. Wrap it in an aggregate function, e.g. %(example)s."
 msgstr ""
 
 msgid "The ENABLE_EXTENSIONS feature flag must be on when the server starts. Enable it in the server configuration and restart."
