@@ -616,6 +616,7 @@ assists people when migrating to a new version.
   time-axis bounds; time-series offsets and separate inner-bound queries replace
   ranges on their selected axis. Retained predicates can narrow results where
   earlier releases discarded them.
+
 - **Semantic NULL filters and provider SDK upgrade.** Semantic filters normalize
   UI NULL/empty-string selections. Mixed positive NULL membership uses `OrFilter`,
   which every semantic provider must render; previously NULL rows could be
