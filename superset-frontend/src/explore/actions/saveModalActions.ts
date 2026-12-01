@@ -44,10 +44,7 @@ import type {
   ChartNormalizationTrackingState,
 } from 'src/features/versionHistory/types';
 import { matchingAutomaticNormalizationTransitions } from 'src/features/versionHistory/normalization';
-import {
-  announceDeferred,
-  read as readDeferredWrite,
-} from 'src/core/deferredWrites';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 export interface PayloadSlice extends Slice {
   params: string;
@@ -340,10 +337,10 @@ export const updateSlice =
       }
       // `saveSliceSuccess` records what was saved; on a held write nothing
       // was, and the toasts would name a chart and a dashboard it is not on.
-      const deferred = readDeferredWrite(response);
-      if (deferred) {
-        dispatch(addSuccessToast(deferred.message));
-        announceDeferred(deferred);
+      const held = announceIfDeferred(response, message =>
+        dispatch(addSuccessToast(message)),
+      );
+      if (held) {
         // The caller reads `.id` off this as the chart to redirect to. A
         // deferred body's `id` identifies whoever is holding the write, not
         // a chart, so returning it as-is sends the author to whichever

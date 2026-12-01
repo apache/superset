@@ -20,6 +20,7 @@ import { act, render, screen, waitFor } from 'spec/helpers/testing-library';
 import { logging } from '@apache-superset/core/utils';
 import {
   announceDeferred,
+  announceIfDeferred,
   deferredWrites,
   hasDeferralOracle,
   heldVersion,
@@ -703,4 +704,97 @@ test('a subscription handed to an extension is disposable', () => {
   announceDeferred({ message: 'two' });
 
   expect(heard).toEqual(['one']);
+});
+
+const heldResponse = (body: Record<string, unknown> = {}) => ({
+  response: { status: 202 },
+  json: {
+    deferred: true,
+    message: 'Changes saved. Viewers still see the live version.',
+    ...body,
+  },
+});
+
+describe('announceIfDeferred', () => {
+  test('an applied write is not announced and the caller carries on', () => {
+    const heard: string[] = [];
+    const subscription = onDeferred(write => heard.push(write.message));
+    const show = jest.fn();
+
+    const held = announceIfDeferred(
+      { response: { status: 200 }, json: { result: { id: 1 } } },
+      show,
+    );
+    subscription.dispose();
+
+    expect(held).toBe(false);
+    expect(show).not.toHaveBeenCalled();
+    expect(heard).toEqual([]);
+  });
+
+  test('a held write is shown, announced, and reported to the caller', () => {
+    const heard: unknown[] = [];
+    const subscription = onDeferred(write => heard.push(write));
+    const show = jest.fn();
+
+    const held = announceIfDeferred(heldResponse({ id: 21, count: 1 }), show);
+    subscription.dispose();
+
+    expect(held).toBe(true);
+    expect(show).toHaveBeenCalledWith(
+      'Changes saved. Viewers still see the live version.',
+    );
+    expect(heard).toEqual([
+      {
+        message: 'Changes saved. Viewers still see the live version.',
+        reference: { id: 21 },
+        count: 1,
+      },
+    ]);
+  });
+
+  test("the message shown is the deferring party's, not the host's", () => {
+    const show = jest.fn();
+    announceIfDeferred(
+      heldResponse({ message: 'Queued behind two others.' }),
+      show,
+    );
+    expect(show).toHaveBeenCalledWith('Queued behind two others.');
+  });
+
+  test('a held write with no sentence falls back to what the host can be sure of', () => {
+    const show = jest.fn();
+    announceIfDeferred(
+      { response: { status: 202 }, json: { deferred: true } },
+      show,
+    );
+    expect(show).toHaveBeenCalledWith(
+      'Your changes were accepted but are not live yet.',
+    );
+  });
+
+  // The ordering is the reason this helper exists: a listener reads the
+  // store, so announcing before the caller's surface has shown the message
+  // publishes a half-applied state.
+  test('the message is shown before the write is announced', () => {
+    const order: string[] = [];
+    const subscription = onDeferred(() => order.push('announced'));
+
+    announceIfDeferred(heldResponse(), () => order.push('shown'));
+    subscription.dispose();
+
+    expect(order).toEqual(['shown', 'announced']);
+  });
+
+  test('a 202 that is ordinary async work is not a deferred write', () => {
+    const show = jest.fn();
+    // Superset answers 202 for queued permission syncs, screenshots and
+    // async SQL Lab, where the result really is coming.
+    const held = announceIfDeferred(
+      { response: { status: 202 }, json: { result: { job_id: 7 } } },
+      show,
+    );
+    expect(held).toBe(false);
+    expect(show).not.toHaveBeenCalled();
+  });
 });

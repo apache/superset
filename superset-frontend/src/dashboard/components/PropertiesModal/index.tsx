@@ -62,10 +62,7 @@ import {
 import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { StandardModal, useModalValidation } from 'src/components/Modal';
-import {
-  announceDeferred,
-  read as readDeferredWrite,
-} from 'src/core/deferredWrites';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import { validateRefreshFrequency } from '../RefreshFrequency';
 import {
   BasicInfoSection,
@@ -492,11 +489,8 @@ const PropertiesModal = ({
         // Nothing was applied, so the properties the dialog is holding are
         // not the dashboard's: `onSubmit` would push them into state as if
         // they were.
-        const deferred = readDeferredWrite(response);
-        if (deferred) {
+        if (announceIfDeferred(response, addSuccessToast)) {
           onHide();
-          addSuccessToast(deferred.message);
-          announceDeferred(deferred);
           return;
         }
         dispatch(dashboardSaveSucceeded(dashboardId));

@@ -68,6 +68,9 @@ import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { nanoid } from 'nanoid';
+// Written out rather than through `announceIfDeferred`: both save
+// handlers below settle editor state first, and the announce has to
+// come after that, so the order is worth keeping visible here.
 import {
   announceDeferred,
   read as readDeferredWrite,
@@ -584,6 +587,16 @@ export function saveDashboardRequest(
     };
 
     const onCopySuccess = (response: JsonObject): JsonObject => {
+      // Nothing was copied, so there is no new dashboard to go to. The
+      // optional chaining below keeps this from throwing, which is why it
+      // reads as a success: the redirect just builds `/dashboard/undefined/`.
+      const heldCopy = readDeferredWrite(response);
+      if (heldCopy) {
+        dispatch(saveDashboardFinished());
+        dispatch(addSuccessToast(heldCopy.message));
+        announceDeferred(heldCopy);
+        return response;
+      }
       const lastModifiedTime = (response.json as JsonObject).result
         ?.last_modified_time as number;
       if (lastModifiedTime) {

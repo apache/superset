@@ -298,6 +298,41 @@ export const read: api.DeferredWriteReader = response => {
   };
 };
 
+/**
+ * Read a write response, and if it was held, say so and announce it.
+ *
+ * Every host call site that answers a held write with nothing but a message
+ * needs the same three steps in the same order, and the order is the part
+ * that is easy to get wrong: `announceDeferred` goes last, because a
+ * listener reads the store and announcing mid-sequence publishes a
+ * half-applied state. Doing it here means a new call site gets that for
+ * free, and reads as one line:
+ *
+ * ```typescript
+ * if (announceIfDeferred(response, addSuccessToast)) return;
+ * ```
+ *
+ * `show` takes the message rather than the whole `DeferredWrite` because
+ * the wording is the deferring party's and the host only has to display it.
+ * A site that settles editor state as well -- clearing a dirty flag, closing
+ * a confirm -- does that before calling this, or writes the three steps out
+ * so the settling stays visible in order.
+ *
+ * @returns whether the write was held, so the caller can stop.
+ */
+export function announceIfDeferred(
+  response: unknown,
+  show: (message: string) => void,
+): boolean {
+  const deferred = read(response);
+  if (!deferred) {
+    return false;
+  }
+  show(deferred.message);
+  announceDeferred(deferred);
+  return true;
+}
+
 /** The namespace extensions see as `deferredWrites` on `@apache-superset/core`. */
 export const deferredWrites: api.DeferredWritesApi = {
   read,

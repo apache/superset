@@ -131,10 +131,7 @@ import type {
   UserWithPermissionsAndRoles,
 } from 'src/types/bootstrapTypes';
 import type User from 'src/types/User';
-import {
-  announceDeferred,
-  read as readDeferredWrite,
-} from 'src/core/deferredWrites';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 // Keep saved Default URLs compatible with the prefix-free SPA route.
 const normalizeLegacyDashboardUrl = (url: string) =>
@@ -1548,12 +1545,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         setDatasetCurrentlyDeleting(null);
         // Nothing was archived, so nothing should be remembered as archived:
         // that is what sends the reader to an empty Recently Archived.
-        const deferred = readDeferredWrite(response);
-        if (deferred) {
-          addSuccessToast(deferred.message);
-          announceDeferred(deferred);
-          return;
-        }
+        if (announceIfDeferred(response, addSuccessToast)) return;
         rememberArchivedType('dataset');
         const toast = deletedToastContent(tableName, 'dataset');
         addSuccessToast(toast.text, toast.options);

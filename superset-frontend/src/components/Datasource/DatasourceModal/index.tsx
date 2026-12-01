@@ -42,10 +42,7 @@ import { ErrorMessageWithStackTrace } from 'src/components';
 import type { DatasetObject } from 'src/features/datasets/types';
 import { withCertificationFields } from '../utils';
 import { mapSubjectValuesToIds } from 'src/features/subjects/SubjectPicker';
-import {
-  announceDeferred,
-  read as readDeferredWrite,
-} from 'src/core/deferredWrites';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import type { DatasourceModalProps } from '../types';
 import { setDatasetCertification } from '../components/DatasourceEditor/datasetCertification';
 
@@ -282,10 +279,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
 
       // Held. Re-reading would hand the editor the live dataset, silently
       // replacing what the author just wrote with what they changed it from.
-      const deferred = readDeferredWrite(saved);
-      if (deferred) {
-        addSuccessToast(deferred.message);
-        announceDeferred(deferred);
+      if (announceIfDeferred(saved, addSuccessToast)) {
         onHide();
         return;
       }

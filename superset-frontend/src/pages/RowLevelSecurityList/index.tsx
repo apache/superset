@@ -49,10 +49,7 @@ import {
 } from 'src/views/CRUD/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
-import {
-  announceDeferred,
-  read as readDeferredWrite,
-} from 'src/core/deferredWrites';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 interface RLSProps {
   addDangerToast: (msg: string) => void;
@@ -108,12 +105,7 @@ function RowLevelSecurityList(props: RLSProps) {
         response => {
           refreshData();
           // Still there. "Deleted" would be the one word that is not true.
-          const deferred = readDeferredWrite(response);
-          if (deferred) {
-            addSuccessToast(deferred.message);
-            announceDeferred(deferred);
-            return;
-          }
+          if (announceIfDeferred(response, addSuccessToast)) return;
           addSuccessToast(t('Deleted %s', name));
         },
         createErrorHandler(errMsg =>
@@ -129,12 +121,7 @@ function RowLevelSecurityList(props: RLSProps) {
     }).then(
       response => {
         refreshData();
-        const deferred = readDeferredWrite(response);
-        if (deferred) {
-          addSuccessToast(deferred.message);
-          announceDeferred(deferred);
-          return;
-        }
+        if (announceIfDeferred(response, addSuccessToast)) return;
         addSuccessToast(t(`Deleted`));
       },
       createErrorHandler(errMsg =>

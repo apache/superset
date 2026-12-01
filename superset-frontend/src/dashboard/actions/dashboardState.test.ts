@@ -1568,3 +1568,77 @@ test('an applied dashboard save is unaffected by the deferred-write guard', asyn
     }),
   );
 });
+
+test('a held Save As does not navigate to a dashboard that was not created', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: { status: 202 },
+    json: {
+      deferred: true,
+      message: 'Copy saved as a draft. Nothing has been created yet.',
+      id: 21,
+    },
+  } as unknown as JsonResponse);
+  const heard: unknown[] = [];
+  const subscription = onDeferred(write => heard.push(write));
+
+  await saveDashboardRequest(
+    newDashboardData,
+    null as unknown as number,
+    SAVE_TYPE_NEWDASHBOARD,
+  )(dispatch, getState);
+  subscription.dispose();
+
+  // `result?.id` is undefined on a held copy, so the redirect this replaces
+  // built `/dashboard/undefined/` and called it a success.
+  expect(mockNavigateTo).not.toHaveBeenCalled();
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({
+        text: 'Copy saved as a draft. Nothing has been created yet.',
+      }),
+    }),
+  );
+  const texts = dispatch.mock.calls
+    .map(([action]: [{ payload?: { text?: string } }]) => action?.payload?.text)
+    .filter(Boolean);
+  expect(texts).not.toContain('This dashboard was saved successfully.');
+  expect(heard).toHaveLength(1);
+});
+
+test('a held publish toggle does not move the dashboard to a state the server refused', async () => {
+  const id = 123;
+  const { getState, dispatch } = setup({
+    dashboardInfo: { id, metadata: { color_scheme: 'supersetColors' } },
+  });
+  putStub.mockRestore();
+  putStub = jest.spyOn(SupersetClient, 'put').mockResolvedValue({
+    response: { status: 202 },
+    json: { deferred: true, message: 'Publish saved for review.', id: 21 },
+  } as unknown as JsonResponse);
+  const heard: unknown[] = [];
+  const subscription = onDeferred(write => heard.push(write));
+
+  await savePublished(id, true)(dispatch, getState);
+  subscription.dispose();
+
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({ text: 'Publish saved for review.' }),
+    }),
+  );
+  // The pill reads off this; flipping it would show a state the server
+  // did not accept.
+  expect(
+    dispatch.mock.calls.some(
+      ([action]: [{ type?: string }]) => action?.type === TOGGLE_PUBLISHED,
+    ),
+  ).toBe(false);
+  expect(heard).toHaveLength(1);
+});
