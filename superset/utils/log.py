@@ -448,19 +448,39 @@ def _decode_event_batch(raw: Any) -> list[dict[str, Any]] | None:
     return None
 
 
-def _log_records(
-    payload: dict[str, Any], fallback: Callable[[], list[dict[str, Any]]]
-) -> list[dict[str, Any]]:
+# The request fields that may be exploded into one record per event. The client
+# posts its events as ``events``; a request cannot make another field a batch.
+_EXPLODABLE_FIELDS = frozenset({"events"})
+
+
+def _select_records(
+    payload: dict[str, Any],
+    form_data: dict[str, Any],
+    fallback: Callable[[], list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]]:
     """
-    The records to log: the events of the batch the request asks to explode, or the
-    payload itself. A batch that cannot be decoded is dropped, not logged as it came,
-    and only the validated identifiers of the request are logged in its place.
+    The records to log, and the payload and form data the curated arguments are
+    taken from.
+
+    Without an ``explode`` selector (absent, ``None`` or empty) the payload itself is
+    logged. A selector must name an approved batch field the request holds, whose
+    value decodes to a list of objects, and those events are the records. Any other
+    selector, and a batch that cannot be decoded, is rejected: nothing of the payload
+    is logged but the validated identifiers of the request, and the curated arguments
+    are taken from empty inputs, so the rejected batch reaches no argument.
     """
     explode_by = payload.get("explode")
-    if not (isinstance(explode_by, str) and explode_by in payload):
-        return [payload]
-    events = _decode_event_batch(payload[explode_by])
-    return fallback() if events is None else events
+    if explode_by is None or explode_by == "":
+        return [payload], (payload, form_data)
+    if (
+        isinstance(explode_by, str)
+        and explode_by in _EXPLODABLE_FIELDS
+        and explode_by in payload
+    ):
+        events = _decode_event_batch(payload[explode_by])
+        if events is not None:
+            return events, (payload, form_data)
+    return fallback(), ({}, {})
 
 
 def _redact_log_value(value: Any, fallback: Callable[[], Any]) -> Any:
@@ -698,7 +718,10 @@ class AbstractEventLogger(ABC):
         def fallback() -> list[dict[str, Any]]:
             return _fallback_identifiers(payload, object_ref, dashboard_id, slice_id)
 
-        records = _redact_log_value(_log_records(payload, fallback), fallback)
+        records, (curated_source, curated_form_source) = _select_records(
+            payload, form_data, fallback
+        )
+        records = _redact_log_value(records, fallback)
 
         self.log(
             user_id,
@@ -708,8 +731,12 @@ class AbstractEventLogger(ABC):
             slice_id=slice_id,
             duration_ms=duration_ms,
             referrer=referrer,
-            curated_payload=_redact_log_value(self.curate_payload(payload), dict),
-            curated_form_data=_redact_log_value(self.curate_form_data(form_data), dict),
+            curated_payload=_redact_log_value(
+                self.curate_payload(curated_source), dict
+            ),
+            curated_form_data=_redact_log_value(
+                self.curate_form_data(curated_form_source), dict
+            ),
             **extra_object_ids,
             **database_params,
         )

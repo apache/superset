@@ -1867,3 +1867,82 @@ def test_report_update_logs_extra_as_an_object(
     assert response.status_code == 200, response.json
     records = event_log.call_args.kwargs["records"]
     assert records[0]["extra"] == {"dashboard": {"anchor": "TOP"}, "password": _M}
+
+
+def _logged_everywhere(
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    route: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    form: dict[str, str] | None = None,
+    expect_route: bool = True,
+) -> tuple[str, str, str]:
+    """What ``log`` receives, what ``DBEventLogger`` persists and what
+    ``StdOutEventLogger`` prints for one request."""
+    received, persisted = _logged_outputs(
+        mocker, route, json_body=json_body, form=form, expect_route=expect_route
+    )
+    capsys.readouterr()
+    with current_app.test_request_context(
+        route, method="POST", json=json_body, data=form
+    ):
+        StdOutEventLogger().log_with_context(action="probe", log_to_statsd=False)
+    return received, persisted, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # a native list under a field that is not a batch field
+        {"explode": "credentials", "credentials": [{"value": _MARKER}]},
+        # a batch field that is not on the list of approved ones
+        {"explode": "records", "records": json.dumps([{"password": _MARKER}])},
+        # a selector that names a field the request does not have
+        {"explode": "event", "events": json.dumps([{"password": _MARKER}])},
+        # a selector that names a sensitive key
+        {"explode": "token", "token": [{"value": _MARKER}]},
+        # a selector that names a field the curated arguments carry
+        {"explode": "json", "json": json.dumps([{"value": _MARKER}])},
+        # a selector that is not a name
+        {"explode": ["events"], "events": json.dumps([{"password": _MARKER}])},
+        {"explode": {"password": _MARKER}},
+    ],
+)
+def test_log_with_context_logs_only_identifiers_for_an_invalid_explode_selector(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    body: dict[str, Any],
+) -> None:
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, "/api/v1/log/", json_body=body, expect_route=False
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+    for output in (received, persisted, printed):
+        assert "/api/v1/log/" in output  # the identifiers are still logged
+
+
+def test_log_with_context_explodes_only_the_events_field(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    events = json.dumps(
+        [
+            {"event_name": "mount", "ts": 1, "password": _MARKER},
+            {"event_name": "click", "ts": 2},
+        ]
+    )
+    received, persisted, printed = _logged_everywhere(
+        mocker,
+        capsys,
+        "/api/v1/log/",
+        form={"explode": "events", "events": events},
+        expect_route=False,
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+        assert "mount" in output
+        assert "click" in output
