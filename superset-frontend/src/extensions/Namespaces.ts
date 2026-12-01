@@ -33,6 +33,7 @@ import type {
   chat,
   commands,
   core,
+  dashboard,
   editors,
   extensions,
   menus,
@@ -49,6 +50,7 @@ export interface Namespaces {
   charts: typeof charts;
   chat: typeof chat;
   commands: typeof commands;
+  dashboard: typeof dashboard;
   editors: typeof editors;
   extensions: typeof extensions;
   menus: typeof menus;
