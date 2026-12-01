@@ -111,7 +111,31 @@ function eventsByNode(
   return byNode;
 }
 
-const GridRoot = styled.div``;
+/** Fades the canvas's own chrome in, and holds still for reduced motion. */
+const GridRoot = styled.div`
+  ${({ theme }) => css`
+    @keyframes canvas-fade-in {
+      from {
+        opacity: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      [data-test='canvas-widget-mark'] {
+        animation: canvas-fade-in ${theme.motionDurationMid} ease-out;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0s !important;
+        animation-duration: 0s !important;
+      }
+    }
+  `}
+`;
 
 const Stack = styled.div`
   ${({ theme }) => css`
