@@ -662,59 +662,6 @@ describe('initial SFD between different datasource', () => {
   });
 });
 
-test('a viz switch derives the target controls from the target form data', () => {
-  // A control whose props depend on another control's value reads it from
-  // form_data. After a switch that must be the target chart's form data, not
-  // the source chart's, or the props describe the chart the user left.
-  getChartControlPanelRegistry().registerValue('fd_probe_source', {
-    controlPanelSections: [],
-  });
-  getChartControlPanelRegistry().registerValue('fd_probe_target', {
-    controlPanelSections: [
-      {
-        label: 'probe',
-        controlSetRows: [
-          [
-            {
-              name: 'probe_flag',
-              config: { type: 'CheckboxControl', default: true },
-            },
-          ],
-          [
-            {
-              name: 'probe',
-              config: {
-                type: 'TextControl',
-                mapStateToProps: (state: { form_data?: QueryFormData }) => ({
-                  flagSeen: state.form_data?.probe_flag,
-                }),
-              },
-            },
-          ],
-        ],
-      },
-    ],
-  });
-  const sourceFormData = {
-    datasource: '100__table',
-    viz_type: 'fd_probe_source',
-  } as QueryFormData;
-
-  const { controlsState } = new StandardizedFormData(sourceFormData).transform(
-    'fd_probe_target',
-    {
-      form_data: sourceFormData,
-      controls: {},
-      datasource: { type: 'table', columns: [] },
-    },
-  );
-
-  expect(controlsState.probe_flag.value).toBe(true);
-  expect(controlsState.probe.flagSeen).toBe(true);
-  getChartControlPanelRegistry().remove('fd_probe_source');
-  getChartControlPanelRegistry().remove('fd_probe_target');
-});
-
 test('collects candlestick OHLC metrics into standardized controls', () => {
   const controls = StandardizedFormData.getStandardizedControls({
     datasource: '1__table',

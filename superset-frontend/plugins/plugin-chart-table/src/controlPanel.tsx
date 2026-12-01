@@ -57,6 +57,7 @@ import {
   isPhysicalColumn,
   validateInteger,
   QueryFormColumn,
+  QueryFormData,
   QueryMode,
   QueryObject,
   SMART_DATE_ID,
@@ -142,28 +143,29 @@ const allColumnsControl: typeof sharedControls.groupby = {
  * within the row limit. The backend refuses the combinations it can't compute;
  * Explore can only see time comparison, so the other cases (some data sources
  * and databases) get a general note.
- *
- * Reads the other controls from `form_data`: when one of them changes, Explore
- * rebuilds this control with only the new value there, not in `controls`.
  */
 function getPercentMetricsWarning(
-  formData: ControlPanelState['form_data'] | undefined,
-  percentMetrics: unknown,
+  controls: ControlStateMapping,
 ): string | undefined {
   if (
-    !formData?.server_pagination ||
-    (formData.percent_metric_calculation || 'row_limit') !== 'row_limit' ||
-    !(Number(formData.row_limit ?? 0) > 0) ||
-    ensureIsArray(percentMetrics).length === 0
+    !controls?.server_pagination?.value ||
+    (controls.percent_metric_calculation?.value || 'row_limit') !==
+      'row_limit' ||
+    !(Number(controls.row_limit?.value ?? 0) > 0) ||
+    ensureIsArray(controls.percent_metrics?.value).length === 0
   ) {
     return undefined;
   }
   // As buildQuery decides: only regular metrics are compared, so without any
   // the request carries no time offsets and the backend does not refuse it.
   if (
-    isTimeComparison(formData, {
-      metrics: ensureIsArray(formData.metrics),
-    } as QueryObject)
+    isTimeComparison(
+      {
+        comparison_type: controls.comparison_type?.value,
+        time_compare: controls.time_compare?.value,
+      } as QueryFormData,
+      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+    )
   ) {
     return t(
       'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
@@ -184,7 +186,10 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   ),
   visibility: isAggMode,
   resetOnHide: false,
-  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
+  // The warning reads other controls, so recompute at render from the current
+  // controls rather than track each one as a dependency.
+  shouldMapStateToProps: () => true,
+  mapStateToProps: ({ datasource, controls }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -195,17 +200,9 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
-    warning: getPercentMetricsWarning(form_data, controlState?.value),
+    warning: getPercentMetricsWarning(controls),
   }),
   rerender: ['groupby', 'metrics'],
-  validationDependencies: [
-    'server_pagination',
-    'percent_metric_calculation',
-    'row_limit',
-    'time_compare',
-    'comparison_type',
-    'metrics',
-  ],
   default: [],
   validators: [],
 };
