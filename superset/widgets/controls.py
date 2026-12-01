@@ -662,6 +662,70 @@ class FilterSelectControls(BaseModel):
     )
 
 
+def parse_time_range(value: str) -> str:
+    """``value`` if Explore can resolve it as a time range, else ``ValueError``.
+
+    Checked where the range is written, so an unresolvable or reversed range is
+    refused up front instead of failing every query the filter reaches.
+    """
+    # pylint: disable=import-outside-toplevel
+    from marshmallow import ValidationError as MarshmallowValidationError
+
+    from superset.utils.date_parser import get_since_until
+
+    try:
+        get_since_until(time_range=value)
+    # Mixed naive/aware datetimes raise TypeError, years past 9999 OverflowError.
+    except (MarshmallowValidationError, ValueError, TypeError, OverflowError) as ex:
+        detail = (
+            " ".join(str(message) for message in ex.messages)
+            if isinstance(ex, MarshmallowValidationError)
+            and isinstance(ex.messages, list)
+            else str(ex)
+        )
+        raise ValueError(f"{value!r} is not a valid time range: {detail}") from ex
+    return value
+
+
+class FilterTimeRangeControls(BaseModel):
+    """Controls for the ``filter.time_range`` widget, a time range filter on
+    one temporal column. ``datasetId`` and ``column`` are enriched as for
+    ``filter.select``, with only the dataset's temporal columns offered."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    dataset_id: int = Field(
+        alias="datasetId",
+        title="Dataset ID",
+        description="Numeric id of the dataset this filter targets.",
+        json_schema_extra={"x-dynamic": True},
+    )
+    # Defaulted for the same reason as `FilterSelectControls.column`.
+    column: str = Field(
+        default="",
+        min_length=1,
+        title="Column",
+        description="The temporal column this filter constrains.",
+        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+    )
+    default_time_range: str = Field(
+        default="",
+        alias="defaultTimeRange",
+        max_length=255,
+        title="Default time range",
+        description=(
+            "Starting range, applied the first time this filter renders, such "
+            "as `Last month`, `Last quarter` or `2024-01-01 : 2024-07-01`. "
+            "Empty means no range."
+        ),
+    )
+
+    @field_validator("default_time_range")
+    @classmethod
+    def _resolvable_default(cls, value: str) -> str:
+        return parse_time_range(value) if value else value
+
+
 class FilterBarControls(BaseModel):
     """Controls for the ``filter.bar`` widget — a plain arranging container
     for ``filter.*`` children; it holds no data of its own."""
