@@ -105,6 +105,18 @@ test('sets up global superset object when user is logged in', async () => {
     expect((window as any).superset.views).toBeDefined();
     expect((window as any).superset.sqlLab).toBeDefined();
     expect(window.superset.realtime.onDidChangeEntity).toBeInstanceOf(Function);
+    // Checked by shape rather than with `toBeDefined`, because the spread of
+    // `@apache-superset/core` above these would satisfy that on its own: the
+    // package is `export declare` stubs, which compile to no runtime code, so
+    // a namespace left off the host list is still defined and every call on
+    // it throws.
+    expect(typeof (window as any).superset.dashboard.hasUnsavedChanges).toBe(
+      'function',
+    );
+    expect(
+      typeof (window as any).superset.dashboard.onDidChangeUnsavedChanges,
+    ).toBe('function');
+    expect(typeof (window as any).superset.dashboard.save).toBe('function');
   });
 
   initializeSpy.mockRestore();
