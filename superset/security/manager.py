@@ -2688,7 +2688,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             else None
         )
         if memos is None:
-            return self._has_view_access(user, permission_name, view_name)
+            return self._has_view_access_retrying(user, permission_name, view_name)
 
         owner, answers = memos.get(id(user), (None, {}))
         if owner is not user:
@@ -2696,8 +2696,39 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             memos[id(user)] = (user, answers)
         key = (permission_name, view_name)
         if key not in answers:
-            answers[key] = self._has_view_access(user, permission_name, view_name)
+            answers[key] = self._has_view_access_retrying(
+                user, permission_name, view_name
+            )
         return answers[key]
+
+    def _has_view_access_retrying(
+        self, user: Any, permission_name: str, view_name: str
+    ) -> bool:
+        """
+        Run FAB's ``_has_view_access``, retrying once on a transient SQLAlchemy race.
+
+        Resolving the user's roles can lazy-load through SQLAlchemy's ORM, which
+        dispatches through class-level event listener collections backed by a
+        plain ``deque``. A listener registered or removed on another thread can
+        mutate that deque mid-iteration and raise ``RuntimeError: deque mutated
+        during iteration``. The race clears on its own, so a single retry avoids
+        surfacing a transient 500.
+
+        :param user: The user to check
+        :param permission_name: The FAB permission name
+        :param view_name: The FAB view-menu name
+        :returns: Whether the user can access the FAB permission/view
+        """
+        try:
+            return self._has_view_access(user, permission_name, view_name)
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "Retrying permission check after a transient event-dispatch race: %s",
+                ex,
+            )
+            return self._has_view_access(user, permission_name, view_name)
 
     @contextmanager
     def cache_permission_checks(self) -> Iterator[None]:
