@@ -1009,7 +1009,6 @@ def test_redaction_mask_matches_password_mask() -> None:
 
 
 _STDOUT_MARKER = "REVIEW-ONLY"
-_FIXED_LATER = pytest.mark.xfail(strict=True, reason="fixed in step B/C")
 
 
 @pytest.mark.parametrize(
@@ -1044,7 +1043,6 @@ _FIXED_LATER = pytest.mark.xfail(strict=True, reason="fixed in step B/C")
             None,
             "SELECT 1",
             id="templateParams",
-            marks=_FIXED_LATER,
         ),
     ],
 )
@@ -1689,3 +1687,44 @@ def test_log_with_context_does_not_persist_a_guest_token_from_an_export_form(
     assert _MARKER not in received
     assert _MARKER not in persisted
     assert "export.csv" in received
+
+
+@pytest.mark.parametrize(
+    "route,field",
+    [
+        ("/api/v1/sqllab/execute/", "templateParams"),
+        ("/api/v1/sqllab/format_sql/", "template_params"),
+    ],
+)
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"password": _MARKER, "region": "eu"}),
+        json.dumps({"nested": {"api_key": _MARKER}, "region": "eu"}),
+        '{"password":"REVIEW-ONLY"',  # unfinished: masked whole
+    ],
+)
+def test_log_with_context_masks_sql_lab_template_params(
+    app_context: None, mocker: MockerFixture, route: str, field: str, text: str
+) -> None:
+    body = {"database_id": 1, "sql": "SELECT 1", field: text}
+    received, persisted = _logged_outputs(mocker, route, json_body=body)
+    assert _MARKER not in received
+    assert _MARKER not in persisted
+
+
+def test_redact_request_payload_redacts_template_params_like_json_fields() -> None:
+    for field in ("templateParams", "template_params"):
+        redacted = log_module.redact_request_payload(
+            {
+                field: json.dumps({"password": _MARKER, "region": "eu"}),
+                "sql": "SELECT 1",
+            }
+        )
+        assert json.loads(redacted[field]) == {"password": _M, "region": "eu"}
+        assert redacted["sql"] == "SELECT 1"
+        # a value that does not parse, or is not an object, is masked whole
+        for bad in ('{"password":"x"', "[1, 2]", "text", 5):
+            assert log_module.redact_request_payload({field: bad}) == {field: _M}
+        for empty in ("", None):
+            assert log_module.redact_request_payload({field: empty}) == {field: empty}

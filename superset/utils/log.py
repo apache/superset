@@ -200,8 +200,11 @@ _ENCRYPTED_JSON_KEYS = frozenset({"encrypted_extra", "masked_encrypted_extra"})
 
 # Fields whose value is a JSON object or the text of one: ``engine_params`` and
 # ``metadata_params`` inside ``extra``, which the database dialog keeps as text
-# while it is being edited.
-_JSON_TEXT_KEYS = frozenset({"engine_params", "metadata_params"})
+# while it is being edited, and the SQL Lab template params (``templateParams`` on
+# execute, ``template_params`` on format), which are sent as JSON text.
+_JSON_TEXT_KEYS = frozenset(
+    {"engine_params", "metadata_params", "templateparams", "template_params"}
+)
 
 # Empty values hold nothing to hide and are left as they are.
 _EMPTY_VALUES: tuple[Any, ...] = (None, "", {}, [])
