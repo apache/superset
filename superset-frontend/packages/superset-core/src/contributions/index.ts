@@ -45,17 +45,126 @@ export type SqlLabLocation =
   | 'queryHistory';
 
 /**
+ * Valid locations within a dashboard.
+ */
+export type DashboardLocation =
+  /** Beside the dashboard title, alongside the host's own header actions. */
+  | 'header'
+  /** Inside the dashboard's own overflow ("...") menu. */
+  | 'headerActions'
+  /**
+   * The row of actions shown in edit mode, after the host's own Discard and
+   * Save. Given no props: to commit the author's edits first, read
+   * `dashboard.hasUnsavedChanges()` and call `dashboard.save()`.
+   */
+  | 'editActions'
+  /**
+   * Between the dashboard header and the chart grid, full width -- the shape
+   * a banner wants. A side panel belongs in `sidebar`, where its height does
+   * not push the charts down the page.
+   */
+  | 'panel'
+  /**
+   * A column down the right-hand side, beside the chart grid. It takes no
+   * width when nothing is contributed to it.
+   */
+  | 'sidebar'
+  /** Inside an individual chart's overflow ("...") menu. */
+  | 'chartActions'
+  /**
+   * Beside a chart's name on the dashboard: something belonging to the chart
+   * rather than to the actions you can take on it.
+   */
+  | 'chartNameCell';
+
+/**
+ * Valid locations within Explore.
+ */
+export type ExploreLocation =
+  /** Beside the chart title, alongside the host's own header actions. */
+  | 'header'
+  /** Between the Explore header and the chart itself, full width. */
+  | 'panel';
+
+/**
+ * Valid locations within a list view (charts, dashboards, datasets).
+ */
+export type ListViewLocation =
+  /**
+   * Beside an item's name. Preferred over a column of its own for anything
+   * usually absent, which would cost every row width to show nothing.
+   */
+  | 'nameCell'
+  /**
+   * Beside the item's own status, on a list that shows one -- only the
+   * dashboard list today. For a contribution that is itself a statement of
+   * state; elsewhere `nameCell` is where a tag goes.
+   */
+  | 'statusCell'
+  /** In the row's group of action buttons. */
+  | 'actions'
+  /**
+   * Inside the delete confirmation, under the host's own description of what
+   * deleting will do -- for a consequence the host cannot know about, which
+   * the reader needs before they confirm rather than after.
+   */
+  | 'deleteConfirmation';
+
+/**
+ * The list views that accept contributions.
+ */
+export type ListViewScope = 'chart' | 'dashboard' | 'dataset';
+
+/**
+ * Valid locations within the navigation bar.
+ *
+ * The right-hand end is the only one: the left-hand side is the navigation
+ * itself, which an extension reaches by contributing a page.
+ */
+export type NavbarLocation =
+  /**
+   * The right-hand end of the navigation bar, ahead of the host's own
+   * controls. Visible on every page, so keep it to one compact control.
+   */
+  'right';
+
+/**
+ * Valid locations on the Home page.
+ */
+export type HomeLocation =
+  /**
+   * A full-width collapsible section of the Home page, after the host's own.
+   * The view's `name` is the heading; the component renders when opened.
+   */
+  | 'section'
+  /**
+   * The same, above the host's own sections. For work waiting on the reader;
+   * anything that is merely another way to browse belongs in `section`.
+   */
+  | 'sectionPrimary';
+
+/**
  * Nested structure for view contributions by scope and location.
  * @example
  * {
  *   sqllab: {
  *     panels: [{ id: "my-ext.panel", name: "My Panel" }],
  *     leftSidebar: [{ id: "my-ext.sidebar", name: "My Sidebar" }]
+ *   },
+ *   dashboard: {
+ *     sidebar: [{ id: "my-ext.review", name: "Review" }]
  *   }
  * }
  */
 export interface ViewContributions {
   sqllab?: Partial<Record<SqlLabLocation, View[]>>;
+  dashboard?: Partial<Record<DashboardLocation, View[]>>;
+  explore?: Partial<Record<ExploreLocation, View[]>>;
+  listView?: Partial<
+    Record<ListViewScope, Partial<Record<ListViewLocation, View[]>>>
+  >;
+  navbar?: Partial<Record<NavbarLocation, View[]>>;
+  home?: Partial<Record<HomeLocation, View[]>>;
 }
 
 /**
