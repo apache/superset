@@ -269,9 +269,9 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     the one under test.
 
     Replaying the whole log with a single resolve reaches a different layout
-    from the one the draft showed: drag a widget over another and back, and
-    the one that was pushed aside returns to where it started instead of
-    staying put. Driving ``apply_batches`` directly would not notice, since
+    from the one the draft showed: drag a widget below another and then onto
+    the row it was compacted to, and it lands back on top instead of staying
+    put. Driving ``apply_batches`` directly would not notice, since
     nothing would check that the command actually chooses it.
     """
     from superset.canvas.definition.render import render_context
@@ -306,10 +306,11 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     session.refresh(canvas)
     revision = canvas.revision
 
-    # Two requests, as a draft records them: 'a' dropped onto 'b', then back.
+    # Two requests, as a draft records them: 'a' dropped below 'b', which
+    # compacts 'b' to the top, then onto row 3, where 'a' already sits.
     batches = [
+        OPERATIONS.validate_python([place("a", 5)]),
         OPERATIONS.validate_python([place("a", 3)]),
-        OPERATIONS.validate_python([place("a", 1)]),
     ]
     ApplyCanvasOperationsCommand(
         canvas.id,
@@ -323,9 +324,9 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     placements = render_context(json.loads(canvas.definition))["placements"]
     rows = {node: rect["row"] for node, rect in placements.items()}
 
-    # What the draft showed: 'b' was pushed aside and stayed there. Resolving
-    # the whole log at once would put it back at row 3.
-    assert rows == {"a": 1, "b": 5}
+    # What the draft showed: 'a' stays under 'b'. Resolving the whole log at
+    # once drops 'a' onto 'b' at row 3, which puts 'a' back on top.
+    assert rows == {"a": 3, "b": 1}
 
 
 @pytest.mark.parametrize(

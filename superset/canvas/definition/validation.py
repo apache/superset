@@ -32,6 +32,9 @@ are checked against it; the others keep their stored placement, so a
 tightened rule never blocks edits elsewhere. Props are validated where they
 were written (``props_nodes``), so a write can't introduce an error but
 never fails over props it didn't touch. Tree integrity is always checked.
+
+Grids named in ``compact`` are compacted upward once resolved, and those in
+``tidy`` have their rows evened out first; see ``grid``.
 """
 
 from __future__ import annotations
@@ -46,9 +49,12 @@ from superset_core.canvas.base import MAX_GRID_ROW, MAX_GRID_ROW_SPAN
 from superset_core.widgets import Widget
 
 from superset.canvas.definition.grid import (
+    compact_grid,
+    equalized,
     Rect,
     resolve_grid,
     span_errors,
+    SpanLimits,
     unpositioned,
 )
 from superset.canvas.definition.placements import (
@@ -126,8 +132,12 @@ class _Validator:
         resolver: WidgetResolver,
         strict_nodes: Iterable[str] | None,
         props_nodes: Iterable[str] | None,
+        compact: Iterable[str] = (),
+        tidy: Iterable[str] = (),
     ) -> None:
         self.raw = raw
+        self.compact = set(compact)
+        self.tidy = set(tidy)
         self.widget_types = widget_types
         self.resolver = resolver
         self.strict = None if strict_nodes is None else set(strict_nodes)
@@ -419,12 +429,49 @@ class _Validator:
 
         if columns is None or len(layouts) != len(children):
             return []
-        rects, stored = resolve_grid(layouts, columns)
+        rects, stored = self._settle(
+            parent_id, children, layouts, columns, compact=not kept
+        )
         self._check_rows(children, rects)
         for child_id, layout in zip(children, stored, strict=True):
             if child_id not in kept:
                 doc["nodes"][child_id]["layout"] = layout
         return rects
+
+    def _settle(
+        self,
+        parent_id: str,
+        children: list[str],
+        layouts: list[dict[str, Any]],
+        columns: int,
+        compact: bool,
+    ) -> tuple[list[Rect], list[dict[str, Any]]]:
+        """Resolve a grid, compacting it if a write changed it."""
+        # Not a grid holding kept children (``compact`` false): those resolve
+        # from a layout that is never stored, so compacting would not hold.
+        if not compact or parent_id not in self.compact:
+            return resolve_grid(layouts, columns)
+        if parent_id in self.tidy:
+            layouts = self._evened(children, layouts, columns)
+        return compact_grid(layouts, columns)
+
+    def _evened(
+        self, children: list[str], layouts: list[dict[str, Any]], columns: int
+    ) -> list[dict[str, Any]]:
+        """``layouts`` with each row's heights evened out; see ``equalized``."""
+        rects, _ = resolve_grid(layouts, columns)
+        limits = [
+            SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
+            if (widget := self.node_types.get(child)) is not None
+            else SpanLimits()
+            for child in children
+        ]
+        return [
+            layout if span == rect.row_span else {**layout, "rowSpan": span}
+            for layout, rect, span in zip(
+                layouts, rects, equalized(rects, limits), strict=True
+            )
+        ]
 
     def _check_rows(self, children: list[str], rects: list[Rect]) -> None:
         """Push-down can carry a widget past where any write may place one."""
@@ -470,12 +517,16 @@ def normalize_definition(
     resolver: WidgetResolver | None = None,
     strict_nodes: Iterable[str] | None = None,
     props_nodes: Iterable[str] | None = None,
+    compact: Iterable[str] = (),
+    tidy: Iterable[str] = (),
 ) -> dict[str, Any]:
     """
     Validate ``raw`` and return the normalized canvas to store.
 
     ``strict_nodes`` limits the widget behavior checks to those placements, and
     ``props_nodes`` the props checks; ``None`` checks every placement.
+    ``compact`` names the grids (``"root"`` or a container) a write changed,
+    which are compacted, and ``tidy`` those to even out first.
     Raises ``DefinitionValidationError`` listing every problem found, each
     with a JSON-pointer path into the canvas.
     """
@@ -485,4 +536,6 @@ def normalize_definition(
         resolver or get_widget_resolver(),
         strict_nodes,
         props_nodes,
+        compact,
+        tidy,
     ).run()

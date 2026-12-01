@@ -545,19 +545,23 @@ def test_undo_steps_the_draft_back_a_request_at_a_time(
                 "widgetType": "markdown",
                 "schemaVersion": 1,
                 "props": {},
-                "layout": {"col": 1, "row": index * 2 + 1, "colSpan": 24, "rowSpan": 2},
+                "layout": {"col": 1, "row": index * 2 + 1, "colSpan": 12, "rowSpan": 2},
             }
         return definition
 
-    def rows(definition: dict[str, Any]) -> dict[str, int]:
+    # Where each sits, as (col, row): every write compacts the grid upward.
+    def rows(definition: dict[str, Any]) -> dict[str, tuple[int, int]]:
         placements = render_context(definition)["placements"]
-        return {node: rect["row"] for node, rect in sorted(placements.items())}
+        return {
+            node: (rect["col"], rect["row"])
+            for node, rect in sorted(placements.items())
+        }
 
-    def place(node_id: str, row: int) -> dict[str, Any]:
+    def place(node_id: str, col: int, row: int) -> dict[str, Any]:
         return {
             "op": "place",
             "id": node_id,
-            "layout": {"col": 1, "row": row, "colSpan": 24, "rowSpan": 2},
+            "layout": {"col": col, "row": row, "colSpan": 12, "rowSpan": 2},
         }
 
     dao: Any = drafts.CanvasDAO
@@ -567,18 +571,18 @@ def test_undo_steps_the_draft_back_a_request_at_a_time(
     assert drafts.draft_payload(draft, resolved=False)["canUndo"] is False
 
     draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
-        draft.token, 0, ops(place("a", 5))
+        draft.token, 0, ops(place("a", 13, 1))
     ).run()
-    assert rows(draft.definition) == {"a": 5, "b": 3}
+    assert rows(draft.definition) == {"a": (13, 1), "b": (1, 1)}
 
     draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
-        draft.token, 1, ops(place("b", 9))
+        draft.token, 1, ops(place("b", 13, 5))
     ).run()
-    assert rows(draft.definition) == {"a": 5, "b": 9}
+    assert rows(draft.definition) == {"a": (13, 1), "b": (13, 3)}
 
     # Back one step: the second request is gone, the first still stands.
     draft = drafts.RewindCanvasDraftCommand(draft.token, 2).run()
-    assert rows(draft.definition) == {"a": 5, "b": 3}
+    assert rows(draft.definition) == {"a": (13, 1), "b": (1, 1)}
     payload = drafts.draft_payload(draft, resolved=False)
     assert (payload["canUndo"], payload["canRedo"]) == (True, True)
     # The banner's list goes back with the step: undoing the second request
@@ -587,7 +591,7 @@ def test_undo_steps_the_draft_back_a_request_at_a_time(
 
     # And back again: the canvas as it started.
     draft = drafts.RewindCanvasDraftCommand(draft.token, draft.revision).run()
-    assert rows(draft.definition) == {"a": 1, "b": 3}
+    assert rows(draft.definition) == {"a": (1, 1), "b": (1, 3)}
     payload = drafts.draft_payload(draft, resolved=False)
     assert payload["canUndo"] is False
     # And the draft reports itself empty, which is what the banner reads to
@@ -602,7 +606,7 @@ def test_undo_steps_the_draft_back_a_request_at_a_time(
     draft = drafts.RewindCanvasDraftCommand(
         draft.token, draft.revision, forward=True
     ).run()
-    assert rows(draft.definition) == {"a": 5, "b": 9}
+    assert rows(draft.definition) == {"a": (13, 1), "b": (13, 3)}
     assert drafts.draft_payload(draft, resolved=False)["canRedo"] is False
 
 

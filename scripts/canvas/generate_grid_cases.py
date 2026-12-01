@@ -37,9 +37,11 @@ from pathlib import Path
 from typing import Any
 
 from superset.canvas.definition.grid import (
+    compact_grid,
     Rect,
     replay_places,
     resolve_grid,
+    SpanLimits,
     swap_places,
 )
 
@@ -64,13 +66,21 @@ SWAP_COMMENT = (
 )
 
 PREVIEW_COMMENT = (
-    "Shared cases for the drop rules: the reorder from insert_index "
-    "(superset/canvas/definition/grid.py), applied by the place operation, "
-    "followed by resolve_grid. The reorder does not live in resolve_grid, so "
+    "Shared cases for the drop rules: drop_into_row and the reorder from "
+    "insert_index (superset/canvas/definition/grid.py), applied by the place "
+    "operation, followed by compact_grid. `limits` are span limits, as the "
+    "client's layoutConstraints. The reorder does not live in resolve_grid, so "
     "the cases above do not reach it. Generated from the server, which is the "
     "authority; the client mirrors it in previewGrid. `order` is reading order "
     "after the drop, asserted separately because two orders can settle on the "
     "same placements while differing for the next drop."
+)
+
+COMPACT_COMMENT = (
+    "Shared cases for compaction (compact_grid in "
+    "superset/canvas/definition/grid.py): the grid resolved, then each child "
+    "moved up as far as it goes, by row and then column. Every write compacts "
+    "the grids it changes; the client mirrors it in compactGrid."
 )
 
 #: Children resolved in reading order: the rules in ``resolve_grid``.
@@ -291,6 +301,132 @@ PREVIEW_CASES: list[dict[str, Any]] = [
 ]
 
 
+PREVIEW_CASES += [
+    {
+        "name": "a drop below everything is compacted back up",
+        "columns": 24,
+        "childIds": ["a", "b"],
+        "layouts": {
+            "a": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 2},
+            "b": {"col": 13, "row": 1, "colSpan": 12, "rowSpan": 2},
+        },
+        "moving": "b",
+        "target": {"col": 1, "row": 9, "colSpan": 12, "rowSpan": 2},
+    },
+    {
+        "name": "the gap a drop leaves behind closes up",
+        "columns": 24,
+        "childIds": ["a", "b", "c"],
+        "layouts": {
+            "a": {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
+            "b": {"col": 1, "row": 5, "colSpan": 24, "rowSpan": 4},
+            "c": {"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        },
+        "moving": "a",
+        "target": {"col": 1, "row": 13, "colSpan": 24, "rowSpan": 4},
+    },
+    {
+        "name": "a drop onto a row takes that row's height",
+        "columns": 24,
+        "childIds": ["tall", "short"],
+        "layouts": {
+            "tall": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6},
+            "short": {"col": 1, "row": 7, "colSpan": 8, "rowSpan": 2},
+        },
+        "moving": "short",
+        "target": {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2},
+    },
+    {
+        "name": "a row's height is its tallest widget's",
+        "columns": 24,
+        "childIds": ["a", "b", "mover"],
+        "layouts": {
+            "a": {"col": 1, "row": 1, "colSpan": 8, "rowSpan": 3},
+            "b": {"col": 9, "row": 1, "colSpan": 8, "rowSpan": 5},
+            "mover": {"col": 1, "row": 6, "colSpan": 8, "rowSpan": 2},
+        },
+        "moving": "mover",
+        "target": {"col": 17, "row": 1, "colSpan": 8, "rowSpan": 2},
+    },
+    {
+        "name": "a row's height is clamped to what the widget allows",
+        "columns": 24,
+        "childIds": ["tall", "short"],
+        "layouts": {
+            "tall": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6},
+            "short": {"col": 1, "row": 7, "colSpan": 8, "rowSpan": 2},
+        },
+        "limits": {"short": {"maxRowSpan": 4}},
+        "moving": "short",
+        "target": {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2},
+    },
+    {
+        "name": "a drop onto a row with no room beside it keeps its height",
+        "columns": 24,
+        "childIds": ["wide", "short"],
+        "layouts": {
+            "wide": {"col": 1, "row": 1, "colSpan": 20, "rowSpan": 6},
+            "short": {"col": 1, "row": 7, "colSpan": 8, "rowSpan": 2},
+        },
+        "moving": "short",
+        "target": {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2},
+    },
+    {
+        "name": "a resize onto a row keeps the height it asked for",
+        "columns": 24,
+        "childIds": ["tall", "short"],
+        "layouts": {
+            "tall": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6},
+            "short": {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2},
+        },
+        "moving": "short",
+        "target": {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 3},
+    },
+]
+
+#: Grids compacted after a write: ``compact_grid``.
+COMPACT_CASES: list[dict[str, Any]] = [
+    {
+        "name": "a gap above a child closes",
+        "columns": 24,
+        "layouts": [{"col": 1, "row": 5, "colSpan": 12, "rowSpan": 2}],
+    },
+    {
+        "name": "a child stops under the lowest one above it in its columns",
+        "columns": 24,
+        "layouts": [
+            {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 2},
+            {"col": 13, "row": 1, "colSpan": 12, "rowSpan": 6},
+            {"col": 1, "row": 9, "colSpan": 24, "rowSpan": 2},
+        ],
+    },
+    {
+        "name": "children settle by row, then column, not reading order",
+        "columns": 24,
+        "layouts": [
+            {"col": 1, "row": 9, "colSpan": 24, "rowSpan": 2},
+            {"col": 1, "row": 4, "colSpan": 12, "rowSpan": 2},
+        ],
+    },
+    {
+        "name": "a child with nothing above it in its columns rises to the top",
+        "columns": 24,
+        "layouts": [
+            {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 8},
+            {"col": 13, "row": 6, "colSpan": 12, "rowSpan": 2},
+        ],
+    },
+    {
+        "name": "an auto-placed child stays auto while the one below closes up",
+        "columns": 12,
+        "layouts": [
+            {"col": 1, "row": 5, "colSpan": 12, "rowSpan": 2},
+            {"colSpan": 12},
+        ],
+    },
+    {"name": "an empty grid compacts to nothing", "columns": 24, "layouts": []},
+]
+
 #: Two children changing places: the ``swap`` operation.
 SWAP_CASES: list[dict[str, Any]] = [
     {
@@ -369,6 +505,14 @@ def _dump(rect: Rect) -> dict[str, int]:
     }
 
 
+def limits(constraints: dict[str, dict[str, int]]) -> dict[str, SpanLimits]:
+    """A case's span limits, written as the client's ``SpanConstraints``."""
+    return {
+        node: SpanLimits(span.get("minRowSpan"), span.get("maxRowSpan"))
+        for node, span in constraints.items()
+    }
+
+
 def build() -> dict[str, Any]:
     """The fixture, with every answer taken from the server's own rules."""
     resolved = []
@@ -380,6 +524,15 @@ def build() -> dict[str, Any]:
             {**case, "expected": [_dump(r) for r in rects], "stored": stored}
         )
 
+    compacted = []
+    for case in COMPACT_CASES:
+        rects, stored = compact_grid(
+            [dict(layout) for layout in case["layouts"]], case["columns"]
+        )
+        compacted.append(
+            {**case, "expected": [_dump(r) for r in rects], "stored": stored}
+        )
+
     previews = []
     for case in PREVIEW_CASES:
         order, rects = replay_places(
@@ -387,6 +540,7 @@ def build() -> dict[str, Any]:
             {node: dict(layout) for node, layout in case["layouts"].items()},
             [(case["moving"], dict(case["target"]))],
             case["columns"],
+            limits(case.get("limits", {})),
         )
         previews.append(
             {
@@ -421,6 +575,8 @@ def build() -> dict[str, Any]:
     return {
         "comment": COMMENT,
         "cases": resolved,
+        "compactComment": COMPACT_COMMENT,
+        "compactCases": compacted,
         "previewComment": PREVIEW_COMMENT,
         "previewCases": previews,
         "swapComment": SWAP_COMMENT,

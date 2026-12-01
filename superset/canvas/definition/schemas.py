@@ -302,6 +302,17 @@ class SwapOp(_Model):
     partner: str
 
 
+class TidyOp(_Model):
+    """
+    Tidy up the layout: everything starting on the same row takes that row's
+    tallest height (within its own limits), then every gap is closed upward.
+    On ``parent``'s grid, or on every grid when omitted.
+    """
+
+    op: Literal["tidy"]
+    parent: str | None = None
+
+
 class SetPropsOp(_Model):
     """
     Replace the props of the widget a placement holds, stored at its current
@@ -353,6 +364,7 @@ Operation = Annotated[
         MoveOp,
         PlaceOp,
         SwapOp,
+        TidyOp,
         SetPropsOp,
         RenameOp,
         SetScopeOp,
