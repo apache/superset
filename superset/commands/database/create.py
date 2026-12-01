@@ -82,6 +82,7 @@ class CreateDatabaseCommand(BaseCommand):
             event_logger.log_with_context(
                 action=f"db_creation_failed.{ex.__class__.__name__}",
                 engine=engine,
+                include_request_data=False,
             )
             # So we can show the original message
             raise
@@ -89,6 +90,7 @@ class CreateDatabaseCommand(BaseCommand):
             event_logger.log_with_context(
                 action=f"db_creation_failed.{ex.__class__.__name__}",
                 engine=engine,
+                include_request_data=False,
             )
             raise DatabaseConnectionFailedError() from ex
 
@@ -114,6 +116,7 @@ class CreateDatabaseCommand(BaseCommand):
             event_logger.log_with_context(
                 action=f"db_creation_failed.{ex.__class__.__name__}.ssh_tunnel",
                 engine=engine,
+                include_request_data=False,
             )
             # So we can show the original message
             raise
@@ -124,6 +127,7 @@ class CreateDatabaseCommand(BaseCommand):
             event_logger.log_with_context(
                 action=f"db_creation_failed.{ex.__class__.__name__}",
                 engine=engine,
+                include_request_data=False,
             )
             raise DatabaseCreateFailedError() from ex
 
@@ -151,7 +155,8 @@ class CreateDatabaseCommand(BaseCommand):
                 action="db_connection_failed.{}.{}".format(
                     exception.__class__.__name__,
                     ".".join(exception.get_list_classnames()),
-                )
+                ),
+                include_request_data=False,
             )
             raise exception
 

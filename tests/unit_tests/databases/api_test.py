@@ -737,6 +737,140 @@ def test_encrypted_extra_hints_not_found(
     assert "abcde" not in str(event_log.call_args)
 
 
+@pytest.mark.parametrize(
+    "method, path, command, body",
+    [
+        (
+            "post",
+            "/api/v1/database/",
+            "CreateDatabaseCommand",
+            {
+                "database_name": "my_db",
+                "sqlalchemy_uri": "postgresql://user:uri-secret@host/db",
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+        (
+            "put",
+            "/api/v1/database/1",
+            "UpdateDatabaseCommand",
+            {
+                "sqlalchemy_uri": "postgresql://user:uri-secret@host/db",
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+        (
+            "post",
+            "/api/v1/database/test_connection/",
+            "TestConnectionDatabaseCommand",
+            {
+                "sqlalchemy_uri": "postgresql://user:uri-secret@host/db",
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+        (
+            "post",
+            "/api/v1/database/validate_parameters/",
+            "ValidateDatabaseParametersCommand",
+            {
+                "engine": "postgresql",
+                "configuration_method": "dynamic_form",
+                "parameters": {"username": "user", "password": "param-secret"},
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+    ],
+)
+def test_write_endpoints_keep_secrets_out_of_the_event_log(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    method: str,
+    path: str,
+    command: str,
+    body: dict[str, Any],
+) -> None:
+    """
+    Endpoints that receive credentials log the action and path, not the body.
+    """
+    from superset.commands.database.exceptions import DatabaseInvalidError
+
+    run = mocker.patch(f"superset.databases.api.{command}").return_value.run
+    if command in {"CreateDatabaseCommand", "UpdateDatabaseCommand"}:
+        # A handled failure still logs, without needing a model to serialize.
+        run.side_effect = DatabaseInvalidError()
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    getattr(client, method)(path, json=body)
+
+    event_log.assert_called_once()
+    logged = str(event_log.call_args)
+    assert path.rstrip("/") in logged
+    for secret in ("uri-secret", "jwt-secret", "param-secret"):
+        assert secret not in logged
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        (
+            "/api/v1/database/test_connection/",
+            {
+                "sqlalchemy_uri": "postgresql://user:uri-secret@127.0.0.1:1/db",
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+        (
+            "/api/v1/database/",
+            {
+                "database_name": "my_db",
+                "sqlalchemy_uri": "postgresql://user:uri-secret@127.0.0.1:1/db",
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+        (
+            "/api/v1/database/validate_parameters/",
+            {
+                "engine": "postgresql",
+                "configuration_method": "dynamic_form",
+                "parameters": {"username": "user", "password": "param-secret"},
+                "masked_encrypted_extra": '{"jwt": "jwt-secret"}',
+            },
+        ),
+    ],
+)
+def test_connection_commands_keep_secrets_out_of_the_event_log(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    path: str,
+    body: dict[str, Any],
+) -> None:
+    """
+    The commands behind the connection modal log their attempts and failures
+    without the request body.
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    client.post(path, json=body)
+
+    command_calls = [
+        call
+        for call in event_log.call_args_list
+        if not call.args[1].startswith("DatabaseRestApi.")
+    ]
+    assert command_calls
+    logged = str(command_calls)
+    for secret in ("uri-secret", "jwt-secret", "param-secret"):
+        assert secret not in logged
+
+
 @pytest.mark.parametrize("database_id", ["-1", "abc"])
 def test_encrypted_extra_hints_invalid_id(
     mocker: MockerFixture,

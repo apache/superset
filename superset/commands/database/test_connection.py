@@ -172,6 +172,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ssh_tunnel_properties,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
 
             with database.get_sqla_engine() as engine:
@@ -210,6 +211,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ssh_tunnel_properties,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
 
         except (NoSuchModuleError, ModuleNotFoundError) as ex:
@@ -220,6 +222,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ex,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
             raise DatabaseTestConnectionDriverError(
                 message=_(
@@ -235,6 +238,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ex,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
 
             if not database:
@@ -254,6 +258,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ex,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
             raise DatabaseSecurityUnsafeError(message=str(ex)) from ex
         except (
@@ -268,6 +273,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ex,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
             # bubble up the exception (preserving its specific message and status)
             # instead of flattening it into a generic connection failure
@@ -287,6 +293,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
                     ex,
                 ),
                 engine=engine_name,
+                include_request_data=False,
             )
             errors = database.db_engine_spec.extract_errors(ex, self._context)
             raise DatabaseTestConnectionUnexpectedError(errors) from ex
