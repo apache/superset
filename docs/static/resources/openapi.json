@@ -9072,13 +9072,13 @@
       },
       "LoginTokenResponseSchema": {
         "properties": {
-          "token": {
-            "description": "Opaque single-use token, spent on the first GET to this path. Not an OAuth2/OIDC access token: it carries no identity data, is not reusable, and is only a handle to a short-lived server-side record.",
-            "type": "string"
-          },
           "expires_at": {
             "description": "Unix timestamp after which the token is rejected.",
             "type": "integer"
+          },
+          "token": {
+            "description": "Opaque single-use token, spent on the first GET to this path. Not an OAuth2/OIDC access token: it carries no identity data, is not reusable, and is only a handle to a short-lived server-side record.",
+            "type": "string"
           }
         },
         "type": "object"
