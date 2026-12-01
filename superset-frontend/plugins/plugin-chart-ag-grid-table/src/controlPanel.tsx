@@ -207,20 +207,23 @@ const allColumnsControl: typeof sharedControls.groupby = {
  * within the row limit. The backend refuses the combinations it can't compute;
  * Explore can only see time comparison, so the other cases (some data sources
  * and databases) get a general note.
+ *
+ * Reads the other controls from `form_data`: when one of them changes, Explore
+ * rebuilds this control with only the new value there, not in `controls`.
  */
 function getPercentMetricsWarning(
-  controls: ControlStateMapping,
+  formData: ControlPanelState['form_data'] | undefined,
+  percentMetrics: unknown,
 ): string | undefined {
   if (
-    !controls?.server_pagination?.value ||
-    (controls?.percent_metric_calculation?.value || 'row_limit') !==
-      'row_limit' ||
-    !(Number(controls?.row_limit?.value ?? 0) > 0) ||
-    ensureIsArray(controls?.percent_metrics?.value).length === 0
+    !formData?.server_pagination ||
+    (formData.percent_metric_calculation || 'row_limit') !== 'row_limit' ||
+    !(Number(formData.row_limit ?? 0) > 0) ||
+    ensureIsArray(percentMetrics).length === 0
   ) {
     return undefined;
   }
-  if (!isEmpty(controls?.time_compare?.value)) {
+  if (!isEmpty(formData.time_compare)) {
     return t(
       'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
     );
@@ -240,7 +243,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   ),
   visibility: isAggMode,
   resetOnHide: false,
-  mapStateToProps: ({ datasource, controls }, controlState) => ({
+  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -251,7 +254,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
-    warning: getPercentMetricsWarning(controls),
+    warning: getPercentMetricsWarning(form_data, controlState?.value),
   }),
   rerender: ['groupby', 'metrics'],
   validationDependencies: [

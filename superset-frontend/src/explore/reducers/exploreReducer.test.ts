@@ -52,6 +52,7 @@ import pairedTTestControlPanel from '../../../plugins/plugin-chart-paired-t-test
 import partitionControlPanel from '../../../plugins/plugin-chart-partition/src/controlPanel';
 import pivotControlPanel from '../../../plugins/plugin-chart-pivot-table/src/plugin/controlPanel';
 import tableControlPanel from '../../../plugins/plugin-chart-table/src/controlPanel';
+import agGridTableControlPanel from '../../../plugins/plugin-chart-ag-grid-table/src/controlPanel';
 import exploreReducer, { ExploreState } from './exploreReducer';
 import {
   SLICE_UPDATED,
@@ -758,3 +759,73 @@ test.each([
   expect(updated.slice?.editors).toEqual([8]);
   expect(updated.sliceName).toBe('Renamed');
 });
+
+test.each([
+  ['Table', tableControlPanel],
+  ['Interactive Table', agGridTableControlPanel],
+])(
+  '%s percentage metrics warning follows the server pagination and time comparison just set',
+  (_, panel) => {
+    const percentMetricsConfig = (
+      findControlItem(
+        panel.controlPanelSections,
+        'percent_metrics',
+      ) as CustomControlItem | null
+    )?.config;
+    const form_data = {
+      datasource: '1__table',
+      viz_type: 'table',
+      query_mode: 'aggregate',
+      groupby: ['region'],
+      percent_metrics: ['revenue'],
+      percent_metric_calculation: 'row_limit',
+      row_limit: 1000,
+      server_pagination: false,
+      time_compare: [],
+    } as unknown as QueryFormData;
+    const datasource = {
+      type: DatasourceType.Table,
+      columns: [],
+      metrics: [],
+    } as unknown as ExploreState['datasource'];
+    const plain = (type: string, value: unknown) =>
+      ({ type, value }) as ControlState;
+    const controls: Record<string, ControlState> = {
+      query_mode: plain('RadioButtonControl', 'aggregate'),
+      groupby: plain('SelectControl', ['region']),
+      percent_metric_calculation: plain('SelectControl', 'row_limit'),
+      row_limit: plain('SelectControl', 1000),
+      server_pagination: plain('CheckboxControl', false),
+      time_compare: plain('SelectControl', []),
+    };
+    const initialState: ExploreState = {
+      form_data,
+      datasource,
+      controls: {
+        ...controls,
+        percent_metrics: getControlStateFromControlConfig(
+          percentMetricsConfig ?? null,
+          { controls, form_data, datasource },
+          form_data.percent_metrics,
+        )!,
+      },
+    };
+    expect(initialState.controls.percent_metrics.warning).toBeUndefined();
+
+    const paged = exploreReducer(
+      initialState,
+      setControlValue('server_pagination', true) as ReducerAction,
+    );
+    expect(paged.controls.percent_metrics.warning).toMatch(
+      /Some data sources and databases can't compute this/,
+    );
+
+    const compared = exploreReducer(
+      paged,
+      setControlValue('time_compare', ['1 year ago']) as ReducerAction,
+    );
+    expect(compared.controls.percent_metrics.warning).toMatch(
+      /time comparison, so this chart will show an error/,
+    );
+  },
+);

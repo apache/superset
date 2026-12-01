@@ -434,12 +434,20 @@ const PAGED_ROW_LIMIT_PERCENTAGES = {
 
 function percentMetricsWarning(
   controls: Record<string, unknown>,
+  justSet: Record<string, unknown> = {},
 ): string | undefined {
   const control = findControl(config, 'percent_metrics');
   const mapStateToProps = control.config.mapStateToProps!;
+  const formData = Object.fromEntries(
+    Object.entries(controls).map(([name, item]) => [
+      name,
+      (item as ControlState).value,
+    ]),
+  );
   return mapStateToProps(
     {
       controls,
+      form_data: { ...formData, ...justSet },
       datasource: { columns: [], metrics: [] },
     } as unknown as ControlPanelState,
     {
@@ -475,6 +483,23 @@ test.each([
   expect(
     percentMetricsWarning({ ...PAGED_ROW_LIMIT_PERCENTAGES, ...override }),
   ).toBeUndefined();
+});
+
+test('percent_metrics warns from the value just set, which Explore passes in form_data', () => {
+  // When a dependency changes, the explore reducer rebuilds this control from
+  // the controls as they were before the change and puts only the new value
+  // in form_data.
+  expect(
+    percentMetricsWarning(
+      { ...PAGED_ROW_LIMIT_PERCENTAGES, server_pagination: { value: false } },
+      { server_pagination: true },
+    ),
+  ).toMatch(/Some data sources and databases can't compute this/);
+  expect(
+    percentMetricsWarning(PAGED_ROW_LIMIT_PERCENTAGES, {
+      time_compare: ['1 year ago'],
+    }),
+  ).toMatch(/time comparison, so this chart will show an error/);
 });
 
 test('percent_metrics re-derives its warning when the controls it reads change', () => {
