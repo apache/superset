@@ -220,7 +220,7 @@ export async function fetchWidgetData({
   filters,
 }: {
   widgetId: string;
-  filters: SelectFilterValue[];
+  filters: RuntimeFilterValue[];
 }): Promise<PlacementData> {
   const { json } = await SupersetClient.post({
     endpoint: `/api/v1/widget/${encodeURIComponent(widgetId)}/data`,
