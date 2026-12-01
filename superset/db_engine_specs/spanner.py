@@ -25,6 +25,7 @@ from superset.db_engine_specs.base import BaseEngineSpec
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Dialect
+
     from superset.models.core import Database
     from superset.sql.parse import Table
     from superset.superset_typing import ResultSetColumnType
@@ -60,7 +61,7 @@ class SpannerEngineSpec(BaseEngineSpec):
             with inspector.engine.connect() as connection:
                 return set(connection.execute(statement, {"schema": schema}).scalars())
         except Exception as ex:
-                raise cls.get_dbapi_mapped_exception(ex) from ex
+            raise cls.get_dbapi_mapped_exception(ex) from ex
 
     @classmethod
     def get_datatype(cls, type_code: Any) -> str | None:
@@ -74,7 +75,9 @@ class SpannerEngineSpec(BaseEngineSpec):
             native_type = TypeCode(type_code)
         except ValueError:
             return None
-        return native_type.name if native_type != TypeCode.TYPE_CODE_UNSPECIFIED else None
+        return (
+            native_type.name if native_type != TypeCode.TYPE_CODE_UNSPECIFIED else None
+        )
 
     @classmethod
     def get_columns(
@@ -95,7 +98,9 @@ class SpannerEngineSpec(BaseEngineSpec):
             return columns
 
         quote = inspector.engine.dialect.identifier_preparer.quote_identifier
-        query = f"SELECT * FROM {quote(schema)}.{quote(table.table)} LIMIT 0"
+        # The schema is one of SYSTEM_SCHEMAS, the table name matched an identifier
+        # pattern above, and both are quoted, so nothing user-controlled is raw SQL.
+        query = f"SELECT * FROM {quote(schema)}.{quote(table.table)} LIMIT 0"  # noqa: S608
         try:
             with inspector.engine.connect() as connection:
                 with connection.exec_driver_sql(query) as result:

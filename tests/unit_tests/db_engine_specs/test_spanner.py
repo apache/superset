@@ -66,8 +66,9 @@ def test_spanner_get_user_view_names(schema: str) -> None:
     inspector.get_view_names.assert_called_once_with(schema)
     inspector.engine.connect.assert_not_called()
 
+
 def test_spanner_get_system_view_columns_from_empty_result() -> None:
-    """Reflection comes back empty for SPANNER_SYS, so columns are taken from the cursor."""
+    """Empty reflection for SPANNER_SYS falls back to the cursor's columns."""
     from superset.db_engine_specs.spanner import SpannerEngineSpec
     from superset.sql.parse import Table
 
@@ -109,7 +110,6 @@ def test_spanner_get_system_view_columns_from_empty_result() -> None:
         ("INFORMATION_SCHEMA", [{"name": "TABLE_NAME"}]),
     ],
 )
-
 def test_spanner_get_columns_prefers_driver_reflection(
     schema: str, reflected: list[dict[str, str]]
 ) -> None:
@@ -208,3 +208,4 @@ def test_create_physical_spanner_dataset_checks_system_views(
     access.assert_called_once_with(
         database=database, table=table, allow_editorship=False
     )
+
