@@ -20,6 +20,7 @@ import '@testing-library/jest-dom';
 import {
   BoundUnit,
   Comparator,
+  FormattingIcon,
   getTextColorForBackground,
   ObjectFormattingEnum,
   ColorSchemeEnum,
@@ -4165,4 +4166,97 @@ test('does not push a column sort to the server own state when server pagination
     Object.prototype.hasOwnProperty.call(mask?.ownState ?? {}, 'sortBy'),
   );
   expect(pushedSort).toBe(false);
+});
+
+const renderWithIconRule = (rule: Record<string, unknown>) =>
+  render(
+    <ProviderWrapper>
+      <TableChart
+        {...transformProps({
+          ...testData.basic,
+          rawFormData: {
+            ...testData.basic.rawFormData,
+            conditional_formatting: [
+              {
+                column: 'sum__num',
+                operator: Comparator.GreaterThan,
+                targetValue: 10000,
+                icon: FormattingIcon.CaretUp,
+                ...rule,
+              },
+            ],
+          },
+        })}
+        sticky={false}
+      />
+    </ProviderWrapper>,
+  );
+
+test('transformProps builds icon formatters from rules with an icon', () => {
+  const transformedProps = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      conditional_formatting: [
+        {
+          column: 'sum__num',
+          operator: Comparator.GreaterThan,
+          targetValue: 10000,
+          icon: FormattingIcon.Check,
+          iconAlign: 'suffix',
+        },
+        {
+          column: 'sum__num',
+          operator: Comparator.GreaterThan,
+          targetValue: 1,
+          colorScheme: '#FF0000',
+        },
+      ],
+    },
+  });
+
+  expect(transformedProps.columnIconFormatters).toHaveLength(1);
+  expect(transformedProps.columnColorFormatters).toHaveLength(1);
+  const [formatter] = transformedProps.columnIconFormatters!;
+  expect(formatter.column).toBe('sum__num');
+  expect(formatter.iconAlign).toBe('suffix');
+  expect(formatter.getIconFromValue(12342)).toBe(FormattingIcon.Check);
+  expect(formatter.getIconFromValue(2467)).toBeUndefined();
+});
+
+test('shows the rule icon only in cells that meet the condition', () => {
+  renderWithIconRule({});
+
+  // 2467063 and 12342 are above 10000; 2467 is not
+  expect(screen.getAllByTestId('formatting-icon-caretUp')).toHaveLength(2);
+});
+
+test('places the icon before the value by default', () => {
+  renderWithIconRule({});
+
+  const [icon] = screen.getAllByTestId('formatting-icon-caretUp');
+  const cell = icon.closest('td')!;
+  expect(cell.firstChild).toContainElement(icon);
+  // the value text follows the icon
+  expect(cell.lastChild?.nodeType).toBe(Node.TEXT_NODE);
+});
+
+test('places the icon after the value when the position is suffix', () => {
+  renderWithIconRule({ iconAlign: 'suffix' });
+
+  const [icon] = screen.getAllByTestId('formatting-icon-caretUp');
+  const cell = icon.closest('td')!;
+  expect(cell.lastChild).toContainElement(icon);
+  // the value text precedes the icon
+  expect(cell.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+});
+
+test('an icon-only rule does not color the cell', () => {
+  renderWithIconRule({});
+
+  const [icon] = screen.getAllByTestId('formatting-icon-caretUp');
+  expect(icon.closest('td')).not.toHaveStyle('background-color: #ff0000');
+  expect(icon.closest('td')!.getAttribute('class') ?? '').not.toContain(
+    'dt-is-null',
+  );
 });

@@ -23,7 +23,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import { getTimeFormatter } from '@superset-ui/core';
 import { MetricsLayoutEnum } from '../../src/types';
-import { TableRenderer } from '../../src/react-pivottable/TableRenderers';
+import { FormattingIcon, IconFormatters } from '@superset-ui/chart-controls';
+import {
+  TableRenderer,
+  getCellIcons,
+} from '../../src/react-pivottable/TableRenderers';
 import {
   aggregatorTemplates,
   groupingValueSort,
@@ -1996,3 +2000,93 @@ test.each([
     expect(rowLabels()).toEqual(['second', 'first']);
   },
 );
+
+const iconFormatter = (
+  column: string,
+  icon: FormattingIcon,
+  iconAlign: 'prefix' | 'suffix' = 'prefix',
+  matches: (value: unknown) => boolean = () => true,
+): IconFormatters[number] => ({
+  column,
+  iconAlign,
+  getIconFromValue: value => (matches(value) ? icon : undefined),
+});
+
+test('getCellIcons returns no icons without formatters', () => {
+  expect(getCellIcons(['blue'], 1, undefined)).toEqual({
+    prefix: [],
+    suffix: [],
+  });
+});
+
+test('getCellIcons groups icons by position for the matching keys', () => {
+  const formatters = {
+    metric: [
+      iconFormatter('blue', FormattingIcon.Check, 'prefix'),
+      iconFormatter('blue', FormattingIcon.Close, 'suffix'),
+      iconFormatter('other', FormattingIcon.Warning, 'prefix'),
+    ],
+  };
+
+  expect(getCellIcons(['blue', 'circle'], 5, formatters)).toEqual({
+    prefix: [FormattingIcon.Check],
+    suffix: [FormattingIcon.Close],
+  });
+});
+
+test('getCellIcons skips icons whose condition is not met', () => {
+  const formatters = {
+    metric: [
+      iconFormatter(
+        'blue',
+        FormattingIcon.CaretUp,
+        'prefix',
+        value => (value as number) > 10,
+      ),
+    ],
+  };
+
+  expect(getCellIcons(['blue'], 5, formatters).prefix).toEqual([]);
+  expect(getCellIcons(['blue'], 50, formatters).prefix).toEqual([
+    FormattingIcon.CaretUp,
+  ]);
+});
+
+test('TableRenderer shows icons before and after the matching cell values', () => {
+  const props = buildDefaultProps({
+    data: TAGGED_COUNT_DATA,
+    vals: ['value'],
+    tableOptions: {
+      cellIconFormatters: {
+        metric: [
+          iconFormatter('circle', FormattingIcon.CaretUp, 'prefix'),
+          iconFormatter('square', FormattingIcon.Close, 'suffix'),
+        ],
+      },
+    },
+  });
+  renderWithTheme(<TableRenderer {...props} />);
+
+  // two rows (blue, red) x one "circle" column and one "square" column
+  expect(screen.getAllByTestId('formatting-icon-caretUp')).toHaveLength(2);
+  expect(screen.getAllByTestId('formatting-icon-close')).toHaveLength(2);
+  const prefixCell = screen
+    .getAllByTestId('formatting-icon-caretUp')[0]
+    .closest('td')!;
+  expect(prefixCell.firstElementChild).toContainElement(
+    screen.getAllByTestId('formatting-icon-caretUp')[0],
+  );
+  const suffixCell = screen
+    .getAllByTestId('formatting-icon-close')[0]
+    .closest('td')!;
+  expect(suffixCell.lastElementChild).toContainElement(
+    screen.getAllByTestId('formatting-icon-close')[0],
+  );
+});
+
+test('TableRenderer renders no icons without icon formatters', () => {
+  const props = buildDefaultProps({ data: TAGGED_COUNT_DATA, vals: ['value'] });
+  const { container } = renderWithTheme(<TableRenderer {...props} />);
+
+  expect(container.querySelector('.pvtFormattingIcon')).toBeNull();
+});

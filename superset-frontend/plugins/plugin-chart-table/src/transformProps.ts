@@ -44,6 +44,8 @@ import {
   ColorFormatters,
   ConditionalFormattingConfig,
   getColorFormatters,
+  getIconFormatters,
+  IconFormatters,
   ColorSchemeEnum,
   normalizeColumnConfigKeys,
   getKnownColumnConfigKeys,
@@ -517,6 +519,7 @@ const getPageSize = (
 
 const defaultServerPaginationData = {};
 const defaultColorFormatters = [] as ColorFormatters;
+const defaultIconFormatters = [] as IconFormatters;
 const transformProps = (
   chartProps: TableChartProps,
 ): TableChartTransformedProps => {
@@ -797,6 +800,9 @@ const transformProps = (
       undefined,
       serverPagination,
     ) ?? defaultColorFormatters;
+  const columnIconFormatters =
+    getIconFormatters(conditionalFormatting, passedData) ??
+    defaultIconFormatters;
 
   const basicColorColumnFormatters = getBasicColorFormatterForColumn(
     baseQuery?.data,
@@ -863,6 +869,7 @@ const transformProps = (
     emitCrossFilters,
     onChangeFilter,
     columnColorFormatters,
+    columnIconFormatters,
     timeGrain,
     allowRearrangeColumns,
     allowRenderHtml,
