@@ -58,6 +58,29 @@ interface ColumnChanges {
 interface ColumnSyncDescription {
   lines: string[];
   removesMainDttmCol: boolean;
+  affectedColumns: string[];
+}
+
+type ColumnUsageCertainty = 'exact' | 'possible';
+type ColumnUsageMatches = Record<string, ColumnUsageCertainty>;
+
+export interface ColumnUsage {
+  metrics: { metric_name: string; columns: ColumnUsageMatches }[];
+  calculated_columns: { column_name: string; columns: ColumnUsageMatches }[];
+  charts: { id: number; slice_name: string; columns: ColumnUsageMatches }[];
+  dashboards: {
+    id: number;
+    title: string;
+    filters: string[];
+    columns: ColumnUsageMatches;
+  }[];
+}
+
+export interface ColumnUsageEntry {
+  key: string;
+  label: string;
+  href?: string;
+  exact: boolean;
 }
 
 interface DatasourceForSync {
@@ -274,7 +297,53 @@ export function describeColumnSync(
         mainDttmCol,
       ),
   ].filter((line): line is string => !!line);
-  return { lines, removesMainDttmCol };
+  const affectedColumns = [
+    ...changes.removed,
+    ...changes.modified.filter(
+      name => oldTypes.get(name) !== newTypes.get(name),
+    ),
+  ];
+  return { lines, removesMainDttmCol, affectedColumns };
+}
+
+export function listColumnUsage(usage: ColumnUsage): ColumnUsageEntry[] {
+  const names = (columns: ColumnUsageMatches) =>
+    Object.keys(columns).join(', ');
+  const isExact = (columns: ColumnUsageMatches) =>
+    Object.values(columns).includes('exact');
+  return [
+    ...usage.charts.map(chart => ({
+      key: `chart-${chart.id}`,
+      label: t('Chart "%s" (%s)', chart.slice_name, names(chart.columns)),
+      href: `/explore/?slice_id=${chart.id}`,
+      exact: isExact(chart.columns),
+    })),
+    ...usage.dashboards.map(dashboard => ({
+      key: `dashboard-${dashboard.id}`,
+      label: t(
+        'Dashboard "%s", filters %s (%s)',
+        dashboard.title,
+        dashboard.filters.join(', '),
+        names(dashboard.columns),
+      ),
+      href: `/superset/dashboard/${dashboard.id}/`,
+      exact: isExact(dashboard.columns),
+    })),
+    ...usage.metrics.map(metric => ({
+      key: `metric-${metric.metric_name}`,
+      label: t('Metric "%s" (%s)', metric.metric_name, names(metric.columns)),
+      exact: isExact(metric.columns),
+    })),
+    ...usage.calculated_columns.map(column => ({
+      key: `calculated-${column.column_name}`,
+      label: t(
+        'Calculated column "%s" (%s)',
+        column.column_name,
+        names(column.columns),
+      ),
+      exact: isExact(column.columns),
+    })),
+  ];
 }
 
 /**

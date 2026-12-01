@@ -18,7 +18,7 @@
  */
 
 import { tn } from '@apache-superset/core/translation';
-import { describeColumnSync, updateColumns } from '.';
+import { describeColumnSync, listColumnUsage, updateColumns } from '.';
 
 let addSuccessToast: jest.Mock;
 
@@ -248,15 +248,17 @@ test('describeColumnSync lists added, removed and retyped columns', () => {
       'Changed: retyped (VARCHAR → DATE)',
     ],
     removesMainDttmCol: false,
+    affectedColumns: ['gone', 'retyped'],
   });
 });
 
 test('describeColumnSync labels a column the source newly reports as temporal', () => {
   const prevCols = [{ column_name: 'ds', type: 'DATE', is_dttm: false }];
   const newCols = [{ column_name: 'ds', type: 'DATE', is_dttm: true }];
-  expect(describeColumnSync(prevCols, newCols).lines).toEqual([
-    'Changed: ds (now temporal)',
-  ]);
+  expect(describeColumnSync(prevCols, newCols)).toMatchObject({
+    lines: ['Changed: ds (now temporal)'],
+    affectedColumns: [],
+  });
 });
 
 test('describeColumnSync warns when the default datetime column is removed', () => {
@@ -267,6 +269,7 @@ test('describeColumnSync warns when the default datetime column is removed', () 
       'The default datetime column "ds" will be removed. Choose another default datetime column.',
     ],
     removesMainDttmCol: true,
+    affectedColumns: ['ds'],
   });
 });
 
@@ -275,5 +278,60 @@ test('describeColumnSync has no lines when the source matches the dataset', () =
   expect(describeColumnSync(cols, cols, 'ds')).toEqual({
     lines: [],
     removesMainDttmCol: false,
+    affectedColumns: [],
   });
+});
+
+test('listColumnUsage labels each object and links charts and dashboards', () => {
+  expect(
+    listColumnUsage({
+      charts: [{ id: 3, slice_name: 'Sales', columns: { region: 'exact' } }],
+      dashboards: [
+        {
+          id: 5,
+          title: 'Overview',
+          filters: ['Region', 'Country'],
+          columns: { region: 'exact' },
+        },
+      ],
+      metrics: [{ metric_name: 'revenue', columns: { amount: 'possible' } }],
+      calculated_columns: [
+        {
+          column_name: 'double_amount',
+          columns: { amount: 'possible', region: 'possible' },
+        },
+      ],
+    }),
+  ).toEqual([
+    {
+      key: 'chart-3',
+      label: 'Chart "Sales" (region)',
+      href: '/explore/?slice_id=3',
+      exact: true,
+    },
+    {
+      key: 'dashboard-5',
+      label: 'Dashboard "Overview", filters Region, Country (region)',
+      href: '/superset/dashboard/5/',
+      exact: true,
+    },
+    { key: 'metric-revenue', label: 'Metric "revenue" (amount)', exact: false },
+    {
+      key: 'calculated-double_amount',
+      label: 'Calculated column "double_amount" (amount, region)',
+      exact: false,
+    },
+  ]);
+});
+
+test('listColumnUsage marks an object exact when any column match is exact', () => {
+  const [chart] = listColumnUsage({
+    charts: [
+      { id: 1, slice_name: 'c', columns: { a: 'possible', b: 'exact' } },
+    ],
+    dashboards: [],
+    metrics: [],
+    calculated_columns: [],
+  });
+  expect(chart.exact).toBe(true);
 });

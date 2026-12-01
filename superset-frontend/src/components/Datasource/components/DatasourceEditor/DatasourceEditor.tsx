@@ -81,6 +81,7 @@ import {
 } from 'src/database/actions';
 import Mousetrap from 'mousetrap';
 import { clearDatasetCache } from 'src/utils/cachedSupersetGet';
+import { makeUrl } from 'src/utils/navigationUtils';
 import SubjectPicker, {
   normalizeSubjectsToPickerValues,
   type SubjectPickerValue,
@@ -94,8 +95,10 @@ import Field from '../Field';
 import {
   clearDanglingPartitionMapping,
   type ColumnMetadata,
+  type ColumnUsageEntry,
   describeColumnSync,
   fetchSyncedColumns,
+  listColumnUsage,
   updateColumns,
 } from '../../utils';
 import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
@@ -1147,6 +1150,9 @@ function DatasourceEditor({
   const [metadataLoading, setMetadataLoading] = useState(false);
   // Fetched source columns awaiting Apply/Discard; the diff is computed at render.
   const [pendingSync, setPendingSync] = useState<ColumnMetadata[] | null>(null);
+  const [columnUsage, setColumnUsage] = useState<
+    ColumnUsageEntry[] | 'loading' | 'failed' | null
+  >(null);
   // How the next `syncMetadata` call runs: as a preview, or from fetched columns.
   const previewNextSync = useRef(false);
   const prefetchedColumns = useRef<ColumnMetadata[] | null>(null);
@@ -2311,15 +2317,97 @@ function DatasourceEditor({
     onPendingSyncChange?.(!!pendingSync);
   }, [pendingSync, onPendingSyncChange]);
 
-  const renderSyncPreview = useCallback(() => {
-    if (!pendingSync) {
+  const syncDescription = useMemo(
+    () =>
+      pendingSync
+        ? describeColumnSync(
+            currentColumns,
+            pendingSync,
+            datasource.main_dttm_col,
+          )
+        : null,
+    [pendingSync, currentColumns, datasource.main_dttm_col],
+  );
+  const affectedColumnsKey = JSON.stringify(
+    syncDescription?.affectedColumns ?? [],
+  );
+
+  useEffect(() => {
+    const columns: string[] = JSON.parse(affectedColumnsKey);
+    if (!datasource.id || columns.length === 0) {
+      setColumnUsage(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setColumnUsage('loading');
+    SupersetClient.post({
+      endpoint: `/api/v1/dataset/${datasource.id}/column_usage`,
+      jsonPayload: { columns },
+      signal: controller.signal,
+    })
+      .then(({ json }) => setColumnUsage(listColumnUsage(json.result)))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setColumnUsage('failed');
+        }
+      });
+    return () => controller.abort();
+  }, [affectedColumnsKey, datasource.id]);
+
+  const renderColumnUsage = useCallback(() => {
+    if (columnUsage === 'loading') {
+      return <div>{t('Checking what uses these columns...')}</div>;
+    }
+    if (columnUsage === 'failed') {
+      return <div>{t('Could not check what uses these columns.')}</div>;
+    }
+    if (!columnUsage || columnUsage.length === 0) {
       return null;
     }
-    const { lines, removesMainDttmCol } = describeColumnSync(
-      currentColumns,
-      pendingSync,
-      datasource.main_dttm_col,
+    const renderEntries = (entries: ColumnUsageEntry[]) => (
+      <ul>
+        {entries.map(entry => (
+          <li key={entry.key}>
+            {entry.href ? (
+              <a
+                href={makeUrl(entry.href)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {entry.label}
+              </a>
+            ) : (
+              entry.label
+            )}
+          </li>
+        ))}
+      </ul>
     );
+    const used = columnUsage.filter(entry => entry.exact);
+    const possible = columnUsage.filter(entry => !entry.exact);
+    return (
+      <div data-test="sync-preview-usage">
+        {used.length > 0 && (
+          <>
+            <div>{t('Used by:')}</div>
+            {renderEntries(used)}
+          </>
+        )}
+        {possible.length > 0 && (
+          <>
+            <div>{t('May be affected:')}</div>
+            {renderEntries(possible)}
+          </>
+        )}
+      </div>
+    );
+  }, [columnUsage]);
+
+  const renderSyncPreview = useCallback(() => {
+    if (!pendingSync || !syncDescription) {
+      return null;
+    }
+    const { lines, removesMainDttmCol } = syncDescription;
 
     return (
       <Alert
@@ -2333,6 +2421,7 @@ function DatasourceEditor({
                 <div key={line}>{line}</div>
               ))}
             </div>
+            {renderColumnUsage()}
             <Flex gap={theme?.sizeUnit ?? 4}>
               <Button
                 ref={applyButtonRef}
@@ -2358,8 +2447,8 @@ function DatasourceEditor({
     );
   }, [
     pendingSync,
-    currentColumns,
-    datasource.main_dttm_col,
+    syncDescription,
+    renderColumnUsage,
     theme,
     applyPendingSync,
   ]);
