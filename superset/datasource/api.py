@@ -202,8 +202,8 @@ def get_cached_column_values(
     those of the tables its SQL reads), by OAuth2 caller identity when impersonation
     is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
     ``CACHE_IMPERSONATION`` with impersonation, or the database's
-    ``per_user_caching``), and always for semantic views, by user. None of these partitions is an access check;
-    authorization still happens before any lookup. ``search`` must already be
+    ``per_user_caching``), and always for semantic views, by user. These
+    partitions are not access checks; authorization happens before any lookup. ``search`` must already be
     stripped, with ``None`` for "no search", so equal queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes

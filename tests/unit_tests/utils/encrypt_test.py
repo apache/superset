@@ -505,3 +505,45 @@ def test_extension_storage_rotation_preserves_user_keys(
         )
         assert stats == ReEncryptStats(skipped=1)
         assert conn.execute.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "source,target", [("aes", "aes"), ("aes", "aes-gcm"), ("aes-gcm", "aes-gcm")]
+)
+def test_dedicated_secret_rotation_preserves_complete_scope(
+    source: str, target: str
+) -> None:
+    """Key rotation and engine migration use the private store's full namespace."""
+    from flask import Flask
+
+    from superset.extensions.storage.secret_model import ExtensionSecret
+    from superset.extensions.storage.secrets import encryption_type, SecretScope
+
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = "old-key"  # noqa: S105
+    app.config["SQLALCHEMY_ENCRYPTED_FIELD_ENGINE"] = source
+    scope = SecretScope("extension", 42, "resource", "generation")
+    with app.app_context():
+        encrypted = encryption_type(scope).process_bind_param(
+            b'{"token":"private"}', DIALECT
+        )
+        migrator = _engine_migrator(resolve_encryption_engine(target))
+        migrator._previous_secret_key = "old-key"  # noqa: S105
+        migrator._db = MagicMock()
+        migrator._db.metadata.tables = {"extension_secrets": ExtensionSecret.__table__}
+        conn = MagicMock()
+        conn.execute.return_value = [
+            _Row({"uuid": "id", "value": encrypted, **scope.__dict__})
+        ]
+        app.config["SECRET_KEY"] = SECRET_KEY
+        stats = ReEncryptStats()
+        migrator._re_encrypt_conditional_table(
+            conn, "extension_secrets", "value", "is_encrypted", stats
+        )
+        assert stats == ReEncryptStats(re_encrypted=1)
+        migrated = conn.execute.call_args.args[1]["value"]
+        app.config["SQLALCHEMY_ENCRYPTED_FIELD_ENGINE"] = target
+        assert (
+            encryption_type(scope).process_result_value(migrated, DIALECT)
+            == b'{"token":"private"}'
+        )

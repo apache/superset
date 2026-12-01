@@ -36,6 +36,7 @@ class ExecutionMethod(str, Enum):
     """Execution methods implemented by the host."""
 
     CONNECTION = "connection"
+    PERSONAL_OAUTH2 = "personal_oauth2"
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -15,159 +15,189 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Tests for backend-only extension secrets storage."""
+"""Real-query isolation and durability checks for private extension credentials."""
 
 from __future__ import annotations
 
+# ruff: noqa: S105
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from typing import Iterator
+from unittest.mock import patch
 
 import pytest
 from flask import Flask
 from sqlalchemy import create_engine, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from superset_core.extensions.storage.models import StorageStore
 
 from superset.extensions.context import use_context
-from superset.extensions.storage.persistent_model import ExtensionStorage
+from superset.extensions.storage.secret_model import ExtensionSecret
 from superset.extensions.storage.secrets import SecretsState
-from superset.utils import json
 from tests.unit_tests.extensions.storage.conftest import create_context, set_user
 
 
-def test_secrets_state_requires_extension_context(app: Flask) -> None:
-    """Secrets cannot be accessed outside extension execution."""
-    with app.app_context():
+@pytest.fixture
+def secret_engine(tmp_path: Path) -> Iterator[Engine]:
+    """Use independent connections, as web requests and workers do."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'private.db'}")
+    ExtensionSecret.__table__.create(engine)
+    yield engine
+    engine.dispose()
+
+
+def test_secrets_require_extension_and_user(app: Flask, secret_engine: Engine) -> None:
+    """Neither an unbound extension nor an anonymous call can read credentials."""
+    with (
+        app.app_context(),
+        Session(secret_engine) as outer,
+        patch("superset.extensions.storage.secrets.db", SimpleNamespace(session=outer)),
+    ):
+        with pytest.raises(RuntimeError, match="extension context"):
+            SecretsState.get("token")
+        with use_context(create_context()):
+            with pytest.raises(RuntimeError, match="authenticated user"):
+                SecretsState.get("token")
+
+
+def test_fresh_reads_and_durable_writes(app: Flask, secret_engine: Engine) -> None:
+    """Rotated values survive caller rollback and cannot hit an old identity map."""
+    app.config["SECRET_KEY"] = "test-secret"
+    with (
+        app.app_context(),
+        use_context(create_context()),
+        Session(secret_engine) as outer,
+        patch("superset.extensions.storage.secrets.db", SimpleNamespace(session=outer)),
+    ):
         set_user(42)
-        with pytest.raises(RuntimeError, match="within an extension context"):
-            SecretsState.get("oauth2")
+        SecretsState.set("token", {"refresh_token": "old"})
+        assert SecretsState.get("token") == {"refresh_token": "old"}
+        SecretsState.set("token", {"refresh_token": "new"})
+        assert SecretsState.get("token") == {"refresh_token": "new"}
+        outer.rollback()
+        assert SecretsState.get("token") == {"refresh_token": "new"}
+        with Session(secret_engine) as reader:
+            row = reader.scalar(select(ExtensionSecret))
+            assert b"refresh_token" not in row.value
+            assert b"new" not in row.value
+        SecretsState.remove("token")
+        assert SecretsState.get("token") is None
 
 
-def test_secrets_state_requires_authenticated_user(app: Flask) -> None:
-    """Secrets cannot be accessed without an authenticated principal."""
-    with app.app_context(), use_context(create_context()):
-        with pytest.raises(RuntimeError, match="requires an authenticated user"):
-            SecretsState.get("oauth2")
-
-
-@patch("superset.extensions.storage.secrets.ExtensionStorageDAO")
-def test_secrets_state_get_is_user_scoped(
-    mock_dao: MagicMock,
-    app: Flask,
+def test_user_extension_and_metastore_isolation(
+    app: Flask, secret_engine: Engine, tmp_path: Path
 ) -> None:
-    """Secret reads use the secrets store and the authenticated user."""
-    mock_dao.get_decoded_value.return_value = {"access_token": "token"}
-
-    with app.app_context(), use_context(create_context()):
-        set_user(42)
-        result = SecretsState.get("oauth2")
-
-    mock_dao.get_decoded_value.assert_called_once_with(
-        "test-org.test-ext",
-        "oauth2",
-        user_fk=42,
-        store=StorageStore.SECRETS,
-    )
-    assert result == {"access_token": "token"}
-
-
-@patch("superset.extensions.storage.secrets.Session")
-@patch("superset.extensions.storage.secrets.db")
-@patch("superset.extensions.storage.secrets.ExtensionStorageDAO")
-def test_secrets_state_set_forces_encryption(
-    mock_dao: MagicMock,
-    mock_db: MagicMock,
-    mock_session: MagicMock,
-    app: Flask,
-) -> None:
-    """Secret writes are JSON encoded, encrypted, and backend-only."""
-    value = {"access_token": "token", "refresh_token": "refresh"}
-
-    with app.app_context(), use_context(create_context()):
-        set_user(42)
-        SecretsState.set("oauth2", value)
-
-    mock_dao.set.assert_called_once_with(
-        "test-org.test-ext",
-        "oauth2",
-        json.dumps(value).encode(),
-        codec="json",
-        user_fk=42,
-        encrypt=True,
-        store=StorageStore.SECRETS,
-        session=mock_session.return_value.__enter__.return_value,
-    )
-
-
-@patch("superset.extensions.storage.secrets.Session")
-@patch("superset.extensions.storage.secrets.db")
-@patch("superset.extensions.storage.secrets.ExtensionStorageDAO")
-def test_secrets_state_remove_is_backend_only(
-    mock_dao: MagicMock,
-    mock_db: MagicMock,
-    mock_session: MagicMock,
-    app: Flask,
-) -> None:
-    """Removing a secret cannot remove a persistent entry with the same key."""
-    with app.app_context(), use_context(create_context()):
-        set_user(42)
-        SecretsState.remove("oauth2")
-
-    mock_dao.delete_by_key.assert_called_once_with(
-        "test-org.test-ext",
-        "oauth2",
-        user_fk=42,
-        store=StorageStore.SECRETS,
-        session=mock_session.return_value.__enter__.return_value,
-    )
-
-
-@pytest.mark.parametrize("operation", ["rotate", "remove"])
-def test_secret_changes_survive_outer_rollback(
-    app: Flask, tmp_path: Path, operation: str
-) -> None:
-    """An independent secret commit neither loses tokens nor commits caller work."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'secrets.db'}")
-    ExtensionStorage.metadata.create_all(engine)
-    app.config["SECRET_KEY"] = "test-secret"  # noqa: S105
+    """Identical local IDs and keys in different customer stores never overlap."""
+    app.config["SECRET_KEY"] = "test-secret"
+    second = create_engine(f"sqlite:///{tmp_path / 'other.db'}")
+    ExtensionSecret.__table__.create(second)
     try:
-        with app.app_context(), use_context(create_context()), Session(engine) as outer:
+        with (
+            app.app_context(),
+            use_context(create_context()),
+            Session(secret_engine) as outer,
+            patch(
+                "superset.extensions.storage.secrets.db", SimpleNamespace(session=outer)
+            ),
+        ):
             set_user(42)
-            with (
-                patch("superset.extensions.storage.secrets.db") as secret_db,
-                patch("superset.extensions.storage.persistent_dao.db") as storage_db,
-                patch("superset.extensions.storage.persistent_dao.DistributedLock"),
-            ):
-                secret_db.session = outer
-                storage_db.session = outer
-                storage_db.engine = engine
-                SecretsState.set("oauth2", {"refresh_token": "old"})
-                outer.add(
-                    ExtensionStorage(
-                        extension_id="unrelated",
-                        key="pending",
-                        value=b"pending",
-                        value_size=7,
-                        codec="json",
-                        store="persistent",
-                    )
-                )
-                if operation == "rotate":
-                    SecretsState.set("oauth2", {"refresh_token": "rotated"})
-                else:
-                    SecretsState.remove("oauth2")
-                outer.rollback()
-                assert SecretsState.get("oauth2") == (
-                    {"refresh_token": "rotated"} if operation == "rotate" else None
-                )
-        with Session(engine) as reader:
-            assert (
-                reader.scalar(
-                    select(ExtensionStorage).where(
-                        ExtensionStorage.extension_id == "unrelated"
-                    )
-                )
-                is None
-            )
+            SecretsState.set("token", "alice")
+            set_user(43)
+            assert SecretsState.get("token") is None
+            SecretsState.set("token", "bob")
+            set_user(42)
+            assert SecretsState.get("token") == "alice"
+            with use_context(create_context(name="other")):
+                assert SecretsState.get("token") is None
+        with (
+            app.app_context(),
+            use_context(create_context()),
+            Session(second) as other,
+            patch(
+                "superset.extensions.storage.secrets.db", SimpleNamespace(session=other)
+            ),
+        ):
+            set_user(42)
+            assert SecretsState.get("token") is None
     finally:
-        engine.dispose()
+        second.dispose()
+
+
+def test_semantic_calls_cannot_fall_back_to_extension_scope(
+    app: Flask, secret_engine: Engine
+) -> None:
+    """An unsaved semantic configuration cannot access extension-wide tokens."""
+    from superset.extensions.storage.secrets import semantic_secret_resource
+
+    app.config["SECRET_KEY"] = "test-secret"
+    with (
+        app.app_context(),
+        use_context(create_context()),
+        Session(secret_engine) as outer,
+        patch("superset.extensions.storage.secrets.db", SimpleNamespace(session=outer)),
+    ):
+        set_user(42)
+        SecretsState.set("token", "extension-wide")
+        token = semantic_secret_resource.set("")
+        try:
+            with pytest.raises(ValueError, match="private draft"):
+                SecretsState.get("token")
+        finally:
+            semantic_secret_resource.reset(token)
+
+
+def test_browser_persistent_operations_cannot_reach_private_table(
+    app: Flask,
+    secret_engine: Engine,
+) -> None:
+    """Real REST handlers cannot read, overwrite, list or delete a private key."""
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+
+    from flask_babel import Babel
+
+    from superset.extensions.storage.api import ExtensionStorageRestApi
+    from superset.extensions.storage.persistent_model import ExtensionStorage
+
+    ExtensionStorage.__table__.create(secret_engine)
+    app.config["SECRET_KEY"] = "test-secret"
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    with (
+        app.test_request_context(method="PUT", json={"value": "browser"}),
+        use_context(create_context()),
+        Session(secret_engine) as session,
+        patch("superset.db", SimpleNamespace(session=session)),
+        patch(
+            "superset.extensions.storage.secrets.db", SimpleNamespace(session=session)
+        ),
+        patch(
+            "superset.extensions.storage.persistent_dao.db",
+            SimpleNamespace(session=session, engine=secret_engine),
+        ),
+        patch(
+            "superset.extensions.storage.persistent_dao.DistributedLock",
+            return_value=nullcontext(),
+        ),
+        patch(
+            "superset.extensions.storage.utils.get_extensions",
+            return_value={"test-org.test-ext": MagicMock()},
+        ),
+    ):
+        set_user(42)
+        SecretsState.set("same-key", "private")
+        api = ExtensionStorageRestApi()
+        body, status = api.get_persistent("test-org", "test-ext", "same-key")
+        assert status == 200
+        assert body.get_json()["result"] is None
+        body, status = api.list_persistent("test-org", "test-ext")
+        assert status == 200
+        assert body.get_json()["count"] == 0
+        assert api.set_persistent("test-org", "test-ext", "same-key")[1] == 200
+        body, status = api.get_persistent("test-org", "test-ext", "same-key")
+        assert status == 200
+        assert body.get_json()["result"] == "browser"
+        assert SecretsState.get("same-key") == "private"
+        assert api.delete_persistent("test-org", "test-ext", "same-key")[1] == 200
+        assert SecretsState.get("same-key") == "private"

@@ -15,68 +15,229 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Host implementation of backend-only extension secrets storage."""
+"""Host-only extension secrets with fresh, independently committed sessions."""
 
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+import hmac
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, Iterator
+from uuid import UUID
 
+from flask import current_app
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from superset_core.extensions.storage.models import StorageStore
 from superset_core.extensions.storage.secrets import SecretsState as CoreSecretsState
 
 from superset import db
-from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
-from superset.extensions.storage.persistent_dao import ExtensionStorageDAO
+from superset.extensions.storage.persistent_dao import (
+    EncryptedBytesType,
+    MAX_KEY_LENGTH,
+)
+from superset.extensions.storage.secret_model import ExtensionSecret
 from superset.extensions.storage.utils import (
     get_current_extension_id,
     get_current_user_id,
 )
+from superset.utils import json
+from superset.utils.encrypt import (
+    DEFAULT_ENCRYPTION_ENGINE_NAME,
+    resolve_encryption_engine,
+)
+
+# None means an ordinary extension call; an empty string is an unbound semantic call.
+semantic_secret_resource: ContextVar[str | None] = ContextVar(
+    "semantic_secret_resource", default=None
+)
+
+
+@dataclass(frozen=True)
+class SecretScope:
+    """An identity established by host context, never by browser storage input."""
+
+    extension_id: str
+    user_fk: int
+    resource: str
+    generation: str
+
+
+def secret_key(master: str, scope: SecretScope) -> str:
+    """Separate secret encryption from persistent storage and other resources."""
+    return hmac.new(
+        master.encode(),
+        json.dumps(
+            [
+                "extension-secrets-v1",
+                scope.extension_id,
+                scope.user_fk,
+                scope.resource,
+                scope.generation,
+            ],
+            separators=(",", ":"),
+        ).encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def encryption_type(
+    scope: SecretScope, master: str | None = None
+) -> EncryptedBytesType:
+    """Build the configured cipher with the same derivation used by rotation."""
+    return EncryptedBytesType(
+        key=secret_key(master or current_app.config["SECRET_KEY"], scope),
+        engine=resolve_encryption_engine(
+            current_app.config.get(
+                "SQLALCHEMY_ENCRYPTED_FIELD_ENGINE", DEFAULT_ENCRYPTION_ENGINE_NAME
+            )
+        ),
+    )
+
+
+def _scope(session: Session, *, lock: bool = False) -> SecretScope:
+    """Resolve the active resource afresh, rejecting deleted or unbound layers."""
+    extension_id = get_current_extension_id("secrets_state")
+    user_id = get_current_user_id("secrets_state")
+    resource = semantic_secret_resource.get()
+    if resource is None:
+        return SecretScope(extension_id, user_id, "extension", "extension")
+    if not resource:
+        raise ValueError("Save or create a private draft before accessing credentials")
+    from superset.semantic_layers.drafts import load_draft
+    from superset.semantic_layers.models import SemanticLayer
+
+    statement = select(SemanticLayer).where(SemanticLayer.uuid == UUID(resource))
+    if lock:
+        statement = statement.with_for_update()
+    if (layer := session.scalar(statement)) is not None:
+        from superset.semantic_layers.registry import _extension_manifests
+
+        manifest = _extension_manifests.get(layer.type)
+        if manifest is None or manifest.id != extension_id:
+            raise ValueError("Credential resource does not belong to this extension")
+        return SecretScope(
+            extension_id, user_id, resource, str(layer.credential_generation)
+        )
+    draft = load_draft(session, resource, lock=lock)
+    from superset.semantic_layers.registry import _extension_manifests
+
+    manifest = _extension_manifests.get(draft.type)
+    if manifest is None or manifest.id != extension_id:
+        raise ValueError("Credential draft does not belong to this extension")
+    return SecretScope(extension_id, user_id, resource, str(draft.generation))
+
+
+def decode_secret(entry: ExtensionSecret, scope: SecretScope, session: Session) -> Any:
+    """Decrypt one JSON value without retaining an ORM identity between calls."""
+    raw = encryption_type(scope).process_result_value(
+        entry.value, session.get_bind().dialect
+    )
+    if raw is None:
+        raise ValueError("Missing encrypted secret")
+    return json.loads(raw)
+
+
+def encode_secret(value: Any, scope: SecretScope, session: Session) -> bytes:
+    """Encrypt JSON before storing it; no codec or plaintext mode is exposed."""
+    encoded = json.dumps(value).encode()
+    maximum = current_app.config.get("EXTENSIONS_SECRETS_STORAGE", {}).get(
+        "MAX_VALUE_SIZE", 65536
+    )
+    if len(encoded) > maximum:
+        raise ValueError("Secret exceeds the configured size limit")
+    return encryption_type(scope).process_bind_param(
+        encoded, session.get_bind().dialect
+    )
+
+
+@contextmanager
+def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretScope]]:
+    """Serialize one secret, including network refresh, outside caller work.
+
+    Database row locks have transaction lifetime, so slow exchanges cannot outlive
+    a lease. SQLite uses its writer reservation because it has no row locks.
+    """
+    if not key or len(key) > MAX_KEY_LENGTH:
+        raise ValueError("Invalid secret key")
+    engine = db.session.get_bind(mapper=ExtensionSecret)
+    for attempt in range(3):
+        session = Session(bind=engine)
+        try:
+            if engine.dialect.name == "sqlite":
+                session.execute(text("BEGIN IMMEDIATE"))
+            scope = _scope(session, lock=True)
+            entry = session.scalar(
+                select(ExtensionSecret)
+                .filter_by(
+                    extension_id=scope.extension_id,
+                    user_fk=scope.user_fk,
+                    resource=scope.resource,
+                    generation=scope.generation,
+                    key=key,
+                )
+                .with_for_update()
+            )
+            if entry is None:
+                entry = ExtensionSecret(
+                    extension_id=scope.extension_id,
+                    user_fk=scope.user_fk,
+                    resource=scope.resource,
+                    generation=scope.generation,
+                    key=key,
+                    value=encode_secret(None, scope, session),
+                )
+                session.add(entry)
+                session.flush()
+        except IntegrityError:
+            session.rollback()
+            session.close()
+            if attempt == 2:
+                raise
+            continue
+        except BaseException:
+            session.close()
+            raise
+        try:
+            yield session, entry, scope
+            session.commit()  # pylint: disable=consider-using-transaction
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+        return
 
 
 class SecretsState(CoreSecretsState):
-    """Encrypted persistent secrets scoped to the current extension and user."""
+    """Fresh encrypted reads and writes in the current host-established scope."""
 
     @staticmethod
     def get(key: str) -> Any:
-        """Return the current user's decoded secret, or ``None`` when absent."""
-        extension_id = get_current_extension_id("secrets_state")
-        user_id = get_current_user_id("secrets_state")
-        return ExtensionStorageDAO.get_decoded_value(
-            extension_id,
-            key,
-            user_fk=user_id,
-            store=StorageStore.SECRETS,
-        )
+        """Read the latest committed secret using a fresh identity map."""
+        with Session(bind=db.session.get_bind(mapper=ExtensionSecret)) as session:
+            scope = _scope(session)
+            entry = session.scalar(
+                select(ExtensionSecret).filter_by(
+                    extension_id=scope.extension_id,
+                    user_fk=scope.user_fk,
+                    resource=scope.resource,
+                    generation=scope.generation,
+                    key=key,
+                )
+            )
+            return decode_secret(entry, scope, session) if entry is not None else None
 
     @staticmethod
     def set(key: str, value: Any) -> None:
-        """Store an encrypted secret independently of the caller's transaction."""
-        extension_id = get_current_extension_id("secrets_state")
-        user_id = get_current_user_id("secrets_state")
-        with Session(bind=db.session.get_bind()) as session:
-            ExtensionStorageDAO.set(
-                extension_id,
-                key,
-                get_codec(DEFAULT_CODEC).encode(value),
-                codec=DEFAULT_CODEC,
-                user_fk=user_id,
-                encrypt=True,
-                store=StorageStore.SECRETS,
-                session=session,
-            )
+        """Commit independently without touching the caller's transaction."""
+        with locked_secret(key) as (session, entry, scope):
+            entry.value = encode_secret(value, scope, session)
 
     @staticmethod
     def remove(key: str) -> None:
-        """Remove the current user's secret."""
-        extension_id = get_current_extension_id("secrets_state")
-        user_id = get_current_user_id("secrets_state")
-        with Session(bind=db.session.get_bind()) as session:
-            ExtensionStorageDAO.delete_by_key(
-                extension_id,
-                key,
-                user_fk=user_id,
-                store=StorageStore.SECRETS,
-                session=session,
-            )
-            session.commit()  # pylint: disable=consider-using-transaction
+        """Delete only this user's scoped secret in an independent transaction."""
+        with locked_secret(key) as (session, entry, _scope_value):
+            session.delete(entry)

@@ -437,3 +437,21 @@ def test_definition_digest_rotates_for_grouped_filter_format() -> None:
     assert SemanticCacheIdentityFactory.definition({"changed_on": "None"}).digest == (
         "v6:1d2f7cac56934582ecc212b52952d3a21b955e57e09c3e2ab849016aadf166cf"
     )
+
+
+def test_personal_oauth_cannot_opt_out_of_host_containment_partition(
+    mocker: MockerFixture,
+) -> None:
+    """A GLOBAL provider declaration cannot share personal results across users."""
+    datasource = _datasource()
+    datasource.semantic_layer.implementation._superset_personal_oauth = True
+    context = MagicMock(host_identity="first-user")
+    mocker.patch(
+        "superset.semantic_layers.cache_host._execution_context", return_value=context
+    )
+    first = build_cache_configuration(datasource)
+    context.host_identity = "second-user"
+    second = build_cache_configuration(datasource)
+    assert first is not None
+    assert second is not None
+    assert first[0] != second[0]
