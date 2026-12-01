@@ -323,6 +323,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
+
+#, python-format
 msgid "%s ENCRYPTED EXTRA"
 msgstr ""
 
@@ -15741,6 +15745,9 @@ msgid "The screenshot has been downloaded."
 msgstr ""
 
 msgid "The screenshot is being generated. Please, do not leave the page."
+msgstr ""
+
+msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
 msgstr ""
 
 #, python-format
