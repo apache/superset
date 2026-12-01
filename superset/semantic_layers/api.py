@@ -1313,7 +1313,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 actions = [
                     asdict(action)
                     for action in configuration_actions(
-                        cls, parsed_config.model_dump(mode="json")
+                        cls, parsed_config.model_dump(mode="python")
                     )
                 ]
             else:
@@ -1459,7 +1459,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 actions = [
                     asdict(action)
                     for action in configuration_actions(
-                        cls, parsed_config.model_dump(mode="json")
+                        cls, parsed_config.model_dump(mode="python")
                     )
                 ]
             else:
