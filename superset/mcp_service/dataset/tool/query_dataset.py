@@ -31,6 +31,7 @@ from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
@@ -80,6 +81,27 @@ _NO_SAVED_METRICS_HINT = (
     "metric names only (not ad-hoc expressions). Use execute_sql for "
     "ad-hoc aggregates, or add a saved metric to the dataset."
 )
+
+
+def _is_client_query_failure(exc: Exception) -> bool:
+    """Whether a command failure is the caller's query rather than a system fault.
+
+    ``ChartDataCommand.run`` reports a statement the warehouse rejected (bad
+    SQL, e.g. "window functions are not allowed in GROUP BY") as a bare
+    ``ChartDataQueryFailedError``, which inherits status 500 and so is not a
+    user error by ``_is_user_error_for_reporting``. Treat it as client-caused,
+    matching the chart-data API's 400, unless it wraps a database error other
+    than ``ProgrammingError`` (e.g. ``OperationalError`` while connecting),
+    which stays at ``error``.
+    """
+    if _is_user_error_for_reporting(exc):
+        return True
+    if isinstance(exc, ChartDataQueryFailedError):
+        cause = exc.__cause__
+        return not isinstance(cause, SQLAlchemyError) or isinstance(
+            cause, ProgrammingError
+        )
+    return False
 
 
 async def _query_dataset(  # noqa: C901
@@ -456,7 +478,7 @@ async def _query_dataset(  # noqa: C901
 
     except (CommandException, SupersetException) as exc:
         error_text = bounded_exception_message(exc)
-        log = ctx.warning if _is_user_error_for_reporting(exc) else ctx.error
+        log = ctx.warning if _is_client_query_failure(exc) else ctx.error
         await log("Query failed: %s" % (error_text,))
         return DatasetError.create(
             error=f"Query execution failed: {error_text}",
@@ -465,13 +487,8 @@ async def _query_dataset(  # noqa: C901
 
     except SQLAlchemyError as exc:
         error_text = bounded_exception_message(exc)
-        # A ProgrammingError means the DB rejected the SQL itself (bad syntax,
-        # unsupported construct) -- client-caused, not an infra problem.
-        is_user_error = isinstance(exc, ProgrammingError)
-        if not is_user_error:
-            logger.error("Database error while querying dataset")
-        log = ctx.warning if is_user_error else ctx.error
-        await log("Database error: %s" % (error_text,))
+        logger.error("Database error while querying dataset")
+        await ctx.error("Database error: %s" % (error_text,))
         return DatasetError.create(
             error=f"Database error: {error_text}",
             error_type="DatabaseError",
