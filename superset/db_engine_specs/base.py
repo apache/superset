@@ -3202,6 +3202,28 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         return columns
 
+    @classmethod
+    def refine_columns_from_cursor(
+        cls,
+        cursor: Any,
+        columns: list[ResultSetColumnType],
+    ) -> list[ResultSetColumnType]:
+        """
+        Correct the column types inferred from ``cursor.description`` using
+        information that only the open cursor exposes.
+
+        Some drivers report a column's element type without its shape (e.g.
+        BigQuery reports a REPEATED column as its element type), so the stored
+        type would not tell an array from a scalar. Called while the cursor of
+        the statement that produced ``columns`` is still open. The default
+        returns ``columns`` unchanged.
+
+        :param cursor: The DB-API cursor that produced ``columns``
+        :param columns: Columns inferred from ``cursor.description``
+        :return: The columns, with refined types where the cursor knows better
+        """
+        return columns
+
     @staticmethod
     def pyodbc_rows_to_tuples(data: list[Any]) -> list[tuple[Any, ...]]:
         """

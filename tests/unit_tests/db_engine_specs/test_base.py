@@ -2521,6 +2521,17 @@ def test_expand_nested_columns_default_returns_input() -> None:
     assert BaseEngineSpec.expand_nested_columns(object(), columns) is columns
 
 
+def test_refine_columns_from_cursor_default_returns_input() -> None:
+    """
+    By default the columns inferred from ``cursor.description`` are kept as is.
+    """
+    columns = [
+        ResultSetColumnType(name="a", column_name="a", type="INT", is_dttm=False)
+    ]
+
+    assert BaseEngineSpec.refine_columns_from_cursor(object(), columns) is columns
+
+
 def test_make_label_compatible_with_database(mocker: MockerFixture) -> None:
     """
     The database's maximum column name length decides when a label is hashed.
