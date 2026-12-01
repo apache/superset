@@ -1598,3 +1598,144 @@ def test_expand_nested_columns_keeps_user_alias() -> None:
         "calendar.day",
     ]
     assert result[2] is columns[1]
+
+
+def _repeated_schema() -> list[SchemaField]:
+    return [
+        SchemaField("name", "STRING"),
+        SchemaField("tags", "STRING", mode="REPEATED"),
+        SchemaField("scores", "INTEGER", mode="REPEATED"),
+        SchemaField("days", "DATE", mode="REPEATED"),
+        SchemaField(
+            "items",
+            "RECORD",
+            mode="REPEATED",
+            fields=[SchemaField("sku", "STRING")],
+        ),
+        SchemaField("payload", "JSON"),
+    ]
+
+
+def _cursor_columns(schema: list[SchemaField]) -> list[ResultSetColumnType]:
+    """Columns as ``SupersetResultSet`` derives them from ``cursor.description``."""
+    columns = []
+    for field in schema:
+        spec = _bigquery_column_spec(field.field_type)
+        columns.append(
+            ResultSetColumnType(
+                name=field.name,
+                column_name=field.name,
+                type=field.field_type,
+                type_generic=spec.generic_type if spec else None,
+                is_dttm=bool(spec and spec.is_dttm),
+            )
+        )
+    return columns
+
+
+def _bigquery_column_spec(column_type: str) -> Any:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    return BigQueryEngineSpec.get_column_spec(column_type)
+
+
+def test_refine_columns_from_cursor_types_repeated_columns_as_arrays() -> None:
+    """
+    ``cursor.description`` reports a REPEATED column as its element type, so the
+    repeated mode from the result schema is carried into the type, like the
+    inspector does for physical tables.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _repeated_schema()
+    columns = _cursor_columns(schema)
+    originals = [dict(col) for col in columns]
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema))
+
+    result = BigQueryEngineSpec.refine_columns_from_cursor(cursor, columns)
+
+    by_name = {col["column_name"]: col for col in result}
+    assert [col["column_name"] for col in result] == [f.name for f in schema]
+    assert by_name["tags"]["type"] == "ARRAY<STRING>"
+    assert by_name["scores"]["type"] == "ARRAY<INTEGER>"
+    assert by_name["days"]["type"] == "ARRAY<DATE>"
+    assert by_name["items"]["type"] == "ARRAY<RECORD>"
+    for name in ("tags", "scores", "days", "items"):
+        assert by_name[name]["type_generic"] is None
+        assert by_name[name]["is_dttm"] is False
+    # columns that are not REPEATED are returned untouched
+    assert by_name["name"] is columns[0]
+    assert by_name["payload"] is columns[5]
+    # the input columns are not mutated
+    assert [dict(col) for col in columns] == originals
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        SimpleNamespace(_query_rows=None, query_job=None),
+        SimpleNamespace(),
+    ],
+)
+def test_refine_columns_from_cursor_without_schema_is_noop(cursor: Any) -> None:
+    """Without a result schema on the cursor the columns are returned as is."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    columns = _cursor_columns(_repeated_schema())
+
+    assert BigQueryEngineSpec.refine_columns_from_cursor(cursor, columns) is columns
+
+
+def test_refine_columns_from_cursor_schema_length_mismatch_is_noop() -> None:
+    """A schema that does not line up with the columns is ignored."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _repeated_schema()
+    columns = _cursor_columns(schema)
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema[:2]))
+
+    assert BigQueryEngineSpec.refine_columns_from_cursor(cursor, columns) is columns
+
+
+def test_refine_columns_from_cursor_reads_real_dbapi_cursor(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The repeated mode is read from the DB-API cursor without an extra API call.
+    """
+    from google.cloud.bigquery.dbapi import Connection
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _repeated_schema()
+    client = mocker.MagicMock()
+    client.query_and_wait.return_value = SimpleNamespace(
+        schema=schema, total_rows=0, num_dml_affected_rows=None, job_id=None
+    )
+    cursor = Connection(client=client).cursor()
+    cursor.execute("SELECT * FROM t")
+
+    result = BigQueryEngineSpec.refine_columns_from_cursor(
+        cursor, _cursor_columns(schema)
+    )
+
+    assert result[1]["type"] == "ARRAY<STRING>"
+    client.get_job.assert_not_called()
+
+
+def test_expand_nested_columns_types_repeated_columns_as_arrays() -> None:
+    """
+    Virtual datasets (which go through ``expand_nested_columns``) store REPEATED
+    columns as arrays too.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _repeated_schema()
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema))
+
+    result = BigQueryEngineSpec.expand_nested_columns(cursor, _cursor_columns(schema))
+
+    by_name = {col["column_name"]: col for col in result}
+    assert by_name["tags"]["type"] == "ARRAY<STRING>"
+    assert by_name["name"]["type"] == "STRING"
+    assert by_name["payload"]["type"] == "JSON"

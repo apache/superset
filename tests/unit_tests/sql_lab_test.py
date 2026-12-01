@@ -2827,3 +2827,103 @@ def test_sync_payload_limit_stop_response_matches_recorded_outcome(
         assert query.results_key is None
         backend.delete.assert_called_once_with(key)
     engine.dispose()
+
+
+def test_execute_sql_statements_stores_repeated_columns_as_arrays(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    The columns stored on the query (used when exploring a SQL Lab query) carry
+    the engine's cursor-derived refinements, such as BigQuery REPEATED columns
+    typed as arrays, while the cursor of the last statement is still open.
+    """
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from unittest.mock import PropertyMock
+
+    from google.cloud.bigquery import SchemaField
+    from sqlalchemy import create_engine
+
+    from superset import sql_lab
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.sql_lab import Query
+    from superset.utils.core import GenericDataType
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'array_columns.db'}")
+    Query.__table__.create(engine)
+
+    database = MagicMock()
+    database.db_engine_spec = BigQueryEngineSpec
+    database.allow_dml = False
+    database.allow_run_async = False
+    database.get_default_schema_for_query.return_value = "main"
+    database.mutate_sql_based_on_config.side_effect = lambda sql, is_split=False: sql
+    mocker.patch.object(Query, "database", PropertyMock(return_value=database))
+    mocker.patch.object(Query, "to_dict", return_value={"id": 123})
+
+    schema = [
+        SchemaField("name", "STRING"),
+        SchemaField("tags", "STRING", mode="REPEATED"),
+    ]
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema))
+    conn = MagicMock()
+    conn.cursor.return_value = cursor
+
+    @contextmanager
+    def raw_connection(*args: Any, **kwargs: Any) -> Any:
+        yield conn
+
+    database.get_raw_connection = raw_connection
+
+    columns = [
+        {
+            "name": field.name,
+            "column_name": field.name,
+            "type": "STRING",
+            "type_generic": GenericDataType.STRING,
+            "is_dttm": False,
+        }
+        for field in schema
+    ]
+    mocker.patch.object(
+        sql_lab, "execute_query", return_value=MagicMock(size=1, columns=columns)
+    )
+    mocker.patch.object(sql_lab, "results_backend", None)
+    mocker.patch.object(
+        sql_lab, "_serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch.object(sql_lab.security_manager, "find_user", return_value=None)
+    mocker.patch.dict(app.config, {"STATS_LOGGER": MagicMock()})
+
+    with Session(engine) as session:
+        query = Query(
+            id=123,
+            client_id="array-columns",
+            database_id=1,
+            sql="SELECT name, tags FROM t",
+            select_as_cta=False,
+            status=QueryStatus.PENDING,
+        )
+        session.add(query)
+        session.commit()
+        mocker.patch.object(sql_lab.db, "session", session)
+
+        sql_lab.execute_sql_statements(
+            123,
+            "SELECT name, tags FROM t",
+            True,
+            False,
+            None,
+            False,
+            None,
+        )
+
+        session.refresh(query)
+        stored = {col["column_name"]: col for col in query.extra["columns"]}
+        assert stored["name"]["type"] == "STRING"
+        assert stored["tags"]["type"] == "ARRAY<STRING>"
+        assert stored["tags"]["type_generic"] is None
+    engine.dispose()
