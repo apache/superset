@@ -224,14 +224,11 @@ def test_create_semantic_view_success(mocker: MockerFixture) -> None:
     ).run()
 
     assert result == mock_model
-    assert (
-        dao_view.validate_uniqueness.call_args_list
-        == [
-            # The check before the provider call takes no lock.
-            mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=False),
-            mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=True),
-        ]
-    )
+    assert dao_view.validate_uniqueness.call_args_list == [
+        # The check before the provider call takes no lock.
+        mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=False),
+        mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=True),
+    ]
 
 
 def test_create_semantic_view_configuration_already_serialized(
