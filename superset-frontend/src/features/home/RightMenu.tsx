@@ -749,10 +749,6 @@ const RightMenu = ({
 
   return (
     <StyledDiv align={align}>
-      {/* Anything an extension contributes to the navigation bar, ahead of
-          the host's own controls and so at the inner end of the right-hand
-          group. Renders nothing when no extension contributes here, which is
-          the usual case, and the flex row is then laid out as before. */}
       <ViewListExtension viewId={ViewLocations.navbar.right} />
       {canDatabase && (
         <DatabaseModal
@@ -953,7 +949,7 @@ const RightMenu = ({
       )}
       {navbarRight.user_is_anonymous && (
         <StyledAnchor href={navbarRight.user_login_url}>
-          <Icons.LoginOutlined /> {t('Login')}
+          <Icons.LoginOutlined /> {t('Sign in')}
         </StyledAnchor>
       )}
       <TelemetryPixel

@@ -20,21 +20,21 @@ import React from 'react';
 import { ensureIsArray } from '@superset-ui/core';
 import { resolveView, useViews } from 'src/core/views';
 
+/**
+ * Renders whatever extensions have contributed at `viewId`, and nothing at
+ * all when none have -- which is the usual case, so every call site can
+ * mount this unconditionally.
+ */
 export interface ViewListExtensionProps {
   viewId: string;
   /**
    * Forwarded to every component registered at this location.
    *
-   * Only the locations that render the same component once per row or per
-   * chart pass anything here, because those are the only ones whose component
-   * cannot work out which asset it is beside: the host renders many instances
-   * at once, so there is no "current" one for a namespace to report. Their
-   * shape is published as `views.ListViewItemProps`.
-   *
-   * A location that renders a single instance supplies nothing here. The
-   * state such a surface needs is read from the namespace for that surface --
-   * `dashboard.hasUnsavedChanges()`, for one -- so what the location supplies
-   * is not part of the published view contract.
+   * Only locations rendered once per row or per chart pass anything here,
+   * since the host mounts many instances at once and no namespace can report
+   * a "current" one. Published as `views.ListViewItemProps`. A location
+   * rendered once passes nothing; such a component reads its state from the
+   * namespace for that surface instead.
    */
   viewProps?: Record<string, unknown>;
 }

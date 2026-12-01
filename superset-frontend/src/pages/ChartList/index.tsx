@@ -88,7 +88,7 @@ import { Link, useHistory } from 'react-router-dom';
 import { dangerouslyGetItemDoNotUse } from 'src/utils/localStorageHelpers';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import PropertiesModal from 'src/explore/components/PropertiesModal';
-import Chart from 'src/types/Chart';
+import { Chart } from 'src/types/Chart';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { nativeFilterGate } from 'src/dashboard/components/nativeFilters/utils';
 import { TagTypeEnum } from 'src/components/Tag/TagType';
@@ -578,11 +578,6 @@ function ChartList(props: ChartListProps) {
             trailing={
               <>
                 {description && <InfoTooltip tooltip={description} />}
-                {/* Beside the name rather than in a column of its own:
-                    anything an extension shows here is absent for most rows
-                    most of the time, and an always-empty column costs every
-                    reader width. `trailing` keeps it clear of the title's
-                    ellipsis, which is what the wrapper used to do. */}
                 <ViewListExtension
                   viewId={ViewLocations.listView.chart.nameCell}
                   viewProps={{ assetId: id }}

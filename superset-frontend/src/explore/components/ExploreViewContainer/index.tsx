@@ -1293,12 +1293,9 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
         >
-          {/* Between the chart header and the chart, the width of the chart
-              column -- not of the page. Above the whole row it covered the
-              data panel and the controls, which describe the chart rather
-              than the change being proposed, and pushed all three columns
-              down. Renders nothing when no extension contributes here, so
-              the chart keeps its position. */}
+          {/* Inside the chart column, not above the row: above it this
+              spans the data panel and the controls too, and pushes all
+              three columns down. */}
           <ViewListExtension viewId={ViewLocations.explore.panel} />
           {isChartVersionPreviewActive ? (
             <Suspense fallback={null}>

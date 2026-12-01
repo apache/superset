@@ -171,6 +171,7 @@ const DASHBOARD_COLUMNS_TO_FETCH = [
   'certified_by',
   'certification_details',
   'changed_on',
+  'changed_on_utc',
   ...(isFeatureEnabled(FeatureFlag.EnableViewers)
     ? ['viewers.id', 'viewers.label', 'viewers.img', 'viewers.type']
     : []),
@@ -428,11 +429,6 @@ function DashboardList(props: DashboardListProps) {
               trailing={
                 <>
                   {description && <InfoTooltip tooltip={description} />}
-                  {/* Beside the name rather than in a column of its own:
-                      anything an extension shows here is absent for most
-                      rows most of the time, and an always-empty column
-                      costs every reader width. `trailing` places it
-                      outside the title's ellipsis. */}
                   <ViewListExtension
                     viewId={ViewLocations.listView.dashboard.nameCell}
                     viewProps={{ assetId: id }}
@@ -469,9 +465,6 @@ function DashboardList(props: DashboardListProps) {
             <PublishedLabel
               isPublished={status === DashboardStatus.PUBLISHED}
             />
-            {/* Beside the host's own statement of state rather than beside
-                the name: a reader asking what is going on with this row
-                finds both answers together. */}
             <ViewListExtension
               viewId={ViewLocations.listView.dashboard.statusCell}
               viewProps={{ assetId: id }}

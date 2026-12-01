@@ -121,7 +121,7 @@ const ChartHeaderStyles = styled.div`
     & > .header-controls {
       display: flex;
       align-items: center;
-      height: 24px;
+      min-height: 24px;
     }
 
     .dropdown.btn-group {
@@ -316,10 +316,6 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
               />
             </div>
           </Tooltip>
-          {/* Beside the chart's name, where a list view puts the same kind
-              of mark: something that belongs to the chart rather than to
-              the actions you can take on it. Renders nothing when nothing
-              is contributed, which is the usual case. */}
           <ViewListExtension
             viewId={ViewLocations.dashboard.chartNameCell}
             viewProps={{ assetId: slice.slice_id }}

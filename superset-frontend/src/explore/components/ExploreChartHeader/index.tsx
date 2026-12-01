@@ -27,6 +27,7 @@ import {
   UnsavedChangesModal,
 } from '@superset-ui/core/components';
 import { AlteredSliceTag } from 'src/components';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import {
   QueryFormData,
   JsonObject,
@@ -369,7 +370,6 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
           <Tag name="Matrixified" color="purple" />
         )}
         {metadataBar}
-        {/* Anything an extension contributes beside the chart title. */}
         <ViewListExtension viewId={ViewLocations.explore.header} />
       </div>
     ),
@@ -419,6 +419,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
 
   return (
     <>
+      <VisuallyHidden as="h1">{sliceName || t('Explore chart')}</VisuallyHidden>
       <PageHeaderWithActions
         editableTitleProps={editableTitleProps}
         showTitlePanelItems={!!slice}

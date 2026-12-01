@@ -224,8 +224,7 @@ export const useHeaderActionsMenu = ({
     label: modalComponent,
   });
 
-  // Subscribed here rather than read inside the memo so that an extension
-  // registering after this menu first renders actually reaches it.
+  // Subscribed, not read in the memo: an extension may register later.
   const contributedItems = useViews(ViewLocations.dashboard.headerActions);
 
   const menu = useMemo(() => {
@@ -407,16 +406,11 @@ export const useHeaderActionsMenu = ({
       });
     }
 
-    // Items contributed by extensions go last, after the host's own, and
-    // behind a divider so it is clear where the dashboard's own actions end.
-    // The contributed component is the item's label, which is how it gets to
-    // own its own click handling without the host knowing what it does.
+    // The contributed component is the item's label, so it owns its own
+    // click handling without this menu knowing what it does.
     if (contributedItems?.length) {
       menuItems.push({ type: 'divider' });
       contributedItems.forEach(view => {
-        // Which dashboard the item is on, for the same reason
-        // `dashboard.chartActions` says which chart: a contributed action
-        // that cannot name its subject cannot act on it.
         menuItems.push({
           key: view.id,
           label: resolveView(view.id, { assetId: dashboardId }),

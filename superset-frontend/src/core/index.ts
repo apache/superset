@@ -27,10 +27,10 @@ export const core: typeof coreType = {
 };
 
 export * from './authentication';
+export * from './canvas';
 export * from './chat';
 export * from './commands';
 export * from './dashboard';
-export * from './deferredWrites';
 export * from './editors';
 export * from './extensions';
 export * from './menus';
