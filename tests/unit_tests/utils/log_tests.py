@@ -1946,3 +1946,80 @@ def test_log_with_context_explodes_only_the_events_field(
         assert _MARKER not in output
         assert "mount" in output
         assert "click" in output
+
+
+class _CurateEventsLogger(AbstractEventLogger):
+    """A logger that curates the batch field, and keeps what ``log`` receives."""
+
+    curated_payload_params = {"events", "explode", "force"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: dict[str, Any] = {}
+
+    def log(self, *args: Any, **kwargs: Any) -> None:
+        self.seen.update(kwargs)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # a truncated batch
+        {"explode": "events", "events": '[{"password":"REVIEW-ONLY"}'},
+        # a batch that is not a list of objects
+        {"explode": "events", "events": '{"password":"REVIEW-ONLY"}'},
+        # a selector that names a missing field
+        {"explode": "event", "events": '[{"password":"REVIEW-ONLY"}]'},
+        # a valid batch, which is the records and so is not repeated in curated output
+        {"explode": "events", "events": '[{"event_name":"a","note":"REVIEW-ONLY"}]'},
+    ],
+)
+def test_log_with_context_keeps_a_batch_out_of_curated_output(
+    app_context: None, overrides: dict[str, Any]
+) -> None:
+    """The decision about a batch is made once, so a logger that curates the batch
+    field gets neither a rejected batch nor the raw text of an accepted one."""
+    logger = _CurateEventsLogger()
+    with current_app.test_request_context("/api/v1/log/", method="POST"):
+        logger.log_with_context(action="probe", log_to_statsd=False, **overrides)
+    assert _MARKER in json.dumps(overrides)
+    curated = logger.seen["curated_payload"]
+    assert "events" not in curated
+    assert _MARKER not in json.dumps(curated, default=str)
+    if "note" not in overrides["events"]:  # a rejected batch is logged nowhere
+        assert _MARKER not in json.dumps(logger.seen, default=str)
+
+
+@pytest.mark.parametrize(
+    "events,expected",
+    [
+        (
+            json.dumps(
+                [{"event_name": "a", "password": _MARKER}, {"event_name": "b"}]
+            ).encode(),
+            2,
+        ),
+        (
+            bytearray(json.dumps([{"event_name": "a"}, {"event_name": "b"}]), "utf-8"),
+            2,
+        ),
+        (b"[]", 0),
+        # not UTF-8, or not a batch: rejected, so only the identifiers are logged
+        (b"\xff" + json.dumps([{"password": _MARKER}]).encode(), 1),
+        (b'{"password": "REVIEW-ONLY"}', 1),
+        (b'[{"password": "REVIEW-ONLY"', 1),
+    ],
+)
+def test_log_with_context_explodes_a_bytes_batch(
+    app_context: None, events: bytes | bytearray, expected: int
+) -> None:
+    logger = _CurateEventsLogger()
+    with current_app.test_request_context("/api/v1/log/", method="POST"):
+        logger.log_with_context(
+            action="probe", log_to_statsd=False, explode="events", events=events
+        )
+    records = logger.seen["records"]
+    assert len(records) == expected
+    assert _MARKER not in json.dumps(logger.seen, default=str)
+    if expected == 1 and b"event_name" not in bytes(events):
+        assert records[0].keys() <= {"path", "url_rule", "object_ref", "engine"}

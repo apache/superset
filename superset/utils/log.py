@@ -438,8 +438,13 @@ def _fallback_identifiers(
 
 
 def _decode_event_batch(raw: Any) -> list[dict[str, Any]] | None:
-    """The events of a batch, JSON text or a list of objects, else ``None``."""
+    """
+    The events of a batch: JSON text (UTF-8 ``bytes`` included) or a list of objects.
+    Anything else, and bytes that are not UTF-8, is ``None``.
+    """
     try:
+        if isinstance(raw, (bytes, bytearray)):
+            raw = bytes(raw).decode("utf-8")
         events = json.loads(raw) if isinstance(raw, str) else raw
     except Exception:  # pylint: disable=broad-except
         return None
@@ -464,7 +469,8 @@ def _select_records(
 
     Without an ``explode`` selector (absent, ``None`` or empty) the payload itself is
     logged. A selector must name an approved batch field the request holds, whose
-    value decodes to a list of objects, and those events are the records. Any other
+    value decodes to a list of objects, and those events are the records, with the
+    batch field left out of the curated inputs. Any other
     selector, and a batch that cannot be decoded, is rejected: nothing of the payload
     is logged but the validated identifiers of the request, and the curated arguments
     are taken from empty inputs, so the rejected batch reaches no argument.
@@ -479,7 +485,9 @@ def _select_records(
     ):
         events = _decode_event_batch(payload[explode_by])
         if events is not None:
-            return events, (payload, form_data)
+            # The batch is the records, so its raw text is not curated output too.
+            without_batch = {k: v for k, v in payload.items() if k != explode_by}
+            return events, (without_batch, form_data)
     return fallback(), ({}, {})
 
 
