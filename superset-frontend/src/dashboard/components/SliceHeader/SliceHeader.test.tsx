@@ -1099,6 +1099,7 @@ test.each([
     hideChartControls: false,
     emitDataMasks: false,
     showRowLimitWarning: true,
+    emitLoadEvents: false,
   });
 
   render(<SliceHeader {...props} />, {

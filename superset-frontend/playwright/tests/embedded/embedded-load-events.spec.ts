@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
- 
+
 /**
  * End-to-end tests for the embedded SDK load events (observeDashboardLoad,
  * observeChartFailure, getDashboardLoadState).
@@ -52,13 +52,13 @@ import {
   startEmbedAppServer,
 } from '../../helpers/embeddedAppServer';
 import { EMBEDDED } from '../../utils/constants';
- 
+
 const DATASET_NAME = 'birth_names';
 // Unique per run, so leftovers from an aborted run never clash
 const RUN_ID = Date.now();
 const GOOD_CHART_NAME = `load_events_good_${RUN_ID}`;
 const BROKEN_CHART_NAME = `load_events_broken_${RUN_ID}`;
- 
+
 /**
  * Create a pivot table chart on the given dataset, grouped by `rows`.
  * A query_context is stored next to params because guest (embedded) chart
@@ -118,28 +118,28 @@ async function createPivotChart(
   });
   return (await response.json()).id;
 }
- 
+
 test.describe('Embedded dashboard load events', () => {
   test.describe.configure({ mode: 'serial' });
- 
+
   // Login, guest token, iframe and every chart in the open tab have to finish
   // before the dashboard reports its final status.
   test.setTimeout(90000);
- 
+
   let appServer: EmbedAppServer;
   let accessToken: string;
   let embedUuid: string;
   let dashboardId: number;
   let goodChartId: number;
   let brokenChartId: number;
- 
+
   test.beforeAll(async ({ browser }) => {
     skipUnlessSdkBundleBuilt();
- 
+
     appServer = await startEmbedAppServer();
     const context = await createAdminContext(browser);
     const setupPage = await context.newPage();
- 
+
     try {
       const dataset = await getDatasetByName(setupPage, DATASET_NAME);
       if (!dataset) {
@@ -147,7 +147,7 @@ test.describe('Embedded dashboard load events', () => {
           `Dataset "${DATASET_NAME}" not found. Ensure load_examples ran in CI setup.`,
         );
       }
- 
+
       goodChartId = await createPivotChart(
         setupPage,
         dataset.id,
@@ -160,7 +160,7 @@ test.describe('Embedded dashboard load events', () => {
         BROKEN_CHART_NAME,
         ['column_that_does_not_exist'],
       );
- 
+
       const positionJson = buildSingleRowDashboardLayout([
         { id: goodChartId, sliceName: GOOD_CHART_NAME, width: 6, height: 50 },
         {
@@ -176,7 +176,7 @@ test.describe('Embedded dashboard load events', () => {
         position_json: JSON.stringify(positionJson),
       });
       dashboardId = (await dashResponse.json()).id;
- 
+
       // Charts only load on a dashboard they belong to
       await apiPut(setupPage, `api/v1/chart/${goodChartId}`, {
         dashboards: [dashboardId],
@@ -184,7 +184,7 @@ test.describe('Embedded dashboard load events', () => {
       await apiPut(setupPage, `api/v1/chart/${brokenChartId}`, {
         dashboards: [dashboardId],
       });
- 
+
       const embedded = await apiEnableEmbedding(setupPage, dashboardId);
       embedUuid = embedded.uuid;
       accessToken = await getAccessToken(setupPage);
@@ -192,7 +192,7 @@ test.describe('Embedded dashboard load events', () => {
       await context.close();
     }
   });
- 
+
   test.afterAll(async ({ browser }) => {
     const context = await createAdminContext(browser);
     try {
@@ -217,7 +217,7 @@ test.describe('Embedded dashboard load events', () => {
     }
     if (appServer) await appServer.close();
   });
- 
+
   test('host receives loading, then partial, plus one failure for the broken chart', async ({
     page,
   }) => {
@@ -232,12 +232,12 @@ test.describe('Embedded dashboard load events', () => {
       emitLoadEvents: true,
     });
     await embeddedPage.waitForIframe();
- 
+
     // The SDK puts bit 64 in the iframe URL when emitLoadEvents is on
     await expect(
       page.locator('iframe[title="Embedded Dashboard"]'),
     ).toHaveAttribute('src', /uiConfig=64/);
- 
+
     // Wait until both charts have finished
     await expect
       .poll(
@@ -248,10 +248,10 @@ test.describe('Embedded dashboard load events', () => {
         { timeout: EMBEDDED.DASHBOARD_RENDER },
       )
       .toBe('partial');
- 
+
     const events = await embeddedPage.getLoadEvents();
     const last: DashboardLoadState = events[events.length - 1];
- 
+
     // The dashboard starts out loading, and only a status change sends an
     // event, so loading always comes first.
     expect(events[0].status).toBe('loading');
@@ -261,7 +261,7 @@ test.describe('Embedded dashboard load events', () => {
       loadedCharts: 1,
       failedCharts: 1,
     });
- 
+
     // Polled because each failure is its own message and can land a moment
     // after the load event.
     await expect
@@ -271,11 +271,11 @@ test.describe('Embedded dashboard load events', () => {
     expect(failure.chartId).toBe(brokenChartId);
     expect(failure.chartName).toBe(BROKEN_CHART_NAME);
     expect(failure.errorMessage).not.toBe('');
- 
+
     // Asking directly gives the same answer as the last event
     expect(await embeddedPage.getDashboardLoadState()).toEqual(last);
   });
- 
+
   test('nothing is sent when emitLoadEvents is off', async ({ page }) => {
     const embeddedPage = new EmbeddedPage(page);
     await embeddedPage.exposeTokenFetcher(async () =>
@@ -288,7 +288,7 @@ test.describe('Embedded dashboard load events', () => {
     });
     await embeddedPage.waitForIframe();
     await embeddedPage.waitForDashboardContent();
- 
+
     // Wait for the final state, so the broken chart has failed too and an
     // event would already have been sent if the setting were ignored.
     await expect
@@ -296,7 +296,7 @@ test.describe('Embedded dashboard load events', () => {
         timeout: EMBEDDED.DASHBOARD_RENDER,
       })
       .toBe('partial');
- 
+
     expect(await embeddedPage.getLoadEvents()).toEqual([]);
     expect(await embeddedPage.getChartFailures()).toEqual([]);
   });
