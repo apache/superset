@@ -31,7 +31,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from flask import Flask
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
 from superset_core.semantic_layers.oauth2 import OAuth2Config
@@ -62,6 +62,7 @@ class Configuration(BaseModel):
     """A provider with explicit protected destination identity."""
 
     host: str = "https://data.example"
+    client_secret: SecretStr = SecretStr("client-secret")
 
 
 class Provider:
@@ -76,7 +77,7 @@ class Provider:
             authorization_url="https://auth.example/authorize",
             token_url="https://auth.example/token",
             client_id="client",
-            client_secret="client-secret",
+            client_secret=config.client_secret.get_secret_value(),
             resource_origins=(config.host,),
             scopes=("read",),
         )
@@ -572,3 +573,51 @@ def test_standard_oauth_schema_api_before_connect(
     assert result.json["actions"][0]["status"] == "required"
     assert schema.call_args.kwargs["credentials"] is None
     flow.transport.request.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}], indirect=True
+)
+def test_connected_draft_status_preserves_secretstr_client_binding(
+    flow: SimpleNamespace,
+    client: Any,
+    full_api_access: None,
+    mocker: Any,
+) -> None:
+    """Internal action status must fingerprint the real client secret, not its mask."""
+    from superset.semantic_layers.oauth2_client import _binding
+
+    mocker.patch(
+        "superset.semantic_layers.api.db", SimpleNamespace(session=flow.session)
+    )
+
+    mocker.patch(
+        "superset.extensions.storage.secrets.get_current_user_id", return_value=42
+    )
+    mocker.patch.object(
+        Provider,
+        "get_configuration_schema",
+        create=True,
+        return_value={"type": "object", "properties": {}},
+    )
+    SecretsState.set(
+        TOKEN_KEY,
+        {
+            "access_token": "personal",
+            "refresh_token": "refresh",
+            "expires_at": time.time() + 3600,
+            "binding": _binding(Provider.get_oauth2_config(Configuration())),
+        },
+    )
+    result = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={
+            "type": "test",
+            "configuration": flow.config,
+            "draft_uuid": flow.identifier,
+        },
+    )
+    assert result.status_code == 200
+    assert result.json["actions"][0]["status"] == "connected"
+    assert "client-secret" not in result.text
+    assert "personal" not in result.text
