@@ -129,7 +129,7 @@ test('the option wins over theme defaults, and theme overrides win last', () => 
   });
 });
 
-test('a cartesian chart gets a tight grid that keeps its axis labels in', () => {
+test('a cartesian chart gets a tight grid, its labels flush with the title', () => {
   const { grid } = themedOption(
     { xAxis: { type: 'category' }, yAxis: {} },
     theme,
@@ -140,7 +140,7 @@ test('a cartesian chart gets a tight grid that keeps its axis labels in', () => 
     top: 20,
     right: 20,
     bottom: 20,
-    left: 20,
+    left: 0,
     outerBoundsMode: 'same',
     outerBoundsContain: 'axisLabel',
   });

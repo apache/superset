@@ -68,8 +68,8 @@ const items = (value: unknown): Option[] =>
 
 /**
  * A cartesian grid as tight as Superset's own ECharts charts, with axis
- * labels kept inside it; ECharts' defaults leave wide, uneven margins. Room
- * is left for a legend or a slider zoom where the option has one.
+ * labels kept inside it and flush with the card's title on the left. Room is
+ * left for a legend or a slider zoom where the option has one.
  */
 const grid = (option: Option, theme: SupersetTheme): Option => {
   const edge = theme.sizeUnit * 5;
@@ -85,7 +85,7 @@ const grid = (option: Option, theme: SupersetTheme): Option => {
     top: legendAt('top') ? edge * 2 : edge,
     right: edge,
     bottom: slider || legendAt('bottom') ? edge * 3 : edge,
-    left: edge,
+    left: 0,
     outerBoundsMode: 'same',
     outerBoundsContain: 'axisLabel',
   };
