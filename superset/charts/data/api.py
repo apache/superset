@@ -67,6 +67,7 @@ from superset.constants import CACHE_DISABLED_TIMEOUT, SemanticCacheStatus
 from superset.daos.exceptions import DatasourceNotFound
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
+    ColumnNotFoundException,
     QueryObjectValidationError,
     SemanticViewGuestRLSUnsupportedError,
     SupersetSecurityException,
@@ -838,6 +839,14 @@ class ChartDataRestApi(ChartRestApi):
             SemanticLayerQueryRejectedError,
             QueryObjectValidationError,
         ) as exc:
+            return self.response_400(message=sanitize_error_message(exc.message))
+        except ColumnNotFoundException as exc:
+            # Raised when an adhoc column (e.g. a BASE_AXIS column with a
+            # time grain) references an identifier the probe query can't
+            # resolve on the dataset's engine -- a malformed/stale chart
+            # request, not a server bug, so map it to the usual chart-data
+            # 4xx instead of escaping as a 500.
+            logger.warning("Adhoc column not found: %s", exc, exc_info=True)
             return self.response_400(message=sanitize_error_message(exc.message))
 
             # Log is_cached if extra payload callback is provided

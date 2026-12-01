@@ -45,6 +45,7 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
+from superset.exceptions import ColumnNotFoundException
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.superset_typing import AdhocColumn
@@ -976,6 +977,7 @@ def test_send_chart_response_projects_timing_for_query_preview_error(
     [
         (ChartDataCacheLoadError("cache unavailable"), 422),
         (ChartDataQueryFailedError("query failed"), 400),
+        (ColumnNotFoundException(message="Column not found"), 400),
     ],
 )
 def test_get_data_response_excludes_timing_from_http_errors(
