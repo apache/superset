@@ -41,6 +41,7 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
+  isTimeComparison,
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
@@ -57,6 +58,7 @@ import {
   validateInteger,
   QueryFormColumn,
   QueryMode,
+  QueryObject,
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
@@ -156,7 +158,13 @@ function getPercentMetricsWarning(
   ) {
     return undefined;
   }
-  if (!isEmpty(formData.time_compare)) {
+  // As buildQuery decides: only regular metrics are compared, so without any
+  // the request carries no time offsets and the backend does not refuse it.
+  if (
+    isTimeComparison(formData, {
+      metrics: ensureIsArray(formData.metrics),
+    } as QueryObject)
+  ) {
     return t(
       'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
     );
@@ -195,6 +203,8 @@ const percentMetricsControl: typeof sharedControls.metrics = {
     'percent_metric_calculation',
     'row_limit',
     'time_compare',
+    'comparison_type',
+    'metrics',
   ],
   default: [],
   validators: [],

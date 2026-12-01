@@ -34,8 +34,10 @@ assists people when migrating to a new version.
   combinations are now refused with an explanation instead of showing
   per-page percentages: time comparison, semantic views whose row limit is
   above `SQL_MAX_ROW`, and SQL databases without column aliases in `SELECT`.
-  Explore shows a warning on the percentage metrics control when time
-  comparison is combined with server pagination in "Row limit" mode. On SQL
+  With server pagination in "Row limit" mode, Explore shows a warning on the
+  percentage metrics control: that the chart will fail when time comparison
+  is on, and otherwise that some data sources and databases can't compute
+  these percentages. On SQL
   Server, the window `SUM` of an `INT` metric keeps the `INT` type, so a window
   total above 2^31 - 1 fails with an arithmetic overflow error instead of
   returning a wrong number. Deploy web servers and async workers together: during a mixed-version

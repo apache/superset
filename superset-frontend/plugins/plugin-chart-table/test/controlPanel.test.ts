@@ -410,12 +410,13 @@ function findPercentMetricsControl(): CustomControlItem {
 const PAGED_ROW_LIMIT_PERCENTAGES = {
   query_mode: { value: QueryMode.Aggregate },
   groupby: { value: ['region'] },
-  metrics: { value: [] },
+  metrics: { value: ['revenue'] },
   percent_metrics: { value: ['revenue'] },
   server_pagination: { value: true },
   percent_metric_calculation: { value: 'row_limit' },
   row_limit: { value: 1000 },
   time_compare: { value: [] },
+  comparison_type: { value: 'values' },
 };
 
 function percentMetricsWarning(
@@ -448,6 +449,18 @@ test('percent_metrics warns that time comparison fails with paged row-limit perc
       time_compare: { value: ['1 year ago'] },
     }),
   ).toMatch(/time comparison, so this chart will show an error/);
+});
+
+test('percent_metrics does not claim an error when time comparison has no metric to compare', () => {
+  // The chart compares only its regular metrics, so with none the request
+  // carries no time offsets and the backend does not refuse it.
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      metrics: { value: [] },
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/Some data sources and databases can't compute this/);
 });
 
 test('percent_metrics notes that some sources cannot compute paged row-limit percentages', () => {
@@ -494,6 +507,8 @@ test('percent_metrics re-derives its warning when the controls it reads change',
       'percent_metric_calculation',
       'row_limit',
       'time_compare',
+      'comparison_type',
+      'metrics',
     ]),
   );
 });

@@ -289,11 +289,15 @@ export class StandardizedFormData {
       };
     }
 
-    // refresh validator message
+    // refresh validator message, and props derived from the target form data
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rv.controlsState = getControlsState(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      { ...exploreState, controls: rv.controlsState } as any,
+      {
+        ...exploreState,
+        controls: rv.controlsState,
+        form_data: rv.formData,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rv.formData as any,
     );

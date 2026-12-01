@@ -777,11 +777,13 @@ test.each([
       viz_type: 'table',
       query_mode: 'aggregate',
       groupby: ['region'],
+      metrics: ['revenue'],
       percent_metrics: ['revenue'],
       percent_metric_calculation: 'row_limit',
       row_limit: 1000,
       server_pagination: false,
       time_compare: [],
+      comparison_type: 'values',
     } as unknown as QueryFormData;
     const datasource = {
       type: DatasourceType.Table,
@@ -793,10 +795,12 @@ test.each([
     const controls: Record<string, ControlState> = {
       query_mode: plain('RadioButtonControl', 'aggregate'),
       groupby: plain('SelectControl', ['region']),
+      metrics: plain('MetricsControl', ['revenue']),
       percent_metric_calculation: plain('SelectControl', 'row_limit'),
       row_limit: plain('SelectControl', 1000),
       server_pagination: plain('CheckboxControl', false),
       time_compare: plain('SelectControl', []),
+      comparison_type: plain('SelectControl', 'values'),
     };
     const initialState: ExploreState = {
       form_data,
