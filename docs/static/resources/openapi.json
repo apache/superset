@@ -9072,8 +9072,8 @@
       },
       "LoginTokenResponseSchema": {
         "properties": {
-          "access_token": {
-            "description": "Opaque single-use token. Carries no identity data; it is only a handle to a short-lived server-side record.",
+          "token": {
+            "description": "Opaque single-use token, spent on the first GET to this path. Not an OAuth2/OIDC access token: it carries no identity data, is not reusable, and is only a handle to a short-lived server-side record.",
             "type": "string"
           },
           "expires_at": {

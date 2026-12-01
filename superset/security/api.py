@@ -171,10 +171,12 @@ class RolesResponseSchema(PermissiveSchema):
 
 
 class LoginTokenResponseSchema(Schema):
-    access_token = fields.String(
+    token = fields.String(
         metadata={
-            "description": "Opaque single-use token. Carries no identity data; it "
-            "is only a handle to a short-lived server-side record."
+            "description": "Opaque single-use token, spent on the first GET to this "
+            "path. Not an OAuth2/OIDC access token: it carries no identity data, "
+            "is not reusable, and is only a handle to a short-lived server-side "
+            "record."
         }
     )
     expires_at = fields.Integer(
@@ -395,7 +397,7 @@ class LoginTokenRestApi(BaseSupersetApi):
         )
         return self.response(
             200,
-            access_token=token,
+            token=token,
             expires_at=int(expires_on.timestamp()),
         )
 

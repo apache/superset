@@ -183,7 +183,7 @@ class TestLoginTokenApi(SupersetTestCase):
             headers={"X-Test-Mint-Secret": MINT_SECRET},
         )
         assert response.status_code == 200, response.data
-        token = json.loads(response.data)["access_token"]
+        token = json.loads(response.data)["token"]
         assert token
         return token
 
@@ -401,7 +401,7 @@ class TestLoginTokenApi(SupersetTestCase):
                     headers={"X-Test-Mint-Secret": MINT_SECRET},
                 )
                 assert response.status_code == 200, response.data
-                token = json.loads(response.data)["access_token"]
+                token = json.loads(response.data)["token"]
 
                 redeemed = self.client.get(f"{ENDPOINT}?token={token}")
                 assert redeemed.status_code == 302, (
@@ -453,7 +453,7 @@ class TestLoginTokenApi(SupersetTestCase):
             headers={"X-Test-Mint-Secret": MINT_SECRET},
         )
         assert response.status_code == 200, response.data
-        token = json.loads(response.data)["access_token"]
+        token = json.loads(response.data)["token"]
 
         redeemed = self.client.get(f"{ENDPOINT}?token={token}")
         assert redeemed.status_code == 401, (
@@ -514,7 +514,7 @@ class TestLoginTokenApi(SupersetTestCase):
                 headers={"X-Test-Mint-Secret": MINT_SECRET},
             )
             assert response.status_code == 200, response.data
-            token = json.loads(response.data)["access_token"]
+            token = json.loads(response.data)["token"]
 
             redeemed = self.client.get(f"{ENDPOINT}?token={token}")
             assert redeemed.status_code == 302, redeemed.data
@@ -724,7 +724,7 @@ class TestLoginTokenApi(SupersetTestCase):
                 headers={"X-Test-Mint-Secret": MINT_SECRET},
             )
             assert response.status_code == 200, response.data
-            token = json.loads(response.data)["access_token"]
+            token = json.loads(response.data)["token"]
 
             # A rejected caller must fail on the credential, not on CSRF.
             rejected = self.client.post(

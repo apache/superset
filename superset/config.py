@@ -3651,7 +3651,7 @@ GUEST_TOKEN_VALIDATOR_HOOK = None
 #   from flask import Request
 #   from superset.security.login_token import LoginTokenUserInfo
 #
-#   def resolve_identity(request: Request, **kwargs) -> LoginTokenUserInfo | None:
+#   def resolve_identity(request: Request) -> LoginTokenUserInfo | None:
 #       claims = my_idp.verify_id_token(request.headers.get("Authorization"))
 #       if claims is None:
 #           return None

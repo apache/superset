@@ -47,7 +47,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any, Callable, cast, TypedDict
+from typing import Callable, cast, TypedDict
 from uuid import UUID, uuid4
 
 from flask import current_app, Request
@@ -199,7 +199,7 @@ def rate_limit() -> str:
 # is logged. Merging the branches to satisfy the return-count limit would lose
 # that distinction, which is the only signal an operator gets.
 def resolve_identity(  # pylint: disable=too-many-return-statements
-    request: Request, **kwargs: Any
+    request: Request,
 ) -> LoginTokenUserInfo | None:
     """Run the operator-supplied resolver against an inbound mint request.
 
@@ -219,7 +219,7 @@ def resolve_identity(  # pylint: disable=too-many-return-statements
         return None
 
     try:
-        userinfo = resolver(request, **kwargs)
+        userinfo = resolver(request)
     except Exception:  # pylint: disable=broad-except
         logger.exception("LOGIN_TOKEN_IDENTITY_RESOLVER rejected the request")
         return None
