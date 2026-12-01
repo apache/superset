@@ -20,7 +20,7 @@ from textwrap import dedent
 from typing import Any, Optional
 
 import pytest
-from sqlalchemy import column, table
+from sqlalchemy import column, literal_column, table
 from sqlalchemy.dialects import mssql
 from sqlalchemy.dialects.mssql import DATE, NTEXT, NVARCHAR, TEXT, VARCHAR
 from sqlalchemy.sql import select
@@ -1304,3 +1304,24 @@ def test_extract_errors_pymssql_2_4(
     assert error.message == message
     assert error.extra is not None
     assert error.extra["invalid"] == invalid
+
+
+def test_offset_order_by_fallback() -> None:
+    """
+    SQL Server needs an ORDER BY to use OFFSET; the placeholder is accepted by
+    the dialect without ordering by any column.
+    """
+    from superset.db_engine_specs.mssql import MssqlEngineSpec
+
+    fallback = MssqlEngineSpec.offset_order_by_fallback
+    assert fallback == "(SELECT NULL)"
+
+    query = (
+        select(column("a"))
+        .select_from(table("t"))
+        .order_by(literal_column(fallback))
+        .offset(10)
+        .limit(5)
+    )
+    sql = str(query.compile(dialect=mssql.dialect()))
+    assert "ORDER BY (SELECT NULL)" in sql

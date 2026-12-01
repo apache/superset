@@ -676,6 +676,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # pagination via another mechanism (e.g. Elasticsearch's cursor API).
     supports_offset = True
 
+    # SQL expression usable as a placeholder ``ORDER BY`` for engines that
+    # reject OFFSET paging without any ordering (e.g. SQL Server). It imposes no
+    # real order, so it is only applied to queries that explicitly opt in
+    # because no column is orderable. ``None`` for engines that need no such
+    # fallback.
+    offset_order_by_fallback: str | None = None
+
     # Whether the engine's SQL grammar requires OFFSET to appear *before* LIMIT
     # (Presto and Trino), unlike the ANSI ``LIMIT ... OFFSET`` ordering. Most
     # SQLAlchemy dialects for these engines emit the clauses in the correct

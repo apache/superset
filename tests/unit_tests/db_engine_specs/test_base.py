@@ -1947,6 +1947,11 @@ def test_base_spec_supports_offset_default_true() -> None:
     assert BaseEngineSpec.supports_offset is True
 
 
+def test_base_spec_has_no_offset_order_by_fallback() -> None:
+    """Engines need no placeholder ORDER BY for OFFSET unless they opt in."""
+    assert BaseEngineSpec.offset_order_by_fallback is None
+
+
 def test_base_spec_public_information_includes_supports_offset() -> None:
     """
     The supports_offset capability is exposed via get_public_information

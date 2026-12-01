@@ -85,6 +85,10 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
     identifier_quote_start: str = "["
     identifier_quote_end: str = "]"
 
+    # SQL Server rejects OFFSET without an ORDER BY; ``(SELECT NULL)`` satisfies
+    # the requirement without ordering by (or exposing) any column.
+    offset_order_by_fallback = "(SELECT NULL)"
+
     # Enables the dynamic connection form: the recommended pymssql driver uses a
     # standard host/port/username/password/database URI, so ``BasicParametersMixin``
     # can build it as ``mssql+pymssql://user:pass@host:port/db``.
