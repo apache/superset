@@ -162,9 +162,9 @@ def apply_batches(
     before anything is resolved, so none of them sees where another pushed the
     widgets, while a later batch sees all of it. Resolving at any other
     boundary lays the canvas out differently from the plan that was approved --
-    once for the whole log, and a widget dragged over another and back stops
-    pushing it aside; once per operation, and a widget moved by a later
-    operation in the same request pushes a third one it never touched.
+    once for the whole log, and pushes and compaction an earlier request saw
+    are skipped; once per operation, and a widget moved by a later operation
+    in the same request pushes a third one it never touched.
 
     One resolve per batch rather than one for the log, which is why this is
     kept to the commit path.
