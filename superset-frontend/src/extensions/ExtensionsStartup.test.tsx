@@ -109,6 +109,13 @@ test('sets up global superset object when user is logged in', async () => {
     // package is `export declare` stubs, which compile to no runtime code, so
     // a namespace left off the host list is still defined and every call on
     // it throws.
+    expect(typeof (window as any).superset.dashboard.hasUnsavedChanges).toBe(
+      'function',
+    );
+    expect(
+      typeof (window as any).superset.dashboard.onDidChangeUnsavedChanges,
+    ).toBe('function');
+    expect(typeof (window as any).superset.dashboard.save).toBe('function');
     expect(typeof (window as any).superset.deferredWrites.read).toBe(
       'function',
     );
