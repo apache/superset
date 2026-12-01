@@ -112,6 +112,7 @@ beforeAll(() => {
 beforeEach(() => {
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
+  fetchMock.get('glob:*/api/v1/canvas/draft/notes', { result: [] });
   jest.clearAllMocks();
 });
 
