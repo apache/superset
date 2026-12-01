@@ -18,6 +18,7 @@
  */
 export * as common from './common';
 export * as authentication from './authentication';
+export * as canvas from './canvas';
 export * as charts from './charts';
 export * as chat from './chat';
 export * as commands from './commands';

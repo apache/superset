@@ -23,6 +23,10 @@
       "types": "./lib/authentication/index.d.ts",
       "default": "./lib/authentication/index.js"
     },
+    "./canvas": {
+      "types": "./lib/canvas/index.d.ts",
+      "default": "./lib/canvas/index.js"
+    },
     "./charts": {
       "types": "./lib/charts/index.d.ts",
       "default": "./lib/charts/index.js"

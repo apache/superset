@@ -28,6 +28,7 @@
 
 import type {
   authentication,
+  canvas,
   charts,
   chat,
   commands,
@@ -43,6 +44,7 @@ import type {
 /** The host namespaces exposed to extensions on `window.superset`. */
 export interface Namespaces {
   authentication: typeof authentication;
+  canvas: typeof canvas;
   core: typeof core;
   charts: typeof charts;
   chat: typeof chat;
