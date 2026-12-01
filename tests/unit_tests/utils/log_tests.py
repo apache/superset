@@ -25,6 +25,7 @@ from typing import Any, Iterable, Iterator
 import marshmallow
 import pytest
 from flask import current_app, request
+from flask.testing import FlaskClient
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 from werkzeug.routing import Rule
@@ -779,15 +780,21 @@ _DATABASE_ID_CASES = [
     (None, None),
     (True, None),
     (False, None),
-    (3.5, None),
+    (3.5, 3),
+    (-7.9, -7),
+    (7.5, 7),
+    ("00000000000000000007", 7),
+    ("007", 7),
     ({"a": 1}, None),
     (["7"], None),
-    (10**30, None),
-    ("1" + "0" * 30, None),
+    (10**30, 10**30),
+    ("1" + "0" * 30, 10**30),
     (2**63 - 1, 2**63 - 1),
-    (2**63, None),
-    ("1_000", None),
-    ("\u0667", None),
+    (2**63, 2**63),
+    ("1_000", 1000),
+    ("\u0667", 7),
+    (float("nan"), None),
+    (float("inf"), None),
 ]
 
 
@@ -813,24 +820,23 @@ def test_log_with_context_validates_the_database_id_kwarg(
 def test_log_with_context_database_id_kwarg_matches_the_sqllab_schema(
     app_context: None,
 ) -> None:
-    """A value the SQL Lab payload schema reads as an integer reaches the logger
-    as that integer. The logger is stricter only where the schema truncates or
-    reads unusual text: fractional floats, digit separators, non-ASCII digits and
-    values outside the 64-bit range."""
+    """A value the SQL Lab payload schema reads as an integer reaches the logger as
+    that same integer, and a value it rejects reaches the logger as ``None``."""
     from superset.sqllab.schemas import ExecutePayloadSchema
 
     field = ExecutePayloadSchema().fields["database_id"]
-    stricter = {3.5, "1_000", "\u0667", 10**30, "1" + "0" * 30, 2**63}
     for value, expected in _DATABASE_ID_CASES:
         try:
             command_value = field.deserialize(value)
         except marshmallow.ValidationError:
             assert expected is None, value
             continue
-        if value in stricter:
-            assert expected is None, value
-        else:
-            assert expected == command_value, value
+        assert expected == command_value, value
+        assert _coerce(value) == command_value, value
+
+
+def _coerce(value: Any) -> int | None:
+    return log_module._coerce_database_id(value)  # pylint: disable=protected-access
 
 
 @pytest.mark.parametrize(
@@ -1782,3 +1788,41 @@ def test_log_with_context_keeps_an_empty_event_batch_empty(
     ):
         CapturingEventLogger().log_with_context(action="probe", log_to_statsd=False)
     assert seen["records"] == []
+
+
+@pytest.mark.parametrize(
+    "database_id,command_value",
+    [
+        ("00000000000000000007", 7),
+        (7.5, 7),
+        (" 7 ", 7),
+        ("1_000", 1000),
+        (2**63, 2**63),
+        (7, 7),
+        ("7.0", None),
+        ("abc", None),
+        (True, None),
+    ],
+)
+def test_sql_lab_estimate_logs_the_database_id_the_command_receives(
+    mocker: MockerFixture,
+    client: FlaskClient,
+    full_api_access: None,
+    database_id: Any,
+    command_value: int | None,
+) -> None:
+    """``POST /api/v1/sqllab/estimate/`` hands the command the id its schema reads,
+    and the event logger the same one, or ``None`` when the schema rejects it."""
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    command = mocker.patch("superset.sqllab.api.QueryEstimationCommand")
+    command.return_value.run.return_value = {}
+
+    client.post(
+        "/api/v1/sqllab/estimate/", json={"database_id": database_id, "sql": "SELECT 1"}
+    )
+
+    received = command.call_args.args[0]["database_id"] if command.called else None
+    assert received == command_value
+    logged = event_log.call_args.kwargs["database_id"]
+    assert logged == received
+    assert logged is None or type(logged) is int

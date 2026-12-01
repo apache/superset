@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Callable, cast, Literal
 
+import marshmallow
 from flask import g, has_request_context, request
 from flask_appbuilder.const import API_URI_RIS_KEY
 from sqlalchemy import inspect as sa_inspect
@@ -217,7 +218,7 @@ _MAX_REDACTION_DEPTH = 64
 # of these characters, or a plain integer. Anything else is dropped.
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_.+:-]{1,64}")
 _SAFE_OBJECT_REF = re.compile(r"[A-Za-z0-9_.<>:-]{1,128}")
-_INTEGER_TEXT = re.compile(r"[+-]?[0-9]{1,19}")
+_DATABASE_ID_FIELD = marshmallow.fields.Integer()
 
 
 def _mask_leaves(value: Any, depth: int = 0) -> Any:
@@ -388,21 +389,16 @@ def _coerce_database_id(value: Any) -> int | None:
     """
     The integer a request's ``database_id`` stands for, otherwise ``None``.
 
-    Accepts what the endpoints' integer fields accept in ordinary use: an integer
-    (not a bool), an integral float, or a string of ASCII digits with an optional
-    sign and surrounding whitespace. Anything else, and anything outside the
-    64-bit range, is ``None``, so a request-supplied value is never passed on as is.
+    The value is read by the same ``fields.Integer`` the endpoints' schemas use, so
+    the logger sees the id the command gets, whatever the field accepts (``"007"``,
+    ``7.5``, ``" 7 "``) and ``None`` for what it rejects. A request-supplied value is
+    never passed on as it came, only the integer read from it.
     """
-    if isinstance(value, bool):
+    try:
+        coerced = _DATABASE_ID_FIELD.deserialize(value)
+    except Exception:  # pylint: disable=broad-except
         return None
-    if isinstance(value, float):
-        value = int(value) if value.is_integer() else None
-    elif isinstance(value, str):
-        text = value.strip()
-        value = int(text) if _INTEGER_TEXT.fullmatch(text) else None
-    if isinstance(value, int) and -(2**63) <= value < 2**63:
-        return value
-    return None
+    return coerced if isinstance(coerced, int) else None
 
 
 def _fallback_identifiers(
