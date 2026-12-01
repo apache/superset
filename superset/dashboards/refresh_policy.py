@@ -296,7 +296,9 @@ def _bound_seconds(bound: Any) -> int | None:
 
 
 def check_refresh_policy(  # noqa: C901
-    metadata: dict[str, Any], stored_policy: Any = None
+    metadata: dict[str, Any],
+    stored_policy: Any = None,
+    stored_frequency: Any = None,
 ) -> list[RefreshPolicyError]:
     """
     Check the final dashboard metadata against its ``auto_refresh_policy``.
@@ -305,7 +307,10 @@ def check_refresh_policy(  # noqa: C901
     means valid. Without a policy nothing is checked. With the feature flag off
     only the shape of a policy that differs from ``stored_policy`` is checked.
     With the flag on, changed policies that allow auto-refresh are checked
-    against the standard interval list and the administrator minimum.
+    against the standard interval list and the administrator minimum. A default
+    refresh frequency is checked against the administrator minimum when the
+    policy or the frequency differs from ``stored_policy`` and
+    ``stored_frequency``.
     """
     shape_only = not is_feature_enabled("AUTO_REFRESH_POLICY")
     policy = metadata.get(POLICY_KEY)
@@ -347,6 +352,10 @@ def check_refresh_policy(  # noqa: C901
     refresh_limit = _normalize_refresh_limit_seconds(
         current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
     )
+    limit_message = __(
+        "The interval must be at least the administrator's minimum of %(interval)s.",
+        interval=_format_bound(math.ceil(refresh_limit)),
+    )
 
     valid: dict[str, int] = {}
     set_bounds = [key for key in BOUND_KEYS if policy.get(key) is not None]
@@ -360,15 +369,7 @@ def check_refresh_policy(  # noqa: C901
                 __("Use a whole number of seconds."),
             )
         elif check_list and seconds < refresh_limit:
-            add(
-                field,
-                "invalid_boundary",
-                __(
-                    "The interval must be at least the administrator's minimum "
-                    "of %(interval)s.",
-                    interval=_format_bound(math.ceil(refresh_limit)),
-                ),
-            )
+            add(field, "invalid_boundary", limit_message)
         elif check_list and seconds not in standard:
             add(
                 field,
@@ -446,6 +447,10 @@ def check_refresh_policy(  # noqa: C901
                 "custom_not_allowed",
                 __("Refresh frequency must be one of the standard intervals."),
             )
+        elif frequency < refresh_limit and (
+            changed_policy or not same_json_type_and_value(frequency, stored_frequency)
+        ):
+            add(field, "below_minimum", limit_message)
         elif minimum is not None and frequency < minimum:
             add(
                 field,

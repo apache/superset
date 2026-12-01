@@ -169,10 +169,13 @@ const RefreshSection = ({
       );
       return [[0, dontRefresh?.label ?? t("Don't refresh")]];
     }
-    return getAllowedRefreshOptions(policy, adminList).map(
-      ({ value, label }): [number, string] => [value, label],
-    );
-  }, [prohibited, policy, adminList]);
+    return getAllowedRefreshOptions(policy, adminList)
+      .filter(
+        ({ value }) =>
+          value === 0 || value >= refreshLimit || value === refreshFrequency,
+      )
+      .map(({ value, label }): [number, string] => [value, label]);
+  }, [prohibited, policy, adminList, refreshLimit, refreshFrequency]);
 
   const otherWarnings = Object.entries(warnings).filter(
     ([field]) =>

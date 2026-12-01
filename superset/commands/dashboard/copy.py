@@ -83,10 +83,11 @@ class CopyDashboardCommand(BaseCommand):
 
         source_metadata = stored_metadata(self._original_dash.json_metadata)
         stored_policy = source_metadata.get(POLICY_KEY)
+        stored_frequency = source_metadata.get("refresh_frequency", 0)
         submitted = json.loads(self._properties["json_metadata"])
         metadata = {} if self._properties.get("replace_metadata") else source_metadata
         metadata.update(submitted)
-        if errors := check_refresh_policy(metadata, stored_policy):
+        if errors := check_refresh_policy(metadata, stored_policy, stored_frequency):
             raise DashboardRefreshPolicyInvalidError([], errors)
         if keep_stored_policy(submitted, stored_policy):
             self._properties["json_metadata"] = json.dumps(submitted)

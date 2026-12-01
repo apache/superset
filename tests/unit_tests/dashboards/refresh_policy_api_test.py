@@ -183,6 +183,91 @@ def test_api_enforces_administrator_minimum(
             assert stored(dashboard)["auto_refresh_policy"] == policy
 
 
+@pytest.mark.parametrize("method", ["put", "copy", "post"])
+@pytest.mark.parametrize(
+    "limit, frequency, enabled, policy, rejected",
+    [
+        (300, 60, True, {}, True),
+        (300, 10, True, {}, True),
+        (300, 0, True, {}, False),
+        (300, 300, True, {}, False),
+        (0, 60, True, {}, False),
+        (300, 60, False, {}, False),
+        (300, 60, True, None, False),
+    ],
+)
+def test_api_enforces_administrator_minimum_for_default_frequency(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    limit: int,
+    frequency: int,
+    enabled: bool,
+    policy: dict[str, Any] | None,
+    rejected: bool,
+) -> None:
+    """Refuse a policy default below the minimum when both bounds are No limit."""
+    from superset.extensions import feature_flag_manager
+
+    dashboard = make_dashboard({"refresh_frequency": 0})
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    metadata = {"auto_refresh_policy": policy, "refresh_frequency": frequency}
+    if method == "post":
+        response = post(client, metadata)
+    else:
+        write = put if method == "put" else copy
+        response = write(client, dashboard, metadata)
+    if rejected:
+        assert response.status_code == 422
+        assert error_codes(response) == [(FREQ, "below_minimum")]
+        assert response.json["errors"][0]["message"] == (
+            "The interval must be at least the administrator's minimum of 5 minutes."
+        )
+        assert stored(dashboard) == {"refresh_frequency": 0}
+    else:
+        assert response.status_code == (201 if method == "post" else 200)
+        if method == "put":
+            assert stored(dashboard)["refresh_frequency"] == frequency
+
+
+@pytest.mark.parametrize("method", ["put", "copy"])
+def test_api_keeps_a_stored_default_below_administrator_minimum(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+) -> None:
+    """Saves that leave a stored low default alone still succeed."""
+    from superset.extensions import feature_flag_manager
+
+    saved = {"auto_refresh_policy": {}, "refresh_frequency": 60}
+    dashboard = make_dashboard(saved)
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
+    )
+    write = put if method == "put" else copy
+    assert write(client, dashboard, saved).status_code == 200
+    response = put(
+        client,
+        dashboard,
+        {"auto_refresh_policy": {"maximum_refresh_interval": 3600}},
+    )
+    assert response.status_code == 422
+    assert error_codes(response) == [(FREQ, "below_minimum")]
+    assert {key: stored(dashboard)[key] for key in saved} == saved
+
+
 @pytest.mark.parametrize("policy", [{}, {"auto_refresh_policy": None}])
 @pytest.mark.parametrize("frequency", ["60", 60.5, -5, 45])
 def test_no_policy_behaves_as_before(

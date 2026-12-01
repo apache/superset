@@ -113,7 +113,7 @@ def test_v0_rejects_an_invalid_policy_before_writing(
     )
     bad = {"minimum_refresh_interval": bound}
     with pytest.raises(CommandInvalidError) as excinfo:
-        ImportDashboardsCommand({FILE: export(bad, 10, with_dataset=True)}).run()
+        ImportDashboardsCommand({FILE: export(bad, 300, with_dataset=True)}).run()
 
     assert excinfo.value.normalized_messages() == {
         FILE: {

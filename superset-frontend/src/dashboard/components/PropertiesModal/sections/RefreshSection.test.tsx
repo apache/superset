@@ -189,6 +189,45 @@ test.each([
   },
 );
 
+test.each([
+  [300, 0, ["Don't refresh", '5 minutes', '30 minutes']],
+  [300, 60, ["Don't refresh", '1 minute', '5 minutes', '30 minutes']],
+  [
+    0,
+    0,
+    ["Don't refresh", '10 seconds', '30 seconds', '1 minute', '5 minutes'],
+  ],
+])(
+  'default options with no bounds, administrator minimum %s and default %s',
+  (limit, frequency, expected) => {
+    render(
+      <RefreshSection
+        policy={{}}
+        refreshFrequency={frequency}
+        onRefreshFrequencyChange={jest.fn()}
+        adminList={DEFAULT_LIST}
+      />,
+      {
+        useRedux: true,
+        initialState: {
+          common: {
+            conf: { SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: limit },
+          },
+        },
+      },
+    );
+    const labels = radioLabels('Default refresh frequency');
+    expect(labels.slice(0, expected.length)).toEqual(expected);
+    if (limit) {
+      expect(labels).not.toContain('10 seconds');
+      expect(labels).not.toContain('30 seconds');
+    }
+    if (frequency) {
+      expect(screen.getByRole('radio', { name: '1 minute' })).toBeChecked();
+    }
+  },
+);
+
 test('policy off shows the existing Refresh frequency select with Custom', async () => {
   setup({ refresh_frequency: 45 });
   const policySwitch = await screen.findByRole('switch', {

@@ -94,7 +94,8 @@ def _on_import_error(ex: Exception) -> None:
             errors = {
                 field: messages
                 for field, messages in metadata_errors.items()
-                if field == POLICY_KEY or field.startswith(f"{POLICY_KEY}.")
+                if field in (POLICY_KEY, "refresh_frequency")
+                or field.startswith(f"{POLICY_KEY}.")
             }
             if errors:
                 policy_errors[filename] = {"metadata": errors}

@@ -111,6 +111,68 @@ def test_administrator_minimum_when_toggling_auto_refresh(
 
 
 @pytest.mark.parametrize(
+    "limit, frequency, enabled, stored, rejected",
+    [
+        (300, 60, True, None, True),
+        (300, 10, True, None, True),
+        (300, 0, True, None, False),
+        (300, 300, True, None, False),
+        (300, 1800, True, None, False),
+        (0, 60, True, None, False),
+        (300, 60, False, None, False),
+        (60000, 30, True, None, True),
+        (60000, 60, True, None, False),
+        (300, 60, True, ({}, 60), False),
+        (300, 60, True, ({}, 0), True),
+        (300, 60, True, ({"maximum_refresh_interval": 3600}, 60), True),
+    ],
+)
+def test_administrator_minimum_for_default_frequency(
+    mocker: MockerFixture,
+    limit: int,
+    frequency: int,
+    enabled: bool,
+    stored: tuple[dict[str, Any], int] | None,
+    rejected: bool,
+) -> None:
+    """Check a policy default against the minimum when there are no bounds."""
+    mocker.patch(
+        "superset.dashboards.refresh_policy.is_feature_enabled", return_value=enabled
+    )
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
+    )
+    stored_policy, stored_frequency = stored or (None, None)
+    errors = check_refresh_policy(
+        {POLICY: {}, "refresh_frequency": frequency}, stored_policy, stored_frequency
+    )
+    assert codes(errors) == (
+        [("refresh_frequency", "below_minimum")] if rejected else []
+    )
+    if rejected:
+        assert errors[0].message == (
+            "The interval must be at least the administrator's minimum of "
+            f"{'5 minutes' if limit == 300 else '1 minute'}."
+        )
+
+
+def test_administrator_minimum_keeps_prohibited_default_message(
+    mocker: MockerFixture,
+) -> None:
+    """A prohibited policy keeps its own default frequency error."""
+    mocker.patch(
+        "superset.dashboards.refresh_policy.is_feature_enabled", return_value=True
+    )
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    errors = check_refresh_policy(
+        {POLICY: {"auto_refresh_allowed": False}, "refresh_frequency": 60}
+    )
+    assert codes(errors) == [("refresh_frequency", "auto_refresh_prohibited")]
+
+
+@pytest.mark.parametrize(
     "intervals, expected",
     [
         (
