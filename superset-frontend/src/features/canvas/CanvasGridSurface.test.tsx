@@ -271,6 +271,72 @@ test('resizing a widget persists the new spans and leaves its origin alone', () 
   );
 });
 
+test.each([
+  [
+    'e',
+    COL_PITCH * 3,
+    ROW_PITCH * 2,
+    { col: 1, row: 1, colSpan: 9, rowSpan: 4 },
+  ],
+  [
+    's',
+    COL_PITCH * 3,
+    ROW_PITCH * 2,
+    { col: 1, row: 1, colSpan: 6, rowSpan: 6 },
+  ],
+] as const)(
+  'dragging the %s edge resizes along that axis only',
+  (edge, dx, dy, expected) => {
+    const onPlace = renderSurface();
+    const zone = onPlace.container.querySelector(
+      `[data-node-id="kpi"] [data-edge="${edge}"]`,
+    ) as HTMLElement;
+
+    drag(zone, dx, dy);
+
+    expect(onPlace).toHaveBeenCalledWith('kpi', expected, expect.anything());
+  },
+);
+
+test('every widget can be resized from its four edges, by pointer only', () => {
+  const { container } = renderSurface();
+
+  const zones = container.querySelectorAll(
+    '[data-node-id="kpi"] [data-test="canvas-resize-edge"]',
+  );
+  expect(Array.from(zones).map(zone => zone.getAttribute('data-edge'))).toEqual(
+    ['n', 'e', 's', 'w'],
+  );
+  zones.forEach(zone => expect(zone).toHaveAttribute('tabindex', '-1'));
+});
+
+test('a drag shows where its edges line up with a neighbour', () => {
+  const onPlace = renderSurface();
+
+  pointer(handles('Move widget')[0], 'pointerdown', {
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  });
+  // Down two rows, still in column 1: its left edge meets the trend's.
+  pointer(handles('Move widget')[0], 'pointermove', {
+    clientX: 0,
+    clientY: ROW_PITCH * 2,
+  });
+
+  expect(
+    onPlace.container.querySelectorAll('[data-test="canvas-snap-guide"]')
+      .length,
+  ).toBeGreaterThan(0);
+  pointer(handles('Move widget')[0], 'pointerup', {
+    clientX: 0,
+    clientY: ROW_PITCH * 2,
+  });
+  expect(
+    onPlace.container.querySelector('[data-test="canvas-snap-guide"]'),
+  ).toBeNull();
+});
+
 test('a resize stops at the span limits the widget declares', () => {
   const onPlace = renderSurface({ constraints: { kpi: { maxColSpan: 8 } } });
 
