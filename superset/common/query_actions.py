@@ -299,12 +299,15 @@ def _prepare_samples_query(
 # Column type families that engines commonly cannot use in an ORDER BY (e.g.
 # BigQuery rejects JSON, ARRAY, STRUCT and GEOGRAPHY). The raw type string is
 # matched because the generic type is not populated for these types on every
-# engine. The match is anchored to the start of the type string and to a word
-# boundary so orderable types that merely contain one of these words (e.g.
-# ``JSONB``, ``INTEGER[]``, ``bitmap``) stay eligible: a false positive only
-# matters when it excludes every column, in which case ordering is dropped.
+# engine. Types that could not be reflected are stored as ``UNKNOWN`` (e.g.
+# physical BigQuery JSON/GEOGRAPHY or Oracle XMLTYPE columns) and are skipped
+# too, since they are frequently unorderable. The match is anchored to the
+# start of the type string and to a word boundary so orderable types that
+# merely contain one of these words (e.g. ``JSONB``, ``INTEGER[]``, ``bitmap``)
+# stay eligible: a false positive only matters when it excludes every column,
+# in which case ordering is dropped.
 _UNORDERABLE_COLUMN_TYPE_PATTERN = re.compile(
-    r"^\s*(json|array|struct|record|map|geography|geometry|xml(?:type)?)\b",
+    r"^\s*(json|array|struct|record|map|geography|geometry|xml(?:type)?|unknown)\b",
     re.IGNORECASE,
 )
 
