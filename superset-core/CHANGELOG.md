@@ -49,6 +49,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   nudge Superset's own pages listen for, so that an extension's change reaches open
   pages through the realtime transport. See the
   [realtime guide](../docs/developer_docs/extensions/realtime.md).
+- `superset_core.canvas.placements`: `load_placed_widget`, the saved widget a canvas
+  placement shows, in the stored canvas, the caller's draft of it or a version it
+  previews, read with the canvas's access rules, and `editable_widgets`, which of
+  some saved widgets the current user may change. See the
+  [Canvas extension point](../docs/developer_docs/extensions/extension-points/canvas.md).
 - `Widget.build_bindings` and `superset_core.widgets.bindings` (`BindingRequest`,
   `WidgetBinding`), provisional: a widget type whose data is not in its props
   builds the bindings a data request runs, which the host checks, caps and runs

@@ -23,6 +23,7 @@ from uuid import UUID
 
 from flask import current_app
 from pydantic import ValidationError as PydanticValidationError
+from superset_core.canvas import StoredWidget
 from superset_core.widgets import BindingRequest, WidgetBinding
 
 from superset.canvas.data import PlacementData, run_binding, RuntimeFilter
@@ -59,6 +60,8 @@ class StoredPlacement:
     # The UUID of the saved widget the placement shows; ``None`` for a widget
     # stored on the placement itself, such as a container or text.
     widget_id: str | None = None
+    # That saved widget's content, as the canvas or draft resolves it.
+    widget: StoredWidget | None = None
 
 
 def load_placement(
@@ -98,7 +101,10 @@ def load_placement(
         if widget is None:
             return StoredPlacement(widget_type=None, props={}, widget_id=widget_id)
         return StoredPlacement(
-            widget_type=widget.widget_type, props=widget.props, widget_id=widget_id
+            widget_type=widget.widget_type,
+            props=widget.props,
+            widget_id=widget_id,
+            widget=widget,
         )
     return StoredPlacement(
         widget_type=node.get("widgetType"), props=node.get("props") or {}
