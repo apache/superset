@@ -32,6 +32,7 @@ from superset_core.semantic_layers.types import (
     Filter,
     FilterExpression,
     Grain,
+    GrainDefault,
     Grains,
     Metric,
     Operator,
@@ -1003,4 +1004,55 @@ def test_temporal_preference_checks_catalog_type(
         with pytest.raises(AssertionError, match="preferred_temporal_dimension"):
             SemanticProviderConformance().test_catalog_identity(
                 semantic_view, semantic_reloaded_view
+            )
+
+
+@pytest.mark.parametrize("operand", ["narrowed", "unknown_id", "unsupported_grain"])
+def test_query_operands_bind_by_catalog_identity(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    operand: str,
+) -> None:
+    """Fixture operands bind by name and provider ID, not full equality.
+
+    Selected-metric context can narrow a dimension's capabilities, so a
+    narrowed operand is valid; an unknown identity or a grain the catalog does
+    not support is not.
+    """
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["grain"]
+    selection: DimensionSelection = query.dimensions[0]
+    dimension: Dimension = selection.dimension
+    grain: Grain | None = selection.grain
+    if operand == "narrowed":
+        dimension = replace(
+            dimension,
+            allows_default_grain=False,
+            omitted_grain=GrainDefault.REJECT,
+            ungrained_filter=GrainDefault.REJECT,
+        )
+    elif operand == "unknown_id":
+        dimension = replace(dimension, id="not-in-catalog")
+    else:
+        # A caller-widened envelope cannot grant a grain the catalog lacks.
+        dimension = replace(dimension, grains=dimension.grains | {Grains.YEAR})
+        grain = Grains.YEAR
+    bound: DimensionSelection = DimensionSelection(dimension, grain)
+    cases: dict[str, tuple[SemanticQuery, pa.Table]] = {
+        "grain": (
+            replace(
+                query,
+                dimensions=[bound],
+                order=[(bound, direction) for _, direction in query.order or []],
+            ),
+            expected,
+        )
+    }
+    if operand == "narrowed":
+        SemanticProviderConformance().test_query_outputs("grain", semantic_view, cases)
+    else:
+        with pytest.raises(AssertionError, match="catalog"):
+            SemanticProviderConformance().test_query_outputs(
+                "grain", semantic_view, cases
             )

@@ -43,6 +43,7 @@ from superset_core.semantic_layers.transport import ProviderTransport
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     AggregationType,
+    catalog_selection,
     Dimension,
     DimensionSelection,
     Filter,
@@ -182,9 +183,16 @@ class SemanticProviderConformance:
         assert query.order or expected.num_rows == 1, (
             f"{case}: multi-row fixtures need explicit order"
         )
-        assert {
-            selection.dimension for selection in query.dimensions
-        } <= semantic_view.get_dimensions()
+        catalog: set[Dimension] = semantic_view.get_dimensions()
+        selection: DimensionSelection
+        for selection in query.dimensions:
+            # Bind by name and provider ID: context support may be narrower.
+            try:
+                catalog_selection(selection, catalog)
+            except SemanticQueryRejectedError:
+                raise AssertionError(
+                    f"{case}: {selection.name} is not a catalog member at its grain"
+                ) from None
         assert set(query.metrics) <= semantic_view.get_metrics()
         if case == "grain":
             assert any(dimension.grain is not None for dimension in query.dimensions)
