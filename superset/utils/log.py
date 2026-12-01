@@ -163,6 +163,7 @@ SENSITIVE_PAYLOAD_KEYS = frozenset(
         "credentials_info",
         "embedded_credentials",
         "encrypted_extra_secrets",
+        "guest_token",
         "oauth2_client_info",
         "passcode",
         "passwd",

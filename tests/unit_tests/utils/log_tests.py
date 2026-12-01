@@ -1031,7 +1031,6 @@ _FIXED_LATER = pytest.mark.xfail(strict=True, reason="fixed in step B/C")
             {"guest_token": f"eyJ.{_STDOUT_MARKER}.sig", "filename": "export.csv"},
             "export.csv",
             id="guest_token",
-            marks=_FIXED_LATER,
         ),
         pytest.param(
             "/api/v1/sqllab/execute/",
@@ -1655,3 +1654,38 @@ def test_redact_request_payload_masks_json_text_fields_in_extra() -> None:
             "extra"
         ]
     ) == {"engine_params": ""}
+
+
+def test_redact_request_payload_masks_guest_token() -> None:
+    redacted = log_module.redact_request_payload(
+        {"guest_token": _MARKER, "nested": {"Guest_Token": _MARKER}, "filename": "x"}
+    )
+    assert redacted == {
+        "guest_token": _M,
+        "nested": {"Guest_Token": _M},
+        "filename": "x",
+    }
+    assert log_module.redact_request_payload({"guest_token": ""}) == {"guest_token": ""}
+
+
+@pytest.mark.parametrize(
+    "form_extra",
+    [
+        {"form_data": json.dumps({"datasource": "1__table", "viz_type": "table"})},
+        {"client_id": "abc123"},
+    ],
+)
+def test_log_with_context_does_not_persist_a_guest_token_from_an_export_form(
+    app_context: None, mocker: MockerFixture, form_extra: dict[str, str]
+) -> None:
+    """The embedded chart export posts ``guest_token`` as a form field."""
+    form = {
+        "guest_token": f"eyJ.{_MARKER}.sig",
+        "filename": "export.csv",
+        "expected_rows": "10",
+        **form_extra,
+    }
+    received, persisted = _logged_outputs(mocker, "/api/v1/chart/data", form=form)
+    assert _MARKER not in received
+    assert _MARKER not in persisted
+    assert "export.csv" in received
