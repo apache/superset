@@ -1469,3 +1469,50 @@ def test_validate_mssql_edit_with_additional_parameter(
     ValidateDatabaseParametersCommand(properties).run()
 
     database.set_sqlalchemy_uri.assert_called_once_with(expected_uri)
+
+
+def test_command_engine_creation_failure(mocker: MockerFixture) -> None:
+    """
+    An error raised while building/connecting the SQLAlchemy engine itself
+    (not just while pinging it) is surfaced as a connection-test failure
+    instead of propagating as an unhandled exception.
+    """
+    user = mocker.MagicMock()
+    user.email = "alice@example.org"
+    mocker.patch("superset.db_engine_specs.gsheets.g", user=user)
+    mocker.patch("superset.db_engine_specs.gsheets.create_engine")
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = False
+    database.db_engine_spec.needs_oauth2.return_value = False
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            message="Could not connect to the endpoint URL.",
+            level=ErrorLevel.ERROR,
+            extra={"engine_name": "athena"},
+        )
+    ]
+    database.get_sqla_engine.return_value.__enter__.side_effect = Exception(
+        "Could not connect to the endpoint URL."
+    )
+
+    DatabaseDAO = mocker.patch("superset.commands.database.validate.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.build_db_for_connection_test.return_value = database
+
+    properties = {
+        "engine": "gsheets",
+        "driver": "gsheets",
+        "catalog": {"test": "https://example.org/"},
+    }
+    command = ValidateDatabaseParametersCommand(properties)
+    with pytest.raises(DatabaseTestConnectionFailedError) as excinfo:
+        command.run()
+    assert excinfo.value.errors == [
+        SupersetError(
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            message="Could not connect to the endpoint URL.",
+            level=ErrorLevel.ERROR,
+            extra={"engine_name": "athena"},
+        )
+    ]

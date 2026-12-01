@@ -1069,11 +1069,16 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         self.incr_stats("init", self.table_metadata_deprecated.__name__)
         try:
             table_info = get_table_metadata(database, Table(table_name, schema_name))
-        except SQLAlchemyError as ex:
-            self.incr_stats("error", self.table_metadata_deprecated.__name__)
-            return self.response_422(error_msg_from_exception(ex))
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except Exception as ex:  # pylint: disable=broad-except
+            # Some DB-API drivers (e.g. pyathena) raise their own exception
+            # classes directly out of dialect-internal reflection calls
+            # instead of SQLAlchemyError, so a narrower except misses them
+            # and lets a customer-side connection/permission error escape as
+            # an unhandled 500.
+            self.incr_stats("error", self.table_metadata_deprecated.__name__)
+            return self.response_422(error_msg_from_exception(ex))
 
         self.incr_stats("success", self.table_metadata_deprecated.__name__)
         return self.response(200, **table_info)
@@ -1237,7 +1242,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             payload = database.db_engine_spec.get_table_metadata(
                 database, table, partition
             )
-        except SQLAlchemyError as ex:
+        except Exception as ex:  # pylint: disable=broad-except
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
             # declared dialect. A customer database that only partially
@@ -1247,6 +1252,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             # database's limitation, not a Superset bug: answer with a
             # typed 422 and a warning instead of an unhandled 500 + ERROR,
             # matching the sibling table_metadata_deprecated endpoint above.
+            # Caught broadly (not just SQLAlchemyError) because some DB-API
+            # drivers (e.g. pyathena) raise their own exception classes
+            # directly out of dialect-internal reflection calls.
             logger.warning(
                 "table_metadata: reflection failed for database=%s table=%s",
                 pk,
