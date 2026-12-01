@@ -22,9 +22,11 @@ import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import * as supersetCore from '@apache-superset/core';
 import {
   authentication,
+  canvas,
   chat,
   core,
   commands,
+  dashboard,
   editors,
   extensions,
   menus,
@@ -56,9 +58,11 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
     window.superset = {
       ...supersetCore,
       authentication,
+      canvas,
       chat,
       core,
       commands,
+      dashboard,
       editors,
       extensions,
       menus,
