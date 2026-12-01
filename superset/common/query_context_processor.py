@@ -906,7 +906,10 @@ class QueryContextProcessor:
         return result
 
     def get_data(
-        self, df: pd.DataFrame, coltypes: list[GenericDataType]
+        self,
+        df: pd.DataFrame,
+        coltypes: list[GenericDataType],
+        detected_currency: str | None = None,
     ) -> str | bytes | list[dict[str, Any]]:
         if self._query_context.result_format == ChartDataResultFormat.ARROW:
             return self._to_arrow_ipc(df)
@@ -960,6 +963,7 @@ class QueryContextProcessor:
                     ),
                     formatted_positions=formatted_positions,
                     decimal=current_app.config["CSV_EXPORT"].get("decimal", "."),
+                    detected_currency=detected_currency,
                 )
 
             result = None
@@ -971,11 +975,24 @@ class QueryContextProcessor:
                     if formatted_positions
                     else {}
                 )
+                csv_export = current_app.config["CSV_EXPORT"]
+                if skip_for_post_processing and is_feature_enabled(
+                    "EXPORT_FORMATTED_NUMBERS"
+                ):
+                    # This CSV is re-read and formatted by the post-processor,
+                    # and ``float_format`` is applied when that writes the final
+                    # file. Rounding here as well would format a value already
+                    # cut to ``float_format`` (``1.2300``, not ``1.2346``).
+                    csv_export = {
+                        key: value
+                        for key, value in csv_export.items()
+                        if key != "float_format"
+                    }
                 result = csv.df_to_escaped_csv(
                     df,
                     index=include_index,
                     **csv_kwargs,
-                    **current_app.config["CSV_EXPORT"],
+                    **csv_export,
                 )
                 # Encode using the configured CSV_EXPORT encoding (default utf-8)
                 # so dashboard chart exports honor the same encoding as SQL Lab.

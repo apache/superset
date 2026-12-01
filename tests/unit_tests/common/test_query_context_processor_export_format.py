@@ -964,3 +964,134 @@ def test_suffix_currency_with_space_or_dot_is_not_formula_quoted(
 
     cells = pd.read_csv(io.StringIO(_csv_text(result)), dtype=str)
     assert cells["amount"].tolist() == [expected]
+
+
+def _report_data(
+    result_format: ChartDataResultFormat,
+    form_data: dict[str, Any],
+    df: pd.DataFrame,
+    coltypes: list[GenericDataType],
+    detected_currency: str | None = None,
+) -> Any:
+    # A report fetches a POST_PROCESSED export and hands it, with the query's
+    # own column names and detected currency, to ``apply_client_processing``.
+    from superset.charts.client_processing import apply_client_processing
+
+    columns = [str(column) for column in df.columns]
+    raw = _make_processor(
+        result_format, form_data, result_type=ChartDataResultType.POST_PROCESSED
+    ).get_data(df, coltypes)
+    query = {
+        "result_format": result_format,
+        "data": raw,
+        "colnames": columns,
+        "detected_currency": detected_currency,
+    }
+    return apply_client_processing({"queries": [query]}, form_data, None)["queries"][0][
+        "data"
+    ]
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_auto_currency_without_currency_column_matches_report(
+    app_context: None,
+) -> None:
+    # The currency-code column is not selected, so the frame cannot tell the
+    # currency; the one the query detected is used on both routes.
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["amount"],
+        "column_config": {
+            "amount": {
+                "d3NumberFormat": ",.2f",
+                "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+            }
+        },
+    }
+    coltypes = [GenericDataType.NUMERIC]
+
+    download = _make_processor(ChartDataResultFormat.CSV, form_data).get_data(
+        pd.DataFrame({"amount": [1234.5]}), coltypes, "USD"
+    )
+    report = _report_data(
+        ChartDataResultFormat.CSV,
+        form_data,
+        pd.DataFrame({"amount": [1234.5]}),
+        coltypes,
+        detected_currency="USD",
+    )
+
+    download_cells = pd.read_csv(io.StringIO(_csv_text(download)), dtype=str)
+    report_cells = pd.read_csv(io.StringIO(report), dtype=str)
+    assert download_cells["amount"].tolist() == report_cells["amount"].tolist()
+    assert "$" in download_cells["amount"][0]
+    assert "1,234.50" in download_cells["amount"][0]
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_xlsx_report_keeps_unconfigured_table_metric_numeric(
+    app_context: None,
+) -> None:
+    form_data = {"viz_type": "table", "metrics": ["amount"]}
+
+    report = _report_data(
+        ChartDataResultFormat.XLSX,
+        form_data,
+        pd.DataFrame({"amount": [1234567.5]}),
+        [GenericDataType.NUMERIC],
+    )
+
+    assert _read_xlsx_raw_cell(report, row=2, col=1) == (1234567.5, "n")
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_float_format_report_matches_download(app_context: None, mocker) -> None:
+    # With ``float_format`` set, an unconfigured metric is left to ``to_csv`` on
+    # both routes, and a configured column is formatted from the exact value
+    # rather than one the intermediate CSV already rounded.
+    from flask import current_app
+
+    mocker.patch.dict(current_app.config["CSV_EXPORT"], {"float_format": "%.2f"})
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["amount"],
+        "column_config": {"ratio": {"d3NumberFormat": ",.4f"}},
+    }
+    coltypes = [GenericDataType.NUMERIC, GenericDataType.NUMERIC]
+
+    def frame() -> pd.DataFrame:
+        return pd.DataFrame({"amount": [1234567.5], "ratio": [1.23456]})
+
+    download = _make_processor(ChartDataResultFormat.CSV, form_data).get_data(
+        frame(), coltypes
+    )
+    report = _report_data(ChartDataResultFormat.CSV, form_data, frame(), coltypes)
+
+    download_cells = pd.read_csv(io.StringIO(_csv_text(download)), dtype=str)
+    report_cells = pd.read_csv(io.StringIO(report), dtype=str)
+    assert download_cells.iloc[0].tolist() == ["1234567.50", "1.2346"]
+    assert report_cells.iloc[0].tolist() == ["1234567.50", "1.2346"]
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_report_fallback_negative_with_comma_decimal_is_not_formula_quoted(
+    app_context: None, mocker
+) -> None:
+    from flask import current_app
+
+    mocker.patch.dict(current_app.config["CSV_EXPORT"], {"sep": ";", "decimal": ","})
+    form_data = {"viz_type": "table", "metrics": ["amount"]}
+    coltypes = [GenericDataType.NUMERIC, GenericDataType.NUMERIC]
+
+    def frame() -> pd.DataFrame:
+        return pd.DataFrame({"amount": [5.0], "ratio": [-19.75]})
+
+    download = _make_processor(ChartDataResultFormat.CSV, form_data).get_data(
+        frame(), coltypes
+    )
+    report = _report_data(ChartDataResultFormat.CSV, form_data, frame(), coltypes)
+
+    download_cells = pd.read_csv(io.StringIO(_csv_text(download)), sep=";", dtype=str)
+    report_cells = pd.read_csv(io.StringIO(report), sep=";", dtype=str)
+    assert download_cells["ratio"].tolist() == ["-19,75"]
+    assert report_cells["ratio"].tolist() == ["-19,75"]

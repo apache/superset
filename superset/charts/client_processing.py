@@ -1405,18 +1405,24 @@ def _fallback_export_value(
 
 
 def apply_unformatted_numeric_fallback(
-    df: pd.DataFrame, skip_positions: set[int], decimal: str = "."
+    df: pd.DataFrame, formatted_positions: set[int], decimal: str = "."
 ) -> None:
     """Render the numeric columns a post-processor left as numbers as text.
 
     A download writes an unconfigured numeric column through
     ``_fallback_export_value`` (``0.0000001``, not ``1e-07``), so a report of the
-    same chart does too. Columns in ``skip_positions`` were already rendered.
+    same chart does too. Columns in ``formatted_positions`` were already
+    rendered; each column rendered here is added to it, so the CSV writer reads
+    its negatives (``-19,75``) as signs rather than formulas.
+
+    A report only sees the values the intermediate CSV kept: an integer column
+    holding a null is read back as floats, so it writes ``5.0`` where the
+    download writes ``5``.
     """
     for col_pos in range(df.shape[1]):
         series = df.iloc[:, col_pos]
         if (
-            col_pos in skip_positions
+            col_pos in formatted_positions
             or not pd.api.types.is_numeric_dtype(series.dtype)
             or pd.api.types.is_bool_dtype(series.dtype)
         ):
@@ -1431,6 +1437,7 @@ def apply_unformatted_numeric_fallback(
                 )
             ),
         )
+        formatted_positions.add(col_pos)
 
 
 def _index_by_label(
@@ -1487,6 +1494,7 @@ def apply_export_number_formats(
     keep_unformatted_numeric: bool = False,
     formatted_positions: Optional[set[int]] = None,
     decimal: str = ".",
+    detected_currency: Optional[str] = None,
 ) -> pd.DataFrame:
     """Format numeric columns as display text for a chart-data export.
 
@@ -1517,6 +1525,10 @@ def apply_export_number_formats(
     ``SMART_NUMBER`` in CSV, as ``table()`` formats it for a report and as the
     chart shows it, so a download and a report of one chart agree. With
     ``keep_unformatted_numeric`` it stays a number, so Excel can still sum it.
+
+    ``detected_currency`` is the query-wide currency ``_detect_currency`` found.
+    It backs an AUTO currency when the frame has no currency-code column to
+    detect one from, as ``table()`` uses it for a report.
     """
     saved_formats, verbose_map = get_datasource_column_formats(datasource)
     saved_currency_formats, _ = get_datasource_currency_formats(datasource)
@@ -1570,7 +1582,8 @@ def apply_export_number_formats(
     # The query-wide single currency backs an AUTO format whose per-row context
     # is empty. It is detected from the frame already in hand (no extra query is
     # issued here), and only when an AUTO currency is configured, mirroring
-    # ``_detect_currency``'s own gating.
+    # ``_detect_currency``'s own gating. Without the currency column in the
+    # frame, the currency the query detected is used instead.
     top_level_currency = form_data.get("currency_format") or {}
     top_level_auto = (
         isinstance(top_level_currency, dict)
@@ -1579,11 +1592,10 @@ def apply_export_number_formats(
     auto_currency_configured = top_level_auto or has_auto_currency_in_column_config(
         form_data
     )
-    detected_currency = (
-        detect_currency_from_df(df, currency_column)
-        if auto_currency_configured and currency_column
-        else None
-    )
+    if auto_currency_configured and currency_column:
+        detected_currency = detect_currency_from_df(df, currency_column)
+    elif not auto_currency_configured:
+        detected_currency = None
 
     # Read by position so a numeric column is never confused with another
     # column that happens to share its label.
@@ -2147,6 +2159,7 @@ def table(
     detected_currency: Optional[str] = None,
     formatted_positions: Optional[set[int]] = None,
     source_columns: Optional[list[str]] = None,
+    keep_unformatted_numeric: bool = False,
 ) -> pd.DataFrame:
     """
     Table.
@@ -2159,6 +2172,10 @@ def table(
     returned it, aligned with ``df.columns``. Formats are then resolved per
     position from that name, so two metrics that share a verbose label keep
     their own formats, as ``apply_export_number_formats`` does for a download.
+
+    ``keep_unformatted_numeric`` keeps a metric with nothing configured as
+    numbers instead of the ``SMART_NUMBER`` default, as the download does for
+    XLSX and for a CSV with ``float_format`` set.
     """
     if not apply_number_format:
         return df
@@ -2337,6 +2354,7 @@ def table(
         )
 
         is_number = pd.api.types.is_numeric_dtype(df.iloc[:, col_pos])
+        is_metric = source_name in metric_names or column in metric_labels
 
         if column in percent_metric_labels:
             # A percent metric's own formatter never carries a currency, but
@@ -2352,9 +2370,7 @@ def table(
                 small_d3_format=small_number_format,
                 small_currency=small_currency,
             )
-        elif (
-            (source_name in metric_names or column in metric_labels) and is_number
-        ) or (
+        elif (is_metric and is_number and not keep_unformatted_numeric) or (
             is_number
             and (number_format or currency.get("symbol") or small_number_format)
         ):
@@ -2362,11 +2378,7 @@ def table(
             # ``transformProps`` only builds a default formatter for one. A
             # plain numeric column configured with just a small-number format
             # keeps its other cells unformatted, as the browser does.
-            if (
-                (source_name in metric_names or column in metric_labels)
-                and not number_format
-                and not currency.get("symbol")
-            ):
+            if is_metric and not number_format and not currency.get("symbol"):
                 number_format = SMART_NUMBER
             positions.add(col_pos)
             format_column(
@@ -2595,13 +2607,20 @@ def apply_client_processing(  # noqa: C901
         formatted_positions: set[int] = set()
         # A serialized export carries verbose labels, which two metrics can
         # share; the query's own column names tell them apart for ``table()``.
-        source_kwargs: dict[str, Any] = (
-            {"source_columns": [str(name) for name in query["colnames"]]}
-            if post_processor is table
-            and query["result_format"] != ChartDataResultFormat.JSON
-            and query.get("colnames")
-            else {}
-        )
+        source_kwargs: dict[str, Any] = {}
+        if post_processor is table and query["result_format"] != (
+            ChartDataResultFormat.JSON
+        ):
+            if query.get("colnames"):
+                source_kwargs["source_columns"] = [
+                    str(name) for name in query["colnames"]
+                ]
+            # As on the download, a metric with nothing configured stays a
+            # number in XLSX, and in CSV when ``to_csv`` applies ``float_format``.
+            source_kwargs["keep_unformatted_numeric"] = (
+                query["result_format"] == ChartDataResultFormat.XLSX
+                or "float_format" in csv_export_config
+            )
         try:
             processed_df = post_processor(
                 df,
@@ -2621,13 +2640,6 @@ def apply_client_processing(  # noqa: C901
             raise QueryObjectValidationError(
                 __("Invalid column or metric name: %(column)s", column=str(ex))
             ) from ex
-        formatted_kwargs: dict[str, Any] = (
-            {"formatted_numeric_positions": formatted_positions}
-            if formatted_positions
-            and query["result_format"] != ChartDataResultFormat.JSON
-            else {}
-        )
-
         query["colnames"] = list(processed_df.columns)
         query["indexnames"] = list(processed_df.index)
         query["coltypes"] = payload_coltypes(processed_df, datasource)
@@ -2694,6 +2706,11 @@ def apply_client_processing(  # noqa: C901
                 apply_unformatted_numeric_fallback(
                     processed_df, formatted_positions, decimal
                 )
+            formatted_kwargs = (
+                {"formatted_numeric_positions": formatted_positions}
+                if formatted_positions
+                else {}
+            )
             # Route through the formula-escaping CSV writer, consistent with the
             # other CSV export paths (viz, query context, SQL Lab export), while
             # applying CSV_EXPORT config for consistent CSV formatting.
@@ -2704,6 +2721,11 @@ def apply_client_processing(  # noqa: C901
                 **current_app.config["CSV_EXPORT"],
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
+            formatted_kwargs = (
+                {"formatted_numeric_positions": formatted_positions}
+                if formatted_positions
+                else {}
+            )
             excel.apply_column_types(processed_df, query["coltypes"])
             query["data"] = excel.df_to_excel(
                 processed_df,
