@@ -43,9 +43,22 @@ export default function AlertResultHistoryChart({
 
     const chart = echartsInit(container);
     chart.setOption({
-      grid: { left: 56, right: 24, top: 24, bottom: 48 },
-      xAxis: { type: 'time' },
-      yAxis: { type: 'value', name: t('Value') },
+      grid: { left: 72, right: 24, top: 24, bottom: 48 },
+      xAxis: {
+        type: 'time',
+        name: t('Time (UTC)'),
+        nameLocation: 'middle',
+        nameGap: 32,
+        axisLabel: {
+            formatter: '{MM}-{dd} {HH}:{mm}',
+        },
+     },
+      yAxis: { 
+        type: 'value', 
+        name: t('Value'),
+        nameLocation: 'middle',
+        nameGap: 48, 
+    },
       tooltip: { trigger: 'axis' },
       series: [
         {

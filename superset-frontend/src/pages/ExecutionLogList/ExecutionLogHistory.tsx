@@ -19,9 +19,9 @@
 
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Loading } from '@superset-ui/core/components';
+import { Loading, Select } from '@superset-ui/core/components';
 import SubMenu from 'src/features/home/SubMenu';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import AlertResultHistoryChart, {
@@ -33,7 +33,11 @@ import {
 } from 'src/views/CRUD/hooks';
 import { AlertObject, LogObject } from 'src/features/alerts/types';
 
-const NUM_RUNS = 100;
+const RUN_OPTIONS = [100, 300, 500].map(value => ({
+  value,
+  label: String(value),
+}));
+const DEFAULT_NUM_RUNS = 500;
 const EXECUTED_STATES = ['Success', 'Not triggered'];
 
 const StyledHeader = styled.div`
@@ -57,12 +61,25 @@ const StyledContent = styled.div`
   `}
 `;
 
+const StyledControls = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    margin-bottom: ${theme.sizeUnit * 4}px;
+
+    span {
+      margin-right: ${theme.sizeUnit * 2}px;
+    }
+  `}
+`;
+
 interface ExecutionLogHistoryProps {
   addDangerToast: (msg: string) => void;
 }
 
 function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
   const { alertId }: any = useParams();
+  const [numRuns, setNumRuns] = useState(DEFAULT_NUM_RUNS);
 
   const {
     state: { loading, resourceCollection: logs },
@@ -92,11 +109,11 @@ function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
   useEffect(() => {
     fetchData({
       pageIndex: 0,
-      pageSize: NUM_RUNS,
+      pageSize: numRuns,
       sortBy: [{ id: 'start_dttm', desc: true }],
       filters: [{ id: 'state', operator: 'in', value: EXECUTED_STATES }],
     });
-  }, [alertId]);
+  }, [alertId, numRuns]);
 
   const points = useMemo<HistoryPoint[]>(
     () =>
@@ -143,7 +160,22 @@ function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
           </StyledHeader>
         }
       />
-      <StyledContent>{content}</StyledContent>
+      <StyledContent>
+        <StyledControls>
+          <span>{t('Number of runs')}</span>
+          <div style={{ width: 100 }}>
+            <Select
+              ariaLabel={t('Number of runs')}
+              value={numRuns}
+              options={RUN_OPTIONS}
+              onChange={(value: number) =>
+                setNumRuns(value || DEFAULT_NUM_RUNS)
+              }
+            />
+          </div>
+        </StyledControls>
+        {content}
+    </StyledContent>
     </>
   );
 }
