@@ -24,10 +24,11 @@
  * The suite builds its own dashboard instead of reusing an example one, so it
  * never shares embedding config with the other embedded specs (which change
  * allowed_domains on world_health) and its result does not depend on example
- * data. The dashboard holds two charts:
+ * data. The main dashboard holds two charts:
  *   - a chart that loads, and
  *   - a chart grouped by a column the dataset does not have, so its query
  *     always fails, whether it is evaluated as admin or as the guest user.
+ * A second dashboard holds only the chart that loads, for the 'ready' case.
  */
 import { test, expect, Page } from '@playwright/test';
 import {
@@ -132,6 +133,9 @@ test.describe('Embedded dashboard load events', () => {
   let dashboardId: number;
   let goodChartId: number;
   let brokenChartId: number;
+  // The dashboard with only the chart that loads
+  let readyEmbedUuid: string;
+  let readyDashboardId: number;
 
   test.beforeAll(async ({ browser }) => {
     skipUnlessSdkBundleBuilt();
@@ -177,9 +181,25 @@ test.describe('Embedded dashboard load events', () => {
       });
       dashboardId = (await dashResponse.json()).id;
 
+      const readyDashResponse = await apiPostDashboard(setupPage, {
+        dashboard_title: `load_events_ready_${RUN_ID}`,
+        published: true,
+        position_json: JSON.stringify(
+          buildSingleRowDashboardLayout([
+            {
+              id: goodChartId,
+              sliceName: GOOD_CHART_NAME,
+              width: 6,
+              height: 50,
+            },
+          ]),
+        ),
+      });
+      readyDashboardId = (await readyDashResponse.json()).id;
+
       // Charts only load on a dashboard they belong to
       await apiPut(setupPage, `api/v1/chart/${goodChartId}`, {
-        dashboards: [dashboardId],
+        dashboards: [dashboardId, readyDashboardId],
       });
       await apiPut(setupPage, `api/v1/chart/${brokenChartId}`, {
         dashboards: [dashboardId],
@@ -187,6 +207,11 @@ test.describe('Embedded dashboard load events', () => {
 
       const embedded = await apiEnableEmbedding(setupPage, dashboardId);
       embedUuid = embedded.uuid;
+      const readyEmbedded = await apiEnableEmbedding(
+        setupPage,
+        readyDashboardId,
+      );
+      readyEmbedUuid = readyEmbedded.uuid;
       accessToken = await getAccessToken(setupPage);
     } finally {
       await context.close();
@@ -197,10 +222,12 @@ test.describe('Embedded dashboard load events', () => {
     const context = await createAdminContext(browser);
     try {
       const cleanupPage = await context.newPage();
-      if (dashboardId !== undefined) {
-        await apiDeleteDashboard(cleanupPage, dashboardId, {
-          failOnStatusCode: false,
-        });
+      for (const id of [dashboardId, readyDashboardId]) {
+        if (id !== undefined) {
+          await apiDeleteDashboard(cleanupPage, id, {
+            failOnStatusCode: false,
+          });
+        }
       }
       for (const chartId of [goodChartId, brokenChartId]) {
         if (chartId !== undefined) {
@@ -271,6 +298,51 @@ test.describe('Embedded dashboard load events', () => {
     expect(failure.chartId).toBe(brokenChartId);
     expect(failure.chartName).toBe(BROKEN_CHART_NAME);
     expect(failure.errorMessage).not.toBe('');
+
+    // Asking directly gives the same answer as the last event
+    expect(await embeddedPage.getDashboardLoadState()).toEqual(last);
+  });
+
+  test('host receives loading, then ready, when every chart loads', async ({
+    page,
+  }) => {
+    const embeddedPage = new EmbeddedPage(page);
+    await embeddedPage.exposeTokenFetcher(async () =>
+      getGuestToken(page, readyDashboardId, { accessToken }),
+    );
+    await embeddedPage.goto({
+      appUrl: appServer.url,
+      uuid: readyEmbedUuid,
+      supersetDomain: SUPERSET_DOMAIN,
+      emitLoadEvents: true,
+    });
+    await embeddedPage.waitForIframe();
+
+    await expect
+      .poll(
+        async () => {
+          const events = await embeddedPage.getLoadEvents();
+          return events[events.length - 1]?.status;
+        },
+        { timeout: EMBEDDED.DASHBOARD_RENDER },
+      )
+      .toBe('ready');
+
+    const events = await embeddedPage.getLoadEvents();
+    const last: DashboardLoadState = events[events.length - 1];
+
+    // Starts out loading and never passes through partial, since no chart
+    // fails. Not an exact list: a chart can re-query once the dashboard's
+    // filters initialize and briefly report loading again.
+    expect(events[0].status).toBe('loading');
+    expect(events.map(event => event.status)).not.toContain('partial');
+    expect(last).toEqual({
+      status: 'ready',
+      totalCharts: 1,
+      loadedCharts: 1,
+      failedCharts: 0,
+    });
+    expect(await embeddedPage.getChartFailures()).toEqual([]);
 
     // Asking directly gives the same answer as the last event
     expect(await embeddedPage.getDashboardLoadState()).toEqual(last);
