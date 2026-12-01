@@ -275,8 +275,9 @@ def _redact_json_string(value: Any, *, all_leaves: bool, depth: int = 0) -> Any:
     Mask the secrets in a JSON-string field such as ``extra``.
 
     With ``all_leaves`` every value is masked and the keys are kept, otherwise
-    sensitive keys and ``connect_args`` are masked. A value that does not parse,
-    or is not a JSON object, is masked whole.
+    sensitive keys and ``connect_args`` are masked. Text stays text and an object
+    stays an object. A value that does not parse, or is not a JSON object, is masked
+    whole.
     """
     if value in _EMPTY_VALUES:
         return value
@@ -293,7 +294,7 @@ def _redact_json_string(value: Any, *, all_leaves: bool, depth: int = 0) -> Any:
     )
     if not isinstance(redacted, dict):
         return REDACTION_MASK  # past the depth limit the whole object is masked
-    return json.dumps(redacted)
+    return json.dumps(redacted) if isinstance(value, str) else redacted
 
 
 def _redact_json_text(value: Any, depth: int) -> Any:

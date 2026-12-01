@@ -1272,9 +1272,7 @@ def test_redact_request_payload_masks_extra_connect_args_and_sensitive_keys() ->
     as_dict = log_module.redact_request_payload(
         {"extra": {"engine_params": {"connect_args": {"token": "CANARY-extra-3"}}}}
     )
-    assert json.loads(as_dict["extra"]) == {
-        "engine_params": {"connect_args": {"token": _M}}
-    }
+    assert as_dict["extra"] == {"engine_params": {"connect_args": {"token": _M}}}
     assert log_module.redact_request_payload({"extra": "not json"}) == {"extra": _M}
 
 
@@ -1285,7 +1283,7 @@ def test_redact_request_payload_masks_encrypted_extra_leaves(key: str) -> None:
     from_string = log_module.redact_request_payload({key: json.dumps(value)})
     assert json.loads(from_string[key]) == expected
     from_dict = log_module.redact_request_payload({key: value})
-    assert json.loads(from_dict[key]) == expected
+    assert from_dict[key] == expected
     assert log_module.redact_request_payload({key: "not json"}) == {key: _M}
     assert log_module.redact_request_payload({key: ""}) == {key: ""}
     # a JSON value that is not an object is masked whole, for every JSON field
@@ -1791,6 +1789,30 @@ def test_log_with_context_keeps_an_empty_event_batch_empty(
 
 
 @pytest.mark.parametrize(
+    "field",
+    [
+        "extra",
+        "encrypted_extra",
+        "masked_encrypted_extra",
+        "engine_params",
+        "metadata_params",
+        "templateParams",
+        "template_params",
+    ],
+)
+def test_redact_request_payload_keeps_the_type_of_a_json_field(field: str) -> None:
+    """An object stays an object and text stays text, with the secrets masked."""
+    value = {"region": "eu", "password": "REVIEW-ONLY"}
+    as_object = log_module.redact_request_payload({field: value})[field]
+    assert isinstance(as_object, dict)
+    assert "REVIEW-ONLY" not in json.dumps(as_object)
+    as_text = log_module.redact_request_payload({field: json.dumps(value)})[field]
+    assert isinstance(as_text, str)
+    assert "REVIEW-ONLY" not in as_text
+    assert json.loads(as_text).keys() == as_object.keys()
+
+
+@pytest.mark.parametrize(
     "database_id,command_value",
     [
         ("00000000000000000007", 7),
@@ -1826,3 +1848,22 @@ def test_sql_lab_estimate_logs_the_database_id_the_command_receives(
     logged = event_log.call_args.kwargs["database_id"]
     assert logged == received
     assert logged is None or type(logged) is int
+
+
+def test_report_update_logs_extra_as_an_object(
+    mocker: MockerFixture, client: FlaskClient, full_api_access: None
+) -> None:
+    """``PUT /api/v1/report/<id>`` sends ``extra`` as an object, which is logged as an
+    object with its secrets masked, not as a JSON string."""
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    command = mocker.patch("superset.reports.api.UpdateReportScheduleCommand")
+    command.return_value.run.return_value.id = 7
+
+    response = client.put(
+        "/api/v1/report/7",
+        json={"extra": {"dashboard": {"anchor": "TOP"}, "password": "REVIEW-ONLY"}},
+    )
+
+    assert response.status_code == 200, response.json
+    records = event_log.call_args.kwargs["records"]
+    assert records[0]["extra"] == {"dashboard": {"anchor": "TOP"}, "password": _M}
