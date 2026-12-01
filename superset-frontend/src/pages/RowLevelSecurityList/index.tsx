@@ -26,10 +26,12 @@ import {
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewFilters,
   type ListViewFetchDataConfig as FetchDataConfig,
+  ListViewTitleCell,
 } from 'src/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import withToasts from 'src/components/MessageToasts/withToasts';
@@ -48,6 +50,8 @@ import {
 } from 'src/views/CRUD/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 
 interface RLSProps {
   addDangerToast: (msg: string) => void;
@@ -135,18 +139,37 @@ function RowLevelSecurityList(props: RLSProps) {
   const canEdit = hasPerm('can_write');
   const canExport = hasPerm('can_export');
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<RLSObject>[]>(
     () => [
       {
         accessor: 'name',
+        // The accessor stays, so sorting and filtering are unchanged; the cell
+        // renders the same text and makes room beside it for a contributed
+        // view -- a rule held for review has to say so where it is listed.
+        Cell: ({ row: { original } }: any) => (
+          <ListViewTitleCell
+            trailing={
+              // Beside the name rather than in a column of its own: anything
+              // an extension shows here is absent for most rows most of the
+              // time, and an always-empty column costs every reader width.
+              // `trailing` keeps it clear of the title's ellipsis.
+              <ViewListExtension
+                viewId={ViewLocations.listView.rls.nameCell}
+                viewProps={{ assetId: original.id }}
+              />
+            }
+          >
+            {original.name}
+          </ListViewTitleCell>
+        ),
         Header: t('Name'),
-        size: 'xxl',
+        layout: 'title',
         id: 'name',
       },
       {
         accessor: 'filter_type',
         Header: t('Filter Type'),
-        size: 'lg',
+        layout: 'status',
         id: 'filter_type',
       },
       {
@@ -159,20 +182,20 @@ function RowLevelSecurityList(props: RLSProps) {
         }) => <SubjectPile subjects={subjectsList || []} />,
         Header: t('Subjects'),
         accessor: 'subjects',
-        size: 'xl',
+        layout: 'people',
         id: 'subjects',
         disableSortBy: true,
       },
       {
         accessor: 'group_key',
         Header: t('Group Key'),
-        size: 'lg',
+        layout: 'text',
         id: 'group_key',
       },
       {
         accessor: 'clause',
         Header: t('Clause'),
-        size: 'xl',
+        layout: 'longtext',
         id: 'clause',
       },
       {
@@ -186,7 +209,7 @@ function RowLevelSecurityList(props: RLSProps) {
         }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -219,6 +242,10 @@ function RowLevelSecurityList(props: RLSProps) {
                     <>
                       {t('Are you sure you want to delete')}{' '}
                       <b>{original.name}</b>
+                      <ViewListExtension
+                        viewId={ViewLocations.listView.rls.deleteConfirmation}
+                        viewProps={{ assetId: original.id }}
+                      />
                     </>
                   }
                   onConfirm={handleDelete}
@@ -239,6 +266,10 @@ function RowLevelSecurityList(props: RLSProps) {
                   )}
                 </ConfirmStatusChange>
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.rls.actions}
+                viewProps={{ assetId: original.id }}
+              />
             </div>
           );
         },
@@ -246,7 +277,7 @@ function RowLevelSecurityList(props: RLSProps) {
         id: 'actions',
         hidden: !canEdit && !canWrite && !canExport,
         disableSortBy: true,
-        size: 'lg',
+        layout: 'actions',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
