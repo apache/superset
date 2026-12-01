@@ -311,6 +311,34 @@ def _redact_json_text(value: Any, depth: int) -> Any:
     return _redact_json_string(value, all_leaves=False, depth=depth)
 
 
+def _redact_events_field(value: Any, depth: int) -> Any:
+    """
+    Redact an ``events`` field that is logged as it is, not exploded into records.
+
+    JSON text (UTF-8 bytes included), a list of objects or an object is redacted by
+    key and keeps its type. Anything else, text that does not parse and a list that
+    holds more than objects included, is masked whole.
+    """
+    if value in _EMPTY_VALUES:
+        return value
+    parsed = value
+    try:
+        if isinstance(parsed, (bytes, bytearray)):
+            parsed = bytes(parsed).decode("utf-8")
+        if isinstance(parsed, str):
+            parsed = json.loads(parsed)
+    except Exception:  # pylint: disable=broad-except
+        return REDACTION_MASK
+    is_batch = isinstance(parsed, list) and all(isinstance(e, dict) for e in parsed)
+    if not (is_batch or isinstance(parsed, dict)):
+        return REDACTION_MASK
+    redacted = _redact_value(parsed, depth)
+    if not isinstance(redacted, (list, dict)):
+        return REDACTION_MASK  # past the depth limit the whole value is masked
+    is_text = isinstance(value, (str, bytes, bytearray))
+    return json.dumps(redacted) if is_text else redacted
+
+
 def _redact_parameters(parameters: Any, depth: int = 0) -> Any:
     """
     Mask a database form's ``parameters``, whose values build the connection URI.
@@ -349,6 +377,8 @@ def _redact_field(name: Any, item: Any, depth: int) -> Any:
         return _redact_json_string(item, all_leaves=True, depth=depth)
     if name in _JSON_TEXT_KEYS:
         return _redact_json_text(item, depth)
+    if name == "events":
+        return _redact_events_field(item, depth)
     if name == "connect_args" and item not in _EMPTY_VALUES:
         return _mask_leaves(item, depth)
     if name in SENSITIVE_PAYLOAD_KEYS and item not in _EMPTY_VALUES:
@@ -467,17 +497,17 @@ def _select_records(
     The records to log, and the payload and form data the curated arguments are
     taken from.
 
-    Without an ``explode`` selector (absent, ``None`` or empty) the payload itself is
-    logged. A selector must name an approved batch field the request holds, whose
-    value decodes to a list of objects, and those events are the records, with the
-    batch field left out of the curated inputs. Any other
-    selector, and a batch that cannot be decoded, is rejected: nothing of the payload
-    is logged but the validated identifiers of the request, and the curated arguments
-    are taken from empty inputs, so the rejected batch reaches no argument.
+    Without an ``explode`` key the payload itself is logged. A key that is present
+    must hold the name of an approved batch field the request has, whose value
+    decodes to a list of objects, and those events are the records, with the batch
+    field left out of the curated inputs. Any other value, ``None`` and the empty
+    string included, and a batch that cannot be decoded, is rejected: nothing of the
+    payload is logged but the validated identifiers of the request, and the curated
+    arguments are taken from empty inputs, so a rejected batch reaches no argument.
     """
-    explode_by = payload.get("explode")
-    if explode_by is None or explode_by == "":
+    if "explode" not in payload:
         return [payload], (payload, form_data)
+    explode_by = payload["explode"]
     if (
         isinstance(explode_by, str)
         and explode_by in _EXPLODABLE_FIELDS

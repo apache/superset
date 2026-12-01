@@ -2023,3 +2023,97 @@ def test_log_with_context_explodes_a_bytes_batch(
     assert _MARKER not in json.dumps(logger.seen, default=str)
     if expected == 1 and b"event_name" not in bytes(events):
         assert records[0].keys() <= {"path", "url_rule", "object_ref", "engine"}
+
+
+_EVENTS_TEXT = json.dumps([{"event_name": "mount", "password": _MARKER}])
+
+
+@pytest.mark.parametrize("selector", [None, ""])
+def test_log_with_context_treats_a_present_empty_explode_selector_as_invalid(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    selector: str | None,
+) -> None:
+    """An ``explode`` key that is present but is not ``events``, ``null`` and ``""``
+    included, is an invalid selector, not a missing one."""
+    body = {"explode": selector, "events": _EVENTS_TEXT, "source": "spa"}
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, "/api/v1/log/", json_body=body, expect_route=False
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+    for output in (received, persisted, printed):
+        assert "/api/v1/log/" in output  # the identifiers are still logged
+        assert "spa" not in output  # and nothing else of the payload is
+
+
+def test_log_with_context_masks_an_events_field_that_is_not_exploded(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With no ``explode`` key the payload is logged, and ``events`` is redacted
+    like the other JSON-text fields."""
+    body = {"events": _EVENTS_TEXT, "source": "spa"}
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, "/api/v1/log/", json_body=body
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+        assert "mount" in output  # the structure is kept
+        assert "spa" in output
+
+
+def test_log_with_context_keeps_a_payload_without_events_or_explode(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body = {"source": "spa", "note": _MARKER}
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, "/api/v1/log/", json_body=body
+    )
+    for output in (received, persisted, printed):
+        assert "spa" in output
+        assert _MARKER in output  # an ordinary key name is not masked
+
+
+def test_log_with_context_masks_events_in_curated_output_without_explode(
+    app_context: None,
+) -> None:
+    logger = _CurateEventsLogger()
+    with current_app.test_request_context("/api/v1/log/", method="POST"):
+        logger.log_with_context(
+            action="probe", log_to_statsd=False, events=_EVENTS_TEXT, force=True
+        )
+    assert logger.seen["curated_payload"]["force"] is True
+    assert "events" in logger.seen["curated_payload"]
+    assert _MARKER not in json.dumps(logger.seen, default=str)
+
+
+def test_redact_request_payload_redacts_the_events_field() -> None:
+    redact = log_module.redact_request_payload
+    batch = [{"event_name": "mount", "password": _MARKER}, {"event_name": "click"}]
+    expected = [{"event_name": "mount", "password": _M}, {"event_name": "click"}]
+    # text stays text, a list stays a list, an object stays an object
+    assert json.loads(redact({"events": json.dumps(batch)})["events"]) == expected
+    assert redact({"events": batch})["events"] == expected
+    assert redact({"events": {"password": _MARKER}})["events"] == {"password": _M}
+    as_bytes = redact({"events": json.dumps(batch).encode()})["events"]
+    assert isinstance(as_bytes, str)
+    assert json.loads(as_bytes) == expected
+    # what is not a list of objects, or an object, is masked whole
+    for bad in (
+        '[{"password":"REVIEW-ONLY"}',
+        '["REVIEW-ONLY"]',
+        ["REVIEW-ONLY"],
+        '"REVIEW-ONLY"',
+        "REVIEW-ONLY",
+        5,
+        b"\xff[]",
+    ):
+        assert redact({"events": bad}) == {"events": _M}
+    empty_values: tuple[Any, ...] = ("", None, [], {})
+    for empty in empty_values:
+        assert redact({"events": empty}) == {"events": empty}
