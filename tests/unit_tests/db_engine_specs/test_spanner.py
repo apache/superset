@@ -15,9 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from unittest.mock import MagicMock
+from contextlib import nullcontext
+from unittest.mock import MagicMock, Mock
 
 import pytest
+from pytest_mock import MockerFixture
+from sqlalchemy.exc import NoSuchTableError
 
 
 @pytest.mark.parametrize(
@@ -143,3 +146,65 @@ def test_spanner_preview_preserves_googlesql_identifiers() -> None:
         latest_partition=False,
     )
     assert preview == sql
+
+
+# get_table() misses SPANNER_SYS views, so create checks the view list instead
+@pytest.mark.parametrize(
+    ("table_name", "exists"),
+    [
+        ("SUPPORTED_OPTIMIZER_VERSIONS", True),
+        ("MISSING_VIEW", False),
+    ],
+)
+def test_create_physical_spanner_dataset_checks_system_views(
+    mocker: MockerFixture, table_name: str, exists: bool
+) -> None:
+    """get_table() misses SPANNER_SYS views, so create checks the view list instead."""
+    from superset.commands.dataset.create import CreateDatasetCommand
+    from superset.commands.dataset.exceptions import (
+        DatasetInvalidError,
+        TableNotFoundValidationError,
+    )
+    from superset.daos.dataset import DatasetDAO
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    table = Table(table_name, "SPANNER_SYS")
+    database = Mock(spec=Database)
+    database.db_engine_spec = SpannerEngineSpec
+    database.get_default_catalog.return_value = None
+    database.get_table.side_effect = NoSuchTableError(table_name)
+    database.has_view.side_effect = lambda target: Database.has_view(database, target)
+
+    inspector = MagicMock()
+    database.get_inspector.return_value = nullcontext(inspector)
+    connection = inspector.engine.connect.return_value.__enter__.return_value
+    connection.execute.return_value.scalars.return_value = [
+        "SUPPORTED_OPTIMIZER_VERSIONS"
+    ]
+
+    mocker.patch.object(DatasetDAO, "get_database_by_id", return_value=database)
+    mocker.patch.object(DatasetDAO, "validate_uniqueness", return_value=True)
+    mocker.patch("superset.commands.dataset.create.populate_subjects")
+    access = mocker.patch(
+        "superset.commands.dataset.create.security_manager.raise_for_access"
+    )
+    command = CreateDatasetCommand(
+        {"database": 1, "schema": table.schema, "table_name": table_name}
+    )
+
+    if exists:
+        command.validate()
+    else:
+        with pytest.raises(DatasetInvalidError) as raised:
+            command.validate()
+        assert isinstance(raised.value._exceptions[0], TableNotFoundValidationError)
+
+    database.get_table.assert_called_once_with(table)
+    database.get_inspector.assert_called_once_with(catalog=None, schema=table.schema)
+    connection.execute.assert_called_once()
+    assert connection.execute.call_args.args[1] == {"schema": table.schema}
+    access.assert_called_once_with(
+        database=database, table=table, allow_editorship=False
+    )
