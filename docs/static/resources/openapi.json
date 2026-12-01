@@ -4261,6 +4261,25 @@
         },
         "type": "object"
       },
+      "ColumnUsageRequestSchema": {
+        "properties": {
+          "columns": {
+            "description": "Names of the dataset columns to look up",
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns"
+        ],
+        "type": "object"
+      },
       "CssTemplateRestApi.get": {
         "properties": {
           "changed_by": {
@@ -28563,6 +28582,76 @@
           }
         ],
         "summary": "Delete a dataset column",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/dataset/{pk}/column_usage": {
+      "post": {
+        "description": "Read-only. Scans the metrics and calculated columns of the dataset, and the charts and dashboard native filters built on it that the caller can access. A reference found inside SQL is reported with certainty `possible`.",
+        "parameters": [
+          {
+            "description": "The dataset ID",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnUsageRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`metrics`, `calculated_columns`, `charts` and `dashboards` lists; every entry maps each matched column to `exact` or `possible`."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the objects that reference the given dataset columns",
         "tags": [
           "Datasets"
         ]

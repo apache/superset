@@ -5228,3 +5228,26 @@ def transpile_to_dialect(
         raise QueryClauseValidationException(
             f"Cannot transpile SQL to {target_engine}: {sql}"
         ) from ex
+
+
+MAX_FRAGMENT_LENGTH = 10_000
+
+
+def extract_expression_column_names(
+    expression: str,
+    engine: str | None = None,
+) -> set[str] | None:
+    if len(expression) > MAX_FRAGMENT_LENGTH:
+        return None
+    try:
+        parsed = sqlglot.parse_one(
+            expression,
+            dialect=SQLGLOT_DIALECTS.get(engine) if engine else None,
+        )
+    except (SqlglotError, RecursionError):
+        return None
+    if parsed is None:
+        return None
+    return {
+        column.name.lower() for column in parsed.find_all(exp.Column) if column.name
+    }

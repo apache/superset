@@ -855,3 +855,12 @@ class DatasetDrillInfoSchema(Schema):
                 "metrics": serialized.get("metrics", []),
             }
         return serialized
+
+
+class ColumnUsageRequestSchema(Schema):
+    columns = fields.List(
+        fields.String(validate=Length(1, 255)),
+        required=True,
+        validate=Length(1, 500),
+        metadata={"description": "Names of the dataset columns to look up"},
+    )
