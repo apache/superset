@@ -1833,6 +1833,7 @@ export default function transformProps(
     deduplicatedFormatter,
     isHorizontal,
     zoomable,
+    seriesType === EchartsTimeseriesSeriesType.Bar,
   );
 
   const parsedXAxisMinInterval = parseMinInterval(xAxisMinInterval);

@@ -4188,6 +4188,8 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   // The alignments position labels against the left and right edges of a
   // bottom axis. A horizontal chart swaps the axes, so applying them there
   // shifts the first label out of line with the rest (#43428 follow-up).
+  // A line series keeps the alignments on a vertical chart, so it isolates
+  // the orientation check from the bar check below.
   const monthData = [
     { __timestamp: Date.UTC(2003, 4, 1), sales: 100 },
     { __timestamp: Date.UTC(2003, 5, 1), sales: 200 },
@@ -4199,7 +4201,7 @@ test('boundary label alignment is dropped when the orientation moves the time ax
           granularity_sqla: 'ds',
           timeGrainSqla: TimeGranularity.MONTH,
           xAxisTimeFormat: 'smart_date',
-          seriesType: EchartsTimeseriesSeriesType.Bar,
+          seriesType: EchartsTimeseriesSeriesType.Line,
           orientation,
         },
         queriesData: [
@@ -4225,6 +4227,47 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   expect(vertical.axisLabel.showMaxLabel).toBe(true);
   expect(horizontal.axisLabel.showMinLabel).toBe(true);
   expect(horizontal.axisLabel.showMaxLabel).toBe(true);
+});
+
+test('boundary label alignment is skipped for bar series so the first and last labels stay centered under their bars (#46744)', () => {
+  // ECharts pads a time axis so the outer bars fit inside the plot, so a
+  // centered label under the first or last bar has room. The edge
+  // alignments only matter for lines, whose end points sit on the edges.
+  const yearData = Array.from({ length: 6 }, (_, i) => ({
+    __timestamp: Date.UTC(2019 + i, 0, 1),
+    sales: 100 + i,
+  }));
+  const build = (seriesType: EchartsTimeseriesSeriesType) =>
+    transformProps(
+      createTestChartProps({
+        formData: {
+          granularity_sqla: 'ds',
+          timeGrainSqla: TimeGranularity.YEAR,
+          xAxisTimeFormat: 'smart_date',
+          seriesType,
+          orientation: OrientationType.Vertical,
+        },
+        queriesData: [
+          createTestQueryData(yearData, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+      }),
+    ).echartOptions.xAxis as any;
+
+  const bar = build(EchartsTimeseriesSeriesType.Bar);
+  expect(bar.axisLabel.alignMinLabel).toBeUndefined();
+  expect(bar.axisLabel.alignMaxLabel).toBeUndefined();
+  // The first and last dates are still forced to render.
+  expect(bar.axisLabel.showMinLabel).toBe(true);
+  expect(bar.axisLabel.showMaxLabel).toBe(true);
+
+  const line = build(EchartsTimeseriesSeriesType.Line);
+  expect(line.axisLabel.alignMinLabel).toBe('left');
+  expect(line.axisLabel.alignMaxLabel).toBe('right');
+  expect(line.axisLabel.showMinLabel).toBe(true);
+  expect(line.axisLabel.showMaxLabel).toBe(true);
 });
 
 describe('xAxisLabelInterval string "0" is converted to number 0', () => {

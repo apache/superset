@@ -883,6 +883,8 @@ export default function transformProps(
     deduplicatedFormatter,
     false,
     zoomable,
+    seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar,
   );
 
   const echartOptions: EChartsCoreOption = {

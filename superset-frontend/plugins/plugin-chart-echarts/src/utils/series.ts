@@ -1448,6 +1448,7 @@ export function getTemporalAxisTickConfig(
   formatter: unknown,
   isHorizontal: boolean = false,
   zoomable: boolean = false,
+  hasBarSeries: boolean = false,
 ): {
   axisLabel: Record<string, unknown>;
   axisTick?: { customValues: number[] };
@@ -1495,8 +1496,12 @@ export function getTemporalAxisTickConfig(
       }),
       // The alignments assume the axis runs along the bottom; a horizontal
       // chart puts this axis on the side, where they misplace the labels.
+      // They also keep a line's edge points from clipping a centered label,
+      // but bars are padded inside the plot, so there they would only pull
+      // the first and last labels off-center from their bars.
       ...(showMaxLabel &&
-        !isHorizontal && {
+        !isHorizontal &&
+        !hasBarSeries && {
           alignMaxLabel: 'right',
           alignMinLabel: 'left',
         }),
