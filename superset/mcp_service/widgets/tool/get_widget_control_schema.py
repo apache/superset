@@ -89,8 +89,9 @@ def get_widget_control_schema(
     ``schemaVersion`` with draft ``add``/``set_props`` so older props can migrate.
 
     Returns ``widget_type``, current props ``schema_version`` and Canvas
-    ``definition_version`` alongside the schema. For ``filter.select``, discover
-    dataset and column choices separately; this tool never enumerates them.
+    ``definition_version`` alongside the schema. For ``filter.select`` and
+    ``filter.time_range``, discover dataset and column choices separately;
+    this tool never enumerates them.
     Compare returned versions to detect a stale cache. Omitting the version
     when submitting props treats them as the server's current version.
 
