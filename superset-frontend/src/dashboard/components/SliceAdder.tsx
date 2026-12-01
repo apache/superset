@@ -20,8 +20,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { List, type RowComponentProps } from 'react-window';
-// @ts-expect-error
-import { createFilter } from 'react-search-input';
 import { t } from '@apache-superset/core/translation';
 import { styled, css, useTheme } from '@apache-superset/core/theme';
 import {
@@ -75,6 +73,15 @@ export type SliceAdderProps = {
   editMode?: boolean;
   dashboardId: number;
 };
+
+const createFilter =
+  (term: string, keys: string[]) =>
+  (item: Record<string, unknown>) =>
+    keys.some((key) =>
+      String(item[key] ?? '')
+        .toLowerCase()
+        .includes(term.toLowerCase()),
+    );
 
 const KEYS_TO_FILTERS = ['slice_name', 'viz_type', 'datasource_name'];
 const KEYS_TO_SORT = {
