@@ -1219,6 +1219,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     draft_uuid:
                       type: string
                       format: uuid
+                    semantic_layer_uuid:
+                      type: string
+                      format: uuid
                     configuration:
                       type: object
           responses:
@@ -1236,12 +1239,11 @@ class SemanticLayerRestApi(BaseSupersetApi):
         if not cls or not isinstance(sl_type, str):
             return self.response_400(message=f"Unknown type: {sl_type}")
 
-        draft_uuid = body.get("draft_uuid")
         try:
-            body = self._draft_configuration(body, sl_type)
+            body, resource = self._schema_configuration(body, sl_type)
         except ValueError:
-            return self.response_400(message="Configuration draft is unavailable")
-        with semantic_layer_context(sl_type, draft_uuid):  # type: ignore[arg-type]
+            return self.response_400(message="Configuration is unavailable")
+        with semantic_layer_context(sl_type, resource):
             # Enriching the schema hands the submitted configuration to the
             # provider, which may contact the hosts it names. That is part of
             # configuring a layer, so it requires write access; read-only callers
@@ -1330,16 +1332,53 @@ class SemanticLayerRestApi(BaseSupersetApi):
         return resp
 
     @staticmethod
-    def _draft_configuration(body: dict[str, Any], sl_type: str) -> dict[str, Any]:
-        """Resolve private staged configuration after checking its owner and type."""
-        from superset.semantic_layers.drafts import load_draft
+    def _schema_configuration(
+        body: dict[str, Any], sl_type: str
+    ) -> tuple[dict[str, Any], str | None]:
+        """Bind credentials only to owned drafts or unchanged, editable layers."""
+        from superset.commands.semantic_layer.update import unmask_stored_configuration
+        from superset.commands.utils import current_user_can_modify_object
+        from superset.semantic_layers.drafts import load_draft, require_manager
 
         if identifier := body.get("draft_uuid"):
             draft = load_draft(db.session, identifier)
             if draft.type != sl_type:
                 raise ValueError("Draft type mismatch")
-            return {**body, "configuration": json.loads(draft.configuration)}
-        return body
+            return {
+                **body,
+                "configuration": json.loads(draft.configuration),
+            }, identifier
+        if identifier := body.get("semantic_layer_uuid"):
+            require_manager()
+            if not isinstance(identifier, str):
+                raise ValueError("Invalid connection identifier")
+            identifier = str(UUID(identifier))
+            layer = SemanticLayerDAO.find_by_uuid(identifier)
+            if (
+                layer is None
+                or layer.type != sl_type
+                or not current_user_can_modify_object(layer)
+            ):
+                raise ValueError("Connection is unavailable")
+            try:
+                layer.raise_for_access()
+            except SupersetSecurityException as ex:
+                raise ValueError("Connection is unavailable") from ex
+            configuration = body.get("configuration")
+            if not isinstance(configuration, dict):
+                raise ValueError("Configuration must be an object")
+            try:
+                configuration = unmask_stored_configuration(
+                    layer.configuration, configuration, sl_type
+                )
+            except SemanticLayerInvalidError as ex:
+                raise ValueError("Configuration is unavailable") from ex
+            unchanged = json.loads(layer.configuration) == configuration
+            return {
+                **body,
+                "configuration": configuration,
+            }, identifier if unchanged else None
+        return body, None
 
     @expose(
         "/type/<sl_type>/actions/<action_id>",
