@@ -133,6 +133,7 @@ import type {
 import type User from 'src/types/User';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 // Keep saved Default URLs compatible with the prefix-free SPA route.
 const normalizeLegacyDashboardUrl = (url: string) =>
@@ -1554,9 +1555,12 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     SupersetClient.delete({
       endpoint: `/api/v1/dataset/${id}`,
     }).then(
-      () => {
+      response => {
         refreshData();
         setDatasetCurrentlyDeleting(null);
+        // Nothing was archived, so nothing should be remembered as archived:
+        // that is what sends the reader to an empty Recently Archived.
+        if (announceIfDeferred(response, addSuccessToast)) return;
         rememberArchivedType('dataset');
         const toast = deletedToastContent(tableName, 'dataset');
         addSuccessToast(toast.text, toast.options);
