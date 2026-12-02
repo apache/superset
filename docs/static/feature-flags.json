@@ -22,6 +22,12 @@
         "description": "Enables experimental tabs UI for Alerts and Reports"
       },
       {
+        "name": "CANVAS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enables Canvas, the next generation of dashboards, and the Widget Framework it places: schema-driven, extension-delivered widgets and saved widget instances (SIPs: apache/superset#44989 and apache/superset#44875)"
+      },
+      {
         "name": "CHART_PLUGINS_EXPERIMENTAL",
         "default": false,
         "lifecycle": "development",
@@ -238,7 +244,7 @@
         "name": "ESTIMATE_QUERY_COST",
         "default": false,
         "lifecycle": "testing",
-        "description": "Enable query cost estimation. Supported in Presto, Postgres, and BigQuery. Requires `cost_estimate_enabled: true` in database `extra` attribute."
+        "description": "Enable query cost estimation. Supported in Presto, Postgres, BigQuery, and Oracle. Requires `cost_estimate_enabled: true` in database `extra` attribute."
       },
       {
         "name": "GLOBAL_ASYNC_QUERIES",

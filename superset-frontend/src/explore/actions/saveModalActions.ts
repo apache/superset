@@ -23,6 +23,7 @@ import {
   DatasourceType,
   FeatureFlag,
   isFeatureEnabled,
+  type JsonObject,
   type QueryFormData,
   SimpleAdhocFilter,
   SupersetClient,
@@ -43,6 +44,7 @@ import type {
   ChartNormalizationTrackingState,
 } from 'src/features/versionHistory/types';
 import { matchingAutomaticNormalizationTransitions } from 'src/features/versionHistory/normalization';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 export interface PayloadSlice extends Slice {
   params: string;
@@ -332,6 +334,19 @@ export const updateSlice =
         // been issued would race the refetch against the deletion and could
         // leave the alert showing a tag this save already cleared.
         await removeLegacyAggregationTag(sliceId);
+      }
+      // `saveSliceSuccess` records what was saved; on a held write nothing
+      // was, and the toasts would name a chart and a dashboard it is not on.
+      const held = announceIfDeferred(response, message =>
+        dispatch(addSuccessToast(message)),
+      );
+      if (held) {
+        // The caller reads `.id` off this as the chart to redirect to. A
+        // deferred body's `id` identifies whoever is holding the write, not
+        // a chart, so returning it as-is sends the author to whichever
+        // unrelated chart happens to carry that number -- which then saves
+        // itself on arrival. The chart being saved is the right answer.
+        return { ...(response.json as JsonObject), id: sliceId };
       }
       dispatch(saveSliceSuccess(response.json));
       addToasts(false, sliceName, addedToDashboard).map(dispatch);
