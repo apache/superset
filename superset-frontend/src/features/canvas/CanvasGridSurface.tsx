@@ -55,7 +55,6 @@ import {
   useTheme,
 } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
-import { addAlpha } from '@superset-ui/core';
 import { Icons } from '@superset-ui/core/components';
 import ChangeTag from './ChangeTag';
 import type {
@@ -714,6 +713,14 @@ const Chrome = styled.div<{ offset: number }>`
       right: ${theme.sizeUnit * 4}px;
       pointer-events: auto;
     }
+
+    /* Over the end of the title row, on a backdrop the title cannot show
+       through. */
+    && .canvas-widget-controls.ant-btn {
+      background: ${theme.colorBgElevated};
+      border-radius: ${theme.borderRadiusSM}px;
+      box-shadow: ${theme.boxShadowTertiary};
+    }
   `}
 `;
 
@@ -821,12 +828,11 @@ const HANDLE_STEP_UNITS = 2 * (HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS);
 
 /**
  * The backdrop every handle sits on. The handles float over the widget's
- * title row, which reserves no room for them, so each one carries a pill of
- * the page's elevated surface -- just short of opaque -- to read against
- * whatever is under it without hiding it.
+ * title row, which reserves no room for them, so each one carries an opaque
+ * pill of the page's elevated surface that the title cannot show through.
  */
 const pill = (theme: SupersetTheme) => css`
-  background: ${addAlpha(theme.colorBgElevated, 0.9)};
+  background: ${theme.colorBgElevated};
   border-radius: ${theme.borderRadiusSM}px;
   box-shadow: ${theme.boxShadowTertiary};
 `;

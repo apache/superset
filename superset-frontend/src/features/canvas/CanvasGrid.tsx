@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo, useState } from 'react';
+import { ReactNode, useMemo } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -27,7 +27,6 @@ import type {
 import { t } from '@apache-superset/core/translation';
 import { css, styled, SupersetTheme } from '@apache-superset/core/theme';
 import { ErrorBoundary } from 'src/components/ErrorBoundary';
-import { Tooltip } from '@superset-ui/core/components';
 import { useWidgetRenderers } from 'src/core';
 import CanvasGridSurface from './CanvasGridSurface';
 import type { CanvasLayout } from './useCanvasLayout';
@@ -39,7 +38,7 @@ import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
 import { CARD_PADDING_UNITS } from './widgetChrome';
-import ChangeTag from './ChangeTag';
+import WidgetTitleRow from './WidgetTitleRow';
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -179,76 +178,6 @@ const Card = styled.div<{ $mark?: CardMark }>`
     }
   `}
 `;
-
-/** Where the title sits across the strip, as `display.titleAlign` asks. */
-const ALIGNMENT = {
-  left: 'flex-start',
-  center: 'center',
-  right: 'flex-end',
-} as const;
-
-/**
- * The title row. It reserves no room for the handles and the change mark: the
- * surface draws those over the row on their own backdrop, centred on it.
- *
- * The alignment is the row's rather than the text's, as `display.titleAlign`
- * asks.
- */
-const TitleRow = styled.div<{
-  $align: 'left' | 'center' | 'right';
-  $clearance: number;
-}>`
-  ${({ theme, $align, $clearance }) => css`
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: ${ALIGNMENT[$align]};
-    gap: ${theme.marginXS}px;
-    min-width: 0;
-    padding-right: ${theme.sizeUnit * $clearance}px;
-
-    .ant-tag {
-      flex: none;
-      margin: 0;
-    }
-  `}
-`;
-
-/** Title-row room, in size units, kept clear of the controls drawn over it. */
-const TITLE_CLEARANCE = { view: 8, edit: 13 } as const;
-
-/** A widget's name, cut short rather than wrapped onto a second line. */
-const TitleText = styled.div`
-  ${({ theme }) => css`
-    min-width: 0;
-    overflow: hidden;
-    color: ${theme.colorTextHeading};
-    font-size: ${theme.fontSizeLG}px;
-    font-weight: ${theme.fontWeightStrong};
-    line-height: ${theme.lineHeightLG};
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  `}
-`;
-
-/** A widget's name, with the whole of it in a tooltip once it is cut short. */
-function WidgetTitle({ title }: { title: string }) {
-  const [cut, setCut] = useState(false);
-  return (
-    <Tooltip title={cut ? title : undefined} placement="topLeft">
-      <TitleText
-        data-test="canvas-widget-title"
-        onMouseEnter={event =>
-          setCut(
-            event.currentTarget.scrollWidth > event.currentTarget.clientWidth,
-          )
-        }
-      >
-        {title}
-      </TitleText>
-    </Tooltip>
-  );
-}
 
 const CardBody = styled.div`
   flex: 1;
@@ -637,15 +566,11 @@ export default function CanvasGrid({
         data-change={mark}
       >
         {title && !SELF_TITLED.has(widgetType) && (
-          <TitleRow
-            $align={display.titleAlign ?? 'left'}
-            $clearance={TITLE_CLEARANCE[editable ? 'edit' : 'view']}
-          >
-            <WidgetTitle title={title} />
-            {mark && mark !== 'removed' && (
-              <ChangeTag kind={mark} data-test="canvas-widget-mark" />
-            )}
-          </TitleRow>
+          <WidgetTitleRow
+            title={title}
+            mark={mark}
+            align={display.titleAlign ?? 'left'}
+          />
         )}
         <CardBody data-test="canvas-widget-body">{widget}</CardBody>
       </Card>
