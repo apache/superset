@@ -159,7 +159,7 @@ def _missing_config_or_name_error() -> GenerateChartResponse:
             "provided."
         ),
         details=(
-            "Use config for full visualization changes, add_columns to append table "
+            "Use config for visualization changes, add_columns to append table "
             "columns without replacing existing columns, chart_name for renaming, "
             "or dataset_id to rebind the chart to a different dataset."
         ),
@@ -211,7 +211,8 @@ def _append_table_columns(
         return _validation_error_response(
             message="'add_columns' is only supported for table charts.",
             details=(
-                "Use 'config' to replace the full configuration of a non-table chart."
+                "Use 'config' to change a non-table chart; omitted settings keep "
+                "their saved values."
             ),
         )
 
