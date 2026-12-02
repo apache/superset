@@ -611,12 +611,12 @@ def test_conditional_status_update_terminal_state_updates_dedup_key(
     # Verify dedup_key was updated
     session_with_task.refresh(task)
     assert task.status == terminal_state.value
-    assert (
-        task.dedup_key == expected_finished_key
-    ), f"dedup_key not updated for {terminal_state.value}"
-    assert (
-        task.dedup_key != original_dedup_key
-    ), f"dedup_key should have changed for {terminal_state.value}"
+    assert task.dedup_key == expected_finished_key, (
+        f"dedup_key not updated for {terminal_state.value}"
+    )
+    assert task.dedup_key != original_dedup_key, (
+        f"dedup_key should have changed for {terminal_state.value}"
+    )
 
 
 def test_add_dependencies_bulk_inserts_edges(session_with_task: Session) -> None:
@@ -752,7 +752,7 @@ def test_get_statuses_changed_since_retries_transient_deque_mutation(
     real_all = Query.all
     calls = {"n": 0}
 
-    def flaky_all(self: Query) -> list:
+    def flaky_all(self: Query) -> list[object]:
         calls["n"] += 1
         if calls["n"] == 1:
             raise RuntimeError("deque mutated during iteration")
