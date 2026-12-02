@@ -148,6 +148,14 @@ export declare function AssetChart(props: AssetChartProps): ReactElement;
  * throwing; the caller then shows raw keys, which is what it would have
  * shown anyway.
  *
+ * **What is promised here is the shape, not the values.** A control's label
+ * is Explore's own UI copy, wrapped in `t()`: the same call answers
+ * `'Filters'` on an English deployment and `'Filtres'` on a French one, so
+ * no caller can depend on a particular string and none could before this
+ * was published. Product renames and translation updates are ordinary
+ * changes to it, not breaking changes to this API. Use the values to show
+ * a reader something, never to key logic on.
+ *
  * @example
  * const labels = charts.controlLabels('table');
  * labels.adhoc_filters // 'Filters'
@@ -175,6 +183,14 @@ export declare function controlLabels(vizType: string): Record<string, string>;
  *
  * An unknown visualization type yields an empty object rather than
  * throwing, matching `controlLabels`.
+ *
+ * **The shape is promised, the values are not**, as with `controlLabels`.
+ * A default belongs to the visualization's control panel and may change
+ * when that chart changes; a key may appear or disappear as controls are
+ * added or retired. That is why an absent key means "no default to compare
+ * against" rather than "the default is undefined": a caller that cannot
+ * show a value differs must treat it as unknown, which stays correct
+ * across such a change instead of reporting a false edit.
  *
  * @example
  * const defaults = charts.controlDefaults('pie');
