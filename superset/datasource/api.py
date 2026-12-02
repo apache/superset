@@ -894,10 +894,14 @@ class DatasourceRestApi(BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
 
+        # Validate grains against the same advisory selection the lookup uses,
+        # so an unpinned REJECT field beside a pinned one is skipped, not refused.
+        advisory: list[str] | None = None
         if isinstance(datasource, SemanticView) and dimension_grains:
-            datasource._compat_selection(
-                selected_metrics, selected_dimensions, dimension_grains
+            advisory = datasource.advisory_dimension_names(
+                selected_dimensions, dimension_grains
             )
+            datasource._compat_selection(selected_metrics, advisory, dimension_grains)
 
         # Build a stable cache key from the datasource identity and the
         # (sorted) selection so that order differences don't cause cache misses.
@@ -925,9 +929,10 @@ class DatasourceRestApi(BaseSupersetApi):
         try:
             result: dict[str, Any] = {}
             if isinstance(datasource, SemanticView):
-                advisory: list[str] = datasource.advisory_dimension_names(
-                    selected_dimensions, dimension_grains
-                )
+                if advisory is None:
+                    advisory = datasource.advisory_dimension_names(
+                        selected_dimensions, dimension_grains
+                    )
                 result["compatible_metrics"] = datasource.get_compatible_metrics(
                     selected_metrics, advisory, dimension_grains
                 )

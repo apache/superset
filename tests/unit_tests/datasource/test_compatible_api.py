@@ -360,6 +360,30 @@ def test_compatible_skips_unpinned_reject_dimension(
         assert lookup.call_args.args[1] == {DimensionSelection(region)}
 
 
+def test_compatible_skips_unpinned_reject_beside_pinned_dimension(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Pinning another field does not make the unpinned REJECT field strict."""
+    provider: MagicMock
+    region: Dimension
+    provider, _cache, _view, _time, region = _reject_view(mocker)
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={
+            "selected_dimensions": ["time", "region"],
+            "dimension_grains": {"region": None},
+        },
+    )
+
+    assert response.status_code == 200
+    assert provider.get_compatible_metrics.call_args.args[1] == {
+        DimensionSelection(region)
+    }
+
+
 def test_compatible_keeps_pinned_reject_dimension(
     client: FlaskClient,
     full_api_access: None,
