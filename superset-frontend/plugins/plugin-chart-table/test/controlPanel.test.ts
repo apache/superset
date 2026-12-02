@@ -461,13 +461,21 @@ test('percent_metrics notes that some sources cannot compute paged row-limit per
   );
 });
 
+test('percent_metrics warns about paged row-limit percentages with a row limit of 0', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      row_limit: { value: 0 },
+    }),
+  ).toMatch(/not just the current page/);
+});
+
 test.each([
   ['server pagination is off', { server_pagination: { value: false } }],
   [
     'percentages use all records',
     { percent_metric_calculation: { value: 'all_records' } },
   ],
-  ['there is no row limit', { row_limit: { value: 0 } }],
   ['there are no percentage metrics', { percent_metrics: { value: [] } }],
 ])('percent_metrics has no warning when %s', (_, override) => {
   expect(

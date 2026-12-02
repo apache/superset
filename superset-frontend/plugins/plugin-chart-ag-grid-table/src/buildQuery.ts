@@ -72,18 +72,19 @@ export function getQueryMode(formData: TableChartFormData) {
  * The chart row limit when a paged request shows "Row limit"
  * percentages: they are shares of the first `row_limit` rows, so the request
  * carries a window-totals query for them (download requests, built
- * separately, do not). 0 otherwise. `transformProps` uses it to know that
- * query occupies the slot before the totals query.
+ * separately, do not). 0 (no row limit) asks for the effective limit, which
+ * the server resolves. `undefined` when there is no window. `transformProps`
+ * uses it to know that query occupies the slot before the totals query.
  */
-export function getPercentWindowRowLimit(formData: TableChartFormData): number {
-  const rowLimit = Number(formData.row_limit ?? 0);
+export function getPercentWindowRowLimit(
+  formData: TableChartFormData,
+): number | undefined {
   return getQueryMode(formData) === QueryMode.Aggregate &&
     ensureIsArray(formData.percent_metrics).length > 0 &&
     (formData.percent_metric_calculation || 'row_limit') === 'row_limit' &&
-    formData.server_pagination &&
-    rowLimit > 0
-    ? rowLimit
-    : 0;
+    formData.server_pagination
+    ? Number(formData.row_limit) || 0
+    : undefined;
 }
 
 export const buildQueryUncached: BuildQuery<TableChartFormData> = (
@@ -831,7 +832,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       // query uses in the other mode. The summary row keeps the plain rule.
       const windowRowLimit = getPercentWindowRowLimit(formData);
       const windowContribution: PostProcessingContribution | undefined =
-        windowRowLimit > 0 && contributionPostProcessing
+        windowRowLimit !== undefined && contributionPostProcessing
           ? {
               ...contributionPostProcessing,
               options: {
@@ -852,7 +853,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         {
           ...queryObject,
           time_offsets: [],
-          row_limit: Number(formData?.row_limit ?? 0),
+          row_limit: Number(formData?.row_limit) || 0,
           row_offset: 0,
           post_processing: [],
           is_rowcount: true,

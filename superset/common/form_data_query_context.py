@@ -1573,13 +1573,14 @@ def _table_queries(  # noqa: C901
     # the Table plugin's buildQuery.
     is_file_export = form_data.get("result_format") in {"csv", "xlsx"}
     queries = [query]
+    # 0 (no row limit) asks for the effective limit: the server resolves it for
+    # the window query and sets the page's declared window to match.
     window_row_limit = int(form_data.get("row_limit") or 0)
     if (
         contribution
         and form_data.get("server_pagination")
         and not is_download
         and (form_data.get("percent_metric_calculation") or "row_limit") == "row_limit"
-        and window_row_limit > 0
     ):
         # "Row limit" percentages are shares of the first `row_limit` rows, and
         # a paged request holds one page of them: declare that window on the

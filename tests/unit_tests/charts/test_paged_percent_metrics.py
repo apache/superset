@@ -370,6 +370,18 @@ def test_caller_overriding_every_row_limit_gets_shares_of_its_window(
     }
 
 
+def test_paged_chart_without_a_row_limit_gets_shares_of_the_effective_limit(
+    app_context: None, table: SqlaTable
+) -> None:
+    """A row limit of 0 is the server's default limit for every query, so the
+    window is the default-limited result the pages are cut from (not every
+    row: the fixture has more rows than the limit)."""
+    with mock.patch.dict(current_app.config, {"ROW_LIMIT": ROW_LIMIT}):
+        payload = query_context(table, paged_request(1, row_limit=0)).get_payload()
+
+    assert shares(payload["queries"][0]["data"]) == window_shares("CD")
+
+
 def test_server_cap_below_the_chart_row_limit_still_pages(
     app_context: None, table: SqlaTable
 ) -> None:

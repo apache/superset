@@ -237,7 +237,11 @@ def _without_window_row_limit(post_processing: Any) -> Any:
     rules: list[Any] = []
     for rule in post_processing:
         options = rule.get("options") if isinstance(rule, dict) else None
-        if isinstance(options, dict) and "window_row_limit" in options:
+        if (
+            isinstance(options, dict)
+            and rule.get("operation") == "contribution"
+            and "window_row_limit" in options
+        ):
             rule = {
                 **rule,
                 "options": {

@@ -52,6 +52,7 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
+    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -2189,6 +2190,21 @@ def test_get_chart_data_request_payload_prepares_server_paginated_export(
         payload["form_data"]["result_type"] == ChartDataResultType.POST_PROCESSED.value
     )
     assert payload["form_data"]["force"] is True
+
+
+def test_report_replay_strips_the_window_only_from_contribution() -> None:
+    """Only ``contribution`` declares a row-limit window; an operator-registered
+    operation with an option of the same name keeps it."""
+    custom = {"operation": "custom_op", "options": {"window_row_limit": 5}}
+    page = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "window_row_limit": 1000},
+    }
+
+    assert _without_window_row_limit([custom, page]) == [
+        custom,
+        {"operation": "contribution", "options": {"columns": ["count"]}},
+    ]
 
 
 @pytest.mark.parametrize(

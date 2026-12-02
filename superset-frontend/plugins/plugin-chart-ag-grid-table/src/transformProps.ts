@@ -809,7 +809,7 @@ const transformProps = (
   const hasPercentDenominatorQuery = Boolean(
     (formData.percent_metrics?.length &&
       (formData.percent_metric_calculation || 'row_limit') === 'all_records') ||
-    getPercentWindowRowLimit(formData) > 0,
+    getPercentWindowRowLimit(formData) !== undefined,
   );
 
   let baseQuery;

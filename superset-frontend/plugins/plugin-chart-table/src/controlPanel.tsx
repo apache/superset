@@ -153,7 +153,6 @@ function getPercentMetricsWarning(
     !controls?.server_pagination?.value ||
     (controls.percent_metric_calculation?.value || 'row_limit') !==
       'row_limit' ||
-    !(Number(controls.row_limit?.value ?? 0) > 0) ||
     ensureIsArray(controls.percent_metrics?.value).length === 0
   ) {
     return undefined;
@@ -163,6 +162,7 @@ function getPercentMetricsWarning(
   if (
     isTimeComparison(
       {
+        // form_data only satisfies the type; the controls below decide.
         ...formData,
         comparison_type: controls.comparison_type?.value as
           | ComparisonType

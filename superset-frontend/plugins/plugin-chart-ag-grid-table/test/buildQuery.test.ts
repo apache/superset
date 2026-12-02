@@ -2391,7 +2391,6 @@ test.each([
   ['unpaged', { server_pagination: false }],
   ['all records', { percent_metric_calculation: 'all_records' }],
   ['csv download', { result_format: 'csv' }],
-  ['no row limit', { row_limit: undefined }],
   ['no percent metrics', { percent_metrics: [] }],
 ])('%s requests no window totals', (_name, overrides) => {
   const { queries } = buildQueryUncached({
@@ -2409,6 +2408,31 @@ test.each([
     ),
   );
 });
+
+test.each([
+  ['a row limit of 0', { row_limit: 0 }],
+  ['no row limit', { row_limit: undefined }],
+])(
+  'with %s, the page still declares the window the server resolves',
+  (_name, overrides) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      ...pagedPercentFormData,
+      ...overrides,
+    } as TableChartFormData);
+
+    // [page, row count, window totals, summary row]
+    expect(queries).toHaveLength(4);
+    const [page, , window] = queries;
+    // 0 asks for the effective row limit; the server resolves it and sets
+    // the page's window to match, so shares are never of the page alone.
+    expect(page.post_processing?.[0]).toMatchObject({
+      operation: 'contribution',
+      options: { window_row_limit: 0 },
+    });
+    expect(window).toMatchObject({ is_window_totals: true, row_limit: 0 });
+  },
+);
 
 test('the window orders by an ad hoc display metric through its definition', () => {
   const displayCount = {

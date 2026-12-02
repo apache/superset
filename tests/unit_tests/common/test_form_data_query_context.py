@@ -1053,16 +1053,42 @@ def test_paged_row_limit_percentages_request_the_window_totals(viz_type: str) ->
     assert "window_row_limit" not in summary["post_processing"][0]["options"]
 
 
+@pytest.mark.parametrize("row_limit", [0, None], ids=["zero", "unset"])
+def test_paged_percentages_without_a_row_limit_still_declare_the_window(
+    row_limit: int | None,
+) -> None:
+    """Without a row limit the pages are still cut from the effective limit,
+    so the page declares a window of 0 (resolved by the server, which then
+    sets the page's window to match) rather than dividing by itself."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": row_limit,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, _rowcount, window = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 0
+    assert window["is_window_totals"] is True
+    assert window["row_limit"] == 0
+
+
 @pytest.mark.parametrize(
     "form_data",
     [
         {"server_pagination": False},
         {"percent_metric_calculation": "all_records"},
         {"result_format": "csv"},
-        {"row_limit": 0},
         {"percent_metrics": []},
     ],
-    ids=["unpaged", "all-records", "download", "no-row-limit", "no-percent"],
+    ids=["unpaged", "all-records", "download", "no-percent"],
 )
 def test_window_totals_only_for_paged_row_limit_percentages(
     form_data: dict[str, Any],

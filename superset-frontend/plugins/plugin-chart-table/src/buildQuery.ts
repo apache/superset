@@ -415,15 +415,15 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     // in case of server pagination
     // we must use row limit from form data
     if (formData.server_pagination && !isDownloadQuery) {
-      const windowRowLimit = Number(formData?.row_limit ?? 0);
+      // 0 (no row limit) asks for the effective limit, which the server
+      // resolves for the window and the page's declared window alike.
+      const windowRowLimit = Number(formData?.row_limit) || 0;
       // "Row limit" percentages are shares of the first `row_limit` rows, and
       // this request holds one page of them. Declare that window on the page's
       // contribution rule and ask for its totals, in the slot the all-records
       // query uses in the other mode. The summary row keeps the plain rule.
       const windowContribution: PostProcessingContribution | undefined =
-        calculationMode === 'row_limit' &&
-        contributionPostProcessing &&
-        windowRowLimit > 0
+        calculationMode === 'row_limit' && contributionPostProcessing
           ? {
               ...contributionPostProcessing,
               options: {
