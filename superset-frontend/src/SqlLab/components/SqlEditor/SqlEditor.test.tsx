@@ -45,7 +45,7 @@ import ResultSet from 'src/SqlLab/components/ResultSet';
 import { api } from 'src/hooks/apiResources/queryApi';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
 import { views } from 'src/core';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import type { Action, Middleware, Store } from 'redux';
 import SqlEditor, { Props } from '.';
 

@@ -18,7 +18,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { QueryEditor } from 'src/SqlLab/types';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import { useViews } from 'src/core/views';
 import {
   NORTH_PANE_VIEW_KEY,

@@ -31,7 +31,7 @@ import { Store } from 'redux';
 import { RootState } from 'src/views/store';
 import { QueryEditor } from 'src/SqlLab/types';
 import { commands, menus } from 'src/core';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import ExtensionsLoader from 'src/extensions/ExtensionsLoader';
 import { SupersetClient } from '@superset-ui/core';
 
