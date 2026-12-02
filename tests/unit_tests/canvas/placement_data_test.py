@@ -917,6 +917,14 @@ def test_a_time_grain_groups_the_first_dimension_as_explores_x_axis() -> None:
     assert query_context_payload(BINDING)["queries"][0]["columns"] == ["country"]
 
 
+def test_a_time_grain_without_a_sort_sorts_by_period() -> None:
+    payload = query_context_payload(
+        {**BINDING, "dimensions": ["order_date", "country"], "timeGrain": "P1M"}
+    )
+
+    assert payload["queries"][0]["orderby"] == [["order_date", True]]
+
+
 @pytest.fixture
 def sales_table(session: Session, tmp_path: Path) -> SqlaTable:
     path = tmp_path / "canvas_sales.db"
@@ -962,7 +970,6 @@ def test_a_monthly_grain_returns_one_row_per_month(
             "metrics": ["total"],
             "dimensions": ["sold_on"],
             "timeGrain": "P1M",
-            "orderBy": [{"field": "sold_on"}],
         }
     )
 
@@ -983,5 +990,23 @@ def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
                 "metrics": ["total"],
                 "dimensions": ["region"],
                 "timeGrain": "P1M",
+            }
+        )
+
+
+def test_a_time_grain_the_database_lacks_is_an_error(
+    full_api_access: None, sales_table: SqlaTable, app: Any, mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    mocker.patch.dict(app.config, {"TIME_GRAIN_DENYLIST": ["P3M"]})
+    with pytest.raises(QueryObjectValidationError, match="no P3M time grain"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["sold_on"],
+                "timeGrain": "P3M",
             }
         )

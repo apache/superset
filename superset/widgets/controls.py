@@ -255,7 +255,8 @@ class DataBinding(MetricControl):
             "Groups the first dimension, which must be a temporal column, by "
             "this period: a monthly trend is `P1M` on a date dimension. "
             "`PT1H` hour, `P1D` day, `P1W` week, `P1M` month, `P3M` quarter, "
-            "`P1Y` year. Unset groups by the raw values."
+            "`P1Y` year; without `orderBy` the rows sort by period. Unset groups "
+            "by the raw values."
         ),
     )
     filters: list[BindingFilter] = Field(

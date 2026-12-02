@@ -133,6 +133,16 @@ export interface PlacementData {
   language?: string;
 }
 
+/** How a period's first instant ends as an ISO string, by grain. */
+const PERIOD_START: Record<TimeGrain, RegExp> = {
+  PT1H: /T\d\d:00:00\.000Z$/,
+  P1D: /T00:00:00\.000Z$/,
+  P1W: /T00:00:00\.000Z$/,
+  P1M: /-01T00:00:00\.000Z$/,
+  P3M: /-(01|04|07|10)-01T00:00:00\.000Z$/,
+  P1Y: /-01-01T00:00:00\.000Z$/,
+};
+
 /**
  * An epoch-ms timestamp as the UTC date it stands for: `2024-01-31`, with the
  * time only when it has one. With a grain, as that period reads: `2024-01`
@@ -142,7 +152,9 @@ export interface PlacementData {
 export const formatTemporal = (value: unknown, grain?: TimeGrain): unknown => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value;
   const iso = new Date(value).toISOString();
-  switch (grain) {
+  // A dataset timezone or Hours offset moves a bucket off its period's start;
+  // naming it by the grain would name the previous period.
+  switch (grain && PERIOD_START[grain].test(iso) ? grain : undefined) {
     case 'P1Y':
       return iso.slice(0, 4);
     case 'P3M':
