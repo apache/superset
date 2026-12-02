@@ -157,9 +157,14 @@ Filter semantics:
 - Time-axis and series-limit ranges the host adds are half-open
   `[start, end)` datetime bounds, also for DATE members; other time-range
   filters on a DATE member carry `date` values.
-- Week anchor and time zone are provider-defined and must be documented; ISO
-  weeks starting on Monday are the recommended convention.
+- The week anchor is provider-defined and must be documented; ISO weeks
+  starting on Monday are the recommended convention.
 - Explicit native predicates do not inherit an implicit bucket default.
+
+The grain contract does not define time-zone or DST semantics. Bucket
+boundaries, the zone used to bucket TIMESTAMP values, and how naive range
+bounds compare with zone-aware columns follow the provider's own conventions,
+which the provider declares and documents, like its week start.
 
 A grain's identity is its whole `representation` string; `name` is display
 only. Unprefixed representations are ISO 8601 durations. The form

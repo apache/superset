@@ -58,9 +58,14 @@ class Grain:
     grammar is still open.
 
     Calendar semantics: a bucket's value (its label in results and in equality
-    filters) is the period start, in the dimension's type. The week anchor and
-    time zone are provider-defined and must be documented by the provider; ISO
-    weeks starting on Monday are the recommended convention.
+    filters) is the period start, in the dimension's type. The week anchor is
+    provider-defined and must be documented by the provider; ISO weeks starting
+    on Monday are the recommended convention.
+
+    The grain contract does not define time-zone or DST semantics. Bucket
+    boundaries, the zone used to bucket TIMESTAMP values, and how naive range
+    bounds compare with zone-aware columns follow the provider's own
+    conventions, which the provider declares like its week start.
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
@@ -162,6 +167,9 @@ class Dimension:
       labels: the value is a bucket start, as when a user clicks a bucket. On a
       native leaf they compare the native value.
     * A provider that cannot render a leaf with these semantics refuses it.
+    * Time zone and DST handling (bucket boundaries, the bucketing zone, naive
+      bounds against zone-aware columns) are provider-declared conventions,
+      not part of this contract; see ``Grain``.
     * Time-axis and series-limit ranges the host adds are half-open
       ``[start, end)`` datetime bounds, also for DATE members; other
       time-range filters on a DATE member carry ``date`` values. Explicit
