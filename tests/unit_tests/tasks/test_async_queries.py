@@ -854,7 +854,7 @@ def test_semantic_query_worker_installs_requesting_principal(
 ) -> None:
     """Celery execution scopes provider secrets and result cache keys to its user."""
     from superset.extensions.context import get_context as get_extension_context
-    from superset.extensions.storage.secrets import SecretsState
+    from superset.extensions.storage.secrets import SecretScope, SecretsState
     from superset.semantic_layers.models import SemanticView
     from superset.semantic_layers.registry import (
         contextualize_semantic_layer,
@@ -866,13 +866,21 @@ def test_semantic_query_worker_installs_requesting_principal(
 
     manifest = create_manifest("acme", "semantic")
     provider_id = "extensions.acme.semantic.worker"
+    layer_uuid = str(uuid4())
+    generation = str(uuid4())
     user = mocker.MagicMock(id=user_id)
     mocker.patch(
         "superset.tasks.async_queries.security_manager.get_user_by_id",
         return_value=user,
     )
+    mocker.patch("superset.extensions.storage.secrets.db")
+    secret_session = mocker.patch("superset.extensions.storage.secrets.Session")
+    secret_session.return_value.__enter__.return_value.scalar.side_effect = [
+        mocker.MagicMock(type=provider_id, credential_generation=generation),
+        mocker.MagicMock(),
+    ]
     get_secret = mocker.patch(
-        "superset.extensions.storage.secrets.ExtensionStorageDAO.get_decoded_value",
+        "superset.extensions.storage.secrets.decode_secret",
         return_value="personal-token",
     )
     provider = mocker.MagicMock()
@@ -884,9 +892,10 @@ def test_semantic_query_worker_installs_requesting_principal(
 
     provider.get_semantic_view.return_value.uid.side_effect = provider_operation
     register_semantic_layer(provider_id, mocker.MagicMock(), manifest)
-    proxy = contextualize_semantic_layer(provider_id, provider)
+    proxy = contextualize_semantic_layer(provider_id, provider, layer_uuid)
     query_context = _fake_query_context(num_queries=1)
     query_context.datasource = SemanticView(id=1)
+    query_context.form_data = {"viz_type": "table"}
     mocker.patch.object(
         SemanticView,
         "implementation",
@@ -927,6 +936,9 @@ def test_semantic_query_worker_installs_requesting_principal(
             execute_chart_query.func(_serialized_query(), user_id=user_id)
             assert g.user is None
         query_context.get_df_payload_result.assert_called_once()
-        assert get_secret.call_args.kwargs["user_fk"] == user_id
+        get_secret.assert_called_once()
+        assert get_secret.call_args.args[1] == SecretScope(
+            manifest.id, user_id, layer_uuid, generation
+        )
     finally:
         unregister_semantic_layer(provider_id)

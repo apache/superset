@@ -192,7 +192,8 @@ def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretSc
                 session.add(entry)
                 session.flush()
         except IntegrityError:
-            session.rollback()
+            # This retry owns a fresh session, independent of the request transaction.
+            session.rollback()  # pylint: disable=consider-using-transaction
             session.close()
             if attempt == 2:
                 raise
@@ -204,7 +205,8 @@ def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretSc
             yield session, entry, scope
             session.commit()  # pylint: disable=consider-using-transaction
         except BaseException:
-            session.rollback()
+            # Roll back only this isolated credential transaction.
+            session.rollback()  # pylint: disable=consider-using-transaction
             raise
         finally:
             session.close()
