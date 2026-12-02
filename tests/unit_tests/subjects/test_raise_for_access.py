@@ -87,7 +87,8 @@ def test_raise_for_access_viewer_published_allows(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
         patch.object(sm, "is_guest_user", return_value=False),
@@ -106,6 +107,7 @@ def test_raise_for_access_viewer_unpublished_denies(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
         patch.object(sm, "is_guest_user", return_value=False),
@@ -126,7 +128,8 @@ def test_raise_for_access_no_viewers_dataset_fallback(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=True),
@@ -147,7 +150,8 @@ def test_raise_for_access_no_viewers_no_charts_allows(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
         patch(
@@ -165,7 +169,8 @@ def test_raise_for_access_legacy_when_viewers_off(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=True),
@@ -184,7 +189,8 @@ def test_raise_for_access_dashboard_viewers_override_implicit_access(app_context
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_published_dashboards", return_value=False),
+        patch.object(sm, "can_view_all_dashboards", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=False),
         patch.object(sm, "is_guest_user", return_value=False),
