@@ -415,20 +415,21 @@ MAX_SAVE_NOTE_LENGTH = 300
 def save_notes(draft: CanvasDraft) -> list[dict[str, Any]]:
     """
     The notes each widget the draft would save gives its editor before they
-    save (``Widget.save_notes``), for the widgets still placed. A type that
-    is gone, props it can't upgrade, or a type that fails to answer give
-    none: the notes are information, and saving checks the widgets itself.
+    save (``Widget.save_notes``). Commit saves every changed widget, placed
+    here or not, but only the new widgets still placed. A type that is gone,
+    props it can't upgrade, or a type that fails to answer give none: the
+    notes are information, and saving checks the widgets itself.
     """
     placed = {node.get("widgetId") for node in draft.definition["nodes"].values()}
     widget_types = get_widget_types()
     result: list[dict[str, Any]] = []
     for widget_id, stored in draft.widgets.items():
         widget = widget_types.get(stored.widget_type)
-        if widget_id not in placed or widget is None:
+        if widget is None or (stored.revision is None and widget_id not in placed):
             continue
         try:
             props = current_props(widget, stored.props, stored.schema_version)
-            notes = widget.save_notes(props)
+            notes = widget.save_notes(props, widget_id=widget_id)
         except Exception:  # pylint: disable=broad-except
             logger.exception("Widget type %s gave no save notes", stored.widget_type)
             continue

@@ -262,10 +262,11 @@ class Widget:
         return parsed.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
     @classmethod
-    def save_notes(cls, props: dict[str, Any]) -> list[str]:
+    def save_notes(cls, props: dict[str, Any], *, widget_id: str) -> list[str]:
         """
         Plain-text notes an editor reads before saving a canvas that changed
-        a widget of this type, given its props at ``schema_version``: what
+        a widget of this type, given the widget's UUID and its props at
+        ``schema_version``: what
         the widget asks of the people who view it, such as loading code or
         data from another site. The host shows them read-only and caps their
         number and length; they never block a save. None by default.

@@ -45,7 +45,7 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   result. See the [result-completeness guide](../docs/developer_docs/semantic-result-completeness.md).
 - A provider conformance test kit in `superset_core.semantic_layers.testing`; install
   `apache-superset-core[testing]` for its pytest dependency.
-- `Widget.save_notes(props)`: plain-text notes a widget type gives the editor,
+- `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. None by default.
 
