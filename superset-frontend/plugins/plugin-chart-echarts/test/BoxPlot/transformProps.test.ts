@@ -18,6 +18,7 @@
  */
 import { ChartProps, SqlaFormData } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
+import type { CustomSeriesOption } from 'echarts';
 import {
   DensityCurve,
   EchartsBoxPlotChartProps,
@@ -268,16 +269,31 @@ describe('BoxPlot transformProps', () => {
   });
 });
 
+test('violins use separate category slots when formatted labels repeat', () => {
+  const data = seriesWithDensity(chartProps).map(row => ({
+    ...row,
+    region: 'Charlotte',
+  }));
+  const { echartOptions } = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [{ data }]),
+  );
+  const [violin] = echartOptions.series as CustomSeriesOption[];
+
+  expect(echartOptions).toMatchObject({
+    xAxis: { data: ['organic, Charlotte', 'organic, Charlotte'] },
+  });
+  expect(violin.data).toEqual([
+    { name: 'organic, Charlotte', value: [0, 1.4775, 2.735] },
+    { name: 'organic, Charlotte', value: [1, 1.862, 2.595] },
+  ]);
+});
+
 describe('ViolinPlot transformProps', () => {
   const mockApi = {
-    value: jest.fn(() => 'organic, Charlotte'), //mock category name
+    value: jest.fn(() => 0),
     size: jest.fn(() => [10, 10]),
-    coord: jest.fn((vals: [string, number]) => {
-      const [, y] = vals;
-      //mock that it returns 100 as cx, and multiple y by 10 to ensure in the test we get y*10
-      return [100, y * 10];
-    }),
-  } as any;
+    coord: jest.fn(([, y]: [number, number]) => [100, y * 10]),
+  };
 
   test('should return a violin plot when distribution style is specified as violin', () => {
     //create plot props with density metric in the query series and specifying the distribution style as violin

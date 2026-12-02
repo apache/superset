@@ -165,9 +165,22 @@ const config: ControlPanelConfig = {
                 MIN_DENSITY_BANDWIDTH,
                 MAX_DENSITY_BANDWIDTH,
               ),
+              shouldMapStateToProps: () => true,
+              mapStateToProps: state => ({
+                isViolin:
+                  (state?.form_data?.distribution_style ??
+                    DEFAULT_FORM_DATA.distributionStyle) === 'violin',
+              }),
               validators: [
-                withLabel(validateDensityBandwidth, t('Curve smoothness')),
+                withLabel(
+                  (value: unknown, state?: ControlState) =>
+                    state?.isViolin === true
+                      ? validateDensityBandwidth(value)
+                      : false,
+                  t('Curve smoothness'),
+                ),
               ],
+              validationDependencies: ['distribution_style'],
               visibility: isViolin,
             },
           },

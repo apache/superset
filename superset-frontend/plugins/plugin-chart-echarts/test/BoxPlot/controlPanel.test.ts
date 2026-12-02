@@ -36,7 +36,10 @@ type NamedControl = {
     label?: string;
     options?: [string, string][];
     renderTrigger?: boolean;
-    validators?: ((value: unknown) => string | false)[];
+    validators?: ((
+      value: unknown,
+      state?: { isViolin: boolean },
+    ) => string | false)[];
     visibility?: (props: ControlPanelsContainerProps) => boolean;
   };
 };
@@ -71,7 +74,7 @@ const withStyle = (value?: string) =>
 
 const validate = (value: unknown) =>
   getControl('density_bandwidth')
-    .config.validators!.map(validator => validator(value))
+    .config.validators!.map(validator => validator(value, { isViolin: true }))
     .find(Boolean) ?? false;
 
 const getColumnsInitialValue = (datasource: Dataset) => {

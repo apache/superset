@@ -302,9 +302,10 @@ export default function transformProps(
     type: 'custom',
     renderItem: renderViolin(violinItems, peakForViolinItem),
     clip: true,
-    data: violinItems.map(violin => ({
+    // Formatted labels can repeat, so align each violin with its box by index.
+    data: violinItems.map((violin, index) => ({
       name: violin.name,
-      value: [violin.name, violin.density[0]?.[0], violin.density.at(-1)?.[0]],
+      value: [index, violin.density[0]?.[0], violin.density.at(-1)?.[0]],
     })),
     encode: { x: 0, y: [1, 2] },
     tooltip: {
