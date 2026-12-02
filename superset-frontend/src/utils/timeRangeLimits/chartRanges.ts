@@ -154,6 +154,7 @@ function judgeAnswer(
   levels: ChartRangesLevels,
   today: Dayjs,
   now: Dayjs,
+  hasOpenTimeFilter: boolean,
 ): ChartRangesJudgement {
   if (isNonTemporalAnswer(answer)) {
     return { status: 'valid', nonTemporal: true };
@@ -179,7 +180,16 @@ function judgeAnswer(
   const dashboardId = answer.dashboard_id ?? undefined;
   let failures: ChartRangeFailure[];
   try {
-    failures = answer.ranges.flatMap(range =>
+    const openFilterRange: ChartRange = {
+      since: null,
+      until: null,
+      time_offset: null,
+      source: [{ kind: 'time_range', query_index: 0, index: null }],
+    };
+    const ranges = hasOpenTimeFilter
+      ? [openFilterRange, ...answer.ranges]
+      : answer.ranges;
+    failures = ranges.flatMap(range =>
       allFailures(
         {
           since: parseServerDate(range.since),
@@ -216,6 +226,7 @@ function judgeAnswer(
 export function judgeChartRanges(
   calls: ChartRangesCall[],
   levels: ChartRangesLevels,
+  openTimeFilterKey?: string,
 ): Record<string, ChartRangesJudgement> {
   const judgements: Record<string, ChartRangesJudgement> = {};
   calls.forEach(call => {
@@ -234,7 +245,13 @@ export function judgeChartRanges(
       judgements[answer.key] =
         answer.status === 'error'
           ? { status: 'error', error: answer.error }
-          : judgeAnswer(answer, levels, today, now);
+          : judgeAnswer(
+              answer,
+              levels,
+              today,
+              now,
+              answer.key === openTimeFilterKey,
+            );
     });
   });
   return judgements;

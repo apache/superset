@@ -21,6 +21,7 @@ import {
   FeatureFlag,
   getClientErrorObject,
   isFeatureEnabled,
+  NO_TIME_RANGE,
   SupersetClient,
   type JsonObject,
   type LatestQueryFormData,
@@ -355,10 +356,52 @@ const levelsOf = (
   datasets: payload?.datasets ?? [],
 });
 
+const activeFiltersOf = (state: LimitsState) =>
+  getAllActiveFilters({
+    chartConfiguration: state.dashboardInfo?.metadata?.chart_configuration,
+    nativeFilters: state.nativeFilters?.filters ?? {},
+    dataMask: state.dataMask,
+    allSliceIds: state.dashboardState?.sliceIds ?? [],
+  });
+
 /**
- * The Time Range filter whose value reached the chart, by the dashboard's own merge
- * (`getExtraFormData`): the last filter in the chart's scope, in `dataMask`
- * order, that sets `time_range`.
+ * The last applicable Time Range value can be open even when the query
+ * builder falls back to the chart's own range. Use the applied mask first.
+ * The Time Range control can represent a saved empty default as an empty mask.
+ */
+export function openTimeRangeFilterOfChart(
+  chartId: number,
+  state: LimitsState,
+): string | null {
+  for (const [id, filter] of Object.entries(activeFiltersOf(state)).reverse()) {
+    if (
+      filter.filterType !== 'filter_time' ||
+      !filter.scope.includes(chartId)
+    ) {
+      continue;
+    }
+    const mask = state.dataMask[id];
+    const applied = mask?.extraFormData?.time_range || mask?.filterState?.value;
+    if (typeof applied === 'string' && applied) {
+      return applied === NO_TIME_RANGE ? id : null;
+    }
+    const nativeFilter = state.nativeFilters.filters[id];
+    const saved =
+      nativeFilter && 'defaultDataMask' in nativeFilter
+        ? nativeFilter.defaultDataMask
+        : undefined;
+    const defaultRange =
+      saved?.extraFormData?.time_range || saved?.filterState?.value;
+    if (!defaultRange || defaultRange === NO_TIME_RANGE) {
+      return id;
+    }
+  }
+  return null;
+}
+
+/**
+ * The Time Range filter whose value reached the query, by the dashboard's
+ * merge: the last filter in scope that sets `time_range`.
  */
 export function timeRangeFilterOfChart(
   chartId: number,
@@ -366,12 +409,7 @@ export function timeRangeFilterOfChart(
   state: LimitsState,
 ): { filterId: string; value: string } | null {
   const nativeFilters = state.nativeFilters?.filters ?? {};
-  const activeFilters = getAllActiveFilters({
-    chartConfiguration: state.dashboardInfo?.metadata?.chart_configuration,
-    nativeFilters,
-    dataMask: state.dataMask,
-    allSliceIds: state.dashboardState?.sliceIds ?? [],
-  });
+  const activeFilters = activeFiltersOf(state);
   const lastSetter = Object.entries(activeFilters)
     .filter(([, filter]) => filter.scope.includes(chartId))
     .map(([filterId]) => filterId)
@@ -445,20 +483,28 @@ function runChartRangesCheck(
   ): Promise<boolean> => {
     const signature = chartSignature(formData);
     const ownStateKey = JSON.stringify(ownState);
-    const { dashboardId, payload } = getState().timeRangeLimits;
+    const initialState = getState();
+    const { dashboardId, payload } = initialState.timeRangeLimits;
+    const openFilterId = openTimeRangeFilterOfChart(chartId, initialState);
+    const holdRequest = { signature, ...(openFilterId && { openFilterId }) };
     if (
       chartHoldMode(getState().timeRangeLimits) === 'on' &&
       payload &&
       hasNoRule(payload, formData)
     ) {
-      holdChart(dispatch, dashboardId, chartId, { signature, status: 'valid' });
+      holdChart(dispatch, dashboardId, chartId, {
+        ...holdRequest,
+        status: 'valid',
+      });
       return true;
     }
     const rejected = (hold?: ChartHold) =>
-      hold?.signature === signature && hold.status === 'rejected';
+      hold?.signature === signature &&
+      (hold.openFilterId ?? null) === openFilterId &&
+      hold.status === 'rejected';
     if (!keepHold && !rejected(getState().timeRangeLimits.charts[chartId])) {
       holdChart(dispatch, dashboardId, chartId, {
-        signature,
+        ...holdRequest,
         status: 'checking',
       });
     }
@@ -473,18 +519,23 @@ function runChartRangesCheck(
     if (
       state.timeRangeLimits.dashboardId !== dashboardId ||
       current?.signature !== signature ||
+      openTimeRangeFilterOfChart(chartId, state) !== openFilterId ||
       chartHoldMode(state.timeRangeLimits) === 'off'
     ) {
       return false;
     }
     if (!built && chartHoldMode(state.timeRangeLimits) === 'on') {
       // No request can be built either: let the chart run it and show its error.
-      holdChart(dispatch, dashboardId, chartId, { signature, status: 'valid' });
+      holdChart(dispatch, dashboardId, chartId, {
+        ...holdRequest,
+        status: 'valid',
+      });
       return true;
     }
     const judgement = judgeChartRanges(
       calls.filter(call => call.keys.includes(key)),
       levelsOf(state.timeRangeLimits.payload),
+      openFilterId === null ? undefined : key,
     )[key] ?? { status: 'unavailable' };
 
     if (
@@ -495,7 +546,7 @@ function runChartRangesCheck(
         return false;
       }
       holdChart(dispatch, dashboardId, chartId, {
-        signature,
+        ...holdRequest,
         status:
           chartHoldMode(state.timeRangeLimits) === 'loading'
             ? 'checking'
@@ -506,7 +557,7 @@ function runChartRangesCheck(
 
     if (judgement.status === 'valid') {
       holdChart(dispatch, dashboardId, chartId, {
-        signature,
+        ...holdRequest,
         status: 'valid',
         nonTemporal: judgement.nonTemporal,
         ...(judgement.nonTemporal && { ownStateKey }),
@@ -516,19 +567,21 @@ function runChartRangesCheck(
     if (judgement.status === 'invalid' || judgement.status === 'unbounded') {
       // A rejected chart stays rejected; its failures only name the source.
       holdChart(dispatch, dashboardId, chartId, {
-        signature,
+        ...holdRequest,
         status: rejected(current) ? 'rejected' : judgement.status,
         failures: judgement.failures,
         attribution: attributeChartFailures(
           judgement.failures,
-          timeRangeFilterOfChart(chartId, formData, state),
+          openFilterId === null
+            ? timeRangeFilterOfChart(chartId, formData, state)
+            : { filterId: openFilterId, value: NO_TIME_RANGE },
         ),
       });
       return false;
     }
     if (judgement.status === 'error') {
       holdChart(dispatch, dashboardId, chartId, {
-        signature,
+        ...holdRequest,
         status: 'error',
         error: judgement.error,
       });
@@ -542,7 +595,7 @@ function runChartRangesCheck(
       return false;
     }
     holdChart(dispatch, dashboardId, chartId, {
-      signature,
+      ...holdRequest,
       status: 'unavailable',
     });
     dispatch(chartUpdateStopped(chartId));
@@ -574,6 +627,7 @@ export function checkChartRanges(
       getState().timeRangeLimits.dashboardId,
       chartId,
       chartSignature(formData),
+      openTimeRangeFilterOfChart(chartId, getState()),
       ownState,
       keepHold,
     ]);
@@ -619,6 +673,7 @@ export function noteChartRejection(chartId: number) {
       return;
     }
     const signature = chartSignature(chart.latestQueryFormData);
+    const openFilterId = openTimeRangeFilterOfChart(chartId, state);
     const hold = limits.charts[chartId];
     if (
       hold?.status === 'error' ||
@@ -628,6 +683,7 @@ export function noteChartRejection(chartId: number) {
     }
     holdChart(dispatch, limits.dashboardId, chartId, {
       signature,
+      ...(openFilterId && { openFilterId }),
       status: 'rejected',
     });
     if (limits.status !== 'loading') {

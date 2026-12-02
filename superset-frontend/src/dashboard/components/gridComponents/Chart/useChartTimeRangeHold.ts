@@ -29,6 +29,7 @@ import {
   chartSignature,
   checkChartRanges,
   noteChartRejection,
+  openTimeRangeFilterOfChart,
 } from 'src/dashboard/actions/timeRangeLimits';
 import type { RootState } from 'src/dashboard/types';
 import type { ChartState } from 'src/explore/types';
@@ -59,6 +60,9 @@ export default function useChartTimeRangeHold({
   const chartHold = useSelector(
     (state: RootState) => state.timeRangeLimits?.charts[chartId],
   );
+  const openFilterId = useSelector((state: RootState) =>
+    holdMode === 'off' ? null : openTimeRangeFilterOfChart(chartId, state),
+  );
   const signature = useMemo(
     () => (holdMode === 'off' ? '' : chartSignature(formData)),
     [holdMode, formData],
@@ -72,7 +76,15 @@ export default function useChartTimeRangeHold({
     }
     // The signature stands for the form data, so an equal copy is not checked again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, holdMode, triggerQuery, signature, ownStateKey, chartId]);
+  }, [
+    dispatch,
+    holdMode,
+    triggerQuery,
+    signature,
+    ownStateKey,
+    openFilterId,
+    chartId,
+  ]);
 
   useEffect(() => {
     if (
@@ -85,6 +97,7 @@ export default function useChartTimeRangeHold({
 
   const currentHold =
     chartHold?.signature === signature &&
+    (chartHold.openFilterId ?? null) === openFilterId &&
     (!chartHold.nonTemporal || chartHold.ownStateKey === ownStateKey)
       ? chartHold
       : undefined;

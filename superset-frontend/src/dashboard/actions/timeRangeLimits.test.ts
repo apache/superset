@@ -538,6 +538,47 @@ const filterState = (filters: [string, number[], string | undefined][]) => ({
   ),
 });
 
+test.each(['No filter', undefined])(
+  'an open dashboard Time Range (%s) holds charts with valid ranges in its scope',
+  async value => {
+    ranges = { 1: [LAST_WEEK], 2: [LAST_WEEK] };
+    nonTemporalCharts = [3];
+    const store = setup(filterState([['NATIVE_FILTER-open', [1, 3], value]]));
+
+    await expect(
+      dispatchOn(store, checkChartRanges(1, formDataOf(1))),
+    ).resolves.toBe(false);
+    expect(holdOf(store, 1)).toMatchObject({
+      status: 'unbounded',
+      attribution: {
+        filterId: 'NATIVE_FILTER-open',
+        filterValue: 'No filter',
+        chart: false,
+      },
+    });
+
+    await expect(
+      dispatchOn(store, checkChartRanges(2, formDataOf(2))),
+    ).resolves.toBe(true);
+    await expect(
+      dispatchOn(store, checkChartRanges(3, formDataOf(3))),
+    ).resolves.toBe(true);
+  },
+);
+
+test('a later applied Time Range lets an overlapping chart run', async () => {
+  ranges = { 1: [LAST_WEEK] };
+  const store = setup(
+    filterState([
+      ['NATIVE_FILTER-open', [1], 'No filter'],
+      ['NATIVE_FILTER-bounded', [1], 'Last week'],
+    ]),
+  );
+  await expect(
+    dispatchOn(store, checkChartRanges(1, formDataOf(1))),
+  ).resolves.toBe(true);
+});
+
 const failingRange = (kinds: string[] | null): ChartRange => ({
   ...LAST_YEAR,
   source:

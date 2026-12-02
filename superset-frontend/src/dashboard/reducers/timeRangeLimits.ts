@@ -67,6 +67,7 @@ export type ChartHoldStatus =
  */
 export type ChartHold = {
   signature: string;
+  openFilterId?: string;
   status: ChartHoldStatus;
   nonTemporal?: boolean;
   ownStateKey?: string;

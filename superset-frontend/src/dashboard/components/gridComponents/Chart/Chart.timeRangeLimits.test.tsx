@@ -40,7 +40,7 @@ import {
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
-import { clearDataMaskState } from 'src/dataMask/actions';
+import { clearDataMaskState, updateDataMask } from 'src/dataMask/actions';
 import type { RootState } from 'src/dashboard/types';
 import TimeRangeLimitsAlert from 'src/dashboard/components/DashboardBuilder/TimeRangeLimitsAlert';
 import Chart from './Chart';
@@ -393,6 +393,46 @@ function setupWithStore(stateOverrides: Record<string, unknown> = {}) {
     ...render(<Chart {...props} />, { store, useRouter: true }),
   };
 }
+
+test('a valid chart waits on a saved No filter default and runs after applying a bounded range', async () => {
+  const filterId = 'NATIVE_FILTER-date';
+  const defaultDataMask = {
+    extraFormData: { time_range: 'No filter' },
+    filterState: { value: 'No filter' },
+  };
+  fetchMock.post(RANGES_URL, answerWith({ status: 'ok', ranges: [LAST_WEEK] }));
+  const { store, findByText, findByTestId } = setupWithStore({
+    nativeFilters: {
+      filters: {
+        [filterId]: {
+          id: filterId,
+          filterType: 'filter_time',
+          chartsInScope: [queryId],
+          targets: [{}],
+          defaultDataMask,
+        },
+      },
+    },
+    dataMask: { [filterId]: { id: filterId, ...defaultDataMask } },
+  });
+
+  expect(
+    await findByText('Waiting for a valid time range'),
+  ).toBeInTheDocument();
+  expect(mockCapturedTriggerQueries).not.toContain(true);
+
+  act(() => {
+    store.dispatch(
+      updateDataMask(filterId, {
+        extraFormData: { time_range: 'Last week' },
+        filterState: { value: 'Last week' },
+      }),
+    );
+  });
+
+  expect(await findByTestId('chart-container')).toBeInTheDocument();
+  expect(capturedChartContainerProps.triggerQuery).toBe(true);
+});
 
 const finalFormData = () => {
   const { unmount } = setupHeld({}, undefined, false);
