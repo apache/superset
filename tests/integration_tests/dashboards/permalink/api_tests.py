@@ -26,6 +26,7 @@ from superset import db
 from superset.commands.dashboard.exceptions import (
     DashboardAccessDeniedError,  # noqa: F401
 )
+from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import KeyValueResource
 from superset.key_value.utils import decode_permalink_id
@@ -170,3 +171,44 @@ def test_get_access_denied_keeps_generic_message(
     id_ = decode_permalink_id(key, permalink_salt)
     db.session.query(KeyValueEntry).filter_by(id=id_).delete()
     db.session.commit()
+
+
+def _set_dashboard_archived(dashboard_id: int, archived: bool) -> None:
+    dashboard = (
+        db.session.query(Dashboard)
+        .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
+        .filter(Dashboard.id == dashboard_id)
+        .one()
+    )
+    if archived:
+        dashboard.soft_delete()
+    else:
+        dashboard.restore()
+    db.session.commit()
+
+
+def test_get_archived_dashboard_returns_404(
+    standalone_dashboard_id: int, permalink_salt: str, test_client, login_as_admin
+) -> None:
+    """
+    A permalink to an archived dashboard is not found rather than a server
+    error, and resolves again once the dashboard is restored.
+    """
+    key = test_client.post(
+        f"api/v1/dashboard/{standalone_dashboard_id}/permalink", json=STATE
+    ).json["key"]
+    try:
+        _set_dashboard_archived(standalone_dashboard_id, archived=True)
+        resp = test_client.get(f"api/v1/dashboard/permalink/{key}")
+        assert resp.status_code == 404
+        assert resp.json["message"] == "Dashboard not found."
+
+        _set_dashboard_archived(standalone_dashboard_id, archived=False)
+        resp = test_client.get(f"api/v1/dashboard/permalink/{key}")
+        assert resp.status_code == 200
+        assert resp.json["state"] == STATE
+    finally:
+        _set_dashboard_archived(standalone_dashboard_id, archived=False)
+        id_ = decode_permalink_id(key, permalink_salt)
+        db.session.query(KeyValueEntry).filter_by(id=id_).delete()
+        db.session.commit()
