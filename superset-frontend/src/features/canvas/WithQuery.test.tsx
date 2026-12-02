@@ -55,6 +55,32 @@ test('shows the query that ran from the chart menu', async () => {
   fetchMock.removeRoutes();
 });
 
+test('shows a semantic view request as is, without reading a dataset', async () => {
+  // ViewQuery would read "4" as a dataset id and reformat the provider's
+  // request in that dataset's dialect.
+  fetchMock.get('glob:*/api/v1/dataset/*', 500);
+  fetchMock.post('glob:*/api/v1/sqllab/format_sql/', 500);
+  render(
+    <WithQuery
+      query={'-- sql\nSELECT "Region" FROM sales'}
+      language="sql"
+      datasource="4__semantic_view"
+    >
+      <div>chart</div>
+    </WithQuery>,
+    { useRedux: true, useRouter: true },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
+  await userEvent.click(await screen.findByText('View query'));
+
+  const dialog = await screen.findByRole('dialog');
+  await waitFor(() => expect(dialog).toHaveTextContent('"Region"'));
+  expect(screen.getByRole('button', { name: /Copy/ })).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  fetchMock.removeRoutes();
+});
+
 test('offers nothing when the user may not see the query', () => {
   render(
     <WithQuery>

@@ -240,6 +240,18 @@ def _filter_error(ex: ValidationError) -> str:
     return f"The chart's {where} is not valid: {first['msg']}"
 
 
+def temporal_columns(datasource: Any) -> set[str]:
+    """The names of the source's temporal columns: a dataset's ``dttm_cols``,
+    or the typed dimensions of a semantic view, which has none."""
+    if (temporal := getattr(datasource, "dttm_cols", None)) is not None:
+        return {str(name) for name in temporal}
+    return {
+        str(column.column_name)
+        for column in getattr(datasource, "columns", None) or []
+        if getattr(column, "is_dttm", False)
+    }
+
+
 def run_binding(
     binding: dict[str, Any],
     runtime_filters: list[RuntimeFilter] | None = None,
@@ -254,28 +266,33 @@ def run_binding(
     """
     from superset.charts.schemas import ChartDataQueryContextSchema
     from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_context_factory import QueryContextFactory
 
     payload = query_context_payload(binding, runtime_filters)
-    query_context = ChartDataQueryContextSchema().load(payload)
+    schema = ChartDataQueryContextSchema()
+    # Refuse a semantic view before its provider is asked for metadata, as
+    # the chart data API does.
+    schema.query_context_factory = QueryContextFactory(
+        authorize_semantic_before_metadata=True
+    )
+    query_context = schema.load(payload)
     command = ChartDataCommand(query_context)
     command.validate()
+    noun = source.noun if (source := source_of(binding)) else "dataset"
     # The pipeline runs a time range on any column: on a text column it
     # compares as text and quietly matches nothing.
-    temporal = getattr(query_context.datasource, "dttm_cols", None)
-    if temporal is not None and (
-        not_temporal := sorted(
-            {
-                str(query_filter["col"])
-                for query_filter in payload["queries"][0]["filters"]
-                if query_filter["op"] == "TEMPORAL_RANGE"
-                and query_filter["col"] not in temporal
-            }
-        )
+    if not_temporal := sorted(
+        {
+            str(query_filter["col"])
+            for query_filter in payload["queries"][0]["filters"]
+            if query_filter["op"] == "TEMPORAL_RANGE"
+        }
+        - temporal_columns(query_context.datasource)
     ):
         raise QueryObjectValidationError(
             "A time range filters on "
             + ", ".join(not_temporal)
-            + ", which is not a temporal column of the dataset"
+            + f", which is not a temporal column of the {noun}"
         )
     result = command.run()["queries"][0]
     # The query pipeline drops a filter on a column the source doesn't have
@@ -283,7 +300,6 @@ def run_binding(
     if rejected := [
         str(rejected["column"]) for rejected in result.get("rejected_filters") or []
     ]:
-        noun = source.noun if (source := source_of(binding)) else "dataset"
         raise QueryObjectValidationError(
             f"The {noun} has no column "
             + ", ".join(sorted(set(rejected)))

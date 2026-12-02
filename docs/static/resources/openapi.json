@@ -18591,15 +18591,33 @@
                 "properties": {
                   "runtime_filters": {
                     "items": {
-                      "oneOf": [
+                      "allOf": [
                         {
-                          "required": [
-                            "values"
+                          "oneOf": [
+                            {
+                              "required": [
+                                "datasetId"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "semanticViewId"
+                              ]
+                            }
                           ]
                         },
                         {
-                          "required": [
-                            "timeRange"
+                          "oneOf": [
+                            {
+                              "required": [
+                                "values"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "timeRange"
+                              ]
+                            }
                           ]
                         }
                       ],
@@ -18622,7 +18640,6 @@
                         }
                       },
                       "required": [
-                        "datasetId",
                         "column"
                       ],
                       "type": "object"
