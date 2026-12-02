@@ -174,7 +174,7 @@ class ChartFilter(BaseFilter):  # pylint: disable=too-few-public-methods
 
         if (
             security_manager.can_access_all_datasources()
-            or security_manager.can_access_all_charts()
+            or security_manager.can_view_all_charts()
         ):
             return query
 
