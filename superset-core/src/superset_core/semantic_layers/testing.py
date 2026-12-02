@@ -24,6 +24,7 @@ provider SDK itself does not require pytest.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from itertools import count
 from typing import NoReturn, TypeAlias, TypeVar
 from unittest.mock import create_autospec, MagicMock
 
@@ -280,7 +281,7 @@ class SemanticProviderConformance:
             # A valid duration the catalog does not declare for this member.
             extra: Grain = next(
                 grain
-                for grain in (Grain("Forged", f"P{days}D") for days in range(13, 400))
+                for grain in (Grain("Forged", f"P{days}D") for days in count(13))
                 if grain not in catalog.grains
             )
             forged = DimensionSelection(
