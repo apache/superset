@@ -102,4 +102,18 @@ export interface CanvasRendererProps extends canvasApi.CanvasWidgetProps {
    * in which case there is nothing for the child to clear.
    */
   renderGrid: (options?: { chromeAbove?: boolean }) => ReactNode;
+  /**
+   * Hand this widget's menu commands something only the renderer has, such
+   * as its chart instance for an image export. A command run from the
+   * widget's menu receives the latest value as {@link WidgetMenuContext}'s
+   * `value`. Call it again to replace the value, or with `undefined` to
+   * clear it.
+   */
+  setMenuContext: (value: unknown) => void;
+}
+
+/** What a command run from a widget's menu receives, plus the host's own. */
+export interface WidgetMenuContext extends canvasApi.WidgetMenuContext {
+  /** What the renderer last passed to `setMenuContext`, if anything. */
+  value?: unknown;
 }

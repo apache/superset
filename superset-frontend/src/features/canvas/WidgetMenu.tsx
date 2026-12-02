@@ -25,7 +25,6 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import type { canvas as canvasApi } from '@apache-superset/core';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { logging } from '@apache-superset/core/utils';
@@ -41,6 +40,7 @@ import type { SupportedLanguage } from '@superset-ui/core/components/CodeSyntaxH
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
 import { commands, useMenu } from 'src/core';
 import { WIDGET_MENU_LOCATION } from 'src/core/canvas';
+import type { WidgetMenuContext } from 'src/core/canvas/types';
 import { CanvasWidgetChromeContext } from './widgetChrome';
 
 /** The query a data widget's rows came from, as the server ran it. */
@@ -206,7 +206,7 @@ export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
 
 export interface HostedWidgetMenuProps {
   /** The widget, without the renderer's value; see `WidgetMenuContext`. */
-  widget: Omit<canvasApi.WidgetMenuContext, 'value'>;
+  widget: Omit<WidgetMenuContext, 'value'>;
   /** Containers get no menu; the widgets in them have their own. */
   container: boolean;
   /** The renderer's latest `setMenuContext` value. */
@@ -228,7 +228,7 @@ export function HostedWidgetMenu({
   const [query, setQuery] = useState<WidgetQuery>();
   const groups = useExtensionItems(container ? undefined : widget.widgetType);
   const run = (command: string) => {
-    const context: canvasApi.WidgetMenuContext = {
+    const context: WidgetMenuContext = {
       ...widget,
       value: getValue(),
     };

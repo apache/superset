@@ -101,14 +101,6 @@ export interface CanvasWidgetProps {
    * data when it changes. Stays 0 for nodes exempt from refresh.
    */
   refreshKey: number;
-  /**
-   * Hand this widget's menu commands something only the renderer has, such
-   * as its chart instance for an image export. A command run from the
-   * widget's menu receives the latest value as {@link WidgetMenuContext}'s
-   * `value`. Call it again to replace the value, or with `undefined` to
-   * clear it.
-   */
-  setMenuContext: (value: unknown) => void;
 }
 
 /**
@@ -126,7 +118,7 @@ export interface CanvasWidgetProps {
  * ```typescript
  * commands.registerCommand(
  *   { id: 'acme.kpi.copy', title: 'Copy value' },
- *   (widget: canvas.WidgetMenuContext) => copy(widget.value),
+ *   (widget: canvas.WidgetMenuContext) => copy(values.get(widget.nodeId)),
  * );
  * menus.registerMenuItem(
  *   { view: 'extensions.acme.kpi.kpi', command: 'acme.kpi.copy' },
@@ -150,8 +142,6 @@ export interface WidgetMenuContext {
   filters: FilterValue[];
   /** Values of the cross-filter sources whose scope includes this node. */
   crossFilters: FilterValue[];
-  /** What the renderer last passed to `setMenuContext`, if anything. */
-  value?: unknown;
 }
 
 /**

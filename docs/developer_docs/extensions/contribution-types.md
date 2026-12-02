@@ -286,15 +286,20 @@ menus.registerMenuItem(
 
 #### Canvas widget menu
 
-Each widget on a canvas has a menu at its top right (behind the `CANVAS` feature flag). Register an item at `canvas.WIDGET_MENU_LOCATION` whose `view` is the widget type it is for, or `*` for every widget that isn't a container. The command receives a `canvas.WidgetMenuContext`: the canvas and placement ids, the widget's type and props, the filter values that reach it, and `value`, whatever the widget's renderer last passed to its `setMenuContext` prop.
+Each widget on a canvas has a menu at its top right (behind the `CANVAS` feature flag). Register an item at `canvas.WIDGET_MENU_LOCATION` whose `view` is the widget type it is for, or `*` for every widget that isn't a container. The item's label is its command's `title`. The menu only appears once it has an item to show, and not while the canvas is being edited.
+
+Unlike the overflow menus above, the command is handed its context as an argument: a `canvas.WidgetMenuContext` with the canvas and placement ids, the widget's type and props, and the filter values that reach it. This menu repeats once per widget, like the per-row locations under [Views](#views), so there is no "current" widget for the `canvas` namespace to report; the one thing the command cannot work out for itself is which widget it was run from. A renderer that wants to hand its own commands more than that, say a chart instance, can keep it keyed by `nodeId` and look it up when the command runs.
 
 ```typescript
 import { canvas, commands, menus } from '@apache-superset/core';
 
+// The renderer keeps its latest value here, keyed by `nodeId`.
+const values = new Map<string, number>();
+
 commands.registerCommand(
   { id: 'acme.kpi.copy', title: 'Copy value' },
   (widget: canvas.WidgetMenuContext) =>
-    navigator.clipboard.writeText(String(widget.value)),
+    navigator.clipboard.writeText(String(values.get(widget.nodeId))),
 );
 
 menus.registerMenuItem(
