@@ -758,3 +758,136 @@ test.each([
   expect(updated.slice?.editors).toEqual([8]);
   expect(updated.sliceName).toBe('Renamed');
 });
+
+// Sort by on a semantic view may name only a metric on the chart. Removing that
+// metric from the chart clears the sort visibly, instead of leaving a value the
+// provider will refuse.
+const SORT_METRICS = [
+  { metric_name: 'orders', expression: 'orders' },
+  { metric_name: 'large_orders', expression: 'large_orders' },
+  { metric_name: 'revenue', expression: 'revenue' },
+];
+
+function sortByState(
+  type: DatasourceType,
+  formData: Record<string, unknown>,
+): ExploreState {
+  const form_data = {
+    datasource: `7__${type}`,
+    viz_type: VizType.Table,
+    ...formData,
+  } as unknown as QueryFormData;
+  const datasource = {
+    id: 7,
+    type,
+    columns: [{ column_name: 'customer' }],
+    metrics: SORT_METRICS,
+  } as unknown as ExploreState['datasource'];
+  const panelState = { controls: {}, form_data, datasource };
+  const build = (config: ControlConfig, value: unknown) =>
+    getControlStateFromControlConfig(
+      config,
+      panelState,
+      value as Parameters<typeof getControlStateFromControlConfig>[2],
+    )!;
+  return {
+    form_data,
+    datasource,
+    controls: {
+      metrics: build(
+        sharedControls.metrics as unknown as ControlConfig,
+        form_data.metrics,
+      ),
+      percent_metrics: build(
+        sharedControls.metrics as unknown as ControlConfig,
+        form_data.percent_metrics,
+      ),
+      timeseries_limit_metric: build(
+        sharedControls.timeseries_limit_metric as unknown as ControlConfig,
+        form_data.timeseries_limit_metric,
+      ),
+    },
+  } as ExploreState;
+}
+
+const removeMetric = (state: ExploreState, metrics: string[]) =>
+  exploreReducer(
+    state,
+    setControlValue('metrics', metrics) as Parameters<typeof exploreReducer>[1],
+  );
+
+test('removing the sorted metric from a semantic-view chart clears Sort by', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = removeMetric(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBeNull();
+  expect(after.controls.timeseries_limit_metric.value).toBeNull();
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+  expect(
+    (
+      after.controls.timeseries_limit_metric.savedMetrics as {
+        metric_name: string;
+      }[]
+    ).map(m => m.metric_name),
+  ).toEqual(['large_orders']);
+});
+
+test('Sort by stays when the removed metric is still on the chart elsewhere', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    percent_metrics: ['orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = removeMetric(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});
+
+test('Sort by stays when a different metric is removed', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = removeMetric(state, ['orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+});
+
+test('a saved semantic-view sort by a metric not on the chart is flagged and kept', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'revenue'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  expect(state.controls.timeseries_limit_metric.value).toBe('orders');
+  expect(state.controls.timeseries_limit_metric.validationErrors).toEqual([
+    "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it.",
+  ]);
+
+  // Editing an unrelated metric does not rewrite the stale sort either.
+  const after = removeMetric(state, ['large_orders']);
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toHaveLength(
+    1,
+  );
+});
+
+test('removing the sorted metric on a dataset keeps Sort by', () => {
+  const state = sortByState(DatasourceType.Table, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = removeMetric(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.value).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});

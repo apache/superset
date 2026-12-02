@@ -333,6 +333,13 @@ export interface BaseControlConfig<
    */
   validationDependencies?: string[];
   /**
+   * For a Sort by control: the controls that hold the chart's metrics. On a
+   * semantic view, Sort by offers only those metrics, and removing the sorted
+   * metric from them clears the sort. Set it with `sortBySelectedMetrics`, which
+   * also lists them in `validationDependencies`.
+   */
+  selectedMetricControls?: string[];
+  /**
    * Add additional props to chart control.
    */
   shouldMapStateToProps?: (

@@ -429,6 +429,22 @@ Providers must deploy against a compatible core version before importing the
 new enum member. Older providers remain valid with an empty feature set; their
 Table pagination controls stay disabled until they explicitly opt in.
 
+## Sorting by metrics on the chart
+
+On every semantic view, Explore's **Sort by** controls offer only the metrics
+already on the chart, and AG Grid Table's raw-mode **Ordering** offers only the
+selected columns (as the Table chart does). Asking a provider for an extra
+metric just to sort by it can change which rows come back, for example when the
+provider combines metrics with a full outer join. A saved chart whose Sort by
+names a metric no longer on the chart is not rewritten when it opens. Instead,
+the control shows an error until the author picks a metric on the chart or
+clears the sort. Removing the sorted metric from the chart clears Sort by.
+There is no `SemanticViewFeature` for sorting by other metrics yet, so this is
+the default for every provider. A future opt-in feature would relax it for a
+provider that can sort by an unselected metric without changing the rows.
+Providers should still refuse such a sort from API callers. Ordinary SQL
+datasets keep their existing options.
+
 ## Semantic result containment caching
 
 Superset containment caching is experimental and off by default. A provider must

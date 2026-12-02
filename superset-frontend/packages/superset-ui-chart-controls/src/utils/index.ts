@@ -34,5 +34,6 @@ export * from './colorControls';
 export * from './metricColumnFilter';
 export * from './buildSortMetricOrderby';
 export * from './isServerPaginationUnsupported';
+export * from './semanticViewSortMetrics';
 export * from './headerGroups';
 export * from './omitDormantTimeGrain';
