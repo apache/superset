@@ -371,6 +371,7 @@
     "jspdf": "^4.2.0",
     "minimatch": "^11.0.1",
     "nwsapi": "^2.2.24",
+    "tar": "^8.0.2",
     "texture-compressor": {
       "image-size": "^2.0.3"
     },
