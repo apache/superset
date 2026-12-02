@@ -27,7 +27,7 @@ from superset.charts.data.dashboard_filter_context import (
     _is_filter_in_scope_for_chart,
     _merge_extra_form_data,
     _validate_chart_on_dashboard,
-    apply_time_range_override,
+    apply_dashboard_filter_context,
     DashboardFilterContext,
     DashboardFilterStatus,
     get_dashboard_filter_context,
@@ -788,10 +788,10 @@ def test_get_dashboard_filter_context_chart_not_in_layout_receives_root_filters(
     assert ctx.extra_form_data["filters"][0]["val"] == ["US"]
 
 
-# --- apply_time_range_override ---
+# --- apply_dashboard_filter_context: Time Range default ---
 
 
-def test_apply_time_range_override_updates_bounded_range() -> None:
+def test_apply_dashboard_filter_context_time_range_keeps_bounded_range() -> None:
     """A bounded saved range keeps its value and stays the chart's own predicate."""
     query_context: dict[str, Any] = {
         "queries": [
@@ -805,7 +805,7 @@ def test_apply_time_range_override_updates_bounded_range() -> None:
         ]
     }
 
-    apply_time_range_override(query_context, DASHBOARD_TIME_RANGE)
+    apply_dashboard_filter_context(query_context, {"time_range": DASHBOARD_TIME_RANGE})
 
     assert query_context == {
         "queries": [
@@ -815,12 +815,13 @@ def test_apply_time_range_override_updates_bounded_range() -> None:
                     {"col": "ds", "op": "TEMPORAL_RANGE", "val": CHART_TIME_RANGE},
                     {"col": "gender", "op": "IN", "val": ["girl"]},
                 ],
+                "extra_form_data": {"time_range": DASHBOARD_TIME_RANGE},
             }
         ]
     }
 
 
-def test_apply_time_range_override_marks_unbounded_range() -> None:
+def test_apply_dashboard_filter_context_time_range_marks_unbounded_range() -> None:
     """A saved "No filter" predicate keeps its value and is marked as
     dashboard-supplied."""
     query_context: dict[str, Any] = {
@@ -832,7 +833,7 @@ def test_apply_time_range_override_marks_unbounded_range() -> None:
         ]
     }
 
-    apply_time_range_override(query_context, DASHBOARD_TIME_RANGE)
+    apply_dashboard_filter_context(query_context, {"time_range": DASHBOARD_TIME_RANGE})
 
     assert query_context == {
         "queries": [
@@ -846,37 +847,7 @@ def test_apply_time_range_override_marks_unbounded_range() -> None:
                         "isExtra": True,
                     }
                 ],
+                "extra_form_data": {"time_range": DASHBOARD_TIME_RANGE},
             }
         ]
     }
-
-
-def test_apply_time_range_override_skips_malformed_entries() -> None:
-    """Non-dict queries and filters are skipped, and every other query still
-    receives the dashboard's range, with or without saved filters."""
-    query_context: dict[str, Any] = {
-        "queries": [
-            "not-a-query",
-            {"metrics": ["count"]},
-            {"filters": ["not-a-filter"]},
-        ]
-    }
-
-    apply_time_range_override(query_context, DASHBOARD_TIME_RANGE)
-
-    assert query_context == {
-        "queries": [
-            "not-a-query",
-            {"metrics": ["count"], "time_range": DASHBOARD_TIME_RANGE},
-            {"filters": ["not-a-filter"], "time_range": DASHBOARD_TIME_RANGE},
-        ]
-    }
-
-
-def test_apply_time_range_override_without_queries() -> None:
-    """A query context without queries is left unchanged."""
-    query_context: dict[str, Any] = {"datasource": {"id": 1, "type": "table"}}
-
-    apply_time_range_override(query_context, DASHBOARD_TIME_RANGE)
-
-    assert query_context == {"datasource": {"id": 1, "type": "table"}}

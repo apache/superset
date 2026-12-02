@@ -35,7 +35,7 @@ from superset.semantic_layers.access import (
 )
 from superset.utils import json
 from superset.utils.core import error_msg_from_exception, QueryObjectFilterClause
-from superset.views.utils import get_dashboard_extra_filters_and_time_range
+from superset.views.utils import get_dashboard_extra_filters_and_overrides
 
 
 class ChartWarmUpCacheCommand(BaseCommand):
@@ -51,25 +51,28 @@ class ChartWarmUpCacheCommand(BaseCommand):
 
     def _get_dashboard_filters(
         self, chart_id: int
-    ) -> tuple[list[dict[str, Any]], Optional[str]]:
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """
-        Retrieve dashboard filters and the dashboard's native Time Range default.
+        Retrieve dashboard filters and the dashboard's native overrides.
 
-        Explicit ``extra_filters`` leave the chart's saved time range unchanged.
+        Explicit ``extra_filters`` leave the chart's saved time settings unchanged.
         """
         if not self._dashboard_id:
-            return [], None
+            return [], {}
 
         if self._extra_filters:
-            return json.loads(self._extra_filters), None
+            return json.loads(self._extra_filters), {}
 
-        return get_dashboard_extra_filters_and_time_range(chart_id, self._dashboard_id)
+        return get_dashboard_extra_filters_and_overrides(chart_id, self._dashboard_id)
 
     def _warm_up_non_legacy_cache(self, chart: Slice) -> tuple[Any, Any]:
         """Warm up cache for non-legacy visualizations."""
-        dashboard_filters, time_range_override = self._get_dashboard_filters(chart.id)
-        # Apply the Time Range default before the factory derives each query's bounds.
-        query_context = chart.get_query_context(time_range_override=time_range_override)
+        dashboard_filters, dashboard_overrides = self._get_dashboard_filters(chart.id)
+        # Apply the Time Range, Time Grain and Time Column defaults before the
+        # factory derives each query's bounds and time column. Filter clauses
+        # are prepended below, ahead of the chart's saved filters, as the
+        # dashboard sends them.
+        query_context = chart.get_query_context(dashboard_overrides=dashboard_overrides)
 
         if not query_context:
             raise ChartInvalidError(

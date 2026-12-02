@@ -3171,6 +3171,96 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         assert chart_data_response.status_code == 200
         assert chart_data_response.json["result"][0]["is_cached"] is True
 
+    @parameterized.expand(
+        [
+            ({"time_grain_sqla": "P1Y"},),  # Time Grain default
+            ({"granularity_sqla": "ds"},),  # Time Column default
+            ({"time_grain_sqla": "P1Y", "granularity_sqla": "ds"},),  # both
+        ]
+    )
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_warm_up_cache_native_time_grain_and_column_defaults_hit_browser_query_cache(  # noqa: E501
+        self, dashboard_defaults: dict[str, str]
+    ) -> None:
+        self.login(ADMIN_USERNAME)
+        chart = self.get_slice("Pivot Table v2")
+        dashboard = self.get_dash_by_slug("births")
+
+        # A chart with a temporal x-axis, saved with a daily grain and no Time
+        # Column of its own
+        saved_query_context = json.loads(chart.query_context)
+        for query in saved_query_context["queries"]:
+            query["columns"] = [
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": "ds",
+                    "label": "ds",
+                    "expressionType": "SQL",
+                    "timeGrain": "P1D",
+                },
+                "gender",
+            ]
+            query["extras"] = {"time_grain_sqla": "P1D"}
+        chart.query_context = json.dumps(saved_query_context)
+
+        native_filters = {
+            "time_grain_sqla": {
+                "id": "NATIVE_FILTER-time_grain",
+                "name": "Time grain",
+                "filterType": "filter_timegrain",
+            },
+            "granularity_sqla": {
+                "id": "NATIVE_FILTER-time_column",
+                "name": "Time column",
+                "filterType": "filter_timecolumn",
+            },
+        }
+        metadata = json.loads(dashboard.json_metadata or "{}")
+        metadata["native_filter_configuration"] = [
+            {
+                **native_filters[key],
+                "type": "NATIVE_FILTER",
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "targets": [{"datasetId": chart.datasource_id}],
+                "defaultDataMask": {
+                    "extraFormData": {key: value},
+                    "filterState": {"value": [value]},
+                },
+                "controlValues": {},
+            }
+            for key, value in dashboard_defaults.items()
+        ]
+        dashboard.json_metadata = json.dumps(metadata)
+        db.session.commit()
+
+        warm_up_response = self.client.put(
+            "/api/v1/chart/warm_up_cache",
+            json={"chart_id": chart.id, "dashboard_id": dashboard.id},
+        )
+        assert warm_up_response.status_code == 200
+        assert warm_up_response.json["result"] == [
+            {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
+        ]
+
+        # The dashboard's initial load sends the Time Grain default in extras
+        # and on the x-axis, and the Time Column default as the granularity.
+        browser_query_context = json.loads(chart.query_context)
+        browser_query_context["force"] = False
+        browser_query_context["form_data"] = {"extra_form_data": dashboard_defaults}
+        for query in browser_query_context["queries"]:
+            if time_grain := dashboard_defaults.get("time_grain_sqla"):
+                query["extras"] = {"time_grain_sqla": time_grain}
+                query["columns"][0]["timeGrain"] = time_grain
+            if time_column := dashboard_defaults.get("granularity_sqla"):
+                query["granularity"] = time_column
+
+        chart_data_response = self.client.post(
+            "/api/v1/chart/data",
+            json=browser_query_context,
+        )
+        assert chart_data_response.status_code == 200
+        assert chart_data_response.json["result"][0]["is_cached"] is True
+
     def test_warm_up_cache_chart_id_required(self):
         self.login(ADMIN_USERNAME)
         rv = self.client.put("/api/v1/chart/warm_up_cache", json={"dashboard_id": 1})

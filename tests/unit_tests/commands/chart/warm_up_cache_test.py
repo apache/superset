@@ -23,7 +23,7 @@ from superset.models.slice import Slice
 from superset.utils import json
 
 DASHBOARD_FILTERS = (
-    "superset.commands.chart.warm_up_cache.get_dashboard_extra_filters_and_time_range"
+    "superset.commands.chart.warm_up_cache.get_dashboard_extra_filters_and_overrides"
 )
 
 
@@ -46,7 +46,7 @@ def test_warmup_filters_cannot_reintroduce_private_literal_mode(
     chart = Slice(id=123, slice_name="Countries")
     with (
         patch.object(chart, "get_query_context", return_value=context),
-        patch(DASHBOARD_FILTERS, return_value=([predicate, ordinary], None)),
+        patch(DASHBOARD_FILTERS, return_value=([predicate, ordinary], {})),
         patch("superset.commands.chart.warm_up_cache.ChartDataCommand") as command,
     ):
         command.return_value.run.return_value = {"queries": []}
@@ -74,7 +74,7 @@ def test_prepends_dashboard_filters_to_non_legacy_chart(
     # Setup: Mock dashboard filters response
     legacy_filter = {"col": "region", "op": "in", "val": ["Americas"]}
     native_filter = {"col": "country", "op": "IN", "val": ["USA", "France"]}
-    mock_get_dashboard_filters.return_value = ([legacy_filter, native_filter], None)
+    mock_get_dashboard_filters.return_value = ([legacy_filter, native_filter], {})
 
     # Create a chart with non-legacy viz type
     chart = Slice(
@@ -111,7 +111,7 @@ def test_prepends_dashboard_filters_to_non_legacy_chart(
         ]
         assert mock_query.filter[2] is chart_filter
 
-        # VALIDATE: get_dashboard_extra_filters_and_time_range was called correctly
+        # VALIDATE: get_dashboard_extra_filters_and_overrides was called correctly
         mock_get_dashboard_filters.assert_called_once_with(123, 42)
 
         # VALIDATE: force flag was set
@@ -123,15 +123,17 @@ def test_prepends_dashboard_filters_to_non_legacy_chart(
 
 @patch(DASHBOARD_FILTERS)
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
-def test_passes_dashboard_time_range_to_query_context(
+def test_passes_dashboard_overrides_to_query_context(
     mock_chart_data_command, mock_get_dashboard_filters
 ):
-    """Verify the dashboard's Time Range default is used to build the query context"""
+    """Verify the dashboard's native overrides are used to build the query context"""
     native_filter = {"col": "gender", "op": "IN", "val": ["girl"]}
-    mock_get_dashboard_filters.return_value = (
-        [native_filter],
-        "2021-01-01 : 2022-01-01",
-    )
+    dashboard_overrides = {
+        "time_range": "2021-01-01 : 2022-01-01",
+        "time_grain_sqla": "P1Y",
+        "granularity_sqla": "other_ds",
+    }
+    mock_get_dashboard_filters.return_value = ([native_filter], dashboard_overrides)
 
     chart = Slice(
         id=134,
@@ -155,10 +157,11 @@ def test_passes_dashboard_time_range_to_query_context(
 
         result = ChartWarmUpCacheCommand(chart, 42, None).run()
 
-        # VALIDATE: The Time Range default reaches the query context builder
+        # VALIDATE: The Time Range, Time Grain and Time Column defaults reach
+        # the query context builder
         mock_get_dashboard_filters.assert_called_once_with(134, 42)
         mock_get_query_context.assert_called_once_with(
-            time_range_override="2021-01-01 : 2022-01-01"
+            dashboard_overrides=dashboard_overrides
         )
 
         # VALIDATE: Dashboard filter clauses are still applied
@@ -201,8 +204,8 @@ def test_no_filters_applied_without_dashboard_id(mock_chart_data_command):
             {"col": "existing", "op": "==", "val": "filter"}
         ], "Existing filters should be unchanged"
 
-        # VALIDATE: Without a dashboard, the chart's saved time range is kept
-        mock_get_query_context.assert_called_once_with(time_range_override=None)
+        # VALIDATE: Without a dashboard, the chart's saved time settings are kept
+        mock_get_query_context.assert_called_once_with(dashboard_overrides={})
 
 
 @patch(DASHBOARD_FILTERS)
@@ -235,7 +238,7 @@ def test_extra_filters_parameter_takes_precedence(
         extra_filters_json = '[{"col": "state", "op": "==", "val": "CA"}]'
         ChartWarmUpCacheCommand(chart, 42, extra_filters_json).run()
 
-        # VALIDATE: get_dashboard_extra_filters_and_time_range should NOT be called
+        # VALIDATE: get_dashboard_extra_filters_and_overrides should NOT be called
         mock_get_dashboard_filters.assert_not_called()
 
         # VALIDATE: extra_filters were parsed, marked as isExtra and applied
@@ -247,8 +250,8 @@ def test_extra_filters_parameter_takes_precedence(
             "isExtra": True,
         }
 
-        # VALIDATE: Explicit extra_filters keep the chart's saved time range
-        mock_get_query_context.assert_called_once_with(time_range_override=None)
+        # VALIDATE: Explicit extra_filters keep the chart's saved time settings
+        mock_get_query_context.assert_called_once_with(dashboard_overrides={})
 
 
 @patch(DASHBOARD_FILTERS)
@@ -259,7 +262,7 @@ def test_handles_multiple_queries_in_query_context(
     """Verify filters are added to ALL queries in the query context"""
     mock_get_dashboard_filters.return_value = (
         [{"col": "country", "op": "==", "val": "USA"}],
-        None,
+        {},
     )
 
     chart = Slice(
@@ -301,8 +304,8 @@ def test_handles_empty_dashboard_filters(
     mock_chart_data_command, mock_get_dashboard_filters
 ):
     """Verify graceful handling when dashboard has no filters configured"""
-    # get_dashboard_extra_filters_and_time_range returns no filters or time range
-    mock_get_dashboard_filters.return_value = ([], None)
+    # get_dashboard_extra_filters_and_overrides returns no filters or overrides
+    mock_get_dashboard_filters.return_value = ([], {})
 
     chart = Slice(
         id=127,
@@ -329,7 +332,7 @@ def test_handles_empty_dashboard_filters(
             "No filters should be added when dashboard has no filters"
         )
         assert mock_get_dashboard_filters.called, (
-            "Should still call get_dashboard_extra_filters_and_time_range"
+            "Should still call get_dashboard_extra_filters_and_overrides"
         )
 
 
