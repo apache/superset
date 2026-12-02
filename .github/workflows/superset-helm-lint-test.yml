@@ -5,6 +5,7 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - "helm/**"
+      - ".github/workflows/superset-helm-lint-test.yml"
 
 permissions:
   contents: read
@@ -22,7 +23,7 @@ jobs:
   lint-test:
     runs-on: ubuntu-slim
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
         with:
           expand-composite-actions: true
 
@@ -42,6 +43,13 @@ jobs:
         uses: $/.github/actions/setup-backend/
         with:
           install-superset: "false"
+
+      # chart-testing-action v2.9.0 bundles the cosign installer, whose setup
+      # script calls envsubst. The ubuntu-slim runner image does not ship it,
+      # so the action's setup step exits 127 before any chart is linted.
+      # gettext-base provides envsubst.
+      - name: Install envsubst (gettext) for chart-testing-action
+        run: sudo apt-get update && sudo apt-get install -y gettext-base
 
       - name: Set up chart-testing
         uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
