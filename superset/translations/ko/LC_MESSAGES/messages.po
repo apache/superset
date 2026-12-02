@@ -3001,7 +3001,7 @@ msgid "Alerts"
 msgstr "경고"
 
 msgid "Alerts & Reports"
-msgstr "경고 및 리포트"
+msgstr "알림 및 리포트"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21127,7 +21127,7 @@ msgid "Query B"
 msgstr "Query 공유"
 
 msgid "Query History"
-msgstr "Query 실행 이력"
+msgstr "쿼리 기록"
 
 #, fuzzy
 msgid "Query State"
@@ -21142,7 +21142,7 @@ msgid "Query does not exist"
 msgstr "차트가 존재하지 않습니다"
 
 msgid "Query history"
-msgstr "Query 실행 이력"
+msgstr "쿼리 기록"
 
 #, fuzzy
 msgid "Query imported"
@@ -22926,7 +22926,7 @@ msgid "SQL expression"
 msgstr "SQL 표현식"
 
 msgid "SQL query"
-msgstr "Query 저장"
+msgstr "SQL 쿼리"
 
 #, fuzzy
 msgid "SQL was formatted"
@@ -23221,7 +23221,7 @@ msgid "Saved"
 msgstr "저장"
 
 msgid "Saved Queries"
-msgstr "저장된 Query"
+msgstr "저장된 쿼리"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23236,7 +23236,7 @@ msgid "Saved metric"
 msgstr "저장된 Query"
 
 msgid "Saved queries"
-msgstr "저장된 Query"
+msgstr "저장된 쿼리"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
