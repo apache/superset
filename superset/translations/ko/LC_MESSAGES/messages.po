@@ -950,7 +950,7 @@ msgid "2D"
 msgstr "2D"
 
 msgid "3 letter code of the country"
-msgstr "국가 3자리 코드"
+msgstr "국가의 3글자 코드"
 
 msgid "3 years"
 msgstr "3년"
@@ -1167,7 +1167,7 @@ msgid "A database with the same name already exists."
 msgstr "같은 이름의 데이터베이스가 이미 있습니다."
 
 msgid "A date is required when using custom date shift"
-msgstr "사용자 지정 날짜로 이동하려면 날짜를 입력해야 합니다"
+msgstr "사용자 지정 날짜 이동을 사용하려면 날짜를 입력해야 합니다"
 
 msgid "A description for your dashboard"
 msgstr "대시보드에 대한 설명"
@@ -2191,7 +2191,7 @@ msgid "Allowed e-mail domains"
 msgstr "허용된 이메일 도메인"
 
 msgid "Alphabetical"
-msgstr "알파벳 순"
+msgstr "알파벳순"
 
 msgid "Already at this version"
 msgstr "이미 이 버전입니다"
@@ -2384,7 +2384,7 @@ msgstr "데이터셋 데이터 소스 값을 가져오는 중 오류가 발생�
 
 #, python-format
 msgid "An error occurred while fetching dataset editor values: %s"
-msgstr "데이터셋 편집자 값을 가져오는 중 오류가 발생했습니다: %s"
+msgstr "데이터셋 편집자 목록을 가져오는 중 오류가 발생했습니다: %s"
 
 # Machine-corrected via repair_i18n.py (claude-sonnet-4-6) [restored
 # placeholder]
@@ -3846,10 +3846,10 @@ msgstr ""
 " 작동하지 않을 수 있습니다."
 
 msgid "Changing this task is forbidden"
-msgstr "이 작업은 변경할 수 없습니다"
+msgstr "이 작업을 변경할 권한이 없습니다"
 
 msgid "Changing this theme is forbidden"
-msgstr "이 테마는 변경할 수 없습니다"
+msgstr "이 테마를 변경할 권한이 없습니다"
 
 msgid "Changing this widget is forbidden."
 msgstr ""
@@ -5379,10 +5379,10 @@ msgid "Custom SQL fields cannot contain sub-queries."
 msgstr "커스텀 SQL 필드는 하위 쿼리를 포함할 수 없습니다."
 
 msgid "Custom color palettes"
-msgstr "커스텀 색상 팔레트"
+msgstr "사용자 지정 색상 팔레트"
 
 msgid "Custom column name (leave blank for default)"
-msgstr "커스텀 열 이름 (기본값으로 사용하려면 비워두세요)"
+msgstr "사용자 지정 열 이름 (기본값으로 사용하려면 비워두세요)"
 
 msgid ""
 "Custom column values are not supported here. Select a saved dimension to "
@@ -5396,7 +5396,7 @@ msgid "Custom date"
 msgstr "사용자 지정 날짜"
 
 msgid "Custom fields not available in aggregated heatmap cells"
-msgstr "집계된 히트맵 셀에서는 커스텀 필드를 사용할 수 없습니다"
+msgstr "집계된 히트맵 셀에서는 사용자 지정 필드를 사용할 수 없습니다"
 
 msgid "Custom time filter plugin"
 msgstr "사용자 지정 시간 필터 플러그인"
@@ -5555,7 +5555,7 @@ msgid ""
 "Dashboard cannot be restored because its slug is now used by another "
 "active dashboard. Rename one of the dashboards and retry."
 msgstr ""
-"슬러그가 현재 다른 활성 대시보드에서 사용 중이므로 이 대시보드를 복원할 수 없습니다. 대시보드 중 하나의 이름을 변경한 후 다시 "
+"슬러그가 현재 다른 활성 대시보드에서 사용 중이므로 이 대시보드를 복구할 수 없습니다. 대시보드 중 하나의 이름을 변경한 후 다시 "
 "시도하세요."
 
 msgid "Dashboard cannot be unfavorited."
@@ -5828,7 +5828,7 @@ msgid ""
 "table name). Delete the duplicate or rename the table before restoring."
 msgstr ""
 "다른 활성 데이터셋이 이미 동일한 물리적 테이블(동일한 데이터베이스, 카탈로그, 스키마 및 테이블 이름)을 참조하고 있으므로 "
-"데이터셋을 복원할 수 없습니다. 복원하기 전에 중복된 데이터셋을 삭제하거나 테이블 이름을 변경하세요."
+"데이터셋을 복구할 수 없습니다. 복구하기 전에 중복된 데이터셋을 삭제하거나 테이블 이름을 변경하세요."
 
 msgid "Dataset changed since you opened it"
 msgstr "데이터셋을 연 이후 변경되었습니다"
@@ -5846,7 +5846,7 @@ msgid "Dataset could not be duplicated."
 msgstr "데이터셋을 복제할 수 없습니다."
 
 msgid "Dataset could not be restored."
-msgstr "데이터셋을 복원할 수 없습니다."
+msgstr "데이터셋을 복구할 수 없습니다."
 
 msgid "Dataset could not be updated."
 msgstr "데이터셋을 업데이트할 수 없습니다."
@@ -6279,12 +6279,12 @@ msgstr "삭제했습니다"
 #, python-format
 msgid "Deleted %(num)d annotation"
 msgid_plural "Deleted %(num)d annotations"
-msgstr[0] "%(num)d개의 주석이 삭제되었습니다"
+msgstr[0] "주석 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
-msgstr[0] "%(num)d개의 주석 레이어가 삭제되었습니다"
+msgstr[0] "주석 레이어 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d canvas"
@@ -6294,22 +6294,22 @@ msgstr[0] ""
 #, python-format
 msgid "Deleted %(num)d chart"
 msgid_plural "Deleted %(num)d charts"
-msgstr[0] "%(num)d개의 차트가 삭제되었습니다"
+msgstr[0] "차트 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d css template"
 msgid_plural "Deleted %(num)d css templates"
-msgstr[0] "%(num)d개의 CSS 템플릿이 삭제되었습니다"
+msgstr[0] "CSS 템플릿 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d dashboard"
 msgid_plural "Deleted %(num)d dashboards"
-msgstr[0] "%(num)d개의 대시보드가 삭제되었습니다"
+msgstr[0] "대시보드 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d dataset"
 msgid_plural "Deleted %(num)d datasets"
-msgstr[0] "%(num)d개의 데이터셋이 삭제되었습니다"
+msgstr[0] "데이터셋 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d report schedule"
@@ -6319,7 +6319,7 @@ msgstr[0] "리포트 일정 %(num)d개를 삭제했습니다"
 #, python-format
 msgid "Deleted %(num)d rules"
 msgid_plural "Deleted %(num)d rules"
-msgstr[0] "%(num)d개의 규칙이 삭제되었습니다"
+msgstr[0] "규칙 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d saved query"
@@ -6329,12 +6329,12 @@ msgstr[0] "저장된 쿼리 %(num)d개를 삭제했습니다"
 #, python-format
 msgid "Deleted %(num)d semantic view"
 msgid_plural "Deleted %(num)d semantic views"
-msgstr[0] "%(num)d개의 시맨틱 뷰가 삭제되었습니다"
+msgstr[0] "시맨틱 뷰 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d theme"
 msgid_plural "Deleted %(num)d themes"
-msgstr[0] "%(num)d개의 테마가 삭제되었습니다"
+msgstr[0] "테마 %(num)d개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %s"
@@ -6509,7 +6509,7 @@ msgid "Diamond"
 msgstr "다이아몬드"
 
 msgid "Did you mean:"
-msgstr "다음을 의도하셨나요:"
+msgstr "혹시 다음을 찾으셨나요:"
 
 msgid "Difference"
 msgstr "차이"
@@ -6541,7 +6541,7 @@ msgid "Dimension to use on x-axis."
 msgstr "X축에 사용할 차원입니다."
 
 msgid "Dimension to use on y-axis."
-msgstr "Y축에 사용할 차원."
+msgstr "Y축에 사용할 차원입니다."
 
 msgid "Dimension used for category labels on the vertical axis"
 msgstr "세로축의 카테고리 레이블에 사용되는 차원"
@@ -6864,11 +6864,11 @@ msgstr "상세 정보로 드릴: %s"
 
 msgid "Drop a column here or click"
 msgid_plural "Drop columns here or click"
-msgstr[0] "여기에 열을 드롭하거나 클릭하세요"
+msgstr[0] "여기에 열을 놓거나 클릭하세요"
 
 msgid "Drop a column/metric here or click"
 msgid_plural "Drop columns/metrics here or click"
-msgstr[0] "여기에 열/메트릭을 드롭하거나 클릭하세요"
+msgstr[0] "여기에 열/메트릭을 놓거나 클릭하세요"
 
 msgid "Drop a temporal column here or click"
 msgstr "여기에 시간 열을 놓거나 클릭하세요"
@@ -7045,10 +7045,10 @@ msgid "Edit Group"
 msgstr "그룹 편집"
 
 msgid "Edit Log"
-msgstr "로그 수정"
+msgstr "로그 편집"
 
 msgid "Edit Plugin"
-msgstr "플러그인 수정"
+msgstr "플러그인 편집"
 
 msgid "Edit Role"
 msgstr "역할 편집"
@@ -7057,7 +7057,7 @@ msgid "Edit Rule"
 msgstr "규칙 편집"
 
 msgid "Edit Tag"
-msgstr "태그 수정"
+msgstr "태그 편집"
 
 msgid "Edit User"
 msgstr "사용자 편집"
@@ -7111,10 +7111,10 @@ msgid "Edit role"
 msgstr "역할 편집"
 
 msgid "Edit tag"
-msgstr "태그 수정"
+msgstr "태그 편집"
 
 msgid "Edit template"
-msgstr "템플릿 수정"
+msgstr "템플릿 편집"
 
 msgid "Edit template parameters"
 msgstr "템플릿 매개변수 편집"
@@ -7661,7 +7661,7 @@ msgid "Example"
 msgstr "예시"
 
 msgid "Example export does not support charts or filters using semantic views."
-msgstr "예제 내보내기는 시맨틱 뷰를 사용하는 차트 또는 필터를 지원하지 않습니다."
+msgstr "예시 내보내기는 시맨틱 뷰를 사용하는 차트 또는 필터를 지원하지 않습니다."
 
 msgid "Examples"
 msgstr "예시"
@@ -7742,7 +7742,7 @@ msgid "Expand all to level"
 msgstr ""
 
 msgid "Expand data panel"
-msgstr "데이터 패널 확장"
+msgstr "데이터 패널 펼치기"
 
 msgid "Expand row"
 msgstr "행 펼치기"
@@ -7876,7 +7876,7 @@ msgid "Export to Pivoted .CSV"
 msgstr "피벗된 .CSV로 내보내기"
 
 msgid "Export to Pivoted Excel"
-msgstr "피벗 형태의 Excel로 내보내기"
+msgstr "피벗된 Excel로 내보내기"
 
 msgid "Export to full .CSV"
 msgstr "전체 .CSV로 내보내기"
@@ -7910,7 +7910,7 @@ msgid "Expose database in SQL Lab"
 msgstr "SQL Lab에 데이터베이스 표시"
 
 msgid "Expose in SQL Lab"
-msgstr "SQL Lab에서 공개"
+msgstr "SQL Lab에 표시"
 
 msgid "Expression"
 msgstr "표현식"
@@ -8689,7 +8689,7 @@ msgid "Friday"
 msgstr "금요일"
 
 msgid "From date cannot be larger than to date"
-msgstr "시작 날짜가 끝 날짜보다 클 수 없습니다"
+msgstr "시작 날짜가 종료 날짜보다 늦을 수 없습니다"
 
 msgid "Full name"
 msgstr "전체 이름"
@@ -9028,7 +9028,7 @@ msgid "Host"
 msgstr "호스트"
 
 msgid "Hostname or IP address"
-msgstr "호스트명 또는 IP 주소"
+msgstr "호스트 이름 또는 IP 주소"
 
 msgid "Hour"
 msgstr "시간"
@@ -10151,7 +10151,7 @@ msgstr ""
 msgid ""
 "Limits the number of the rows that are computed in the query that is the "
 "source of the data used for this chart."
-msgstr "이 차트에 사용되는 데이터 소스인 쿼리에서 계산되는 행의 수를 제한합니다."
+msgstr "이 차트에 쓰이는 데이터를 가져오는 쿼리에서 계산되는 행 수를 제한합니다."
 
 msgid "Line"
 msgstr "꺾은선"
@@ -10312,11 +10312,11 @@ msgid "Local"
 msgstr "로컬"
 
 msgid "Local theme set for preview"
-msgstr "미리보기용 로컬 테마 설정됨"
+msgstr "미리보기용 로컬 테마를 설정했습니다"
 
 #, python-format
 msgid "Local theme set to \"%s\""
-msgstr "로컬 테마가 \"%s\"(으)로 설정됨"
+msgstr "로컬 테마를 \"%s\"(으)로 설정했습니다"
 
 msgid "Locate the chart"
 msgstr "차트 위치 찾기"
@@ -10520,7 +10520,7 @@ msgid "Margin"
 msgstr "여백"
 
 msgid "Mark a column as temporal in \"Edit datasource\" modal"
-msgstr "\"데이터 소스 편집\" 모달에서 열을 시간 열로 지정하세요"
+msgstr "\"데이터셋 편집\" 모달에서 열을 시간 열로 지정하세요"
 
 msgid "Marker"
 msgstr "마커"
@@ -10669,12 +10669,12 @@ msgstr "중앙값"
 msgid ""
 "Median edge width, the thickest edge will be 4 times thicker than the "
 "thinnest."
-msgstr "엣지 너비의 중간값입니다. 가장 두꺼운 엣지는 가장 얇은 엣지의 4배 두께가 됩니다."
+msgstr "엣지 너비의 중앙값입니다. 가장 두꺼운 엣지는 가장 얇은 엣지의 4배 두께가 됩니다."
 
 msgid ""
 "Median node size, the largest node will be 4 times larger than the "
 "smallest"
-msgstr "노드 크기의 중간값입니다. 가장 큰 노드는 가장 작은 노드의 4배 크기가 됩니다"
+msgstr "노드 크기의 중앙값입니다. 가장 큰 노드는 가장 작은 노드의 4배 크기가 됩니다"
 
 msgid "Median values"
 msgstr "중앙값으로 채우기"
@@ -12537,10 +12537,10 @@ msgid "Permissions successfully synced for %s"
 msgstr "%s의 권한을 동기화했습니다"
 
 msgid "Person or group that has certified this chart."
-msgstr "이 차트를 인증한 개인 또는 그룹."
+msgstr "이 차트를 인증한 사람 또는 그룹입니다."
 
 msgid "Person or group that has certified this dashboard."
-msgstr "이 대시보드를 인증한 개인 또는 그룹."
+msgstr "이 대시보드를 인증한 사람 또는 그룹입니다."
 
 msgid "Person or group that has certified this dataset"
 msgstr "이 데이터셋을 인증한 사람 또는 그룹"
@@ -13353,10 +13353,10 @@ msgid "Relative quantity"
 msgstr "상대적 수량"
 
 msgid "Reload"
-msgstr "다시 로드"
+msgstr "다시 불러오기"
 
 msgid "Reload SQL Lab"
-msgstr "SQL Lab 다시 로드"
+msgstr "SQL Lab 다시 불러오기"
 
 msgid "Reload metadata"
 msgstr "메타데이터 다시 불러오기"
@@ -13627,7 +13627,7 @@ msgid "Report sent"
 msgstr "리포트 전송됨"
 
 msgid "Report updated"
-msgstr "리포트가 업데이트되었습니다"
+msgstr "리포트를 업데이트했습니다"
 
 msgid "Reports"
 msgstr "리포트"
@@ -13881,10 +13881,10 @@ msgid_plural "Reused by %s other submissions"
 msgstr[0] "다른 제출 %s건에서 재사용됨"
 
 msgid "Reverse Lat & Long"
-msgstr "위도 및 경도 반전"
+msgstr "위도/경도 순서 바꾸기"
 
 msgid "Reverse lat/long "
-msgstr "위도/경도 반전 "
+msgstr "위도/경도 순서 바꾸기 "
 
 msgid "Revoke"
 msgstr "폐기"
@@ -13996,8 +13996,8 @@ msgid ""
 "retrieved, respecting the row limit. All Records: Percentages are "
 "calculated based on the total dataset, ignoring the row limit."
 msgstr ""
-"행 제한: 백분율은 행 제한을 고려하여 검색된 데이터의 부분 집합을 기반으로 계산됩니다. 전체 레코드: 백분율은 행 제한을 무시하고"
-" 전체 데이터셋을 기반으로 계산됩니다."
+"행 제한: 행 제한에 맞춰 가져온 데이터만으로 백분율을 계산합니다. 전체 레코드: 행 제한을 무시하고 전체 데이터셋으로 백분율을 "
+"계산합니다."
 
 msgid ""
 "Row containing the headers to use as column names (0 is first line of "
@@ -14054,7 +14054,7 @@ msgid "Rule Name"
 msgstr "규칙 이름"
 
 msgid "Rule added"
-msgstr "규칙이 추가되었습니다"
+msgstr "규칙을 추가했습니다"
 
 msgid "Run"
 msgstr "실행"
@@ -14524,7 +14524,7 @@ msgid "Search by username, name, or email"
 msgstr "사용자 이름, 이름 또는 이메일로 검색"
 
 msgid "Search calculated columns by name"
-msgstr "이름으로 계산된 열 검색"
+msgstr "계산된 열을 이름으로 검색"
 
 msgid "Search charts by name, editor, or dashboard"
 msgstr "이름, 편집자 또는 대시보드로 차트 검색"
@@ -15074,7 +15074,7 @@ msgid "Semantic layer could not be updated."
 msgstr "시맨틱 레이어를 업데이트할 수 없습니다."
 
 msgid "Semantic layer created"
-msgstr "시맨틱 레이어가 생성되었습니다"
+msgstr "시맨틱 레이어를 만들었습니다"
 
 msgid "Semantic layer does not exist"
 msgstr "시맨틱 레이어가 존재하지 않습니다"
@@ -15089,7 +15089,7 @@ msgid "Semantic layer type"
 msgstr "시맨틱 레이어 유형"
 
 msgid "Semantic layer updated"
-msgstr "시맨틱 레이어가 업데이트되었습니다"
+msgstr "시맨틱 레이어를 업데이트했습니다"
 
 #, python-format
 msgid ""
@@ -15113,10 +15113,10 @@ msgid "Semantic view does not exist"
 msgstr "시맨틱 뷰가 존재하지 않습니다"
 
 msgid "Semantic view parameters are invalid."
-msgstr "시맨틱 뷰 매개변수가 올바르지 않습니다."
+msgstr "시맨틱 뷰 매개변수가 유효하지 않습니다."
 
 msgid "Semantic view updated"
-msgstr "시맨틱 뷰가 업데이트되었습니다"
+msgstr "시맨틱 뷰를 업데이트했습니다"
 
 msgid ""
 "Semantic view validation timed out before this view was checked. Retry it"
@@ -15341,7 +15341,7 @@ msgid ""
 msgstr "연간 계절성을 적용할지 정합니다. 정수를 입력하면 계절성의 푸리에 차수로 사용합니다."
 
 msgid "Show"
-msgstr "표시"
+msgstr "페이지당"
 
 #, python-format
 msgid "Show %s entries"
@@ -15517,7 +15517,7 @@ msgid "Show or hide the Y axis line and labels"
 msgstr "Y축 선과 레이블을 표시하거나 숨깁니다"
 
 msgid "Show or hide the Y axis line, ticks, gridlines, and labels"
-msgstr "Y축 선, 눈금, 격자선 및 레이블 표시 또는 숨기기"
+msgstr "Y축 선, 눈금, 격자선, 레이블을 표시하거나 숨깁니다"
 
 msgid "Show password."
 msgstr "비밀번호 표시."
@@ -16474,7 +16474,7 @@ msgid "Tag name is invalid (cannot contain ':')"
 msgstr "태그 이름이 유효하지 않습니다 (':'를 포함할 수 없습니다)"
 
 msgid "Tag parameters are invalid."
-msgstr "태그 매개변수가 올바르지 않습니다."
+msgstr "태그 매개변수가 유효하지 않습니다."
 
 msgid "Tag updated"
 msgstr "태그를 수정했습니다"
@@ -16529,7 +16529,7 @@ msgid ""
 msgstr "작업을 중단할 수 없습니다. 작업이 진행 중이지만 중단 핸들러가 등록되지 않았습니다."
 
 msgid "Task parameters are invalid."
-msgstr "작업 매개변수가 올바르지 않습니다."
+msgstr "작업 매개변수가 유효하지 않습니다."
 
 msgid "Tasks"
 msgstr "작업"
@@ -16786,10 +16786,10 @@ msgid "The alert query executor is only allowed on alerts"
 msgstr "알림 쿼리 실행 사용자는 알림에서만 지정할 수 있습니다"
 
 msgid "The annotation has been saved"
-msgstr "주석이 저장되었습니다"
+msgstr "주석을 저장했습니다"
 
 msgid "The annotation has been updated"
-msgstr "주석이 업데이트되었습니다"
+msgstr "주석을 업데이트했습니다"
 
 msgid ""
 "The asset configuration is invalid. Review this file's fields and "
@@ -16945,7 +16945,7 @@ msgid ""
 msgstr ""
 
 msgid "The dashboard has been saved"
-msgstr "대시보드가 저장되었습니다"
+msgstr "대시보드를 저장했습니다"
 
 msgid ""
 "The dashboard this report targets was deleted. Restore the dashboard, or "
@@ -17064,7 +17064,7 @@ msgstr ""
 "                영향을 줄 수 있으니 주의하세요."
 
 msgid "The dataset has been saved"
-msgstr "데이터셋이 저장되었습니다"
+msgstr "데이터셋을 저장했습니다"
 
 msgid ""
 "The dataset uses a catalog that this connection does not allow. Use the "
@@ -17150,7 +17150,7 @@ msgid ""
 "allows users to define the extent manually."
 msgstr ""
 "지도를 처음 표시할 때의 범위입니다. \"데이터에 맞춤\"은 모든 데이터 포인트가 뷰포트에 들어오도록 범위를 자동으로 설정합니다. "
-"\"사용자 지정\"는 사용자가 범위를 직접 지정할 수 있게 합니다."
+"\"사용자 지정\"은 사용자가 범위를 직접 지정할 수 있게 합니다."
 
 msgid "The feature property to use for point labels"
 msgstr "포인트 레이블에 사용할 피처 속성"
@@ -17256,7 +17256,7 @@ msgstr "\"%(hostname)s\" 호스트에 연결할 수 없습니다. 호스트가 �
 msgid ""
 "The host \"%(hostname)s\" might be down, and can't be reached on port "
 "%(port)s."
-msgstr "호스트 \"%(hostname)s\"가 다운되었을 수 있으며, 포트 %(port)s로 연결할 수 없습니다."
+msgstr "\"%(hostname)s\" 호스트가 다운되었을 수 있으며, %(port)s 포트로 연결할 수 없습니다."
 
 msgid "The host might be down, and can't be reached on the provided port."
 msgstr "호스트가 다운되었을 수 있으며, 지정한 포트로 연결할 수 없습니다."
@@ -17315,7 +17315,7 @@ msgstr "metadata_cache_timeout은 문자열 키에서 음이 아닌 정수 값�
 msgid ""
 "The metadata_params in Extra field is not configured correctly. The key "
 "%(key)s is invalid."
-msgstr "Extra 필드의 metadata_params가 올바르게 구성되지 않았습니다. 키 %(key)s가 유효하지 않습니다."
+msgstr "Extra 필드의 metadata_params가 올바르게 구성되지 않았습니다. %(key)s 키가 유효하지 않습니다."
 
 msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
@@ -17578,8 +17578,8 @@ msgid ""
 "The query estimation was killed after %(sqllab_timeout)s seconds. It "
 "might be too complex, or the database might be under heavy load."
 msgstr ""
-"%(sqllab_timeout)s초 후에 쿼리 추정이 종료되었습니다. 쿼리가 너무 복잡하거나 데이터베이스에 부하가 많이 걸릴 수 "
-"있습니다."
+"%(sqllab_timeout)s초 후에 쿼리 추정이 종료되었습니다. 쿼리가 너무 복잡하거나 데이터베이스에 부하가 많이 걸려 있을 "
+"수 있습니다."
 
 msgid "The query has a syntax error."
 msgstr "쿼리에 구문 오류가 있습니다."
@@ -17591,7 +17591,9 @@ msgstr "쿼리가 데이터를 반환하지 않았습니다"
 msgid ""
 "The query was killed after %(sqllab_timeout)s seconds. It might be too "
 "complex, or the database might be under heavy load."
-msgstr "%(sqllab_timeout)s초 후에 쿼리가 종료되었습니다. 쿼리가 너무 복잡하거나 데이터베이스에 부하가 많이 걸릴 수 있습니다."
+msgstr ""
+"%(sqllab_timeout)s초 후에 쿼리가 종료되었습니다. 쿼리가 너무 복잡하거나 데이터베이스에 부하가 많이 걸려 있을 수 "
+"있습니다."
 
 msgid ""
 "The radius (in pixels) the algorithm uses to define a cluster. Choose 0 "
@@ -17619,7 +17621,7 @@ msgid "The remaining %s will be moved to Recently Archived."
 msgstr "나머지 %s은(는) 최근 보관한 항목으로 이동합니다."
 
 msgid "The report has been created"
-msgstr "리포트가 생성되었습니다"
+msgstr "리포트를 만들었습니다"
 
 #, python-format
 msgid ""
@@ -17679,7 +17681,7 @@ msgstr "샘플 행 제한에 도달했습니다. 이 %s에는 더 많은 행이 
 msgid ""
 "The schema \"%(schema)s\" does not exist. A valid schema must be used to "
 "run this query."
-msgstr "스키마 \"%(schema)s\"가 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 스키마를 사용해야 합니다."
+msgstr "\"%(schema)s\" 스키마가 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 스키마를 사용해야 합니다."
 
 #, python-format
 msgid "The schema \"%(schema_name)s\" does not exist."
@@ -17689,7 +17691,7 @@ msgstr "\"%(schema_name)s\" 스키마가 존재하지 않습니다."
 msgid ""
 "The schema \"%(schema_name)s\" does not exist. A valid schema must be "
 "used to run this query."
-msgstr "스키마 \"%(schema_name)s\"가 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 스키마를 사용해야 합니다."
+msgstr "\"%(schema_name)s\" 스키마가 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 스키마를 사용해야 합니다."
 
 msgid "The schema of the submitted payload is invalid."
 msgstr "제출된 페이로드의 스키마가 유효하지 않습니다."
@@ -17796,7 +17798,7 @@ msgstr "제출된 페이로드의 스키마가 잘못되었습니다."
 msgid ""
 "The table \"%(table)s\" does not exist. A valid table must be used to run"
 " this query."
-msgstr "테이블 \"%(table)s\"가 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 테이블을 사용해야 합니다."
+msgstr "\"%(table)s\" 테이블이 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 테이블을 사용해야 합니다."
 
 #, python-format
 msgid "The table \"%(table_name)s\" does not exist."
@@ -17806,7 +17808,7 @@ msgstr "\"%(table_name)s\" 테이블이 존재하지 않습니다."
 msgid ""
 "The table \"%(table_name)s\" does not exist. A valid table must be used "
 "to run this query."
-msgstr "테이블 \"%(table_name)s\"가 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 테이블을 사용해야 합니다."
+msgstr "\"%(table_name)s\" 테이블이 존재하지 않습니다. 이 쿼리를 실행하려면 유효한 테이블을 사용해야 합니다."
 
 msgid "The table was deleted or renamed in the database."
 msgstr "테이블이 데이터베이스에서 삭제되었거나 이름이 변경되었습니다."
@@ -18120,7 +18122,7 @@ msgid "Theme not found."
 msgstr "테마를 찾을 수 없습니다."
 
 msgid "Theme parameters are invalid."
-msgstr "테마 매개변수가 올바르지 않습니다."
+msgstr "테마 매개변수가 유효하지 않습니다."
 
 msgid "Themes"
 msgstr "테마"
@@ -18471,7 +18473,7 @@ msgstr "이 CSS는 @import를 사용하므로 저장할 수 없습니다"
 msgid ""
 "This Google Sheets connection impersonates the logged-in user, who has no"
 " e-mail address."
-msgstr "이 Google Sheets 연결은 로그인한 사용자를 가장하는데, 해당 사용자에게는 이메일 주소가 없습니다."
+msgstr "이 Google 스프레드시트 연결은 로그인한 사용자 권한으로 실행되지만, 해당 사용자에게 이메일 주소가 없습니다."
 
 msgid ""
 "This JSON object is generated dynamically when clicking the save or "
@@ -18746,7 +18748,7 @@ msgid "This dashboard is now published"
 msgstr "이 대시보드가 게시되었습니다"
 
 msgid "This dashboard is published. Click to make it a draft."
-msgstr "이 대시보드가 게시되었습니다. 클릭하여 초안으로 전환하세요."
+msgstr "이 대시보드는 게시된 상태입니다. 클릭하면 초안으로 전환됩니다."
 
 msgid ""
 "This dashboard is ready to embed. In your application, pass the following"
@@ -19075,7 +19077,7 @@ msgstr "이 시맨틱 레이어에는 종속된 시맨틱 뷰가 없습니다. �
 msgid ""
 "This semantic provider cannot apply the requested offset. Turn off "
 "pagination or use a supported limit and offset."
-msgstr "이 시맨틱 제공자는 요청된 오프셋을 적용할 수 없습니다. 페이지 매김을 끄거나 지원되는 제한 및 오프셋을 사용하세요."
+msgstr "이 시맨틱 제공자는 요청된 오프셋을 적용할 수 없습니다. 페이지네이션을 끄거나 지원되는 제한 및 오프셋을 사용하세요."
 
 msgid ""
 "This semantic provider does not support this query. Remove unsupported "
@@ -19383,7 +19385,7 @@ msgstr "타임라인"
 msgid ""
 "Timeout configured (%s seconds) but no abort handler defined. Task will "
 "continue running past the timeout."
-msgstr "타임아웃이 구성되었지만(%s초) 중단 핸들러가 정의되지 않았습니다. 작업은 타임아웃 이후에도 계속 실행됩니다."
+msgstr "제한 시간이 구성되었지만(%s초) 중단 핸들러가 정의되지 않았습니다. 작업은 제한 시간이 지난 뒤에도 계속 실행됩니다."
 
 msgid "Timeout error"
 msgstr "시간 초과 오류"
@@ -19421,8 +19423,8 @@ msgid ""
 "queried and visualized. This database will hold all of your individual "
 "Google Sheets you choose to connect here."
 msgstr ""
-"Google Sheets 사용을 시작하려면 먼저 데이터베이스를 만들어야 합니다. 데이터베이스는 데이터를 쿼리하고 시각화할 수 있도록"
-" 식별하는 방법으로 사용됩니다. 이 데이터베이스는 여기서 연결하기로 선택한 모든 개별 Google Sheets를 보관합니다."
+"Google 스프레드시트 사용을 시작하려면 먼저 데이터베이스를 만들어야 합니다. 데이터베이스는 데이터를 쿼리하고 시각화할 수 있도록"
+" 식별하는 방법으로 사용됩니다. 이 데이터베이스는 여기서 연결하기로 선택한 모든 개별 Google 스프레드시트를 보관합니다."
 
 msgid ""
 "To enable multiple column sorting, hold down the ⇧ Shift key while "
@@ -19633,7 +19635,7 @@ msgid "Truncate Y Axis"
 msgstr "Y축 자르기"
 
 msgid "Truncate Y Axis. Can be overridden by specifying a min or max bound."
-msgstr "Y축을 자릅니다. 최소 또는 최대 경계를 지정하면 그 값이 우선합니다."
+msgstr "Y축을 자릅니다. 최솟값이나 최댓값 경계를 지정하면 그 값이 우선합니다."
 
 msgid "Truncate labels"
 msgstr "레이블 자르기"
@@ -20542,7 +20544,7 @@ msgstr "조회됨"
 
 #, python-format
 msgid "Viewed %s"
-msgstr "%s에 조회함"
+msgstr "%s에 조회됨"
 
 msgid "Viewer"
 msgstr "열람자"
@@ -20753,11 +20755,11 @@ msgstr "\"%(column_name)s\" 열을 찾을 수 없습니다"
 msgid ""
 "We can't seem to resolve the column \"%(column_name)s\" at line "
 "%(location)s."
-msgstr "%(location)s행의 \"%(column_name)s\" 열을 찾을 수 없습니다."
+msgstr "%(location)s번째 줄에서 \"%(column_name)s\" 열을 찾을 수 없습니다."
 
 #, python-format
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
-msgstr "\"%(column_name)s\" 열을 확인할 수 없습니다."
+msgstr "\"%(column_name)s\" 열을 찾을 수 없습니다."
 
 msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
@@ -21317,10 +21319,10 @@ msgid "Yes"
 msgstr "예"
 
 msgid "Yes, Cancel"
-msgstr "예, 취소합니다"
+msgstr "예, 취소"
 
 msgid "Yes, cancel"
-msgstr "예, 취소합니다"
+msgstr "예, 취소"
 
 msgid "Yes, overwrite changes"
 msgstr "예, 변경 사항 덮어쓰기"
@@ -21463,7 +21465,7 @@ msgstr "마지막 시간 필터는 대시보드의 시간 범위 필터에 사�
 
 #, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
-msgstr "이 차트의 기반 데이터에 대한 액세스 권한이 없습니다(테이블: %s)."
+msgstr "이 차트의 기반 데이터에 접근할 권한이 없습니다(테이블: %s)."
 
 #, python-format
 msgid "You do not have access to the following tables: %s."
@@ -21610,7 +21612,7 @@ msgstr ""
 msgid ""
 "You must be a %s editor in order to edit. Please reach out to a %s editor"
 " to request modifications or edit access."
-msgstr "편집하려면 %s 편집자여야 합니다. 수정 사항이나 편집 권한을 요청하려면 %s 편집자에게 문의하세요."
+msgstr "편집하려면 %s 편집자여야 합니다. 수정 또는 편집 권한이 필요한 경우 %s 편집자에게 문의하세요."
 
 msgid ""
 "You must be a chart editor in order to archive. Please reach out to a "
@@ -21655,7 +21657,7 @@ msgstr "삭제하려면 데이터셋 편집자여야 합니다. 수정 또는 �
 msgid ""
 "You must be a dataset editor in order to edit. Please reach out to a "
 "dataset editor to request modifications or edit access."
-msgstr "편집하려면 데이터셋 편집자여야 합니다. 수정 사항이나 편집 권한을 요청하려면 데이터셋 편집자에게 문의하세요."
+msgstr "편집하려면 데이터셋 편집자여야 합니다. 수정 또는 편집 권한이 필요한 경우 데이터셋 편집자에게 문의하세요."
 
 msgid "You must change your password before continuing."
 msgstr "계속하려면 비밀번호를 변경해야 합니다."
@@ -22349,7 +22351,7 @@ msgid "ffill"
 msgstr "ffill"
 
 msgid "flat"
-msgstr "일렬"
+msgstr "가로"
 
 msgid "for a list of available helpers."
 msgstr "페이지에서 확인하세요."
@@ -22560,7 +22562,7 @@ msgstr "SQL 검증기가 구성되어 있지 않습니다"
 
 #, python-format
 msgid "no SQL validator is configured for %(engine_spec)s"
-msgstr "%(engine_spec)s에 대한 SQL 유효성 검사기가 구성되어 있지 않습니다"
+msgstr "%(engine_spec)s에 대한 SQL 검증기가 구성되어 있지 않습니다"
 
 msgid "not containing"
 msgstr "포함하지 않음"
@@ -22868,7 +22870,7 @@ msgid ""
 msgstr "상위 백분위수는 0보다 크고 100보다 작아야 합니다. 하위 백분위수보다 높아야 합니다."
 
 msgid "use a single SQL expression; this transform contains multiple expressions."
-msgstr "단일 SQL 식을 쓰세요. 이 변환에는 식이 여러 개 있습니다."
+msgstr "단일 SQL 표현식을 쓰세요. 이 변환에는 표현식이 여러 개 있습니다."
 
 msgid "use latest_partition template"
 msgstr "latest_partition 템플릿 사용"
