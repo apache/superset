@@ -30,16 +30,16 @@ import { getFormattedUTCTime } from './utils';
 import {
   CalendarGranularity,
   getCrossFilterDataMask,
-  getTemporalRange,
   isCellSelected,
 } from './crossFilter';
+
+type HighlightRange = readonly [start: number, end: number];
 
 // The vendor file is @ts-nocheck, so its export lacks type info.
 // Define a minimal constructor interface for use in this file.
 interface CalHeatMapInstance {
   init(config: Record<string, unknown>): void;
-  highlight(dates: Date[]): boolean;
-  fill(): void;
+  setHighlightRange(range: HighlightRange | null): void;
   destroy(): null;
 }
 
@@ -143,11 +143,11 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
   );
   let selection = filterState;
 
-  /** Find the cells that should stay highlighted. */
-  const getHighlightDates = (): Date[] => {
+  /** Find the first cell and exclusive end of the selected range. */
+  const getHighlightRange = (): HighlightRange | null => {
     const range = selection?.value?.[0];
     if (!canCrossFilter || !granularity || typeof range !== 'string') {
-      return [];
+      return null;
     }
     const [start, end] = range
       .split(' : ')
@@ -159,23 +159,20 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
         (!domainGranularityValue ||
           !isCellSelected(selection, start, domainGranularityValue)))
     ) {
-      return [];
+      return null;
     }
-    const dates: Date[] = [];
-    const firstCell = new Date(start);
     if (granularity === 'week') {
       // Include the week that starts before the selected month or year.
+      const firstCell = new Date(start);
       firstCell.setUTCDate(
         firstCell.getUTCDate() - ((firstCell.getUTCDay() + 6) % 7),
       );
+      return [firstCell.getTime(), end];
     }
-    for (let timestamp = firstCell.getTime(); timestamp < end;) {
-      dates.push(new Date(timestamp));
-      const [, next] = getTemporalRange(timestamp, granularity).split(' : ');
-      timestamp = Date.parse(`${next}Z`);
-    }
-    return dates;
+    return [start, end];
   };
+
+  const initialHighlightRange = getHighlightRange();
 
   /** Mark the selected header as pressed. */
   const updateDomainLabels = () => {
@@ -212,16 +209,11 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       filterState: selection,
     });
     selection = dataMask.filterState;
-    setDataMask(dataMask);
-    const dates = getHighlightDates();
-    container.classed('calendar-has-selection', dates.length > 0);
-    instances.forEach(instance => {
-      if (!instance.highlight(dates)) {
-        // Clearing the highlight takes a separate redraw.
-        instance.fill();
-      }
-    });
+    const range = getHighlightRange();
+    container.classed('calendar-has-selection', range !== null);
+    instances.forEach(instance => instance.setHighlightRange(range));
     updateDomainLabels();
+    setDataMask(dataMask);
   };
 
   /** Let users select a whole group from its header. */
@@ -249,7 +241,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       );
   };
 
-  container.classed('calendar-has-selection', getHighlightDates().length > 0);
+  container.classed('calendar-has-selection', initialHighlightRange !== null);
 
   Object.keys(metricsData).forEach(metric => {
     const calContainer = div.append('div');
@@ -314,7 +306,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       onClick: canCrossFilter
         ? (date: Date) => onClick(date, granularity)
         : null,
-      highlight: getHighlightDates(),
+      highlightRange: initialHighlightRange,
       afterLoad: bindDomainLabels,
       afterLoadNextDomain: bindDomainLabels,
       afterLoadPreviousDomain: bindDomainLabels,

@@ -23,7 +23,13 @@ import {
   TimeGranularity,
 } from '@superset-ui/core';
 
-export type CalendarGranularity = 'min' | 'hour' | 'day' | 'week' | 'month' | 'year';
+export type CalendarGranularity =
+  | 'min'
+  | 'hour'
+  | 'day'
+  | 'week'
+  | 'month'
+  | 'year';
 
 const GRANULARITY_MAP: Record<CalendarGranularity, TimeGranularity> = {
   min: TimeGranularity.MINUTE,

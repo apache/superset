@@ -221,6 +221,7 @@ var CalHeatMap = function () {
     // - "now": highlight the current date
     // - an array of Date objects: highlight the specified dates
     highlight: [],
+    highlightRange: null,
 
     // ================================================
     // TEXT FORMATTING / i18n
@@ -1734,9 +1735,9 @@ CalHeatMap.prototype = {
       });
     }
 
+    // Keep class writes synchronous so a pending value transition cannot
+    // overwrite a newer selection.
     rect
-      .transition()
-      .duration(options.animationDuration)
       .select('rect')
       .attr('class', function (d) {
         var htmlClass = parent.getHighlightClassName(d.t).trim().split(' ');
@@ -1775,6 +1776,8 @@ CalHeatMap.prototype = {
 
         return htmlClass.join(' ');
       })
+      .transition()
+      .duration(options.animationDuration)
       .call(addStyle);
 
     rect
@@ -1799,12 +1802,12 @@ CalHeatMap.prototype = {
      * instead of the date
      */
     rect
-      .transition()
-      .duration(options.animationDuration)
       .select('text')
       .attr('class', function (d) {
         return 'subdomain-text' + parent.getHighlightClassName(d.t);
       })
+      .transition()
+      .duration(options.animationDuration)
       .call(formatSubDomainText)
       .attr('fill', d => {
         if (!d.v) return '#000';
@@ -2285,6 +2288,16 @@ CalHeatMap.prototype = {
    */
   getHighlightClassName: function (d) {
     'use strict';
+
+    const { highlightRange } = this.options;
+    if (highlightRange !== null) {
+      const [start, end] = highlightRange;
+      const timestamp = Number(d);
+      if (timestamp >= start && timestamp < end) {
+        return this.isNow(d) ? ' highlight-now' : ' highlight';
+      }
+      return '';
+    }
 
     d = new Date(d);
 
@@ -3417,6 +3430,24 @@ CalHeatMap.prototype = {
         this.options.cellPadding,
     );
     return true;
+  },
+
+  /**
+   * Update selection classes without repainting the calendar values.
+   */
+  setHighlightRange: function (range) {
+    this.options.highlightRange = range;
+    const calendar = this;
+    this.root
+      .selectAll('.graph-subdomain-group > g > rect, .subdomain-text')
+      .each(function (d) {
+        const highlightClass = calendar.getHighlightClassName(d.t);
+        this.classList.toggle('highlight', highlightClass === ' highlight');
+        this.classList.toggle(
+          'highlight-now',
+          highlightClass === ' highlight-now',
+        );
+      });
   },
 
   /**
