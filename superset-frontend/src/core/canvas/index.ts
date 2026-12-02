@@ -106,7 +106,11 @@ export const setActiveCanvas = (value: canvasApi.ActiveCanvas | undefined) => {
   activeCanvas.fire(value);
 };
 
+/** The menu on each widget; see `canvas.WIDGET_MENU_LOCATION`. */
+export const WIDGET_MENU_LOCATION = 'canvas.widget';
+
 export const canvas: typeof canvasApi = {
+  WIDGET_MENU_LOCATION,
   registerWidgetRenderer,
   getActiveCanvas: activeCanvas.getCurrent,
   onDidChangeActiveCanvas: activeCanvas.subscribe,

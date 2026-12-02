@@ -101,6 +101,57 @@ export interface CanvasWidgetProps {
    * data when it changes. Stays 0 for nodes exempt from refresh.
    */
   refreshKey: number;
+  /**
+   * Hand this widget's menu commands something only the renderer has, such
+   * as its chart instance for an image export. A command run from the
+   * widget's menu receives the latest value as {@link WidgetMenuContext}'s
+   * `value`. Call it again to replace the value, or with `undefined` to
+   * clear it.
+   */
+  setMenuContext: (value: unknown) => void;
+}
+
+/**
+ * The menu on each widget of a canvas: the button at its top right while the
+ * canvas is viewed, holding "View query" for a data widget.
+ *
+ * Register an item here with `menus.registerMenuItem`. Its `view` is
+ * the widget type it is for, e.g. `extensions.acme.kpi.kpi`, or `*` for every
+ * widget that isn't a container. Its `command` is called with a
+ * {@link WidgetMenuContext}, and the command's `title` is the item's label.
+ * `primary` items come first, then `secondary`, then `context`, each group
+ * in registration order.
+ *
+ * @example
+ * ```typescript
+ * commands.registerCommand(
+ *   { id: 'acme.kpi.copy', title: 'Copy value' },
+ *   (widget: canvas.WidgetMenuContext) => copy(widget.value),
+ * );
+ * menus.registerMenuItem(
+ *   { view: 'extensions.acme.kpi.kpi', command: 'acme.kpi.copy' },
+ *   canvas.WIDGET_MENU_LOCATION,
+ *   'primary',
+ * );
+ * ```
+ */
+export declare const WIDGET_MENU_LOCATION: 'canvas.widget';
+
+/** What a command run from a widget's menu receives. */
+export interface WidgetMenuContext {
+  canvasId: number;
+  nodeId: string;
+  /** The saved widget's UUID. */
+  widgetId?: string;
+  widgetType: string;
+  /** The widget's props, as its renderer received them. */
+  props?: Record<string, unknown>;
+  /** Values of the filters whose scope includes this node. */
+  filters: FilterValue[];
+  /** Values of the cross-filter sources whose scope includes this node. */
+  crossFilters: FilterValue[];
+  /** What the renderer last passed to `setMenuContext`, if anything. */
+  value?: unknown;
 }
 
 /**

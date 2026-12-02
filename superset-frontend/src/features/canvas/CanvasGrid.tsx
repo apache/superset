@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useMemo, useRef } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -37,6 +37,7 @@ import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
+import { HostedWidgetMenu } from './WidgetMenu';
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -226,6 +227,9 @@ export default function CanvasGrid({
   versionUuid,
 }: CanvasGridProps) {
   const getRenderer = useWidgetRenderers();
+  // What each renderer handed its menu commands; read when a command runs,
+  // so setting it re-renders nothing.
+  const menuValues = useRef(new Map<string, unknown>());
   const log = useCanvasLogger(canvasId, {
     isDraft: Boolean(draftToken),
     versionUuid,
@@ -472,54 +476,72 @@ export default function CanvasGrid({
           })
         }
       >
-        <Renderer
-          canvasId={canvasId}
-          nodeId={nodeId}
-          widgetType={widgetType}
-          widgetId={node.widgetId}
-          props={contentOf(nodeId)?.props}
-          schemaVersion={contentOf(nodeId)?.schemaVersion}
-          title={title}
-          filters={filtersByNode[nodeId] ?? NO_VALUES}
-          crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
-          customizations={customizationsByNode[nodeId] ?? NO_VALUES}
-          setFilterValue={value => onValueChange('filter', nodeId, value)}
-          setCrossFilter={value => {
-            if (crossFilters.enabled) {
-              onValueChange('crossFilter', nodeId, value);
+        <HostedWidgetMenu
+          widget={{
+            canvasId,
+            nodeId,
+            widgetId: node.widgetId,
+            widgetType,
+            props: contentOf(nodeId)?.props,
+            filters: filtersByNode[nodeId] ?? NO_VALUES,
+            crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
+          }}
+          container={Array.isArray(node.children)}
+          getValue={() => menuValues.current.get(nodeId)}
+        >
+          <Renderer
+            canvasId={canvasId}
+            nodeId={nodeId}
+            widgetType={widgetType}
+            widgetId={node.widgetId}
+            props={contentOf(nodeId)?.props}
+            schemaVersion={contentOf(nodeId)?.schemaVersion}
+            title={title}
+            filters={filtersByNode[nodeId] ?? NO_VALUES}
+            crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
+            customizations={customizationsByNode[nodeId] ?? NO_VALUES}
+            setFilterValue={value => onValueChange('filter', nodeId, value)}
+            setCrossFilter={value => {
+              if (crossFilters.enabled) {
+                onValueChange('crossFilter', nodeId, value);
+              }
+            }}
+            crossFiltersEnabled={crossFilters.enabled}
+            setCustomizationValue={value =>
+              onValueChange('customization', nodeId, value)
             }
-          }}
-          crossFiltersEnabled={crossFilters.enabled}
-          setCustomizationValue={value =>
-            onValueChange('customization', nodeId, value)
-          }
-          events={publishedByNode[nodeId] ?? NO_EVENTS}
-          publish={(kind, value) => {
-            if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
-          }}
-          colors={sharedColors}
-          showTimestamp={display.showTimestamps}
-          refreshKey={refreshKeys[nodeId] ?? 0}
-          childNodes={childNodes}
-          renderGrid={options =>
-            childGridColumns !== undefined ? (
-              renderGrid(
-                nodeId,
-                childIds,
-                childGridColumns,
-                childId => renderNode(childId, depth + 1),
-                depth + 1,
-                options?.chromeAbove,
+            events={publishedByNode[nodeId] ?? NO_EVENTS}
+            publish={(kind, value) => {
+              if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
+            }}
+            colors={sharedColors}
+            showTimestamp={display.showTimestamps}
+            refreshKey={refreshKeys[nodeId] ?? 0}
+            setMenuContext={value => {
+              if (value === undefined) menuValues.current.delete(nodeId);
+              else menuValues.current.set(nodeId, value);
+            }}
+            childNodes={childNodes}
+            renderGrid={options =>
+              childGridColumns !== undefined ? (
+                renderGrid(
+                  nodeId,
+                  childIds,
+                  childGridColumns,
+                  childId => renderNode(childId, depth + 1),
+                  depth + 1,
+                  options?.chromeAbove,
+                )
+              ) : (
+                <Stack>
+                  {childNodes.map(child => (
+                    <div key={child.nodeId}>{child.element}</div>
+                  ))}
+                </Stack>
               )
-            ) : (
-              <Stack>
-                {childNodes.map(child => (
-                  <div key={child.nodeId}>{child.element}</div>
-                ))}
-              </Stack>
-            )
-          }
-        />
+            }
+          />
+        </HostedWidgetMenu>
       </ErrorBoundary>
     );
     // The change mark is the surface's, drawn over the widget beside its
