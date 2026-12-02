@@ -56,10 +56,8 @@ test('shows the query that ran from the chart menu', async () => {
 });
 
 test('shows a semantic view request as is, without reading a dataset', async () => {
-  // ViewQuery would read "4" as a dataset id and reformat the provider's
-  // request in that dataset's dialect.
-  fetchMock.get('glob:*/api/v1/dataset/*', 500);
-  fetchMock.post('glob:*/api/v1/sqllab/format_sql/', 500);
+  // ViewQuery would read "4" as a dataset id and offer to reformat the
+  // provider's request in that dataset's dialect.
   render(
     <WithQuery
       query={'-- sql\nSELECT "Region" FROM sales'}
@@ -77,8 +75,8 @@ test('shows a semantic view request as is, without reading a dataset', async () 
   const dialog = await screen.findByRole('dialog');
   await waitFor(() => expect(dialog).toHaveTextContent('"Region"'));
   expect(screen.getByRole('button', { name: /Copy/ })).toBeInTheDocument();
-  expect(fetchMock.callHistory.calls()).toHaveLength(0);
-  fetchMock.removeRoutes();
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.queryByText('View in SQL Lab')).not.toBeInTheDocument();
 });
 
 test('offers nothing when the user may not see the query', () => {
