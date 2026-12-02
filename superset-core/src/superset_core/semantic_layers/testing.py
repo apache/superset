@@ -244,14 +244,22 @@ class SemanticProviderConformance:
             d.name for d in query.dimensions
         } | {m.name for m in query.metrics}
 
-    @pytest.mark.parametrize("forgery", ["widened_grain", "forged_native"])
+    @pytest.mark.parametrize(
+        "forgery", ["widened_grain", "forged_native", "narrowed_out"]
+    )
     def test_refuses_forged_grain(
         self,
         forgery: str,
         semantic_view: SemanticView,
         semantic_query_cases: Mapping[str, tuple[SemanticQuery, pa.Table]],
     ) -> None:
-        """A caller-widened capability is not authority: re-bind to the catalog."""
+        """A caller-widened capability is not authority: re-bind to the catalog.
+
+        ``narrowed_out`` selects a grain the catalog declares but the query's
+        metrics do not support, so grouping must bind against narrowed context.
+        """
+        if "grain" not in semantic_query_cases:
+            pytest.skip("grain: no grain fixture")
         query: SemanticQuery = semantic_query_cases["grain"][0]
         target: DimensionSelection | None = next(
             (selection for selection in query.dimensions if selection.grain), None
@@ -276,12 +284,30 @@ class SemanticProviderConformance:
                 replace(target.dimension, grains=target.dimension.grains | {extra}),
                 extra,
             )
-        else:
+        elif forgery == "forged_native":
             if catalog.allows_default_grain:
                 pytest.skip("forged_native: the dimension allows native grouping")
             forged = DimensionSelection(
                 replace(target.dimension, allows_default_grain=True)
             )
+        else:
+            context: Dimension | None = next(
+                (
+                    dimension
+                    for dimension in semantic_view.get_compatible_dimensions(
+                        set(query.metrics), set()
+                    )
+                    if dimension.name == target.name
+                ),
+                None,
+            )
+            assert context is not None, f"{target.name} is not compatible"
+            excluded: list[Grain] = sorted(
+                catalog.grains - context.grains, key=lambda grain: grain.representation
+            )
+            if not excluded:
+                pytest.skip("narrowed_out: the metrics narrow out no grain")
+            forged = DimensionSelection(catalog, excluded[0])
         forged_query: SemanticQuery = replace(
             query,
             dimensions=[

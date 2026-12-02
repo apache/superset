@@ -147,25 +147,44 @@ narrowed to the selected metrics and configured restrictions.
 `ungrained_filter` may be `NATIVE` even when native grouping is not allowed. A
 curated month-only field should still declare it whenever the provider can
 compare the native value, so a mid-month dashboard time range keeps the rows
-inside the range instead of comparing month starts. A filter whose operand
-carries a grain compares the bucket containing each row (the bucket start, in
-the dimension's type) with the filter value; a native filter operand compares
-the native value. Explicit native predicates do not inherit an implicit bucket
-default.
+inside the range instead of comparing month starts.
+
+Filter semantics:
+
+- A native filter operand compares the native value.
+- A filter whose operand carries a grain compares the bucket containing each
+  row with the filter value. A bucket's value is its period start, in the
+  dimension's type, so equality and membership match a clicked bucket label.
+  A provider that cannot render a grained leaf refuses it.
+- Time ranges the host adds are half-open `[start, end)` datetime bounds, also
+  for DATE members, and use `ungrained_filter`.
+- Week anchor and time zone are provider-defined and must be documented; ISO
+  weeks starting on Monday are the recommended convention.
+- Explicit native predicates do not inherit an implicit bucket default.
 
 A grain's identity is its whole `representation` string; `name` is display
 only. Unprefixed representations are ISO 8601 durations. The form
 `<kind>:<name>` (for example `calendar:fiscal_year`) is reserved for named
 calendars and other bucket kinds and must not be emitted yet. `native` and
-`reject` are never grain representations.
+`reject` are never grain representations. `Grain` parses every representation
+as an ISO duration, so the reserved form cannot be constructed until it is
+defined.
 
-Providers bind every operand to their authoritative, context-narrowed catalog
-with `catalog_selection(selection, dimensions)`, passing `grouping=False` for
-filter operands. Caller-supplied capability metadata cannot grant support:
-unknown or ambiguous members, unsupported grains and native operands where they
-are not allowed are refused with `SemanticQueryRejectedError(INVALID_QUERY)`.
-The conformance kit checks this with a caller-widened grain and a forged native
-operand.
+Providers bind every operand with `catalog_selection(selection, dimensions)`:
+
+- grouping, ordering and ranking operands against the dimensions narrowed for
+  the query's metrics (`get_compatible_dimensions`), with the default
+  `grouping=True`;
+- filter operands against the full catalog with `grouping=False`, so a time
+  range stays valid on a dimension whose grains the metrics narrow.
+
+Caller-supplied capability metadata cannot grant support. `catalog_selection`
+refuses unknown or ambiguous members, unsupported grains and native operands
+where they are not allowed with `SemanticQueryRejectedError(INVALID_QUERY)`.
+Constructing a `DimensionSelection` outside the supplied dimension's envelope
+raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
+caller-widened grain, a forged native operand and a grain the metrics narrow
+out.
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`

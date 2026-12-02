@@ -51,9 +51,16 @@ class Grain:
     * ``native`` and ``reject`` are never grain representations; they are the
       ``GrainDefault`` values.
 
-    Superset's week-start time grain keys (for example
-    ``1969-12-28T00:00:00Z/P1W``) are not plain durations and are not accepted
-    here; how they map onto this grammar is still open.
+    The constructor parses every representation as an ISO duration, so the
+    reserved prefixed form cannot be constructed until it is defined. Superset's
+    week-start time grain keys (for example ``1969-12-28T00:00:00Z/P1W``) are
+    not plain durations and are not accepted here; how they map onto this
+    grammar is still open.
+
+    Calendar semantics: a bucket's value (its label in results and in equality
+    filters) is the period start, in the dimension's type. The week anchor and
+    time zone are provider-defined and must be documented by the provider; ISO
+    weeks starting on Monday are the recommended convention.
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
@@ -147,10 +154,14 @@ class Dimension:
       native value should declare it, so time ranges filter raw values rather
       than buckets.
 
-    A filter whose operand carries a grain compares the bucket containing each
-    row (the bucket's start, in the dimension's type) with the filter value. A
-    native filter operand compares the native value. Explicit native predicates
-    never inherit these omission defaults.
+    Filter semantics: a native filter operand compares the native value. A
+    filter whose operand carries a grain compares the bucket containing each row
+    (the bucket's start, in the dimension's type) with the filter value; for
+    equality and membership this matches a clicked bucket label. A provider that
+    cannot render a grained leaf refuses it. Time ranges the host adds are
+    half-open ``[start, end)`` datetime bounds, also for DATE members, and use
+    ``ungrained_filter``, so declare NATIVE there whenever the native value can
+    be compared. Explicit native predicates never inherit these defaults.
 
     Providers narrow capabilities for selected-metric context before execution.
     Metadata and display labels are excluded from equality; capabilities and
@@ -205,6 +216,10 @@ class DimensionSelection:
     still validate membership, usage and current contextual support against
     their own catalog with ``catalog_selection``; a caller-supplied dimension is
     not authority to grant support.
+
+    Raises ``TypeError`` when ``dimension`` is not a ``Dimension``, and
+    ``SemanticQueryRejectedError`` with ``UNSUPPORTED_QUERY`` when the grain is
+    outside the supplied dimension's envelope.
     """
 
     dimension: Dimension
@@ -248,10 +263,13 @@ def catalog_selection(
 
     Full Dimension equality is not a membership check: a host can narrow the
     capability envelope. Validate the chosen grain against the catalog instead.
-    Pass context-narrowed metadata when validating a complete query. Pass
-    ``grouping=False`` for filter operands, which may be native when only
-    ``ungrained_filter`` allows it; grouping, ordering and ranking operands
-    keep the default.
+
+    Bind grouping, ordering and ranking operands against the metadata narrowed
+    for the query's metrics (``get_compatible_dimensions``), with the default
+    ``grouping=True``. Bind filter operands against the full catalog with
+    ``grouping=False``: a filter may use a native operand when only
+    ``ungrained_filter`` allows it, and a time range stays valid on a dimension
+    whose grains the metrics narrow.
 
     Every refusal (unknown or ambiguous member, unsupported grain, native
     operand where it is not allowed) raises ``SemanticQueryRejectedError`` with
