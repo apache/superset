@@ -578,7 +578,9 @@ def _normalize_column(column: str | AdhocColumn, dimension_names: set[str]) -> s
             return sql_expr
 
     raise SemanticQueryInputError(
-        "Adhoc dimensions are not supported in Semantic Views."
+        "Adhoc dimensions are not supported in Semantic Views. Choose a "
+        "dimension defined in the semantic view, or use a dataset for custom "
+        "SQL columns."
     )
 
 
@@ -1714,7 +1716,9 @@ def _validate_metrics(
 
     if any(not isinstance(metric, str) for metric in (query_object.metrics or [])):
         raise SemanticQueryInputError(
-            "Adhoc metrics are not supported in Semantic Views."
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL "
+            "metrics."
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
@@ -1912,7 +1916,8 @@ def _validate_group_limit(
 
     if any(not isinstance(col, str) for col in query_object.series_columns):
         raise SemanticQueryInputError(
-            "Adhoc dimensions are not supported in series columns."
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
