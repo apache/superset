@@ -2183,6 +2183,11 @@
             "nullable": true,
             "type": "boolean"
           },
+          "is_window_totals": {
+            "description": "Return the sum of each metric over the first `row_limit` rows of the query. Used as the denominator of percentages over the row limit when the chart is paged; see the `window_row_limit` option of the `contribution` post-processing operation.",
+            "nullable": true,
+            "type": "boolean"
+          },
           "metrics": {
             "description": "Aggregate expressions. Metrics can be passed as both references to datasource metrics (strings), or ad-hoc metricswhich are defined only within the query object. See `ChartDataAdhocMetricSchema` for the structure of ad-hoc metrics.",
             "items": {},
@@ -13878,18 +13883,42 @@
       },
       "SupersetUserApi.get.User": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get.User1": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get_list": {
@@ -14009,18 +14038,42 @@
       },
       "SupersetUserApi.get_list.User": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get_list.User1": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.post": {

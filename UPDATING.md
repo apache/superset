@@ -46,6 +46,27 @@ assists people when migrating to a new version.
   restores the cascade. The dependent-asset check (HTTP 409) now applies only
   when deleting semantic views.
 
+- Table and Interactive Table charts with server pagination compute percentage
+  metrics in the default "Row limit" mode over all the rows within the row
+  limit, as unpaged charts do, instead of over the current page. Such charts
+  show different (corrected) percentages after the upgrade, and their page
+  results are recomputed once because the page queries now carry the window in
+  their cache key. Each request adds one window-totals query, a `SUM` over the
+  row-limited query on SQL datasources, cached and shared by every page. Three
+  combinations are now refused with an explanation instead of showing
+  per-page percentages: time comparison, semantic views whose row limit is
+  above `SQL_MAX_ROW`, and SQL databases without column aliases in `SELECT`.
+  With server pagination in "Row limit" mode, Explore shows a warning on the
+  percentage metrics control: that the chart will fail when time comparison
+  is on, and otherwise that some data sources and databases can't compute
+  these percentages. On SQL
+  Server, the window `SUM` of an `INT` metric keeps the `INT` type, so a window
+  total above 2^31 - 1 fails with an arithmetic overflow error instead of
+  returning a wrong number. Deploy web servers and async workers together: during a mixed-version
+  rollout, paged charts with percentage metrics can show per-page percentages
+  or need a reload, and an older backend runs the window query as an ordinary
+  query.
+
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
   record their login time, so they are no longer rejected for users with a session

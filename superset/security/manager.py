@@ -603,6 +603,13 @@ class SupersetUserApi(UserApi):
     """
 
     base_filters = [["username", ExcludeUsersFilter, lambda: []]]
+    list_columns = UserApi.list_columns + [
+        "created_by.first_name",
+        "created_by.last_name",
+        "changed_by.first_name",
+        "changed_by.last_name",
+    ]
+    show_columns = list_columns
     search_columns = [
         "id",
         "roles",
