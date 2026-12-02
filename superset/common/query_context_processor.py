@@ -491,6 +491,13 @@ class QueryContextProcessor:
                 ]:
                     raise QueryObjectValidationError(
                         _(
+                            "Fields missing in semantic view: %(invalid_columns)s. "
+                            "Reselect them from the semantic view; they may have "
+                            "been renamed or removed.",
+                            invalid_columns=invalid_columns,
+                        )
+                        if self._qc_datasource.type == DatasourceType.SEMANTIC_VIEW
+                        else _(
                             "Columns missing in dataset: %(invalid_columns)s",
                             invalid_columns=invalid_columns,
                         )
