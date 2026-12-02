@@ -1961,11 +1961,10 @@ def _open_time_range(
     dashboard: Dashboard, slice_id: int, data_mask: dict[str, Any] | None
 ) -> bool | None:
     """
-    Whether chart ``slice_id`` gets "No filter" as its ``time_range`` from the
-    Time Range filters in its scope, as the page sends them, last one wins:
-    ``True`` when that value comes from ``data_mask``, ``False`` when it comes
-    from the filter's default, ``None`` when the last value sent is another one
-    or none is sent.
+    Whether the chart has Time Range filters in scope but none contributes a
+    range. Empty masks do not replace a range contributed by another filter.
+    Return whether the last empty value came from the report's mask, or
+    ``None`` when a range is contributed or no Time Range filter applies.
     """
     open_range: bool | None = None
     for native_filter in _time_filters_in_scope(dashboard, slice_id):
@@ -1979,10 +1978,9 @@ def _open_time_range(
             and filter_id in data_mask
         ):
             mask, on_report = data_mask[filter_id], True
-        extra = mask.get("extraFormData") if isinstance(mask, dict) else None
-        value = extra.get("time_range") if isinstance(extra, dict) else None
-        if value and isinstance(value, str):
-            open_range = on_report if value == _NO_TIME_RANGE else None
+        if time_filter_value("filter_time", mask) is not None:
+            return None
+        open_range = on_report
     return open_range
 
 

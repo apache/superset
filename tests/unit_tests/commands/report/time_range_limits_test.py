@@ -2932,35 +2932,37 @@ def test_dashboard_report_open_default_in_the_api_shape_fails(
 
 
 @freeze_time(NOW)
-def test_dashboard_report_open_default_in_the_ui_shape_sends(
-    sql_runs: list[str], mocker: MockerFixture
+@pytest.mark.parametrize("default_shape", ["plugin", "missing"])
+def test_dashboard_report_empty_default_fails(
+    sql_runs: list[str], mocker: MockerFixture, default_shape: str
 ) -> None:
     set_global(mocker, policy(90))
-    ui_shape = {
-        **time_filter(None),
-        "defaultDataMask": {"filterState": {"value": "No filter"}, "extraFormData": {}},
-    }
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[ui_shape])
+    native_filter = time_filter(None)
+    if default_shape == "plugin":
+        native_filter["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
+    else:
+        native_filter.pop("defaultDataMask", None)
+    board = dashboard(chart(11, time_range=GOOD), native_filters=[native_filter])
     use_dashboards(mocker, board)
 
     with flags():
         result = run(mocker, report(board))
 
-    assert_rendered(result, ["screenshot"])
+    assert_failed(result, f"Calls by day: {EDITOR_MESSAGE}", reason="UNBOUNDED_RANGE")
     assert sql_runs == []
 
 
 @freeze_time(NOW)
-def test_open_default_then_a_bounded_filter_sends(
-    sql_runs: list[str], mocker: MockerFixture
+@pytest.mark.parametrize("empty_last", [False, True])
+def test_bounded_filter_contributes_a_range_alongside_open_defaults(
+    sql_runs: list[str], mocker: MockerFixture, empty_last: bool
 ) -> None:
     set_global(mocker, policy(90))
+    empty = time_filter("No filter", filter_id="NATIVE_FILTER-open")
+    bounded = time_filter(GOOD)
     board = dashboard(
         chart(11, time_range=GOOD),
-        native_filters=[
-            time_filter("No filter", filter_id="NATIVE_FILTER-open"),
-            time_filter(GOOD),
-        ],
+        native_filters=[bounded, empty] if empty_last else [empty, bounded],
     )
     use_dashboards(mocker, board)
 

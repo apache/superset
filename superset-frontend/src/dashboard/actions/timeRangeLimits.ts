@@ -365,14 +365,14 @@ const activeFiltersOf = (state: LimitsState) =>
   });
 
 /**
- * The last applicable Time Range value can be open even when the query
- * builder falls back to the chart's own range. Use the applied mask first.
- * The Time Range control can represent a saved empty default as an empty mask.
+ * The last empty Time Range filter in scope, if no filter contributes a
+ * range. An empty mask does not replace a range from another filter.
  */
 export function openTimeRangeFilterOfChart(
   chartId: number,
   state: LimitsState,
 ): string | null {
+  let openFilterId: string | null = null;
   for (const [id, filter] of Object.entries(activeFiltersOf(state)).reverse()) {
     if (
       filter.filterType !== 'filter_time' ||
@@ -383,7 +383,11 @@ export function openTimeRangeFilterOfChart(
     const mask = state.dataMask[id];
     const applied = mask?.extraFormData?.time_range || mask?.filterState?.value;
     if (typeof applied === 'string' && applied) {
-      return applied === NO_TIME_RANGE ? id : null;
+      if (applied !== NO_TIME_RANGE) {
+        return null;
+      }
+      openFilterId ??= id;
+      continue;
     }
     const nativeFilter = state.nativeFilters.filters[id];
     const saved =
@@ -393,10 +397,10 @@ export function openTimeRangeFilterOfChart(
     const defaultRange =
       saved?.extraFormData?.time_range || saved?.filterState?.value;
     if (!defaultRange || defaultRange === NO_TIME_RANGE) {
-      return id;
+      openFilterId ??= id;
     }
   }
-  return null;
+  return openFilterId;
 }
 
 /**

@@ -394,45 +394,58 @@ function setupWithStore(stateOverrides: Record<string, unknown> = {}) {
   };
 }
 
-test('a valid chart waits on a saved No filter default and runs after applying a bounded range', async () => {
-  const filterId = 'NATIVE_FILTER-date';
-  const defaultDataMask = {
-    extraFormData: { time_range: 'No filter' },
-    filterState: { value: 'No filter' },
-  };
-  fetchMock.post(RANGES_URL, answerWith({ status: 'ok', ranges: [LAST_WEEK] }));
-  const { store, findByText, findByTestId } = setupWithStore({
-    nativeFilters: {
-      filters: {
-        [filterId]: {
-          id: filterId,
-          filterType: 'filter_time',
-          chartsInScope: [queryId],
-          targets: [{}],
-          defaultDataMask,
+test.each(['No filter', undefined])(
+  'a valid chart waits on a normalized empty default (%s) and runs after applying a bounded range',
+  async savedRange => {
+    const filterId = 'NATIVE_FILTER-date';
+    fetchMock.post(
+      RANGES_URL,
+      answerWith({ status: 'ok', ranges: [LAST_WEEK] }),
+    );
+    const { store, findByText, findByTestId } = setupWithStore({
+      nativeFilters: {
+        filters: {
+          [filterId]: {
+            id: filterId,
+            filterType: 'filter_time',
+            chartsInScope: [queryId],
+            targets: [{}],
+            ...(savedRange && {
+              defaultDataMask: {
+                extraFormData: { time_range: savedRange },
+                filterState: { value: savedRange },
+              },
+            }),
+          },
         },
       },
-    },
-    dataMask: { [filterId]: { id: filterId, ...defaultDataMask } },
-  });
+      dataMask: {
+        [filterId]: {
+          id: filterId,
+          extraFormData: {},
+          filterState: { value: undefined },
+        },
+      },
+    });
 
-  expect(
-    await findByText('Waiting for a valid time range'),
-  ).toBeInTheDocument();
-  expect(mockCapturedTriggerQueries).not.toContain(true);
+    expect(
+      await findByText('Waiting for a valid time range'),
+    ).toBeInTheDocument();
+    expect(mockCapturedTriggerQueries).not.toContain(true);
 
-  act(() => {
-    store.dispatch(
-      updateDataMask(filterId, {
-        extraFormData: { time_range: 'Last week' },
-        filterState: { value: 'Last week' },
-      }),
-    );
-  });
+    act(() => {
+      store.dispatch(
+        updateDataMask(filterId, {
+          extraFormData: { time_range: 'Last week' },
+          filterState: { value: 'Last week' },
+        }),
+      );
+    });
 
-  expect(await findByTestId('chart-container')).toBeInTheDocument();
-  expect(capturedChartContainerProps.triggerQuery).toBe(true);
-});
+    expect(await findByTestId('chart-container')).toBeInTheDocument();
+    expect(capturedChartContainerProps.triggerQuery).toBe(true);
+  },
+);
 
 const finalFormData = () => {
   const { unmount } = setupHeld({}, undefined, false);

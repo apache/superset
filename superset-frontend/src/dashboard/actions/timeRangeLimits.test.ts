@@ -566,18 +566,28 @@ test.each(['No filter', undefined])(
   },
 );
 
-test('a later applied Time Range lets an overlapping chart run', async () => {
-  ranges = { 1: [LAST_WEEK] };
-  const store = setup(
-    filterState([
-      ['NATIVE_FILTER-open', [1], 'No filter'],
-      ['NATIVE_FILTER-bounded', [1], 'Last week'],
-    ]),
-  );
-  await expect(
-    dispatchOn(store, checkChartRanges(1, formDataOf(1))),
-  ).resolves.toBe(true);
-});
+test.each([false, true])(
+  'a bounded Time Range lets an overlapping chart run (empty last: %s)',
+  async emptyLast => {
+    ranges = { 1: [LAST_WEEK] };
+    const open: [string, number[], undefined] = [
+      'NATIVE_FILTER-open',
+      [1],
+      undefined,
+    ];
+    const bounded: [string, number[], string] = [
+      'NATIVE_FILTER-bounded',
+      [1],
+      'Last week',
+    ];
+    const store = setup(
+      filterState(emptyLast ? [bounded, open] : [open, bounded]),
+    );
+    await expect(
+      dispatchOn(store, checkChartRanges(1, formDataOf(1))),
+    ).resolves.toBe(true);
+  },
+);
 
 const failingRange = (kinds: string[] | null): ChartRange => ({
   ...LAST_YEAR,
