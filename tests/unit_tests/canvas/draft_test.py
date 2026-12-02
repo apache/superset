@@ -1044,10 +1044,15 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
     from superset.widgets.registry import registry
     from tests.unit_tests.canvas.fixtures import _widget, ChartProps
 
-    def notes(cls: type[Widget], props: dict[str, Any]) -> list[str]:
+    def notes(cls: type[Widget], props: dict[str, Any], *, widget_id: str) -> list[str]:
         if props["metric"] == "broken":
             raise RuntimeError("boom")
-        return [f"  Loads {props['metric']}  ", "", "x" * 500, *["more"] * 10]
+        return [
+            f"  Loads {props['metric']} in {widget_id}  ",
+            "",
+            "x" * 500,
+            *["more"] * 10,
+        ]
 
     registry["noted"] = _widget(
         "noted", controls=ChartProps, save_notes=classmethod(notes)
@@ -1068,15 +1073,22 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
             "plain-1": StoredWidget("chart", 1, "Plain", {"metric": "avg"}),
             "broken-1": StoredWidget("noted", 1, "Broken", {"metric": "broken"}),
             "gone-1": StoredWidget("missing", 1, "Gone", {}),
-            # Not placed any more, so the commit won't save it.
+            # New and not placed any more, so the commit won't save it.
             "dropped-1": StoredWidget("noted", 1, "Dropped", {"metric": "a"}),
+            # Saved before and edited here, then removed from this canvas:
+            # the commit still saves it for the canvases that place it.
+            "elsewhere-1": StoredWidget(
+                "noted", 1, "Elsewhere", {"metric": "b.example.org"}, revision=3
+            ),
         },
     )
 
-    [entry] = drafts.save_notes(draft)
+    [entry, elsewhere] = drafts.save_notes(draft)
 
     assert entry["widgetId"] == "app-1"
     assert entry["name"] == "App"
-    assert entry["notes"][0] == "Loads cdn.example.org"
+    assert entry["notes"][0] == "Loads cdn.example.org in app-1"
     assert len(entry["notes"][1]) == drafts.MAX_SAVE_NOTE_LENGTH
     assert len(entry["notes"]) == drafts.MAX_SAVE_NOTES
+    assert elsewhere["widgetId"] == "elsewhere-1"
+    assert elsewhere["notes"][0] == "Loads b.example.org in elsewhere-1"

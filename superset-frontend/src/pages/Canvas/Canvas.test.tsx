@@ -349,6 +349,7 @@ test.each(['Save', 'Discard'])(
     fetchMock.get('glob:*/api/v1/canvas/draft', {
       result: { ...current, revision: 2, canUndo: true },
     });
+    fetchMock.get('glob:*/api/v1/canvas/draft/notes', { result: [] });
     fetchMock.post('glob:*/api/v1/canvas/draft/commit', { result: {} });
     fetchMock.delete('glob:*/api/v1/canvas/draft', { result: {} });
     fetchMock.post('glob:*/api/v1/canvas/7/placement/chart/data', {
