@@ -29,6 +29,7 @@ from superset.semantic_layers.dimension_resolution import (
 )
 from superset.semantic_layers.exceptions import (
     configuration_recovery_message,
+    is_provider_fault,
     rejection_message,
     SemanticLayerConfigurationError,
     SemanticLayerQueryRejectedError,
@@ -54,7 +55,14 @@ async def compatibility_error_response(
         return SemanticLayerError.create(
             error="Invalid dimension grain selection.", error_type="ValidationError"
         )
-    if isinstance(error, SemanticLayerQueryRejectedError):
+    # A host class raised from inside provider code is a provider fault, as in
+    # the query tools' classifier; only the host's own translation is a rejection.
+    if isinstance(error, SemanticLayerQueryRejectedError) and not is_provider_fault(
+        error
+    ):
+        logger.info(
+            "Compatible %s lookup rejected by provider: %s", member, error.code.value
+        )
         return SemanticLayerError.create(
             error=rejection_message(error.code),
             error_type="QueryValidationError",

@@ -145,24 +145,33 @@ async def test_compatibility_preserves_host_ambiguity(
 @pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("member", ["metrics", "dimensions"])
+@pytest.mark.parametrize("raised_by_provider", [False, True])
 async def test_compatibility_surfaces_provider_rejection_as_validation(
-    member: str,
+    member: str, raised_by_provider: bool
 ) -> None:
-    """A typed provider rejection keeps its code and host guidance for agents."""
+    """A translated rejection keeps its code and host guidance for agents.
+
+    The host class raised from inside provider code is a provider fault instead.
+    """
     from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 
     from superset.semantic_layers.exceptions import (
+        provider_code,
         rejection_message,
         SemanticLayerQueryRejectedError,
     )
 
     tool_name: str = f"get_compatible_{member}"
     code: SemanticQueryErrorCode = SemanticQueryErrorCode.UNRELATED_FIELDS
+    error: SemanticLayerQueryRejectedError = SemanticLayerQueryRejectedError(code)
+    if raised_by_provider:
+        with pytest.raises(SemanticLayerQueryRejectedError), provider_code():
+            raise error
     view: MagicMock = MagicMock(metrics=[], columns=[])
     getattr(
         view,
         "get_compatible_dimension_metadata" if member == "dimensions" else tool_name,
-    ).side_effect = SemanticLayerQueryRejectedError(code)
+    ).side_effect = error
     user: MagicMock = MagicMock(id=1, username="admin")
     notify: AsyncMock
     client: Client
@@ -186,6 +195,12 @@ async def test_compatibility_surfaces_provider_rejection_as_validation(
         data: dict[str, object] = json.loads(result.content[0].text)
 
     assert data["success"] is False
+    if raised_by_provider:
+        message: str = f"Unable to retrieve compatible {member}."
+        assert data["error_type"] == "InternalError"
+        assert data["error"] == message
+        notify.assert_awaited_once_with(message)
+        return
     assert data["error_type"] == "QueryValidationError"
     assert data["error_code"] == "UNRELATED_FIELDS"
     assert data["error"] == rejection_message(code)
