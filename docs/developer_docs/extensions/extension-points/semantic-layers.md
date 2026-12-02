@@ -130,17 +130,42 @@ for the schema contract and safe error signals.
 Catalog discovery returns one `Dimension` per stable name, with a `frozenset` of
 supported `grains`. Query dimensions, filter leaves, order/group-limit operands,
 value lookups and compatibility inputs use `DimensionSelection(dimension, grain)`.
-`grain=None` selects provider-native behavior, not necessarily raw timestamp
-precision. Compatibility results remain catalog dimensions with support narrowed
-to the selected metrics and configured restrictions.
+`grain=None` selects the member's *native* value: the provider's own
+expression, with no bucketing added by Superset (not necessarily full timestamp
+precision). These docs use "native" for every `grain=None` case; the API field
+names (`allows_default_grain`, `GrainDefault.NATIVE`, `ungrained_filter`) are
+unchanged. Compatibility results remain catalog dimensions with support
+narrowed to the selected metrics and configured restrictions.
 
-`allows_default_grain` is independent of explicit support. `omitted_grain` and
-`ungrained_filter` declare how omitted grouping and implicit filter/value requests
-resolve: `GrainDefault.NATIVE`, an allowed `Grain`, or `GrainDefault.REJECT`.
-A curated day-only field can preserve omitted requests as explicit day selections
-while refusing native selection. Explicitly raw predicates do not inherit an
-implicit bucket default. Providers revalidate against their authoritative catalog;
-caller-supplied capability metadata cannot grant support.
+| Field | Governs | Allowed values |
+|---|---|---|
+| `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
+| `allows_default_grain` | Grouping, ordering and ranking by the native value | `True` or `False` |
+| `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
+| `ungrained_filter` | Filters the host adds without a grain (dashboard time ranges, series-limit bounds) and value lists | `NATIVE`, an allowed `Grain`, or `REJECT` |
+
+`ungrained_filter` may be `NATIVE` even when native grouping is not allowed. A
+curated month-only field should still declare it whenever the provider can
+compare the native value, so a mid-month dashboard time range keeps the rows
+inside the range instead of comparing month starts. A filter whose operand
+carries a grain compares the bucket containing each row (the bucket start, in
+the dimension's type) with the filter value; a native filter operand compares
+the native value. Explicit native predicates do not inherit an implicit bucket
+default.
+
+A grain's identity is its whole `representation` string; `name` is display
+only. Unprefixed representations are ISO 8601 durations. The form
+`<kind>:<name>` (for example `calendar:fiscal_year`) is reserved for named
+calendars and other bucket kinds and must not be emitted yet. `native` and
+`reject` are never grain representations.
+
+Providers bind every operand to their authoritative, context-narrowed catalog
+with `catalog_selection(selection, dimensions)`, passing `grouping=False` for
+filter operands. Caller-supplied capability metadata cannot grant support:
+unknown or ambiguous members, unsupported grains and native operands where they
+are not allowed are refused with `SemanticQueryRejectedError(INVALID_QUERY)`.
+The conformance kit checks this with a caller-widened grain and a forged native
+operand.
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`
@@ -608,13 +633,10 @@ class MySemanticView(SemanticView):
 ```
 
 The provider owns the selection policy; the host does not infer business meaning
-from dimension names or grain suffixes. Grain variants sharing one name are not
-competing defaults. The conformance kit checks that a non-None declaration names
-an exposed Arrow date, timestamp, or time dimension and remains unchanged when
-the same catalog is reloaded. For names with multiple variants, the selected
-variant must be temporal: raw first, then the finest known grain, then lexical
-grain representation, as documented on `Grains`. A temporal sibling does not
-make a non-temporal selected variant eligible. It uses the existing `semantic_view` and
+from dimension names. Each name is one `Dimension`; its grains are selections of
+that dimension, not competing defaults. The conformance kit checks that a
+non-None declaration names an exposed Arrow date, timestamp, or time dimension
+and remains unchanged when the same catalog is reloaded. It uses the existing `semantic_view` and
 `semantic_reloaded_view` fixtures; providers need no new method or fixture.
 
 Providers that omit the declaration retain Explore's existing first temporal

@@ -244,6 +244,60 @@ class SemanticProviderConformance:
             d.name for d in query.dimensions
         } | {m.name for m in query.metrics}
 
+    @pytest.mark.parametrize("forgery", ["widened_grain", "forged_native"])
+    def test_refuses_forged_grain(
+        self,
+        forgery: str,
+        semantic_view: SemanticView,
+        semantic_query_cases: Mapping[str, tuple[SemanticQuery, pa.Table]],
+    ) -> None:
+        """A caller-widened capability is not authority: re-bind to the catalog."""
+        query: SemanticQuery = semantic_query_cases["grain"][0]
+        target: DimensionSelection | None = next(
+            (selection for selection in query.dimensions if selection.grain), None
+        )
+        if target is None:
+            pytest.skip("grain: fixture selects no grained dimension")
+        catalog: Dimension | None = next(
+            (
+                dimension
+                for dimension in semantic_view.get_dimensions()
+                if dimension.name == target.name
+            ),
+            None,
+        )
+        assert catalog is not None, f"{target.name} is not a catalog member"
+        forged: DimensionSelection
+        if forgery == "widened_grain":
+            # A duration no provider declares as a calendar bucket.
+            extra: Grain = Grain("Forged", "P13D")
+            assert extra not in catalog.grains
+            forged = DimensionSelection(
+                replace(target.dimension, grains=target.dimension.grains | {extra}),
+                extra,
+            )
+        else:
+            if catalog.allows_default_grain:
+                pytest.skip("forged_native: the dimension allows native grouping")
+            forged = DimensionSelection(
+                replace(target.dimension, allows_default_grain=True)
+            )
+        forged_query: SemanticQuery = replace(
+            query,
+            dimensions=[
+                forged if selection is target else selection
+                for selection in query.dimensions
+            ],
+            order=None,
+            limit=None,
+            offset=None,
+            group_limit=None,
+        )
+        with pytest.raises(SemanticQueryRejectedError):
+            semantic_view.get_table(forged_query)
+        with pytest.raises(SemanticQueryRejectedError):
+            semantic_view.get_row_count(forged_query)
+
     @pytest.mark.parametrize("operator", [Operator.IN, Operator.NOT_IN])
     def test_empty_membership(
         self,

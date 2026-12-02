@@ -126,3 +126,34 @@ def test_missing_field_and_unsupported_grain_are_not_silently_dropped() -> None:
             usage=DimensionUsage.GROUP,
             grouping_grains={"category": Grains.DAY},
         )
+
+
+def _curated_month() -> Dimension:
+    """A grain-only member whose provider can still filter the native value."""
+    return Dimension(
+        "metric_time",
+        "metric_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.MONTH}),
+        allows_default_grain=False,
+        omitted_grain=Grains.MONTH,
+        ungrained_filter=GrainDefault.NATIVE,
+    )
+
+
+def test_native_filter_does_not_grant_native_grouping() -> None:
+    dimension: Dimension = _curated_month()
+    assert resolve_dimensions([dimension], usage=DimensionUsage.FILTER) == {
+        "metric_time": DimensionSelection(dimension)
+    }
+    assert resolve_dimensions([dimension], usage=DimensionUsage.GROUP) == {
+        "metric_time": DimensionSelection(dimension, Grains.MONTH)
+    }
+    usage: DimensionUsage
+    for usage in DimensionUsage:
+        if usage is DimensionUsage.FILTER:
+            continue
+        with pytest.raises(QueryObjectValidationError, match="time grain"):
+            resolve_dimensions(
+                [dimension], usage=usage, grouping_grains={"metric_time": None}
+            )

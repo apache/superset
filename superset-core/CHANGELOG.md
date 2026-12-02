@@ -19,18 +19,6 @@ under the License.
 
 # Changelog
 
-### Unreleased
-
-- Breaking semantic-layer contract: catalog `Dimension` objects declare a set of
-  supported `grains`, native permission and separate omission defaults. Query,
-  filter, order, group-limit, value and compatibility operands use immutable
-  `DimensionSelection(dimension, grain)` objects. Providers must revalidate
-  request selections against current contextual capabilities. Upgrade the host
-  and every provider together; old catalog variants are not supported.
-- `SemanticLayer.prepare_view_configuration` normalizes explicit new-view
-  submissions before validation and persistence. The default preserves the
-  supplied configuration. Stored-view reads and import/export do not call it.
-
 This changelog tracks the `apache-superset-core` Python package. Unreleased entries
 describe the next release; the package version is bumped during the coordinated
 core-package release process.
@@ -56,9 +44,34 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `SemanticResultCompletenessError` for providers that cannot guarantee a complete
   result. See the [result-completeness guide](../docs/developer_docs/semantic-result-completeness.md).
 - A provider conformance test kit in `superset_core.semantic_layers.testing`; install
-  `apache-superset-core[testing]` for its pytest dependency.
+  `apache-superset-core[testing]` for its pytest dependency. It includes a check
+  that a provider refuses a caller-widened grain or native operand.
+- `SemanticLayer.prepare_view_configuration` normalizes explicit new-view
+  submissions before validation and persistence. The default preserves the
+  supplied configuration. Stored-view reads and import/export do not call it.
 
 ### Compatibility
+
+- Breaking semantic-layer contract: each catalog `Dimension` is one member per
+  `name` that declares its supported `grains`, whether native grouping is
+  allowed (`allows_default_grain`) and the defaults for an omitted grouping
+  grain (`omitted_grain`) and for filters the host adds without a grain
+  (`ungrained_filter`). Query, filter, order, group-limit, value and
+  compatibility operands are `DimensionSelection(dimension, grain)` values,
+  where `grain=None` selects the native value. Providers bind every operand to
+  their own catalog with `catalog_selection` (pass `grouping=False` for filter
+  operands), which refuses unknown members and unsupported grains with
+  `INVALID_QUERY`. Upgrade the host and every provider together; per-grain
+  catalog variants are not supported.
+- `ungrained_filter` may be `NATIVE` even when native grouping is not allowed: a
+  provider that can compare a member's native value should declare it, so
+  dashboard time ranges filter native values rather than buckets. A filter
+  whose operand carries a grain compares each row's bucket start with the value.
+- A grain's identity is its whole `representation` string. Unprefixed values
+  are ISO 8601 durations. The `<kind>:<name>` form (for example
+  `calendar:fiscal_year`) is reserved for named calendars and other bucket
+  kinds and must not be emitted yet; `native` and `reject` are never grain
+  representations.
 
 - This pre-1.0 release contains breaking provider contract changes from 0.2.0:
   `SemanticLayer.from_configuration` requires keyword-only `cache_token`, `context`,
@@ -75,8 +88,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   so `get_table` can receive a non-empty `order` the chart did not request.
   `get_row_count` receives no default order.
 - The matching host rejects a view that exposes two different dimensions with the
-  same `name` and `grain` (`verbose_name` and `metadata` are ignored when
-  comparing); Superset 7.0 hosts silently kept one. It also no longer retries a
+  same `name` (`verbose_name` and `metadata` are ignored when comparing);
+  Superset 7.0 hosts silently kept one. It also no longer retries a
   failed `get_values` search without its `LIKE` filter, which it sends only for
   string dimensions: raise `SemanticQueryRejectedError` for a filter the dimension
   cannot apply, or the user gets a server error.

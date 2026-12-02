@@ -35,11 +35,30 @@ from superset_core.semantic_layers.errors import (
 @dataclass(frozen=True)
 class Grain:
     """
-    Represents a time grain (e.g., day, month, year).
+    A bucketing a dimension can be grouped or filtered at (e.g. day, month).
+
+    Identity is the whole ``representation`` string: two grains are equal exactly
+    when their representations are equal, and ``name`` is display-only. Cache
+    keys, saved selections and API payloads carry the representation.
+
+    Grammar:
+
+    * An unprefixed representation is an ISO 8601 duration (``"P1D"``,
+      ``"P1M"``). It means the provider's calendar bucket of that length.
+    * A prefixed form ``<kind>:<name>`` (for example ``calendar:fiscal_year``)
+      is reserved for named calendars and other bucket kinds. It is not valid
+      yet: providers must not emit it, and the constructor rejects it.
+    * ``native`` and ``reject`` are never grain representations; they are the
+      ``GrainDefault`` values.
+
+    Superset's week-start time grain keys (for example
+    ``1969-12-28T00:00:00Z/P1W``) are not plain durations and are not accepted
+    here; how they map onto this grammar is still open.
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
-        representation: ISO 8601 duration (e.g., "PT1S", "P1D", "P1M")
+        representation: The grain identity, an ISO 8601 duration today
+            (e.g., "PT1S", "P1D", "P1M")
     """
 
     name: str
@@ -113,12 +132,25 @@ class Dimension:
     ``verbose_name`` is display-only. Dimension and metric names must be unique
     and disjoint. A query returns one column per selected member name.
 
-    ``grains`` contains supported explicit buckets; an empty set grants none.
-    ``allows_default_grain`` independently permits a native, unbucketed operand.
-    ``omitted_grain`` resolves omitted grouping; ``ungrained_filter`` resolves
-    implicit filters and values. Each is NATIVE, REJECT or an allowed grain.
-    Legacy curated catalogs can declare DAY defaults without granting native
-    selection. Explicit raw predicates never inherit these omission defaults.
+    Terms: a *native* operand (``grain=None``) is the provider's own value of
+    the member, with no bucketing added by Superset. A *grained* operand names
+    one of ``grains``.
+
+    * ``grains`` contains supported explicit buckets; an empty set grants none.
+    * ``allows_default_grain`` permits grouping by the native value.
+    * ``omitted_grain`` resolves a grouping request that names no grain:
+      NATIVE (only when ``allows_default_grain``), REJECT or an allowed grain.
+    * ``ungrained_filter`` resolves filters the host adds without a grain, such
+      as dashboard time ranges and series-limit bounds, and the operand for
+      value lists: NATIVE, REJECT or an allowed grain. NATIVE is valid even
+      when native grouping is not allowed: a provider that can compare the
+      native value should declare it, so time ranges filter raw values rather
+      than buckets.
+
+    A filter whose operand carries a grain compares the bucket containing each
+    row (the bucket's start, in the dimension's type) with the filter value. A
+    native filter operand compares the native value. Explicit native predicates
+    never inherit these omission defaults.
 
     Providers narrow capabilities for selected-metric context before execution.
     Metadata and display labels are excluded from equality; capabilities and
@@ -147,10 +179,15 @@ class Dimension:
         ):
             raise ValueError("Dimension grains must be a frozenset of Grain values")
         default: Grain | GrainDefault
-        for default in (self.omitted_grain, self.ungrained_filter):
+        native_allowed: bool
+        for default, native_allowed in (
+            (self.omitted_grain, self.allows_default_grain),
+            # Filtering the native value does not require grouping by it.
+            (self.ungrained_filter, True),
+        ):
             if default is GrainDefault.REJECT:
                 continue
-            if default is GrainDefault.NATIVE and self.allows_default_grain:
+            if default is GrainDefault.NATIVE and native_allowed:
                 continue
             if isinstance(default, Grain) and default in self.grains:
                 continue
@@ -161,10 +198,13 @@ class Dimension:
 class DimensionSelection:
     """A catalog reference and explicit query bucketing, separate from metadata.
 
-    None requests native behavior, not an omitted host request. The host resolves
-    omission from the declared defaults before constructing this value. Providers
-    must still validate membership and current contextual support against their
-    own catalog; a caller-supplied dimension is not authority to grant support.
+    None requests the native value, not an omitted host request. The host
+    resolves omission from the declared defaults before constructing this value.
+    A native operand on a dimension that does not allow native grouping is valid
+    only as a filter operand (``ungrained_filter`` is NATIVE). Providers must
+    still validate membership, usage and current contextual support against
+    their own catalog with ``catalog_selection``; a caller-supplied dimension is
+    not authority to grant support.
     """
 
     dimension: Dimension
@@ -174,7 +214,7 @@ class DimensionSelection:
         """Reject selections outside the supplied capability envelope."""
         if not isinstance(self.dimension, Dimension):
             raise TypeError("DimensionSelection requires a catalog Dimension")
-        if (self.grain is None and not self.dimension.allows_default_grain) or (
+        if (self.grain is None and not _allows_native(self.dimension)) or (
             self.grain is not None and self.grain not in self.dimension.grains
         ):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
@@ -190,20 +230,50 @@ class DimensionSelection:
         return self.dimension.type
 
 
+def _allows_native(dimension: Dimension) -> bool:
+    """Whether some usage of the dimension accepts a native operand."""
+    return (
+        dimension.allows_default_grain
+        or dimension.ungrained_filter is GrainDefault.NATIVE
+    )
+
+
 def catalog_selection(
-    selection: DimensionSelection, dimensions: Iterable[Dimension]
+    selection: DimensionSelection,
+    dimensions: Iterable[Dimension],
+    *,
+    grouping: bool = True,
 ) -> DimensionSelection:
     """Bind a caller selection to provider-owned identity and capability support.
 
     Full Dimension equality is not a membership check: a host can narrow the
     capability envelope. Validate the chosen grain against the catalog instead.
-    Pass context-narrowed metadata when validating a complete query.
+    Pass context-narrowed metadata when validating a complete query. Pass
+    ``grouping=False`` for filter operands, which may be native when only
+    ``ungrained_filter`` allows it; grouping, ordering and ranking operands
+    keep the default.
+
+    Every refusal (unknown or ambiguous member, unsupported grain, native
+    operand where it is not allowed) raises ``SemanticQueryRejectedError`` with
+    ``INVALID_QUERY``, so providers report forged operands consistently.
     """
-    dimension: Dimension
-    for dimension in dimensions:
-        if dimension.name == selection.name and dimension.id == selection.dimension.id:
-            return DimensionSelection(dimension, selection.grain)
-    raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    matches: set[Dimension] = {
+        dimension
+        for dimension in dimensions
+        if dimension.name == selection.name and dimension.id == selection.dimension.id
+    }
+    if len(matches) != 1:
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    dimension: Dimension = next(iter(matches))
+    if selection.grain is None:
+        native: bool = dimension.allows_default_grain or (
+            not grouping and dimension.ungrained_filter is GrainDefault.NATIVE
+        )
+        if not native:
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    elif selection.grain not in dimension.grains:
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    return DimensionSelection(dimension, selection.grain)
 
 
 class AggregationType(str, enum.Enum):

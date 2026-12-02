@@ -33,11 +33,14 @@ assists people when migrating to a new version.
   catalog dimension declaring `grains` and explicit omission defaults. Query
   operands use composed `DimensionSelection(dimension, grain)` values, including
   filters, order/group limits, value lookups and compatibility inputs. This is a
-  breaking SDK contract: host and providers must upgrade together. QA, staging and demo MetricFlow semantic views saved before this change must
-  be re-saved (edit and re-select fields), or deleted and re-added. Old
-  configurations are refused instead of automatically converted. Complete
-  host/provider and cache migration is required before deploying this SDK
-  change.
+  breaking SDK contract: upgrade the host and every provider together. A
+  provider that saved per-grain field IDs in a semantic view's configuration
+  must refuse or convert them; for example, a MetricFlow view saved with a
+  curated field list must be re-saved (edit and re-select fields), while views
+  with no field list keep working. Semantic result caches rebuild on first use
+  with no action. Dashboard time ranges on a field that offers only grains
+  filter its native values, not bucket starts, when the provider can compare
+  them.
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
   record their login time, so they are no longer rejected for users with a session

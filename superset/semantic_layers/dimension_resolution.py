@@ -115,7 +115,17 @@ def resolve_dimensions(
             and name in grouping_grains
         ):
             grain = grouping_grains[name]
-        selected[name] = select_dimension(dimension, grain)
+        selection: DimensionSelection = select_dimension(dimension, grain)
+        if (
+            usage is not DimensionUsage.FILTER
+            and selection.grain is None
+            and not dimension.allows_default_grain
+        ):
+            # A native filter operand does not grant native grouping.
+            raise GrainSelectionError(
+                f"An explicit time grain is required for '{dimension.name}'."
+            )
+        selected[name] = selection
     return selected
 
 
