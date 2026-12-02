@@ -33,6 +33,7 @@ import type {
   commands,
   core,
   dashboard,
+  deferredWrites,
   editors,
   extensions,
   menus,
@@ -49,6 +50,7 @@ export interface Namespaces {
   chat: typeof chat;
   commands: typeof commands;
   dashboard: typeof dashboard;
+  deferredWrites: typeof deferredWrites;
   editors: typeof editors;
   extensions: typeof extensions;
   menus: typeof menus;
