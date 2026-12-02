@@ -171,6 +171,10 @@ const FilterValue: FC<FilterValueProps> = ({
   // (force on/off) as the dashboard's charts.
   const asyncModeOverride = useAsyncModeOverride();
 
+  const requestTimeout = useSelector<RootState, number>(
+    state => (state.common?.conf.SUPERSET_WEBSERVER_TIMEOUT ?? 0) * 1000,
+  );
+  const [retryRequested, setRetryRequested] = useState(false);
   const [error, setError] = useState<ClientErrorObject>();
   const [isNetworkError, setIsNetworkError] = useState(false);
   const [formData, setFormData] = useState<Partial<QueryFormData>>({
@@ -201,6 +205,11 @@ const FilterValue: FC<FilterValueProps> = ({
   const hasDataSource = !!datasetId;
   const [isLoading, setIsLoading] = useState<boolean>(hasDataSource);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const retryFilter = useCallback(() => {
+    setError(undefined);
+    setIsLoading(true);
+    setRetryRequested(true);
+  }, []);
   const dispatch = useDispatch();
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
@@ -300,7 +309,8 @@ const FilterValue: FC<FilterValueProps> = ({
       !isRefreshing &&
       (!isEqualWith(formData, newFormData, customizer) ||
         !isEqual(ownState, filterOwnState) ||
-        shouldRefresh)
+        shouldRefresh ||
+        retryRequested)
     ) {
       setFormData(newFormData);
       setOwnState(filterOwnState);
@@ -308,13 +318,17 @@ const FilterValue: FC<FilterValueProps> = ({
         return;
       }
       setIsRefreshing(true);
+      setRetryRequested(false);
       const query = isSemanticRange(newFormData)
         ? Promise.resolve(queriesDataPlaceholder)
         : requestChartDataResolved({
             formData: newFormData,
             force: shouldRefresh,
             ownState: filterOwnState,
-            requestParams: { async_mode_override: asyncModeOverride },
+            requestParams: {
+              async_mode_override: asyncModeOverride,
+              timeout: requestTimeout,
+            },
           });
       query
         .then(queriesResponse => {
@@ -353,6 +367,8 @@ const FilterValue: FC<FilterValueProps> = ({
     transitiveParentIds,
     parentDefaultToFirstItem,
     asyncModeOverride,
+    requestTimeout,
+    retryRequested,
   ]);
 
   useEffect(() => {
@@ -533,24 +549,29 @@ const FilterValue: FC<FilterValueProps> = ({
     // Errors without a registered `error_type` are rendered by the fallback.
     // Server error text can expose database internals, so it is not shown.
     return (
-      <ErrorMessageWithStackTrace
-        error={error.errors?.[0]}
-        compact
-        fallback={
-          <ErrorAlert
-            errorType={
-              isNetworkError ? t('Network error') : t('Cannot load filter')
-            }
-            message={
-              isNetworkError
-                ? t('Network error while attempting to fetch resource')
-                : t('Sorry, something went wrong. Try again later.')
-            }
-            type="error"
-            compact
-          />
-        }
-      />
+      <Flex vertical align="flex-start" gap="small">
+        <ErrorMessageWithStackTrace
+          error={error.errors?.[0]}
+          compact
+          fallback={
+            <ErrorAlert
+              errorType={
+                isNetworkError ? t('Network error') : t('Cannot load filter')
+              }
+              message={
+                isNetworkError
+                  ? t('Network error while attempting to fetch resource')
+                  : t('Sorry, something went wrong. Try again later.')
+              }
+              type="error"
+              compact
+            />
+          }
+        />
+        <Button buttonStyle="link" onClick={retryFilter}>
+          {t('Retry filter')}
+        </Button>
+      </Flex>
     );
   }
 
