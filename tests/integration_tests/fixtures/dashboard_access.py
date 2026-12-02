@@ -29,6 +29,8 @@ plus these users and roles:
 * ``gamma_user1``: Gamma user whose ``dataset_reader`` role grants
   ``datasource_access`` on the dataset
 * ``gamma_user2``: Gamma user with no dataset access
+* ``gamma_user3``: Gamma user whose ``dashboards_reader`` role grants
+  ``all_dashboards_view``, with no dataset access
 """
 
 from collections.abc import Iterator
@@ -53,9 +55,11 @@ PUBLISHED_DASHBOARD_SLUG = "test-dashboard"
 UNPUBLISHED_DASHBOARD_SLUG = "test-dashboard-unpublished"
 ALPHA_DRAFT_DASHBOARD_SLUG = "test-dashboard-alpha-draft"
 DATASET_READER_ROLE = "dataset_reader"
+DASHBOARDS_READER_ROLE = "dashboards_reader"
 ALPHA_USER1 = "alpha_user1"
 GAMMA_USER1 = "gamma_user1"
 GAMMA_USER2 = "gamma_user2"
+GAMMA_USER3 = "gamma_user3"
 
 
 def _add_user(username: str, role_names: list[str]):
@@ -135,11 +139,19 @@ def dashboard_with_chart_and_users(
         dataset_reader_role,
         security_manager.find_permission_view_menu("datasource_access", dataset.perm),
     )
+    dashboards_reader_role = security_manager.add_role(DASHBOARDS_READER_ROLE)
+    security_manager.add_permission_role(
+        dashboards_reader_role,
+        security_manager.find_permission_view_menu(
+            "all_dashboards_view", "all_dashboards_view"
+        ),
+    )
 
     users = [
         _add_user(ALPHA_USER1, ["Alpha"]),
         _add_user(GAMMA_USER1, ["Gamma", DATASET_READER_ROLE]),
         _add_user(GAMMA_USER2, ["Gamma"]),
+        _add_user(GAMMA_USER3, ["Gamma", DASHBOARDS_READER_ROLE]),
     ]
     alpha_draft_dashboard = _create_dashboard(
         chart, ALPHA_DRAFT_DASHBOARD_SLUG, False, editor=ALPHA_USER1
@@ -154,6 +166,7 @@ def dashboard_with_chart_and_users(
     for user in users:
         db.session.delete(user)
     db.session.delete(dataset_reader_role)
+    db.session.delete(dashboards_reader_role)
     db.session.delete(published_dashboard)
     db.session.delete(unpublished_dashboard)
     db.session.delete(chart)
