@@ -2103,6 +2103,33 @@ def test_dashboard_datasets_guest_gets_semantic_labels_for_saved_members(
     assert "Test Layer" not in body
 
 
+def test_dashboard_datasets_guest_semantic_labels_ignore_query_context_members(
+    semantic_view: SemanticView,
+) -> None:
+    """A member only the stored query context names gets no label."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "columns": ["category", "order_date"],
+                    "metrics": ["revenue", "order_count"],
+                }
+            ]
+        }
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
 @pytest.mark.parametrize(
     "token_dashboard, allowlist",
     [
