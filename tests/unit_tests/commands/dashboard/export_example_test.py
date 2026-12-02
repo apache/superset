@@ -423,3 +423,141 @@ def test_export_dataset_data_skips_on_failed_query(patched_db: MagicMock) -> Non
     dataset.query.return_value.status = QueryStatus.FAILED
 
     assert export_dataset_data(dataset) is None
+
+
+def _make_definition_dataset(table_name: str) -> MagicMock:
+    """A dataset mock populated enough for export_dataset_yaml to serialize."""
+    dataset = MagicMock()
+    dataset.id = abs(hash(table_name)) % 100000
+    dataset.uuid = uuid4()
+    dataset.table_name = table_name
+    dataset.main_dttm_col = None
+    dataset.description = None
+    dataset.default_endpoint = None
+    dataset.offset = 0
+    dataset.cache_timeout = None
+    dataset.catalog = None
+    dataset.schema = None
+    dataset.sql = None
+    dataset.template_params = None
+    dataset.filter_select_enabled = True
+    dataset.fetch_values_predicate = None
+    dataset.extra = None
+    dataset.normalize_columns = False
+    dataset.always_filter_main_dttm = False
+    dataset.metrics = []
+    dataset.columns = []
+    dataset.database = MagicMock()
+    return dataset
+
+
+def _make_definition_chart(chart_id: int, name: str, dataset: MagicMock) -> MagicMock:
+    chart = MagicMock()
+    chart.id = chart_id
+    chart.uuid = uuid4()
+    chart.slice_name = name
+    chart.description = None
+    chart.certified_by = None
+    chart.certification_details = None
+    chart.viz_type = "table"
+    chart.params_dict = {}
+    chart.cache_timeout = None
+    chart.datasource = dataset
+    return chart
+
+
+def _make_definition_dashboard(charts: list[MagicMock]) -> MagicMock:
+    dashboard = MagicMock()
+    dashboard.id = 1
+    dashboard.uuid = uuid4()
+    dashboard.dashboard_title = "Test Dashboard"
+    dashboard.description = None
+    dashboard.css = None
+    dashboard.slug = "test-dashboard"
+    dashboard.certified_by = None
+    dashboard.certification_details = None
+    dashboard.published = True
+    dashboard.position = {}
+    dashboard.json_metadata = "{}"
+    dashboard.slices = charts
+    return dashboard
+
+
+def test_export_example_command_omits_definitions_without_access() -> None:
+    """
+    A member dataset the requester cannot access (raise_for_access raising) and
+    the chart backed by it must be left out of the exported definitions, while
+    an accessible dataset and its chart are still exported. This mirrors the
+    per-dataset access check #40976 applied to the exported sample data.
+    """
+    accessible_a = _make_definition_dataset("accessible_a")
+    accessible_b = _make_definition_dataset("accessible_b")
+    restricted_ds = _make_definition_dataset("restricted_table")
+    restricted_ds.raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+    chart_a = _make_definition_chart(1, "Accessible Chart A", accessible_a)
+    chart_b = _make_definition_chart(2, "Accessible Chart B", accessible_b)
+    restricted_chart = _make_definition_chart(3, "Restricted Chart", restricted_ds)
+    dashboard = _make_definition_dashboard([chart_a, chart_b, restricted_chart])
+
+    with (
+        patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao,
+        patch(
+            "superset.commands.dashboard.export_example.export_dataset_data"
+        ) as mock_export_data,
+    ):
+        mock_dao.find_by_id.return_value = dashboard
+        mock_export_data.return_value = b"parquet data"
+
+        command = ExportExampleCommand(dashboard_id=1, export_data=True)
+        files = dict(command.run())
+
+    # The accessible datasets and their charts are exported.
+    assert "datasets/accessible_a.yaml" in files
+    assert "datasets/accessible_b.yaml" in files
+    assert "charts/Accessible_Chart_A.yaml" in files
+    assert "charts/Accessible_Chart_B.yaml" in files
+    # The dataset the requester cannot access, and the chart backed by it, are
+    # omitted entirely from the bundle.
+    assert "datasets/restricted_table.yaml" not in files
+    assert "charts/Restricted_Chart.yaml" not in files
+    # No parquet data file is emitted for the omitted dataset either.
+    assert not any("restricted" in name for name in files)
+    # The dashboard definition itself is still exported.
+    assert "dashboard.yaml" in files
+
+
+def test_export_example_command_exports_all_definitions_with_full_access() -> None:
+    """
+    When the requester can access every member dataset, every dataset and chart
+    definition is exported (behavior is unchanged for a fully entitled user).
+    """
+    ds_one = _make_definition_dataset("table_one")
+    ds_two = _make_definition_dataset("table_two")
+    # Both datasets grant access (MagicMock.raise_for_access returns normally).
+    chart_one = _make_definition_chart(1, "Chart One", ds_one)
+    chart_two = _make_definition_chart(2, "Chart Two", ds_two)
+    dashboard = _make_definition_dashboard([chart_one, chart_two])
+
+    with (
+        patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao,
+        patch(
+            "superset.commands.dashboard.export_example.export_dataset_data"
+        ) as mock_export_data,
+    ):
+        mock_dao.find_by_id.return_value = dashboard
+        mock_export_data.return_value = b"parquet data"
+
+        command = ExportExampleCommand(dashboard_id=1, export_data=True)
+        files = dict(command.run())
+
+    assert "datasets/table_one.yaml" in files
+    assert "datasets/table_two.yaml" in files
+    assert "charts/Chart_One.yaml" in files
+    assert "charts/Chart_Two.yaml" in files

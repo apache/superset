@@ -571,8 +571,33 @@ class ExportExampleCommand(BaseCommand):
         self.validate()
         assert self._dashboard is not None
 
-        # Collect all charts and their datasets
-        charts = self._dashboard.slices
+        # Determine which member datasets the requester is entitled to, using
+        # the same per-dataset access check (``raise_for_access``) that #40976
+        # applied to the exported sample data. The exported definitions are
+        # kept consistent with that data: a dataset the requester cannot
+        # access is left out of the bundle, and so is any chart backed by it.
+        # Charts without a datasource are unaffected.
+        accessible_dataset_ids: set[int] = set()
+        for chart in self._dashboard.slices:
+            datasource = chart.datasource
+            if datasource is None or datasource.id in accessible_dataset_ids:
+                continue
+            try:
+                datasource.raise_for_access()
+            except SupersetSecurityException:
+                logger.info(
+                    "Omitting dataset %s from example export: requester not entitled",
+                    datasource.table_name,
+                )
+                continue
+            accessible_dataset_ids.add(datasource.id)
+
+        # Collect the charts and datasets that belong in the bundle.
+        charts = [
+            chart
+            for chart in self._dashboard.slices
+            if chart.datasource is None or chart.datasource.id in accessible_dataset_ids
+        ]
         datasets: dict[int, SqlaTable] = {}
         chart_id_to_uuid: dict[int, str] = {}
         chart_to_dataset_uuid: dict[int, str] = {}
