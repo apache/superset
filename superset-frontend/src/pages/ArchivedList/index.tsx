@@ -466,11 +466,14 @@ function ArchivedListBody({
               </Tooltip>
               {/* The live list's own location, so an extension marking up
                   asset rows need not register twice. `archived` is the only
-                  way the component can tell the two lists apart. */}
-              <ViewListExtension
-                viewId={ViewLocations.listView[type].nameCell}
-                viewProps={{ assetId: original.id, archived: true }}
-              />
+                  way the component can tell the two lists apart. Semantic
+                  views have no list-view location yet, so they get no slot. */}
+              {type !== 'semantic_view' && (
+                <ViewListExtension
+                  viewId={ViewLocations.listView[type].nameCell}
+                  viewProps={{ assetId: original.id, archived: true }}
+                />
+              )}
             </>
           );
         },
