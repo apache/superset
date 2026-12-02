@@ -38,6 +38,8 @@ import {
   setItem,
 } from 'src/utils/localStorageHelpers';
 import withToasts from 'src/components/MessageToasts/withToasts';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   CardContainer,
   createErrorHandler,
@@ -52,6 +54,7 @@ import { redirect } from 'src/utils/navigationUtils';
 import { RoutePaths } from 'src/views/routePaths';
 import { TableTab } from 'src/views/CRUD/types';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import { userHasPermission } from 'src/dashboard/util/permissionUtils';
 import { WelcomePageLastTab } from 'src/features/home/types';
 import ActivityTable from 'src/features/home/ActivityTable';
@@ -192,6 +195,11 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
   const WelcomeMainExtension = extensionsRegistry.get(
     'welcome.main.replacement',
   );
+
+  // Subscribed, not read once: extensions are fetched after this page has
+  // rendered, so a one-shot read never sees them.
+  const primarySections = useViews(ViewLocations.home.sectionPrimary);
+  const contributedSections = useViews(ViewLocations.home.section);
 
   const [otherTabTitle, otherTabFilters] = useMemo(() => {
     const lastTab = bootstrapData.common?.conf
@@ -377,6 +385,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
         <SubMenu {...menuData} />
       )}
       <WelcomeContainer>
+        <VisuallyHidden as="h1">{t('Home')}</VisuallyHidden>
         {WelcomeMessageExtension && <WelcomeMessageExtension />}
         {WelcomeTopExtension && <WelcomeTopExtension />}
         {WelcomeMainExtension && <WelcomeMainExtension />}
@@ -387,6 +396,13 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
               onChange={handleCollapse}
               ghost
               items={[
+                // Ahead of the host's own sections, which is the only thing
+                // separating these from `home.section` below.
+                ...(primarySections ?? []).map(view => ({
+                  key: view.id,
+                  label: view.name,
+                  children: resolveView(view.id),
+                })),
                 {
                   key: 'recents',
                   label: t('Recents'),
@@ -467,6 +483,14 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                       },
                     ]
                   : []),
+                // After the host's own, so an extension cannot push the
+                // page's primary content below the fold. Collapsed at first,
+                // so the component fetches nothing until a reader opens it.
+                ...(contributedSections ?? []).map(view => ({
+                  key: view.id,
+                  label: view.name,
+                  children: resolveView(view.id),
+                })),
               ]}
             />
           </>

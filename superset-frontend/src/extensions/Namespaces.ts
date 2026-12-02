@@ -28,9 +28,12 @@
 
 import type {
   authentication,
+  canvas,
   chat,
   commands,
   core,
+  dashboard,
+  deferredWrites,
   editors,
   extensions,
   menus,
@@ -42,9 +45,12 @@ import type {
 /** The host namespaces exposed to extensions on `window.superset`. */
 export interface Namespaces {
   authentication: typeof authentication;
+  canvas: typeof canvas;
   core: typeof core;
   chat: typeof chat;
   commands: typeof commands;
+  dashboard: typeof dashboard;
+  deferredWrites: typeof deferredWrites;
   editors: typeof editors;
   extensions: typeof extensions;
   menus: typeof menus;
