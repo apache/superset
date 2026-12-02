@@ -131,7 +131,29 @@ export interface AssetChartProps {
 export declare function AssetChart(props: AssetChartProps): ReactElement;
 
 /**
+ * What a chart's data comes from, as the second half of a `datasource`
+ * ("12__table" is dataset 12 of type "table").
+ *
+ * Needed because Explore drops time controls by datasource type: the string
+ * shorthand `granularity` for a query, table or semantic view, and
+ * `granularity_sqla`/`time_grain_sqla` for anything else. Without it both
+ * calls below would report whichever of those the chart at hand does not
+ * have, and a reader diffing stored `params` would meet a key the form
+ * never wrote.
+ */
+export type DatasourceType =
+  | 'table'
+  | 'query'
+  | 'dataset'
+  | 'sl_table'
+  | 'saved_query'
+  | 'semantic_view';
+
+/**
  * The display labels for a visualization's Explore controls, by control name.
+ *
+ * @experimental The absent-key rule and the handling of a default declared
+ * as a function are still settling; both may change before this is stable.
  *
  * A chart's `params` is keyed by Explore control names -- `adhoc_filters`,
  * `color_by_primary_axis`, `axisTicks` -- which are internal names a reader
@@ -160,10 +182,15 @@ export declare function AssetChart(props: AssetChartProps): ReactElement;
  * const labels = charts.controlLabels('table');
  * labels.adhoc_filters // 'Filters'
  */
-export declare function controlLabels(vizType: string): Record<string, string>;
+export declare function controlLabels(
+  vizType: string,
+  datasourceType: DatasourceType,
+): Record<string, string>;
 
 /**
  * The default value of each of a visualization's Explore controls, by name.
+ *
+ * @experimental As `controlLabels`.
  *
  * The companion to `controlLabels`, read from the same control panel, and
  * the answer to "was this setting changed, or merely written down?".
@@ -198,4 +225,5 @@ export declare function controlLabels(vizType: string): Record<string, string>;
  */
 export declare function controlDefaults(
   vizType: string,
+  datasourceType: DatasourceType,
 ): Record<string, unknown>;

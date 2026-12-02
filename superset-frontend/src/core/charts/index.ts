@@ -27,18 +27,13 @@
 
 import type { charts as chartsApi } from '@apache-superset/core';
 import { cloneDeep } from 'lodash-es';
-import { getChartControlPanelRegistry } from '@superset-ui/core';
 import {
-  type ControlPanelConfig,
-  expandControlConfig,
-  isControlPanelSectionConfig,
-} from '@superset-ui/chart-controls';
-import {
-  matrixifyCells,
-  matrixifyColumns,
-  matrixifyEnableSection,
-  matrixifyRows,
-} from 'src/explore/controlPanels/sections';
+  type DatasourceType,
+  getChartControlPanelRegistry,
+} from '@superset-ui/core';
+import { isControlPanelSectionConfig } from '@superset-ui/chart-controls';
+import { datasourceAndVizType } from 'src/explore/controlPanels/sections';
+import { getSectionsToRender } from 'src/explore/controlUtils/getSectionsToRender';
 import AssetChart from './AssetChart';
 
 /**
@@ -62,58 +57,66 @@ import AssetChart from './AssetChart';
  * keys identify the chart rather than configure it, and the contract these
  * two APIs publish says neither reports them.
  *
- * One thing this walk cannot reproduce: `getSectionsToRender` also drops
- * time controls by datasource type, removing the string shorthand
- * `granularity` for a query, table or semantic-view datasource and
- * `granularity_sqla`/`time_grain_sqla` for any other. It is given a
- * datasource type; these two APIs are given a viz type, and a chart's
- * datasource is not something either can be asked about. So a control
- * Explore drops for the chart at hand can still be reported here.
- *
- * Today none of the three reaches a caller as a default, for reasons that
- * are worth naming because they are not design: `granularity` carries
- * `default: 'one day'` but no bundled plugin declares it, so the walk never
- * meets it; `granularity_sqla` declares its default as a function and
- * `time_grain_sqla` declares none at all, and `controlDefaults` reports
- * neither kind. A plugin adding `granularity`, or a `controlOverrides`
- * giving either `_sqla` key a plain default, would put one phantom key in
- * `controlDefaults` for exactly the datasource types Explore drops it for --
- * a caller diffing a chart's `params` would read it as a value the form
- * wrote. `controlLabels` is already affected and does not much mind: a
- * label for a key the chart does not carry is unused, not wrong.
+ * Explore's own walk is used rather than a parallel one, so the controls it
+ * drops by datasource type are dropped here too: the string shorthand
+ * `granularity` for a query, table or semantic-view datasource, and
+ * `granularity_sqla`/`time_grain_sqla` for any other. Reading
+ * `controlPanelSections` directly reported whichever of those Explore would
+ * have removed, which `controlDefaults` could surface as a key the form
+ * never wrote.
  */
+/**
+ * The controls Explore's own identity section carries, which neither API
+ * reports: `datasource`, `viz_type`, `slice_id` and the hidden plumbing
+ * beside them name the chart rather than configure it.
+ *
+ * Derived from the section Explore renders rather than listed here, so a
+ * control added to it is excluded without this file being touched.
+ */
+let identityControls: Set<string> | undefined;
+
+function isIdentityControl(name: string): boolean {
+  if (!identityControls) {
+    identityControls = new Set(
+      (datasourceAndVizType?.controlSetRows ?? [])
+        .flat()
+        .map(item =>
+          typeof item === 'string'
+            ? item
+            : ((item as { name?: string } | null)?.name ?? undefined),
+        )
+        .filter((entry): entry is string => Boolean(entry)),
+    );
+  }
+  return identityControls.has(name);
+}
+
 function* expandedControls(
   vizType: string,
+  datasourceType: DatasourceType,
 ): Generator<{ name: string; config: Record<string, unknown> }> {
-  const panel = getChartControlPanelRegistry().get(vizType) as
-    | ControlPanelConfig
-    | undefined;
   // A visualization the registry has never seen: Explore would not render a
   // control panel for it at all, matrixify's sections included.
-  if (!panel) {
+  if (!getChartControlPanelRegistry().get(vizType)) {
     return;
   }
-  const { controlPanelSections = [], controlOverrides } = panel;
-
-  for (const section of [
-    matrixifyEnableSection,
-    matrixifyColumns,
-    matrixifyRows,
-    matrixifyCells,
-    ...controlPanelSections,
-  ].filter(isControlPanelSectionConfig)) {
-    for (const row of section.controlSetRows) {
-      for (const item of row) {
-        const control = expandControlConfig(item, controlOverrides);
-        // A row also carries things that are not controls -- `<hr />` among
-        // them -- which expand to something with no name or no config.
+  for (const section of getSectionsToRender(vizType, datasourceType)) {
+    if (!isControlPanelSectionConfig(section)) {
+      continue;
+    }
+    for (const row of section.controlSetRows ?? []) {
+      for (const control of row) {
+        // `getSectionsToRender` has expanded these already. A row also
+        // carries things that are not controls -- `<hr />` among them --
+        // which expand to something with no name or no config.
         if (
           control &&
           typeof control === 'object' &&
           'name' in control &&
           'config' in control &&
           control.config &&
-          typeof control.config === 'object'
+          typeof control.config === 'object' &&
+          !isIdentityControl(control.name as string)
         ) {
           yield {
             name: control.name as string,
@@ -168,13 +171,16 @@ function plainLabel(label: unknown): string | undefined {
   }
 }
 
-function controlLabels(vizType: string): Record<string, string> {
+function controlLabels(
+  vizType: string,
+  datasourceType: DatasourceType,
+): Record<string, string> {
   if (!vizType) {
     return {};
   }
   try {
     const labels: Record<string, string> = {};
-    for (const { name, config } of expandedControls(vizType)) {
+    for (const { name, config } of expandedControls(vizType, datasourceType)) {
       const label = plainLabel(config.label);
       if (label) {
         labels[name] = label;
@@ -209,13 +215,16 @@ function controlLabels(vizType: string): Record<string, string> {
  * to compare against, and a caller must not read a key it finds here as a
  * default of `undefined`.
  */
-function controlDefaults(vizType: string): Record<string, unknown> {
+function controlDefaults(
+  vizType: string,
+  datasourceType: DatasourceType,
+): Record<string, unknown> {
   if (!vizType) {
     return {};
   }
   try {
     const defaults: Record<string, unknown> = {};
-    for (const { name, config } of expandedControls(vizType)) {
+    for (const { name, config } of expandedControls(vizType, datasourceType)) {
       if (
         config.default !== undefined &&
         typeof config.default !== 'function'

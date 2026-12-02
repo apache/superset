@@ -27,7 +27,11 @@
  * control it knows nothing about, which is the only safe thing to do with
  * one.
  */
-import { getChartControlPanelRegistry, JsonObject } from '@superset-ui/core';
+import {
+  DatasourceType,
+  getChartControlPanelRegistry,
+  JsonObject,
+} from '@superset-ui/core';
 import { sharedControls } from '@superset-ui/chart-controls';
 import { charts } from 'src/core/charts';
 
@@ -81,14 +85,19 @@ beforeEach(() => {
 });
 
 test('a control is reported at the value it defaults to', () => {
-  expect(charts.controlDefaults('control_defaults_fake')).toMatchObject({
+  expect(
+    charts.controlDefaults('control_defaults_fake', DatasourceType.Table),
+  ).toMatchObject({
     donut: false,
     y_axis_bounds: [null, null],
   });
 });
 
 test('a control that declares no default is absent, not undefined', () => {
-  const defaults = charts.controlDefaults('control_defaults_fake');
+  const defaults = charts.controlDefaults(
+    'control_defaults_fake',
+    DatasourceType.Table,
+  );
 
   expect('column_collection' in defaults).toBe(false);
 });
@@ -97,7 +106,10 @@ test('a control naming `undefined` as its default is absent too', () => {
   // `'default' in config` is true for it, so the key would be present and
   // hold `undefined` -- which is the one reading the contract above tells a
   // caller it will never have to make.
-  const defaults = charts.controlDefaults('control_defaults_fake');
+  const defaults = charts.controlDefaults(
+    'control_defaults_fake',
+    DatasourceType.Table,
+  );
 
   expect('explicitly_undefined' in defaults).toBe(false);
 });
@@ -107,11 +119,13 @@ test('a visualization the registry does not know yields nothing', () => {
   // are available, so a caller compares against nothing. Explore renders no
   // control panel for an unknown type, so not even the sections it puts on
   // every chart (below) are reported for one.
-  expect(charts.controlDefaults('no_such_viz_type')).toEqual({});
+  expect(
+    charts.controlDefaults('no_such_viz_type', DatasourceType.Table),
+  ).toEqual({});
 });
 
 test('no visualization type at all yields nothing', () => {
-  expect(charts.controlDefaults('')).toEqual({});
+  expect(charts.controlDefaults('', DatasourceType.Table)).toEqual({});
 });
 
 test('the controls Explore puts on every chart are reported too', () => {
@@ -122,7 +136,9 @@ test('the controls Explore puts on every chart are reported too', () => {
   // `false`. Left out here, every one of them reads as newly set on any
   // chart resaved since matrixify landed, which is the one thing this API
   // exists to prevent.
-  expect(charts.controlDefaults('control_defaults_fake')).toMatchObject({
+  expect(
+    charts.controlDefaults('control_defaults_fake', DatasourceType.Table),
+  ).toMatchObject({
     matrixify_enable: false,
     matrixify_mode_rows: 'disabled',
     matrixify_charts_per_row: 4,
@@ -133,7 +149,10 @@ test('a key that identifies the chart rather than configuring it stays out', () 
   // Explore renders these from a section of its own, ahead of matrixify's.
   // Walking that section too would report a `viz_type` default for every
   // visualization -- `table`'s, since that is what the control defaults to.
-  const defaults = charts.controlDefaults('control_defaults_fake');
+  const defaults = charts.controlDefaults(
+    'control_defaults_fake',
+    DatasourceType.Table,
+  );
 
   expect('viz_type' in defaults).toBe(false);
   expect('datasource' in defaults).toBe(false);
@@ -152,7 +171,9 @@ test('a default is the one Explore writes, overrides and shared controls include
     controlOverrides: { row_limit: { default: 100 } },
   });
 
-  expect(charts.controlDefaults('control_defaults_overridden')).toMatchObject({
+  expect(
+    charts.controlDefaults('control_defaults_overridden', DatasourceType.Table),
+  ).toMatchObject({
     row_limit: 100,
     adhoc_filters: [],
   });
@@ -183,7 +204,10 @@ test('a mutable default is handed out as a copy of the live config', () => {
     ],
   });
 
-  const handed = charts.controlDefaults('control_defaults_mutable');
+  const handed = charts.controlDefaults(
+    'control_defaults_mutable',
+    DatasourceType.Table,
+  );
   (handed.adhoc_filters as unknown[]).push({ expressionType: 'SQL' });
   (
     (handed.nested_default as { clauses: string[] }[])[0].clauses as string[]
@@ -194,8 +218,47 @@ test('a mutable default is handed out as a copy of the live config', () => {
   // a caller appending to what it was given changed what Explore defaults to
   // for every chart in the app, in a way nothing would attribute back here.
   expect(sharedControls.adhoc_filters.default).toEqual([]);
-  expect(charts.controlDefaults('control_defaults_mutable')).toMatchObject({
+  expect(
+    charts.controlDefaults('control_defaults_mutable', DatasourceType.Table),
+  ).toMatchObject({
     adhoc_filters: [],
     nested_default: [{ operator: 'AND', clauses: ['a'] }],
   });
+});
+
+test('a time control Explore drops for this datasource is not reported', () => {
+  // `getSectionsToRender` removes the `granularity` shorthand for a query,
+  // table or semantic-view datasource and `granularity_sqla`/
+  // `time_grain_sqla` for anything else. Walking `controlPanelSections`
+  // directly reported whichever of the two the chart does not have, and a
+  // reader diffing stored `params` would meet a key the form never wrote.
+  getChartControlPanelRegistry().registerValue('time_controls_fake', {
+    controlPanelSections: [
+      {
+        label: 'Time',
+        controlSetRows: [['granularity'], ['granularity_sqla']],
+      },
+    ],
+    controlOverrides: {
+      granularity: { default: 'one day' },
+      granularity_sqla: { default: 'ds' },
+    },
+  });
+
+  const onATable = charts.controlDefaults(
+    'time_controls_fake',
+    DatasourceType.Table,
+  );
+  // Any type outside the query/table/semantic-view set takes the other
+  // branch; `SavedQuery` is a real one rather than a cast.
+  const elsewhere = charts.controlDefaults(
+    'time_controls_fake',
+    DatasourceType.SavedQuery,
+  );
+
+  expect('granularity' in onATable).toBe(false);
+  expect('granularity_sqla' in onATable).toBe(true);
+
+  expect('granularity' in elsewhere).toBe(true);
+  expect('granularity_sqla' in elsewhere).toBe(false);
 });

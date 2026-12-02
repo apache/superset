@@ -30,7 +30,11 @@
  * here hold the two to one answer.
  */
 
-import { getChartControlPanelRegistry, JsonObject } from '@superset-ui/core';
+import {
+  DatasourceType,
+  getChartControlPanelRegistry,
+  JsonObject,
+} from '@superset-ui/core';
 import { charts } from 'src/core/charts';
 
 const fakePluginControls: JsonObject = {
@@ -93,14 +97,19 @@ beforeEach(() => {
 });
 
 test('a control is returned under its own name, by its label', () => {
-  expect(charts.controlLabels('control_labels_fake')).toMatchObject({
+  expect(
+    charts.controlLabels('control_labels_fake', DatasourceType.Table),
+  ).toMatchObject({
     adhoc_filters: 'Filters',
     row_limit: 'Row limit',
   });
 });
 
 test('a label that cannot become a string is left out, not stringified', () => {
-  const labels = charts.controlLabels('control_labels_fake');
+  const labels = charts.controlLabels(
+    'control_labels_fake',
+    DatasourceType.Table,
+  );
 
   expect('node_label' in labels).toBe(false);
   expect('fn_node_label' in labels).toBe(false);
@@ -113,7 +122,10 @@ test('a label written as a function is resolved, not dropped', () => {
   // and `i18n-strings/no-eager-t-in-config` autofixes the eager form into
   // it. Reading only plain strings would empty this map as that migration
   // proceeds, silently and with nothing failing.
-  const labels = charts.controlLabels('control_labels_fake');
+  const labels = charts.controlLabels(
+    'control_labels_fake',
+    DatasourceType.Table,
+  );
 
   expect(labels.fn_label).toBe('Computed');
 });
@@ -123,7 +135,10 @@ test('a label that reads the form state answers for an empty one', () => {
   // none, because a label reading `state.form_data?.orientation` throws on
   // `undefined`; on `{}` it answers for the default orientation, which is a
   // better label than the raw control name.
-  const labels = charts.controlLabels('control_labels_fake');
+  const labels = charts.controlLabels(
+    'control_labels_fake',
+    DatasourceType.Table,
+  );
 
   expect(labels.state_label).toBe('X-Axis');
 });
@@ -132,18 +147,20 @@ test('a visualization type the registry does not know yields nothing', () => {
   // Empty, not a throw: the caller then shows raw keys, which is what it
   // would have shown anyway. Failing here would take the panel down over a
   // cosmetic lookup.
-  expect(charts.controlLabels('not-a-viz')).toEqual({});
+  expect(charts.controlLabels('not-a-viz', DatasourceType.Table)).toEqual({});
 });
 
 test('an empty visualization type is not asked about', () => {
-  expect(charts.controlLabels('')).toEqual({});
+  expect(charts.controlLabels('', DatasourceType.Table)).toEqual({});
 });
 
 test('the controls Explore puts on every chart are labelled too', () => {
   // The same sections `controlDefaults` reports defaults from. A reader
   // handed `matrixify_enable` in a diff and no label for it falls back to
   // the raw key for a control the author did see a name for in Explore.
-  expect(charts.controlLabels('control_labels_fake')).toMatchObject({
+  expect(
+    charts.controlLabels('control_labels_fake', DatasourceType.Table),
+  ).toMatchObject({
     matrixify_enable: 'Enable matrixify',
     matrixify_charts_per_row: 'Charts per row',
   });
@@ -165,10 +182,14 @@ test('a shared control is labelled from the same config it is defaulted from', (
     controlOverrides: { row_limit: { label: 'Rows to fetch', default: 100 } },
   });
 
-  expect(charts.controlLabels('control_labels_overridden')).toMatchObject({
+  expect(
+    charts.controlLabels('control_labels_overridden', DatasourceType.Table),
+  ).toMatchObject({
     row_limit: 'Rows to fetch',
   });
-  expect(charts.controlDefaults('control_labels_overridden')).toMatchObject({
+  expect(
+    charts.controlDefaults('control_labels_overridden', DatasourceType.Table),
+  ).toMatchObject({
     row_limit: 100,
   });
 });
@@ -188,7 +209,7 @@ test('a real registered visualization reports its controls', () => {
     require('@superset-ui/plugin-chart-table/controlPanel').default;
   getChartControlPanelRegistry().registerValue('table', tableControlPanel);
 
-  const labels = charts.controlLabels('table');
+  const labels = charts.controlLabels('table', DatasourceType.Table);
 
   expect('adhoc_filters' in labels).toBe(true);
   expect(typeof labels.adhoc_filters).toBe('string');
