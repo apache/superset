@@ -659,7 +659,7 @@ def _map_query_object(
         if (
             filter_["col"] in all_dimensions
             and filter_["col"] not in contextual_dimensions
-            and not ("val" in filter_ and _is_no_op_time_range(filter_))
+            and not _is_sent_no_op_time_range(filter_)
         ):
             raise SemanticQueryInputError(
                 f"The filter dimension '{filter_['col']}' "
@@ -1055,10 +1055,13 @@ def _convert_query_object_filter(
     col = filter_.get("col")
     # Incompatible columns are included in rejected_filter_columns. A sent
     # "No filter" range constrains nothing, so it needs no grain or support.
-    if col not in all_dimensions or (
-        "val" in filter_ and _is_no_op_time_range(filter_)
-    ):
+    if col not in all_dimensions or _is_sent_no_op_time_range(filter_):
         return None
+
+    is_range: bool = operator_str == FilterOperator.TEMPORAL_RANGE.value
+    if is_range and "val" not in filter_:
+        # Dropping a range that was never sent would widen the results.
+        raise QueryObjectValidationError("Must specify a value for this comparison.")
 
     catalog_dimension: Dimension = all_dimensions[col]
     dimension: DimensionSelection
@@ -1070,13 +1073,7 @@ def _convert_query_object_filter(
         catalog_dimension, raw_value, filter_.get("grain"), "grain" in filter_
     )
 
-    # Special case for temporal range
-    if operator_str == FilterOperator.TEMPORAL_RANGE.value:
-        if "val" not in filter_:
-            # Dropping a range that was never sent would widen the results.
-            raise QueryObjectValidationError(
-                "Must specify a value for this comparison."
-            )
+    if is_range:
         return _convert_temporal_range_filter(raw_value, dimension, time_shift)
 
     operator: Operator | None = OPERATOR_MAP.get(operator_str)
@@ -1794,6 +1791,11 @@ def _is_no_op_time_range(
     return filter_.get("op") == FilterOperator.TEMPORAL_RANGE.value and (
         value is None or (isinstance(value, str) and is_no_time_range(value))
     )
+
+
+def _is_sent_no_op_time_range(filter_: ValidatedQueryObjectFilterClause) -> bool:
+    """Whether a sent range applies no bounds; an omitted value still raises."""
+    return "val" in filter_ and _is_no_op_time_range(filter_)
 
 
 def _validate_filters(

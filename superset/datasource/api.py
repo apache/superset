@@ -925,13 +925,16 @@ class DatasourceRestApi(BaseSupersetApi):
         try:
             result: dict[str, Any] = {}
             if isinstance(datasource, SemanticView):
+                advisory: list[str] = datasource.advisory_dimension_names(
+                    selected_dimensions, dimension_grains
+                )
                 result["compatible_metrics"] = datasource.get_compatible_metrics(
-                    selected_metrics, selected_dimensions, dimension_grains
+                    selected_metrics, advisory, dimension_grains
                 )
                 support: dict[str, DimensionSupport] = {
                     dimension.name: dimension_support(dimension)
                     for dimension in datasource.get_compatible_dimension_metadata(
-                        selected_metrics, selected_dimensions, dimension_grains
+                        selected_metrics, advisory, dimension_grains
                     )
                 }
                 result["compatible_dimensions"] = sorted(support)
@@ -945,6 +948,8 @@ class DatasourceRestApi(BaseSupersetApi):
                 )
         except AmbiguousDimensionError as ex:
             return self.response(400, message=str(ex))
+        except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
+            return self.response(ex.status, message=ex.message)
 
         if timeout != CACHE_DISABLED_TIMEOUT:
             cache_manager.data_cache.set(cache_key, result, timeout=timeout)

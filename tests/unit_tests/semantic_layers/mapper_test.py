@@ -6418,7 +6418,7 @@ class ContextView(AbcOnlyView):
 
 
 def _no_filter_query(
-    mocker: MockerFixture, view: SemanticView, val: str
+    mocker: MockerFixture, view: SemanticView, val: str | None
 ) -> ValidatedQueryObject:
     datasource: MagicMock = mocker.MagicMock()
     datasource.implementation = view
@@ -6436,9 +6436,9 @@ def _no_filter_query(
 _REGION: Dimension = Dimension("region", "region", pa.string())
 
 
-@pytest.mark.parametrize("val", [NO_TIME_RANGE, "2026-01-01 : 2026-02-01"])
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, None, "2026-01-01 : 2026-02-01"])
 def test_no_filter_range_on_context_excluded_column(
-    mocker: MockerFixture, val: str
+    mocker: MockerFixture, val: str | None
 ) -> None:
     """Explore's default "No filter" range is dropped; a real range is refused."""
     event_time: Dimension = Dimension("event_time", "event_time", pa.timestamp("us"))
@@ -6446,16 +6446,16 @@ def test_no_filter_range_on_context_excluded_column(
         mocker, ContextView({event_time, _REGION}, {_REGION}), val
     )
 
-    if val != NO_TIME_RANGE:
+    if val not in (NO_TIME_RANGE, None):
         with pytest.raises(SemanticQueryInputError, match="not supported"):
             map_query_object(query)
         return
     (result,) = map_query_object(query)
-    assert result.filters in (None, set())
+    assert not result.filters
 
 
-@pytest.mark.parametrize("val", [NO_TIME_RANGE, "2026-01-01 : 2026-02-01"])
-def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str) -> None:
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, None, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str | None) -> None:
     """A "No filter" range constrains nothing, so a REJECT filter needs no grain."""
     event_time: Dimension = Dimension(
         "event_time",
@@ -6471,12 +6471,12 @@ def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str) -> None
         mocker, ContextView(catalog, catalog), val
     )
 
-    if val != NO_TIME_RANGE:
+    if val not in (NO_TIME_RANGE, None):
         with pytest.raises(GrainSelectionError, match="explicit time grain"):
             map_query_object(query)
         return
     (result,) = map_query_object(query)
-    assert result.filters in (None, set())
+    assert not result.filters
 
 
 def test_compatible_dimension_rejection_is_classified(mocker: MockerFixture) -> None:
@@ -6490,3 +6490,29 @@ def test_compatible_dimension_rejection_is_classified(mocker: MockerFixture) -> 
     with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
         map_query_object(query)
     assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
+
+
+def test_missing_range_value_reported_before_grain(mocker: MockerFixture) -> None:
+    """A range sent without a value names the missing value, not the grain."""
+    event_time: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    catalog: set[Dimension] = {event_time, _REGION}
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = ContextView(catalog, catalog)
+    datasource.fetch_values_predicate = None
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=[],
+        filters=[{"col": "event_time", "op": FilterOperator.TEMPORAL_RANGE.value}],
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="Must specify a value"):
+        map_query_object(query)

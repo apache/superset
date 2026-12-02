@@ -1034,25 +1034,38 @@ class SemanticView(AuditMixinNullable, Model):
             grains[name] = (
                 available[representation] if representation is not None else None
             )
-        # This lookup is advisory and Explore sends no grains. An unpinned
-        # REJECT field is left out so narrowing keeps working; queries still
-        # require its grain.
         dim_map: dict[str, DimensionSelection] = resolve_dimensions(
             catalog.values(),
             usage=DimensionUsage.COMPATIBILITY,
-            names=[
-                name
-                for name in selected_dimensions
-                if name in grains
-                or name not in catalog
-                or catalog[name].omitted_grain is not GrainDefault.REJECT
-            ],
+            names=selected_dimensions,
             grouping_grains=grains,
         )
         return (
             {metric_map[name] for name in selected_metrics if name in metric_map},
             {dim_map[name] for name in selected_dimensions if name in dim_map},
         )
+
+    def advisory_dimension_names(
+        self,
+        selected_dimensions: list[str],
+        dimension_grains: dict[str, str | None] | None = None,
+    ) -> list[str]:
+        """Drop unpinned REJECT fields from Explore's advisory narrowing.
+
+        Explore asks for compatibility without grains, so a field that declares
+        no omitted grain would otherwise refuse the whole lookup. Leaving it out
+        keeps narrowing working; queries still require its grain. MCP callers
+        can pin grains and keep the strict selection.
+        """
+        catalog: dict[str, Dimension] = dimensions_by_name(self._provider_dimensions())
+        pinned: dict[str, str | None] = dimension_grains or {}
+        return [
+            name
+            for name in selected_dimensions
+            if name in pinned
+            or name not in catalog
+            or catalog[name].omitted_grain is not GrainDefault.REJECT
+        ]
 
     def get_compatible_metrics(
         self,
@@ -1071,10 +1084,10 @@ class SemanticView(AuditMixinNullable, Model):
         sel_metrics, sel_dims = self._compat_selection(
             selected_metrics, selected_dimensions, dimension_grains
         )
-        compatible: set[Metric] = self.implementation.get_compatible_metrics(
-            sel_metrics, sel_dims
+        compatible: set[Metric] = execute_semantic_query(
+            self.implementation.get_compatible_metrics, sel_metrics, sel_dims
         )
-        return [m.name for m in compatible]
+        return sorted(m.name for m in compatible)
 
     def get_compatible_dimension_metadata(
         self,
@@ -1089,8 +1102,9 @@ class SemanticView(AuditMixinNullable, Model):
             selected_metrics, selected_dimensions, dimension_grains
         )
         implementation: SemanticViewABC = self.implementation
-        with provider_code():
-            return implementation.get_compatible_dimensions(sel_metrics, sel_dims)
+        return execute_semantic_query(
+            implementation.get_compatible_dimensions, sel_metrics, sel_dims
+        )
 
     def get_compatible_dimensions(
         self,

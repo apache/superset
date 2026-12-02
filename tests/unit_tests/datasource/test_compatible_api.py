@@ -25,9 +25,11 @@ import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 from pytest_mock import MockerFixture
+from superset_core.semantic_layers.errors import SemanticQueryRejectedError
 from superset_core.semantic_layers.types import (
     Dimension,
     DimensionSelection,
+    GrainDefault,
     Grains,
     Metric,
 )
@@ -35,6 +37,7 @@ from werkzeug.test import TestResponse
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import QueryObjectValidationError, SupersetSecurityException
+from superset.semantic_layers.dimension_resolution import GrainSelectionError
 from superset.semantic_layers.execution import SemanticBindingMemo
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 
@@ -209,7 +212,6 @@ def test_compatible_reports_recovery_and_selection_errors(
     failure: str,
 ) -> None:
     from superset_core.semantic_layers.errors import SemanticViewConfigurationError
-    from superset_core.semantic_layers.types import GrainDefault
 
     layer: SemanticLayer = SemanticLayer(
         uuid=uuid4(), name="layer", type="test", cache_version=0
@@ -293,14 +295,10 @@ def test_compatible_access_denial_does_not_bind_provider_or_read_cache(
     cache.set.assert_not_called()
 
 
-def test_compatible_skips_unpinned_reject_dimension(
-    client: FlaskClient,
-    full_api_access: None,
+def _reject_view(
     mocker: MockerFixture,
-) -> None:
-    """Explore sends no grains, so an unpinned REJECT field cannot break narrowing."""
-    from superset_core.semantic_layers.types import GrainDefault
-
+) -> tuple[MagicMock, MagicMock, SemanticView, Dimension, Dimension]:
+    """A saved view whose time field declares no omitted grain (REJECT)."""
     layer: SemanticLayer = SemanticLayer(
         uuid=uuid4(), name="layer", type="test", cache_version=0
     )
@@ -337,6 +335,18 @@ def test_compatible_skips_unpinned_reject_dimension(
     mocker.patch.object(SemanticView, "raise_for_access")
     cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
     cache.get.return_value = None
+    return provider, cache, view, time, region
+
+
+def test_compatible_skips_unpinned_reject_dimension(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Explore sends no grains, so an unpinned REJECT field cannot break narrowing."""
+    provider: MagicMock
+    region: Dimension
+    provider, _cache, _view, _time, region = _reject_view(mocker)
 
     response: TestResponse = client.post(
         "/api/v1/datasource/semantic_view/73/compatible",
@@ -346,7 +356,65 @@ def test_compatible_skips_unpinned_reject_dimension(
     assert response.status_code == 200
     assert response.json is not None
     assert response.json["result"]["compatible_dimensions"] == ["region", "time"]
-    selected: set[DimensionSelection] = (
-        provider.get_compatible_dimensions.call_args.args[1]
+    for lookup in (provider.get_compatible_metrics, provider.get_compatible_dimensions):
+        assert lookup.call_args.args[1] == {DimensionSelection(region)}
+
+
+def test_compatible_keeps_pinned_reject_dimension(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A pinned REJECT field still narrows the advisory lookup at its grain."""
+    provider: MagicMock
+    time: Dimension
+    provider, _cache, _view, time, _region = _reject_view(mocker)
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["time"], "dimension_grains": {"time": "P1M"}},
     )
-    assert selected == {DimensionSelection(region)}
+
+    assert response.status_code == 200
+    assert provider.get_compatible_metrics.call_args.args[1] == {
+        DimensionSelection(time, Grains.MONTH)
+    }
+
+
+def test_unpinned_reject_dimension_still_refused_outside_explore(
+    mocker: MockerFixture,
+) -> None:
+    """MCP callers can pin grains, so the model keeps refusing a missing one."""
+    view: SemanticView
+    view = _reject_view(mocker)[2]
+
+    with pytest.raises(GrainSelectionError, match="explicit time grain"):
+        view.get_compatible_dimension_metadata([], ["time"])
+    with pytest.raises(GrainSelectionError, match="explicit time grain"):
+        view.get_compatible_metrics([], ["time"])
+
+
+@pytest.mark.parametrize(
+    "lookup", ["get_compatible_metrics", "get_compatible_dimensions"]
+)
+def test_compatible_classifies_provider_rejection(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    lookup: str,
+) -> None:
+    """A provider rejection is a 400 with fixed guidance and is never cached."""
+    provider: MagicMock
+    cache: MagicMock
+    provider, cache, _view, _time, _region = _reject_view(mocker)
+    getattr(provider, lookup).side_effect = SemanticQueryRejectedError(
+        "UNRELATED_FIELDS"
+    )
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["region"]},
+    )
+
+    assert response.status_code == 400
+    cache.set.assert_not_called()
