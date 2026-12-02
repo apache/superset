@@ -79,8 +79,20 @@ export function useDraftActions(
           status: error.status,
           has_err: true,
         });
+        // The server's wording is the API's, which agents read too.
         addDangerToast(
-          error.message || error.error || t('Something went wrong'),
+          (error.status === 409 &&
+            outcome === 'commit' &&
+            t(
+              "This canvas changed while you were editing, so your changes couldn't be saved.",
+            )) ||
+            (error.status === 404 &&
+              t(
+                'These changes are no longer available. They were saved, discarded or expired elsewhere.',
+              )) ||
+            error.message ||
+            error.error ||
+            t('Something went wrong'),
         );
       } finally {
         setBusy(false);
@@ -101,7 +113,7 @@ export function useDraftActions(
             headers,
             jsonPayload: { revision },
           }),
-        t('Draft published'),
+        t('Changes saved'),
         'commit',
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,7 +125,7 @@ export function useDraftActions(
       run(
         () =>
           SupersetClient.delete({ endpoint: '/api/v1/canvas/draft', headers }),
-        t('Draft discarded'),
+        t('Changes discarded'),
         'discard',
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps

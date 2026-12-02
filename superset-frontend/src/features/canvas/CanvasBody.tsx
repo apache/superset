@@ -229,7 +229,7 @@ export default function CanvasBody({
           showIcon
           closable={false}
           message={t(
-            'This draft was published, discarded or expired elsewhere.',
+            'Your changes were saved, discarded or expired elsewhere.',
           )}
           action={
             <Button
@@ -238,7 +238,7 @@ export default function CanvasBody({
               onClick={onDraftClosed}
               data-test="canvas-draft-gone-leave"
             >
-              {t('Show the published canvas')}
+              {t('Show the saved canvas')}
             </Button>
           }
         />

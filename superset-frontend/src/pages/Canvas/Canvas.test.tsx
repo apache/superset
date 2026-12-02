@@ -555,7 +555,7 @@ test.each([
     404,
     'no longer named',
     draftUnnamed(2),
-    'This draft was published, discarded or expired elsewhere.',
+    'Your changes were saved, discarded or expired elsewhere.',
   ],
 ])(
   'a draft whose refresh answers %i is %s, its definition still shown',
@@ -590,7 +590,7 @@ test('a draft that fails to open is never named', async () => {
   renderPage();
 
   expect(
-    await screen.findByText('This draft is no longer available'),
+    await screen.findByText('These changes are no longer available'),
   ).toBeInTheDocument();
   expect(canvas.getActiveCanvas()).toBeUndefined();
 });

@@ -25,10 +25,18 @@ import {
 } from 'spec/helpers/testing-library';
 import { useDraftActions } from './useDraftActions';
 
+const mockToasts = { addDangerToast: jest.fn(), addSuccessToast: jest.fn() };
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  default: (Component: unknown) => Component,
+  useToasts: () => mockToasts,
+}));
+
 const commitEndpoint = 'glob:*/api/v1/canvas/draft/commit';
 const draftEndpoint = 'glob:*/api/v1/canvas/draft';
 
 beforeEach(() => {
+  jest.clearAllMocks();
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
 });
@@ -138,4 +146,63 @@ test('busy is reported false again when a commit fails', async () => {
   await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(false));
   // And the draft stays open: its changes are still only in the draft.
   expect(onClosed).not.toHaveBeenCalled();
+});
+
+test('saving says the changes were saved', async () => {
+  fetchMock.post(commitEndpoint, { result: { revision: 5 } });
+  renderHarness();
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(mockToasts.addSuccessToast).toHaveBeenCalledWith('Changes saved'),
+  );
+});
+
+test('discarding says the changes were discarded', async () => {
+  fetchMock.delete(draftEndpoint, { result: 'deleted' });
+  renderHarness();
+
+  click('Discard');
+
+  await waitFor(() =>
+    expect(mockToasts.addSuccessToast).toHaveBeenCalledWith(
+      'Changes discarded',
+    ),
+  );
+});
+
+test('a save the canvas has moved past says so without the API wording', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: {
+      message:
+        'The canvas changed since this draft started; start a new draft.',
+    },
+  });
+  renderHarness();
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      "This canvas changed while you were editing, so your changes couldn't be saved.",
+    ),
+  );
+});
+
+test('changes that are gone say so without the API wording', async () => {
+  fetchMock.delete(draftEndpoint, {
+    status: 404,
+    body: { message: 'Canvas draft not found.' },
+  });
+  renderHarness();
+
+  click('Discard');
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'These changes are no longer available. They were saved, discarded or expired elsewhere.',
+    ),
+  );
 });

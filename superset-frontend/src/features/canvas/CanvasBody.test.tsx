@@ -298,7 +298,7 @@ test('a draft that ended elsewhere stops editing and offers the published canvas
     screen.queryByRole('button', { name: 'Save' }),
   ).not.toBeInTheDocument();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Show the published canvas' }),
+    screen.getByRole('button', { name: 'Show the saved canvas' }),
   );
   expect(onDraftClosed).toHaveBeenCalled();
 });

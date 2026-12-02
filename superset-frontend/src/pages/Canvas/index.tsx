@@ -269,11 +269,11 @@ function CanvasContent({ id }: { id: number }) {
     return (
       <EmptyState
         size="large"
-        title={t('This draft is no longer available')}
+        title={t('These changes are no longer available')}
         description={t(
-          'It was published, discarded or expired, or it belongs to someone else.',
+          'They were saved, discarded or expired, or they belong to someone else.',
         )}
-        buttonText={t('Show the published canvas')}
+        buttonText={t('Show the saved canvas')}
         buttonAction={draft.clear}
       />
     );
