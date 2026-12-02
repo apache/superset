@@ -120,6 +120,21 @@ class _UnmarkedExtensionView:
 _HostView.__module__ = "superset.views.core"
 
 
+def _fab_builtin_view(resource: str):
+    """A Flask-AppBuilder built-in, which the check reads by module.
+
+    Built by retyping `_HostView` into `flask_appbuilder.views`, because
+    what the guard inspects is `type(view).__module__` and nothing else.
+    """
+    view = _HostView(resource)
+    view.__class__ = type(
+        "FabBuiltinView",
+        (_HostView,),
+        {"__module__": "flask_appbuilder.views"},
+    )
+    return view
+
+
 def _view(resource: str, *, is_extension: bool):
     return (_ExtensionView if is_extension else _HostView)(resource)
 
@@ -227,6 +242,28 @@ def test_host_claim_is_read_from_registered_views():
 
     assert manager._host_claims_resource("Chart") is True
     assert manager._is_admin_only(_pvm("can_read", "Chart")) is False
+
+
+def test_a_flask_appbuilder_builtin_counts_as_the_host_s():
+    """FAB's own views are host surface, and do not live under `superset.`.
+
+    `Menu`, `UserDBModelView` and the rest are registered in `baseviews`
+    from `flask_appbuilder.`, so reading only `superset.` as the host left
+    them unclaimed. An extension reusing one of those names would then read
+    as the owner, and the next `superset init` would strip the built-in's
+    permissions from Gamma and Alpha -- widening nothing, but breaking a
+    view every stock role uses.
+    """
+    # `Menu` rather than `UserDBModelView`: the latter is already in
+    # `ADMIN_ONLY_VIEW_MENUS` on its own account, so it would pass this test
+    # whether the guard counted FAB as the host or not.
+    permissions.register_extension_resource("Menu")
+    manager = _manager(_fab_builtin_view("Menu"))
+
+    assert manager._host_claims_resource("Menu") is True
+    assert manager._is_extension_owned_resource("Menu") is False
+    assert manager._is_admin_only(_pvm("can_list", "Menu")) is False
+    assert manager._is_gamma_pvm(_pvm("can_list", "Menu")) is True
 
 
 def test_an_extension_s_own_resource_is_unaffected_by_the_guard():

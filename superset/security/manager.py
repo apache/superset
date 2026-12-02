@@ -4044,8 +4044,16 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             # permission to Alpha and Gamma, the defect this exists to close.
             #
             # The host's own views live under `superset.`; an extension's
-            # live in its own package.
-            if type(view).__module__.split(".", 1)[0] == "superset":
+            # live in its own package. Flask-AppBuilder's built-ins --
+            # `Menu`, `UserDBModelView` and the rest -- are the host's
+            # surface too, and live under `flask_appbuilder.`; without them
+            # an extension reusing one of those names would read as the
+            # owner and strip the built-in's permissions from Gamma and
+            # Alpha.
+            if type(view).__module__.split(".", 1)[0] in {
+                "superset",
+                "flask_appbuilder",
+            }:
                 return True
         return False
 
