@@ -22,7 +22,7 @@ import enum
 import logging
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from string import ascii_lowercase, ascii_uppercase
@@ -78,6 +78,67 @@ class _BigQueryScriptTokenizer(BigQuery.Tokenizer):
     """Expose scripting bodies instead of swallowing them as command strings."""
 
     COMMANDS: set[TokenType] = set()
+
+    def statement_heads(  # noqa: C901
+        self, sql: str, at_statement_start: bool = True
+    ) -> Iterator[Token]:
+        """Yield possible statement heads, not CASE-expression branch values.
+
+        This is a mutation hint for opaque bodies, not proof that SQL is safe
+        to replay. Export safety must still reject bodies without a full AST.
+        CASE at a statement boundary has statement lists in its branches;
+        elsewhere it is an expression, including in control-flow predicates.
+        """
+        tokens = self.tokenize(sql)
+        expression_cases: list[bool] = []
+        expression_depth = 0
+        skip_next = False
+        for index, token in enumerate(tokens):
+            word = token.text.upper()
+            if skip_next:
+                skip_next = False
+                continue
+            if (
+                at_statement_start
+                and index + 1 < len(tokens)
+                and tokens[index + 1].token_type == TokenType.COLON
+            ):
+                # Labels prefix blocks/loops; they are not statements themselves.
+                skip_next = True
+                continue
+            if token.token_type in {TokenType.STRING, TokenType.IDENTIFIER} or (
+                index > 0 and tokens[index - 1].token_type == TokenType.DOT
+            ):
+                at_statement_start = False
+                continue
+            if word == "END":
+                suffix = tokens[index + 1] if index + 1 < len(tokens) else None
+                skip_next = bool(
+                    suffix
+                    and suffix.token_type
+                    not in {TokenType.STRING, TokenType.IDENTIFIER}
+                    and suffix.text.upper()
+                    in {"IF", "LOOP", "WHILE", "REPEAT", "FOR", "CASE"}
+                )
+                if expression_cases and (
+                    not skip_next or (suffix and suffix.text.upper() == "CASE")
+                ):
+                    expression_depth -= expression_cases.pop()
+                at_statement_start = False
+            elif word == "CASE":
+                expression_cases.append(not at_statement_start)
+                expression_depth += not at_statement_start
+                at_statement_start = False
+            elif token.token_type == TokenType.SEMICOLON:
+                at_statement_start = True
+            elif expression_depth == 0 and word in {"THEN", "ELSE", "DO"}:
+                at_statement_start = True
+            elif at_statement_start and word in {"BEGIN", "LOOP", "REPEAT"}:
+                continue
+            else:
+                if at_statement_start:
+                    yield token
+                at_statement_start = False
 
 
 def _check_script_length(script: str, engine: str | None) -> None:
@@ -2211,36 +2272,37 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """Inspect opaque control-flow bodies without mistaking quoted text for SQL."""
         if self._dialect != Dialects.BIGQUERY:
             return False
-        mutating_names = self._MUTATING_COMMAND_NAMES | {
+        for command in self._parsed.find_all(exp.Command):
+            if command.name.upper() not in self._SCRIPTING_COMMAND_NAMES:
+                continue
+            body = command.expression
+            text = body.name if isinstance(body, exp.Literal) else str(body or "")
+            if self._bigquery_body_has_mutation(
+                text,
+                at_statement_start=command.name.upper()
+                not in {"IF", "ELSEIF", "WHILE", "FOR"},
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _bigquery_body_has_mutation(
+        cls, sql: str, at_statement_start: bool = True
+    ) -> bool:
+        """Detect write heads without interpreting branch expressions as SQL."""
+        mutating_names = cls._MUTATING_COMMAND_NAMES | {
             "INSERT",
             "UPDATE",
             "MERGE",
             "TRUNCATE",
             "COMMIT",
         }
-        for command in self._parsed.find_all(exp.Command):
-            if command.name.upper() not in self._SCRIPTING_COMMAND_NAMES:
-                continue
-            body = command.expression
-            text = body.name if isinstance(body, exp.Literal) else str(body or "")
-            tokens = _BigQueryScriptTokenizer().tokenize(text)
-            if any(
-                token.token_type not in {TokenType.STRING, TokenType.IDENTIFIER}
-                and token.text.upper() in mutating_names
-                and (
-                    index == 0
-                    or tokens[index - 1].token_type == TokenType.SEMICOLON
-                    or (
-                        tokens[index - 1].token_type
-                        not in {TokenType.STRING, TokenType.IDENTIFIER}
-                        and tokens[index - 1].text.upper()
-                        in {"BEGIN", "THEN", "DO", "ELSE", "LOOP", "REPEAT"}
-                    )
-                )
-                for index, token in enumerate(tokens)
-            ):
-                return True
-        return False
+        return any(
+            token.text.upper() in mutating_names
+            for token in _BigQueryScriptTokenizer().statement_heads(
+                sql, at_statement_start
+            )
+        )
 
     def is_mutating(self) -> bool:
         """
@@ -3674,6 +3736,13 @@ class SQLScript:
         statement_class = self.special_engines.get(engine, SQLStatement)
         self.engine = engine
         self.statements = statement_class.split_script(script, engine)
+        # BigQuery's AST can silently omit ELSE branches and trailing writes.
+        # Preserve the source for mutation hints, never for proving replay safe.
+        self._opaque_bigquery_source = (
+            script
+            if engine == "bigquery" and self.has_opaque_scripting_body()
+            else None
+        )
 
     def format(self, comments: bool = True) -> str:
         """
@@ -3744,7 +3813,10 @@ class SQLScript:
 
         :return: True if the script contains mutating statements
         """
-        return any(statement.is_mutating() for statement in self.statements)
+        return any(statement.is_mutating() for statement in self.statements) or bool(
+            self._opaque_bigquery_source
+            and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
+        )
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """

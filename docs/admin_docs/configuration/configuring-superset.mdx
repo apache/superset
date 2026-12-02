@@ -125,6 +125,12 @@ may remain memory-capped:
 - BigQuery statements that cannot be fully parsed, including opaque
   `IF ... ELSE ... END IF` and `BEGIN ... END` blocks, even when read-only.
 
+BigQuery mutation detection distinguishes `CASE` expressions (including
+`REPLACE()` calls in their branches) from procedural `CASE` statements with
+write statements in their branches. A read-only mutation classification is
+not proof that an opaque block is safe to replay: its export still needs
+stored results under the policy above.
+
 Streaming downloads fall back to buffered export for these scripts. If the
 results backend is not configured, the query has no result key, or the stored
 results have expired, export returns HTTP 400 explaining that the script cannot

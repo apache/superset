@@ -9724,6 +9724,73 @@ def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT CASE WHEN a THEN REPLACE(b, 'x', 'y') ELSE b END FROM t",
+        "SELECT CASE a WHEN 1 THEN b ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "SELECT CASE WHEN a THEN CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END ELSE REPLACE(c, 'y', 'z') END FROM t",
+        "SELECT CASE WHEN a THEN (SELECT CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END FROM s) ELSE b END FROM t",
+        "SELECT CASE WHEN a THEN t.case ELSE t.end END, "
+        "CASE WHEN b THEN REPLACE(c, 'x', 'y') ELSE c END FROM t",
+        "SELECT CASE WHEN a THEN 'END CASE; INSERT' "
+        "/* END IF; INSERT */ ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "IF REPLACE('a', 'a', 'b') = 'b' THEN SELECT 1; END IF",
+        "WHILE REPLACE('a', 'a', 'b') = 'a' DO SELECT 1; END WHILE",
+        "CASE WHEN TRUE THEN SELECT REPLACE('a', 'a', 'b'); ELSE SELECT 2; END CASE",
+    ],
+)
+def test_bigquery_script_case_expressions_are_read_only(body: str) -> None:
+    """Expression branches and control-flow predicates are not statement heads."""
+    assert not SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "IF CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN INSERT INTO t VALUES (1); "
+        "END IF",
+        "CASE WHEN TRUE THEN INSERT INTO t VALUES (1); ELSE SELECT 1; END CASE",
+        "CASE 1 WHEN 0 THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN CASE WHEN TRUE THEN INSERT INTO t VALUES (1); "
+        "END CASE; END CASE",
+        "CASE WHEN CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN "
+        "INSERT INTO t VALUES (1); END CASE",
+        "SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; INSERT INTO t VALUES (1)",
+        "IF TRUE THEN SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END IF; "
+        "INSERT INTO t VALUES (1)",
+        "LOOP SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END LOOP; "
+        "INSERT INTO t VALUES (1)",
+        "CASE WHEN TRUE THEN SELECT 1; END CASE; INSERT INTO t VALUES (1)",
+        "SELECT t.case FROM t; IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "label: LOOP INSERT INTO t VALUES (1); END LOOP label",
+        "`case`: BEGIN INSERT INTO t VALUES (1); END `case`",
+        "CASE WHEN TRUE THEN IF TRUE THEN SELECT 1; END IF; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN LOOP SELECT 1; END LOOP; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+    ],
+)
+def test_bigquery_script_case_statements_preserve_mutations(body: str) -> None:
+    """CASE statements and writes after closing expressions remain mutating."""
+    assert SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "head, tail", [("IF", "THEN SELECT 1; END IF"), ("WHILE", "DO SELECT 1; END WHILE")]
+)
+def test_bigquery_script_function_predicates_are_read_only(
+    head: str, tail: str
+) -> None:
+    """A command's opaque body can start with a predicate, not a statement."""
+    assert not SQLScript(
+        f"{head} REPLACE('a', 'a', 'b') = 'b' {tail};", "bigquery"
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
     "sql",
     [
         "SHOW CREATE TABLE t;",
