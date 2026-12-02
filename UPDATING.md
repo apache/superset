@@ -24,6 +24,8 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Datasource-info responses add optional `capabilities.operations` metadata. An absent list preserves legacy behavior; an empty list explicitly declares no host operations. Existing sample, drill-to-detail and ad-hoc metric flags are projected from the same declaration wherever those keys are returned in authorized metadata. This metadata does not grant access or change query validation.
+
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
   record their login time, so they are no longer rejected for users with a session

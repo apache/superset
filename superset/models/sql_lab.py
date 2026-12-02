@@ -61,6 +61,7 @@ from superset.exceptions import (
     SupersetSecurityException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import ExplorableCapabilities, sql_capabilities
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.models.helpers import (
     AuditMixinNullable,
@@ -186,6 +187,15 @@ class Query(
     changed_on = Column(
         DateTime, default=naive_utcnow, onupdate=naive_utcnow, nullable=True
     )
+
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe SQL operations, not saved metrics or compatibility discovery."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            # Query omits the attribute; subclasses that set it keep their value.
+            drill_to_detail=getattr(self, "supports_drill_to_detail", True),
+        )
 
     @hybrid_property
     def duration(self) -> Optional[float]:
