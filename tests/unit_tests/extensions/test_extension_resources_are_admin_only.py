@@ -33,6 +33,7 @@ sync does not rebuild.
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from flask import g
@@ -662,3 +663,67 @@ def test_role_sync_rereads_a_resource_another_process_recorded() -> None:
     # A's own registration survives the refresh -- it is this process's, not
     # something read from the record.
     assert permissions.is_extension_resource("AcmeThing") is True
+
+
+def test_the_resource_is_recorded_before_the_permission_is_published(
+    mocker: MockerFixture,
+) -> None:
+    """Ordering, because Flask-AppBuilder commits each PVM as it makes it.
+
+    `add_permission_view_menu` ends in `session.commit()`, so the moment
+    `_add_permission` runs the permission is visible to every other process
+    pointed at this metadata database. Recording the resource after that
+    leaves a window: another process's `superset init` sees the permission,
+    reads a record that does not yet name it, and grants it to stock Gamma
+    and Alpha. Role sync persists what it grants, so the record arriving a
+    moment later does not take those grants back -- they stand until the
+    next init.
+
+    So the write goes first. What is asserted is the order of the two, not
+    that either happened.
+    """
+    import superset_core.rest_api.decorators as core_rest_api_module
+
+    from superset.core.api.core_api_injection import (
+        inject_rest_api_implementations,
+    )
+    from superset.extensions.context import use_context
+
+    calls: list[str] = []
+
+    # Patched where it is looked up: `inject_rest_api_implementations`
+    # imports `appbuilder` from `superset.extensions` inside the function,
+    # so the name never exists on this module.
+    appbuilder = mocker.patch("superset.extensions.appbuilder")
+
+    def _add_api(_cls: Any) -> Any:
+        calls.append("add_api")
+        return mocker.MagicMock(class_permission_name="AcmeThing")
+
+    def _add_permission(*_a: Any, **_k: Any) -> None:
+        calls.append("_add_permission")
+
+    def _record(name: str) -> None:
+        calls.append(f"record:{name}")
+
+    appbuilder.add_api.side_effect = _add_api
+    appbuilder._add_permission.side_effect = _add_permission
+    mocker.patch(
+        "superset.core.api.core_api_injection.register_extension_resource",
+        side_effect=_record,
+    )
+
+    inject_rest_api_implementations()
+
+    ctx = mocker.MagicMock()
+    ctx.extension.publisher = "acme"
+    ctx.extension.name = "thing"
+
+    class AcmeThing:
+        class_permission_name = "AcmeThing"
+
+    with use_context(ctx):
+        core_rest_api_module.api(id="acme.thing", name="Acme")(AcmeThing)
+
+    assert calls.index("record:AcmeThing") < calls.index("add_api"), calls
+    assert calls.index("record:AcmeThing") < calls.index("_add_permission"), calls
