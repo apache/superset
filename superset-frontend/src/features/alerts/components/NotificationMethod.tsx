@@ -329,6 +329,7 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
     searchString = '',
     types = [],
     exactMatch = false,
+    membersOnly = false,
     force = false,
     page,
     pageSize,
@@ -336,6 +337,7 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
     searchString?: string;
     types?: string[];
     exactMatch?: boolean;
+    membersOnly?: boolean;
     force?: boolean;
     page?: number;
     pageSize?: number;
@@ -344,6 +346,7 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
       search_string: searchString,
       types,
       exact_match: exactMatch,
+      members_only: membersOnly,
       force,
       ...(page !== undefined ? { page } : {}),
       ...(pageSize !== undefined ? { page_size: pageSize } : {}),
@@ -358,9 +361,17 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
     async (search: string, page: number, pageSize: number) => {
       const force = forceRefreshSlackRef.current;
       forceRefreshSlackRef.current = false;
+      // Opt-in: when ALERT_REPORT_SLACK_MEMBER_CHANNELS_ONLY is on, list only the
+      // channels the bot belongs to (and skip the "(Bot not in channel)" label,
+      // since every result is a member). Off by default, preserving the full
+      // workspace listing with the membership annotation.
+      const membersOnly = isFeatureEnabled(
+        FeatureFlag.AlertReportSlackMemberChannelsOnly,
+      );
       const { json } = await fetchSlackChannels({
         searchString: search,
         types: ['public_channel', 'private_channel'],
+        membersOnly,
         force,
         page,
         pageSize,
@@ -415,10 +426,19 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
       }
       try {
         if (savedIds.length) {
+          // Resolve names via the same scope the picker uses: when the
+          // member-only flag is on, go through users.conversations so a large
+          // workspace is not enumerated here either. A saved id the bot is not
+          // a member of simply stays shown as its raw id, which is the existing
+          // fallback for any unresolved id.
+          const membersOnly = isFeatureEnabled(
+            FeatureFlag.AlertReportSlackMemberChannelsOnly,
+          );
           const { json } = await fetchSlackChannels({
             searchString: recipientValue,
             types: ['public_channel', 'private_channel'],
             exactMatch: true,
+            membersOnly,
           });
           const result = (json?.result ?? []) as SlackChannel[];
           const namesById = new Map(
