@@ -11839,9 +11839,8 @@ msgstr "현재 비밀번호 입력"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Enter your login and password below:"
-msgstr "아래에 로그인 및 비밀번호를 입력하세요:"
+msgstr "아래에 사용자 이름과 비밀번호를 입력하세요:"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
@@ -13718,7 +13717,6 @@ msgid "Forgot password"
 msgstr "비밀번호 찾기"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Forgot password?"
 msgstr "비밀번호를 잊으셨나요?"
 
@@ -20031,9 +20029,8 @@ msgstr "데이터소스"
 msgid "Password must be at least %(min_length)s characters long."
 msgstr "비밀번호는 최소 %(min_length)s자 이상이어야 합니다."
 
-#, fuzzy
 msgid "Password:"
-msgstr "비밀번호"
+msgstr "비밀번호:"
 
 #, fuzzy
 msgid "Passwords do not match!"
@@ -20570,13 +20567,11 @@ msgstr "테이블 명"
 msgid "Please enter your last name"
 msgstr "테이블 명"
 
-#, fuzzy
 msgid "Please enter your password"
-msgstr "비밀번호"
+msgstr "비밀번호를 입력하세요"
 
-#, fuzzy
 msgid "Please enter your username"
-msgstr "차트 유형"
+msgstr "사용자 이름을 입력하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ro, ru, sr, sr_Latn, tr, uk]
@@ -21559,9 +21554,8 @@ msgstr "지역 이름"
 msgid "Region value format"
 msgstr "지역 값 형식"
 
-#, fuzzy
 msgid "Register"
-msgstr "필터"
+msgstr "회원가입"
 
 #, fuzzy
 msgid "Registration date"
@@ -25319,9 +25313,8 @@ msgstr "로그인"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, lv,
 # ro, ru, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Sign in with"
-msgstr "다음으로 로그인"
+msgstr "로그인:"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -32679,9 +32672,8 @@ msgstr "Query 검색"
 msgid "Username is required"
 msgstr "데이터소스"
 
-#, fuzzy
 msgid "Username:"
-msgstr "Query 검색"
+msgstr "사용자 이름:"
 
 #, fuzzy
 msgid "Users"
