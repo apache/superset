@@ -386,7 +386,10 @@ class TagDAO(BaseDAO[Tag]):
                     object_id,
                     skip_base_filter=True,
                 )
-                if model and not current_user_can_modify_object(model):
+                # A missing or archived object has nothing to authorize
+                # against, so keep its association rather than remove it
+                # unchecked; an archived object keeps its tags on restore.
+                if model is None or not current_user_can_modify_object(model):
                     continue
                 # delete objects that were removed
                 TagDAO.delete_tagged_object(

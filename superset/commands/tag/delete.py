@@ -103,7 +103,14 @@ class DeleteTaggedObjectCommand(DeleteMixin, BaseCommand):
         # Skip base filter so we can distinguish "not found" from "no access"
         target_object = to_object_model(object_type, object_id, skip_base_filter=True)
         if not target_object:
-            # Allow operation on stale references; no object to authorize against
+            # The object is missing or archived, so there is nothing to
+            # authorize against. Refuse rather than skip the check, so a tag
+            # cannot be removed from an object the user may not access.
+            exceptions.append(
+                TaggedObjectDeleteFailedError(
+                    f"Could not find {object_type} {object_id}"
+                )
+            )
             return
 
         try:

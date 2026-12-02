@@ -157,7 +157,7 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
     def validate(self) -> None:
         exceptions = []
         objects_to_tag = set(self._properties.get("objects_to_tag", []))
-        already_tagged = tagged_object_keys(
+        already_tagged: set[tuple[ObjectType, int]] = tagged_object_keys(
             TagDAO.find_by_name(self._properties["name"].strip())
         )
 

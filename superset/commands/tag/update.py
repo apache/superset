@@ -29,7 +29,7 @@ from superset.commands.tag.utils import (
 )
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.tag import TagDAO
-from superset.tags.models import Tag
+from superset.tags.models import ObjectType, Tag
 from superset.utils.decorators import transaction
 
 logger = logging.getLogger(__name__)
@@ -65,7 +65,9 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         # Validate object_id
         if objects_to_tag := self._properties.get("objects_to_tag"):
             accessible_objects = []
-            already_tagged = tagged_object_keys(self._model)
+            already_tagged: set[tuple[ObjectType, int]] = tagged_object_keys(
+                self._model
+            )
             for obj_type, obj_id in objects_to_tag:
                 object_type = to_object_type(obj_type)
                 # Validate object type
