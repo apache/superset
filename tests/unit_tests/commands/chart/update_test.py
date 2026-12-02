@@ -26,6 +26,7 @@ from superset.charts.schemas import ChartPutSchema
 from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartInvalidError,
+    ChartQueryContextDatasourceMismatchValidationError,
     DatasourceTypeUpdateRequiredValidationError,
 )
 from superset.commands.chart.update import UpdateChartCommand
@@ -409,6 +410,117 @@ def test_update_chart_query_context_without_datasource_is_allowed(
         1,
         {"query_context": query_context, "query_context_generation": True},
     ).validate()
+
+
+def _editor_update_chart(mocker: MockerFixture) -> MagicMock:
+    """Patch an editor-path update of a chart bound to table 42."""
+    chart: MagicMock = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    return chart
+
+
+def test_update_chart_editor_query_context_foreign_datasource_is_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """Reject an editor update whose query context targets another datasource.
+
+    The background save (``query_context_generation``) already had this check;
+    without it the stored context would run against an unrelated datasource.
+    """
+    chart: MagicMock = _editor_update_chart(mocker)
+    update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
+
+    error: pytest.ExceptionInfo[ChartInvalidError]
+    with pytest.raises(ChartInvalidError) as error:
+        UpdateChartCommand(
+            chart.id,
+            {
+                "query_context": json.dumps(
+                    {"datasource": {"id": 99, "type": "table"}, "queries": []}
+                )
+            },
+        ).run()
+
+    assert any(
+        isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+        for ex in error.value._exceptions
+    )
+    update.assert_not_called()
+
+
+def test_update_chart_editor_query_context_same_datasource_is_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """An editor saving a query context for the chart's own datasource passes."""
+    chart: MagicMock = _editor_update_chart(mocker)
+
+    UpdateChartCommand(
+        chart.id,
+        {
+            "slice_name": "Renamed",
+            "query_context": json.dumps(
+                {"datasource": {"id": 42, "type": "table"}, "queries": []}
+            ),
+        },
+    ).validate()
+
+
+@pytest.mark.parametrize(
+    ("query_context_datasource", "allowed"),
+    [
+        ({"id": 7, "type": "semantic_view"}, True),  # the newly chosen source
+        ({"id": 42, "type": "table"}, False),  # the chart's previous source
+    ],
+)
+def test_update_chart_editor_query_context_follows_datasource_change(
+    mocker: MockerFixture,
+    query_context_datasource: dict[str, object],
+    allowed: bool,
+) -> None:
+    """Bind the query context to the datasource this update switches to."""
+    chart: MagicMock = _editor_update_chart(mocker)
+    datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
+    datasource.name = "my_semantic_view"
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=datasource,
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart.id,
+        {
+            "datasource_id": 7,
+            "datasource_type": "semantic_view",
+            "query_context": json.dumps(
+                {"datasource": query_context_datasource, "queries": []}
+            ),
+        },
+    )
+
+    if allowed:
+        command.validate()
+    else:
+        error: pytest.ExceptionInfo[ChartInvalidError]
+        with pytest.raises(ChartInvalidError) as error:
+            command.validate()
+        assert any(
+            isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+            for ex in error.value._exceptions
+        )
 
 
 @pytest.mark.parametrize("datasource_type", ["query", "bogus"])
