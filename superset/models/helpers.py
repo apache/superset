@@ -5726,6 +5726,81 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         return modified_select_exprs, modified_groupby_all_columns
 
+    def _remap_series_others_orderby_exprs(
+        self,
+        orderby_exprs: list[ColumnElement],
+        orderby_is_column: list[bool],
+        select_exprs: list[Any],
+        groupby_all_columns: dict[str, Any],
+        groupby_series_columns: dict[str, Any],
+    ) -> list[ColumnElement]:
+        """
+        Point column-based ORDER BY clauses at the CASE expressions built for Others.
+
+        When `_apply_series_others_grouping` wraps a series column in a CASE
+        expression, any ORDER BY entry targeting that column must reference the
+        wrapped expression (or its alias) rather than the unwrapped source
+        column so GROUP BY validation succeeds and rows sort with "Others".
+        """
+        if self.db_engine_spec.get_allows_alias_in_select(self.database):
+            series_exprs = {
+                expr.name: expr
+                for expr in select_exprs
+                if hasattr(expr, "name") and expr.name in groupby_series_columns
+            }
+        else:
+            series_exprs = {
+                col_name: expr
+                for col_name, expr in groupby_all_columns.items()
+                if col_name in groupby_series_columns
+            }
+        return [
+            series_exprs[col.name]
+            if is_col and hasattr(col, "name") and col.name in series_exprs
+            else col
+            for col, is_col in zip(orderby_exprs, orderby_is_column, strict=False)
+        ]
+
+    def _apply_orderby_and_limits(  # pylint: disable=too-many-arguments
+        self,
+        qry: Select,
+        select_exprs: list[Any],
+        orderby_exprs: list[ColumnElement],
+        orderby: list[OrderBy],
+        row_limit: Optional[int],
+        row_offset: Optional[int],
+        use_grouping_sets: bool,
+        quote: Callable[[str], str],
+    ) -> Select:
+        """Apply ORDER BY, LIMIT, and OFFSET clauses to a query."""
+        db_engine_spec = self.db_engine_spec
+        self.make_orderby_compatible(select_exprs, orderby_exprs)
+
+        for col, (_orig_col, ascending) in zip(orderby_exprs, orderby, strict=False):  # noqa: B007
+            if not db_engine_spec.allows_alias_in_orderby and isinstance(col, Label):
+                # if engine does not allow using SELECT alias in ORDER BY
+                # revert to the underlying column
+                col = col.element
+
+            if (
+                db_engine_spec.get_allows_alias_in_select(self.database)
+                and db_engine_spec.allows_hidden_cc_in_orderby
+                and col.name in [select_col.name for select_col in select_exprs]
+            ):
+                col = literal_column(quote(col.name))
+            direction = sa.asc if ascending else sa.desc
+            qry = qry.order_by(direction(col))
+
+        # A GROUPING SETS query computes a bounded set of rollup levels; applying
+        # a row LIMIT is both unnecessary and unparseable by some SQL parsers
+        # (LIMIT after a GROUPING SETS GROUP BY), so skip it for that path.
+        if row_limit and not use_grouping_sets:
+            qry = qry.limit(row_limit)
+        if row_offset and db_engine_spec.supports_offset:
+            qry = qry.offset(row_offset)
+
+        return qry
+
     def dttm_sql_literal(self, dttm: datetime, col: "TableColumn") -> str:
         """Convert datetime object to a SQL expression string"""
 
@@ -7124,8 +7199,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         # Since orderby may use adhoc metrics, too; we need to process them first
         orderby_exprs: list[ColumnElement] = []
+        orderby_is_column: list[bool] = []
         for orig_col, ascending in orderby:  # noqa: B007
             col: Union[AdhocMetric, ColumnElement] = orig_col
+            is_column_ref = False
             if isinstance(col, dict):
                 # process a copy, as the dict is shared with `QueryObject.orderby`
                 # and `QueryContext.cache_values`; writing the processed expression
@@ -7165,6 +7242,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     apply_dataset_offset=True,
                     sql_shifted_temporal_labels=sql_shifted_temporal_labels,
                 )
+                is_column_ref = True
             elif col in metrics_by_name:
                 col = metrics_by_name[col].get_sqla_col(
                     template_processor=template_processor
@@ -7174,9 +7252,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 col = self.convert_tbl_column_to_sqla_col(
                     columns_by_name[col], template_processor=template_processor
                 )
+                is_column_ref = True
 
             if isinstance(col, ColumnElement):
                 orderby_exprs.append(col)
+                orderby_is_column.append(is_column_ref)
             else:
                 # Could not convert a column reference to valid ColumnElement
                 raise QueryObjectValidationError(
@@ -8332,30 +8412,44 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if having_clause_and:
             qry = qry.having(and_(*having_clause_and))
 
-        self.make_orderby_compatible(select_exprs, orderby_exprs)
-
-        for col, (_orig_col, ascending) in zip(orderby_exprs, orderby, strict=False):  # noqa: B007
-            if not db_engine_spec.allows_alias_in_orderby and isinstance(col, Label):
-                # if engine does not allow using SELECT alias in ORDER BY
-                # revert to the underlying column
-                col = col.element
-
-            if (
-                db_engine_spec.get_allows_alias_in_select(self.database)
-                and db_engine_spec.allows_hidden_cc_in_orderby
-                and col.name in [select_col.name for select_col in select_exprs]
-            ):
-                col = literal_column(quote(col.name))
-            direction = sa.asc if ascending else sa.desc
-            qry = qry.order_by(direction(col))
-
-        # A GROUPING SETS query computes a bounded set of rollup levels; applying
-        # a row LIMIT is both unnecessary and unparseable by some SQL parsers
-        # (LIMIT after a GROUPING SETS GROUP BY), so skip it for that path.
-        if row_limit and not use_grouping_sets:
-            qry = qry.limit(row_limit)
-        if row_offset and self.database.db_engine_spec.supports_offset:
-            qry = qry.offset(row_offset)
+        def _reconstruct_others_query(
+            condition_factory: Callable[[str, Any], Any],
+        ) -> tuple[Select, list[Any], dict[str, Any], list[ColumnElement]]:
+            updated_select_exprs, updated_groupby_columns = (
+                self._apply_series_others_grouping(
+                    select_exprs,
+                    groupby_all_columns,
+                    groupby_series_columns,
+                    condition_factory,
+                )
+            )
+            rebuilt_qry = sa.select(*updated_select_exprs)
+            if updated_groupby_columns:
+                rebuilt_qry = rebuilt_qry.group_by(
+                    *self._groupby_clause_exprs(updated_groupby_columns.values())
+                )
+            rebuilt_qry = self._reapply_query_filters(
+                rebuilt_qry,
+                apply_fetch_values_predicate,
+                template_processor,
+                granularity,
+                time_filters,
+                where_clause_and,
+                having_clause_and,
+            )
+            updated_orderby_exprs = self._remap_series_others_orderby_exprs(
+                orderby_exprs,
+                orderby_is_column,
+                updated_select_exprs,
+                updated_groupby_columns,
+                groupby_series_columns,
+            )
+            return (
+                rebuilt_qry,
+                updated_select_exprs,
+                updated_groupby_columns,
+                updated_orderby_exprs,
+            )
 
         if series_limit and groupby_series_columns:
             if db_engine_spec.allows_joins and db_engine_spec.allows_subqueries:
@@ -8440,39 +8534,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         subq_col = subq_alias.c[col_name + "__"]
                         return subq_col.is_not(None)
 
-                    select_exprs, groupby_all_columns = (
-                        self._apply_series_others_grouping(
-                            select_exprs,
-                            groupby_all_columns,
-                            groupby_series_columns,
-                            _create_join_condition,
-                        )
-                    )
-
-                    # Reconstruct query with modified expressions
-                    qry = sa.select(*select_exprs)
-                    if groupby_all_columns:
-                        qry = qry.group_by(
-                            *self._groupby_clause_exprs(groupby_all_columns.values())
-                        )
-
-                    # Re-apply WHERE and HAVING clauses lost during query reconstruction
-                    qry = self._reapply_query_filters(
-                        qry,
-                        apply_fetch_values_predicate,
-                        template_processor,
-                        granularity,
-                        time_filters,
-                        where_clause_and,
-                        having_clause_and,
+                    qry, select_exprs, groupby_all_columns, orderby_exprs = (
+                        _reconstruct_others_query(_create_join_condition)
                     )
                 else:
                     tbl = tbl.join(
                         subq.alias(SERIES_LIMIT_SUBQ_ALIAS), and_(*on_clause)
                     )
             else:
+                prequery_orderby = orderby
                 if series_limit_metric:
-                    orderby = [
+                    prequery_orderby = [
                         (
                             self._get_series_orderby(
                                 series_limit_metric=series_limit_metric,
@@ -8495,7 +8567,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         "from_dttm": inner_from_dttm or from_dttm,
                         "to_dttm": inner_to_dttm or to_dttm,
                         "filter": filter or [],
-                        "orderby": orderby,
+                        "orderby": prequery_orderby,
                         "extras": extras,
                         "columns": get_non_base_axis_columns(columns),
                         "order_desc": True,
@@ -8519,37 +8591,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         ) -> Any:
                             return top_groups
 
-                        select_exprs, groupby_all_columns = (
-                            self._apply_series_others_grouping(
-                                select_exprs,
-                                groupby_all_columns,
-                                groupby_series_columns,
-                                _create_top_groups_condition,
-                            )
-                        )
-
-                        # Reconstruct query with modified expressions
-                        qry = sa.select(*select_exprs)
-                        if groupby_all_columns:
-                            qry = qry.group_by(
-                                *self._groupby_clause_exprs(
-                                    groupby_all_columns.values()
-                                )
-                            )
-
-                        # Restore filters lost during query reconstruction.
-                        qry = self._reapply_query_filters(
-                            qry,
-                            apply_fetch_values_predicate,
-                            template_processor,
-                            granularity,
-                            time_filters,
-                            where_clause_and,
-                            having_clause_and,
+                        qry, select_exprs, groupby_all_columns, orderby_exprs = (
+                            _reconstruct_others_query(_create_top_groups_condition)
                         )
                     else:
                         # Original behavior: filter to only top groups
                         qry = qry.where(top_groups)
+
+        qry = self._apply_orderby_and_limits(
+            qry,
+            select_exprs,
+            orderby_exprs,
+            orderby,
+            row_limit,
+            row_offset,
+            use_grouping_sets,
+            quote,
+        )
 
         qry = qry.select_from(tbl)
         self.rename_shadowing_aliases(qry)
