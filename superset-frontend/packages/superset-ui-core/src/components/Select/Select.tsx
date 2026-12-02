@@ -44,11 +44,14 @@ import {
 import { debounce, isEqual, uniq } from 'lodash-es';
 import {
   dropDownRenderHelper,
+  countPopupRows,
+  getPopupPlacement,
   getOption,
   getSuffixIcon,
   getValue,
   handleFilterOptionHelper,
   hasOption,
+  hasSingleValueChanged,
   isLabeledValue,
   isNewOption,
   isObject,
@@ -156,15 +159,17 @@ const Select = forwardRef(
     const isSingleMode = mode === 'single';
     // AntdThemeProvider can supply a context-aware container (e.g. chart
     // fullscreen); an explicit callback below would otherwise shadow it.
-    const { getPopupContainer: configGetPopupContainer } = useContext(
-      ConfigProvider.ConfigContext,
-    );
+    const { getPopupContainer: configGetPopupContainer, direction } =
+      useContext(ConfigProvider.ConfigContext);
     // antd v6 widened `showSearch` to `boolean | SearchConfig`; coerce to a
     // plain boolean for Superset's internal toggles and helpers.
     const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
     const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+    const [popupPlacement, setPopupPlacement] = useState<
+      'topLeft' | 'topRight'
+    >();
     const [isSearching, setIsSearching] = useState(false);
     const [visibleOptions, setVisibleOptions] = useState<SelectOptionsType>([]);
     const [onChangeCount, setOnChangeCount] = useState(0);
@@ -635,6 +640,16 @@ const Select = forwardRef(
 
     const handleOnDropdownVisibleChange = (isDropdownVisible: boolean) => {
       setIsDropdownVisible(isDropdownVisible);
+      if (isDropdownVisible) {
+        // Inside a modal, open upward if the popup would cover the footer.
+        setPopupPlacement(
+          getPopupPlacement(
+            selectContainerRef.current,
+            countPopupRows(fullSelectOptions, helperText),
+            direction,
+          ),
+        );
+      }
 
       setVisibleOptions(fullSelectOptions);
       // if no search input value, force sort options because it won't be sorted by
@@ -853,7 +868,12 @@ const Select = forwardRef(
           ),
         );
         if (isSingleMode) {
-          handleOnChange(selectValue, selectValue ? options[0] : undefined);
+          handleOnChange(
+            selectValue,
+            selectValue !== undefined && selectValue !== null
+              ? options[0]
+              : undefined,
+          );
         } else {
           handleOnChange(array, options);
         }
@@ -914,8 +934,15 @@ const Select = forwardRef(
       const pastedText = e.clipboardData.getData('text');
       if (isSingleMode) {
         const value = getPastedTextValue(pastedText);
-        if (value) {
+        if (value !== undefined) {
+          const valueChanged = hasSingleValueChanged(
+            value,
+            selectValue as RawValue | AntdLabeledValue,
+          );
           setSelectValue(value);
+          if (valueChanged) {
+            fireOnChange();
+          }
         }
       } else {
         // Superset's prop is the array form; antd receives the function form
@@ -957,19 +984,24 @@ const Select = forwardRef(
           setSelectOptions(updatedOptions);
           setVisibleOptions(updatedOptions);
         }
-        if (labelInValue) {
-          setSelectValue(previous => [
-            ...((previous || []) as AntdLabeledValue[]),
-            ...(values as AntdLabeledValue[]),
-          ]);
-        } else {
-          setSelectValue(previous => [
-            ...((previous || []) as string[]),
-            ...(values as string[]),
-          ]);
+        const newValues = values.filter(
+          value => !hasOption(getValue(value), selectValue),
+        );
+        if (newValues.length > 0) {
+          if (labelInValue) {
+            setSelectValue(previous => [
+              ...((previous || []) as AntdLabeledValue[]),
+              ...(newValues as AntdLabeledValue[]),
+            ]);
+          } else {
+            setSelectValue(previous => [
+              ...((previous || []) as string[]),
+              ...(newValues as string[]),
+            ]);
+          }
+          fireOnChange();
         }
       }
-      fireOnChange();
     };
 
     return (
@@ -994,6 +1026,7 @@ const Select = forwardRef(
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
+          placement={popupPlacement}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.
