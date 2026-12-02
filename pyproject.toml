@@ -162,6 +162,13 @@ crate = ["sqlalchemy-cratedb>=0.43.1, <1"]
 # engine spec lives in superset/db_engine_specs/d1.py, and sqlalchemy-d1
 # gets its DBAPI from sqlalchemy-cloudflare-d1.
 d1 = ["sqlalchemy-d1>=0.2.2, <1"]
+# Materialize supports only some tables in Postgres' pg_catalog, and
+# this dialect enables those functionalities by querying supported
+# tables in mz_catalog (Materialize's pg_catalog)
+materialize = [
+    "sqlalchemy-materialize>=0.1.6, <1",
+    "psycopg2-binary==2.9.13",
+]
 databend = ["databend-sqlalchemy>=0.5.5, <1.0"]
 databricks = [
     "databricks-sql-connector>=4.9.0, <4.10.0",
@@ -276,7 +283,7 @@ opteryx = ["opteryx-sqlalchemy>=0.0.13, <0.1"]
 oracle = ["oracledb>=26.0.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
-playwright = ["playwright>=1.64.1, <2"]
+playwright = ["playwright>=1.65.2, <2"]
 postgres = ["psycopg2-binary==2.9.13"]
 presto = ["pyhive[presto]>=0.7.0"]
 teams = ["microsoft-teams-apps==2.1.1"]
