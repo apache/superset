@@ -1944,6 +1944,8 @@ explicit comparison filters for additional column constraints.
   `not_in_datasource`), and `unresolved` when the engine did not confirm it or a
   virtual dataset's Jinja template consumed it. A template can use a filter
   value in any way, so a template-consumed filter is never reported as applied.
+  This also applies to primary time bounds when a template consumes another
+  filter on the time column: removing that column can remove both predicates.
   `applied_filters` keeps listing the requested filters and is not proof that
   they were enforced.
 - Set `strict_filters: true` for reporting: the tool then returns a

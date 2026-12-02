@@ -351,20 +351,30 @@ async def test_server_row_cap_makes_completeness_unknown(
     assert any("capped" in warning for warning in payload["warnings"])
 
 
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize(
+    ("template_consumes_column", "strict"),
+    [(False, True), (True, False), (True, True)],
+    ids=["physical", "template-warning", "template-strict"],
+)
 @pytest.mark.asyncio
-async def test_real_sql_builder_reports_requested_and_time_filters_applied() -> None:
+async def test_real_sql_builder_reports_requested_and_time_filters_applied(
+    template_consumes_column: bool, strict: bool
+) -> None:
     """The real SqlaTable builder, not a fixture, decides the filter status.
 
     Mirrors ``query_actions._filter_status``: the builder's applied and rejected
     filter columns become the payload's ``applied_filters``/``rejected_filters``.
     """
-    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy import create_engine
 
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
     from superset.models.core import Database
 
     database = Database(database_name="test", sqlalchemy_uri="sqlite://")
-    engine = MagicMock(dialect=dialect())
+    engine = create_engine("sqlite://")
     engine_context = MagicMock()
     engine_context.__enter__.return_value = engine
     dataset = SqlaTable(
@@ -378,12 +388,18 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied() -> 
         ],
         metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
     )
+    if template_consumes_column:
+        dataset.sql = (
+            "{% set ignored = filter_values('order_date', remove_filter=True) %}"
+            "SELECT region, order_date FROM orders"
+        )
     compiled: list[str] = []
 
     def execute(
         dataset_id: int, datasource_type: str, query: dict[str, Any], **kwargs: Any
     ) -> dict[str, Any]:
         """Run the real query-context processing and SQL builder."""
+        from superset.charts.data.form_data import set_query_context_form_data
         from superset.common.query_context_factory import QueryContextFactory
 
         with patch.object(
@@ -394,6 +410,7 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied() -> 
                 queries=[query],
                 form_data={},
             )
+        set_query_context_form_data(query_context, dataset_id, datasource_type)
         query_object = query_context.queries[0]
         sqlaq = dataset.get_query_str_extended(query_object.to_dict())
         compiled.append(sqlaq.sql)
@@ -408,6 +425,9 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied() -> 
             bounds=(query_object.from_dttm, query_object.to_dttm),
         )
 
+    filters = [REGION]
+    if template_consumes_column:
+        filters.append({"col": "order_date", "op": ">=", "val": "2026-01-01"})
     with (
         patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
         patch.object(database, "get_sqla_engine", return_value=engine_context),
@@ -419,12 +439,28 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied() -> 
         payload, _ = await _call(
             {
                 "columns": ["region"],
-                "filters": [REGION],
+                "filters": filters,
                 "time_range": "2026-01-01 : 2026-02-01",
                 "row_limit": 2,
-                "strict_filters": True,
+                "strict_filters": strict,
             }
         )
+
+    if template_consumes_column:
+        # Removing a comparison's column also removes its primary time bounds.
+        assert "order_date >=" not in compiled[0]
+        if strict:
+            assert payload.get("error_type") == "FilterNotApplied", payload
+            assert "Filter order_date TEMPORAL_RANGE was unresolved" in payload["error"]
+            assert "data" not in payload
+        else:
+            assert [entry["status"] for entry in payload["filter_status"]] == [
+                "applied",
+                "unresolved",
+                "unresolved",
+            ]
+            assert "template" in payload["filter_status"][-1]["reason"]
+        return
 
     assert payload.get("error_type") is None, payload
     assert _statuses(payload) == {"region": "applied", "order_date": "applied"}

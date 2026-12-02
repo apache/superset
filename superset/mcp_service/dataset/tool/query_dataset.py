@@ -114,6 +114,8 @@ def _time_range_status(
             f"'{column}' is not a datetime column on this dataset, so the "
             "engine does not apply the time range to it"
         )
+    if column in _string_list(query_result.get("applied_template_filters")):
+        return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
     if query_result.get("from_dttm") is None and query_result.get("to_dttm") is None:
         return FILTER_UNRESOLVED, "the engine reported no time bounds for this range"
     return FILTER_APPLIED, None
