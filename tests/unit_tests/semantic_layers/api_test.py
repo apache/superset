@@ -652,6 +652,122 @@ def test_configuration_schema_returns_actions(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("changed", [False, True])
+def test_edit_schema_uses_saved_credentials_only_for_unchanged_configuration(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, changed: bool
+) -> None:
+    """Restore masked secrets and scope OAuth status to the authorized saved layer."""
+    from superset_core.semantic_layers.oauth2 import OAuth2Config
+
+    from superset.extensions.storage.secrets import semantic_secret_resource
+    from superset.semantic_layers.oauth2_client import _binding
+
+    class Configuration(BaseModel):
+        host: str
+        client_secret: SecretStr
+
+    oauth = OAuth2Config(
+        authorization_url="https://issuer.example/authorize",
+        token_url="https://issuer.example/token",  # noqa: S106
+        client_id="client",
+        resource_origins=("https://api.example",),
+    )
+    configuration = {"host": "https://api.example", "client_secret": "private-value"}
+    layer = MagicMock(type="personal", configuration=json.dumps(configuration))
+    identifier = str(uuid_lib.uuid4())
+    provider = MagicMock(configuration_class=Configuration)
+    provider.get_oauth2_config.return_value = oauth
+    provider.get_configuration_schema.return_value = {"type": "object"}
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+
+    def read_tokens(key: str) -> dict[str, str]:
+        assert semantic_secret_resource.get() == identifier
+        return {"binding": _binding(oauth)}
+
+    secrets = mocker.patch(
+        "superset.extensions.storage.secrets.SecretsState.get", side_effect=read_tokens
+    )
+    credentials = mocker.patch(
+        "superset.semantic_layers.oauth2_client.discovery_credentials", return_value={}
+    )
+    submitted = {**configuration, "client_secret": PASSWORD_MASK}
+    if changed:
+        submitted = {**configuration, "host": "https://other.example"}
+    response = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={
+            "type": "personal",
+            "configuration": submitted,
+            "semantic_layer_uuid": identifier,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json["actions"][0]["status"] == (
+        "required" if changed else "connected"
+    )
+    assert secrets.call_count == (0 if changed else 1)
+    assert (
+        credentials.call_args.args[1]["client_secret"].get_secret_value()
+        == "private-value"
+    )
+    layer.raise_for_access.assert_called_once_with()
+    assert "private-value" not in response.text
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("failure", ["manager", "missing", "type", "modify", "access"])
+def test_edit_schema_refuses_unavailable_saved_configuration(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, failure: str
+) -> None:
+    """Saved credentials require both connection-management and object access."""
+    layer = MagicMock(type="personal", configuration="{}")
+    provider = MagicMock()
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    manager = mocker.patch(
+        "superset.semantic_layers.drafts.require_manager", return_value=42
+    )
+    modify = mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    lookup = mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    if failure == "manager":
+        manager.side_effect = ValueError("Denied")
+    elif failure == "missing":
+        lookup.return_value = None
+    elif failure == "type":
+        layer.type = "other"
+    elif failure == "modify":
+        modify.return_value = False
+    else:
+        layer.raise_for_access.side_effect = SupersetSecurityException(
+            SupersetError(
+                message="Denied",
+                error_type=SupersetErrorType.GENERIC_BACKEND_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        )
+    response = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={
+            "type": "personal",
+            "configuration": {},
+            "semantic_layer_uuid": str(uuid_lib.uuid4()),
+        },
+    )
+    assert response.status_code == 400
+    provider.get_configuration_schema.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
 def test_execute_private_draft_action(
     client: FlaskClient,
     full_api_access: None,

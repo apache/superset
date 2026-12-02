@@ -176,10 +176,9 @@ export default function SemanticLayerModal({
     if (backfilledValue !== undefined)
       savedConfiguration[field] = backfilledValue;
   }
-  const dirty =
-    !savedForm ||
-    name !== savedForm.name ||
-    !isEqual(formData, savedConfiguration);
+  const configurationDirty =
+    !savedForm || !isEqual(formData, savedConfiguration);
+  const dirty = !savedForm || name !== savedForm.name || configurationDirty;
   const [hasErrors, setHasErrors] = useState(true);
   const [refreshingSchema, setRefreshingSchema] = useState(false);
   const [validationMode, setValidationMode] =
@@ -320,6 +319,9 @@ export default function SemanticLayerModal({
             type,
             configuration,
             ...(draft ? { draft_uuid: draft } : {}),
+            ...(semanticLayerUuid
+              ? { semantic_layer_uuid: semanticLayerUuid }
+              : {}),
           },
         });
         if (request !== schemaRequestRef.current) return;
@@ -343,7 +345,7 @@ export default function SemanticLayerModal({
         }
       }
     },
-    [addDangerToast, applySchema, ensureDraft],
+    [addDangerToast, applySchema, ensureDraft, semanticLayerUuid],
   );
 
   const fetchExistingLayer = useCallback(
@@ -368,7 +370,11 @@ export default function SemanticLayerModal({
         // Providers decide whether the saved configuration can enrich the schema.
         const { json: schemaJson } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_layer/schema/configuration',
-          jsonPayload: { type: layer.type, configuration: layer.configuration },
+          jsonPayload: {
+            type: layer.type,
+            configuration: layer.configuration,
+            semantic_layer_uuid: uuid,
+          },
         });
         if (request !== schemaRequestRef.current) return;
         applySchema(schemaJson.result);
@@ -536,7 +542,7 @@ export default function SemanticLayerModal({
           endpoint: `/api/v1/semantic_layer/${semanticLayerUuid}`,
           jsonPayload: {
             name,
-            configuration: formData,
+            ...(configurationDirty ? { configuration: formData } : {}),
             ...(draft ? { draft_uuid: draft } : {}),
           },
         });
@@ -631,7 +637,10 @@ export default function SemanticLayerModal({
       if (loading || saving || clearing || refreshingSchema) return;
       // Trigger validation UI and submit only from explicit save action.
       setValidationMode('ValidateAndShow');
-      if (errorsRef.current.length === 0) {
+      if (
+        (isEditMode && !configurationDirty) ||
+        errorsRef.current.length === 0
+      ) {
         handleCreate();
       }
     }
@@ -751,9 +760,11 @@ export default function SemanticLayerModal({
     : isTypeStep
       ? t('New Semantic Layer')
       : t('Configure %s', selectedTypeName);
-  const requiredActionPending = configurationActions.some(
-    action => action.required && action.status !== 'connected',
-  );
+  const requiredActionPending =
+    (!isEditMode || configurationDirty) &&
+    configurationActions.some(
+      action => action.required && action.status !== 'connected',
+    );
 
   return (
     <StandardModal
@@ -771,7 +782,7 @@ export default function SemanticLayerModal({
             clearing ||
             refreshingSchema ||
             !name.trim() ||
-            hasErrors ||
+            (hasErrors && (!isEditMode || configurationDirty)) ||
             requiredActionPending
       }
       saveText={isTypeStep ? undefined : isEditMode ? t('Save') : t('Create')}
