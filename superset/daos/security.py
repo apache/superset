@@ -85,6 +85,8 @@ class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
                     RLSFilterTables.c.rls_filter_id.in_(rule_ids)
                 )
             )
+        # Required: a still-loaded collection would make the flush delete the
+        # live association rows a second time and raise StaleDataError.
         for item in items:
             db.session.expire(item, ["tables"])
         super().hard_delete(items)

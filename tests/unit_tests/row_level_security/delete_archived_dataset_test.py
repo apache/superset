@@ -29,6 +29,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from superset.commands.security.delete import DeleteRLSRuleCommand
@@ -38,6 +39,7 @@ from superset.connectors.sqla.models import (
     RowLevelSecurityFilter,
     SqlaTable,
 )
+from superset.daos.security import RLSDAO
 from superset.models.core import Database
 from superset.models.helpers import skip_visibility_filter
 
@@ -112,8 +114,6 @@ def test_hard_delete_with_loaded_tables_collection(
     session: Session, rule_with_archived_dataset: dict[str, Any]
 ) -> None:
     """A loaded ``tables`` collection does not make the ORM delete rows twice."""
-    from superset.daos.security import RLSDAO
-
     rule_id = rule_with_archived_dataset["rule_id"]
     rule = session.get(RowLevelSecurityFilter, rule_id)
     assert [table.id for table in rule.tables] == [
@@ -167,8 +167,6 @@ def test_delete_endpoint_failure_does_not_leak_database_error(
     rule_with_archived_dataset: dict[str, Any],
 ) -> None:
     """A database failure while deleting returns a generic message."""
-    from sqlalchemy.exc import IntegrityError
-
     rule_id = rule_with_archived_dataset["rule_id"]
     db_error = IntegrityError(
         "DELETE FROM row_level_security_filters WHERE id = ?",
@@ -194,3 +192,35 @@ def test_delete_endpoint_failure_does_not_leak_database_error(
     assert "FOREIGN KEY" not in body
     assert "row_level_security_filters" not in body
     assert "IntegrityError" not in body
+
+
+def test_delete_endpoint_forbidden_without_datasource_access(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    rule_with_archived_dataset: dict[str, Any],
+) -> None:
+    """The single-rule endpoint applies the same datasource check as bulk delete."""
+    rule_id = rule_with_archived_dataset["rule_id"]
+    archived_id = rule_with_archived_dataset["archived_id"]
+
+    with patch(
+        "superset.commands.security.utils.security_manager.can_access_datasource",
+        side_effect=lambda datasource: datasource.id != archived_id,
+    ):
+        response = client.delete(f"/api/v1/rowlevelsecurity/{rule_id}")
+
+    assert response.status_code == 403
+    assert session.get(RowLevelSecurityFilter, rule_id) is not None
+    assert _association_count(session, rule_id) == 2
+
+
+def test_delete_endpoint_unknown_rule(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    rule_with_archived_dataset: dict[str, Any],
+) -> None:
+    response = client.delete("/api/v1/rowlevelsecurity/999999")
+
+    assert response.status_code == 404
