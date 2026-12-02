@@ -20,7 +20,7 @@ from inspect import isclass
 from typing import Any
 
 from superset import db, security_manager
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
@@ -47,6 +47,20 @@ def filter_chart_annotations(chart_config: dict[str, Any]) -> None:
     params["annotation_layers"] = [
         al for al in als if al.get("annotationType") == AnnotationType.FORMULA
     ]
+
+
+def _ensure_can_read_existing_chart(
+    existing: Slice,
+    user: Any,
+    error_message: str,
+) -> None:
+    # Reusing an existing chart matched by UUID (returning it so the bundle
+    # attaches it unchanged) requires the same read access the create / update
+    # paths already enforce. Keyed on ``user``: background / example-loader
+    # paths run without a request user and have established trust at the
+    # command level, mirroring the editorship checks below.
+    if user and not security_manager.can_access_chart(existing):
+        raise ForbiddenError(error_message)
 
 
 def _ensure_can_edit_existing_chart(
@@ -126,8 +140,16 @@ def _prepare_existing_chart_for_import(
 
     # OVERWRITE path — existing alive row. Without ``overwrite`` or
     # write permission, return it unchanged (the pre-soft-delete
-    # overwrite-without-permission behaviour).
+    # overwrite-without-permission behaviour). The caller still has to
+    # be able to read the chart it is reusing, matching the read access
+    # the create / update paths enforce.
     if not overwrite or not can_write:
+        _ensure_can_read_existing_chart(
+            existing,
+            user,
+            f"Chart {existing.slice_name!r} (uuid {config['uuid']}) "
+            f"already exists and user doesn't have permission to read it",
+        )
         return existing
     _ensure_can_edit_existing_chart(
         existing,
