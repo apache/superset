@@ -2637,6 +2637,23 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT pg_create_restore_point('rp1')", True),
         ("SELECT pg_drop_replication_slot('slot1')", True),
         ("SELECT pg_rotate_logfile()", True),
+        # pg_terminate_backend ends another session outright (same class as
+        # pg_cancel_backend).
+        ("SELECT pg_terminate_backend(1234)", True),
+        # Advisory-lock functions acquire or release a server-side lock that
+        # outlives the statement and every other session can observe, so the
+        # call changes shared state despite reading like a boolean probe.
+        ("SELECT pg_advisory_lock(1)", True),
+        ("SELECT pg_advisory_lock_shared(1)", True),
+        ("SELECT pg_advisory_unlock(1)", True),
+        ("SELECT pg_advisory_unlock_shared(1)", True),
+        ("SELECT pg_advisory_unlock_all()", True),
+        ("SELECT pg_advisory_xact_lock(1)", True),
+        ("SELECT pg_advisory_xact_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_lock(1)", True),
+        ("SELECT pg_try_advisory_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_xact_lock(1)", True),
+        ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.
