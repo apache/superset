@@ -38541,7 +38541,6 @@
     },
     "/api/v1/semantic_layer/drafts": {
       "post": {
-        "operationId": "post_semantic_layer_create_draft",
         "parameters": [],
         "requestBody": {
           "content": {
@@ -38610,6 +38609,14 @@
             "$ref": "#/components/responses/404"
           }
         },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
         "summary": "Create an owned private configuration draft",
         "tags": [
           "Semantic Layers"
@@ -38618,7 +38625,6 @@
     },
     "/api/v1/semantic_layer/drafts/{uuid}": {
       "delete": {
-        "operationId": "delete_semantic_layer_change_draft",
         "parameters": [
           {
             "in": "path",
@@ -38643,7 +38649,9 @@
                           "type": "string"
                         }
                       },
-                      "required": [],
+                      "required": [
+                        "uuid"
+                      ],
                       "type": "object"
                     }
                   },
@@ -38666,13 +38674,20 @@
             "$ref": "#/components/responses/404"
           }
         },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
         "summary": "Discard staged configuration and credentials",
         "tags": [
           "Semantic Layers"
         ]
       },
       "put": {
-        "operationId": "put_semantic_layer_change_draft",
         "parameters": [
           {
             "in": "path",
@@ -38751,6 +38766,14 @@
             "$ref": "#/components/responses/404"
           }
         },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
         "summary": "Update staged configuration",
         "tags": [
           "Semantic Layers"
@@ -38759,7 +38782,6 @@
     },
     "/api/v1/semantic_layer/drafts/{uuid}/actions/{action_id}": {
       "post": {
-        "operationId": "post_semantic_layer_draft_action",
         "parameters": [
           {
             "in": "path",
@@ -38822,6 +38844,14 @@
             "$ref": "#/components/responses/404"
           }
         },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
         "summary": "Authorize an owned private configuration draft",
         "tags": [
           "Semantic Layers"
@@ -38830,7 +38860,6 @@
     },
     "/api/v1/semantic_layer/oauth2/callback": {
       "get": {
-        "operationId": "get_semantic_layer_oauth2_callback",
         "parameters": [
           {
             "in": "query",
@@ -38874,6 +38903,14 @@
             "$ref": "#/components/responses/404"
           }
         },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
         "summary": "Complete personal OAuth authorization",
         "tags": [
           "Semantic Layers"
@@ -38987,7 +39024,6 @@
     "/api/v1/semantic_layer/type/{sl_type}/actions/{action_id}": {
       "post": {
         "deprecated": true,
-        "operationId": "post_semantic_layer_configuration_action",
         "parameters": [
           {
             "in": "path",
@@ -39011,6 +39047,14 @@
             "description": "Create a private draft before authorizing"
           }
         },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
         "summary": "Require a private draft for pre-save authorization",
         "tags": [
           "Semantic Layers"

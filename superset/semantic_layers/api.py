@@ -933,7 +933,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 },
             )
         except ValueError:
-            db.session.rollback()
+            # Draft commands commit explicitly; discard failed work before responding.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
             return self.response_400(message="Unable to stage this connection")
 
     @expose("/drafts/<uuid>", methods=("PUT", "DELETE"))
@@ -1010,7 +1011,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                         type: object
                         properties:
                           uuid: *id001
-                        required: []
+                        required: [uuid]
             '400':
               $ref: '#/components/responses/400'
             '401':
@@ -1029,7 +1030,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 save_draft(request.get_json() or {}, uuid)
             return self.response(200, result={"uuid": uuid})
         except ValueError:
-            db.session.rollback()
+            # Draft commands commit explicitly; discard failed work before responding.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
             return self.response_400(message="Configuration draft is unavailable")
 
     @expose("/drafts/<uuid>/actions/<action_id>", methods=("POST",))
