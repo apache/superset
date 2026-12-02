@@ -1480,7 +1480,7 @@ test('#46744 - boundary label alignment is skipped when either query is drawn as
     seriesType: EchartsTimeseriesSeriesType,
     seriesTypeB: EchartsTimeseriesSeriesType,
     data = queryData,
-    timeGrainSqla = TimeGranularity.YEAR,
+    timeGrainSqla: TimeGranularity = TimeGranularity.YEAR,
   ) => {
     const chartProps = createEchartsTimeseriesTestChartProps<
       EchartsMixedTimeseriesFormData,
