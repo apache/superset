@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from copy import deepcopy
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TYPE_CHECKING
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from superset_core.widgets import (
@@ -46,12 +46,16 @@ from superset.widgets.controls import (
     EchartsControls,
     FilterBarControls,
     FilterSelectControls,
+    FilterTimeRangeControls,
     GroupControls,
     MarkdownControls,
     MetricTileControls,
     TabControls,
     TabsControls,
 )
+
+if TYPE_CHECKING:
+    from superset.connectors.sqla.models import SqlaTable
 
 # A widget that queries data takes runtime filters. No built-in renderer emits
 # a cross-filter yet, so none declares ``emits_filters``: agents read it as a
@@ -244,6 +248,35 @@ class AgGridTable(Widget):
     ui = WidgetUi(default_size=(12, 8))
 
 
+def _readable_dataset(
+    node: dict[str, Any], parsed: BaseModel | None, widget_type: str
+) -> SqlaTable | None:
+    """The dataset a filter's ``column`` picker lists columns of, or ``None``.
+
+    Leaves the picker's ``enum`` explicitly blank (rather than merely absent)
+    first, so with no readable dataset the field degrades to a plain text input
+    instead of an enum-typed control with no choices, and never lists columns
+    of a dataset the caller cannot read.
+    """
+    node["enum"] = []
+    dataset_id = getattr(parsed, "dataset_id", None) if parsed else None
+    if not dataset_id:
+        return None
+    dataset = DatasetDAO.find_by_id(dataset_id)
+    if dataset is None:
+        return None
+    try:
+        dataset.raise_for_access()
+    except SupersetSecurityException:
+        logger.info(
+            "Access denied enriching %s column enum for dataset %s",
+            widget_type,
+            dataset_id,
+        )
+        return None
+    return dataset
+
+
 @widget(
     widget_type="filter.select",
     name="Filter",
@@ -320,33 +353,54 @@ class FilterSelect(Widget):
         _series: list[str],
         _upstream: dict[str, Any],
     ) -> None:
-        # Every early-return below leaves `enum` explicitly blank (rather than
-        # merely absent) so the field degrades to a plain text input instead
-        # of an enum-typed control with no choices. `build_configuration_schema`
-        # already does this when `parsed` is None; these branches cover the
-        # cases it doesn't (a dataset that's unset, missing, or inaccessible).
-        node["enum"] = []
-        dataset_id = getattr(parsed, "dataset_id", None) if parsed else None
-        if not dataset_id:
-            return
-        dataset = DatasetDAO.find_by_id(dataset_id)
-        if dataset is None:
-            return
-        try:
-            dataset.raise_for_access()
-        except SupersetSecurityException:
-            # Same fail-open as an unset dataset: the field just falls back to
-            # a plain text input rather than a 500 or a schema that leaks
-            # column names for a dataset this caller cannot read.
-            logger.info(
-                "Access denied enriching filter.select column enum for dataset %s",
-                dataset_id,
-            )
-            return
-        node["enum"] = dataset.filterable_column_names
+        if dataset := _readable_dataset(node, parsed, "filter.select"):
+            node["enum"] = dataset.filterable_column_names
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": _populate_datasets,
+        "column": _populate_columns,
+    }
+
+
+@widget(
+    widget_type="filter.time_range",
+    name="Time range filter",
+    description="A time range dashboard filter on one temporal column.",
+)
+class FilterTimeRange(Widget):
+    """
+    A leaf ``filter.*`` widget the viewer picks a time range with. As with
+    ``filter.select``, the live range travels over the filter bus, and reaches
+    the widgets in its scope as a ``TEMPORAL_RANGE`` filter on ``column``.
+    """
+
+    controls_class = FilterTimeRangeControls
+    mcp_static_fields = {
+        "datasetId": (
+            "Select an accessible ID with list_datasets; "
+            "choices are not enumerated here."
+        ),
+        "column": (
+            "Discover temporal columns with get_dataset_info; "
+            "choices are not enumerated here."
+        ),
+    }
+    behavior = WidgetBehavior(filter=True)
+    ui = WidgetUi(default_size=(6, 2))
+
+    @staticmethod
+    def _populate_columns(
+        _schema: dict[str, Any],
+        node: dict[str, Any],
+        parsed: BaseModel | None,
+        _series: list[str],
+        _upstream: dict[str, Any],
+    ) -> None:
+        if dataset := _readable_dataset(node, parsed, "filter.time_range"):
+            node["enum"] = dataset.dttm_cols
+
+    enrichers: ClassVar[dict[str, EnricherFn]] = {
+        "datasetId": FilterSelect._populate_datasets,
         "column": _populate_columns,
     }
 
@@ -361,7 +415,7 @@ class FilterBar(Widget):
     behavior = WidgetBehavior(
         container=True,
         grid_columns=24,
-        accepted_children=frozenset({"filter.select"}),
+        accepted_children=frozenset({"filter.select", "filter.time_range"}),
         # Filters in the bar drive the canvas, not just the bar.
         bounds_filter_scope=False,
         structural=True,
