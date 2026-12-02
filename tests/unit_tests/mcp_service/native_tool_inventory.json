@@ -424,12 +424,12 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 100,
-      "description_chars": 1082,
+      "description_chars": 1153,
       "entry_bytes": {
-        "structured": 4796,
-        "text_only": 2205
+        "structured": 5048,
+        "text_only": 2457
       },
-      "input_schema_bytes": 864,
+      "input_schema_bytes": 1044,
       "output_schema_bytes": 2575
     },
     "get_canvas_draft": {
@@ -488,10 +488,10 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 33,
-      "description_chars": 1568,
+      "description_chars": 1976,
       "entry_bytes": {
-        "structured": 14062,
-        "text_only": 4396
+        "structured": 14491,
+        "text_only": 4825
       },
       "input_schema_bytes": 2522,
       "output_schema_bytes": 9650
@@ -888,10 +888,10 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 217,
-      "description_chars": 2297,
+      "description_chars": 2327,
       "entry_bytes": {
-        "structured": 3982,
-        "text_only": 3033
+        "structured": 4013,
+        "text_only": 3064
       },
       "input_schema_bytes": 415,
       "output_schema_bytes": 933
@@ -1352,12 +1352,12 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 151,
-      "description_chars": 875,
+      "description_chars": 952,
       "entry_bytes": {
-        "structured": 4033,
-        "text_only": 1902
+        "structured": 4291,
+        "text_only": 2160
       },
-      "input_schema_bytes": 763,
+      "input_schema_bytes": 943,
       "output_schema_bytes": 2115
     },
     "query_dataset": {
@@ -1571,12 +1571,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 632283,
-      "text_only": 263558
+      "structured": 633253,
+      "text_only": 264528
     },
     "compact_catalog_bytes": {
-      "structured": 565430,
-      "text_only": 196705
+      "structured": 565790,
+      "text_only": 197065
     },
     "largest_entry": {
       "structured": {
