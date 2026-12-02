@@ -106,6 +106,9 @@ import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
 import { RefreshButton } from '../RefreshButton';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { registerDashboardSaveHandle } from 'src/core/dashboard';
 
 type DashboardPropertiesUpdate = {
   slug?: string;
@@ -519,6 +522,15 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     dashboardInfo.description,
   ]);
 
+  // Lends this header's own Save to the `dashboard` namespace, so an
+  // extension can commit the author's edits before acting on them. Scoped to
+  // edit mode, where `dashboard.save()` means what pressing Save means.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const registration = registerDashboardSaveHandle(overwriteDashboard);
+    return () => registration.dispose();
+  }, [editMode, overwriteDashboard]);
+
   const {
     showModal: showUnsavedChangesModal,
     setShowModal: setShowUnsavedChangesModal,
@@ -697,6 +709,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
+      <ViewListExtension
+        key="dashboard-header-extension"
+        viewId={ViewLocations.dashboard.header}
+      />,
     ],
     [
       boundActionCreators.savePublished,
@@ -790,6 +806,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                   <Icons.SaveOutlined iconSize="m" />
                   {t('Save')}
                 </Button>
+                <ViewListExtension
+                  viewId={ViewLocations.dashboard.editActions}
+                />
               </div>
             )}
           </div>

@@ -73,6 +73,7 @@ import { refetchTimeRangeLimitsAfterSave } from 'src/dashboard/actions/timeRange
 import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { StandardModal, useModalValidation } from 'src/components/Modal';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import { validateRefreshFrequency } from '../RefreshFrequency';
 import {
   BasicInfoSection,
@@ -578,7 +579,11 @@ const PropertiesModal = ({
         body: JSON.stringify(saveData),
       })
         .then(
-          () => {
+          response => {
+            if (announceIfDeferred(response, addSuccessToast)) {
+              onHide();
+              return;
+            }
             if (proposedLimits) {
               dispatch(
                 refetchTimeRangeLimitsAfterSave(dashboardId, proposedLimits),

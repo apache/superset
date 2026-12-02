@@ -501,11 +501,14 @@ class Slice(  # pylint: disable=too-many-public-methods
         return form_data
 
     def get_query_context(
-        self, query_overrides: dict[str, Any] | None = None
+        self,
+        query_overrides: dict[str, Any] | None = None,
+        *,
+        time_range_override: str | None = None,
     ) -> QueryContext | None:
         """
-        The saved query context. ``query_overrides`` are set on each of its
-        queries before the query objects are built.
+        Build the saved query context with any dashboard overrides before the
+        factory derives each query's time bounds.
         """
         if self.query_context:
             try:
@@ -526,6 +529,21 @@ class Slice(  # pylint: disable=too-many-public-methods
                     self.id,
                 )
                 return None
+            time_range = (
+                query_overrides.get("time_range", time_range_override)
+                if query_overrides
+                else time_range_override
+            )
+            if time_range:
+                # pylint: disable=import-outside-toplevel
+                # Deferred to avoid a circular import:
+                # superset.charts.data.dashboard_filter_context imports
+                # superset.models.dashboard, which imports this module.
+                from superset.charts.data.dashboard_filter_context import (
+                    apply_time_range_override,
+                )
+
+                apply_time_range_override(query_context_payload, time_range)
             if query_overrides:
                 query_context_payload["queries"] = [
                     {**query, **query_overrides}
