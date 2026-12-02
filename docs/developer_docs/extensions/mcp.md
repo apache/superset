@@ -62,9 +62,10 @@ and submission, that explicit version lets it migrate the old props. Omitting
 it means the server treats props as written for its current version; it cannot
 infer their version from their shape.
 
-For `filter.select`, MCP schemas retain the types and validation constraints for
-`datasetId` and `column` but omit dropdown enumerations. Discover an accessible
-dataset with `list_datasets`, then its filterable columns with `get_dataset_info`;
+For `filter.select` and `filter.time_range`, MCP schemas retain the types and
+validation constraints for `datasetId` and `column` but omit dropdown
+enumerations. Discover an accessible dataset with `list_datasets`, then its
+filterable or temporal columns with `get_dataset_info`;
 the schema does not load the entire dataset catalog or column list. This does
 not grant source access. Human Canvas forms retain their enriched dropdowns,
 and other widgets retain their dynamic schema branches.

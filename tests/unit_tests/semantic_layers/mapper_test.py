@@ -669,6 +669,84 @@ def test_convert_query_object_filter_is_null(mock_datasource: MagicMock) -> None
     }
 
 
+@pytest.mark.parametrize(
+    "op, expected",
+    [
+        (FilterOperator.IS_NULL, Operator.IS_NULL),
+        (FilterOperator.IS_NOT_NULL, Operator.IS_NOT_NULL),
+    ],
+)
+@pytest.mark.parametrize("col", ["region", "order_date"])
+def test_map_query_object_null_filter_without_val(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    expected: Operator,
+    col: str,
+) -> None:
+    """
+    Unary NULL filters arrive without a ``val`` key, as the frontend sends them.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        filters=[{"op": op.value, "col": col}],
+    )
+
+    query: SemanticQuery
+    (query,) = map_query_object(query_object)
+
+    assert query.filters == {
+        Filter(
+            type=PredicateType.WHERE,
+            column=all_dimensions[col],
+            operator=expected,
+            value=None,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "op, filter_",
+    [
+        *(
+            (op, filter_)
+            for op in (
+                FilterOperator.IN,
+                FilterOperator.NOT_IN,
+                FilterOperator.GREATER_THAN,
+                FilterOperator.LIKE,
+            )
+            for filter_ in ({}, {"val": None})
+        ),
+        # An explicit null range stays a no-op; a range never sent is rejected.
+        (FilterOperator.TEMPORAL_RANGE, {}),
+    ],
+)
+def test_convert_query_object_filter_requires_value(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    filter_: dict[str, None],
+) -> None:
+    """
+    A missing value is rejected, not turned into IS NULL or dropped.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    clause: ValidatedQueryObjectFilterClause = {
+        "op": op.value,
+        "col": "region",
+        **filter_,  # type: ignore[typeddict-item]
+    }
+
+    with pytest.raises(QueryObjectValidationError, match="required|Must specify"):
+        _convert_query_object_filter(clause, all_dimensions)
+
+
 def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None:
     """
     Test basic filter extraction from query object.
@@ -2814,7 +2892,14 @@ def test_normalize_column_adhoc_not_in_dimensions() -> None:
         "sqlExpression": "unknown_dimension",
     }
 
-    with pytest.raises(ValueError, match="Adhoc dimensions are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc dimensions are not supported in Semantic Views. Choose a "
+            "dimension defined in the semantic view, or use a dataset for custom "
+            "SQL columns."
+        ),
+    ):
         _normalize_column(adhoc_column, dimension_names)
 
 
@@ -3374,7 +3459,13 @@ def test_validate_metrics_adhoc_error(
     query_object.datasource = mock_datasource
     query_object.metrics = [{"label": "adhoc", "sqlExpression": "SUM(x)"}]
 
-    with pytest.raises(ValueError, match="Adhoc metrics are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL metrics."
+        ),
+    ):
         _validate_metrics(
             query_object,
             _ViewMetadata(
@@ -3460,7 +3551,10 @@ def test_validate_query_object_adhoc_series_column_error(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match="Adhoc dimensions are not supported in series columns",
+        match=(
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
+        ),
     ):
         validate_query_object(query_object)
 
