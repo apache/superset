@@ -173,10 +173,9 @@ class RolesResponseSchema(PermissiveSchema):
 class LoginTokenResponseSchema(Schema):
     token = fields.String(
         metadata={
-            "description": "Opaque single-use token, spent on the first GET to this "
-            "path. Not an OAuth2/OIDC access token: it carries no identity data, "
-            "is not reusable, and is only a handle to a short-lived server-side "
-            "record."
+            "description": "Single-use token the browser exchanges on a GET to "
+            "this path for an authenticated session cookie. Rejected after first "
+            "use or expiry."
         }
     )
     expires_at = fields.Integer(
