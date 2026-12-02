@@ -52,6 +52,7 @@ import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 interface RLSProps {
   addDangerToast: (msg: string) => void;
@@ -104,8 +105,10 @@ function RowLevelSecurityList(props: RLSProps) {
       SupersetClient.delete({
         endpoint: `/api/v1/rowlevelsecurity/${id}`,
       }).then(
-        () => {
+        response => {
           refreshData();
+          // Still there. "Deleted" would be the one word that is not true.
+          if (announceIfDeferred(response, addSuccessToast)) return;
           addSuccessToast(t('Deleted %s', name));
         },
         createErrorHandler(errMsg =>
@@ -119,8 +122,9 @@ function RowLevelSecurityList(props: RLSProps) {
     return SupersetClient.delete({
       endpoint: `/api/v1/rowlevelsecurity/?q=${rison.encode(ids)}`,
     }).then(
-      () => {
+      response => {
         refreshData();
+        if (announceIfDeferred(response, addSuccessToast)) return;
         addSuccessToast(t(`Deleted`));
       },
       createErrorHandler(errMsg =>
