@@ -158,7 +158,11 @@ jobs:
 
   update-prs-with-release-info:
     needs: config
-    if: needs.config.outputs.has-secrets
+    # Disabled: supersetbot release-label does not recognize `rc` tags, so it
+    # walks the whole history and labels merged PRs with the wrong release
+    # (7.0.0rc3 added `🚢 0.20.2` to 50 PRs). Restore the original condition,
+    # `needs.config.outputs.has-secrets`, once supersetbot is fixed.
+    if: false
     runs-on: ubuntu-26.04
     permissions:
       contents: read

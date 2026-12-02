@@ -19,6 +19,7 @@
 import { styled } from '@apache-superset/core/theme';
 import { t, tn } from '@apache-superset/core/translation';
 import {
+  Behavior,
   isFeatureEnabled,
   FeatureFlag,
   getChartMetadataRegistry,
@@ -28,6 +29,8 @@ import {
 } from '@superset-ui/core';
 import { useState, useMemo, useCallback, useRef } from 'react';
 import rison from 'rison';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { uniqBy } from 'lodash-es';
 import { useSelector } from 'react-redux';
 import {
@@ -562,6 +565,7 @@ function ChartList(props: ChartListProps) {
         Cell: ({
           row: {
             original: {
+              id,
               url,
               slice_name: sliceName,
               localized_name: localizedName,
@@ -572,7 +576,15 @@ function ChartList(props: ChartListProps) {
           },
         }: any) => (
           <ListViewTitleCell
-            trailing={description && <InfoTooltip tooltip={description} />}
+            trailing={
+              <>
+                {description && <InfoTooltip tooltip={description} />}
+                <ViewListExtension
+                  viewId={ViewLocations.listView.chart.nameCell}
+                  viewProps={{ assetId: id }}
+                />
+              </>
+            }
           >
             <Link
               to={url}
@@ -790,6 +802,10 @@ function ChartList(props: ChartListProps) {
                   onClick={() => openChartDeleteModal(original)}
                 />
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.chart.actions}
+                viewProps={{ assetId: original.id }}
+              />
             </Actions>
           );
         },
@@ -854,7 +870,16 @@ function ChartList(props: ChartListProps) {
         unfilteredLabel: t('All'),
         selects: registry
           .keys()
-          .filter(k => nativeFilterGate(registry.get(k)?.behaviors || []))
+          .filter(k => {
+            const behaviors = registry.get(k)?.behaviors || [];
+            // Chart customizations (e.g. Time column / Time grain) are
+            // dashboard controls, not chart types, and share display names
+            // with their native filter counterparts.
+            return (
+              nativeFilterGate(behaviors) &&
+              !behaviors.includes(Behavior.ChartCustomization)
+            );
+          })
           .map(k => ({ label: registry.get(k)?.name || k, value: k }))
           .sort((a, b) => {
             if (!a.label || !b.label) {
@@ -1123,10 +1148,16 @@ function ChartList(props: ChartListProps) {
           name={chartCurrentlyDeleting.chart.slice_name}
           open
           description={
-            <ChartArchiveDescription
-              {...chartCurrentlyDeleting}
-              softDelete={softDelete}
-            />
+            <>
+              <ChartArchiveDescription
+                {...chartCurrentlyDeleting}
+                softDelete={softDelete}
+              />
+              <ViewListExtension
+                viewId={ViewLocations.listView.chart.deleteConfirmation}
+                viewProps={{ assetId: chartCurrentlyDeleting.chart.id }}
+              />
+            </>
           }
           onConfirm={() => {
             handleChartDelete(

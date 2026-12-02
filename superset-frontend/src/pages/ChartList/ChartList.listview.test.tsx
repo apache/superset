@@ -23,6 +23,7 @@ import userEvent from '@testing-library/user-event';
 import rison from 'rison';
 import type { TagType } from 'src/types/TagType';
 import {
+  Behavior,
   ChartMetadata,
   getChartMetadataRegistry,
   isFeatureEnabled,
@@ -351,6 +352,70 @@ test('sends display-ordered chart type slugs only for Type sorting', async () =>
     registry.remove('slug_a');
     registry.remove('slug_z');
     customVizTypes.forEach(vizType => registry.remove(vizType));
+  }
+});
+
+test('Type filter excludes chart customizations but keeps interactive native filters', async () => {
+  const registry = getChartMetadataRegistry();
+  const testVizTypes: Record<string, { name: string; behaviors: Behavior[] }> =
+    {
+      test_filter_timecolumn: {
+        name: 'Test Time column',
+        behaviors: [Behavior.InteractiveChart, Behavior.NativeFilter],
+      },
+      test_customization_timecolumn: {
+        name: 'Test Time column',
+        behaviors: [Behavior.InteractiveChart, Behavior.ChartCustomization],
+      },
+      test_filter_timegrain: {
+        name: 'Test Time grain',
+        behaviors: [Behavior.InteractiveChart, Behavior.NativeFilter],
+      },
+      test_customization_timegrain: {
+        name: 'Test Time grain',
+        behaviors: [Behavior.InteractiveChart, Behavior.ChartCustomization],
+      },
+      test_customization_only: {
+        name: 'Test Customization only',
+        behaviors: [Behavior.ChartCustomization],
+      },
+      test_native_filter_only: {
+        name: 'Test Native filter only',
+        behaviors: [Behavior.NativeFilter],
+      },
+      test_shared_name_a: { name: 'Test Shared name', behaviors: [] },
+      test_shared_name_b: { name: 'Test Shared name', behaviors: [] },
+    };
+  Object.entries(testVizTypes).forEach(([vizType, { name, behaviors }]) =>
+    registry.registerValue(
+      vizType,
+      new ChartMetadata({ name, thumbnail: '', behaviors }),
+    ),
+  );
+
+  try {
+    renderChartList(mockUser);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Type' }));
+    const listbox = await screen.findByRole('listbox', {
+      name: 'Filter options',
+    });
+    const optionLabels = within(listbox)
+      .getAllByRole('option')
+      .map(option => option.textContent?.trim());
+    const countOf = (label: string) =>
+      optionLabels.filter(optionLabel => optionLabel === label).length;
+
+    // Native filter counterparts stay; customizations with the same name do not
+    expect(countOf('Test Time column')).toBe(1);
+    expect(countOf('Test Time grain')).toBe(1);
+    expect(countOf('Test Customization only')).toBe(0);
+    // Existing nativeFilterGate behavior is preserved
+    expect(countOf('Test Native filter only')).toBe(0);
+    // Distinct chart types are not collapsed just because labels match
+    expect(countOf('Test Shared name')).toBe(2);
+  } finally {
+    Object.keys(testVizTypes).forEach(vizType => registry.remove(vizType));
   }
 });
 
