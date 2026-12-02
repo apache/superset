@@ -575,8 +575,9 @@ class UserSearchFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-met
     The frontend labels user options with the full name, falling back to the
     username, so a free-text search has to match either one. The full name is
     matched as a whole so that a search such as "Jane Sm" still finds the user
-    labelled "Jane Smith". Email is included because single sign-on usernames
-    are frequently opaque identifiers.
+    labelled "Jane Smith". Both name columns are NOT NULL, so this also covers
+    a match on the first or the last name alone. Email is included because
+    single sign-on usernames are frequently opaque identifiers.
     """
 
     arg_name = "user_all_text"
@@ -584,8 +585,6 @@ class UserSearchFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-met
     def get_columns(self) -> list[ColumnElement[Any]]:
         return [
             User.username,
-            User.first_name,
-            User.last_name,
             User.first_name + " " + User.last_name,
             User.email,
         ]

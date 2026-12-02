@@ -85,7 +85,6 @@ export interface ListViewFilter {
   popupStyle?: React.CSSProperties;
   autoComplete?: string;
   inputName?: string;
-  /** Placeholder of a `search` or `text` input. */
   placeholder?: string;
 }
 

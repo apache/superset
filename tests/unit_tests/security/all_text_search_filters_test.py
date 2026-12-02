@@ -135,9 +135,9 @@ def test_group_search_survives_null_columns(session: Session) -> None:
     "value, expected",
     [
         ("jdo", ["jdoe"]),  # username
-        ("jane", ["jdoe"]),  # first name (and so the full name)
-        ("PATEL", ["0c1b9e2a"]),  # last name, any case
-        ("Raj Pat", ["0c1b9e2a"]),  # full name
+        ("jane", ["jdoe"]),  # first name, through the full name
+        ("PATEL", ["0c1b9e2a"]),  # last name, through the full name
+        ("Raj Pat", ["0c1b9e2a"]),  # across first and last name
         ("corp.example", ["0c1b9e2a"]),  # email
         ("nobody", []),
     ],

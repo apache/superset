@@ -466,8 +466,9 @@ class RoleRestAPI(BaseSupersetApi):
 class UserRegistrationAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
     """
     Global search for pending registrations: the same identifying columns as
-    the user search. ``registration_hash`` is deliberately not one of them;
-    see the note on ``UserRegistrationsRestAPI``.
+    the user search, where the full name also covers the first or the last
+    name alone. ``registration_hash`` is deliberately not one of them; see the
+    note on ``UserRegistrationsRestAPI``.
     """
 
     arg_name = "user_registration_all_text"
@@ -475,8 +476,6 @@ class UserRegistrationAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-f
     def get_columns(self) -> list[ColumnElement[Any]]:
         return [
             RegisterUser.username,
-            RegisterUser.first_name,
-            RegisterUser.last_name,
             RegisterUser.first_name + " " + RegisterUser.last_name,
             RegisterUser.email,
         ]
