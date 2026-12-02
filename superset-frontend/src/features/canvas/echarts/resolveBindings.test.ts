@@ -266,3 +266,28 @@ test('ECharts template strings and ordinary text are not functions', () => {
     '{b}: {c} USD',
   );
 });
+
+test.each([
+  {
+    series: [
+      { type: 'custom', renderItem: 'function (p, api) { return {}; }' },
+    ],
+  },
+  { series: [{ symbolSize: 'v => v[2] * 4' }] },
+  { series: [{ itemStyle: { color: '(p) => p.color' } }] },
+  { series: [{ itemStyle: { color: "() => '#f00'" } }] },
+  { series: [{ data: ['x => { return x; }'] }] },
+])('a function string outside a formatter is refused too: %j', options => {
+  expect(() => resolveOption(options, ctx)).toThrow(/is a JavaScript function/);
+});
+
+test('prose that reads like an arrow is kept outside formatters', () => {
+  const option = resolveOption(
+    {
+      series: [{ name: 'x => y', data: [{ name: 'Revenue => Profit' }] }],
+      graphic: [{ type: 'text', style: { text: '(old) => new' } }],
+    },
+    ctx,
+  );
+  expect((option.series as { name: string }[])[0].name).toBe('x => y');
+});

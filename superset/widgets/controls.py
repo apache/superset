@@ -48,28 +48,67 @@ from superset_core.widgets import MetricControl
 
 FilterScalar = str | int | float | bool
 
-# The option keys ECharts calls as functions and otherwise draws as text; only
-# these are checked, so prose elsewhere (`"2023 => 2024"`) is never refused.
+# The option keys ECharts calls as functions and otherwise draws as text: any
+# string that starts like a function is refused there.
 _FUNCTION_KEYS = frozenset({"formatter", "valueFormatter"})
 # JavaScript source rather than a template: `function (p) {...}` or an arrow
 # function. ECharts template strings (`{c} USD`) don't match.
 _JAVASCRIPT_FUNCTION = re.compile(
     r"^\s*(?:async\s+)?(?:function\b\s*[\w$]*\s*\(|(?:\([^)]*\)|[\w$]+)\s*=>)"
 )
+# Elsewhere a string may be prose (`"2023 => 2024"`, `"function (beta) x"`),
+# so only a whole function counts: one with a braced body, or an arrow whose
+# body is braced or uses its parameters.
+_WHOLE_FUNCTION = re.compile(
+    r"^\s*(?:async\s+)?function\b\s*[\w$]*\s*\([^)]*\)\s*\{[\s\S]*\}\s*$"
+)
+_ARROW_FUNCTION = re.compile(
+    r"^\s*(?:async\s+)?(?:\((?P<params>[^)]*)\)|(?P<param>[\w$]+))\s*=>\s*(?P<body>[\s\S]+)$"
+)
 FUNCTION_ALTERNATIVES = (
-    'use {"$template": "<Handlebars>"} where ECharts takes a formatter, or an '
-    "ECharts template string such as '{c} USD'"
+    'use {"$template": "<Handlebars>"} where ECharts takes a formatter, a '
+    "$bind marker for a value from the query, or an ECharts template string "
+    "such as '{c} USD'"
 )
 
 
-def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]:
-    """Dotted paths of the formatters in ``value`` that are JavaScript functions.
+def _is_function(text: str) -> bool:
+    if _WHOLE_FUNCTION.match(text):
+        return True
+    if not (arrow := _ARROW_FUNCTION.match(text)):
+        return False
+    body = arrow["body"].strip()
+    if body.startswith("{") and body.endswith("}"):
+        return True
+    if arrow["param"] is not None:
+        params = [arrow["param"]]
+    else:
+        params = [
+            name.split("=")[0].strip(" .{}[]")
+            for name in arrow["params"].split(",")
+            if name.strip()
+        ]
+        if not params:
+            return True
+    return any(
+        re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", body)
+        for name in params
+        if name
+    )
 
-    A JSON option can't carry a function: ECharts draws the source text as the
-    label or tooltip, so such a string is refused rather than stored.
+
+def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]:
+    """Dotted paths of the strings in ``value`` that are JavaScript functions.
+
+    A JSON option can't carry a function: ECharts draws the source text as a
+    label or tooltip, or ignores it where it wanted a callback, so such a
+    string is refused rather than stored.
     """
     if isinstance(value, str):
-        function = key in _FUNCTION_KEYS and _JAVASCRIPT_FUNCTION.match(value)
+        if key in _FUNCTION_KEYS:
+            function = bool(_JAVASCRIPT_FUNCTION.match(value))
+        else:
+            function = _is_function(value)
         return [path] if function else []
     if isinstance(value, dict):
         return [
