@@ -175,3 +175,42 @@ def test_format_sql_non_dict_template_params(
     assert response.status_code == 200
     raise_for_access.assert_not_called()
     get_template_processor.assert_not_called()
+
+
+def test_format_sql_template_params_filters(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``_filters`` in the format request's ``template_params`` reach
+    ``filter_values``, as they do when the query is run.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.engine = "postgresql"
+    database.get_dialect.return_value = postgresql.dialect()
+    mocker.patch(
+        "superset.sqllab.api.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/",
+        json={
+            "sql": (
+                "SELECT * FROM sales "
+                "WHERE region IN {{ filter_values('region') | where_in }}"
+            ),
+            "database_id": 1,
+            "template_params": (
+                '{"_filters": [{"col": "region", "op": "IN", "val": ["North"]}]}'
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+    assert "region IN ('North')" in response.json["result"]
