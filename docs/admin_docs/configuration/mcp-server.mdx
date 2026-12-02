@@ -533,6 +533,12 @@ removing it, is not empty: committing it publishes a new canvas revision, as
 publishing the same operations without a draft would, and returns
 `CanvasRevisionConflict` if the canvas changed since the fork.
 
+For a trend by period, set `"timeGrain"` in `dataBinding` (`PT1H`, `P1D`, `P1W`,
+`P1M`, `P3M` or `P1Y`) and put the temporal column first in `dimensions`: a
+monthly trend is `"dimensions": ["order_date"], "timeGrain": "P1M"`. The query
+groups that column by the period, and a grain on a column that isn't temporal is
+an error.
+
 For ranked results, specify both ordering and a limit in `dataBinding`, for
 example `"orderBy": [{"field": "total_amount", "descending": true}], "rowLimit": 5`.
 Use a saved metric name or the equivalent ad hoc metric label as the sort field.

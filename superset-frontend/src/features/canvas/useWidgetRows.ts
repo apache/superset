@@ -131,6 +131,10 @@ export function useWidgetRows(
       draftToken,
       versionUuid,
       filters: selected,
+      grained:
+        binding?.timeGrain && binding.dimensions?.[0]
+          ? { column: binding.dimensions[0], grain: binding.timeGrain }
+          : undefined,
     })
       .then(data => {
         if (!cancelled) {

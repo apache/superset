@@ -149,6 +149,18 @@ def query_context_payload(
     def label(metric: Any) -> Any:
         return metric.get("label") if isinstance(metric, dict) else metric
 
+    columns: list[Any] = [d for d in binding.get("dimensions") or [] if d]
+    if (grain := binding.get("timeGrain")) and columns:
+        # The x-axis column as Explore sends it, so the dataset truncates it
+        # to the grain and the row keeps the column's name.
+        columns[0] = {
+            "columnType": "BASE_AXIS",
+            "expressionType": "SQL",
+            "sqlExpression": columns[0],
+            "label": columns[0],
+            "isColumnReference": True,
+            "timeGrain": grain,
+        }
     orderby = [
         [
             next((m for m in metrics if label(m) == key["field"]), key["field"]),
@@ -160,7 +172,7 @@ def query_context_payload(
         "datasource": {"id": binding["datasetId"], "type": "table"},
         "queries": [
             {
-                "columns": [d for d in binding.get("dimensions") or [] if d],
+                "columns": columns,
                 "metrics": metrics,
                 "filters": filters,
                 "extras": {
@@ -222,6 +234,20 @@ def run_binding(
         raise QueryObjectValidationError(
             "A time range filters on "
             + ", ".join(not_temporal)
+            + ", which is not a temporal column of the dataset"
+        )
+    # A grain on a text column would truncate nothing, or fail in the database.
+    grained = [
+        column["label"]
+        for column in payload["queries"][0]["columns"]
+        if isinstance(column, dict) and column.get("timeGrain")
+    ]
+    if temporal is not None and (
+        not_grainable := [name for name in grained if name not in temporal]
+    ):
+        raise QueryObjectValidationError(
+            "A time grain groups "
+            + ", ".join(not_grainable)
             + ", which is not a temporal column of the dataset"
         )
     result = command.run()["queries"][0]
