@@ -23,7 +23,7 @@ from superset.daos.query import SavedQueryDAO
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.models.sql_lab import SavedQuery
-from superset.tags.models import ObjectType
+from superset.tags.models import ObjectType, Tag
 
 
 def to_object_type(object_type: Union[ObjectType, int, str]) -> Optional[ObjectType]:
@@ -50,3 +50,10 @@ def to_object_model(
 
         return DatasetDAO.find_by_id(object_id, skip_base_filter=skip_base_filter)
     return None
+
+
+def tagged_object_keys(tag: Optional[Tag]) -> set[tuple[ObjectType, int]]:
+    """The (object type, object id) pairs a tag is already associated with."""
+    if not tag:
+        return set()
+    return {(obj.object_type, obj.object_id) for obj in tag.objects}

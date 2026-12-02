@@ -14,12 +14,15 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from datetime import datetime
+
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
 from superset.utils.core import DatasourceType
+from tests.unit_tests.conftest import with_feature_flags
 
 
 @pytest.fixture
@@ -222,3 +225,133 @@ def test_create_command_success_clear(
     ).run()
 
     assert len(db.session.query(TaggedObject).filter_by(tag_id=tag.id).all()) == 0
+
+
+def _deny_access(mocker: MockerFixture) -> None:
+    """Make every access check fail, as for a user with tag write permission
+    but no access to the target object."""
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    mocker.patch(
+        "superset.commands.tag.create.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                message="denied",
+                error_type=SupersetErrorType.DASHBOARD_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+    mocker.patch(
+        "superset.commands.tag.create.current_user_can_modify_object",
+        return_value=False,
+    )
+
+
+def _archive_dashboard() -> int:
+    from superset.models.dashboard import Dashboard
+
+    dashboard = db.session.query(Dashboard).filter_by(id=100).one()
+    dashboard.deleted_at = datetime(2026, 1, 1)
+    db.session.commit()
+    return dashboard.id
+
+
+def _tagged_object_count(object_id: int) -> int:
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    return (
+        db.session.query(TaggedObject)
+        .join(Tag)
+        .filter(
+            Tag.name == "test_tag",
+            TaggedObject.object_type == ObjectType.dashboard,
+            TaggedObject.object_id == object_id,
+        )
+        .count()
+    )
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_create_custom_tag_refuses_archived_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """Archived objects are hidden from normal lookups; tagging one must be
+    refused rather than skipping the access check."""
+    from superset.commands.tag.create import CreateCustomTagCommand
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.tags.models import ObjectType
+
+    _deny_access(mocker)
+    dashboard_id = _archive_dashboard()
+
+    with pytest.raises(TagInvalidError):
+        CreateCustomTagCommand(ObjectType.dashboard, dashboard_id, ["test_tag"]).run()
+
+    assert _tagged_object_count(dashboard_id) == 0
+
+
+def test_create_custom_tag_refuses_nonexistent_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """Tagging an ID with no object behind it must be refused, so a tag cannot
+    be pre-attached to an object created later with that ID."""
+    from superset.commands.tag.create import CreateCustomTagCommand
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.tags.models import ObjectType
+
+    _deny_access(mocker)
+
+    with pytest.raises(TagInvalidError):
+        CreateCustomTagCommand(ObjectType.dashboard, 9999, ["test_tag"]).run()
+
+    assert _tagged_object_count(9999) == 0
+
+
+@pytest.mark.parametrize("object_id", [100, 9999], ids=["archived", "nonexistent"])
+@with_feature_flags(SOFT_DELETE=True)
+def test_create_with_relationships_skips_archived_or_missing_object(
+    session_with_data: Session, mocker: MockerFixture, object_id: int
+) -> None:
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import ObjectType
+
+    _deny_access(mocker)
+    _archive_dashboard()
+
+    _, skipped = CreateCustomTagWithRelationshipsCommand(
+        data={
+            "name": "test_tag",
+            "objects_to_tag": [(ObjectType.dashboard.name, object_id)],
+        },
+        bulk_create=True,
+    ).run()
+
+    assert skipped == {(ObjectType.dashboard.name, object_id)}
+    assert _tagged_object_count(object_id) == 0
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_create_with_relationships_keeps_existing_archived_association(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """Resubmitting a tag that already covers an archived object keeps the
+    association, so restoring the object brings its tags back."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType
+
+    TagDAO.create_custom_tagged_objects(ObjectType.dashboard, 100, ["test_tag"])
+    db.session.commit()
+    _deny_access(mocker)
+    _archive_dashboard()
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={
+            "name": "test_tag",
+            "objects_to_tag": [(ObjectType.dashboard.name, 100)],
+        },
+    ).run()
+
+    assert _tagged_object_count(100) == 1

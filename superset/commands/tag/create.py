@@ -23,7 +23,11 @@ from jinja2.exceptions import TemplateError
 from superset import security_manager
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.tag.exceptions import TagCreateFailedError, TagInvalidError
-from superset.commands.tag.utils import to_object_model, to_object_type
+from superset.commands.tag.utils import (
+    tagged_object_keys,
+    to_object_model,
+    to_object_type,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.tag import TagDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
@@ -78,7 +82,12 @@ class CreateCustomTagCommand(CreateMixin, BaseCommand):
         # Skip base filter so we can distinguish "not found" from "no access"
         target_object = to_object_model(object_type, object_id, skip_base_filter=True)
         if not target_object:
-            # Allow operation on stale references; no object to authorize against
+            # The object is missing or archived, so there is nothing to
+            # authorize against. Refuse rather than skip the check, so a tag
+            # cannot be attached to an object the user may not access.
+            exceptions.append(
+                TagCreateFailedError(f"Could not find {object_type} {object_id}")
+            )
             return
 
         try:
@@ -148,6 +157,9 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
     def validate(self) -> None:
         exceptions = []
         objects_to_tag = set(self._properties.get("objects_to_tag", []))
+        already_tagged = tagged_object_keys(
+            TagDAO.find_by_name(self._properties["name"].strip())
+        )
 
         for obj_type, obj_id in objects_to_tag:
             object_type = to_object_type(obj_type)
@@ -164,7 +176,13 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
                 # inaccessible object and the tag write would pass through
                 # unchecked. Skip objects the user has no access to.
                 model = to_object_model(object_type, obj_id, skip_base_filter=True)
-                if model and not current_user_can_modify_object(model):
+                if model is None:
+                    # Missing or archived: nothing to authorize against, so
+                    # never start a new association. Keep an existing one so
+                    # a restored object still has its tags.
+                    if (object_type, obj_id) not in already_tagged:
+                        self._skipped_tagged_objects.add((obj_type, obj_id))
+                elif not current_user_can_modify_object(model):
                     self._skipped_tagged_objects.add((obj_type, obj_id))
             except Exception as e:
                 exceptions.append(TagInvalidError(str(e)))
