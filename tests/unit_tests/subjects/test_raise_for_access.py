@@ -223,7 +223,7 @@ def test_raise_for_access_chart_viewer_allows(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_charts", return_value=False),
+        patch.object(sm, "can_view_all_charts", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=True),
         patch(
@@ -241,7 +241,7 @@ def test_raise_for_access_chart_viewer_denied_without_match(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_charts", return_value=False),
+        patch.object(sm, "can_view_all_charts", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=False),
         patch.object(sm, "get_chart_access_error_object", return_value=MagicMock()),
@@ -258,7 +258,7 @@ def test_raise_for_access_chart_viewers_override_datasource_access(app_context):
 
     with (
         patch.object(sm, "is_admin", return_value=False),
-        patch.object(sm, "can_access_all_charts", return_value=False),
+        patch.object(sm, "can_view_all_charts", return_value=False),
         patch.object(sm, "is_editor", return_value=False),
         patch.object(sm, "is_viewer", return_value=False),
         patch.object(sm, "can_access_datasource", return_value=True),
