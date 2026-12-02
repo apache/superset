@@ -1400,6 +1400,10 @@
             ]
           }
         },
+        "required": [
+          "datasource",
+          "queries"
+        ],
         "type": "object"
       },
       "ChartDataQueryObject": {
