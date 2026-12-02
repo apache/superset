@@ -897,7 +897,13 @@ def test_warm_up_sends_the_time_grain_of_the_dashboard(
     sent = QueryContextFactory().create(
         datasource={"type": "table", "id": 7},
         queries=[x_axis_query("P1M", "Last 30 days")],
-        form_data=form_data,
+        form_data={
+            **form_data,
+            "extra_form_data": {
+                "time_range": "Last 30 days",
+                "time_grain_sqla": "P1M",
+            },
+        },
         result_type=ChartDataResultType.FULL,
     )
 
