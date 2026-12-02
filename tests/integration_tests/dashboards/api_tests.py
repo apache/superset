@@ -9760,7 +9760,7 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
         self, name: str, viewers_enabled: bool
     ):
         """
-        Situation: same as ``test_dataset_access_for_dashboard_list_view``.
+        Situation: same as ``test_dataset_access_fallback_for_dashboard_list_view``.
 
         Essentially check if anyone who has access to the dataset at this point has
         access to the chart since no viewers are added to the dashboard or chart
@@ -9769,6 +9769,9 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
         - alpha_user1 and gamma_user1 see the chart in the chart list and in the
           published dashboard's chart list.
         - gamma_user2 does not see the chart in the chart list.
+        - gamma_user2 cannot get the published dashboard's chart list (403), as
+          they have no access to the data and there are no dashboard viewers for
+          this dashboard.
         """
         published = (
             db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
@@ -9799,12 +9802,17 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
                 result = json.loads(response.data.decode("utf-8"))["result"]
                 assert chart.id in [c["id"] for c in result], username
 
+            self.logout()
+            self.login(GAMMA_USER2)
+            response = self.client.get(f"api/v1/dashboard/{published.id}/charts")
+            assert response.status_code == 403
+
     @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
     def test_dataset_access_fallback_for_dashboard_and_chart(
         self, name: str, viewers_enabled: bool
     ):
         """
-        Situation: same as ``test_dataset_access_for_dashboard_list_view``.
+        Situation: same as ``test_dataset_access_fallback_for_dashboard_list_view``.
 
         Check that dataset based access holds true.
         - alpha_user1 and gamma_user1 can open the published dashboard, its chart
@@ -9863,7 +9871,7 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
         self, name: str, viewers_enabled: bool
     ):
         """
-        Situation: same as ``test_dataset_access_for_dashboard_list_view``.
+        Situation: same as ``test_dataset_access_fallback_for_dashboard_list_view``.
         gamma_user3 holds ``all_dashboards_view`` but has no access to the chart's
         dataset.
 
@@ -9948,6 +9956,8 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
           chart list.
         - gamma_user1 sees the chart in the chart list, as the chart has no
           viewers and falls back to dataset access.
+        - gamma_user1 cannot get the dashboard's chart list (403), as they are
+          not a viewer of the dashboard.
         - gamma_user2 does not see the chart in the chart list, as being a
           dashboard viewer does not grant access to its charts.
         - gamma_user2 sees the chart in the dashboard's chart list.
@@ -9985,6 +9995,11 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
                     assert response.status_code == 200, username
                     result = json.loads(response.data.decode("utf-8"))["result"]
                     assert chart.id in [c["id"] for c in result], username
+
+                self.logout()
+                self.login(GAMMA_USER1)
+                response = self.client.get(f"api/v1/dashboard/{published.id}/charts")
+                assert response.status_code == 403
         finally:
             published.viewers = []
             db.session.commit()
