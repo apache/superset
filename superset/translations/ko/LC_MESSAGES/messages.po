@@ -180,9 +180,8 @@ msgstr " 버튼을 누르면 열을 시간 열로 지정할 수 있습니다"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid " to open SQL Lab. From there you can save the query as a dataset."
-msgstr " SQL Lab을 열려면. 거기서 쿼리를 데이터셋으로 저장할 수 있습니다."
+msgstr " 링크를 눌러 SQL Lab을 여세요. SQL Lab에서 쿼리를 데이터셋으로 저장할 수 있습니다."
 
 #, fuzzy
 msgid " to see details."
@@ -307,7 +306,7 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "%(label)s file"
 msgstr "%(label)s 파일"
 
@@ -456,7 +455,7 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, sl, sr, sr_Latn, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "%s %s"
 msgstr "%s %s"
 
@@ -499,7 +498,7 @@ msgstr "%s MCP 범위"
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
 # ta, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "%s PASSWORD"
 msgstr "%s 비밀번호"
 
@@ -512,33 +511,33 @@ msgstr "물리 %s개"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "%s SSH TUNNEL PASSWORD"
 msgstr "%s SSH 터널 비밀번호"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "%s SSH TUNNEL PRIVATE KEY"
 msgstr "%s SSH 터널 개인 키"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "%s SSH TUNNEL PRIVATE KEY PASSWORD"
 msgstr "%s SSH 터널 개인 키 비밀번호"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s Select"
-msgstr "%s 선택"
+msgstr "%s개 선택됨"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
 # sr_Latn, tr, uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "%s Selected"
 msgstr "%s개 선택됨"
 
@@ -655,7 +654,7 @@ msgid_plural "%s days ago"
 msgstr[0] "%s일 전"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy, python-format
+#, python-format
 msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] "볼 수 없는 종속 자산이 %s개 있습니다. 관리자에게 도움을 요청하세요."
@@ -812,21 +811,21 @@ msgstr[0] "%s초"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "%s semantic view(s) added"
-msgstr "%s 시맨틱 뷰가 추가되었습니다"
+msgstr "시맨틱 뷰 %s개를 추가했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "%s semantic view(s) failed to add"
-msgstr "%s 시맨틱 뷰 추가에 실패했습니다"
+msgstr "시맨틱 뷰 %s개를 추가하지 못했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "%s semantic view(s) failed to add: %s"
-msgstr "%s 시맨틱 뷰 추가에 실패했습니다: %s"
+msgstr "시맨틱 뷰 %s개를 추가하지 못했습니다: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, lv, pt, ro, ru, sl, sr, sr_Latn, ta, tr, uk, zh_TW]
@@ -1213,7 +1212,6 @@ msgstr "2/98 백분위수"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "22"
 msgstr "22"
 
@@ -1516,15 +1514,13 @@ msgid ""
 "try again."
 msgstr "대시보드를 복원하는 동안 이 대시보드 또는 이 버전의 차트가 영구 삭제되어 아무것도 변경되지 않았습니다. 다시 시도하세요."
 
-#, fuzzy
 msgid "A comma separated list of columns that should be parsed as dates"
-msgstr "드롭다운 목록에서 날짜로 처리할 열 이름을 선택합니다."
+msgstr "날짜로 파싱할 열 목록 (쉼표로 구분)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "A comma-separated list of schemas that files are allowed to upload to."
-msgstr "파일을 업로드할 수 있는 스키마의 쉼표로 구분된 목록입니다."
+msgstr "파일을 업로드할 수 있는 스키마 목록입니다. 쉼표로 구분합니다."
 
 msgid "A configured Teams destination key is required"
 msgstr ""
@@ -1569,7 +1565,7 @@ msgstr "대시보드에 대한 설명"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-brace-format
+#, python-brace-format
 msgid ""
 "A dictionary with column names and their data types if you need to change"
 " the defaults. Example: {\"user_id\":\"int\"}. Check Python's Pandas "
@@ -1823,11 +1819,10 @@ msgid ""
 msgstr "시맨틱 쿼리 필터가 잘못되었습니다. 연산자와 값을 확인한 후 다시 시도하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "A semantic view's provider query is produced when the chart runs and "
 "returned with its data."
-msgstr "시맨틱 뷰의 공급자 쿼리는 차트가 실행될 때 생성되어 데이터와 함께 반환됩니다."
+msgstr "시맨틱 뷰의 제공자 쿼리는 차트가 실행될 때 생성되어 데이터와 함께 반환됩니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -2046,13 +2041,11 @@ msgstr "접근 권한"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Access token"
 msgstr "액세스 토큰"
 
-#, fuzzy
 msgid "Account"
-msgstr "컬럼 추가"
+msgstr "계정"
 
 msgid "Action"
 msgstr "활동"
@@ -2111,7 +2104,7 @@ msgstr "추가"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, ru, sl, sr, sr_Latn, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Add %s view(s)"
 msgstr "%s개 뷰 추가"
 
@@ -2158,9 +2151,8 @@ msgstr "D3 포멧"
 msgid "Add Rule"
 msgstr "D3 포멧"
 
-#, fuzzy
 msgid "Add Semantic View"
-msgstr "테이블 추가"
+msgstr "시맨틱 뷰 추가"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
@@ -2194,9 +2186,8 @@ msgstr "SQL 쿼리를 작성할 새 탭 추가"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Add additional custom parameters"
-msgstr "추가 사용자 정의 파라미터 추가"
+msgstr "사용자 지정 매개변수를 추가로 입력하세요"
 
 #, fuzzy
 msgid "Add alert"
@@ -2302,9 +2293,8 @@ msgstr "표시 컨트롤 추가"
 msgid "Add divider"
 msgstr "구분선 추가"
 
-#, fuzzy
 msgid "Add extra connection information."
-msgstr "주석"
+msgstr "추가 연결 정보를 입력합니다."
 
 msgid "Add filter"
 msgstr "필터 추가"
@@ -2400,13 +2390,11 @@ msgstr "차트를 저장하려면 필수 컨트롤 값을 입력하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
-#, fuzzy
 msgid "Add service credentials"
 msgstr "서비스 자격 증명 추가"
 
-#, fuzzy
 msgid "Add sheet"
-msgstr "차트 추가"
+msgstr "시트 추가"
 
 msgid "Add subgroup"
 msgstr "하위 그룹 추가"
@@ -2491,14 +2479,12 @@ msgid "Added to 1 dashboard"
 msgid_plural "Added to %s dashboards"
 msgstr[0] "대시보드 %s개에 추가됨"
 
-#, fuzzy
 msgid "Additional Parameters"
-msgstr "주석"
+msgstr "추가 매개변수"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Additional fields may be required"
 msgstr "추가 필드가 필요할 수 있습니다"
 
@@ -2512,9 +2498,8 @@ msgstr "범례 주변에 추가할 여백입니다."
 msgid "Additional parameters"
 msgstr "주석"
 
-#, fuzzy
 msgid "Additional settings."
-msgstr "주석"
+msgstr "추가 설정."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -2548,14 +2533,12 @@ msgstr "애드혹 메트릭 집계가 유효하지 않습니다"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Adjust how this database will interact with SQL Lab."
-msgstr "이 데이터베이스가 SQL 랩과 상호 작용하는 방식을 조정합니다."
+msgstr "이 데이터베이스가 SQL Lab과 상호 작용하는 방식을 조정합니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Adjust performance settings of this database."
 msgstr "이 데이터베이스의 성능 설정을 조정합니다."
 
@@ -2952,26 +2935,22 @@ msgstr "전체 기간"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
 # sr_Latn, tr, uk, zh, zh_TW]
-#, fuzzy
 msgid "Allow CREATE TABLE AS"
 msgstr "CREATE TABLE AS 허용"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
 # sr_Latn, tr, uk, zh, zh_TW]
-#, fuzzy
 msgid "Allow CREATE VIEW AS"
 msgstr "CREATE VIEW AS 허용"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Allow DDL and DML"
 msgstr "DDL 및 DML 허용"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Allow changing catalogs"
 msgstr "카탈로그 변경 허용"
 
@@ -2993,7 +2972,6 @@ msgstr "열 재정렬 허용"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Allow creation of new tables based on queries"
 msgstr "쿼리를 기반으로 새 테이블 생성 허용"
 
@@ -3005,7 +2983,6 @@ msgstr "새 값 생성 허용"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Allow creation of new views based on queries"
 msgstr "쿼리를 기반으로 새 뷰 생성 허용"
 
@@ -3025,7 +3002,6 @@ msgstr "최종 사용자가 열 헤더를 드래그 앤 드롭하여 재정렬�
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Allow file uploads to database"
 msgstr "데이터베이스에 파일 업로드 허용"
 
@@ -3037,7 +3013,6 @@ msgstr "노드 선택 허용"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ""
 "Allow the execution of DDL (Data Definition Language: CREATE, DROP, "
 "TRUNCATE, etc.) and DML (Data Modification Language: INSERT, UPDATE, "
@@ -3049,14 +3024,12 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Allow this database to be explored"
 msgstr "이 데이터베이스 탐색 허용"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Allow this database to be queried in SQL Lab"
 msgstr "SQL Lab에서 이 데이터베이스 쿼리 허용"
 
@@ -3130,7 +3103,6 @@ msgstr "모호한 지역 %s입니다. 일치하는 국가/지역 형식을 선�
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "An Error Occurred"
 msgstr "오류가 발생했습니다"
 
@@ -3189,9 +3161,8 @@ msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였
 msgid "An error occurred while accessing the value."
 msgstr "값에 접근하는 중 오류가 발생했습니다."
 
-#, fuzzy
 msgid "An error occurred while adding semantic views"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 뷰를 추가하는 중 오류가 발생했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -3223,9 +3194,8 @@ msgstr "데이터 소스를 생성하는 중 오류가 발생했습니다"
 msgid "An error occurred while creating the extension."
 msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
 
-#, fuzzy
 msgid "An error occurred while creating the semantic layer"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 레이어를 만드는 중 오류가 발생했습니다"
 
 msgid "An error occurred while creating the value."
 msgstr "값을 만드는 중 오류가 발생했습니다."
@@ -3291,9 +3261,8 @@ msgstr "사용 가능한 CSS 템플릿을 가져오는 중 오류가 발생했�
 msgid "An error occurred while fetching available themes"
 msgstr "사용 가능한 테마를 가져오는 중 오류가 발생했습니다"
 
-#, fuzzy
 msgid "An error occurred while fetching available views"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "사용 가능한 뷰를 가져오는 중 오류가 발생했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fi, fr, it, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
@@ -3402,13 +3371,11 @@ msgstr "행 수준 보안 대상 값을 가져오는 중 오류가 발생했습�
 msgid "An error occurred while fetching schema values: %s"
 msgstr "스키마 값을 가져오는 중 오류가 발생했습니다: %s"
 
-#, fuzzy
 msgid "An error occurred while fetching semantic layer types"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 레이어 유형을 가져오는 중 오류가 발생했습니다"
 
-#, fuzzy
 msgid "An error occurred while fetching semantic layers"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 레이어를 가져오는 중 오류가 발생했습니다"
 
 msgid "An error occurred while fetching tab state"
 msgstr "탭 상태를 가져오는 중 오류가 발생했습니다"
@@ -3424,26 +3391,22 @@ msgstr "%s 테이블의 메타데이터를 가져오는 중 오류가 발생했�
 msgid "An error occurred while fetching task types: %s"
 msgstr "작업 유형을 가져오는 중 오류가 발생했습니다: %s"
 
-#, fuzzy
 msgid "An error occurred while fetching the configuration schema"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "구성 스키마를 가져오는 중 오류가 발생했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "An error occurred while fetching the data."
 msgstr "데이터를 가져오는 중 오류가 발생했습니다."
 
-#, fuzzy
 msgid "An error occurred while fetching the runtime schema"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "런타임 스키마를 가져오는 중 오류가 발생했습니다"
 
-#, fuzzy
 msgid "An error occurred while fetching the semantic layer"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 레이어를 가져오는 중 오류가 발생했습니다"
 
-#, fuzzy
 msgid "An error occurred while fetching the semantic view structure"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 뷰 구조를 가져오는 중 오류가 발생했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, lv, pt, ro, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
@@ -3516,9 +3479,8 @@ msgid "An error occurred while pruning logs "
 msgstr "로그를 정리하는 중 오류가 발생했습니다 "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "An error occurred while refreshing the runtime schema"
-msgstr "런타임 스키마를 새로 고치는 중 오류가 발생했습니다"
+msgstr "런타임 스키마를 새로고침하는 중 오류가 발생했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -3547,9 +3509,8 @@ msgstr "시각화를 렌더링하는 중 오류가 발생했습니다: %s"
 msgid "An error occurred while saving the configuration"
 msgstr "구성을 저장하는 중 오류가 발생했습니다"
 
-#, fuzzy
 msgid "An error occurred while saving the semantic view"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 뷰를 저장하는 중 오류가 발생했습니다"
 
 msgid "An error occurred while starring this chart"
 msgstr "차트를 즐겨찾기에 추가하는 중 오류가 발생했습니다"
@@ -3580,9 +3541,8 @@ msgstr "보고서를 실행하는 중 오류가 발생했습니다"
 msgid "An error occurred while updating the extension."
 msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
 
-#, fuzzy
 msgid "An error occurred while updating the semantic layer"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "시맨틱 레이어를 업데이트하는 중 오류가 발생했습니다"
 
 #, fuzzy
 msgid "An error occurred while updating the value."
@@ -3838,20 +3798,18 @@ msgstr "이 테마를 사용하는 모든 대시보드는 자동으로 연결 �
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
 msgstr "SQL Alchemy URI를 통해 연결을 허용하는 모든 데이터베이스를 추가할 수 있습니다. "
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid ""
 "Any databases that allow connections via SQL Alchemy URIs can be added. "
 "Learn about how to connect a database driver "
 msgstr ""
-"SQL Alchemy URI를 통해 연결을 허용하는 모든 데이터베이스를 추가할 수 있습니다. 데이터베이스 드라이버 연결 방법 "
-"알아보기 "
+"SQL Alchemy URI를 통해 연결을 허용하는 모든 데이터베이스를 추가할 수 있습니다. 데이터베이스 드라이버 연결 방법은 다음"
+" 링크에서 확인하세요: "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4258,7 +4216,6 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ru, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Authorization Request URI"
 msgstr "인가 요청 URI"
 
@@ -4538,7 +4495,6 @@ msgstr "차트와 범례에서 계열의 정렬 기준"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Basic"
 msgstr "기본"
 
@@ -4938,14 +4894,12 @@ msgstr "생성자"
 msgid "CSV file downloaded successfully"
 msgstr "CSV 파일을 다운로드했습니다"
 
-#, fuzzy
 msgid "CSV upload"
 msgstr "CSV 업로드"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "CTAS & CVAS SCHEMA"
 msgstr "CTAS 및 CVAS 스키마"
 
@@ -4994,7 +4948,6 @@ msgid "Cache Timeout (seconds)"
 msgstr "캐시 만료 시간(초)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Cache cleared; reload to fetch metadata"
 msgstr "캐시가 삭제되었습니다. 메타데이터를 가져오려면 새로고침하세요"
 
@@ -5103,7 +5056,6 @@ msgstr "작업 취소"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Cancel query on window unload event"
 msgstr "창 닫기 이벤트 시 쿼리 취소"
 
@@ -5593,7 +5545,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Character to interpret as decimal point"
 msgstr "소수점으로 해석할 문자"
 
@@ -5680,7 +5631,7 @@ msgid "Chart archived: %s"
 msgstr ""
 
 msgid "Chart cache timeout"
-msgstr "차트 유형"
+msgstr "차트 캐시 만료 시간"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -5909,13 +5860,11 @@ msgstr "지도에 표시할 차트를 선택하세요"
 msgid "Choose a chart or dashboard not both"
 msgstr "차트 또는 대시보드 중 하나만 선택하십시오"
 
-#, fuzzy
 msgid "Choose a database..."
-msgstr "데이터소스 선택"
+msgstr "데이터베이스 선택..."
 
-#, fuzzy
 msgid "Choose a delimiter"
-msgstr "데이터소스 선택"
+msgstr "구분자 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -5934,7 +5883,6 @@ msgid "Choose a number format"
 msgstr "숫자 형식을 선택하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "Choose a semantic layer type to see its setup information."
 msgstr "시맨틱 레이어 유형을 선택하면 설정 정보를 확인할 수 있습니다."
 
@@ -5946,22 +5894,19 @@ msgstr "대상을 선택하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fa, fr, it, ja, lv, mi, pt, ro, ru, sk, sl, sr, sr_Latn, ta, uk, zh]
-#, fuzzy
 msgid "Choose already exists"
-msgstr "이미 존재하는 선택 항목"
+msgstr "테이블이 이미 있을 때 동작 선택"
 
 msgid "Choose chart type"
 msgstr "차트 유형 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Choose columns to be parsed as dates"
-msgstr "날짜로 파싱할 열을 선택하십시오"
+msgstr "날짜로 파싱할 열 선택"
 
-#, fuzzy
 msgid "Choose columns to read"
-msgstr "컬럼 보기"
+msgstr "읽을 열 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Choose current semantic filter fields"
@@ -5983,9 +5928,8 @@ msgstr "표시할 X축 레이블 개수를 선택하세요"
 msgid "Choose how many children to load at a time for each parent."
 msgstr ""
 
-#, fuzzy
 msgid "Choose index column"
-msgstr "컬럼 수정"
+msgstr "인덱스 열 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -6017,9 +5961,8 @@ msgstr "왼쪽 패널에서 사용 가능한 데이터베이스 중 하나를 �
 msgid "Choose one of the available databases on the left panel."
 msgstr "왼쪽 패널에서 사용 가능한 데이터베이스 중 하나를 선택하세요."
 
-#, fuzzy
 msgid "Choose sheet name"
-msgstr "테이블 명"
+msgstr "시트 이름 선택"
 
 msgid "Choose the annotation layer type"
 msgstr "주석 레이어 유형을 선택하세요"
@@ -6065,11 +6008,10 @@ msgstr "주석 소스를 선택하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ""
 "Choose values that should be treated as null. Warning: Hive database "
 "supports only a single value"
-msgstr "null로 처리할 값을 선택하십시오. 경고: Hive 데이터베이스는 단일 값만 지원합니다"
+msgstr "null로 처리할 값을 선택하세요. 경고: Hive 데이터베이스는 값을 하나만 지원합니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es]
 msgid "Choose where to display values relative to the bars"
@@ -6238,7 +6180,6 @@ msgstr "추가 변경을 방지하려면 잠금을 클릭하세요."
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "Click this link to switch to an alternate form that allows you to input "
 "the SQLAlchemy URL for this database manually."
@@ -6247,7 +6188,6 @@ msgstr "이 데이터베이스의 SQLAlchemy URL을 수동으로 입력할 수 �
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "Click this link to switch to an alternate form that exposes only the "
 "required fields needed to connect this database."
@@ -6319,13 +6259,11 @@ msgstr "클릭하여 제목 수정하기"
 msgid "Click to sort descending"
 msgstr "내림차순 정렬하려면 클릭하세요"
 
-#, fuzzy
 msgid "Client ID"
-msgstr "Query 실행"
+msgstr "클라이언트 ID"
 
-#, fuzzy
 msgid "Client Secret"
-msgstr "컬럼 추가"
+msgstr "클라이언트 시크릿"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6655,9 +6593,8 @@ msgstr "위도 데이터를 포함하는 열"
 msgid "Column containing longitude data"
 msgstr "경도 데이터를 포함하는 열"
 
-#, fuzzy
 msgid "Column data types"
-msgstr "차트 유형"
+msgstr "열 데이터 유형"
 
 msgid "Column groups"
 msgstr "열 그룹"
@@ -6708,11 +6645,10 @@ msgstr "그룹화할 열"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ""
 "Column to use as the index of the dataframe. If None is given, Index "
 "label is used."
-msgstr "데이터프레임의 인덱스로 사용할 열. 값이 없으면 Index 레이블이 사용됩니다."
+msgstr "데이터프레임의 인덱스로 사용할 열입니다. 값이 없으면 인덱스 레이블을 사용합니다."
 
 msgid "Column type"
 msgstr "열 유형"
@@ -6726,9 +6662,8 @@ msgstr ""
 "이 테이블의 파티션 프루닝에 사용되는 열입니다. 필터 가능 여부 및 차원 여부 설정에 따라 Explore에서 이 열을 제공할지 "
 "결정됩니다."
 
-#, fuzzy
 msgid "Columnar upload"
-msgstr "컬럼 추가"
+msgstr "컬럼 형식 파일 업로드"
 
 msgid "Columns"
 msgstr "열"
@@ -6777,7 +6712,6 @@ msgstr "열 소계 위치"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Columns to be parsed as dates"
 msgstr "날짜로 파싱할 열"
 
@@ -6811,9 +6745,8 @@ msgstr "열 방향으로 그룹화할 열"
 msgid "Columns to group by on the rows"
 msgstr "행 방향으로 그룹화할 열"
 
-#, fuzzy
 msgid "Columns to read"
-msgstr "컬럼 보기"
+msgstr "읽을 열"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -6968,7 +6901,7 @@ msgstr "구성"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Configure %s"
 msgstr "%s 구성"
 
@@ -7094,7 +7027,6 @@ msgstr "사용자의 비밀번호 확인"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Connect"
 msgstr "연결"
 
@@ -7107,13 +7039,11 @@ msgstr "Google 스프레드시트 연결"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Connect Google Sheets as tables to this database"
-msgstr "이 데이터베이스에 Google Sheets를 테이블로 연결"
+msgstr "Google 스프레드시트를 이 데이터베이스의 테이블로 연결"
 
-#, fuzzy
 msgid "Connect a database"
-msgstr "데이터베이스 선택"
+msgstr "데이터베이스 연결"
 
 msgid "Connect database"
 msgstr "데이터베이스 연결"
@@ -7121,16 +7051,14 @@ msgstr "데이터베이스 연결"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Connect this database using the dynamic form instead"
-msgstr "대신 동적 양식을 사용하여 이 데이터베이스에 연결"
+msgstr "동적 양식으로 이 데이터베이스 연결"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Connect this database with a SQLAlchemy URI string instead"
-msgstr "대신 SQLAlchemy URI 문자열을 사용하여 이 데이터베이스에 연결"
+msgstr "SQLAlchemy URI 문자열로 이 데이터베이스 연결"
 
 msgid "Connect to engine"
 msgstr "엔진 연결"
@@ -7145,9 +7073,8 @@ msgstr "연결"
 msgid "Connection failed, please check your connection settings"
 msgstr "연결하는데 실패했습니다. 커넥션 "
 
-#, fuzzy
 msgid "Connection failed, please check your connection settings."
-msgstr "연결하는데 실패했습니다. 커넥션 "
+msgstr "연결하지 못했습니다. 연결 설정을 확인하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -7286,7 +7213,6 @@ msgstr "URL 복사"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Copy and Paste JSON credentials"
 msgstr "JSON 자격 증명 복사 및 붙여넣기"
 
@@ -7333,20 +7259,17 @@ msgstr "현재 데이터 복사"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Copy the identifier of the account you are trying to connect to."
 msgstr "연결하려는 계정의 식별자를 복사하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Copy the name of the HTTP Path of your cluster."
 msgstr "클러스터의 HTTP 경로 이름을 복사하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Copy the name of the database you are trying to connect to."
 msgstr "연결하려는 데이터베이스의 이름을 복사하세요."
 
@@ -7478,11 +7401,10 @@ msgid ""
 msgstr "CSS 구문을 분석할 수 없어 @import 규칙을 변환하지 못했습니다. 구문 오류를 확인한 후 다시 시도하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Could not refresh metadata. Check the connection details and your "
 "permissions."
-msgstr "메타데이터를 새로 고칠 수 없습니다. 연결 세부 정보와 권한을 확인하세요."
+msgstr "메타데이터를 새로고침할 수 없습니다. 연결 세부 정보와 권한을 확인하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -7598,7 +7520,6 @@ msgstr "데이터셋 만들기"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "Create a dataset to begin visualizing your data as a chart or go to\n"
 "          SQL Lab to query your data."
@@ -7619,16 +7540,14 @@ msgid ""
 "dashboards"
 msgstr "새 태그를 만들어 차트나 대시보드 같은 기존 항목에 지정하세요"
 
-#, fuzzy
 msgid "Create and explore dataset"
-msgstr "차트 수정"
+msgstr "데이터셋 만들기 및 탐색"
 
 msgid "Create chart"
 msgstr "차트 만들기"
 
-#, fuzzy
 msgid "Create dataframe index"
-msgstr "데이터소스 선택"
+msgstr "데이터프레임 인덱스 만들기"
 
 msgid "Create dataset"
 msgstr "데이터셋 만들기"
@@ -7639,12 +7558,10 @@ msgstr "새 차트 만들기"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Create or select schema..."
 msgstr "스키마 만들기 또는 선택..."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "Create semantic layer"
 msgstr "시맨틱 레이어 만들기"
 
@@ -8011,7 +7928,6 @@ msgstr "DB 열 %(col_name)s의 유형을 알 수 없습니다: %(value_type)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "DD/MM format dates, international and European format"
 msgstr "DD/MM 형식 날짜, 국제 및 유럽 형식"
 
@@ -8254,13 +8170,11 @@ msgstr "데이터 URI는 허용되지 않습니다."
 msgid "Data Zoom"
 msgstr "데이터 확대/축소"
 
-#, fuzzy
 msgid "Data connection"
-msgstr "연결 테스트"
+msgstr "데이터 연결"
 
-#, fuzzy
 msgid "Data connections"
-msgstr "연결 테스트"
+msgstr "데이터 연결"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -8293,9 +8207,8 @@ msgstr "데이터베이스"
 msgid "Data for %s"
 msgstr "%s의 데이터"
 
-#, fuzzy
 msgid "Data imported"
-msgstr "데이터베이스"
+msgstr "데이터를 가져왔습니다"
 
 msgid "Data preview"
 msgstr "데이터 미리보기"
@@ -8339,13 +8252,11 @@ msgstr "데이터베이스"
 msgid "Database Connections"
 msgstr "데이터베이스 연결"
 
-#, fuzzy
 msgid "Database Creation Error"
-msgstr "데이터베이스"
+msgstr "데이터베이스 생성 오류"
 
-#, fuzzy
 msgid "Database connected"
-msgstr "데이터베이스를 생성할 수 없습니다."
+msgstr "데이터베이스가 연결되었습니다"
 
 msgid "Database could not be created."
 msgstr "데이터베이스를 생성할 수 없습니다."
@@ -8428,9 +8339,8 @@ msgstr "보고서에서 데이터베이스 참조는 허용되지 않습니다"
 msgid "Database schema is not allowed for csv uploads."
 msgstr "데이터베이스 스키마는 CSV 업로드에 허용되지 않습니다."
 
-#, fuzzy
 msgid "Database settings updated"
-msgstr "데이터베이스를 업데이트할 수 없습니다."
+msgstr "데이터베이스 설정이 업데이트되었습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -8586,7 +8496,6 @@ msgstr "데이터셋"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid ""
 "Datasets can be created from database tables or SQL queries. Select a "
 "database table to the left or "
@@ -8707,9 +8616,8 @@ msgstr "12월"
 msgid "Decides which column or measure to sort the base axis by."
 msgstr "기준 축을 어떤 열이나 메트릭으로 정렬할지 정합니다."
 
-#, fuzzy
 msgid "Decimal character"
-msgstr "차트 추가"
+msgstr "소수점 문자"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ru, sr, sr_Latn, tr, uk]
@@ -8731,17 +8639,15 @@ msgstr "감소 레이블"
 msgid "Default"
 msgstr "기본"
 
-#, fuzzy
 msgid "Default Catalog"
-msgstr "삭제"
+msgstr "기본 카탈로그"
 
 #, fuzzy
 msgid "Default Column Settings"
 msgstr "Query 공유"
 
-#, fuzzy
 msgid "Default Schema"
-msgstr "테이블 선택"
+msgstr "기본 스키마"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -8925,9 +8831,8 @@ msgid ""
 "between two data points"
 msgstr "두 데이터 포인트 사이에서 계단이 시작, 중간, 끝 중 어디에 나타나야 하는지 정의합니다"
 
-#, fuzzy
 msgid "Definition"
-msgstr "활동"
+msgstr "정의"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
@@ -8946,14 +8851,14 @@ msgid "Delete %s"
 msgstr "%s 삭제"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Delete %s stored credential pair for \"%s\"? Affected users must "
 "authorize this connection again."
 msgid_plural ""
 "Delete %s stored credential pairs for \"%s\"? Affected users must "
 "authorize this connection again."
-msgstr[0] "\"%s\"에 저장된 자격 증명 쌍 %s개를 삭제하시겠습니까? 영향을 받는 사용자는 이 연결을 다시 승인해야 합니다."
+msgstr[0] "저장된 자격 증명 쌍 %s개를 \"%s\"에서 삭제할까요? 영향을 받는 사용자는 이 연결을 다시 승인해야 합니다."
 
 # Machine-corrected via repair_i18n.py (claude-sonnet-4-6) [restored
 # placeholder]
@@ -8971,14 +8876,13 @@ msgid "Delete Layer?"
 msgstr "레이어를 삭제할까요?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Delete OAuth2 tokens for %s"
 msgstr "%s의 OAuth2 토큰 삭제"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Delete OAuth2 tokens?"
-msgstr "OAuth2 토큰을 삭제하시겠습니까?"
+msgstr "OAuth2 토큰을 삭제할까요?"
 
 msgid "Delete Query?"
 msgstr "쿼리를 삭제할까요?"
@@ -9005,7 +8909,7 @@ msgid "Delete User?"
 msgstr "사용자를 삭제할까요?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Delete all %s stored credential pair for \"%s\", including users outside "
 "this page and search? Affected users must authorize this connection "
@@ -9015,7 +8919,7 @@ msgid_plural ""
 " this page and search? Affected users must authorize this connection "
 "again."
 msgstr[0] ""
-"이 페이지와 검색 결과 외부의 사용자를 포함하여 \"%s\"에 저장된 자격 증명 쌍 %s개를 모두 삭제하시겠습니까? 영향을 받는 "
+"이 페이지와 검색 결과에 없는 사용자까지 포함해 저장된 자격 증명 쌍 %s개를 \"%s\"에서 모두 삭제할까요? 영향을 받는 "
 "사용자는 이 연결을 다시 승인해야 합니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -9026,7 +8930,6 @@ msgid "Delete all Really?"
 msgstr "정말 모두 삭제하시겠습니까?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Delete all tokens"
 msgstr "모든 토큰 삭제"
 
@@ -9084,7 +8987,6 @@ msgid "Delete role"
 msgstr "역할 삭제"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Delete selected"
 msgstr "선택 항목 삭제"
 
@@ -9280,14 +9182,13 @@ msgid ""
 msgstr "탭을 삭제하면 그 안의 모든 콘텐츠가 제거되고 관련 알림 또는 보고서가 비활성화됩니다. 다음을 사용하여 이 작업을 되돌릴 수 있습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Deleting credentials removes both access and refresh tokens from "
 "Superset. Affected users must authorize this connection again. Tokens are"
 " not revoked at the OAuth2 provider."
 msgstr ""
 "자격 증명을 삭제하면 Superset에서 액세스 토큰과 갱신 토큰이 모두 제거됩니다. 영향을 받는 사용자는 이 연결을 다시 승인해야"
-" 합니다. 토큰은 OAuth2 제공자에서 취소되지 않습니다."
+" 합니다. OAuth2 제공자 쪽의 토큰은 취소되지 않습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid ""
@@ -9305,11 +9206,13 @@ msgstr ""
 "불러오지 못했습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
 "repoint them before deleting."
-msgstr "종속된 자산 %s개(보관됨 %s개)로 인해 삭제가 차단되었습니다. 삭제하기 전에 제거하거나 다른 대상으로 변경하세요."
+msgstr ""
+"이 항목을 사용하는 자산 %s개(보관된 자산 %s개 포함)가 있어 삭제할 수 없습니다. 삭제하기 전에 해당 자산을 제거하거나 다른 "
+"대상을 사용하도록 변경하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid ""
@@ -9520,7 +9423,7 @@ msgstr "차원"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Dimensions (%s)"
 msgstr "차원 (%s)"
 
@@ -9549,9 +9452,8 @@ msgstr "방향성"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Disable SQL Lab data preview queries"
-msgstr "SQL Lab 데이터 미리 보기 쿼리 비활성화"
+msgstr "SQL Lab 데이터 미리보기 쿼리 비활성화"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -9567,9 +9469,8 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Disable drill to detail"
-msgstr "세부 정보 드릴다운 비활성화"
+msgstr "상세 정보로 드릴 비활성화"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -9582,9 +9483,8 @@ msgstr "사용 안 함"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Disables the drill to detail feature for this database."
-msgstr "이 데이터베이스의 세부 정보 드릴 기능을 비활성화합니다."
+msgstr "이 데이터베이스에서 상세 정보로 드릴 기능을 비활성화합니다."
 
 msgid "Discard"
 msgstr "변경 사항 취소"
@@ -9599,9 +9499,8 @@ msgstr "값 변환을 취소하시겠습니까?"
 msgid "Discard transform"
 msgstr "변환 취소"
 
-#, fuzzy
 msgid "Display Name"
-msgstr "필터"
+msgstr "표시 이름"
 
 msgid "Display all"
 msgstr "모두 표시"
@@ -10057,9 +9956,8 @@ msgid ""
 "and metrics have a unique label."
 msgstr "중복 열/지표 레이블: %(labels)s. 모든 열과 지표에 고유한 레이블이 있는지 확인하세요."
 
-#, fuzzy
 msgid "Duplicate dataset"
-msgstr "차트 수정"
+msgstr "데이터셋 복제"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, lv, pt, pt_BR, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
@@ -10152,9 +10050,8 @@ msgstr "밀리초 단위 기간 (10500 => 0:00:10.5)"
 msgid "Duration in ms (66000 => 1m 6s)"
 msgstr "밀리초 단위 기간 (66000 => 1m 6s)"
 
-#, fuzzy
 msgid "Duration in seconds"
-msgstr "10초"
+msgstr "시간(초)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, pt_BR, ru, sk, sr, sr_Latn, tr, uk]
@@ -10338,7 +10235,7 @@ msgid "Edit dashboard"
 msgstr "대시보드 편집"
 
 msgid "Edit database"
-msgstr "차트 수정"
+msgstr "데이터베이스 편집"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -10690,14 +10587,12 @@ msgstr "노드 드래그 활성화"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Enable query cost estimation"
 msgstr "쿼리 비용 추정 활성화"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Enable row expansion in schemas"
 msgstr "스키마에서 행 확장 활성화"
 
@@ -10722,9 +10617,8 @@ msgstr "GeoJSON 포인트에 대한 레이블 렌더링을 활성화합니다"
 msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr "암호화된 추가 필드는 문자열 키를 값에 대응시키는 매핑이어야 합니다."
 
-#, fuzzy
 msgid "Encrypted extra fields"
-msgstr "저장된 Query"
+msgstr "암호화된 추가 필드"
 
 msgid "End"
 msgstr "끝"
@@ -10791,7 +10685,6 @@ msgstr "엔진 \"%(engine)s\"은(는) 매개변수를 통해 구성할 수 없�
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Engine Parameters"
 msgstr "엔진 매개변수"
 
@@ -10807,18 +10700,15 @@ msgstr "엔진 사양 \"InvalidEngine\"은(는) 개별 매개변수를 통한 �
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Enter CA_BUNDLE"
 msgstr "CA_BUNDLE 입력"
 
-#, fuzzy
 msgid "Enter Primary Credentials"
-msgstr "엑셀 업로드"
+msgstr "기본 자격 증명 입력"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Enter a name for this sheet"
 msgstr "이 시트의 이름을 입력하세요"
 
@@ -10839,9 +10729,8 @@ msgstr "데이터에 대해 검증하기 전에 값 변환을 입력하세요."
 msgid "Enter alert name"
 msgstr "테이블 명"
 
-#, fuzzy
 msgid "Enter duration in seconds"
-msgstr "10초"
+msgstr "초 단위로 입력하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -10893,7 +10782,7 @@ msgstr "테이블 명"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "필수 %(dbModelName)s 자격 증명을 입력하세요"
 
@@ -10905,7 +10794,6 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Enter the unique project id for your database."
 msgstr "데이터베이스의 고유한 프로젝트 ID를 입력하세요."
 
@@ -11263,9 +11151,8 @@ msgstr "Excel XML 내보내기"
 msgid "Excel file format cannot be determined"
 msgstr "Excel 파일 형식을 확인할 수 없습니다"
 
-#, fuzzy
 msgid "Excel upload"
-msgstr "CSV 업로드"
+msgstr "Excel 업로드"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
@@ -11419,7 +11306,6 @@ msgid "Expires %s"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Expires on"
 msgstr "만료일"
 
@@ -11601,9 +11487,8 @@ msgstr "시맨틱 뷰 내보내기는 아직 지원되지 않습니다. 시맨�
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Expose database in SQL Lab"
-msgstr "SQL Lab에서 데이터베이스 공개"
+msgstr "SQL Lab에 데이터베이스 표시"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -11611,7 +11496,6 @@ msgstr "SQL Lab에서 데이터베이스 공개"
 msgid "Expose in SQL Lab"
 msgstr "SQL Lab에서 공개"
 
-#, fuzzy
 msgid "Expression"
 msgstr "표현식"
 
@@ -11756,7 +11640,7 @@ msgid "Failed at retrieving results"
 msgstr "결과를 가져오지 못했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to add %s: %s"
 msgstr "%s 추가 실패: %s"
 
@@ -11810,7 +11694,6 @@ msgid "Failed to delete %(name)s: %(errMsg)s"
 msgstr "%(name)s을(를) 삭제하지 못했습니다: %(errMsg)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Failed to delete OAuth2 tokens. Please try again."
 msgstr "OAuth2 토큰을 삭제하지 못했습니다. 다시 시도하세요."
 
@@ -11850,7 +11733,6 @@ msgid "Failed to generate download: %s"
 msgstr "다운로드 생성에 실패했습니다: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Failed to load OAuth2 tokens."
 msgstr "OAuth2 토큰을 불러오지 못했습니다."
 
@@ -12131,9 +12013,8 @@ msgid ""
 "browser like Chrome or Edge."
 msgstr "이 브라우저에서는 파일 처리가 지원되지 않습니다. Chrome 또는 Edge와 같은 최신 브라우저를 사용해 주세요."
 
-#, fuzzy
 msgid "File settings"
-msgstr "Query 공유"
+msgstr "파일 설정"
 
 msgid "File upload"
 msgstr "파일 업로드"
@@ -12409,7 +12290,6 @@ msgstr "찾기"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Finish"
 msgstr "완료"
 
@@ -12534,16 +12414,14 @@ msgstr "목록에서 가장 작은 값의 글꼴 크기"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
 " before running a query."
-msgstr "Bigquery, Presto 및 Postgres 및 Oracle의 경우 쿼리를 실행하기 전에 비용을 계산하는 버튼을 표시합니다."
+msgstr "Bigquery, Presto, Postgres, Oracle에서는 쿼리를 실행하기 전에 비용을 계산하는 버튼을 표시합니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
 " dotted paths"
@@ -12590,7 +12468,6 @@ msgstr "강제 중단 (모든 구독자의 작업 중지)"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "Force all tables and views to be created in this schema when clicking "
 "CTAS or CVAS in SQL Lab."
@@ -12919,7 +12796,6 @@ msgstr "지정한 공휴일의 날짜를 가져옵니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Give access to multiple catalogs in a single database connection."
 msgstr "단일 데이터베이스 연결에서 여러 카탈로그에 대한 액세스를 허용합니다."
 
@@ -12952,9 +12828,8 @@ msgstr "금색"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Google Sheet Name and URL"
-msgstr "Google 시트 이름 및 URL"
+msgstr "Google 스프레드시트 이름 및 URL"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -12963,9 +12838,8 @@ msgstr "Google 시트 이름 및 URL"
 msgid "Grace period"
 msgstr "유예 기간"
 
-#, fuzzy
 msgid "Grain"
-msgstr "분"
+msgstr "시간 단위"
 
 msgid "Graph Chart"
 msgstr "그래프 차트"
@@ -13110,7 +12984,6 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "HTTP Path"
 msgstr "HTTP 경로"
 
@@ -13143,13 +13016,11 @@ msgstr "생성자"
 msgid "Header"
 msgstr "헤더"
 
-#, fuzzy
 msgid "Header row"
-msgstr "차트 이동"
+msgstr "헤더 행"
 
-#, fuzzy
 msgid "Header row is required"
-msgstr "데이터소스"
+msgstr "헤더 행은 필수입니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -13287,7 +13158,6 @@ msgstr "메트릭 값과 보조 텍스트의 수평 정렬"
 # uk, zh, zh_TW]
 #. i18n: hostname of the database server, as it appears in the user's own
 #. database tooling
-#, fuzzy
 msgid "Host"
 msgstr "호스트"
 
@@ -13318,9 +13188,8 @@ msgstr "시간 오프셋"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "How do you want to enter service account credentials?"
-msgstr "서비스 계정 자격 증명을 어떻게 입력하시겠습니까?"
+msgstr "서비스 계정 자격 증명을 어떻게 입력할까요?"
 
 msgid ""
 "How labels wider than the max width are shortened. \"Truncate\" cuts the "
@@ -13465,7 +13334,6 @@ msgstr "비어 있으면 저장되지 않고 목록에서 제거됩니다. 폴�
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fr, it, ja, lv, mi, pt, ro, ru, sk, sl, sr, sr_Latn, ta, uk, zh]
-#, fuzzy
 msgid "If table already exists"
 msgstr "테이블이 이미 존재하는 경우"
 
@@ -13523,13 +13391,12 @@ msgid "Image download failed, please refresh and try again."
 msgstr "이미지 다운로드에 실패했습니다. 페이지를 새로 고침하고 다시 시도해 주세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Impersonate logged in user (Presto, Trino, Drill, Hive, Databricks, "
 "Snowflake and Google Sheets)"
 msgstr ""
-"로그인한 사용자 대리 실행 (Presto, Trino, Drill, Hive, Databricks, Snowflake 및 "
-"Google Sheets)"
+"로그인한 사용자 권한으로 실행 (Presto, Trino, Drill, Hive, Databricks, Snowflake 및 "
+"Google 스프레드시트)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
@@ -13576,9 +13443,8 @@ msgstr "대시보드 가져오기"
 msgid "Import database failed for an unknown reason"
 msgstr "알 수 없는 이유로 데이터베이스 가져오기에 실패했습니다"
 
-#, fuzzy
 msgid "Import database from file"
-msgstr "차트 수정"
+msgstr "파일에서 데이터베이스 가져오기"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -13614,7 +13480,6 @@ msgstr "범위 내"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ""
 "In order to connect to non-public sheets you need to either provide a "
 "service account or configure an OAuth2 client."
@@ -13666,9 +13531,8 @@ msgid "Include description to be sent with %s"
 msgstr "%s와 함께 전송될 설명 포함"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Include matching BEGIN and END private key lines."
-msgstr "일치하는 BEGIN 및 END 개인 키 줄을 포함하세요."
+msgstr "개인 키의 BEGIN 줄과 END 줄을 모두 포함하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -13696,13 +13560,11 @@ msgstr "증가 레이블"
 msgid "Index"
 msgstr "인덱스"
 
-#, fuzzy
 msgid "Index column"
-msgstr "컬럼 수정"
+msgstr "인덱스 열"
 
-#, fuzzy
 msgid "Index label"
-msgstr "레이블"
+msgstr "인덱스 레이블"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fr, it, ja, lv, mi, pt, ro, ru, sk, sl, sr, sr_Latn, ta, tr, uk]
@@ -14474,7 +14336,6 @@ msgstr "레이블 내림차순"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Label for the index column. Don't use an existing column name."
 msgstr "인덱스 열의 레이블입니다. 기존 열 이름을 사용하지 마세요."
 
@@ -15104,9 +14965,8 @@ msgstr "메트릭을 n개의 버킷으로 분류하기 위한 n+1개의 값 목�
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "List of the column names that should be read"
-msgstr "읽어야 할 열 이름 목록"
+msgstr "읽을 열 이름 목록"
 
 #, fuzzy
 msgid "List updated"
@@ -15179,12 +15039,10 @@ msgid "Loading historical version · %s"
 msgstr "과거 버전을 불러오는 중 · %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "Loading semantic layer types…"
 msgstr "시맨틱 레이어 유형을 불러오는 중…"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "Loading semantic layers…"
 msgstr "시맨틱 레이어를 불러오는 중…"
 
@@ -15274,9 +15132,8 @@ msgstr "로그인 횟수"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Login with"
-msgstr "로 로그인"
+msgstr "로그인 방식"
 
 msgid "Logout"
 msgstr "로그아웃"
@@ -15428,7 +15285,7 @@ msgid "Manage OAuth2 tokens"
 msgstr "OAuth2 토큰 관리"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Manage OAuth2 tokens: %s"
 msgstr "OAuth2 토큰 관리: %s"
 
@@ -15449,9 +15306,8 @@ msgid ""
 "limitations. Create new elements for better dashboard insights."
 msgstr "필터와 사용자 지정을 관리하여 범위, 설명, 제한 사항을 설정하세요. 새 요소를 만들어 대시보드에서 더 나은 인사이트를 얻으세요."
 
-#, fuzzy
 msgid "Manage your databases"
-msgstr "데이터베이스 선택"
+msgstr "데이터베이스 관리는"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -15825,7 +15681,6 @@ msgstr "메타데이터"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Metadata Parameters"
 msgstr "메타데이터 매개변수"
 
@@ -16017,7 +15872,7 @@ msgstr "메트릭"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "Metrics (%s)"
 msgstr "메트릭 (%s)"
 
@@ -16533,9 +16388,8 @@ msgstr "이름은 필수입니다"
 msgid "Name must be unique"
 msgstr "이름은 고유해야 합니다"
 
-#, fuzzy
 msgid "Name of table to be created"
-msgstr "데이터베이스를 생성할 수 없습니다."
+msgstr "만들 테이블 이름"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -16546,9 +16400,8 @@ msgstr "부모 노드의 ID가 들어 있는 열 이름"
 msgid "Name of the id column"
 msgstr "ID 열 이름"
 
-#, fuzzy
 msgid "Name of the semantic layer"
-msgstr "컬럼 수정"
+msgstr "시맨틱 레이어 이름"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -16574,9 +16427,8 @@ msgid ""
 "series dimension is set."
 msgstr "계열 차원을 설정하지 않았을 때 범례와 툴팁에 쓰는 캔들스틱 계열 이름입니다."
 
-#, fuzzy
 msgid "Name your database"
-msgstr "데이터베이스 선택"
+msgstr "데이터베이스 이름 입력"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -16602,14 +16454,12 @@ msgstr "기본 필터 값에 값이 없습니다"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Need help? Learn how to connect your database"
 msgstr "도움이 필요하신가요? 데이터베이스 연결 방법을 알아보세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Need help? Learn more about"
 msgstr "도움이 필요하신가요? 자세히 알아보기"
 
@@ -16644,20 +16494,17 @@ msgstr "초당 바이트를 비트로 환산한 네트워크 처리량 (1000000 
 msgid "New"
 msgstr "신규"
 
-#, fuzzy
 msgid "New Semantic Layer"
-msgstr "주석 레이어"
+msgstr "새 시맨틱 레이어"
 
 msgid "New chart"
 msgstr "새 차트"
 
-#, fuzzy
 msgid "New dataset"
-msgstr "데이터소스 선택"
+msgstr "새 데이터셋"
 
-#, fuzzy
 msgid "New dataset name"
-msgstr "데이터소스 명"
+msgstr "새 데이터셋 이름"
 
 msgid "New header"
 msgstr "새 헤더"
@@ -16852,14 +16699,12 @@ msgstr "데이터를 찾을 수 없습니다"
 msgid "No data in file"
 msgstr "파일에 데이터가 없습니다"
 
-#, fuzzy
 msgid "No databases available"
-msgstr "데이터베이스 선택"
+msgstr "사용 가능한 데이터베이스가 없습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "No databases match your search"
 msgstr "검색어와 일치하는 데이터베이스가 없습니다"
 
@@ -17047,14 +16892,12 @@ msgid "No selection modes are available for this control."
 msgstr "이 컨트롤에서 사용할 수 있는 선택 모드가 없습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "No semantic layer types are available. Ask your administrator to check "
 "the semantic layer setup for this deployment."
-msgstr "사용 가능한 시맨틱 레이어 유형이 없습니다. 관리자에게 이 배포의 시맨틱 레이어 설정을 확인하도록 요청하세요."
+msgstr "사용 가능한 시맨틱 레이어 유형이 없습니다. 관리자에게 시맨틱 레이어 설정을 확인해 달라고 요청하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "No semantic layers are available to you. A semantic layer connects your "
 "data to its business definitions. Create a semantic layer before adding a"
@@ -17064,7 +16907,6 @@ msgstr ""
 "레이어를 만드세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "No semantic layers are available to you. Ask your administrator to set up"
 " a semantic layer or grant you access to one."
@@ -17090,9 +16932,8 @@ msgstr "저장된 결과를 찾을 수 없습니다. 쿼리를 다시 실행해�
 msgid "No such column found. To filter on a metric, try the Custom SQL tab."
 msgstr "해당 열을 찾을 수 없습니다. 메트릭으로 필터링하려면 커스텀 SQL 탭을 사용해 보세요."
 
-#, fuzzy
 msgid "No table columns"
-msgstr "컬럼 보기"
+msgstr "테이블 열 없음"
 
 msgid "No tasks yet"
 msgstr "아직 작업이 없습니다"
@@ -17277,9 +17118,8 @@ msgstr ""
 msgid "Not currently mapped to the partition column."
 msgstr "현재 파티션 열에 매핑되어 있지 않습니다."
 
-#, fuzzy
 msgid "Not defined"
-msgstr "수정됨"
+msgstr "정의되지 않음"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -17379,9 +17219,8 @@ msgstr "11월"
 msgid "Now"
 msgstr "지금"
 
-#, fuzzy
 msgid "Null Values"
-msgstr "원본 값"
+msgstr "null 값"
 
 msgid "Null imputation"
 msgstr "null로 채우기"
@@ -17479,14 +17318,12 @@ msgstr "비율을 계산할 기간 수"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Number of rows of file to read. Leave empty (default) to read all rows"
-msgstr "읽을 파일의 행 수. 모든 행을 읽으려면 비워 두세요(기본값)"
+msgstr "파일에서 읽을 행 수입니다. 모든 행을 읽으려면 비워 두세요(기본값)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Number of rows to skip at start of file."
 msgstr "파일 시작 부분에서 건너뛸 행 수."
 
@@ -17528,9 +17365,8 @@ msgstr "히스토그램 계산에 사용되는 숫자 열."
 msgid "Numerical range"
 msgstr "숫자 범위"
 
-#, fuzzy
 msgid "OAuth2 client information"
-msgstr "주석"
+msgstr "OAuth2 클라이언트 정보"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17538,11 +17374,10 @@ msgid "OAuth2 tokens could not be deleted."
 msgstr "OAuth2 토큰을 삭제할 수 없습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "OAuth2 tokens deleted. Affected users must authorize this connection "
 "again."
-msgstr "OAuth2 토큰이 삭제되었습니다. 영향을 받은 사용자는 이 연결을 다시 승인해야 합니다."
+msgstr "OAuth2 토큰이 삭제되었습니다. 영향을 받는 사용자는 이 연결을 다시 승인해야 합니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -17982,7 +17817,6 @@ msgstr "옵션"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Or choose from a list of other databases we support:"
 msgstr "또는 지원하는 다른 데이터베이스 목록에서 선택하세요:"
 
@@ -18397,7 +18231,6 @@ msgstr "붙여넣기"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Paste Private Key here"
 msgstr "여기에 개인 키를 붙여넣으세요"
 
@@ -18406,20 +18239,17 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Paste content of service credentials JSON file here"
 msgstr "여기에 서비스 자격 증명 JSON 파일의 내용을 붙여넣으세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "공유 가능한 Google 스프레드시트 URL을 여기에 붙여넣으세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Paste your access token here"
 msgstr "여기에 액세스 토큰을 붙여넣으세요"
 
@@ -18447,9 +18277,8 @@ msgstr "자동 새로고침 일시 정지"
 msgid "Pending"
 msgstr "CSV 업로드"
 
-#, fuzzy
 msgid "Per user caching"
-msgstr "Superset 튜토리얼"
+msgstr "사용자별 캐싱"
 
 msgid "Percent Change"
 msgstr "변화율"
@@ -18529,7 +18358,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Performance"
 msgstr "성능"
 
@@ -18622,15 +18450,13 @@ msgstr "범주형 색상을 정할 차원을 선택하세요"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Pick a name to help you identify this database."
-msgstr "이 데이터베이스를 식별하는 데 도움이 되는 이름을 선택하세요."
+msgstr "이 데이터베이스를 알아보기 쉬운 이름을 정하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Pick a nickname for how the database will display in Superset."
-msgstr "Superset에서 데이터베이스가 표시될 별명을 선택하세요."
+msgstr "Superset에서 이 데이터베이스를 표시할 이름을 정하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -18834,7 +18660,6 @@ msgstr "비밀번호를 한 번 더 입력하세요"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
 # sr_Latn, tr, uk, zh, zh_TW]
-#, fuzzy
 msgid "Please enter a SQLAlchemy URI to test"
 msgstr "테스트할 SQLAlchemy URI를 입력하세요"
 
@@ -19059,9 +18884,8 @@ msgstr "폴리라인"
 msgid "Populate \"Default value\" to enable this control"
 msgstr "이 컨트롤을 활성화하려면 \"기본값\"을 입력하세요"
 
-#, fuzzy
 msgid "Port"
-msgstr "생성자"
+msgstr "포트"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -19187,9 +19011,8 @@ msgstr ""
 msgid "Preview this version"
 msgstr "이 버전 미리보기"
 
-#, fuzzy
 msgid "Preview uploaded file"
-msgstr "엑셀 업로드"
+msgstr "업로드한 파일 미리보기"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19254,20 +19077,17 @@ msgstr "비공개"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Private Key"
 msgstr "개인 키"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
 # zh, zh_TW]
-#, fuzzy
 msgid "Private Key & Password"
 msgstr "개인 키 및 비밀번호"
 
-#, fuzzy
 msgid "Private Key Password"
-msgstr "비밀번호"
+msgstr "개인 키 비밀번호"
 
 msgid "Private key (PEM)"
 msgstr ""
@@ -19303,9 +19123,8 @@ msgstr "진행률"
 msgid "Progressive"
 msgstr "점진적"
 
-#, fuzzy
 msgid "Project Id"
-msgstr "생성자"
+msgstr "프로젝트 ID"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19320,13 +19139,11 @@ msgstr "비례"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Public and privately shared sheets"
 msgstr "공개 및 비공개 공유 시트"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Publicly shared sheets only"
 msgstr "공개 공유 시트만"
 
@@ -19398,9 +19215,8 @@ msgstr "쿼리 기록"
 msgid "Query State"
 msgstr "쿼리 상태"
 
-#, fuzzy
 msgid "Query data in SQL Lab"
-msgstr "새로운 탭에서 Query실행"
+msgstr "SQL Lab에서 데이터 쿼리"
 
 #, fuzzy
 msgid "Query does not exist"
@@ -19675,9 +19491,8 @@ msgstr ""
 msgid "Redo the action"
 msgstr "작업 다시 실행"
 
-#, fuzzy
 msgid "Refer to the"
-msgstr "월"
+msgstr "URI 작성 방법은"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -19739,9 +19554,8 @@ msgstr "기본값 새로고침"
 msgid "Refreshing charts"
 msgstr "차트를 새로 고치는 중"
 
-#, fuzzy
 msgid "Refreshing columns"
-msgstr "컬럼 수정"
+msgstr "열을 새로 고치는 중"
 
 msgid "Region"
 msgstr ""
@@ -19824,7 +19638,6 @@ msgid "Reload SQL Lab"
 msgstr "SQL Lab 다시 로드"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Reload metadata"
 msgstr "메타데이터 다시 불러오기"
 
@@ -19912,7 +19725,6 @@ msgstr "기록에서 쿼리 제거"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
-#, fuzzy
 msgid "Remove sheet"
 msgstr "시트 제거"
 
@@ -20657,9 +20469,8 @@ msgstr "오른쪽"
 msgid "Right Axis Metric"
 msgstr "오른쪽 축 메트릭"
 
-#, fuzzy
 msgid "Right Panel"
-msgstr "원본 값"
+msgstr "오른쪽 패널"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, sr, sr_Latn,
@@ -20740,7 +20551,6 @@ msgstr "롤링 윈도우"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Root certificate"
 msgstr "루트 인증서"
 
@@ -20802,7 +20612,6 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ""
 "Row containing the headers to use as column names (0 is first line of "
 "data)."
@@ -20867,9 +20676,8 @@ msgstr ""
 msgid "Rows subtotal position"
 msgstr "행 소계 위치"
 
-#, fuzzy
 msgid "Rows to read"
-msgstr "컬럼 보기"
+msgstr "읽을 행 수"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -21068,39 +20876,33 @@ msgstr "D3 포멧"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr,
 # sr_Latn, tr, uk, zh, zh_TW]
-#, fuzzy
 msgid "SQLAlchemy URI"
 msgstr "SQLAlchemy URI"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "SSH Host"
 msgstr "SSH 호스트"
 
-#, fuzzy
 msgid "SSH Password"
-msgstr "비밀번호"
+msgstr "SSH 비밀번호"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "SSH Port"
 msgstr "SSH 포트"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "SSH Tunnel"
 msgstr "SSH 터널"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "SSH Tunnel configuration parameters"
 msgstr "SSH 터널 구성 매개변수"
 
@@ -21129,23 +20931,21 @@ msgstr "SSH 터널링이 활성화되지 않았습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ru, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "SSL"
 msgstr "SSL"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "SSL Mode \"require\" will be used."
 msgstr "SSL 모드 \"require\"가 사용됩니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "STEP %(stepCurr)s OF %(stepLast)s"
-msgstr "단계 %(stepCurr)s / %(stepLast)s"
+msgstr "%(stepCurr)s/%(stepLast)s단계"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -21474,9 +21274,8 @@ msgstr "캐시된 값을 찾을 수 없습니다."
 msgid "Schema"
 msgstr "스키마"
 
-#, fuzzy
 msgid "Schema cache timeout"
-msgstr "차트 유형"
+msgstr "스키마 캐시 만료 시간"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21485,7 +21284,6 @@ msgstr "스키마를 찾을 수 없습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Schemas allowed for File upload"
 msgstr "파일 업로드가 허용된 스키마"
 
@@ -21562,7 +21360,6 @@ msgid "Search Metrics & Columns"
 msgstr "메트릭 및 열 검색"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Search OAuth2 tokens"
 msgstr "OAuth2 토큰 검색"
 
@@ -21597,7 +21394,6 @@ msgid "Search by query text"
 msgstr "쿼리 텍스트로 검색"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Search by username, name, or email"
 msgstr "사용자 이름, 이름 또는 이메일로 검색"
 
@@ -21696,7 +21492,7 @@ msgid "Seconds %s"
 msgstr "초 %s"
 
 msgid "Secure extra"
-msgstr "보안"
+msgstr "보안 추가 설정"
 
 #, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
@@ -21803,28 +21599,23 @@ msgstr "열 선택"
 msgid "Select a dashboard"
 msgstr "대시보드 선택"
 
-#, fuzzy
 msgid "Select a database"
 msgstr "데이터베이스 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Select a database table and create dataset"
 msgstr "데이터베이스 테이블을 선택하고 데이터셋 만들기"
 
-#, fuzzy
 msgid "Select a database table."
-msgstr "데이터베이스 선택"
+msgstr "데이터베이스 테이블을 선택하세요."
 
-#, fuzzy
 msgid "Select a database to connect"
-msgstr "데이터베이스 선택"
+msgstr "연결할 데이터베이스 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Select a database to upload the file to"
 msgstr "파일을 업로드할 데이터베이스를 선택하세요"
 
@@ -21836,7 +21627,6 @@ msgstr "쿼리를 작성할 데이터베이스를 선택하세요"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Select a delimiter for this data"
 msgstr "이 데이터의 구분자를 선택하세요"
 
@@ -21865,27 +21655,22 @@ msgstr "표시할 지표를 선택하세요. 열에 집계 함수를 사용하�
 msgid "Select a predefined CSS template to apply to your dashboard"
 msgstr "대시보드에 적용할 미리 정의된 CSS 템플릿을 선택하세요"
 
-#, fuzzy
 msgid "Select a schema"
-msgstr "테이블 선택"
+msgstr "스키마 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Select a schema if the database supports this"
 msgstr "데이터베이스가 지원하는 경우 스키마를 선택하세요"
 
-#, fuzzy
 msgid "Select a semantic layer"
-msgstr "테이블 선택"
+msgstr "시맨틱 레이어 선택"
 
-#, fuzzy
 msgid "Select a semantic layer type"
-msgstr "시각화 유형"
+msgstr "시맨틱 레이어 유형 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Select a sheet name from the uploaded file"
 msgstr "업로드된 파일에서 시트 이름을 선택하세요"
 
@@ -22008,18 +21793,14 @@ msgstr "데이터베이스 선택"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid ""
 "Select databases require additional fields to be completed in the "
 "Advanced tab to successfully connect the database. Learn what "
 "requirements your databases has "
-msgstr ""
-"선택한 데이터베이스는 데이터베이스에 성공적으로 연결하기 위해 고급 탭에서 추가 필드를 입력해야 합니다. 데이터베이스의 요구 사항을 "
-"알아보세요 "
+msgstr "일부 데이터베이스는 연결하려면 고급 탭에서 추가 필드를 입력해야 합니다. 데이터베이스별 요구 사항은 다음 링크에서 확인하세요: "
 
-#, fuzzy
 msgid "Select dataset source"
-msgstr "데이터소스"
+msgstr "데이터셋 소스 선택"
 
 #, fuzzy
 msgid "Select datetime column"
@@ -22180,9 +21961,8 @@ msgstr "테이블 선택"
 msgid "Select scheme"
 msgstr "색상 구성표 선택"
 
-#, fuzzy
 msgid "Select semantic views"
-msgstr "테이블 선택"
+msgstr "시맨틱 뷰 선택"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -22327,9 +22107,8 @@ msgstr "필터 컨트롤에서 선택할 수 있는 시간 단위를 고르세�
 msgid "Selected"
 msgstr "선택됨"
 
-#, fuzzy
 msgid "Selecting a database is required"
-msgstr "데이터소스"
+msgstr "데이터베이스를 선택해야 합니다"
 
 msgid "Selection method"
 msgstr "선택 방식"
@@ -22350,7 +22129,6 @@ msgstr "시맨틱 뷰"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Semantic Views"
 msgstr "시맨틱 뷰"
 
@@ -22371,9 +22149,8 @@ msgstr ""
 "시맨틱 차원 '%(name)s'에 세분성 '%(grain)s'에 대한 모호한 변형이 있습니다. 이름과 세분성당 하나의 차원만 "
 "사용하세요."
 
-#, fuzzy
 msgid "Semantic layer"
-msgstr "주석 레이어"
+msgstr "시맨틱 레이어"
 
 #, fuzzy
 msgid "Semantic layer could not be created."
@@ -22387,9 +22164,8 @@ msgstr "대시보드를 삭제할 수 없습니다."
 msgid "Semantic layer could not be updated."
 msgstr "차트를 업데이트할 수 없습니다."
 
-#, fuzzy
 msgid "Semantic layer created"
-msgstr "주석 레이어"
+msgstr "시맨틱 레이어가 생성되었습니다"
 
 #, fuzzy
 msgid "Semantic layer does not exist"
@@ -22400,17 +22176,14 @@ msgid "Semantic layer parameters are invalid."
 msgstr "차트의 파라미터가 부적절합니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "Semantic layer setup guide"
 msgstr "시맨틱 레이어 설정 가이드"
 
-#, fuzzy
 msgid "Semantic layer type"
-msgstr "주석 레이어"
+msgstr "시맨틱 레이어 유형"
 
-#, fuzzy
 msgid "Semantic layer updated"
-msgstr "주석 레이어"
+msgstr "시맨틱 레이어가 업데이트되었습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22444,7 +22217,6 @@ msgstr "차트의 파라미터가 부적절합니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Semantic view updated"
 msgstr "시맨틱 뷰가 업데이트되었습니다"
 
@@ -22457,7 +22229,6 @@ msgstr "이 뷰를 확인하기 전에 시맨틱 뷰 유효성 검사가 시간 
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Semantic views"
 msgstr "시맨틱 뷰"
 
@@ -22610,7 +22381,6 @@ msgstr "%s 이상의 값에 대해 서버 페이지네이션을 활성화해야 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Service Account"
 msgstr "서비스 계정"
 
@@ -22759,9 +22529,8 @@ msgstr "공유된 쿼리"
 msgid "Shared query fields"
 msgstr "공통 쿼리 필드"
 
-#, fuzzy
 msgid "Sheet name"
-msgstr "테이블 명"
+msgstr "시트 이름"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -23271,23 +23040,19 @@ msgstr "점 크기 메트릭의 최솟값을 나타내는 점의 크기입니다
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Skip blank lines rather than interpreting them as Not A Number values"
 msgstr "빈 줄을 숫자가 아닌 값(NaN)으로 해석하지 않고 건너뜁니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fa, fr, it, ja, lv, mi, pt, ro, ru, sk, sl, sr, sr_Latn, ta, uk]
-#, fuzzy
 msgid "Skip rows"
 msgstr "행 건너뛰기"
 
-#, fuzzy
 msgid "Skip rows is required"
-msgstr "데이터소스"
+msgstr "건너뛸 행 수는 필수입니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Skip spaces after delimiter"
 msgstr "구분자 뒤의 공백 건너뛰기"
 
@@ -23415,7 +23180,6 @@ msgid "Some required filters on other tabs have values and will not be cleared"
 msgstr "다른 탭의 일부 필수 필터에는 값이 있어 지워지지 않습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Some semantic views could not be added"
 msgstr "일부 시맨틱 뷰를 추가하지 못했습니다"
 
@@ -23473,7 +23237,7 @@ msgstr "문제가 발생했습니다. 나중에 다시 시도해 주세요."
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
 # tr, uk, zh, zh_TW]
-#, fuzzy, python-format
+#, python-format
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "데이터베이스 정보를 가져오는 중 오류가 발생했습니다: %s"
 
@@ -23690,9 +23454,8 @@ msgstr "소스 SQL"
 msgid "Source category"
 msgstr "소스 카테고리"
 
-#, fuzzy
 msgid "Source location"
-msgstr "데이터소스 명"
+msgstr "소스 위치"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -24021,7 +23784,6 @@ msgstr "구조적"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Structure is managed by the upstream semantic layer and is read-only."
 msgstr "구조는 상위 시맨틱 레이어에서 관리되며 읽기 전용입니다."
 
@@ -24220,9 +23982,8 @@ msgstr "명령 실행 중 Superset에서 오류가 발생했습니다."
 msgid "Superset encountered an unexpected error."
 msgstr "이슈 1002 - 데이터베이스에 예상치 못한 에러가 발생했습니다."
 
-#, fuzzy
 msgid "Supported databases"
-msgstr "데이터베이스 선택"
+msgstr "지원하는 데이터베이스"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
@@ -24397,7 +24158,7 @@ msgid "Table %(table)s wasn't found in the database %(db)s"
 msgstr "데이터베이스 %(db)s에서 테이블 %(table)s을(를) 찾을 수 없습니다"
 
 msgid "Table Name"
-msgstr "테이블 명"
+msgstr "테이블 이름"
 
 msgid "Table V2"
 msgstr "테이블 V2"
@@ -24420,21 +24181,17 @@ msgstr ""
 "테이블이 이미 존재합니다. '테이블이 이미 존재하는 경우' 전략을 추가 또는 교체로 변경하거나 사용할 다른 테이블 이름을 제공할 수"
 " 있습니다."
 
-#, fuzzy
 msgid "Table cache timeout"
-msgstr "차트 유형"
+msgstr "테이블 캐시 만료 시간"
 
-#, fuzzy
 msgid "Table columns"
-msgstr "컬럼 수정"
+msgstr "테이블 열"
 
-#, fuzzy
 msgid "Table name"
-msgstr "테이블 명"
+msgstr "테이블 이름"
 
-#, fuzzy
 msgid "Table name is required"
-msgstr "데이터소스"
+msgstr "테이블 이름은 필수입니다"
 
 msgid "Table name undefined"
 msgstr "테이블 명이 정해지지 않았습니다"
@@ -24688,7 +24445,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
 # tr, uk, zh, zh_TW]
-#, fuzzy
 msgid "Test connection"
 msgstr "연결 테스트"
 
@@ -24776,7 +24532,7 @@ msgstr "엔진이 평가하는 위치에 :value 자리 표시자가 있어야 �
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy, python-format
+#, python-format
 msgid "The API response from %s does not match the IDatabaseTable interface."
 msgstr "%s의 API 응답이 IDatabaseTable 인터페이스와 일치하지 않습니다."
 
@@ -25325,7 +25081,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
 # tr, uk, zh, zh_TW]
-#, fuzzy
 msgid "The dataset has been saved"
 msgstr "데이터셋이 저장되었습니다"
 
@@ -25356,13 +25111,11 @@ msgstr "이슈 1000 - 데이터 소스가 쿼리하기에 너무 큽니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "The default catalog that should be used for the connection."
-msgstr "연결에 사용해야 하는 기본 카탈로그입니다."
+msgstr "연결에 사용할 기본 카탈로그입니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "The default schema that should be used for the connection."
 msgstr "연결에 사용할 기본 스키마입니다."
 
@@ -25417,7 +25170,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
 "call."
@@ -25510,7 +25262,6 @@ msgstr "`series_columns`의 다음 항목이 `columns`에 없습니다: %(column
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "The following fields contain sensitive information that was masked during"
 " export. Please provide the values to import this database."
@@ -25691,7 +25442,6 @@ msgstr "Extra 필드의 metadata_params가 올바르게 구성되지 않았습�
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
 "call."
@@ -25897,7 +25647,6 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "The passwords for the databases below are needed in order to import them."
 msgstr "아래 데이터베이스를 가져오려면 비밀번호가 필요합니다."
 
@@ -26306,9 +26055,8 @@ msgid ""
 msgstr "시맨틱 쿼리가 유효하지 않습니다. 필드와 옵션을 확인한 후 다시 시도하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "The semantic-layer provider is unavailable."
-msgstr "시맨틱 레이어 공급자를 사용할 수 없습니다."
+msgstr "시맨틱 레이어 제공자를 사용할 수 없습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -26908,13 +26656,11 @@ msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였
 msgid "There was an error duplicating the role. Please, try again."
 msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
 
-#, fuzzy
 msgid "There was an error fetching dataset"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "데이터셋을 가져오는 중 오류가 발생했습니다"
 
-#, fuzzy
 msgid "There was an error fetching dataset's related objects"
-msgstr "데이터 베이스 목록을 가져오는 도중 에러가 발생하였습니다."
+msgstr "데이터셋의 관련 항목을 가져오는 중 오류가 발생했습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
@@ -27393,7 +27139,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
 "mydatabase.com)."
@@ -27743,14 +27488,12 @@ msgstr "이 데이터베이스는 DDL/DML을 허용하지 않지만 쿼리가 �
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "This database is managed externally, and can't be edited in Superset"
 msgstr "이 데이터베이스는 외부에서 관리되며 Superset에서 편집할 수 없습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid ""
 "This database table does not contain any data. Please select a different "
 "table."
@@ -28065,9 +27808,8 @@ msgstr "이 이름은 이미 사용 중입니다. 다른 이름을 선택해 주
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "This option has been disabled by the administrator."
-msgstr "이 옵션은 관리자에 의해 비활성화되었습니다."
+msgstr "관리자가 이 옵션을 비활성화했습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -28200,14 +27942,12 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "This table already has a dataset"
 msgstr "이 테이블에는 이미 데이터셋이 있습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid ""
 "This table already has a dataset associated with it. You can only "
 "associate one dataset with a table.\n"
@@ -28644,7 +28384,6 @@ msgid "Timestamp format"
 msgstr "타임스탬프 형식"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Timestamps are shown in server time."
 msgstr "타임스탬프는 서버 시간으로 표시됩니다."
 
@@ -28731,7 +28470,6 @@ msgstr "범례에 \"전체/반전\" 버튼을 표시하거나 숨깁니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Token Request URI"
 msgstr "토큰 요청 URI"
 
@@ -29100,9 +28838,8 @@ msgstr "유형은 필수입니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Type of Google Sheets allowed"
-msgstr "허용된 Google 스프레드시트 유형"
+msgstr "허용할 Google 스프레드시트 유형"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -29214,7 +28951,6 @@ msgid "Unable to calculate such a date delta"
 msgstr "이러한 날짜 차이를 계산할 수 없습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Unable to clear metadata cache"
 msgstr "메타데이터 캐시를 지울 수 없습니다"
 
@@ -29345,7 +29081,6 @@ msgid "Unable to load Teams destinations. Try reopening this dialog."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Unable to load columns for the selected table."
 msgstr "선택한 테이블의 열을 불러올 수 없습니다."
 
@@ -29353,14 +29088,12 @@ msgid "Unable to load dashboard"
 msgstr "대시보드를 불러올 수 없습니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "Unable to load semantic layer types. Try again or ask your administrator "
 "for help."
 msgstr "시맨틱 레이어 유형을 불러올 수 없습니다. 다시 시도하거나 관리자에게 도움을 요청하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "Unable to load semantic layers. Try again or ask your administrator for "
 "help."
@@ -29419,9 +29152,8 @@ msgstr "데이터베이스에서 반환된 비용 추정치를 파싱할 수 없
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ro, ru, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Unable to read the file, please refresh and try again."
-msgstr "파일을 읽을 수 없습니다. 새로 고침 후 다시 시도해 주세요."
+msgstr "파일을 읽을 수 없습니다. 새로고침한 후 다시 시도하세요."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -29760,7 +29492,7 @@ msgid "Updating chart was stopped"
 msgstr "차트 업데이트가 중지되었습니다"
 
 msgid "Upload"
-msgstr "CSV 업로드"
+msgstr "업로드"
 
 msgid "Upload CSV"
 msgstr "CSV 업로드"
@@ -29787,30 +29519,26 @@ msgstr "Excel 파일을 데이터베이스에 업로드"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Upload JSON file"
 msgstr "JSON 파일 업로드"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "Upload a file with a valid extension. Valid: [%s]"
 msgstr "유효한 확장자를 가진 파일을 업로드하세요. 유효한 확장자: [%s]"
 
-#, fuzzy
 msgid "Upload credentials"
-msgstr "엑셀 업로드"
+msgstr "자격 증명 업로드"
 
 msgid "Upload file to database"
 msgstr "데이터베이스에 파일 업로드"
 
-#, fuzzy
 msgid "Upload file to preview columns"
-msgstr "차트 수정"
+msgstr "파일을 업로드하면 열을 미리 볼 수 있습니다"
 
-#, fuzzy
 msgid "Uploading a file is required"
-msgstr "데이터소스"
+msgstr "파일을 업로드해야 합니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -29829,9 +29557,8 @@ msgstr "색상 스케일의 상한값입니다. 시작과 끝이 모두 설정�
 msgid "Upper threshold must be greater than lower threshold"
 msgstr "상한 임계값은 하한 임계값보다 커야 합니다"
 
-#, fuzzy
 msgid "Usage"
-msgstr "관리"
+msgstr "사용 현황"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
@@ -30311,7 +30038,6 @@ msgstr "버전 기록"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Version number"
 msgstr "버전 번호"
 
@@ -30344,9 +30070,8 @@ msgstr "모두 보기 »"
 msgid "View Dashboards"
 msgstr "대시보드 보기"
 
-#, fuzzy
 msgid "View Dataset"
-msgstr "차트 수정"
+msgstr "데이터셋 보기"
 
 msgid "View all charts"
 msgstr "모든 차트 보기"
@@ -30626,13 +30351,11 @@ msgstr "데이터베이스 선택"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "Want to add a new database?"
-msgstr "새 데이터베이스를 추가하시겠습니까?"
+msgstr "새 데이터베이스를 추가하고 싶으신가요?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Warehouse"
 msgstr "웨어하우스"
 
@@ -30676,7 +30399,6 @@ msgstr "폭포 차트"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ro, ru, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "We are unable to connect to your database."
 msgstr "데이터베이스에 연결할 수 없습니다."
 
@@ -30861,9 +30583,8 @@ msgstr "툴팁 레이블로 표시할 항목"
 msgid "What should be shown on the label?"
 msgstr "레이블에 무엇을 표시할까요?"
 
-#, fuzzy
 msgid "What should happen if the table already exists"
-msgstr "같은 이름의 데이터베이스가 이미 존재합니다"
+msgstr "테이블이 이미 있을 때 어떻게 처리할지 정합니다"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -30911,9 +30632,8 @@ msgstr "활성화하면 축에 데이터의 최솟값과 최댓값 레이블이 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
-msgstr "활성화하면 사용자가 Explore에서 SQL Lab 결과를 시각화할 수 있습니다."
+msgstr "활성화하면 사용자가 차트 편집 화면에서 SQL Lab 결과를 시각화할 수 있습니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -31320,9 +31040,8 @@ msgstr "마우스 오버 시 강조 표시할 관련 항목"
 msgid "Whisker/outlier options"
 msgstr "수염/이상값 옵션"
 
-#, fuzzy
 msgid "Why do I need to create a database?"
-msgstr "데이터베이스 선택"
+msgstr "데이터베이스를 왜 만들어야 하나요?"
 
 msgid "Widget could not be created."
 msgstr ""
@@ -31704,12 +31423,11 @@ msgstr "이미 존재하는 대시보드를 하나 이상 가져오고 있습니
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "You are importing one or more databases that already exist. Overwriting "
 "might cause you to lose some of your work. Are you sure you want to "
 "overwrite?"
-msgstr "이미 존재하는 데이터베이스를 하나 이상 가져오고 있습니다. 덮어쓰면 일부 작업 내용이 손실될 수 있습니다. 정말로 덮어쓰시겠습니까?"
+msgstr "이미 존재하는 데이터베이스를 하나 이상 가져오고 있습니다. 덮어쓰면 일부 작업 내용이 손실될 수 있습니다. 덮어쓸까요?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -32596,7 +32314,6 @@ msgid "aggregate"
 msgstr "집계"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "alert"
 msgstr "알림"
 
@@ -32629,7 +32346,7 @@ msgid "ancestor"
 msgstr "상위 노드"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy, python-format
+#, python-format
 msgid "and %s more"
 msgstr "외 %s개"
 
@@ -32645,9 +32362,9 @@ msgid "apple"
 msgstr "사과"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy, python-format
+#, python-format
 msgid "archived %s"
-msgstr "%s 보관됨"
+msgstr "보관된 %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -32814,9 +32531,9 @@ msgstr "컬럼 추가"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "connecting to %(dbModelName)s"
-msgstr "%(dbModelName)s에 연결 중"
+msgstr "%(dbModelName)s 연결 방법"
 
 msgid "containing"
 msgstr "포함"
@@ -32840,7 +32557,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "create dataset from SQL query"
 msgstr "SQL 쿼리에서 데이터셋 만들기"
 
@@ -32874,13 +32590,11 @@ msgstr "대시보드"
 msgid "dashboards"
 msgstr "대시보드"
 
-#, fuzzy
 msgid "data connection"
-msgstr "연결 테스트"
+msgstr "데이터 연결"
 
-#, fuzzy
 msgid "data connections"
-msgstr "연결 테스트"
+msgstr "데이터 연결"
 
 msgid "database"
 msgstr "데이터베이스"
@@ -32889,7 +32603,6 @@ msgstr "데이터베이스"
 msgid "database \"%(name)s\" (%(file)s)"
 msgstr ""
 
-#, fuzzy
 msgid "databases"
 msgstr "데이터베이스"
 
@@ -32899,9 +32612,8 @@ msgstr "데이터베이스"
 msgid "dataset"
 msgstr "데이터셋"
 
-#, fuzzy
 msgid "dataset name"
-msgstr "데이터소스 명"
+msgstr "데이터셋 이름"
 
 msgid "datasets"
 msgstr "데이터셋"
@@ -33020,7 +32732,6 @@ msgstr "deviation"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "dialect+driver://username:password@host:port/database"
 msgstr "dialect+driver://사용자명:비밀번호@호스트:포트/데이터베이스"
 
@@ -33040,14 +32751,12 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. ********"
 msgstr "예: ********"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. 127.0.0.1"
 msgstr "예: 127.0.0.1"
 
@@ -33057,7 +32766,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. 5432"
 msgstr "예: 5432"
 
@@ -33070,41 +32778,35 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. AccountAdmin"
 msgstr "예: AccountAdmin"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
 # zh_TW]
-#, fuzzy
 msgid "e.g. Analytics"
 msgstr "예: Analytics"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. compute_wh"
 msgstr "예: compute_wh"
 
-#, fuzzy
 msgid "e.g. default"
-msgstr "삭제"
+msgstr "예: default"
 
 msgid "e.g. embedded_viewer"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "e.g. hive_metastore"
 msgstr "예: hive_metastore"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
 # zh, zh_TW]
-#, fuzzy
 msgid "e.g. param1=value1&param2=value2"
 msgstr "예: param1=value1&param2=value2"
 
@@ -33120,7 +32822,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "예: sql/protocolv1/o/12345"
 
@@ -33130,14 +32831,12 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. world_population"
 msgstr "예: world_population"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "e.g. xy12345.us-east-2.aws"
 msgstr "예: xy12345.us-east-2.aws"
 
@@ -33266,9 +32965,8 @@ msgstr "페이지에서 확인하세요."
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
-#, fuzzy
 msgid "for more information on how to structure your URI."
-msgstr "URI를 구성하는 방법에 대한 자세한 내용은 다음을 참조하세요."
+msgstr "문서를 참고하세요."
 
 msgid "formatted"
 msgstr "서식 적용"
@@ -33822,7 +33520,6 @@ msgstr "30초"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
-#, fuzzy
 msgid "semantic layer"
 msgstr "시맨틱 레이어"
 
