@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from datetime import datetime
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -438,14 +439,14 @@ def test_update_command_archived_object(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
     from superset.models.dashboard import Dashboard
-    from superset.tags.models import ObjectType, TaggedObject
+    from superset.tags.models import ObjectType, Tag, TaggedObject
 
-    mocker.patch(
+    can_modify: MagicMock = mocker.patch(
         "superset.commands.tag.update.current_user_can_modify_object",
         return_value=False,
     )
-    tag = TagDAO.find_by_name("test_name")
-    dashboard = db.session.query(Dashboard).filter_by(id=100).one()
+    tag: Tag = TagDAO.find_by_name("test_name")
+    dashboard: Dashboard = db.session.query(Dashboard).filter_by(id=100).one()
     if already_tagged:
         db.session.add(
             TaggedObject(
@@ -464,7 +465,8 @@ def test_update_command_archived_object(
         },
     ).run()
 
-    remaining = {
+    can_modify.assert_not_called()
+    remaining: set[tuple[ObjectType, int]] = {
         (obj.object_type, obj.object_id)
         for obj in db.session.query(TaggedObject).filter_by(tag_id=tag.id).all()
     }

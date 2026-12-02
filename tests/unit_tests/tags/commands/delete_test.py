@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from datetime import datetime
-from unittest.mock import PropertyMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from jinja2.exceptions import TemplateSyntaxError
@@ -315,12 +315,12 @@ def test_delete_command_refuses_archived_object(
     from superset.commands.tag.exceptions import TagInvalidError
     from superset.daos.tag import TagDAO
     from superset.models.dashboard import Dashboard
-    from superset.tags.models import ObjectType, TaggedObject
+    from superset.tags.models import ObjectType, Tag, TaggedObject
 
-    raise_for_access = mocker.patch(
+    raise_for_access: MagicMock = mocker.patch(
         "superset.security.SupersetSecurityManager.raise_for_access"
     )
-    tag = TagDAO.find_by_name("test_name")
+    tag: Tag = TagDAO.find_by_name("test_name")
     dashboard: Dashboard = Dashboard(
         dashboard_title="archived", deleted_at=datetime(2026, 1, 1)
     )

@@ -234,7 +234,7 @@ def _deny_access(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
     from superset.exceptions import SupersetSecurityException
 
-    raise_for_access = mocker.patch(
+    raise_for_access: MagicMock = mocker.patch(
         "superset.commands.tag.create.security_manager.raise_for_access",
         side_effect=SupersetSecurityException(
             SupersetError(
@@ -244,7 +244,7 @@ def _deny_access(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
             )
         ),
     )
-    can_modify = mocker.patch(
+    can_modify: MagicMock = mocker.patch(
         "superset.commands.tag.create.current_user_can_modify_object",
         return_value=False,
     )
