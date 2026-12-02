@@ -77,9 +77,6 @@ def _search(session: Session, value: str) -> list[str]:
 def test_rls_search_matches_each_column(
     session: Session, value: str, expected: list[str]
 ) -> None:
-    """
-    The term matches name, description, group key or clause.
-    """
     assert _search(session, value) == expected
 
 

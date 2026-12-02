@@ -158,9 +158,8 @@ function UIFilters(
     },
   }));
 
-  // The first `search` filter is the list's global search box and leads the
-  // filter bar regardless of declaration order. Any further `search` filter
-  // renders as a field pill, like `text`, instead of being dropped.
+  // The first `search` filter is the global search and leads the bar; any
+  // other one renders as a pill, like `text`.
   const globalSearchIndex = filters.findIndex(f => f.input === 'search');
 
   const renderFilter = (index: number) => {
@@ -245,7 +244,7 @@ function UIFilters(
 
       updateFilterValue(index, value);
     };
-    // A value restored from the URL may be a number; the input edits text.
+    // A value restored from the URL may be a number.
     const textValue =
       initialValue === undefined || initialValue === null
         ? ''

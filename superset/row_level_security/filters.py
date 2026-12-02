@@ -23,10 +23,7 @@ from superset.utils.filters import BaseAllTextFilter
 
 
 class RLSAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
-    """
-    Global search for row level security rules: name, description, group key
-    and clause.
-    """
+    """Global search for RLS rules: name, description, group key, clause."""
 
     arg_name = "rls_all_text"
 

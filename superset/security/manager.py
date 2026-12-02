@@ -457,9 +457,7 @@ class SupersetRoleApi(RoleApi):
 
 
 class GroupAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
-    """
-    Global search for groups: name, label and description.
-    """
+    """Global search for groups: name, label and description."""
 
     arg_name = "group_all_text"
 
@@ -575,9 +573,9 @@ class UserSearchFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-met
     The frontend labels user options with the full name, falling back to the
     username, so a free-text search has to match either one. The full name is
     matched as a whole so that a search such as "Jane Sm" still finds the user
-    labelled "Jane Smith". Both name columns are NOT NULL, so this also covers
-    a match on the first or the last name alone. Email is included because
-    single sign-on usernames are frequently opaque identifiers.
+    labelled "Jane Smith". Both name columns are NOT NULL, so it also covers a
+    first or last name alone. Email is included because single sign-on
+    usernames are frequently opaque identifiers.
     """
 
     arg_name = "user_all_text"

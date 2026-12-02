@@ -289,20 +289,12 @@ def is_excluded_by_extra_access(asset_kind: str, id_value: int) -> bool:
 
 class BaseAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
     """
-    Global search for a list view: one term, matched case-insensitively as a
-    substring of any of the columns ``get_columns`` returns.
+    Global search for a list view: the term is matched with ILIKE against
+    every column from ``get_columns``, OR-ed.
 
-    Subclass it per resource, set ``arg_name`` and return the searchable
-    columns, then register the subclass in the REST API's ``search_filters``
-    under one of its ``search_columns``. The list view sends
-    ``{"col": <that column>, "opr": <arg_name>, "value": <term>}``.
-
-    The searched columns are fixed on the server, so a client cannot aim the
-    search at a column the API does not offer. Like any FAB filter it is
-    AND-ed with the other filters of the request and with the API's
-    ``base_filters``. Return columns of the listed model itself: a column
-    reached through a to-many join would repeat a row once per matching
-    related item.
+    Subclass it per resource, set ``arg_name`` and register it in the API's
+    ``search_filters``. Return columns of the listed model only: a to-many
+    join would repeat rows.
     """
 
     name = lazy_gettext("All Text")
@@ -315,17 +307,12 @@ class BaseAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
         # pylint: disable=import-outside-toplevel
         from superset.daos.base import _escape_like
 
-        # Mirror the DAO LIKE operators: ``x ILIKE NULL`` matches no rows, so
-        # a ``None`` value must never degrade into a match-everything pattern.
+        # ``x ILIKE NULL`` matches no rows, so neither does ``None``.
         if value is None:
             return query.filter(false())
-        # The list view sends the raw input, and surrounding whitespace is
-        # never meaningful in a search term. A blank term searches nothing.
         term = str(value).strip()
         if not term:
             return query
-        # LIKE metacharacters (percent, underscore, backslash) are escaped so
-        # they match literally instead of acting as wildcards.
         pattern = f"%{_escape_like(term)}%"
         return query.filter(
             or_(*(column.ilike(pattern, escape="\\") for column in self.get_columns()))

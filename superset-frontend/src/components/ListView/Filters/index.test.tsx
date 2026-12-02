@@ -617,7 +617,6 @@ test('text pill shows its active value, including a numeric one restored from th
   const input = await screen.findByRole('textbox', { name: 'Dashboard Id' });
   expect(input).toHaveValue('42');
 
-  // Re-submitting the restored value works like a typed one.
   await userEvent.type(input, '{Enter}');
   expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, '42');
 });

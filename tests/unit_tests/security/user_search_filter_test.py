@@ -105,8 +105,7 @@ def test_user_search_filter_matches(
     session: Session, value: str, expected: list[str]
 ) -> None:
     """
-    UserSearchFilter matches username, email and the full name, which also
-    covers the first or the last name on its own.
+    UserSearchFilter matches username, full name and email.
     """
     assert _search(session, value) == expected
 
@@ -166,8 +165,7 @@ def test_user_search_filter_none_matches_nobody(session: Session) -> None:
 
 def test_user_search_filter_is_case_insensitive_on_postgres(session: Session) -> None:
     """
-    Every column (username, full name, email) is matched with ``ILIKE`` on
-    PostgreSQL.
+    Every column is matched with ``ILIKE`` on PostgreSQL.
 
     SQLite's ``LIKE`` is already case-insensitive, so the case-insensitive
     cases above would still pass if the filter used ``.like()``. Compiling

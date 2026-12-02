@@ -122,7 +122,6 @@ test('renders actions column for admin', async () => {
 test('renders the filters correctly', async () => {
   await renderComponent();
 
-  // One global search box covers name, label and description.
   expect(screen.getAllByTestId('filters-search')).toHaveLength(1);
   expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
     'placeholder',

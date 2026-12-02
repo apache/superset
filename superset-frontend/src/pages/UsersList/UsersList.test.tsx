@@ -155,7 +155,6 @@ test('fetches roles on load', async () => {
 test('renders filters options', async () => {
   await renderAndWait();
 
-  // One global search box covers the name, username and email columns.
   expect(screen.getAllByTestId('filters-search')).toHaveLength(1);
   expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
     'placeholder',
@@ -220,8 +219,7 @@ test('a whitespace-only search does not filter', async () => {
     '   {Enter}',
   );
 
-  // The blank term still refetches (the filter changed from unset to empty),
-  // and that request, like every other, carries no filter at all.
+  // The blank term refetches, and no request carries a filter.
   await waitFor(() =>
     expect(fetchMock.callHistory.calls(usersEndpoint).length).toBeGreaterThan(
       1,

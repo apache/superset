@@ -49,16 +49,8 @@ export interface ListViewFilter {
   urlDisplay?: string;
   operator?: ListViewFilterOperator;
   /**
-   * How the filter is presented in the filter bar:
-   * - `search`: the list's global search box, always visible ahead of the
-   *   pills. Use at most one per list, with an all-text `operator` that the
-   *   API resolves to a server-defined set of columns, and name those columns
-   *   in `toolTipDescription`. Any further `search` filter renders like `text`.
-   * - `text`: a free-text condition on a single field, rendered as a pill
-   *   labelled with `Header` that opens a text input. Set `numeric` when the
-   *   field is an integer column, so the input takes digits only.
-   * - `select`, `datetime_range`, `numerical_range`: pills opening an option
-   *   list, a date range picker or a min/max pair.
+   * `search`: the global search box, one per list, with an all-text operator.
+   * `text`: a pill with a text input, digits only when `numeric` is set.
    */
   input?:
     | 'text'

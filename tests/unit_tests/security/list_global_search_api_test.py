@@ -15,12 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Global search on the admin list endpoints, through FAB's list route.
-
-These pin what the filter classes cannot on their own: the search is AND-ed
-with the other filters of the request and with the API's ``base_filters``,
-it pages and counts over every match, and a client cannot aim it at a
-column the API does not offer.
+Global search through the list endpoints: AND with other filters and
+``base_filters``, paging and counts, and a refused column.
 """
 
 from datetime import datetime
@@ -137,10 +133,6 @@ def test_user_search_is_anded_with_field_filters(
 def test_user_search_pages_and_counts_over_every_match(
     client: Any, full_api_access: None, data: None
 ) -> None:
-    """
-    The search narrows the query before it is paged, so the count covers every
-    match and the second page carries on where the first stopped.
-    """
     pages = [
         _list(
             client,
@@ -168,10 +160,7 @@ def test_user_search_pages_and_counts_over_every_match(
 def test_user_search_never_returns_excluded_users(
     client: Any, full_api_access: None, data: None
 ) -> None:
-    """
-    ``robot`` matches the term but is excluded from user lists, and the
-    search is AND-ed with that base filter rather than replacing it.
-    """
+    """``robot`` matches the term but is excluded from user lists."""
     listed = _list(client, "security/users", filters=[SEARCH_SMITH])
 
     assert "robot" not in _usernames(listed)
@@ -181,11 +170,6 @@ def test_user_search_never_returns_excluded_users(
 def test_user_search_cannot_be_aimed_at_a_column_the_api_does_not_offer(
     client: Any, full_api_access: None, data: None
 ) -> None:
-    """
-    The client picks the column the search is registered on, never the columns
-    it matches: those are fixed in ``UserSearchFilter``. Any other column is
-    refused outright.
-    """
     query = prison.dumps(
         {"filters": [{"col": "password", "opr": "user_all_text", "value": "x"}]}
     )

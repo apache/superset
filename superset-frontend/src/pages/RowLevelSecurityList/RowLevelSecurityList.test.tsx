@@ -222,7 +222,6 @@ test('renders a "Rule" button to add a rule in bulk action', async () => {
 test('renders filter options', async () => {
   await renderAndWait();
 
-  // One global search box covers name, description, group key and clause.
   expect(screen.queryAllByTestId('filters-search')).toHaveLength(1);
   expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
     'placeholder',

@@ -15,12 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Global search filters of the Groups and User Registrations list views.
-
-The shared matching rules (trimming, ``None``, LIKE escaping, ILIKE) live in
-``BaseAllTextFilter`` and are pinned in ``user_search_filter_test.py``; these
-tests pin which columns each resource searches and that FAB resolves the
-filter on the API the list view calls.
+Which columns the Groups and User Registrations global searches cover. The
+shared matching rules are pinned in ``user_search_filter_test.py``.
 """
 
 from collections.abc import Iterator
@@ -48,8 +44,7 @@ def session() -> Iterator[Session]:
     session = sessionmaker(bind=engine)()
     session.add_all(
         [
-            # Each value searched below appears in one column only, so every
-            # column has a case that fails without it.
+            # Each searched value appears in one column only.
             Group(
                 name="finance",
                 label="Money people",
@@ -110,16 +105,10 @@ def _registrations(session: Session, value: Any) -> list[str]:
 def test_group_search_matches_each_column(
     session: Session, value: str, expected: list[str]
 ) -> None:
-    """
-    The term matches name, label or description: any one of them is enough.
-    """
     assert sorted(_groups(session, value)) == expected
 
 
 def test_group_search_survives_null_columns(session: Session) -> None:
-    """
-    A group without label or description is still found by its name.
-    """
     assert _groups(session, "no_label") == ["no_label"]
 
 
@@ -143,10 +132,7 @@ def test_registration_search_matches_each_column(
 def test_registration_search_does_not_match_the_activation_hash(
     session: Session,
 ) -> None:
-    """
-    ``registration_hash`` activates the pending account, so the search must
-    not let a caller probe for it one character at a time.
-    """
+    """The hash activates the account, so it must not be searchable."""
     assert _registrations(session, "secret-activation") == []
 
 
@@ -188,11 +174,7 @@ def test_base_filter_requires_columns(session: Session) -> None:
 def test_api_resolves_its_global_search_filter(
     api: Any, column: str, filter_class: type[BaseAllTextFilter]
 ) -> None:
-    """
-    FAB attaches ``search_filters[col]`` only when ``col`` is one of the API's
-    ``search_columns``, so go through the ``Filters`` object the list endpoint
-    uses instead of asserting the class attribute alone.
-    """
+    """FAB only attaches a filter registered on one of ``search_columns``."""
     filters = api()._filters  # pylint: disable=protected-access
     assert filter_class in filters.get_search_filters()[column]
 

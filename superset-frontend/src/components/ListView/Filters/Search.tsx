@@ -71,8 +71,7 @@ function SearchFilter(
   useEffect(() => {
     setValue(initialValue || '');
   }, [initialValue]);
-  // Inside a filter popup the input mounts before the popup is positioned,
-  // so focus it a beat later and without scrolling to where it started.
+  // A popup is positioned after its content mounts, so focus late.
   useEffect(() => {
     if (!autoFocus) return undefined;
     const timeoutId = setTimeout(() => {
@@ -86,8 +85,7 @@ function SearchFilter(
     }
   };
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    // An integer column cannot match text: the API would read it as "no
-    // value" and list the rows where the column is empty.
+    // The API reads text on an integer column as "is empty".
     const next = numeric
       ? e.currentTarget.value.replace(/\D/g, '')
       : e.currentTarget.value;
@@ -118,7 +116,7 @@ function SearchFilter(
       <Input
         allowClear
         data-test="filters-search"
-        // The filter bar hides the visible label, so name the input directly.
+        // The filter bar hides the label.
         aria-label={Header}
         placeholder={placeholder ?? t('Type a value')}
         autoComplete={autoComplete}
@@ -132,8 +130,6 @@ function SearchFilter(
         prefix={
           <Icons.SearchOutlined iconColor={theme.colorIcon} iconSize="l" />
         }
-        // Inside the input so it stays visible when the label is hidden: it
-        // is where a search spanning several fields says which ones.
         suffix={
           toolTipDescription ? (
             <InfoTooltip tooltip={toolTipDescription} placement="bottom" />
