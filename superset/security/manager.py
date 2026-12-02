@@ -2925,7 +2925,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         return self.can_access("all_dashboards_view", "all_dashboards_view")
 
-    def can_access_all_charts(self) -> bool:
+    def can_view_all_charts(self) -> bool:
         """
         Return True if the user can access all the charts, False otherwise.
 
@@ -6779,7 +6779,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             if self.is_admin() or self.is_editor(chart):
                 return
 
-            if self.can_access_all_charts():
+            if self.can_view_all_charts():
                 return
 
             if chart.viewers:

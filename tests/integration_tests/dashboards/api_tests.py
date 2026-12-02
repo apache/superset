@@ -9728,7 +9728,9 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
         return [d["slug"] for d in json.loads(response.data.decode("utf-8"))["result"]]
 
     @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
-    def test_dataset_access_list_view(self, name: str, viewers_enabled: bool):
+    def test_dataset_access_fallback_for_dashboard_list_view(
+        self, name: str, viewers_enabled: bool
+    ):
         """
         Situation: a published and an unpublished dashboard, neither with viewers,
         sharing one chart. ``ENABLE_VIEWERS`` is on or off. gamma_user1 has
@@ -9747,15 +9749,62 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
             assert PUBLISHED_DASHBOARD_SLUG in alpha_slugs
             assert UNPUBLISHED_DASHBOARD_SLUG not in alpha_slugs
             assert ALPHA_DRAFT_DASHBOARD_SLUG in alpha_slugs
+            # Gamma user 1 has permission due to dataset based access
             assert PUBLISHED_DASHBOARD_SLUG in self._list_dashboard_slugs(GAMMA_USER1)
             assert PUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(
                 GAMMA_USER2
             )
 
     @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
-    def test_dataset_access_dashboard_and_chart(self, name: str, viewers_enabled: bool):
+    def test_dataset_access_fallback_for_chart_list_view(
+        self, name: str, viewers_enabled: bool
+    ):
         """
-        Situation: same as ``test_dataset_access_list_view``.
+        Situation: same as ``test_dataset_access_for_dashboard_list_view``.
+
+        Essentially check if anyone who has access to the dataset at this point has
+        access to the chart since no viewers are added to the dashboard or chart
+
+        Chart list views - check that earlier dataset based access holds:
+        - alpha_user1 and gamma_user1 see the chart in the chart list and in the
+          published dashboard's chart list.
+        - gamma_user2 does not see the chart in the chart list.
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        chart_query = {
+            "filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]
+        }
+        with patch.dict(
+            feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": viewers_enabled}
+        ):
+            for username, expected_chart_ids in (
+                (ALPHA_USER1, [chart.id]),
+                (GAMMA_USER1, [chart.id]),
+                (GAMMA_USER2, []),
+            ):
+                self.logout()
+                response = self.get_list("chart", chart_query, username)
+                assert response.status_code == 200, username
+                result = json.loads(response.data.decode("utf-8"))["result"]
+                assert [c["id"] for c in result] == expected_chart_ids, username
+
+            for username in (ALPHA_USER1, GAMMA_USER1):
+                self.logout()
+                self.login(username)
+                response = self.client.get(f"api/v1/dashboard/{published.id}/charts")
+                assert response.status_code == 200, username
+                result = json.loads(response.data.decode("utf-8"))["result"]
+                assert chart.id in [c["id"] for c in result], username
+
+    @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
+    def test_dataset_access_fallback_for_dashboard_and_chart(
+        self, name: str, viewers_enabled: bool
+    ):
+        """
+        Situation: same as ``test_dataset_access_for_dashboard_list_view``.
 
         Check that dataset based access holds true.
         - alpha_user1 and gamma_user1 can open the published dashboard, its chart
@@ -9814,13 +9863,16 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
         self, name: str, viewers_enabled: bool
     ):
         """
-        Situation: same as ``test_dataset_access_list_view``. gamma_user3 holds
-        ``all_dashboards_view`` but has no access to the chart's dataset.
+        Situation: same as ``test_dataset_access_for_dashboard_list_view``.
+        gamma_user3 holds ``all_dashboards_view`` but has no access to the chart's
+        dataset.
 
         - gamma_user3 sees both the published and the unpublished dashboard in
           the list view.
         - gamma_user3 can open both dashboards (200).
         - gamma_user3 cannot read the data of the dashboard's first chart (403).
+        - gamma_user3 does not see the chart in the chart list - no chart access
+        and no dataset access
         """
         published = (
             db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
@@ -9851,6 +9903,15 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
             )
             assert response.status_code == 403
 
+            self.logout()
+            chart_query = {
+                "filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]
+            }
+            response = self.get_list("chart", chart_query, GAMMA_USER3)
+            assert response.status_code == 200
+            result = json.loads(response.data.decode("utf-8"))["result"]
+            assert [c["id"] for c in result] == []
+
     def test_viewer_access_list_view(self):
         """
         Situation: ``ENABLE_VIEWERS`` is on and gamma_user2 is the only viewer of
@@ -9876,6 +9937,57 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
                 GAMMA_USER1
             )
             assert PUBLISHED_DASHBOARD_SLUG in self._list_dashboard_slugs(GAMMA_USER2)
+
+    def test_dashboard_viewer_access_for_chart_list_view(self):
+        """
+        Situation: same as ``test_viewer_access_list_view``. The chart has no
+        viewers of its own.
+
+        Chart list views:
+        - alpha_user1 sees the chart in the chart list and in the dashboard's
+          chart list.
+        - gamma_user1 sees the chart in the chart list, as the chart has no
+          viewers and falls back to dataset access.
+        - gamma_user2 does not see the chart in the chart list, as being a
+          dashboard viewer does not grant access to its charts.
+        - gamma_user2 sees the chart in the dashboard's chart list.
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        published.viewers = subjects_from_users([self.get_user(GAMMA_USER2)])
+        db.session.commit()
+        chart_query = {
+            "filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]
+        }
+        try:
+            with patch.dict(
+                feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": True}
+            ):
+                for username, expected_chart_ids in (
+                    (ALPHA_USER1, [chart.id]),
+                    (GAMMA_USER1, [chart.id]),
+                    (GAMMA_USER2, []),
+                ):
+                    self.logout()
+                    response = self.get_list("chart", chart_query, username)
+                    assert response.status_code == 200, username
+                    result = json.loads(response.data.decode("utf-8"))["result"]
+                    assert [c["id"] for c in result] == expected_chart_ids, username
+
+                for username in (ALPHA_USER1, GAMMA_USER2):
+                    self.logout()
+                    self.login(username)
+                    response = self.client.get(
+                        f"api/v1/dashboard/{published.id}/charts"
+                    )
+                    assert response.status_code == 200, username
+                    result = json.loads(response.data.decode("utf-8"))["result"]
+                    assert chart.id in [c["id"] for c in result], username
+        finally:
+            published.viewers = []
+            db.session.commit()
 
     def test_viewer_access_dashboard_and_chart(self):
         """

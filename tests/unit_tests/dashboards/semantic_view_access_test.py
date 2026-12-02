@@ -511,7 +511,7 @@ def _gate_patches(sm, *, granted_perms: set[str]) -> Iterator[None]:
             return_value=False,
         ),
         patch(
-            "superset.models.dashboard.security_manager.can_access_all_charts",
+            "superset.models.dashboard.security_manager.can_view_all_charts",
             return_value=False,
         ),
     )
