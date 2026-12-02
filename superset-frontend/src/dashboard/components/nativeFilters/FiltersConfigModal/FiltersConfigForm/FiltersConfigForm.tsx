@@ -1366,8 +1366,13 @@ const FiltersConfigForm = (
                   message={t('Choose current semantic filter fields')}
                   description={
                     <>
-                      {selectionVersionBlocksSave &&
-                        `${t('This filter cannot be saved until you start field selection.')} `}
+                      {selectionVersionBlocksSave && (
+                        <>
+                          {t(
+                            'This filter cannot be saved until you start field selection.',
+                          )}{' '}
+                        </>
+                      )}
                       {t(
                         'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
                       )}

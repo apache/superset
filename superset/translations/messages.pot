@@ -16597,6 +16597,9 @@ msgstr ""
 msgid "This filter already exist on the report"
 msgstr ""
 
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
+
 msgid "This filter is also applied to a partition column for faster queries. See \"View query\" for the generated SQL."
 msgstr ""
 
