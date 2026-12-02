@@ -70,7 +70,11 @@ def datasource_access() -> Iterator[None]:
             return_value=True,
         ),
         patch(
-            "superset.models.dashboard.security_manager.can_access_all_dashboards",
+            "superset.models.dashboard.security_manager.can_view_all_published_dashboards",
+            return_value=False,
+        ),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_dashboards",
             return_value=False,
         ),
         patch(

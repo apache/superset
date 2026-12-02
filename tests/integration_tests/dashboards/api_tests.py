@@ -96,6 +96,7 @@ from tests.integration_tests.fixtures.dashboard_access import (
     ALPHA_USER1,
     GAMMA_USER1,
     GAMMA_USER2,
+    GAMMA_USER3,
     ALPHA_DRAFT_DASHBOARD_SLUG,
     CHART_NAME,
     PUBLISHED_DASHBOARD_SLUG,
@@ -9808,13 +9809,56 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
             assert response.status_code == 200
             assert json.loads(response.data.decode("utf-8"))["result"]["slice"] is None
 
+    @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
+    def test_all_dashboards_view_without_dataset_access(
+        self, name: str, viewers_enabled: bool
+    ):
+        """
+        Situation: same as ``test_dataset_access_list_view``. gamma_user3 holds
+        ``all_dashboards_view`` but has no access to the chart's dataset.
+
+        - gamma_user3 sees both the published and the unpublished dashboard in
+          the list view.
+        - gamma_user3 can open both dashboards (200).
+        - gamma_user3 cannot read the data of the dashboard's first chart (403).
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        unpublished = (
+            db.session.query(Dashboard).filter_by(slug=UNPUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        with patch.dict(
+            feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": viewers_enabled}
+        ):
+            slugs = self._list_dashboard_slugs(GAMMA_USER3)
+            assert PUBLISHED_DASHBOARD_SLUG in slugs
+            assert UNPUBLISHED_DASHBOARD_SLUG in slugs
+
+            self.logout()
+            self.login(GAMMA_USER3)
+            response = self.client.get(f"api/v1/dashboard/{published.id}")
+            assert response.status_code == 200
+            response = self.client.get(f"api/v1/dashboard/{unpublished.id}")
+            assert response.status_code == 200
+            response = self.client.post(
+                "api/v1/chart/data",
+                json={
+                    "datasource": {"id": chart.datasource_id, "type": "table"},
+                    "queries": [{"metrics": ["count"]}],
+                },
+            )
+            assert response.status_code == 403
+
     def test_viewer_access_list_view(self):
         """
         Situation: ``ENABLE_VIEWERS`` is on and gamma_user2 is the only viewer of
         the published dashboard. Only gamma_user1 has access to the chart's dataset.
 
         List view:
-        - alpha_user1 sees the dashboard due to all_dashboards_view permission.
+        - alpha_user1 sees the dashboard due to the all_published_dashboards_view
+          permission.
         - alpha_user1 sees the unpublished dashboard they edit.
         - gamma_user1 does not see it, as the dataset fallback no longer applies.
         - gamma_user2 sees it due to being a viewer
@@ -9838,7 +9882,8 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
         Situation: same as ``test_viewer_access_list_view``. The chart has no
         viewers of its own, so it follows dataset access.
 
-        Alpha user experiences no changes as they have all_dashboards_view permission.
+        Alpha user experiences no changes as they have the
+        all_published_dashboards_view permission.
         Gamma user can nno longer access the dashboard but they can access the chart in
         explore view as they can still use the dataset access.
 

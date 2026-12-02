@@ -149,11 +149,11 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
         # them.
         query = apply_extra_access_exclusions(query, "dashboards", Dashboard.id)
 
-        if security_manager.is_admin():
+        if security_manager.is_admin() or security_manager.can_view_all_dashboards():
             return query
 
         if (
-            security_manager.can_access_all_dashboards()
+            security_manager.can_view_all_published_dashboards()
             and (subject_subquery := _get_user_subject_id()) is not None
         ):
             # Logged-in users who can read all dashboards see every published
