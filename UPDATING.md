@@ -26,6 +26,16 @@ assists people when migrating to a new version.
 
 - Datasource-info responses add optional `capabilities.operations` metadata. An absent list preserves legacy behavior; an empty list explicitly declares no host operations. Existing sample, drill-to-detail and ad-hoc metric flags are projected from the same declaration wherever those keys are returned in authorized metadata. This metadata does not grant access or change query validation.
 
+- Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
+  fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
+  record their login time, so they are no longer rejected for users with a session
+  invalidation epoch (for example after a password change or reset). A custom
+  `MACHINE_AUTH_PROVIDER_CLASS` or `WEBDRIVER_AUTH_FUNC` that mints its own session
+  with `login_user` must also call `stamp_login_time()` (from
+  `superset.security.session_invalidation`) after a successful `login_user()`;
+  otherwise these sessions are rejected: API fetches return 401, while browser
+  captures can redirect to login and fail.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a
@@ -54,6 +64,29 @@ assists people when migrating to a new version.
   `superset mcp run` never used it. To customize authentication, use
   `MCP_AUTH_ENABLED` / `MCP_AUTH_FACTORY`; to customize the instance in code,
   call `superset.mcp_service.app.init_fastmcp_server()`.
+
+- `Button` and `Tooltip` are now published from `@apache-superset/core/components`,
+  and the host shares that subpath over Module Federation. **An extension
+  scaffolded before this change has to add the share key to its own
+  `frontend/webpack.config.js` by hand**, because `superset-extensions init`
+  writes that file once when the project is created and nothing regenerates it
+  on a later build:
+
+  ```javascript
+  shared: {
+    // ...existing keys
+    '@apache-superset/core/components': { singleton: true, import: false },
+  },
+  ```
+
+  Module Federation matches a share key against the exact request, so the
+  existing `'@apache-superset/core'` key does not cover the subpath. Without
+  the key the extension bundles its own copy of the package and of the
+  `@emotion/react` behind it, and a themed component such as `Button` finds no
+  `ThemeContext` in that second copy and throws on first render. Only
+  `@apache-superset/core` and `@apache-superset/core/components` are shared;
+  see [the extensions architecture guide](docs/developer_docs/extensions/architecture.md)
+  for why other subpaths must not be listed.
 
 - MCP `get_table` query failures now populate `error_code`. Untyped dataset
   engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
@@ -418,6 +451,13 @@ assists people when migrating to a new version.
   If `CACHE_REDIS_DB` is not 0, coordination state (task state, locks and streams)
   moves to that DB: avoid running old and new versions side by side, and drain
   in-flight tasks before upgrading.
+
+- [45186](https://github.com/apache/superset/pull/45186): Sets pyarrow>=23.0.1
+  in superset-core (without an upper ceiling) and explicitly bounds
+  msgpack>=1.2.3,<1.3.0 in requirements/base.in. The relaxed floor in core
+  resolves CVE-2026-25087 while preserving compatibility for downstream
+  extensions, whereas application builds and container images continue to
+  enforce pyarrow>=26.0.1 via requirements/base.in and requirements/base.txt.
 
 - Partition filter mapping no longer suggests bare `unix_timestamp(:value)` on Hive/Impala-family engines. Existing temporal-to-numeric mappings using that expression, or any transform that answers raw epoch instants in seconds through nanoseconds (for example `CAST(unix_timestamp(:value) AS BIGINT)` or `utc_to_unix_micros(:value)`, from a timestamp column or a text one in any common layout), stop pruning to prevent incorrect counts on hour/day epoch keys; this includes keys that really store raw epoch instants. Replace it with the expression that populates the partition key, including rounding and timezone. The dataset editor can explicitly compare a candidate against sampled rows from selected numeric partitions; a sample match is not a guarantee for the entire dataset.
 

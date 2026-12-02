@@ -101,7 +101,7 @@ function UsersList({ user }: UsersListProps) {
   const loginCountStats = useMemo(() => {
     if (!users || users.length === 0) return { min: 0, max: 0 };
 
-    const loginCounts = users.map(user => user.login_count);
+    const loginCounts = users.map(user => user.login_count ?? 0);
     return {
       min: Math.min(...loginCounts),
       max: Math.max(...loginCounts),
@@ -110,7 +110,7 @@ function UsersList({ user }: UsersListProps) {
   const failLoginCountStats = useMemo(() => {
     if (!users || users.length === 0) return { min: 0, max: 0 };
 
-    const failLoginCounts = users.map(user => user.fail_login_count);
+    const failLoginCounts = users.map(user => user.fail_login_count ?? 0);
     return {
       min: Math.min(...failLoginCounts),
       max: Math.max(...failLoginCounts),
