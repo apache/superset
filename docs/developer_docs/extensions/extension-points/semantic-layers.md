@@ -154,8 +154,9 @@ Filter semantics:
   bucket's value is its period start, in the dimension's type, so they match a
   clicked bucket. On a native leaf they compare the native value.
 - A provider that cannot render a leaf with these semantics refuses it.
-- Time ranges the host adds are half-open `[start, end)` datetime bounds, also
-  for DATE members.
+- Time-axis and series-limit ranges the host adds are half-open
+  `[start, end)` datetime bounds, also for DATE members; other time-range
+  filters on a DATE member carry `date` values.
 - Week anchor and time zone are provider-defined and must be documented; ISO
   weeks starting on Monday are the recommended convention.
 - Explicit native predicates do not inherit an implicit bucket default.

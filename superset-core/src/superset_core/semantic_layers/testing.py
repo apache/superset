@@ -277,9 +277,12 @@ class SemanticProviderConformance:
         assert catalog is not None, f"{target.name} is not a catalog member"
         forged: DimensionSelection
         if forgery == "widened_grain":
-            # A duration no provider declares as a calendar bucket.
-            extra: Grain = Grain("Forged", "P13D")
-            assert extra not in catalog.grains
+            # A valid duration the catalog does not declare for this member.
+            extra: Grain = next(
+                grain
+                for grain in (Grain("Forged", f"P{days}D") for days in range(13, 400))
+                if grain not in catalog.grains
+            )
             forged = DimensionSelection(
                 replace(target.dimension, grains=target.dimension.grains | {extra}),
                 extra,

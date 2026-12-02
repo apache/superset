@@ -162,9 +162,10 @@ class Dimension:
       labels: the value is a bucket start, as when a user clicks a bucket. On a
       native leaf they compare the native value.
     * A provider that cannot render a leaf with these semantics refuses it.
-    * Time ranges the host adds are half-open ``[start, end)`` datetime bounds,
-      also for DATE members. Explicit native predicates never inherit the
-      omission defaults.
+    * Time-axis and series-limit ranges the host adds are half-open
+      ``[start, end)`` datetime bounds, also for DATE members; other
+      time-range filters on a DATE member carry ``date`` values. Explicit
+      native predicates never inherit the omission defaults.
 
     Providers narrow capabilities for selected-metric context before execution.
     Metadata and display labels are excluded from equality; capabilities and
