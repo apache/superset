@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import re
 import textwrap
 import uuid
 from abc import ABC, abstractmethod
@@ -27,6 +28,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Callable, cast, Literal
 
+import marshmallow
 from flask import g, has_request_context, request
 from flask_appbuilder.const import API_URI_RIS_KEY
 from sqlalchemy import inspect as sa_inspect
@@ -136,6 +138,400 @@ def get_object_ids_from_view_args(
     return {}
 
 
+# Redaction helpers adapted from apache/superset#45353 (Hugh A Miles II).
+#
+# Event loggers persist request payloads, so secrets are masked in the final
+# records before any logger sees them. Masking is by key name at any depth, with
+# structural rules for URIs, ``parameters`` and the JSON-string ``extra`` fields.
+# Fields masked whole (``credentials_info``, ``service_account_info``,
+# ``embedded_credentials``, ``oauth2_client_info``, ...) lose their inner keys in
+# the log; ``encrypted_extra`` and ``connect_args`` keep their keys with every
+# value masked, and URIs keep scheme, host, port, database and query keys.
+# Callers that invoke an event logger's ``log`` directly bypass this and must
+# redact their own payloads.
+SENSITIVE_PAYLOAD_KEYS = frozenset(
+    {
+        "access_token",
+        "api_key",
+        "apikey",
+        "auth_token",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+        "bearer",
+        "client_secret",
+        "credentials",
+        "credentials_info",
+        "embedded_credentials",
+        "encrypted_extra_secrets",
+        "guest_token",
+        "oauth2_client_info",
+        "passcode",
+        "passwd",
+        "password",
+        "passwords",
+        "private_key",
+        "private_key_password",
+        "private_key_pwd",
+        "privatekey_body",
+        "privatekey_pass",
+        "pwd",
+        "query_input",
+        "refresh_token",
+        "sas_token",
+        "secret",
+        "secret_access_key",
+        "service_account_info",
+        "session_token",
+        "ssh_tunnel_passwords",
+        "ssh_tunnel_private_key_passwords",
+        "ssh_tunnel_private_keys",
+        "token",
+    }
+)
+
+# What replaces a masked value in a logged record. A literal of its own rather than
+# ``PASSWORD_MASK``, which static analysis reads as a password flowing into
+# ``StdOutEventLogger``; ``test_redaction_mask_matches_password_mask`` keeps the two
+# the same string.
+REDACTION_MASK = "X" * 10
+
+# JSON-string fields whose every leaf is a secret by construction.
+_ENCRYPTED_JSON_KEYS = frozenset({"encrypted_extra", "masked_encrypted_extra"})
+
+# Fields whose value is a JSON object or the text of one: ``engine_params`` and
+# ``metadata_params`` inside ``extra``, which the database dialog keeps as text
+# while it is being edited, and the SQL Lab template params (``templateParams`` on
+# execute, ``template_params`` on format), which are sent as JSON text.
+_JSON_TEXT_KEYS = frozenset(
+    {"engine_params", "metadata_params", "templateparams", "template_params"}
+)
+
+# Empty values hold nothing to hide and are left as they are.
+_EMPTY_VALUES: tuple[Any, ...] = (None, "", {}, [])
+
+# Containers nested deeper than this are masked whole, so a hostile or accidental
+# deeply nested payload is redacted without relying on an exception.
+_MAX_REDACTION_DEPTH = 64
+
+# Identifiers that may still be logged if a payload cannot be redacted: a string
+# of these characters, or a plain integer. Anything else is dropped.
+_SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_.+:-]{1,64}")
+_SAFE_OBJECT_REF = re.compile(r"[A-Za-z0-9_.<>:-]{1,128}")
+_DATABASE_ID_FIELD = marshmallow.fields.Integer()
+
+
+def _mask_leaves(value: Any, depth: int = 0) -> Any:
+    """Mask every non-empty scalar, keeping the keys and the shape."""
+    if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
+        return REDACTION_MASK
+    if isinstance(value, dict):
+        return {key: _mask_leaves(item, depth + 1) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mask_leaves(item, depth + 1) for item in value]
+    return value if value in _EMPTY_VALUES else REDACTION_MASK
+
+
+def _redact_uri(uri: Any) -> Any:
+    """
+    Mask the credentials of a SQLAlchemy URI, keeping the rest readable.
+
+    The username, the password and every query value are masked. A URI whose
+    parse is ambiguous (an ``@`` after the authority, or more than one ``@`` in
+    it, as when a password holds an unencoded ``@``, ``/`` or ``?``) is masked
+    whole, as is anything that cannot be parsed or is not a string. Only ``None``
+    and the empty string, which hold no URI, are returned as they are.
+    """
+    if uri is None or (isinstance(uri, str) and not uri):
+        return uri
+    if not isinstance(uri, str):
+        return REDACTION_MASK
+    # pylint: disable=import-outside-toplevel
+    from superset.databases.utils import make_url_safe
+
+    try:
+        _, separator, rest = uri.partition("://")
+        if not separator:
+            return REDACTION_MASK
+        authority_end = next(
+            (index for index, char in enumerate(rest) if char in "/?#"), len(rest)
+        )
+        if "@" in rest[authority_end:] or rest[:authority_end].count("@") > 1:
+            return REDACTION_MASK
+        url = make_url_safe(uri)
+        if url.username:
+            url = url.set(username=REDACTION_MASK)
+        if url.password:
+            url = url.set(password=REDACTION_MASK)
+        if url.query:
+            url = url.set(query=dict.fromkeys(url.query, REDACTION_MASK))
+        return url.render_as_string(hide_password=False)
+    except Exception:  # pylint: disable=broad-except
+        return REDACTION_MASK  # the exception could quote the URI, so it isn't logged
+
+
+def _redact_json_string(value: Any, *, all_leaves: bool, depth: int = 0) -> Any:
+    """
+    Mask the secrets in a JSON-string field such as ``extra``.
+
+    With ``all_leaves`` every value is masked and the keys are kept, otherwise
+    sensitive keys and ``connect_args`` are masked. Text stays text and an object
+    stays an object. A value that does not parse, or is not a JSON object, is masked
+    whole.
+    """
+    if value in _EMPTY_VALUES:
+        return value
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except Exception:  # pylint: disable=broad-except
+            return REDACTION_MASK
+    if not isinstance(parsed, dict):
+        return REDACTION_MASK
+    redacted = (
+        _mask_leaves(parsed, depth) if all_leaves else _redact_value(parsed, depth)
+    )
+    if not isinstance(redacted, dict):
+        return REDACTION_MASK  # past the depth limit the whole object is masked
+    return json.dumps(redacted) if isinstance(value, str) else redacted
+
+
+def _redact_json_text(value: Any, depth: int) -> Any:
+    """
+    Redact a field that holds a JSON object or the text of one.
+
+    An object keeps its shape. Text is parsed and redacted like ``extra``, and text
+    that does not parse to an object (an edit in progress, say) is masked whole.
+    """
+    if value in _EMPTY_VALUES:
+        return value
+    if isinstance(value, (dict, list, tuple)):
+        return _redact_value(value, depth)
+    return _redact_json_string(value, all_leaves=False, depth=depth)
+
+
+def _redact_events_field(value: Any, depth: int) -> Any:
+    """
+    Redact an ``events`` field that is logged as it is, not exploded into records.
+
+    JSON text, UTF-8 ``bytes`` or ``bytearray``, a list of objects or an object is
+    redacted by key. Text stays text, and a list or an object keeps its type. Bytes
+    and bytearray are decoded, so they come back as JSON text (``str``), not as bytes.
+    Anything else, text that does not parse and a list that holds more than objects
+    included, is masked whole.
+    """
+    if value in _EMPTY_VALUES:
+        return value
+    parsed = value
+    try:
+        if isinstance(parsed, (bytes, bytearray)):
+            parsed = bytes(parsed).decode("utf-8")
+        if isinstance(parsed, str):
+            parsed = json.loads(parsed)
+    except Exception:  # pylint: disable=broad-except
+        return REDACTION_MASK
+    is_batch = isinstance(parsed, list) and all(isinstance(e, dict) for e in parsed)
+    if not (is_batch or isinstance(parsed, dict)):
+        return REDACTION_MASK
+    redacted = _redact_value(parsed, depth)
+    if not isinstance(redacted, (list, dict)):
+        return REDACTION_MASK  # past the depth limit the whole value is masked
+    is_text = isinstance(value, (str, bytes, bytearray))
+    return json.dumps(redacted) if is_text else redacted
+
+
+def _redact_parameters(parameters: Any, depth: int = 0) -> Any:
+    """
+    Mask a database form's ``parameters``, whose values build the connection URI.
+
+    The username and every ``query`` value are masked along with the sensitive
+    keys. Anything that is not a dict (a form-encoded string, say) is masked whole.
+    """
+    if parameters in _EMPTY_VALUES:
+        return parameters
+    if not isinstance(parameters, dict):
+        return REDACTION_MASK
+    redacted = _redact_value(parameters, depth)
+    if not isinstance(redacted, dict):
+        return REDACTION_MASK  # past the depth limit the whole object is masked
+    for key, item in redacted.items():
+        if isinstance(key, str) and key.lower() == "username":
+            if item not in _EMPTY_VALUES:
+                redacted[key] = REDACTION_MASK
+    query = parameters.get("query")
+    if isinstance(query, dict):
+        redacted["query"] = dict.fromkeys(query, REDACTION_MASK)
+    elif query:
+        redacted["query"] = REDACTION_MASK
+    return redacted
+
+
+def _redact_field(name: Any, item: Any, depth: int) -> Any:
+    """Redact one dict entry; ``name`` is the lower-cased key."""
+    if name == "sqlalchemy_uri":
+        return _redact_uri(item)
+    if name == "parameters":
+        return _redact_parameters(item, depth)
+    if name == "extra":
+        return _redact_json_string(item, all_leaves=False, depth=depth)
+    if name in _ENCRYPTED_JSON_KEYS:
+        return _redact_json_string(item, all_leaves=True, depth=depth)
+    if name in _JSON_TEXT_KEYS:
+        return _redact_json_text(item, depth)
+    if name == "events":
+        return _redact_events_field(item, depth)
+    if name == "connect_args" and item not in _EMPTY_VALUES:
+        return _mask_leaves(item, depth)
+    if name in SENSITIVE_PAYLOAD_KEYS and item not in _EMPTY_VALUES:
+        return REDACTION_MASK
+    return _redact_value(item, depth)
+
+
+def _redact_value(value: Any, depth: int) -> Any:
+    if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
+        return REDACTION_MASK
+    if isinstance(value, dict):
+        return {
+            key: _redact_field(
+                key.lower() if isinstance(key, str) else key, item, depth + 1
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_value(item, depth + 1) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item, depth + 1) for item in value)
+    return value
+
+
+def redact_request_payload(value: Any) -> Any:
+    """
+    Return a copy of ``value`` with its secrets masked, leaving the input as is.
+
+    Values under a ``SENSITIVE_PAYLOAD_KEYS`` key are masked whole at any depth,
+    and containers nested deeper than ``_MAX_REDACTION_DEPTH`` are masked whole.
+    ``sqlalchemy_uri``, ``parameters``, ``extra``, ``encrypted_extra``,
+    ``masked_encrypted_extra`` and ``connect_args`` follow their own rules, see
+    the helpers above.
+    """
+    return _redact_value(value, 0)
+
+
+def _coerce_database_id(value: Any) -> int | None:
+    """
+    The integer a request's ``database_id`` stands for, otherwise ``None``.
+
+    The value is read by the same ``fields.Integer`` the endpoints' schemas use, so
+    the logger sees the id the command gets, whatever the field accepts (``"007"``,
+    ``7.5``, ``" 7 "``) and ``None`` for what it rejects. A request-supplied value is
+    never passed on as it came, only the integer read from it.
+    """
+    try:
+        coerced = _DATABASE_ID_FIELD.deserialize(value)
+    except Exception:  # pylint: disable=broad-except
+        return None
+    return coerced if isinstance(coerced, int) else None
+
+
+def _fallback_identifiers(
+    payload: dict[str, Any],
+    object_ref: str | None,
+    dashboard_id: int | None,
+    slice_id: int | None,
+) -> list[dict[str, Any]]:
+    """
+    The only values logged when redaction fails.
+
+    Nothing request-derived is copied as is: the path and URL rule are read from
+    the request itself, ids must be plain integers, and ``object_ref`` and
+    ``engine`` must be short strings of identifier characters. Everything else,
+    and every container, is dropped.
+    """
+    record: dict[str, Any] = {}
+    if request:
+        record["path"] = request.path
+        url_rule = str(request.url_rule)
+        if url_rule != request.path:
+            record["url_rule"] = url_rule
+    if isinstance(object_ref, str) and _SAFE_OBJECT_REF.fullmatch(object_ref):
+        record["object_ref"] = object_ref
+    for key, value in (
+        ("dashboard_id", dashboard_id),
+        ("slice_id", slice_id),
+        ("database_id", _coerce_database_id(payload.get("database_id"))),
+    ):
+        if value:
+            record[key] = value
+    engine = payload.get("engine")
+    if isinstance(engine, str) and _SAFE_IDENTIFIER.fullmatch(engine):
+        record["engine"] = engine
+    return [record]
+
+
+def _decode_event_batch(raw: Any) -> list[dict[str, Any]] | None:
+    """
+    The events of a batch: JSON text (UTF-8 ``bytes`` included) or a list of objects.
+    Anything else, and bytes that are not UTF-8, is ``None``.
+    """
+    try:
+        if isinstance(raw, (bytes, bytearray)):
+            raw = bytes(raw).decode("utf-8")
+        events = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:  # pylint: disable=broad-except
+        return None
+    if isinstance(events, list) and all(isinstance(event, dict) for event in events):
+        return events
+    return None
+
+
+# The request fields that may be exploded into one record per event. The client
+# posts its events as ``events``; a request cannot make another field a batch.
+_EXPLODABLE_FIELDS = frozenset({"events"})
+
+
+def _select_records(
+    payload: dict[str, Any],
+    form_data: dict[str, Any],
+    fallback: Callable[[], list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]]:
+    """
+    The records to log, and the payload and form data the curated arguments are
+    taken from.
+
+    Without an ``explode`` key the payload itself is logged. A key that is present
+    must hold the name of an approved batch field the request has, whose value
+    decodes to a list of objects, and those events are the records, with the batch
+    field left out of the curated inputs. Any other value, ``None`` and the empty
+    string included, and a batch that cannot be decoded, is rejected: nothing of the
+    payload is logged but the validated identifiers of the request, and the curated
+    arguments are taken from empty inputs, so a rejected batch reaches no argument.
+    """
+    if "explode" not in payload:
+        return [payload], (payload, form_data)
+    explode_by = payload["explode"]
+    if (
+        isinstance(explode_by, str)
+        and explode_by in _EXPLODABLE_FIELDS
+        and explode_by in payload
+    ):
+        events = _decode_event_batch(payload[explode_by])
+        if events is not None:
+            # The batch is the records, so its raw text is not curated output too.
+            without_batch = {k: v for k, v in payload.items() if k != explode_by}
+            return events, (without_batch, form_data)
+    return fallback(), ({}, {})
+
+
+def _redact_log_value(value: Any, fallback: Callable[[], Any]) -> Any:
+    """Redact ``value``; if redaction itself fails, return ``fallback()``."""
+    try:
+        return redact_request_payload(value)
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Event log payload could not be redacted; logging identifiers")
+        return fallback()
+
+
 def collect_request_payload(include_request_data: bool = True) -> dict[str, Any]:
     """Collect log payload identifiable from request context"""
     if not request:
@@ -199,7 +595,9 @@ def get_logger_from_status(
 
 
 class AbstractEventLogger(ABC):
-    # Parameters that are passed under the `curated_payload` arg to the log method
+    # Parameters that are passed under the `curated_payload` arg to the log method.
+    # The ``events`` batch of an ``explode=events`` request is not one of them: its
+    # events are the ``records``, and a logger that needs them reads ``records``.
     curated_payload_params = {
         "force",
         "standalone",
@@ -326,7 +724,9 @@ class AbstractEventLogger(ABC):
 
         dashboard_id = to_int(payload.get("dashboard_id"))
 
-        database_params = {"database_id": payload.get("database_id")}
+        database_params: dict[str, Any] = {
+            "database_id": _coerce_database_id(payload.get("database_id"))
+        }
         if database and type(database).__name__ == "Database":
             database_params = {
                 "database_id": database.id,
@@ -357,12 +757,13 @@ class AbstractEventLogger(ABC):
         if log_to_statsd:
             stats_logger_manager.instance.incr(action)
 
-        try:
-            # bulk insert
-            explode_by = payload.get("explode")
-            records = json.loads(payload.get(explode_by))  # type: ignore
-        except Exception:  # pylint: disable=broad-except
-            records = [payload]
+        def fallback() -> list[dict[str, Any]]:
+            return _fallback_identifiers(payload, object_ref, dashboard_id, slice_id)
+
+        records, (curated_source, curated_form_source) = _select_records(
+            payload, form_data, fallback
+        )
+        records = _redact_log_value(records, fallback)
 
         self.log(
             user_id,
@@ -372,8 +773,12 @@ class AbstractEventLogger(ABC):
             slice_id=slice_id,
             duration_ms=duration_ms,
             referrer=referrer,
-            curated_payload=self.curate_payload(payload),
-            curated_form_data=self.curate_form_data(form_data),
+            curated_payload=_redact_log_value(
+                self.curate_payload(curated_source), dict
+            ),
+            curated_form_data=_redact_log_value(
+                self.curate_form_data(curated_form_source), dict
+            ),
             **extra_object_ids,
             **database_params,
         )
