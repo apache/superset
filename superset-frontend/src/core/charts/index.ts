@@ -135,6 +135,39 @@ function* expandedControls(
  * A label can be a node or a function for a dynamic control; only a plain
  * string survives, because only a string can be put in a sentence.
  */
+/**
+ * A control's label as a plain string, or `undefined` where there is none.
+ *
+ * Reading `typeof label === 'string'` alone is not enough, and is becoming
+ * less so. A label may be written `() => t('Foo')`, which is the form
+ * `ControlPanelConfig` now asks for -- an eager `t()` resolves against the
+ * fallback language at module load -- and `i18n-strings/no-eager-t-in-config`
+ * autofixes the eager form into it. That rule is warn-only today against a
+ * large backlog and is intended to become an error, so treating the lazy
+ * form as "not a label" would quietly empty this map as the migration
+ * proceeds, with nothing raised and nothing failing.
+ *
+ * Called the way `ControlPanelsContainer` calls it, and given an empty state
+ * rather than none: a label that reads `state.form_data?.orientation` throws
+ * on `undefined` and answers for the default orientation on `{}`. A label
+ * that needs more than that, or returns a node rather than a string, is left
+ * out as before, and the caller shows the raw control name.
+ */
+function plainLabel(label: unknown): string | undefined {
+  if (typeof label === 'string') {
+    return label;
+  }
+  if (typeof label !== 'function') {
+    return undefined;
+  }
+  try {
+    const resolved = (label as (...args: unknown[]) => unknown)({});
+    return typeof resolved === 'string' ? resolved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function controlLabels(vizType: string): Record<string, string> {
   if (!vizType) {
     return {};
@@ -142,8 +175,9 @@ function controlLabels(vizType: string): Record<string, string> {
   try {
     const labels: Record<string, string> = {};
     for (const { name, config } of expandedControls(vizType)) {
-      if (typeof config.label === 'string') {
-        labels[name] = config.label;
+      const label = plainLabel(config.label);
+      if (label) {
+        labels[name] = label;
       }
     }
     return labels;
