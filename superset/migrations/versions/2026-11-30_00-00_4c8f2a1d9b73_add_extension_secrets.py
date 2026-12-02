@@ -27,7 +27,9 @@ from uuid import uuid4
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy_utils import UUIDType
+from sqlalchemy_utils.types.json import JSONType
 
+from superset.extensions import encrypted_field_factory
 from superset.migrations.shared.utils import create_table, drop_table
 
 revision = "4c8f2a1d9b73"
@@ -81,7 +83,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("type", sa.String(255), nullable=False),
-        sa.Column("configuration", sa.Text, nullable=False),
+        sa.Column(
+            "configuration", encrypted_field_factory.create(JSONType), nullable=False
+        ),
         sa.Column("generation", UUIDType(binary=True), nullable=False),
         sa.Column("target_uuid", UUIDType(binary=True)),
         sa.Column("base_generation", UUIDType(binary=True)),
@@ -98,7 +102,7 @@ def upgrade() -> None:
             sa.ForeignKey("ab_user.id", ondelete="CASCADE"),
             nullable=False,
         ),
-        sa.Column("payload", sa.Text, nullable=False),
+        sa.Column("payload", encrypted_field_factory.create(JSONType), nullable=False),
         sa.Column("expires_on", sa.DateTime, nullable=False),
         *_audit_columns(),
     )
