@@ -19,6 +19,7 @@ from unittest.mock import patch
 from uuid import uuid3
 
 import pytest
+from flask.testing import FlaskClient
 from flask_appbuilder.security.sqla.models import User  # noqa: F401
 from sqlalchemy.orm import Session  # noqa: F401
 
@@ -174,7 +175,7 @@ def test_get_access_denied_keeps_generic_message(
 
 
 def _set_dashboard_archived(dashboard_id: int, archived: bool) -> None:
-    dashboard = (
+    dashboard: Dashboard = (
         db.session.query(Dashboard)
         .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
         .filter(Dashboard.id == dashboard_id)
@@ -188,13 +189,16 @@ def _set_dashboard_archived(dashboard_id: int, archived: bool) -> None:
 
 
 def test_get_archived_dashboard_returns_404(
-    standalone_dashboard_id: int, permalink_salt: str, test_client, login_as_admin
+    standalone_dashboard_id: int,
+    permalink_salt: str,
+    test_client: FlaskClient,
+    login_as_admin: None,
 ) -> None:
     """
     A permalink to an archived dashboard is not found rather than a server
     error, and resolves again once the dashboard is restored.
     """
-    key = test_client.post(
+    key: str = test_client.post(
         f"api/v1/dashboard/{standalone_dashboard_id}/permalink", json=STATE
     ).json["key"]
     try:

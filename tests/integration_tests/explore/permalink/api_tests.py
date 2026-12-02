@@ -19,6 +19,7 @@ from typing import Any
 from uuid import uuid3
 
 import pytest
+from flask.testing import FlaskClient
 from sqlalchemy.orm import Session  # noqa: F401
 
 from superset import db
@@ -142,7 +143,7 @@ def test_get(
 
 
 def _set_dataset_archived(dataset_id: int, archived: bool) -> None:
-    dataset = (
+    dataset: SqlaTable = (
         db.session.query(SqlaTable)
         .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {SqlaTable}})
         .filter(SqlaTable.id == dataset_id)
@@ -159,16 +160,16 @@ def test_get_archived_dataset_returns_404(
     chart: Slice,
     form_data: dict[str, Any],
     permalink_salt: str,
-    test_client,
-    login_as_admin,
+    test_client: FlaskClient,
+    login_as_admin: None,
 ) -> None:
     """
     A permalink whose dataset is archived is not found rather than a server
     error, and resolves again once the dataset is restored.
     """
-    dataset_id = chart.datasource_id
+    dataset_id: int = chart.datasource_id
     resp = test_client.post("api/v1/explore/permalink", json={"formData": form_data})
-    key = json.loads(resp.data.decode("utf-8"))["key"]
+    key: str = json.loads(resp.data.decode("utf-8"))["key"]
     try:
         _set_dataset_archived(dataset_id, archived=True)
         resp = test_client.get(f"api/v1/explore/permalink/{key}")
