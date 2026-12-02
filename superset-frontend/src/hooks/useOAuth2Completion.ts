@@ -54,10 +54,14 @@ export default function useOAuth2Completion(
       pending = true;
       retryCompletion();
     };
-    const channel =
-      typeof BroadcastChannel !== 'undefined'
-        ? new BroadcastChannel(OAUTH_CHANNEL_NAME)
-        : null;
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel(OAUTH_CHANNEL_NAME);
+      }
+    } catch {
+      // Storage events remain available when browser policy blocks the channel.
+    }
     if (channel) {
       channel.onmessage = event => handleCompletion(event.data);
     }

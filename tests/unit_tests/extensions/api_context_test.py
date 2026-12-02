@@ -122,8 +122,10 @@ def test_extension_api_resolves_principal_after_protect(
     manager.validate_api_key.side_effect = authenticate_api_key
     mocker.patch.object(app, "appbuilder", MagicMock(sm=manager), create=True)
     manifest = create_manifest("acme", "semantic")
+    mocker.patch("superset.extensions.storage.secrets.db")
+    mocker.patch("superset.extensions.storage.secrets.Session")
     get_secret = mocker.patch(
-        "superset.extensions.storage.secrets.ExtensionStorageDAO.get_decoded_value",
+        "superset.extensions.storage.secrets.decode_secret",
         return_value="personal-token",
     )
 
@@ -153,11 +155,12 @@ def test_extension_api_resolves_principal_after_protect(
         assert response.status_code == 401
         get_secret.assert_not_called()
     else:
-        from superset_core.extensions.storage.models import StorageStore
+        from superset.extensions.storage.secrets import SecretScope
 
         assert response.status_code == 200
         assert response.json == {"user_id": 42}
-        get_secret.assert_called_once_with(
-            "acme.semantic", "token", user_fk=42, store=StorageStore.SECRETS
+        get_secret.assert_called_once()
+        assert get_secret.call_args.args[1] == SecretScope(
+            "acme.semantic", 42, "extension", "extension"
         )
     assert get_current_extension_context() is None
