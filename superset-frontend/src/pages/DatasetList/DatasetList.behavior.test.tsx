@@ -376,9 +376,13 @@ test('a late impact answer for another view is ignored', async () => {
     },
   });
   mockDatasetListEndpoints({ result: [first, second], count: 2 });
-  fetchMock.get('glob:*/api/v1/semantic_view/98/related_objects', impact(1), {
-    delay: 300,
+  let answerFirst: () => void = () => {};
+  const firstAnswer = new Promise<void>(resolve => {
+    answerFirst = resolve;
   });
+  fetchMock.get('glob:*/api/v1/semantic_view/98/related_objects', () =>
+    firstAnswer.then(() => impact(1)),
+  );
   fetchMock.get('glob:*/api/v1/semantic_view/99/related_objects', impact(0));
   renderDatasetList(mockAdminUser, {
     addDangerToast: jest.fn(),
@@ -395,7 +399,10 @@ test('a late impact answer for another view is ignored', async () => {
   await userEvent.click(deletes[1]);
   const modal = await screen.findByRole('dialog');
   await within(modal).findByText(/will show an error until it is restored/);
-  await new Promise(resolve => setTimeout(resolve, 400));
+  await act(async () => {
+    answerFirst();
+    await fetchMock.callHistory.flush(true);
+  });
 
   expect(modal).not.toHaveTextContent('An alert or report uses this');
   expect(within(modal).getByRole('button', { name: 'Archive' })).toBeEnabled();
