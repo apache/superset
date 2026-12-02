@@ -488,10 +488,10 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 33,
-      "description_chars": 1568,
+      "description_chars": 1976,
       "entry_bytes": {
-        "structured": 14062,
-        "text_only": 4396
+        "structured": 14491,
+        "text_only": 4825
       },
       "input_schema_bytes": 2522,
       "output_schema_bytes": 9650

@@ -352,6 +352,89 @@ a plugin that throws while drawing is contained to the chart's area.
 Pass a stable `formData`: the component queries again whenever its identity
 changes. It queries as an unsaved chart and does not save, cache against a
 saved chart, apply any surrounding page's filters, or return the rows.
+### Deferred writes
+
+An extension may stand between a save and the asset it would change -- a
+four-eyes review, a scheduled publish, an external approval system -- and
+answer `202 Accepted` with the write recorded rather than performed. The
+`deferredWrites` namespace is how the host says so without knowing which
+extension did it, or whether one is installed at all.
+
+Reading one, at a save site:
+
+```ts
+import { deferredWrites } from '@apache-superset/core';
+
+// `read` takes the parsed body together with its response. A bare `Response`
+// always reads as applied: the marker is in a body that has not been read.
+const deferred = deferredWrites.read({ json: await response.json(), response });
+if (deferred) {
+  // `message` is written by whoever deferred the write, because only they
+  // know what happens next. Show it; do not compose your own.
+  toast(deferred.message);
+  return;
+}
+```
+
+Announcing one, so other surfaces hear about it:
+
+```ts
+deferredWrites.announce(deferred);
+
+const subscription = deferredWrites.onDidDefer(write => {
+  // a write was accepted and not applied
+});
+
+// and, when you are done listening
+subscription.dispose();
+```
+
+Registering an oracle returns a `Disposable` too. Only one may be registered
+at a time, so an extension that reloads has to withdraw the old one or its
+second registration is refused:
+
+```ts
+const oracle = deferredWrites.registerOracle({
+  wouldDefer: async (assetType, assetIds) =>
+    Object.fromEntries(assetIds.map(id => [String(id), false])),
+});
+
+// on teardown
+oracle.dispose();
+```
+
+An extension that holds writes also answers questions about them in advance,
+by registering an oracle. `wouldDefer` asks whether a write would be held,
+`mayProceed` whether an action may go ahead, and `heldVersion` what to show
+instead of the live asset. With nothing registered every answer is the
+permissive one, so a deployment without such an extension behaves exactly as
+it does today.
+
+**This is a contract, not a feature.** Nothing in core calls these yet: the
+host declares them so an extension has something to answer, and the save
+sites that would ask come later. An extension can register an oracle today
+and nothing will consult it.
+
+A `202` alone does not mean a write was held. Superset already answers `202`
+for ordinary asynchronous work — a queued permission sync, global async
+chart data, screenshots, thumbnails, async SQL Lab — where the work is
+running and its result is coming. A held write says so in its body:
+
+```json
+{ "deferred": true, "message": "Held for review." }
+```
+
+`id` and `count` are optional alongside those two: `id` identifies whatever is
+now holding the write, and is offered to the host as `reference.id` for a
+link; `count` says how many writes one response deferred, as a bulk delete
+does. Anything else in the body is ignored.
+
+`deferred: true` is what `read` and `isDeferredWrite` look for. Without it
+the response is read as a result, which is the right reading for every other
+`202` Superset sends.
+
+Deliberately not called "review". Review is one reason a write is held; the
+contract is about the outcome, not the motive.
 
 ### Pages
 
