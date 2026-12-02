@@ -190,6 +190,7 @@ class TestDatasourceApi(SupersetTestCase):
         datasource.uid = "semantic_view__5"
         datasource.metadata_generation = "generation-1"
         datasource.cache_timeout = 300
+        datasource.advisory_dimension_names.side_effect = lambda names, _grains: names
         datasource.get_compatible_metrics.return_value = ["bookings"]
         datasource.get_compatible_dimension_metadata.return_value = {
             Dimension(id="country", name="country", type=pa.string())
@@ -317,6 +318,9 @@ class TestDatasourceApi(SupersetTestCase):
                 datasource.uid = "semantic_view__5"
                 datasource.metadata_generation = "generation-1"
                 datasource.cache_timeout = 300
+                datasource.advisory_dimension_names.side_effect = (
+                    lambda names, _grains: names
+                )
                 datasource.get_compatible_metrics.return_value = ["bookings"]
                 datasource.get_compatible_dimension_metadata.return_value = (
                     {Dimension(id="country", name="country", type=pa.string())}
