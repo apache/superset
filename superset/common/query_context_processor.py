@@ -282,7 +282,7 @@ def _apply_time_range(
                 time_column,
             )
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
-            time_range, extras=query_object.extras
+            time_range, query_object.time_shift, query_object.extras
         )
 
 
@@ -292,7 +292,8 @@ def _apply_interval_overlap(
     """Filter an Interval source query on overlap with its ``time_range``.
 
     Each bound becomes a one-sided TEMPORAL_RANGE filter, so the source
-    dataset's own date handling and the query's ``time_shift`` still apply.
+    dataset's own date handling still applies. The bounds are left unshifted
+    because the query's ``time_shift`` is applied when each filter is rendered.
     ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
     on the start column does not drop the intervals again.
     """

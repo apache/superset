@@ -3521,6 +3521,16 @@ def test_get_viz_annotation_data_applies_explicit_time_range(app_context: Any) -
     assert source.to_dttm == datetime(2006, 1, 1)
 
 
+def test_get_viz_annotation_data_shifts_legacy_bounds(app_context: Any) -> None:
+    """The source's ``time_shift`` moves the legacy ``from_dttm``/``to_dttm``."""
+    source: QueryObject = _source_query()
+    source.time_shift = "1 year ago"
+    _run_layer({"overrides": {"time_range": None}}, [source], _host_query())
+    assert source.filter[0]["val"] == HOST_RANGE
+    assert source.from_dttm == datetime(2003, 1, 1)
+    assert source.to_dttm == datetime(2004, 1, 1)
+
+
 def test_get_viz_annotation_data_without_overrides_keeps_source(
     app_context: Any,
 ) -> None:
@@ -3592,6 +3602,9 @@ def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
     """An Interval layer keeps intervals that start before the range and end in it."""
     source: QueryObject = _source_query()
     source.from_dttm = datetime(2000, 1, 1)
+    # The shift is applied when each filter is rendered, so the bounds the
+    # filters carry stay unshifted.
+    source.time_shift = "1 year ago"
     _run_layer(
         {
             "annotationType": "INTERVAL",
