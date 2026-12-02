@@ -237,6 +237,29 @@ def is_extension_resource(resource: str) -> bool:
     return resource in _extension_resources or resource in _persisted()
 
 
+def refresh_recorded_resources() -> None:
+    """Drop the cached copy of the durable record, so the next read is fresh.
+
+    The cache is filled once per process and never expires. That is right on
+    the registration path -- a process knows what it registered -- and wrong
+    for role sync.
+
+    `superset init` classifies the permissions of every extension on the
+    deployment, not only the ones this process loaded. During a rolling
+    deploy, process A can cache the record while loading one extension,
+    process B then register another and record it, and A's role sync see
+    B's permission view in the metadata database while reading a copy of the
+    record taken before B wrote to it. A would not recognise B's resource
+    and would hand its permissions to stock Gamma and Alpha -- the widening
+    this module exists to prevent, arrived at from the other direction.
+
+    Only the cache is dropped. `_extension_resources` is what this process
+    registered itself, and is still true.
+    """
+    global _persisted_cache  # pylint: disable=global-statement
+    _persisted_cache = None
+
+
 def clear_extension_resources() -> None:
     """Forget every recorded resource. For tests, which share a process.
 

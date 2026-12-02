@@ -3884,6 +3884,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         logger.info("Syncing role definition")
 
+        # Read the extension record afresh before classifying anything. It is
+        # cached for the life of a process, and role sync here decides the
+        # grants for every extension on the deployment -- including one that
+        # a different process registered after this one took its copy. A
+        # stale copy would not recognise that resource and would grant its
+        # permissions to the stock roles.
+        # Imported here for the cycle `_is_extension_owned_resource` notes.
+        from superset.extensions.permissions import (  # pylint: disable=import-outside-toplevel
+            refresh_recorded_resources,
+        )
+
+        refresh_recorded_resources()
+
         self.create_custom_permissions()
 
         pvms = [

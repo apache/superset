@@ -625,3 +625,40 @@ def test_the_other_roles_role_sync_builds_do_not_pick_up_the_resource():
         assert manager._is_public_pvm(pvm) is False  # noqa: SLF001
         # Admin is the role the classification routes them to.
         assert manager._is_admin_pvm(pvm) is True  # noqa: SLF001
+
+
+def test_role_sync_rereads_a_resource_another_process_recorded() -> None:
+    """A rolling deploy: two processes, one record, one stale cache.
+
+    Process A caches the record while loading its own extension. Process B
+    then registers another extension and records it. A's `superset init`
+    sees B's permission view -- it is in the metadata database -- but would
+    read its own copy of the record, taken before B wrote. Not recognising
+    B's resource, it would hand those permissions to stock Gamma and Alpha.
+
+    `sync_role_definitions` therefore drops the cache before classifying.
+    Here that is exercised directly on the module: the cache is primed, the
+    record is changed underneath it as another process would, and the
+    refresh is what makes the new name visible.
+    """
+    # A loads its own extension and caches the record as a side effect.
+    permissions.register_extension_resource("AcmeThing")
+    assert permissions.is_extension_resource("AcmeThing") is True
+    assert permissions.is_extension_resource("OtherThing") is False
+
+    # B, in another process, records its own resource against the same store.
+    stored = get_shared_value(SharedKey.EXTENSION_RESOURCES) or []
+    upsert_shared_value(
+        SharedKey.EXTENSION_RESOURCES,
+        sorted({*stored, "OtherThing"}),
+    )
+
+    # A still cannot see it: the copy it holds predates B's write.
+    assert permissions.is_extension_resource("OtherThing") is False
+
+    permissions.refresh_recorded_resources()
+
+    assert permissions.is_extension_resource("OtherThing") is True
+    # A's own registration survives the refresh -- it is this process's, not
+    # something read from the record.
+    assert permissions.is_extension_resource("AcmeThing") is True
