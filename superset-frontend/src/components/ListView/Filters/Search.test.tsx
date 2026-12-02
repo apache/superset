@@ -272,3 +272,26 @@ test('does not take focus by default', async () => {
     screen.getByRole('textbox', { name: 'Search Header' }),
   ).not.toHaveFocus();
 });
+
+test('a numeric input keeps digits only and submits them', async () => {
+  setup({ numeric: true });
+  const input = screen.getByRole('textbox', { name: 'Search Header' });
+  expect(input).toHaveAttribute('inputmode', 'numeric');
+
+  await userEvent.type(input, 'id 4x2{Enter}');
+
+  expect(input).toHaveValue('42');
+  expect(mockOnSubmit).toHaveBeenCalledTimes(1);
+  expect(mockOnSubmit).toHaveBeenCalledWith('42');
+});
+
+test('a numeric input submits nothing for text without digits', async () => {
+  setup({ numeric: true });
+  const input = screen.getByRole('textbox', { name: 'Search Header' });
+
+  await userEvent.type(input, 'demo_view{Enter}');
+  fireEvent.blur(input);
+
+  expect(input).toHaveValue('');
+  expect(mockOnSubmit).not.toHaveBeenCalled();
+});

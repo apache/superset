@@ -48,6 +48,7 @@ interface SearchHeaderProps extends BaseFilter {
   autoComplete?: string;
   placeholder?: string;
   autoFocus?: boolean;
+  numeric?: boolean;
 }
 
 function SearchFilter(
@@ -60,6 +61,7 @@ function SearchFilter(
     autoComplete = 'off',
     placeholder,
     autoFocus,
+    numeric,
   }: SearchHeaderProps,
   ref: RefObject<FilterHandler>,
 ) {
@@ -84,8 +86,13 @@ function SearchFilter(
     }
   };
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    setValue(e.currentTarget.value);
-    if (e.currentTarget.value === '') {
+    // An integer column cannot match text: the API would read it as "no
+    // value" and list the rows where the column is empty.
+    const next = numeric
+      ? e.currentTarget.value.replace(/\D/g, '')
+      : e.currentTarget.value;
+    setValue(next);
+    if (next === '' && value !== '') {
       onSubmit('');
     }
   };
@@ -115,6 +122,7 @@ function SearchFilter(
         aria-label={Header}
         placeholder={placeholder ?? t('Type a value')}
         autoComplete={autoComplete}
+        inputMode={numeric ? 'numeric' : undefined}
         ref={inputRef}
         name={name}
         value={value}

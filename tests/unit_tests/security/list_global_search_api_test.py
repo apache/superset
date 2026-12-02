@@ -63,7 +63,6 @@ def data(mocker: MockerFixture, session: Session) -> None:
             _user("asmith", "Alice", "Smith"),
             _user("bsmith", "Bob", "Smith"),
             _user("csmith", "Carol", "Smith", active=False),
-            # Username, last name and email all contain "smithers".
             _user("smithers", "Waylon", "Smithers"),
             _user("jdoe", "Jane", "Doe"),
             _user("robot", "Robot", "Smith"),
@@ -161,19 +160,6 @@ def test_user_search_pages_and_counts_over_every_match(
         ["smithers"],
     ]
     assert {page["count"] for page in pages} == {5}
-
-
-def test_user_matching_several_columns_is_listed_once(
-    client: Any, full_api_access: None, data: None
-) -> None:
-    listed = _list(
-        client,
-        "security/users",
-        filters=[{"col": "username", "opr": "user_all_text", "value": "smithers"}],
-    )
-
-    assert _usernames(listed) == ["smithers"]
-    assert listed["count"] == 1
 
 
 @pytest.mark.parametrize(

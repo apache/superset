@@ -108,6 +108,30 @@ test('a field pill filters on its own field', async () => {
   );
 });
 
+test('an integer field pill never sends text to the API', async () => {
+  renderActionLog();
+  await screen.findByText('action 0');
+
+  await userEvent.click(
+    within(screen.getByTestId('filters-select')).getByRole('button', {
+      name: 'Dashboard Id',
+    }),
+  );
+  const input = await screen.findByRole('textbox', { name: 'Dashboard Id' });
+  await userEvent.type(input, 'demo_view{Enter}');
+  expect(input).toHaveValue('');
+
+  await userEvent.type(input, 'id 7{Enter}');
+  await waitFor(() =>
+    expect(
+      requestedUrls().some(url =>
+        url.includes("filters:!((col:dashboard_id,opr:eq,value:'7'))"),
+      ),
+    ).toBe(true),
+  );
+  expect(requestedUrls().filter(url => url.includes('demo_view'))).toEqual([]);
+});
+
 test('User column is not sortable and never sends order_column=user', async () => {
   renderActionLog();
   await screen.findByText('action 0');

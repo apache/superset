@@ -181,6 +181,7 @@ function UIFilters(
       popupStyle,
       dateFilterValueType,
       placeholder,
+      numeric,
     } = filters[index];
     const initialValue = internalFilters?.[index]?.value;
     if (input === 'select') {
@@ -292,6 +293,7 @@ function UIFilters(
                 placeholder={placeholder}
                 onSubmit={submitText}
                 autoComplete={autoComplete}
+                numeric={numeric}
                 autoFocus
               />
             </FilterPopoverContent>

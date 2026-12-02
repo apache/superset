@@ -104,6 +104,7 @@ function ActionLogList() {
         id: 'dashboard_id',
         input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
       {
         Header: t('Slice Id'),
@@ -111,6 +112,7 @@ function ActionLogList() {
         id: 'slice_id',
         input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
       {
         Header: t('Action'),
@@ -147,6 +149,7 @@ function ActionLogList() {
         id: 'duration_ms',
         input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
     ],
     [],

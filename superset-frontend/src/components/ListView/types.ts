@@ -55,7 +55,8 @@ export interface ListViewFilter {
    *   API resolves to a server-defined set of columns, and name those columns
    *   in `toolTipDescription`. Any further `search` filter renders like `text`.
    * - `text`: a free-text condition on a single field, rendered as a pill
-   *   labelled with `Header` that opens a text input.
+   *   labelled with `Header` that opens a text input. Set `numeric` when the
+   *   field is an integer column, so the input takes digits only.
    * - `select`, `datetime_range`, `numerical_range`: pills opening an option
    *   list, a date range picker or a min/max pair.
    */
@@ -86,6 +87,7 @@ export interface ListViewFilter {
   autoComplete?: string;
   inputName?: string;
   placeholder?: string;
+  numeric?: boolean;
 }
 
 export type ListViewFilters = ListViewFilter[];

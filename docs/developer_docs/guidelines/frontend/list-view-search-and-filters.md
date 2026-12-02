@@ -95,7 +95,7 @@ const filters: ListViewFilters = [
 ```
 
 - `input: 'search'` is the global search box. Use at most one per page, with an all-text operator. The bar hides its label to stay compact, so `Header` becomes the input's accessible name, `placeholder` says what is being searched (keep it short: the box is 176px wide), and `toolTipDescription` lists the columns in an info icon inside the box.
-- `input: 'text'` is a free-text condition on a single field, rendered as a pill labelled with `Header`. Use it for fields that should not be part of the global search, such as IDs.
+- `input: 'text'` is a free-text condition on a single field, rendered as a pill labelled with `Header`. Use it for fields that should not be part of the global search, such as IDs. Add `numeric: true` when the field is an integer column: the input then takes digits only, because the API reads any other text as "no value" and returns the rows where the column is empty.
 - `input: 'select'`, `'datetime_range'` and `'numerical_range'` are the other field pills.
 
 The filter bar always places the global search first, whatever the declaration order. If a page declares a second `search` filter, it is rendered as a pill rather than dropped.

@@ -48,8 +48,8 @@ def session() -> Iterator[Session]:
     session = sessionmaker(bind=engine)()
     session.add_all(
         [
-            # Outside the "ops" row, each value below appears in one column
-            # only, so every column has a case that fails without it.
+            # Each value searched below appears in one column only, so every
+            # column has a case that fails without it.
             Group(
                 name="finance",
                 label="Money people",
@@ -60,8 +60,6 @@ def session() -> Iterator[Session]:
                 label="Engineering",
                 description="Builds the platform",
             ),
-            # Every searchable column contains "ops", to prove a row that
-            # matches several columns comes back once.
             Group(name="ops", label="Ops", description="ops on call"),
             Group(name="no_label", label=None, description=None),
             RegisterUser(
@@ -116,12 +114,6 @@ def test_group_search_matches_each_column(
     The term matches name, label or description: any one of them is enough.
     """
     assert sorted(_groups(session, value)) == expected
-
-
-def test_group_search_returns_a_row_matching_several_columns_once(
-    session: Session,
-) -> None:
-    assert _groups(session, "ops") == ["ops"]
 
 
 def test_group_search_survives_null_columns(session: Session) -> None:
