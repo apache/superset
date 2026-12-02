@@ -777,7 +777,7 @@ def _get_adhoc_filters(
             replaced_time_axis is not None
             and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
             and filter_["col"] == replaced_time_axis
-            and (replace_all_axis_ranges or filter_["val"] == replaced_range)
+            and (replace_all_axis_ranges or filter_.get("val") == replaced_range)
         ):
             continue
         converted = _convert_query_object_filter(
@@ -982,6 +982,17 @@ def _resolve_filter_grain(
     return dimension, raw_value
 
 
+def _require_in_filter_value(raw_value: QueryFilterValues | None) -> None:
+    """
+    Mirror native datasets: a value-less IN / NOT IN must not silently become
+    IS NULL / IS NOT NULL, which would change the result rows.
+    """
+    if raw_value is None:
+        raise QueryObjectValidationError(
+            "Filter value is required for the IN / NOT IN operator."
+        )
+
+
 def _convert_query_object_filter(
     filter_: ValidatedQueryObjectFilterClause,
     all_dimensions: dict[str, Dimension],
@@ -1046,6 +1057,7 @@ def _convert_query_object_filter(
 
     value: FilterValues | frozenset[FilterValues]
     if operator in {Operator.IN, Operator.NOT_IN}:
+        _require_in_filter_value(raw_value)
         # Coerce before deduplicating: equal raw values (0 and False) may differ
         # in validity for the selected dimension's type.
         value = (

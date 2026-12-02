@@ -696,6 +696,52 @@ def test_convert_query_object_filter_is_null_missing_val_key(
     }
 
 
+@pytest.mark.parametrize(
+    "op",
+    [FilterOperator.IN.value, FilterOperator.NOT_IN.value],
+)
+def test_convert_query_object_filter_in_missing_val_raises(
+    mock_datasource: MagicMock, op: str
+) -> None:
+    """
+    A value-less IN / NOT IN must raise (like native datasets) instead of being
+    silently turned into IS NULL / IS NOT NULL.
+    """
+    all_dimensions = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    filter_: ValidatedQueryObjectFilterClause = {"op": op, "col": "region"}
+
+    with pytest.raises(QueryObjectValidationError, match="IN / NOT IN"):
+        _convert_query_object_filter(filter_, all_dimensions)
+
+
+def test_convert_query_object_filter_is_not_null_missing_val_key(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    IS_NOT_NULL clauses may also omit the "val" key without raising.
+    """
+    all_dimensions = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    filter_: ValidatedQueryObjectFilterClause = {
+        "op": FilterOperator.IS_NOT_NULL.value,
+        "col": "region",
+    }
+
+    result = _convert_query_object_filter(filter_, all_dimensions)
+
+    assert result == {
+        Filter(
+            type=PredicateType.WHERE,
+            column=all_dimensions["region"],
+            operator=Operator.IS_NOT_NULL,
+            value=None,
+        )
+    }
+
+
 def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None:
     """
     Test basic filter extraction from query object.
@@ -2870,6 +2916,44 @@ def test_normalize_column_adhoc_valid(mock_datasource: MagicMock) -> None:
 
     result = _normalize_column(adhoc_column, dimension_names)
     assert result == "category"
+
+
+def test_get_filters_from_query_object_temporal_range_missing_val(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    A TEMPORAL_RANGE clause on the time axis without "val" must not raise a
+    KeyError; it is dropped, leaving only the from/to bounds.
+    """
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        from_dttm=datetime(2025, 10, 15),
+        to_dttm=datetime(2025, 10, 22),
+        metrics=["total_sales"],
+        columns=["order_date"],
+        granularity="order_date",
+        filters=[{"op": FilterOperator.TEMPORAL_RANGE.value, "col": "order_date"}],
+    )
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+
+    result = _get_filters_from_query_object(query_object, None, all_dimensions)
+
+    assert result == {
+        Filter(
+            PredicateType.WHERE,
+            all_dimensions["order_date"],
+            Operator.GREATER_THAN_OR_EQUAL,
+            datetime(2025, 10, 15),
+        ),
+        Filter(
+            PredicateType.WHERE,
+            all_dimensions["order_date"],
+            Operator.LESS_THAN,
+            datetime(2025, 10, 22),
+        ),
+    }
 
 
 def test_get_filters_from_query_object_with_filter_clauses(
