@@ -171,6 +171,7 @@ test('posts configuration schema refresh after debounce', async () => {
       jsonPayload: {
         type: 'example',
         configuration: { warehouse: 'wh0' },
+        semantic_layer_uuid: props.semanticLayerUuid,
       },
     });
   });
@@ -183,6 +184,7 @@ test('posts configuration schema refresh after debounce', async () => {
       jsonPayload: {
         type: 'example',
         configuration: { warehouse: 'wh1' },
+        semantic_layer_uuid: props.semanticLayerUuid,
       },
     });
   });
@@ -468,7 +470,7 @@ test('debounces edits without interpreting provider credentials', async () => {
   );
 });
 
-test('passes masked credentials to the provider for edit schema and preserves them on Save', async () => {
+test('identifies the saved connection for edit schema and omits unchanged configuration on Save', async () => {
   const configuration = {
     ...completeCredentials,
     credentials: {
@@ -479,6 +481,9 @@ test('passes masked credentials to the provider for edit schema and preserves th
   await setupExampleProvider(configuration);
   expect(mockedPost.mock.calls[0][0].jsonPayload.configuration).toEqual(
     configuration,
+  );
+  expect(mockedPost.mock.calls[0][0].jsonPayload.semantic_layer_uuid).toBe(
+    props.semanticLayerUuid,
   );
   await act(async () => {
     capturedOnChange!({ data: configuration, errors: [] });
@@ -491,7 +496,7 @@ test('passes masked credentials to the provider for edit schema and preserves th
   await waitFor(() =>
     expect(SupersetClient.put).toHaveBeenCalledWith(
       expect.objectContaining({
-        jsonPayload: { name: 'Example', configuration },
+        jsonPayload: { name: 'Example' },
       }),
     ),
   );
@@ -1271,6 +1276,48 @@ test('canceling schema loading does not leave a reopened type picker spinning', 
   expect(
     screen.queryByRole('button', { name: 'Create' }),
   ).not.toBeInTheDocument();
+});
+
+test('allows a name-only edit without OAuth but requires OAuth for configuration changes', async () => {
+  mockJsonFormsChangeTriggered = true;
+  mockedPost.mockResolvedValue({
+    json: {
+      result: { type: 'object', properties: { warehouse: { type: 'string' } } },
+      actions: [
+        {
+          id: 'oauth2',
+          label: 'Connect account',
+          status: 'required',
+          required: true,
+        },
+      ],
+    },
+  });
+  const put = jest
+    .mocked(SupersetClient.put)
+    .mockResolvedValue({ json: {} } as never);
+  render(<SemanticLayerModal {...props} />);
+  const name = await screen.findByDisplayValue('Layer 1');
+  fireEvent.change(name, { target: { value: 'Renamed layer' } });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await act(async () => {
+    capturedOnChange!({ data: { warehouse: 'changed' }, errors: [] });
+  });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await act(async () => {
+    capturedOnChange!({
+      data: { warehouse: 'wh0' },
+      errors: [{ message: 'Provider schema is unavailable' }],
+    });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith({
+      endpoint: `/api/v1/semantic_layer/${props.semanticLayerUuid}`,
+      jsonPayload: { name: 'Renamed layer' },
+    }),
+  );
+  expect(mockedPost).toHaveBeenCalledTimes(1);
 });
 
 test('starts a required semantic layer configuration action', async () => {
