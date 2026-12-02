@@ -14,7 +14,6 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-# Licensed to the Apache Software Foundation (ASF) under one
 
 # Translations template for Superset.
 # Copyright (C) 2026 Superset
@@ -470,6 +469,14 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s details"
+msgstr ""
+
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
 msgstr ""
 
 #, python-format
@@ -3898,6 +3905,9 @@ msgid "Close version history"
 msgstr ""
 
 msgid "Closing value for each period."
+msgstr ""
+
+msgid "Cluster"
 msgstr ""
 
 msgid "Cluster label aggregator"
@@ -9552,6 +9562,9 @@ msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Materialize cluster to run queries on."
+msgstr ""
+
 msgid "Matrixify"
 msgstr ""
 
@@ -13195,6 +13208,10 @@ msgstr ""
 msgid "Secure extra"
 msgstr ""
 
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
+msgstr ""
+
 msgid "Security"
 msgstr ""
 
@@ -15506,6 +15523,24 @@ msgstr ""
 msgid "The name of the rule must be unique"
 msgstr ""
 
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
+msgstr ""
+
 msgid "The number color \"steps\""
 msgstr ""
 
@@ -17057,6 +17092,9 @@ msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
 msgstr ""
 
 msgid "Token Request URI"
+msgstr ""
+
+msgid "Tokens expired or expiring soon"
 msgstr ""
 
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -18951,6 +18989,9 @@ msgstr ""
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
+msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
 msgid "Your changes will be lost if you leave without saving."
 msgstr ""
 
@@ -19477,6 +19518,9 @@ msgid "e.g. param1=value1&param2=value2"
 msgstr ""
 
 msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. quickstart"
 msgstr ""
 
 msgid "e.g. s3://my-bucket/athena-results/"
