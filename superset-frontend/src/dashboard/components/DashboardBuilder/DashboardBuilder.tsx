@@ -579,7 +579,8 @@ const DashboardBuilder = () => {
   // than leave native filters unreachable in that case, standalone views
   // always get the desktop layout -- matching the pre-existing behavior the
   // docs already promise for embedded dashboards.
-  const standaloneMode = getUrlParam(URL_PARAMS.standalone);
+  const standaloneMode =
+    getUrlParam(URL_PARAMS.standalone) ?? DashboardStandaloneMode.None;
   const isMobileViewport = useIsMobile();
   const isNotMobile =
     !isMobileViewport || standaloneMode !== DashboardStandaloneMode.None;

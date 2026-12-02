@@ -894,6 +894,24 @@ describe('DashboardBuilder', () => {
     }
   });
 
+  test('should use the mobile layout in mobile mode when the URL has no standalone param', () => {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { queryByTestId } = setup();
+      expect(queryByTestId('dashboard-filters-panel')).not.toBeInTheDocument();
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+    }
+  });
+
   test('should hide the vertical filter bar in report mode (?standalone=3)', () => {
     const originalHref = window.location.href;
     window.history.replaceState({}, '', '/?standalone=3');
