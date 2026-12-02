@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-24 01:38+0000\n"
+"POT-Creation-Date: 2026-12-02 12:11-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -314,7 +314,15 @@ msgid "%s %s"
 msgstr ""
 
 #, python-format
+msgid "%s (Bot installation required)"
+msgstr ""
+
+#, python-format
 msgid "%s (Draft)"
+msgstr ""
+
+#, python-format
+msgid "%s (Unavailable)"
 msgstr ""
 
 #, python-format
@@ -1029,6 +1037,9 @@ msgid "A comma separated list of columns that should be parsed as dates"
 msgstr ""
 
 msgid "A comma-separated list of schemas that files are allowed to upload to."
+msgstr ""
+
+msgid "A configured Teams destination key is required"
 msgstr ""
 
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
@@ -2492,10 +2503,7 @@ msgstr ""
 msgid "Archived by"
 msgstr ""
 
-msgid ""
-"Archived charts and dashboards may still depend on this dataset, including "
-"assets you cannot view. Archiving or permanently deleting this dataset can "
-"prevent those assets from working after they are recovered."
+msgid "Archived charts and dashboards may still depend on this dataset, including assets you cannot view. Archiving or permanently deleting this dataset can prevent those assets from working after they are recovered."
 msgstr ""
 
 msgid "Archived items must be recovered before they can be opened."
@@ -4056,6 +4064,9 @@ msgstr ""
 msgid "Color used for the arrow and symbols when the metric increased from the comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid "Color used when the close value is greater than or equal to the open value."
 msgstr ""
 
@@ -4577,6 +4588,10 @@ msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
 msgstr ""
 
 msgid "Could not load SQL Lab"
+msgstr ""
+
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
 msgstr ""
 
 msgid "Could not load database driver"
@@ -6128,6 +6143,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draws vector tiles (MVT) fetched directly from a tile server. Only the tiles visible on screen are loaded."
 msgstr ""
 
 msgid "Drill by"
@@ -8117,6 +8135,9 @@ msgstr ""
 msgid "Highest value for each period."
 msgstr ""
 
+msgid "Highest zoom level the tile server has tiles for. When zoomed in further, these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
 msgid "Histogram"
 msgstr ""
 
@@ -8454,6 +8475,9 @@ msgstr ""
 msgid "Inside top right"
 msgstr ""
 
+msgid "Install the notification bot in the approved team before delivery. You can save this alert, but delivery requires an active installation."
+msgstr ""
+
 msgid "Intensity"
 msgstr ""
 
@@ -8507,6 +8531,12 @@ msgstr ""
 
 #, python-format
 msgid "Invalid SQL: %(error)s"
+msgstr ""
+
+msgid "Invalid Teams deployment configuration"
+msgstr ""
+
+msgid "Invalid Teams recipient configuration"
 msgstr ""
 
 msgid "Invalid Tree export parent ID column"
@@ -8975,6 +9005,9 @@ msgstr ""
 msgid "Layer configuration"
 msgstr ""
 
+msgid "Layer style"
+msgstr ""
+
 msgid "Layer title"
 msgstr ""
 
@@ -9403,6 +9436,9 @@ msgstr ""
 msgid "Lowest value for each period."
 msgstr ""
 
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
+
 msgid "MAR"
 msgstr ""
 
@@ -9583,6 +9619,9 @@ msgid "Max from metric"
 msgstr ""
 
 msgid "Max value"
+msgstr ""
+
+msgid "Max zoom"
 msgstr ""
 
 msgid "Max. features"
@@ -9836,6 +9875,9 @@ msgid "Min value cannot be greater than max value"
 msgstr ""
 
 msgid "Min value should be smaller or equal to max value"
+msgstr ""
+
+msgid "Min zoom"
 msgstr ""
 
 msgid "Min/max (no outliers)"
@@ -10105,6 +10147,9 @@ msgstr ""
 msgid "Name of the id column"
 msgstr ""
 
+msgid "Name of the layer inside each tile to draw. Leave empty to draw every layer."
+msgstr ""
+
 msgid "Name of the semantic layer"
 msgstr ""
 
@@ -10257,6 +10302,9 @@ msgid "No annotation yet"
 msgstr ""
 
 msgid "No applied filters"
+msgstr ""
+
+msgid "No approved Teams destinations are configured. Contact your administrator."
 msgstr ""
 
 msgid "No archived items"
@@ -10701,6 +10749,9 @@ msgstr ""
 msgid "Numeric column used to calculate the histogram."
 msgstr ""
 
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
+
 msgid "Numerical range"
 msgstr ""
 
@@ -10896,10 +10947,10 @@ msgstr ""
 msgid "Open in SQL Lab"
 msgstr ""
 
-msgid "Open in Superset"
+msgid "Open in SQL lab"
 msgstr ""
 
-msgid "Open in SQL lab"
+msgid "Open in Superset"
 msgstr ""
 
 msgid "Open page"
@@ -10965,6 +11016,9 @@ msgid "Optional name of the data column."
 msgstr ""
 
 msgid "Optional warning about use of this metric"
+msgstr ""
+
+msgid "Optional. Address of the tile server's TileJSON, e.g. http://localhost:3000/places. Used to list the properties the tiles contain; without it, the dataset's columns are listed."
 msgstr ""
 
 #, no-python-format
@@ -13352,6 +13406,9 @@ msgstr ""
 msgid "Select all items"
 msgstr ""
 
+msgid "Select an approved Teams channel"
+msgstr ""
+
 msgid "Select catalog or type to search catalogs"
 msgstr ""
 
@@ -14400,6 +14457,9 @@ msgstr ""
 msgid "Source category"
 msgstr ""
 
+msgid "Source layer"
+msgstr ""
+
 msgid "Source location"
 msgstr ""
 
@@ -14961,6 +15021,30 @@ msgid "Tasks"
 msgstr ""
 
 msgid "Tasks will appear here as background operations are executed."
+msgstr ""
+
+msgid "Teams delivery is unavailable. Contact your administrator to check the integration configuration and optional Teams dependency."
+msgstr ""
+
+msgid "Teams delivery requires an alert with attachments disabled."
+msgstr ""
+
+msgid "Teams deployment is not configured"
+msgstr ""
+
+msgid "Teams destination"
+msgstr ""
+
+msgid "Teams destination is not approved"
+msgstr ""
+
+msgid "Teams destination keys must be unique within a schedule"
+msgstr ""
+
+msgid "Teams recipients require an alert schedule"
+msgstr ""
+
+msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
 msgid "Template"
@@ -15778,9 +15862,6 @@ msgstr ""
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr ""
 
-msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
-msgstr ""
-
 #, python-format
 msgid "The selected %(type)s are linked to %(charts)s and %(dashboards)s. Archiving them will make dependent charts unavailable until they are recovered."
 msgstr ""
@@ -15791,6 +15872,9 @@ msgstr ""
 
 #, python-format
 msgid "The selected %s are linked to %s and %s. Deleting them will break those objects."
+msgstr ""
+
+msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
 msgstr ""
 
 msgid "The semantic layer could not verify that this query result is complete. Retry the query; if it continues, ask an administrator to check the semantic-layer connection."
@@ -16752,6 +16836,9 @@ msgstr ""
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
 msgstr ""
 
+msgid "This saved Teams destination is unavailable. Ask your administrator to restore it or choose another destination."
+msgstr ""
+
 msgid "This saved filter state predates the member-ID format. Reset it and explicitly choose its values again."
 msgstr ""
 
@@ -16881,6 +16968,21 @@ msgid "Thumbnails"
 msgstr ""
 
 msgid "Thursday"
+msgstr ""
+
+msgid "Tile URL"
+msgstr ""
+
+msgid "Tile properties to list in the tooltip, in this order. To place them yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
 msgstr ""
 
 msgid "Time"
@@ -17134,6 +17236,9 @@ msgstr ""
 msgid "Tooltip contents"
 msgstr ""
 
+msgid "Tooltip properties"
+msgstr ""
+
 msgid "Tooltip sort by metric"
 msgstr ""
 
@@ -17365,6 +17470,10 @@ msgstr ""
 msgid "URL parameters"
 msgstr ""
 
+#, python-brace-format
+msgid "URL template of the vector tile server, e.g. http://localhost:3000/places/{z}/{x}/{y}"
+msgstr ""
+
 msgid "UUID to track the execution status"
 msgstr ""
 
@@ -17439,6 +17548,9 @@ msgstr ""
 
 #, python-format
 msgid "Unable to interpret the time offset: %(offset)s. Use a relative time such as \"1 month ago\"."
+msgstr ""
+
+msgid "Unable to load Teams destinations. Try reopening this dialog."
 msgstr ""
 
 msgid "Unable to load columns for the selected table."
@@ -19443,6 +19555,9 @@ msgstr ""
 msgid "deck.gl Screen Grid"
 msgstr ""
 
+msgid "deck.gl Vector Tiles"
+msgstr ""
+
 msgid "deck.gl layers (charts)"
 msgstr ""
 
@@ -19693,6 +19808,10 @@ msgstr ""
 msgid "is true"
 msgstr ""
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr ""
 
@@ -19762,6 +19881,10 @@ msgid "more than {max} {name}"
 msgstr ""
 
 msgid "multi-value type icon"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
 msgstr ""
 
 msgid "must have a value"
@@ -20053,6 +20176,22 @@ msgstr ""
 msgid "the Handlebars chart documentation"
 msgstr ""
 
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid "the server could not be reached, or it does not allow requests from Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
+msgstr ""
+
 msgid "theme"
 msgstr ""
 
@@ -20173,66 +20312,4 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#, python-format
-msgid "%s (Bot installation required)"
-msgstr ""
-
-#, python-format
-msgid "%s (Unavailable)"
-msgstr ""
-
-msgid ""
-"Install the notification bot in the approved team before delivery. You "
-"can save this alert, but delivery requires an active installation."
-msgstr ""
-
-msgid "No approved Teams destinations are configured. Contact your administrator."
-msgstr ""
-
-msgid "Select an approved Teams channel"
-msgstr ""
-
-msgid ""
-"Teams delivery is unavailable. Contact your administrator to check the "
-"integration configuration and optional Teams dependency."
-msgstr ""
-
-msgid "Teams delivery requires an alert with attachments disabled."
-msgstr ""
-
-msgid "Teams destination"
-msgstr ""
-
-msgid ""
-"This saved Teams destination is unavailable. Ask your administrator to "
-"restore it or choose another destination."
-msgstr ""
-
-msgid "Unable to load Teams destinations. Try reopening this dialog."
-msgstr ""
-
-msgid "A configured Teams destination key is required"
-msgstr ""
-
-msgid "Invalid Teams deployment configuration"
-msgstr ""
-
-msgid "Invalid Teams recipient configuration"
-msgstr ""
-
-msgid "Teams deployment is not configured"
-msgstr ""
-
-msgid "Teams destination is not approved"
-msgstr ""
-
-msgid "Teams destination keys must be unique within a schedule"
-msgstr ""
-
-msgid "Teams recipients require an alert schedule"
-msgstr ""
-
-msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""

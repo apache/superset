@@ -136,8 +136,15 @@ export function useTileJsonProperties(
 
   useEffect(() => {
     const trimmedUrl = url?.trim();
-    if (!trimmedUrl || !isHttpUrl(trimmedUrl)) {
+    if (!trimmedUrl) {
       setState(NO_PROPERTIES);
+      return undefined;
+    }
+    if (!isHttpUrl(trimmedUrl)) {
+      setState({
+        ...NO_PROPERTIES,
+        error: t('the URL must start with http:// or https://'),
+      });
       return undefined;
     }
     let ignore = false;

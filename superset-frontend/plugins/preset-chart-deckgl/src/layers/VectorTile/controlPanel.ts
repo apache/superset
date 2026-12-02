@@ -220,7 +220,7 @@ const config: ControlPanelConfig = {
               multi: false,
               label: t('Color by'),
               description: t(
-                "Tile property whose values decide each feature's colour.",
+                "Tile property whose values decide each feature's color.",
               ),
               default: null,
               renderTrigger: true,

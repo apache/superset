@@ -153,3 +153,19 @@ test('handlebars data leaves a non-sentinel cat_color value untouched', () => {
 
   expect(data.cat_color).toEqual(['A', 'B']);
 });
+
+test('field-based tooltip shows 0 and false values', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_vector_tile',
+    tooltip_contents: ['visitors', 'open'],
+  } as QueryFormData;
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(
+    content({ object: { visitors: 0, open: false } }),
+  );
+
+  expect(container.textContent).toContain('visitors: 0');
+  expect(container.textContent).toContain('open: false');
+});

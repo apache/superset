@@ -91,14 +91,15 @@ function extractValue(
   // Tooltip fields can come from transformed feature props, extraProps, or
   // metric maps depending on chart path, so check all canonical containers.
   let value =
-    o.object?.[fieldName] ||
-    o.object?.extraProps?.[fieldName] ||
-    o.object?.metrics?.[fieldName] ||
-    o.object?.properties?.[fieldName] ||
-    o.object?.data?.[fieldName] ||
-    '';
+    [
+      o.object?.[fieldName],
+      o.object?.extraProps?.[fieldName],
+      o.object?.metrics?.[fieldName],
+      o.object?.properties?.[fieldName],
+      o.object?.data?.[fieldName],
+    ].find(v => v !== undefined && v !== null && v !== '') ?? '';
 
-  if (!value && checkPoints && Array.isArray(o.object?.points)) {
+  if (value === '' && checkPoints && Array.isArray(o.object?.points)) {
     const allVals = o.object.points
       .map((pt: any) => pt[fieldName])
       .filter((v: any) => v !== undefined && v !== null);
@@ -156,7 +157,7 @@ function buildFieldBasedTooltipItems(
 
     if (
       formData.viz_type === 'deck_screengrid' &&
-      !value &&
+      value === '' &&
       Array.isArray(o.object?.points)
     ) {
       const { allValues } = extractValue(o, fieldName);
