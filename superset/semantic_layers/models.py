@@ -45,6 +45,7 @@ from superset_core.semantic_layers.types import (
     DimensionSelection,
     Filter,
     Grain,
+    GrainDefault,
     Metric,
     Operator,
     PredicateType,
@@ -1033,10 +1034,19 @@ class SemanticView(AuditMixinNullable, Model):
             grains[name] = (
                 available[representation] if representation is not None else None
             )
+        # This lookup is advisory and Explore sends no grains. An unpinned
+        # REJECT field is left out so narrowing keeps working; queries still
+        # require its grain.
         dim_map: dict[str, DimensionSelection] = resolve_dimensions(
             catalog.values(),
             usage=DimensionUsage.COMPATIBILITY,
-            names=selected_dimensions,
+            names=[
+                name
+                for name in selected_dimensions
+                if name in grains
+                or name not in catalog
+                or catalog[name].omitted_grain is not GrainDefault.REJECT
+            ],
             grouping_grains=grains,
         )
         return (

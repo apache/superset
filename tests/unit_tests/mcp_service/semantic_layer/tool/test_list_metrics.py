@@ -498,6 +498,43 @@ async def test_list_metrics_external_per_metric_compatible_dimensions(
     ]
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_list_metrics_external_compatible_dimensions_are_sorted(
+    mcp_server: FastMCP,
+) -> None:
+    """Dimension order (and so response truncation) ignores set iteration order."""
+    mock_view = _make_view(5)
+    # A list stands in for a set whose iteration order varies with the hash seed.
+    mock_view.get_compatible_dimension_metadata.side_effect = lambda *_: [
+        Dimension(name, name, pa.string()) for name in ("zeta", "alpha", "mid")
+    ]
+
+    with patch.object(list_metrics_module, "SemanticViewDAO") as mock_view_dao:
+        mock_view_dao.find_by_id.return_value = mock_view
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "list_metrics",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "include_compatible_dimensions": True,
+                        "page_size": 4,
+                    }
+                },
+            )
+        data = json.loads(result.content[0].text)
+
+    assert data["success"] is True
+    for metric in data["metrics"]:
+        assert [d["name"] for d in metric["compatible_dimensions"]] == [
+            "alpha",
+            "mid",
+            "zeta",
+        ]
+
+
 @pytest.mark.asyncio
 async def test_list_metrics_pagination_is_stable(mcp_server: FastMCP) -> None:
     """Metrics are sorted deterministically before pagination is applied."""

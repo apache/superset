@@ -201,7 +201,7 @@ def test_explicit_grain_cache_identity_and_live_validation(
         cache.get.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", ["metadata", "omitted", "provider"])
+@pytest.mark.parametrize("failure", ["metadata", "provider"])
 def test_compatible_reports_recovery_and_selection_errors(
     client: FlaskClient,
     full_api_access: None,
@@ -257,10 +257,8 @@ def test_compatible_reports_recovery_and_selection_errors(
         assert response.json["error_type"] == "SemanticViewConfigurationError"
         assert response.json["recovery"]["id"] == 73
         assert "re-select" in response.json["message"]
-    elif failure == "provider":
-        assert "provider-private-detail" not in response.get_data(as_text=True)
     else:
-        assert "explicit time grain" in response.json["message"]
+        assert "provider-private-detail" not in response.get_data(as_text=True)
     cache.set.assert_not_called()
 
 
@@ -293,3 +291,62 @@ def test_compatible_access_denial_does_not_bind_provider_or_read_cache(
     binding.assert_not_called()
     cache.get.assert_not_called()
     cache.set.assert_not_called()
+
+
+def test_compatible_skips_unpinned_reject_dimension(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Explore sends no grains, so an unpinned REJECT field cannot break narrowing."""
+    from superset_core.semantic_layers.types import GrainDefault
+
+    layer: SemanticLayer = SemanticLayer(
+        uuid=uuid4(), name="layer", type="test", cache_version=0
+    )
+    view: SemanticView = SemanticView(
+        id=73, name="saved", semantic_layer=layer, configuration="{}"
+    )
+    time: Dimension = Dimension(
+        "time",
+        "time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.MONTH}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    region: Dimension = Dimension("region", "region", pa.string())
+    provider: MagicMock = MagicMock()
+    provider.get_dimensions.return_value = {time, region}
+    provider.get_metrics.return_value = set()
+    provider.uid.return_value = "compatible-reject-test"
+    provider.get_compatible_metrics.return_value = set()
+    provider.get_compatible_dimensions.return_value = {time, region}
+    mocker.patch.object(
+        SemanticBindingMemo,
+        "bind",
+        return_value=(
+            MagicMock(get_semantic_view=MagicMock(return_value=provider)),
+            {},
+        ),
+    )
+    mocker.patch(
+        "superset.datasource.api.DatasourceDAO.get_datasource", return_value=view
+    )
+    mocker.patch.object(SemanticView, "raise_for_access")
+    cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
+    cache.get.return_value = None
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["time", "region"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json is not None
+    assert response.json["result"]["compatible_dimensions"] == ["region", "time"]
+    selected: set[DimensionSelection] = (
+        provider.get_compatible_dimensions.call_args.args[1]
+    )
+    assert selected == {DimensionSelection(region)}

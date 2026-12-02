@@ -37,7 +37,7 @@ from superset_core.semantic_layers.transport import (
     ProviderRequestError,
     ProviderRequestFailure,
 )
-from superset_core.semantic_layers.types import Dimension, Metric, SemanticResult
+from superset_core.semantic_layers.types import Dimension, Metric
 from superset_core.semantic_layers.view import SemanticView as ProviderView
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -341,10 +341,10 @@ def _frame_locations(frames: Iterable[traceback.FrameSummary]) -> str:
 
 
 def execute_semantic_query(
-    dispatcher: Callable[ProviderArguments, SemanticResult],
+    dispatcher: Callable[ProviderArguments, ProviderResult],
     *args: ProviderArguments.args,
     **kwargs: ProviderArguments.kwargs,
-) -> SemanticResult:
+) -> ProviderResult:
     """Translate provider signals without changing host validation or retries."""
     try:
         with provider_completeness(), normalize_provider_request_errors():

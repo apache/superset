@@ -30,7 +30,11 @@ import pyarrow as pa
 import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
-from superset_core.semantic_layers.errors import SemanticResultCompletenessReason
+from superset_core.semantic_layers.errors import (
+    SemanticQueryErrorCode,
+    SemanticQueryRejectedError,
+    SemanticResultCompletenessReason,
+)
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     Dimension,
@@ -38,6 +42,7 @@ from superset_core.semantic_layers.types import (
     Filter,
     FilterExpression,
     Grain,
+    GrainDefault,
     Grains,
     GroupLimit,
     Metric,
@@ -56,11 +61,16 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
+from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import QueryResult
 from superset.semantic_layers import mapper
 from superset.semantic_layers.cache import SemanticCacheOutcome
-from superset.semantic_layers.exceptions import DiscoveryTarget
+from superset.semantic_layers.dimension_resolution import GrainSelectionError
+from superset.semantic_layers.exceptions import (
+    DiscoveryTarget,
+    SemanticLayerQueryRejectedError,
+)
 from superset.semantic_layers.mapper import (
     _coerce_scalar_filter_value,
     _convert_query_object_filter,
@@ -82,6 +92,7 @@ from superset.semantic_layers.mapper import (
     _ViewMetadata,
     get_results,
     map_query_object,
+    SemanticQueryInputError,
     validate_query_object,
     ValidatedQueryObject,
     ValidatedQueryObjectFilterClause,
@@ -6383,3 +6394,99 @@ def test_group_limit_requires_projected_enum_grant(
         QueryObjectValidationError, match="Group limit is not supported"
     ):
         validate_query_object(query)
+
+
+class ContextView(AbcOnlyView):
+    """A view whose metric/dimension context narrows the catalog."""
+
+    def __init__(
+        self,
+        dimensions: set[Dimension],
+        contextual: set[Dimension] | Exception,
+    ) -> None:
+        super().__init__(dimensions, set())
+        self._contextual: set[Dimension] | Exception = contextual
+
+    def get_compatible_dimensions(
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
+    ) -> set[Dimension]:
+        if isinstance(self._contextual, Exception):
+            raise self._contextual
+        return self._contextual
+
+
+def _no_filter_query(
+    mocker: MockerFixture, view: SemanticView, val: str
+) -> ValidatedQueryObject:
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = view
+    datasource.fetch_values_predicate = None
+    return ValidatedQueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=[],
+        filters=[
+            {"col": "event_time", "op": FilterOperator.TEMPORAL_RANGE.value, "val": val}
+        ],
+    )
+
+
+_REGION: Dimension = Dimension("region", "region", pa.string())
+
+
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_on_context_excluded_column(
+    mocker: MockerFixture, val: str
+) -> None:
+    """Explore's default "No filter" range is dropped; a real range is refused."""
+    event_time: Dimension = Dimension("event_time", "event_time", pa.timestamp("us"))
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker, ContextView({event_time, _REGION}, {_REGION}), val
+    )
+
+    if val != NO_TIME_RANGE:
+        with pytest.raises(SemanticQueryInputError, match="not supported"):
+            map_query_object(query)
+        return
+    (result,) = map_query_object(query)
+    assert result.filters in (None, set())
+
+
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str) -> None:
+    """A "No filter" range constrains nothing, so a REJECT filter needs no grain."""
+    event_time: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    catalog: set[Dimension] = {event_time, _REGION}
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker, ContextView(catalog, catalog), val
+    )
+
+    if val != NO_TIME_RANGE:
+        with pytest.raises(GrainSelectionError, match="explicit time grain"):
+            map_query_object(query)
+        return
+    (result,) = map_query_object(query)
+    assert result.filters in (None, set())
+
+
+def test_compatible_dimension_rejection_is_classified(mocker: MockerFixture) -> None:
+    """The context lookup surfaces provider rejections like every query call."""
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker,
+        ContextView({_REGION}, SemanticQueryRejectedError("UNRELATED_FIELDS")),
+        NO_TIME_RANGE,
+    )
+
+    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+        map_query_object(query)
+    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS

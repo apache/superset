@@ -647,8 +647,10 @@ def _map_query_object(
         or filter_time_axis
     ):
         view_dimensions = tuple(
-            query_object.datasource.implementation.get_compatible_dimensions(
-                set(metrics), set(grouping_dimensions.values())
+            execute_semantic_query(
+                query_object.datasource.implementation.get_compatible_dimensions,
+                set(metrics),
+                set(grouping_dimensions.values()),
             )
         )
     contextual_dimensions: dict[str, Dimension] = dimensions_by_name(view_dimensions)
@@ -657,6 +659,7 @@ def _map_query_object(
         if (
             filter_["col"] in all_dimensions
             and filter_["col"] not in contextual_dimensions
+            and not ("val" in filter_ and _is_no_op_time_range(filter_))
         ):
             raise SemanticQueryInputError(
                 f"The filter dimension '{filter_['col']}' "
@@ -1050,8 +1053,11 @@ def _convert_query_object_filter(
 
     # Handle simple column filters
     col = filter_.get("col")
-    if col not in all_dimensions:
-        # Incompatible columns are included in rejected_filter_columns.
+    # Incompatible columns are included in rejected_filter_columns. A sent
+    # "No filter" range constrains nothing, so it needs no grain or support.
+    if col not in all_dimensions or (
+        "val" in filter_ and _is_no_op_time_range(filter_)
+    ):
         return None
 
     catalog_dimension: Dimension = all_dimensions[col]
