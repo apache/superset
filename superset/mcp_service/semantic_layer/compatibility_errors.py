@@ -29,7 +29,9 @@ from superset.semantic_layers.dimension_resolution import (
 )
 from superset.semantic_layers.exceptions import (
     configuration_recovery_message,
+    rejection_message,
     SemanticLayerConfigurationError,
+    SemanticLayerQueryRejectedError,
 )
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -51,6 +53,12 @@ async def compatibility_error_response(
     if isinstance(error, GrainSelectionError):
         return SemanticLayerError.create(
             error="Invalid dimension grain selection.", error_type="ValidationError"
+        )
+    if isinstance(error, SemanticLayerQueryRejectedError):
+        return SemanticLayerError.create(
+            error=rejection_message(error.code),
+            error_type="QueryValidationError",
+            error_code=error.code.value,
         )
     logger.exception("Unexpected compatibility error: %s", type(error).__name__)
     message: str = f"Unable to retrieve compatible {member}."
