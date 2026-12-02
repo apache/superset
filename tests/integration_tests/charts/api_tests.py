@@ -33,7 +33,7 @@ from sqlalchemy.sql import func
 from superset.charts.schemas import chart_get_list_schema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import ChartDataQueryFailedError
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.extensions import cache_manager, db, security_manager
 from superset.models.core import Database, FavStar, FavStarClassName
 from superset.models.dashboard import Dashboard
@@ -3174,8 +3174,8 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
     @parameterized.expand(
         [
             ({"time_grain_sqla": "P1Y"},),  # Time Grain default
-            ({"granularity_sqla": "ds"},),  # Time Column default
-            ({"time_grain_sqla": "P1Y", "granularity_sqla": "ds"},),  # both
+            ({"granularity_sqla": "ds_alt"},),  # Time Column default
+            ({"time_grain_sqla": "P1Y", "granularity_sqla": "ds_alt"},),  # both
         ]
     )
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
@@ -3186,9 +3186,24 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         chart = self.get_slice("Pivot Table v2")
         dashboard = self.get_dash_by_slug("births")
 
-        # A chart with a temporal x-axis, saved with a daily grain and no Time
-        # Column of its own
+        # A second temporal column, so a Time Column default differs from the
+        # x-axis and the query factory swaps the axis to it
+        alt_column = TableColumn(
+            column_name="ds_alt",
+            type="TIMESTAMP",
+            expression="ds",
+            is_dttm=True,
+            table=chart.datasource,
+        )
+        db.session.add(alt_column)
+
+        # A chart with a temporal x-axis on ds, saved with a daily grain and no
+        # Time Column of its own
         saved_query_context = json.loads(chart.query_context)
+        saved_query_context["form_data"] = {
+            **(saved_query_context.get("form_data") or {}),
+            "x_axis": "ds",
+        }
         for query in saved_query_context["queries"]:
             query["columns"] = [
                 {
@@ -3203,6 +3218,9 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             query["extras"] = {"time_grain_sqla": "P1D"}
         chart.query_context = json.dumps(saved_query_context)
 
+        # A dashboard filter clause on the x-axis column, which the factory
+        # drops when the Time Column default swaps the axis
+        axis_clause = {"col": "ds", "op": "IS NOT NULL"}
         native_filters = {
             "time_grain_sqla": {
                 "id": "NATIVE_FILTER-time_grain",
@@ -3229,37 +3247,70 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
                 "controlValues": {},
             }
             for key, value in dashboard_defaults.items()
+        ] + [
+            {
+                "id": "NATIVE_FILTER-ds",
+                "name": "Has date",
+                "type": "NATIVE_FILTER",
+                "filterType": "filter_select",
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "targets": [
+                    {"datasetId": chart.datasource_id, "column": {"name": "ds"}}
+                ],
+                "defaultDataMask": {
+                    "extraFormData": {"filters": [axis_clause]},
+                    "filterState": {"value": ["not null"]},
+                },
+                "controlValues": {},
+            }
         ]
         dashboard.json_metadata = json.dumps(metadata)
         db.session.commit()
 
-        warm_up_response = self.client.put(
-            "/api/v1/chart/warm_up_cache",
-            json={"chart_id": chart.id, "dashboard_id": dashboard.id},
-        )
-        assert warm_up_response.status_code == 200
-        assert warm_up_response.json["result"] == [
-            {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
-        ]
+        try:
+            warm_up_response = self.client.put(
+                "/api/v1/chart/warm_up_cache",
+                json={"chart_id": chart.id, "dashboard_id": dashboard.id},
+            )
+            assert warm_up_response.status_code == 200
+            assert warm_up_response.json["result"] == [
+                {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
+            ]
 
-        # The dashboard's initial load sends the Time Grain default in extras
-        # and on the x-axis, and the Time Column default as the granularity.
-        browser_query_context = json.loads(chart.query_context)
-        browser_query_context["force"] = False
-        browser_query_context["form_data"] = {"extra_form_data": dashboard_defaults}
-        for query in browser_query_context["queries"]:
-            if time_grain := dashboard_defaults.get("time_grain_sqla"):
-                query["extras"] = {"time_grain_sqla": time_grain}
-                query["columns"][0]["timeGrain"] = time_grain
-            if time_column := dashboard_defaults.get("granularity_sqla"):
-                query["granularity"] = time_column
+            # The dashboard's initial load keeps the chart's x_axis in form_data.
+            # It sends its filter clause ahead of the saved filters, the Time
+            # Grain default in extras and on the x-axis, and the Time Column
+            # default as the granularity.
+            browser_query_context = json.loads(chart.query_context)
+            browser_query_context["force"] = False
+            browser_query_context["form_data"] = {
+                **browser_query_context["form_data"],
+                "extra_form_data": {
+                    **dashboard_defaults,
+                    "filters": [axis_clause],
+                },
+            }
+            assert browser_query_context["form_data"]["x_axis"] == "ds"
+            for query in browser_query_context["queries"]:
+                query["filters"] = [
+                    {**axis_clause, "isExtra": True},
+                    *(query.get("filters") or []),
+                ]
+                if time_grain := dashboard_defaults.get("time_grain_sqla"):
+                    query["extras"] = {"time_grain_sqla": time_grain}
+                    query["columns"][0]["timeGrain"] = time_grain
+                if time_column := dashboard_defaults.get("granularity_sqla"):
+                    query["granularity"] = time_column
 
-        chart_data_response = self.client.post(
-            "/api/v1/chart/data",
-            json=browser_query_context,
-        )
-        assert chart_data_response.status_code == 200
-        assert chart_data_response.json["result"][0]["is_cached"] is True
+            chart_data_response = self.client.post(
+                "/api/v1/chart/data",
+                json=browser_query_context,
+            )
+            assert chart_data_response.status_code == 200
+            assert chart_data_response.json["result"][0]["is_cached"] is True
+        finally:
+            db.session.delete(alt_column)
+            db.session.commit()
 
     def test_warm_up_cache_chart_id_required(self):
         self.login(ADMIN_USERNAME)

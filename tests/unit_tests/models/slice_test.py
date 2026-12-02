@@ -31,8 +31,8 @@ from superset.models.core import Database
 from superset.models.slice import id_or_uuid_filter, set_related_perm, Slice
 from superset.utils import json
 
-APPLY_DASHBOARD_FILTER_CONTEXT = (
-    "superset.charts.data.dashboard_filter_context.apply_dashboard_filter_context"
+APPLY_DASHBOARD_WARM_UP_CONTEXT = (
+    "superset.charts.data.dashboard_filter_context.apply_dashboard_warm_up_context"
 )
 
 
@@ -552,9 +552,10 @@ def test_get_query_context_calls_factory_with_empty_queries() -> None:
 
 
 def test_get_query_context_applies_dashboard_overrides() -> None:
-    """The dashboard's Time Range, Time Grain and Time Column defaults are
-    applied to the parsed payload before it reaches the factory, and neither the
-    chart's stored query_context nor the overrides are changed."""
+    """The dashboard's filter clauses and its Time Range, Time Grain and Time
+    Column defaults are applied to the parsed payload before it reaches the
+    factory, and neither the chart's stored query_context nor the dashboard
+    context is changed."""
     stored = json.dumps(
         {
             "datasource": {"id": 1, "type": "table"},
@@ -589,15 +590,24 @@ def test_get_query_context_applies_dashboard_overrides() -> None:
         "granularity_sqla": "other_ds",
     }
 
-    result = slc.get_query_context(dashboard_overrides=overrides)
+    dashboard_clause = {"col": "ds", "op": "IS NOT NULL"}
+
+    result = slc.get_query_context(
+        dashboard_overrides=overrides, dashboard_filters=[dashboard_clause]
+    )
 
     assert result is mock_factory.create.return_value
     mock_factory.create.assert_called_once()
     (query,) = mock_factory.create.call_args.kwargs["queries"]
     assert query["time_range"] == "2005-01-01 : 2010-01-01"
+    # The dashboard clause precedes the saved filters, as the dashboard sends it,
+    # and reaches the factory, which can drop it when the Time Column swaps
+    # the x-axis.
     assert query["filters"] == [
-        {"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter", "isExtra": True}
+        {"col": "ds", "op": "IS NOT NULL", "isExtra": True},
+        {"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter", "isExtra": True},
     ]
+    assert dashboard_clause == {"col": "ds", "op": "IS NOT NULL"}
     assert query["extras"] == {"time_grain_sqla": "P1Y"}
     assert query["columns"][0]["timeGrain"] == "P1Y"
     assert query["columns"][1] == "gender"
@@ -627,7 +637,7 @@ def test_get_query_context_skips_empty_dashboard_overrides(
     mock_factory = MagicMock()
     slc.query_context_factory = mock_factory
 
-    with patch(APPLY_DASHBOARD_FILTER_CONTEXT) as mock_apply_overrides:
+    with patch(APPLY_DASHBOARD_WARM_UP_CONTEXT) as mock_apply_overrides:
         result = slc.get_query_context(dashboard_overrides=dashboard_overrides)
 
     assert result is mock_factory.create.return_value
@@ -649,7 +659,7 @@ def test_get_query_context_skips_override_when_metadata_incomplete(
     slc.query_context_factory = MagicMock()
 
     with (
-        patch(APPLY_DASHBOARD_FILTER_CONTEXT) as mock_apply_overrides,
+        patch(APPLY_DASHBOARD_WARM_UP_CONTEXT) as mock_apply_overrides,
         caplog.at_level(logging.ERROR, logger="superset.models.slice"),
     ):
         result = slc.get_query_context(

@@ -28,6 +28,8 @@ from superset.charts.data.dashboard_filter_context import (
     _merge_extra_form_data,
     _validate_chart_on_dashboard,
     apply_dashboard_filter_context,
+    apply_dashboard_warm_up_context,
+    apply_warm_up_time_grain,
     DashboardFilterContext,
     DashboardFilterStatus,
     get_dashboard_filter_context,
@@ -851,3 +853,155 @@ def test_apply_dashboard_filter_context_time_range_marks_unbounded_range() -> No
             }
         ]
     }
+
+
+def _base_axis(grain: str) -> dict[str, Any]:
+    return {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "ds",
+        "label": "ds",
+        "expressionType": "SQL",
+        "timeGrain": grain,
+    }
+
+
+def test_warm_up_time_grain_overrides_saved_grain_slots() -> None:
+    """A query saved with a grain takes the default in extras, on the x-axis
+    and in its forecast step."""
+    query_context: dict[str, Any] = {
+        "form_data": {"viz_type": "echarts_timeseries_line", "x_axis": "ds"},
+        "queries": [
+            {
+                "columns": [_base_axis("P1D"), "gender"],
+                "extras": {"time_grain_sqla": "P1D", "having": ""},
+                "post_processing": [
+                    {"operation": "pivot", "options": {"index": ["ds"]}},
+                    {"operation": "prophet", "options": {"time_grain": "P1D"}},
+                ],
+            }
+        ],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M")
+
+    (query,) = query_context["queries"]
+    assert query["extras"] == {"time_grain_sqla": "P1M", "having": ""}
+    assert query["columns"] == [_base_axis("P1M"), "gender"]
+    assert query["post_processing"][1]["options"]["time_grain"] == "P1M"
+    assert query["post_processing"][0] == {
+        "operation": "pivot",
+        "options": {"index": ["ds"]},
+    }
+
+
+@pytest.mark.parametrize(
+    "extras",
+    [None, {}, {"time_grain_sqla": None}, {"time_grain_sqla": ""}],
+)
+def test_warm_up_time_grain_skips_query_saved_without_grain(
+    extras: dict[str, Any] | None,
+) -> None:
+    """A builder that drops the grain (a Sunburst without a temporal level, or a
+    dormant table grain) drops the dashboard's default too, so a query saved
+    without one stays as saved."""
+    query: dict[str, Any] = {"columns": ["ds", "gender"]}
+    if extras is not None:
+        query["extras"] = extras
+    saved = json.loads(json.dumps(query))
+    query_context: dict[str, Any] = {
+        "form_data": {"viz_type": "sunburst_v2"},
+        "queries": [query],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M")
+
+    assert query_context["queries"] == [saved]
+
+
+def test_warm_up_time_grain_keeps_saved_axis_grain_for_box_plot() -> None:
+    """Box Plot places the saved Time Grain control on its axis columns, so only
+    extras take the dashboard's default."""
+    query_context: dict[str, Any] = {
+        "form_data": {"viz_type": "box_plot"},
+        "queries": [
+            {"columns": [_base_axis("P1D")], "extras": {"time_grain_sqla": "P1D"}}
+        ],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", viz_type="box_plot")
+
+    (query,) = query_context["queries"]
+    assert query["extras"] == {"time_grain_sqla": "P1M"}
+    assert query["columns"] == [_base_axis("P1D")]
+
+
+def test_warm_up_time_grain_keeps_forecast_grain_of_grained_x_axis() -> None:
+    """A forecast uses the grain of an adhoc x-axis column ahead of extras."""
+    query_context: dict[str, Any] = {
+        "form_data": {"x_axis": _base_axis("P1W")},
+        "queries": [
+            {
+                "extras": {"time_grain_sqla": "P1D"},
+                "post_processing": [
+                    {"operation": "prophet", "options": {"time_grain": "P1W"}}
+                ],
+            }
+        ],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M")
+
+    (query,) = query_context["queries"]
+    assert query["extras"] == {"time_grain_sqla": "P1M"}
+    assert query["post_processing"][0]["options"]["time_grain"] == "P1W"
+
+
+def test_dashboard_warm_up_context_prepends_filters_to_every_query() -> None:
+    """Dashboard clauses precede each query's saved filters, marked as the
+    dashboard sends them, without the private literal flag."""
+    saved = {"col": "state", "op": "==", "val": "CA"}
+    literal = {"col": "country", "op": "IN", "val": "France", "is_literal": True}
+    ordinary = {"col": "city", "op": "IN", "val": ["Paris"]}
+    query_context: dict[str, Any] = {
+        "queries": [{"filters": [saved]}, {}, "malformed"],
+    }
+
+    apply_dashboard_warm_up_context(query_context, [literal, ordinary], {})
+
+    first, second, malformed = query_context["queries"]
+    expected = [
+        {"col": "country", "op": "IN", "val": "France", "isExtra": True},
+        {**ordinary, "isExtra": True},
+    ]
+    assert first["filters"] == [*expected, saved]
+    assert second["filters"] == expected
+    assert first["filters"][0] is not second["filters"][0]
+    assert malformed == "malformed"
+    assert literal["is_literal"] is True
+    assert "isExtra" not in ordinary
+
+
+def test_dashboard_warm_up_context_applies_overrides() -> None:
+    """Regular overrides take the shared path, the Time Grain the warm-up one,
+    and the overrides mapping is left unchanged."""
+    query_context: dict[str, Any] = {
+        "queries": [
+            {
+                "columns": [_base_axis("P1D")],
+                "extras": {"time_grain_sqla": "P1D"},
+                "granularity": "ds",
+            },
+            {"columns": ["ds"], "granularity": "ds"},
+        ],
+    }
+    overrides = {"time_grain_sqla": "P1Y", "granularity_sqla": "other_ds"}
+
+    apply_dashboard_warm_up_context(query_context, [], overrides)
+
+    grained, ungrained = query_context["queries"]
+    assert grained["extras"] == {"time_grain_sqla": "P1Y"}
+    assert grained["columns"] == [_base_axis("P1Y")]
+    assert grained["granularity"] == "other_ds"
+    assert "extras" not in ungrained
+    assert ungrained["granularity"] == "other_ds"
+    assert overrides == {"time_grain_sqla": "P1Y", "granularity_sqla": "other_ds"}

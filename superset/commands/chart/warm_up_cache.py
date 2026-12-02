@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Mapping
 from typing import Any, cast, Optional, Union
 
 from superset.commands.base import BaseCommand
@@ -34,7 +33,7 @@ from superset.semantic_layers.access import (
     SemanticLayersDisabledError,
 )
 from superset.utils import json
-from superset.utils.core import error_msg_from_exception, QueryObjectFilterClause
+from superset.utils.core import error_msg_from_exception
 from superset.views.utils import get_dashboard_extra_filters_and_overrides
 
 
@@ -68,49 +67,19 @@ class ChartWarmUpCacheCommand(BaseCommand):
     def _warm_up_non_legacy_cache(self, chart: Slice) -> tuple[Any, Any]:
         """Warm up cache for non-legacy visualizations."""
         dashboard_filters, dashboard_overrides = self._get_dashboard_filters(chart.id)
-        # Apply the Time Range, Time Grain and Time Column defaults before the
-        # factory derives each query's bounds and time column. Filter clauses
-        # are prepended below, ahead of the chart's saved filters, as the
-        # dashboard sends them.
-        query_context = chart.get_query_context(dashboard_overrides=dashboard_overrides)
+        # Apply the dashboard's filter clauses and its Time Range, Time Grain and
+        # Time Column defaults before the factory derives each query's bounds
+        # and time column, as the dashboard sends them.
+        query_context = chart.get_query_context(
+            dashboard_overrides=dashboard_overrides,
+            dashboard_filters=dashboard_filters,
+        )
 
         if not query_context:
             raise ChartInvalidError(
                 "Chart's query context does not exist. Open the chart in "
                 "Explore once (or re-save it) to generate it."
             )
-
-        # Apply dashboard filters if dashboard_id is provided
-        if dashboard_filters:
-            # These filters enter after QueryObjectFactory has stripped private
-            # discovery flags from the saved chart query.
-            if any(
-                isinstance(predicate, Mapping) and "is_literal" in predicate
-                for predicate in dashboard_filters
-            ):
-                dashboard_filters = [
-                    {
-                        key: value
-                        for key, value in predicate.items()
-                        if key != "is_literal"
-                    }
-                    if isinstance(predicate, Mapping) and "is_literal" in predicate
-                    else predicate
-                    for predicate in dashboard_filters
-                ]
-            # The dashboard marks its filter clauses as ``isExtra``, which is
-            # part of the cache key.
-            dashboard_filters = [
-                {**predicate, "isExtra": True}
-                if isinstance(predicate, Mapping)
-                else predicate
-                for predicate in dashboard_filters
-            ]
-            for query in query_context.queries:
-                query.filter = (
-                    cast(list[QueryObjectFilterClause], dashboard_filters)
-                    + query.filter
-                )
 
         query_context.force = True
         command = ChartDataCommand(query_context)

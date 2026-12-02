@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -406,3 +407,114 @@ def apply_dashboard_filter_context(  # noqa: C901
                     mark_dashboard_time_range_filters(query.get("filters") or [])
 
         query["extra_form_data"] = extra_form_data
+
+
+# Charts whose query builder keeps the saved Time Grain control on its temporal
+# axis columns, rather than the dashboard's Time Grain override (see the Box Plot
+# ``buildQuery``).
+SAVED_AXIS_GRAIN_VIZ_TYPES = frozenset({"box_plot"})
+
+
+def apply_warm_up_time_grain(
+    query_context: dict[str, Any],
+    time_grain: str,
+    viz_type: str | None = None,
+) -> None:
+    """
+    Apply a dashboard's native Time Grain default to a chart's saved raw query
+    context where the dashboard's first load places it.
+
+    Chart query builders decide where a grain goes, and the saved query records
+    those placements for the saved grain. The default is written only to the
+    slots the saved grain already fills:
+
+    - ``extras.time_grain_sqla``, only on queries saved with one. Builders drop a
+      grain the query cannot use (a Sunburst without a temporal level, a table
+      through ``omitDormantTimeGrain``), and drop the dashboard's default the
+      same way.
+    - ``BASE_AXIS`` columns, except for charts whose builder keeps the saved
+      grain on the axis.
+    - ``prophet`` post-processing steps, unless the x-axis column carries its own
+      grain, matching ``prophetOperator``.
+
+    Queries saved without a grain are left as saved: the placements a builder
+    derives for a new grain, such as a table turning a plain temporal column
+    into a ``BASE_AXIS`` column, cannot be reproduced from the saved query.
+
+    :param query_context: The chart's raw query context (mutated in place)
+    :param time_grain: The dashboard's in-scope native Time Grain default
+    :param viz_type: The chart's viz type, defaulting to the saved form data's
+    """
+    form_data = query_context.get("form_data")
+    if not isinstance(form_data, dict):
+        form_data = {}
+    viz_type = viz_type or form_data.get("viz_type")
+    x_axis = form_data.get("x_axis")
+    axis_has_own_grain = isinstance(x_axis, dict) and bool(x_axis.get("timeGrain"))
+
+    for query in query_context.get("queries") or []:
+        if not isinstance(query, dict):
+            continue  # Malformed saved queries are left to the query factory.
+        extras = query.get("extras")
+        if not isinstance(extras, dict) or not extras.get("time_grain_sqla"):
+            continue
+        extras["time_grain_sqla"] = time_grain
+        if viz_type not in SAVED_AXIS_GRAIN_VIZ_TYPES:
+            apply_time_grain_to_base_axis(query, time_grain)
+        if axis_has_own_grain:
+            continue
+        for step in query.get("post_processing") or []:
+            if (
+                isinstance(step, dict)
+                and step.get("operation") == "prophet"
+                and isinstance(step.get("options"), dict)
+            ):
+                step["options"]["time_grain"] = time_grain
+
+
+def apply_dashboard_warm_up_context(
+    query_context: dict[str, Any],
+    filters: list[Any],
+    overrides: Mapping[str, Any],
+    viz_type: str | None = None,
+) -> None:
+    """
+    Apply a dashboard's default filter clauses and native overrides to a chart's
+    saved raw query context, as the dashboard's first load sends them.
+
+    Runs before ``QueryContextFactory``, which derives each query's bounds and
+    time column from them. ``_apply_granularity`` can remove dashboard clauses
+    on the x-axis column when a Time Column default swaps the axis, so the
+    clauses must be in the payload the factory receives, ahead of the chart's
+    saved filters and marked ``isExtra`` as the dashboard sends them.
+
+    :param query_context: The chart's raw query context (mutated in place)
+    :param filters: The dashboard's default filter clauses
+    :param overrides: The dashboard's in-scope native override defaults, such as
+        its Time Range, Time Grain and Time Column defaults (not mutated)
+    :param viz_type: The chart's viz type
+    """
+    regular_overrides = dict(overrides)
+    time_grain = regular_overrides.pop("time_grain_sqla", None)
+    if regular_overrides:
+        apply_dashboard_filter_context(query_context, regular_overrides)
+    if isinstance(time_grain, str) and time_grain:
+        apply_warm_up_time_grain(query_context, time_grain, viz_type)
+    if not isinstance(filters, (list, tuple)) or not filters:
+        return
+
+    for query in query_context.get("queries") or []:
+        if not isinstance(query, dict):
+            continue  # Malformed saved queries are left to the query factory.
+        # Each query gets its own copies; ``is_literal`` is a private discovery
+        # flag that dashboard metadata must not reintroduce.
+        clauses = [
+            {
+                **{key: value for key, value in clause.items() if key != "is_literal"},
+                "isExtra": True,
+            }
+            if isinstance(clause, Mapping)
+            else clause
+            for clause in filters
+        ]
+        query["filters"] = [*clauses, *(query.get("filters") or [])]
