@@ -39,11 +39,12 @@ params:
   - sum__SP_POP_TOTL
   time_compare:
   - 10 years ago
-  comparison_type: ratio
+  comparison_type: percentage
   row_limit: 50000
   show_bubbles: true
   time_range: '1970-01-01 : now'
   truncateYAxis: true
+  y_axis_format: ',.1%'
   viz_type: echarts_timeseries_line
 query_context: null
 slice_name: Growth Rate

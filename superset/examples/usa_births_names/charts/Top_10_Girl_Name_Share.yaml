@@ -43,7 +43,7 @@ params:
     label: Births
     optionName: metric_11
   row_limit: 50000
-  stack: Stack
+  stack: Expand
   time_grain_sqla: P1D
   time_range: '100 years ago : now'
   viz_type: echarts_area
