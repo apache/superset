@@ -14,7 +14,6 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-# Licensed to the Apache Software Foundation (ASF) under one
 
 # Translations template for Superset.
 # Copyright (C) 2026 Superset
@@ -323,6 +322,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
+
+#, python-format
 msgid "%s ENCRYPTED EXTRA"
 msgstr ""
 
@@ -466,6 +469,14 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s details"
+msgstr ""
+
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
 msgstr ""
 
 #, python-format
@@ -2619,6 +2630,9 @@ msgstr ""
 msgid "Attribution"
 msgstr ""
 
+msgid "Audit info"
+msgstr ""
+
 msgid "August"
 msgstr ""
 
@@ -3120,6 +3134,12 @@ msgid "Candlestick draws a filled body between open and close. OHLC draws ticks 
 msgstr ""
 
 msgid "Cannot access the query"
+msgstr ""
+
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+msgid "Cannot compute percentages over the row limit: the result has no %(columns)s column."
 msgstr ""
 
 msgid "Cannot delete a database that has datasets attached"
@@ -3896,6 +3916,9 @@ msgstr ""
 msgid "Closing value for each period."
 msgstr ""
 
+msgid "Cluster"
+msgstr ""
+
 msgid "Cluster label aggregator"
 msgstr ""
 
@@ -4542,6 +4565,9 @@ msgid "Could not check which charts and dashboards depend on the selected %s. De
 msgstr ""
 
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
+msgstr ""
+
+msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
 
 #, python-format
@@ -5437,6 +5463,9 @@ msgid "Default schema (database) to connect to"
 msgstr ""
 
 msgid "Default sort"
+msgstr ""
+
+msgid "Default time filter"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7451,6 +7480,10 @@ msgstr ""
 msgid "Field is required"
 msgstr ""
 
+#, python-format
+msgid "Fields missing in semantic view: %(invalid_columns)s. Reselect them from the semantic view; they may have been renamed or removed."
+msgstr ""
+
 msgid "File extension is not allowed."
 msgstr ""
 
@@ -8544,6 +8577,10 @@ msgid "Invalid date/timestamp format"
 msgstr ""
 
 #, python-format
+msgid "Invalid default time filter: %(range)s"
+msgstr ""
+
+#, python-format
 msgid "Invalid domain(s): %s"
 msgstr ""
 
@@ -9543,6 +9580,9 @@ msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "Materialize cluster to run queries on."
+msgstr ""
 
 msgid "Matrixify"
 msgstr ""
@@ -11255,6 +11295,21 @@ msgid "Percentage threshold"
 msgstr ""
 
 msgid "Percentages"
+msgstr ""
+
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+msgid "Percentages over the row limit need the totals of the first %(row_limit)s rows, and none were computed."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table are not supported on this database."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table can be computed for at most %(max_rows)s rows on this datasource. Lower the row limit, or compute percentages over all records."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
 msgstr ""
 
 msgid "Performance"
@@ -13185,6 +13240,10 @@ msgid "Seconds %s"
 msgstr ""
 
 msgid "Secure extra"
+msgstr ""
+
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
 msgstr ""
 
 msgid "Security"
@@ -15498,6 +15557,24 @@ msgstr ""
 msgid "The name of the rule must be unique"
 msgstr ""
 
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
+msgstr ""
+
 msgid "The number color \"steps\""
 msgstr ""
 
@@ -15737,6 +15814,9 @@ msgid "The screenshot has been downloaded."
 msgstr ""
 
 msgid "The screenshot is being generated. Please, do not leave the page."
+msgstr ""
+
+msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
 msgstr ""
 
 #, python-format
@@ -16597,6 +16677,9 @@ msgstr ""
 msgid "This filter already exist on the report"
 msgstr ""
 
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
+
 msgid "This filter is also applied to a partition column for faster queries. See \"View query\" for the generated SQL."
 msgstr ""
 
@@ -16680,6 +16763,12 @@ msgstr ""
 
 #, python-format
 msgid "This metric might be incompatible with current %s"
+msgstr ""
+
+msgid "This metric needs its date in the chart. Add the date to the chart, for example by month, then try again."
+msgstr ""
+
+msgid "This metric requires a time range. Choose a time range with a start and end date, then try again."
 msgstr ""
 
 msgid "This name is already taken. Please choose another one."
@@ -16950,6 +17039,9 @@ msgstr ""
 msgid "Time range"
 msgstr ""
 
+msgid "Time range of the time filters Explore adds for this dataset, such as on new charts."
+msgstr ""
+
 msgid "Time ratio"
 msgstr ""
 
@@ -17046,6 +17138,9 @@ msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
 msgstr ""
 
 msgid "Token Request URI"
+msgstr ""
+
+msgid "Tokens expired or expiring soon"
 msgstr ""
 
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -17741,6 +17836,9 @@ msgid "Use example.com for an exact domain, *.example.com for subdomains, or pre
 msgstr ""
 
 msgid "Use gradient"
+msgstr ""
+
+msgid "Use instance default"
 msgstr ""
 
 msgid "Use metric definition"
@@ -18495,6 +18593,19 @@ msgstr ""
 msgid "With a subheader"
 msgstr ""
 
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
+msgstr ""
+
 msgid "Word Cloud"
 msgstr ""
 
@@ -18938,6 +19049,9 @@ msgid "You've changed datasets. Any controls with data (columns, metrics) that m
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
+msgstr ""
+
+msgid "Your changes were accepted but are not live yet."
 msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
@@ -19466,6 +19580,9 @@ msgid "e.g. param1=value1&param2=value2"
 msgstr ""
 
 msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. quickstart"
 msgstr ""
 
 msgid "e.g. s3://my-bucket/athena-results/"

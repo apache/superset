@@ -1277,6 +1277,98 @@ def test_raise_for_access_jinja_sql(mocker: MockerFixture, app_context: None) ->
     get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
 
 
+def _name_match_datasource(
+    mocker: MockerFixture, *, is_virtual: bool, perm: str = "[db].[public].[sales]"
+) -> MagicMock:
+    """A SqlaTable-like row returned by ``query_datasources_by_name`` for a
+    name lookup, flagged physical or virtual (SQL-backed)."""
+    datasource = mocker.MagicMock()
+    datasource.perm = perm
+    datasource.is_virtual = is_virtual
+    datasource.sql = "SELECT 1" if is_virtual else None
+    return datasource
+
+
+def _strict_name_match_query(mocker: MockerFixture) -> MagicMock:
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT * FROM public.sales"
+    return query
+
+
+def test_strict_table_match_requires_physical_dataset(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """On the strict table-name match path a raw read resolves to the physical
+    table named in the statement, so a grant on a same-named virtual (SQL-backed)
+    dataset is not treated as a match for it; only a physical dataset is.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    # The caller holds datasource_access on the same-named dataset.
+    mocker.patch.object(sm, "can_access", return_value=True)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = [
+        _name_match_datasource(mocker, is_virtual=True),
+    ]
+
+    query = _strict_name_match_query(mocker)
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query, force_dataset_match=True)
+
+
+def test_strict_table_match_allows_physical_dataset(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """A physical dataset with the matching name and a datasource_access grant
+    still authorizes the raw read on the strict path (behavior unchanged).
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "can_access", return_value=True)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = [
+        _name_match_datasource(mocker, is_virtual=False),
+    ]
+
+    query = _strict_name_match_query(mocker)
+
+    # Must not raise: the physical dataset is a valid match.
+    sm.raise_for_access(query=query, force_dataset_match=True)
+
+
+def test_non_strict_table_match_still_accepts_virtual_dataset(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """Off the strict path (Explore / chart-data), a datasource_access grant on
+    a same-named virtual dataset remains a match, so normal use of a virtual
+    dataset is unaffected.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "can_access", return_value=True)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = [
+        _name_match_datasource(mocker, is_virtual=True),
+    ]
+
+    query = _strict_name_match_query(mocker)
+
+    # Must not raise: on the non-strict path the virtual dataset still matches.
+    sm.raise_for_access(query=query, force_dataset_match=False)
+
+
 def test_can_access_schema_query_schema_access(
     mocker: MockerFixture,
     app_context: None,
@@ -4106,7 +4198,9 @@ def test_raise_for_access_mssql_self_reference_matches_registered_dataset(
 
     # Registered MSSQL dataset, stored with catalog=None -- the only shape
     # dataset creation ever produces for an engine without catalog support.
-    registered_dataset = mocker.Mock(perm=f"[{MSSQL_CONN_NAME}].[temp](id:1)")
+    registered_dataset = mocker.Mock(
+        perm=f"[{MSSQL_CONN_NAME}].[temp](id:1)", is_virtual=False
+    )
 
     def fake_query_datasources_by_name(
         _database: object,
