@@ -25,6 +25,10 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import { CALENDAR_TOOLTIP_CLASS } from '../src/tooltip';
+import {
+  getCrossFilterDataMask,
+  getClearCrossFilterDataMask,
+} from '../src/crossFilter';
 
 interface MockCalHeatMapConfig {
   itemSelector: Element;
@@ -47,6 +51,9 @@ const mockTheme = {
   colorBgElevated: '#ffffff',
 };
 
+// Called with MockCalHeatMapConfig values.
+const mockCalHeatmapSettings = jest.fn();
+
 jest.mock('../src/vendor/cal-heatmap', () => ({
   __esModule: true,
   default: class MockCalHeatMap {
@@ -58,6 +65,8 @@ jest.mock('../src/vendor/cal-heatmap', () => ({
       const {
         CALENDAR_TOOLTIP_CLASS: mockCalendarTooltipClass,
       } = require('../src/tooltip');
+
+      mockCalHeatmapSettings(config);
 
       mockInitCallCount += 1;
       mockDateFormatter = config.dateFormatter;
@@ -96,6 +105,10 @@ jest.mock('../src/vendor/cal-heatmap', () => ({
         global.document.body.appendChild(tooltip);
         return tooltip;
       });
+
+      // Mocked because they are called by Calendar.
+      this.highlight = jest.fn();
+      this.fill = jest.fn();
     }
 
     destroy() {
@@ -292,6 +305,7 @@ afterEach(() => {
   mockDestroyedInstanceIds = [];
   mockDateFormatter = undefined;
   mockSubDomainTextFormat = undefined;
+  mockCalHeatmapSettings.mockReset();
   document.body.innerHTML = '';
 });
 
@@ -629,4 +643,135 @@ test('ErrorBoundary fallback destroys partially initialized tooltips after a lat
   } finally {
     consoleErrorSpy.mockRestore();
   }
+});
+
+test.each([
+  ['month', Date.UTC(2026, 11, 1)],
+  ['week', Date.UTC(2025, 2, 14)],
+  ['day', Date.UTC(2022, 6, 23)],
+  ['hour', Date.UTC(1938, 9, 2, 6)],
+  ['min', Date.UTC(1954, 1, 23, 6, 7)],
+])('emits TEMPORAL_RANGE cross-filter from click on %s cell', (granularity, clickDate) => {
+  const setDataMask = jest.fn();
+  const filterState = { label: undefined, value: null, selectedValues: null };
+
+  const props = {
+    ...createCalendarProps('filter-metric'),
+    emitCrossFilters: true,
+    setDataMask,
+    filterState,
+    temporalColumn: 'ds',
+    subdomainGranularity: granularity,
+  };
+
+  render(<ReactCalendar {...props} />);
+  expect(mockCalHeatmapSettings).toHaveBeenCalled();
+
+  const clickHandler = mockCalHeatmapSettings.mock.calls.at(-1)[0].onClick;
+  clickHandler?.(new Date(clickDate));
+
+  expect(setDataMask).toHaveBeenCalledWith(
+    getCrossFilterDataMask({
+      timestamp: clickDate,
+      granularity: props.subdomainGranularity,
+      temporalColumn: props.temporalColumn,
+      filterState,
+    }),
+  );
+});
+
+test('replaces TEMPORAL_RANGE cross-filter on clicking another cell', () => {
+  const firstDate = Date.UTC(1997, 9, 31);
+  const secondDate = Date.UTC(1999, 11, 25);
+
+  const setDataMask = jest.fn();
+  const filterState = { label: undefined, value: null, selectedValues: null };
+
+  const props = {
+    ...createCalendarProps('filter-metric'),
+    emitCrossFilters: true,
+    setDataMask,
+    filterState,
+    temporalColumn: 'ds',
+    subdomainGranularity: 'day',
+  };
+
+  render(<ReactCalendar {...props} />);
+  expect(mockCalHeatmapSettings).toHaveBeenCalled();
+
+  const clickHandler = mockCalHeatmapSettings.mock.calls.at(-1)[0].onClick;
+  clickHandler?.(new Date(firstDate));
+  setDataMask.mockReset();
+  clickHandler?.(new Date(secondDate));
+
+  expect(setDataMask).toHaveBeenCalledWith(
+    // Clicking a different cell should behave like passing an empty filterState.
+    getCrossFilterDataMask({
+      timestamp: secondDate,
+      granularity: props.subdomainGranularity,
+      temporalColumn: props.temporalColumn,
+      filterState,
+    }),
+  );
+});
+
+test('clears TEMPORAL_RANGE cross-filter on clicking the same cell', () => {
+  const clickDate = Date.UTC(2004, 1, 2);
+
+  const setDataMask = jest.fn();
+  const filterState = { label: undefined, value: null, selectedValues: null };
+
+  const props = {
+    ...createCalendarProps('filter-metric'),
+    emitCrossFilters: true,
+    setDataMask,
+    filterState,
+    temporalColumn: 'ds',
+    subdomainGranularity: 'day',
+  };
+
+  render(<ReactCalendar {...props} />);
+  expect(mockCalHeatmapSettings).toHaveBeenCalled();
+
+  const clickHandler = mockCalHeatmapSettings.mock.calls.at(-1)[0].onClick;
+  clickHandler?.(new Date(clickDate));
+  setDataMask.mockReset();
+  clickHandler?.(new Date(clickDate));
+
+  expect(setDataMask).not.toHaveBeenCalledWith(
+    getCrossFilterDataMask({
+      timestamp: clickDate,
+      granularity: props.subdomainGranularity,
+      temporalColumn: props.temporalColumn,
+      filterState,
+    }),
+  );
+
+  expect(setDataMask).toHaveBeenCalledWith(
+    getClearCrossFilterDataMask(),
+  );
+});
+
+test('emits no TEMPORAL_RANGE cross-filter when cross-filtering is disabled', () => {
+  const clickDate = Date.UTC(2000, 0, 1);
+
+  const setDataMask = jest.fn();
+  const filterState = { label: undefined, value: null, selectedValues: null };
+
+  const props = {
+    ...createCalendarProps('filter-metric'),
+    emitCrossFilters: false,
+    setDataMask,
+    filterState,
+    temporalColumn: 'ds',
+    subdomainGranularity: 'month',
+  };
+
+  render(<ReactCalendar {...props} />);
+  expect(mockCalHeatmapSettings).toHaveBeenCalled();
+
+  const clickHandler = mockCalHeatmapSettings.mock.calls.at(-1)[0].onClick;
+  clickHandler?.(new Date(clickDate));
+
+  expect(setDataMask).not.toHaveBeenCalled();
 });
