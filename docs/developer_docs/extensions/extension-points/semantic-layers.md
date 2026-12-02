@@ -142,22 +142,20 @@ narrowed to the selected metrics and configured restrictions.
 | `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
 | `allows_default_grain` | Grouping, ordering and ranking by the native value | `True` or `False` |
 | `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
-| `ungrained_filter` | Filters the host adds without a grain (dashboard time ranges, series-limit bounds) and value lists | `NATIVE`, an allowed `Grain`, or `REJECT` |
-
-`ungrained_filter` may be `NATIVE` even when native grouping is not allowed. A
-curated month-only field should still declare it whenever the provider can
-compare the native value, so a mid-month dashboard time range keeps the rows
-inside the range instead of comparing month starts.
+| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
 
 Filter semantics:
 
-- A native filter operand compares the native value.
-- A filter whose operand carries a grain compares the bucket containing each
-  row with the filter value. A bucket's value is its period start, in the
-  dimension's type, so equality and membership match a clicked bucket label.
-  A provider that cannot render a grained leaf refuses it.
+- Range operators (`>`, `>=`, `<`, `<=`) compare the member's raw value,
+  whatever grain the leaf carries. A dashboard time range on a curated
+  month-only field therefore keeps the mid-month rows inside the range; it
+  never compares month starts.
+- Equality and membership operators on a grained leaf compare bucket labels. A
+  bucket's value is its period start, in the dimension's type, so they match a
+  clicked bucket. On a native leaf they compare the native value.
+- A provider that cannot render a leaf with these semantics refuses it.
 - Time ranges the host adds are half-open `[start, end)` datetime bounds, also
-  for DATE members, and use `ungrained_filter`.
+  for DATE members.
 - Week anchor and time zone are provider-defined and must be documented; ISO
   weeks starting on Monday are the recommended convention.
 - Explicit native predicates do not inherit an implicit bucket default.
@@ -173,10 +171,9 @@ defined.
 Providers bind every operand with `catalog_selection(selection, dimensions)`:
 
 - grouping, ordering and ranking operands against the dimensions narrowed for
-  the query's metrics (`get_compatible_dimensions`), with the default
-  `grouping=True`;
-- filter operands against the full catalog with `grouping=False`, so a time
-  range stays valid on a dimension whose grains the metrics narrow.
+  the query's metrics (`get_compatible_dimensions`);
+- filter operands against the full catalog, so a time range stays valid on a
+  dimension whose grains the metrics narrow.
 
 Caller-supplied capability metadata cannot grant support. `catalog_selection`
 refuses unknown or ambiguous members, unsupported grains and native operands

@@ -93,29 +93,6 @@ def test_filter_default_is_independent_of_grouping_default() -> None:
     )
 
 
-def test_raw_filtering_is_independent_of_native_grouping() -> None:
-    """A grain-only member may still compare raw values in implicit filters."""
-    dimension: types.Dimension = types.Dimension(
-        "time",
-        "occurred",
-        pa.timestamp("us"),
-        grains=frozenset({types.Grains.MONTH}),
-        allows_default_grain=False,
-        omitted_grain=types.Grains.MONTH,
-        ungrained_filter=types.GrainDefault.NATIVE,
-    )
-    raw: types.DimensionSelection = types.DimensionSelection(dimension)
-    assert raw.grain is None
-    # Binding a raw filter operand succeeds; grouping by it does not.
-    assert types.catalog_selection(raw, [dimension], grouping=False) == raw
-    with pytest.raises(SemanticQueryRejectedError) as refused:
-        types.catalog_selection(raw, [dimension])
-    assert refused.value.code is SemanticQueryErrorCode.INVALID_QUERY
-    # Native omission still requires native grouping.
-    with pytest.raises(ValueError, match="default"):
-        replace(dimension, omitted_grain=types.GrainDefault.NATIVE)
-
-
 def test_catalog_binding_refuses_with_one_code() -> None:
     """Unknown, widened, forged and ambiguous operands share one rejection code."""
     catalog: types.Dimension = types.Dimension(
@@ -144,7 +121,7 @@ def test_catalog_binding_refuses_with_one_code() -> None:
         ),
     ]:
         with pytest.raises(SemanticQueryRejectedError) as refused:
-            types.catalog_selection(selection, candidates, grouping=False)
+            types.catalog_selection(selection, candidates)
         assert refused.value.code is SemanticQueryErrorCode.INVALID_QUERY
 
 

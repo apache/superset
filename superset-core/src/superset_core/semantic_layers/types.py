@@ -147,21 +147,24 @@ class Dimension:
     * ``allows_default_grain`` permits grouping by the native value.
     * ``omitted_grain`` resolves a grouping request that names no grain:
       NATIVE (only when ``allows_default_grain``), REJECT or an allowed grain.
-    * ``ungrained_filter`` resolves filters the host adds without a grain, such
-      as dashboard time ranges and series-limit bounds, and the operand for
-      value lists: NATIVE, REJECT or an allowed grain. NATIVE is valid even
-      when native grouping is not allowed: a provider that can compare the
-      native value should declare it, so time ranges filter raw values rather
-      than buckets.
+    * ``ungrained_filter`` resolves the operand of filters the host adds
+      without a grain, such as dashboard time ranges and series-limit bounds,
+      and of value lists: NATIVE (only when ``allows_default_grain``), REJECT
+      or an allowed grain.
 
-    Filter semantics: a native filter operand compares the native value. A
-    filter whose operand carries a grain compares the bucket containing each row
-    (the bucket's start, in the dimension's type) with the filter value; for
-    equality and membership this matches a clicked bucket label. A provider that
-    cannot render a grained leaf refuses it. Time ranges the host adds are
-    half-open ``[start, end)`` datetime bounds, also for DATE members, and use
-    ``ungrained_filter``, so declare NATIVE there whenever the native value can
-    be compared. Explicit native predicates never inherit these defaults.
+    Filter semantics:
+
+    * Range operators (``>``, ``>=``, ``<``, ``<=``) compare the member's raw
+      value, whatever grain the leaf carries. A dashboard time range on a
+      grain-only member therefore keeps mid-period rows; it never compares
+      bucket starts.
+    * Equality and membership operators on a grained leaf compare bucket
+      labels: the value is a bucket start, as when a user clicks a bucket. On a
+      native leaf they compare the native value.
+    * A provider that cannot render a leaf with these semantics refuses it.
+    * Time ranges the host adds are half-open ``[start, end)`` datetime bounds,
+      also for DATE members. Explicit native predicates never inherit the
+      omission defaults.
 
     Providers narrow capabilities for selected-metric context before execution.
     Metadata and display labels are excluded from equality; capabilities and
@@ -190,15 +193,10 @@ class Dimension:
         ):
             raise ValueError("Dimension grains must be a frozenset of Grain values")
         default: Grain | GrainDefault
-        native_allowed: bool
-        for default, native_allowed in (
-            (self.omitted_grain, self.allows_default_grain),
-            # Filtering the native value does not require grouping by it.
-            (self.ungrained_filter, True),
-        ):
+        for default in (self.omitted_grain, self.ungrained_filter):
             if default is GrainDefault.REJECT:
                 continue
-            if default is GrainDefault.NATIVE and native_allowed:
+            if default is GrainDefault.NATIVE and self.allows_default_grain:
                 continue
             if isinstance(default, Grain) and default in self.grains:
                 continue
@@ -211,11 +209,9 @@ class DimensionSelection:
 
     None requests the native value, not an omitted host request. The host
     resolves omission from the declared defaults before constructing this value.
-    A native operand on a dimension that does not allow native grouping is valid
-    only as a filter operand (``ungrained_filter`` is NATIVE). Providers must
-    still validate membership, usage and current contextual support against
-    their own catalog with ``catalog_selection``; a caller-supplied dimension is
-    not authority to grant support.
+    Providers must still validate membership and current contextual support
+    against their own catalog with ``catalog_selection``; a caller-supplied
+    dimension is not authority to grant support.
 
     Raises ``TypeError`` when ``dimension`` is not a ``Dimension``, and
     ``SemanticQueryRejectedError`` with ``UNSUPPORTED_QUERY`` when the grain is
@@ -229,7 +225,7 @@ class DimensionSelection:
         """Reject selections outside the supplied capability envelope."""
         if not isinstance(self.dimension, Dimension):
             raise TypeError("DimensionSelection requires a catalog Dimension")
-        if (self.grain is None and not _allows_native(self.dimension)) or (
+        if (self.grain is None and not self.dimension.allows_default_grain) or (
             self.grain is not None and self.grain not in self.dimension.grains
         ):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
@@ -245,35 +241,23 @@ class DimensionSelection:
         return self.dimension.type
 
 
-def _allows_native(dimension: Dimension) -> bool:
-    """Whether some usage of the dimension accepts a native operand."""
-    return (
-        dimension.allows_default_grain
-        or dimension.ungrained_filter is GrainDefault.NATIVE
-    )
-
-
 def catalog_selection(
-    selection: DimensionSelection,
-    dimensions: Iterable[Dimension],
-    *,
-    grouping: bool = True,
+    selection: DimensionSelection, dimensions: Iterable[Dimension]
 ) -> DimensionSelection:
     """Bind a caller selection to provider-owned identity and capability support.
 
     Full Dimension equality is not a membership check: a host can narrow the
     capability envelope. Validate the chosen grain against the catalog instead.
 
-    Bind grouping, ordering and ranking operands against the metadata narrowed
-    for the query's metrics (``get_compatible_dimensions``), with the default
-    ``grouping=True``. Bind filter operands against the full catalog with
-    ``grouping=False``: a filter may use a native operand when only
-    ``ungrained_filter`` allows it, and a time range stays valid on a dimension
-    whose grains the metrics narrow.
+    Bind grouping, ordering and ranking operands against the dimensions
+    narrowed for the query's metrics (``get_compatible_dimensions``). Bind
+    filter operands against the full catalog: a time range stays valid on a
+    dimension whose grains the metrics narrow.
 
     Every refusal (unknown or ambiguous member, unsupported grain, native
-    operand where it is not allowed) raises ``SemanticQueryRejectedError`` with
-    ``INVALID_QUERY``, so providers report forged operands consistently.
+    operand where native selection is not allowed) raises
+    ``SemanticQueryRejectedError`` with ``INVALID_QUERY``, so providers report
+    forged operands consistently.
     """
     matches: set[Dimension] = {
         dimension
@@ -283,13 +267,9 @@ def catalog_selection(
     if len(matches) != 1:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     dimension: Dimension = next(iter(matches))
-    if selection.grain is None:
-        native: bool = dimension.allows_default_grain or (
-            not grouping and dimension.ungrained_filter is GrainDefault.NATIVE
-        )
-        if not native:
-            raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
-    elif selection.grain not in dimension.grains:
+    if (selection.grain is None and not dimension.allows_default_grain) or (
+        selection.grain is not None and selection.grain not in dimension.grains
+    ):
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     return DimensionSelection(dimension, selection.grain)
 

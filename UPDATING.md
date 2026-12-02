@@ -38,9 +38,8 @@ assists people when migrating to a new version.
   must refuse or convert them; for example, a MetricFlow view saved with a
   curated field list must be re-saved (edit and re-select fields), while views
   with no field list keep working. Semantic result caches rebuild on first use
-  with no action. Dashboard time ranges on a field that offers only grains
-  filter its native values, not bucket starts, when the provider can compare
-  them.
+  with no action. Range filters, such as dashboard time ranges, compare raw
+  values even on a field that offers only grains.
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
   record their login time, so they are no longer rejected for users with a session

@@ -59,14 +59,14 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   (`ungrained_filter`). Query, filter, order, group-limit, value and
   compatibility operands are `DimensionSelection(dimension, grain)` values,
   where `grain=None` selects the native value. Providers bind every operand to
-  their own catalog with `catalog_selection` (pass `grouping=False` for filter
-  operands), which refuses unknown members and unsupported grains with
-  `INVALID_QUERY`. Upgrade the host and every provider together; per-grain
-  catalog variants are not supported.
-- `ungrained_filter` may be `NATIVE` even when native grouping is not allowed: a
-  provider that can compare a member's native value should declare it, so
-  dashboard time ranges filter native values rather than buckets. A filter
-  whose operand carries a grain compares each row's bucket start with the value.
+  their own catalog with `catalog_selection`, which refuses unknown or
+  ambiguous members and unsupported grains with `INVALID_QUERY`. Upgrade the
+  host and every provider together; per-grain catalog variants are not
+  supported.
+- Range filter operators compare a member's raw value whatever grain the leaf
+  carries, so a dashboard time range on a grain-only member keeps mid-period
+  rows. Equality and membership on a grained leaf compare bucket labels (the
+  bucket start).
 - A grain's identity is its whole `representation` string. Unprefixed values
   are ISO 8601 durations. The `<kind>:<name>` form (for example
   `calendar:fiscal_year`) is reserved for named calendars and other bucket
