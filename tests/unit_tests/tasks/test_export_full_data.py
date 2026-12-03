@@ -349,7 +349,7 @@ def test_a_failure_landing_after_the_upload_keeps_the_download_link(
 
     _handle_failure(
         job_id=JOB_ID,
-        user=worker["user"],
+        user_email=worker["user"].email,
         label="Sales by region",
         requested_at=datetime.now(tz=timezone.utc),
         message="stopped",
@@ -416,3 +416,53 @@ def test_a_partial_note_reaches_the_success_email(worker: dict[str, Any]) -> Non
         worker["email"].build_success_email.call_args.kwargs["partial_note"]
         == "main result set only"
     )
+
+
+def test_the_requesters_address_survives_the_export(worker: dict[str, Any]) -> None:
+    """The export's own session commits and closes part-way through, which
+    detaches the user resolved at the start; reading the address afterwards
+    would raise and nobody would be emailed at all."""
+    user = worker["user"]
+    captured: list[str] = []
+    worker["email"].send_export_email.side_effect = lambda to, *_: captured.append(to)
+
+    def detach_on_write(local_path: str, bucket: str, key: str) -> None:
+        # Stand-in for the commit inside the stream: touching the instance
+        # afterwards raises, the way a detached-and-expired one does.
+        type(user).email = property(
+            lambda self: (_ for _ in ()).throw(RuntimeError("detached"))
+        )
+
+    worker["storage"].upload_file.side_effect = detach_on_write
+    try:
+        _run()
+    finally:
+        del type(user).email
+
+    assert captured == ["analyst@example.com"]
+
+
+def test_a_failed_export_is_logged_against_the_user_who_asked(
+    worker: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """The handlers run after override_user has exited, and the event logger
+    reads the user from flask.g, so the acting user has to be established
+    again or every failure is attributed to nobody."""
+    acting: list[Any] = []
+    real_override = __import__(
+        "superset.utils.core", fromlist=["override_user"]
+    ).override_user
+
+    def record(user: Any, force: bool = True) -> Any:
+        acting.append(user)
+        return real_override(user, force)
+
+    mocker.patch(f"{MODULE}.override_user", side_effect=record)
+    worker["command"].error = RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        _run()
+
+    # Once for the export, once around the audit of its failure.
+    assert len(acting) == 2
+    assert acting[1] is worker["user"]

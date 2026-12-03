@@ -440,9 +440,15 @@ class SqlLabRestApi(BaseSupersetApi):
         """
         if not is_feature_enabled(FULL_EXPORT_FEATURE_FLAG):
             return self.response_404()
-        if is_feature_enabled(
-            "GRANULAR_EXPORT_CONTROLS"
-        ) and not security_manager.can_access("can_export_data", "Superset"):
+        # The same export permission the buffered /export/ route needs. That
+        # route carries no @permission_name, so FAB derives can_export_csv
+        # from the method name; this one is mapped to "read" for its route, so
+        # the export gate has to be asked for explicitly or a role with read
+        # but no export rights could queue an uncapped export of the results.
+        if is_feature_enabled("GRANULAR_EXPORT_CONTROLS"):
+            if not security_manager.can_access("can_export_data", "Superset"):
+                return self.response_403()
+        elif not security_manager.can_access("can_export_csv", "SQLLab"):
             return self.response_403()
 
         try:
