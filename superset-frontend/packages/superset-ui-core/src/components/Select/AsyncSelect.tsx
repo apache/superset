@@ -51,6 +51,7 @@ import { Constants, Icons } from '@superset-ui/core/components';
 import {
   getValue,
   hasOption,
+  hasSingleValueChanged,
   isLabeledValue,
   isNewOption,
   sortSelectedFirstHelper,
@@ -917,8 +918,15 @@ const AsyncSelect = forwardRef(
       const pastedText = e.clipboardData.getData('text');
       if (isSingleMode) {
         const value = await getPastedTextValue(pastedText);
-        if (value) {
+        if (value !== undefined) {
+          const valueChanged = hasSingleValueChanged(
+            value,
+            selectValueRef.current as RawValue | AntdLabeledValue,
+          );
           setSelectValue(value);
+          if (valueChanged) {
+            fireOnChange();
+          }
         }
       } else {
         // Superset's prop is the array form; antd receives the function form
@@ -929,12 +937,17 @@ const AsyncSelect = forwardRef(
         const values = (
           await Promise.all(array.map(item => getPastedTextValue(item)))
         ).filter(item => item !== undefined) as AntdLabeledValue[];
-        setSelectValue(previous => [
-          ...((previous || []) as AntdLabeledValue[]),
-          ...values.filter(value => !hasOption(value.value, previous)),
-        ]);
+        const newValues = values.filter(
+          value => !hasOption(value.value, selectValueRef.current),
+        );
+        if (newValues.length > 0) {
+          setSelectValue(previous => [
+            ...((previous || []) as AntdLabeledValue[]),
+            ...newValues.filter(value => !hasOption(value.value, previous)),
+          ]);
+          fireOnChange();
+        }
       }
-      fireOnChange();
     };
 
     return (
