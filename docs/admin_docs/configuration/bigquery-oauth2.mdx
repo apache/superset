@@ -59,7 +59,10 @@ remain available when user impersonation is disabled.
 3. Create a BigQuery connection using `bigquery://<project-id>` (optionally with
    a dataset and query parameters, such as `?location=EU`). The dynamic connection
    form also accepts `project_id` without service-account credentials. Enable
-   **Impersonate logged in user** under **Advanced → Security**.
+   **Impersonate logged in user** under **Advanced → Security** and add
+   `"use_bigquery_oauth2": true` to the connection's **Extra** JSON object.
+   Both settings are required, including when using a database-specific client.
+   Registering a global client alone leaves existing connections on their current credentials.
 4. Save the connection, then run a query in SQL Lab. Follow the Google consent
    prompt to authorize your own account. Each user authorizes separately.
 

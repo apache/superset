@@ -865,6 +865,8 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # Does the engine supports OAuth 2.0? This requires logic to be added to one of the
     # the user impersonation methods to handle personal tokens.
     supports_oauth2 = False
+    # Some drivers resolve the current token when opening a DBAPI connection.
+    resolves_oauth2_token_on_connect = False
 
     # Can a connection on this engine carry a username/password used only for embedded
     # guest requests? Opting in requires the engine's impersonation to be a no-op for
@@ -996,6 +998,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             if cls.allows_subqueries and cls.allows_alias_in_select
             else RLSMethod.AS_PREDICATE
         )
+
+    @classmethod
+    def allows_database_oauth2(cls, database: Database) -> bool:
+        """Whether this connection participates in the engine's OAuth2 flow."""
+        return True
 
     @classmethod
     def is_oauth2_enabled(cls) -> bool:

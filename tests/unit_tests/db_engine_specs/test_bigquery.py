@@ -195,7 +195,6 @@ def test_get_parameters_from_uri_serializable() -> None:
         {"access_token": "TOP_SECRET"},
     )
     assert parameters == {
-        "access_token": "TOP_SECRET",
         "project_id": "dbt-tutorial-347100",
         "query": {},
     }
@@ -1667,10 +1666,10 @@ def test_oauth2_class_attributes() -> None:
         "prompt": "consent",
     }
     assert (
-        BigQueryEngineSpec.encrypted_extra_sensitive_fields[
+        BigQueryEngineSpec.encrypted_extra_sensitive_field_labels()[
             "$.oauth2_client_info.secret"
         ]
-        == "OAuth2 Client Secret"
+        == "OAuth2 client secret"
     )
 
 
@@ -1687,6 +1686,7 @@ def test_get_oauth2_authorization_uri_includes_google_params(
         "superset.db_engine_specs.base.encode_oauth2_state",
         return_value="STATE",
     )
+    mocker.patch("superset.db_engine_specs.base.is_safe_host", return_value=True)
     config: OAuth2ClientConfig = {
         "id": "XXX.apps.googleusercontent.com",
         "secret": "GOCSPX-YYY",
@@ -1712,165 +1712,40 @@ def test_get_oauth2_authorization_uri_includes_google_params(
     assert "scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fbigquery" in uri
 
 
-def test_impersonate_user_with_access_token(mocker: MockerFixture) -> None:
-    """
-    A personal access token becomes a user-supplied client for the dialect.
-    """
-    from google.cloud import bigquery
-
-    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
-
-    credentials = mocker.patch(
-        "superset.db_engine_specs.bigquery.OAuth2Credentials",
-        return_value=mock.sentinel.credentials,
-    )
-    client_init = mocker.patch.object(bigquery.Client, "__init__", return_value=None)
-    database = mocker.MagicMock()
-
-    url, engine_kwargs = BigQueryEngineSpec.impersonate_user(
-        database,
-        username="alice",
-        user_token="access-token",  # noqa: S106
-        url=make_url("bigquery://my-project?location=EU"),
-        engine_kwargs={"connect_args": {"existing": True}},
-    )
-
-    assert url == make_url(
-        "bigquery://my-project?location=EU&user_supplied_client=true"
-    )
-    credentials.assert_called_once_with(token="access-token")  # noqa: S106
-    client = engine_kwargs["connect_args"]["client"]
-    assert isinstance(client, bigquery.Client)
-    client_init.assert_called_once_with(
-        project="my-project",
-        location="EU",
-        default_query_job_config=None,
-        credentials=mock.sentinel.credentials,
-    )
-    assert engine_kwargs["connect_args"]["existing"] is True
-    assert "user_supplied_client" not in engine_kwargs["connect_args"]
-    database.start_oauth2_dance.assert_not_called()
-
-
-def test_impersonate_user_client_repr_is_stable_per_token(
+def test_existing_bigquery_connection_with_global_oauth_client(
     mocker: MockerFixture,
 ) -> None:
-    """
-    `Database._get_sqla_engine` keys its engine cache on `repr(engine_kwargs)`,
-    so two requests with the same token must produce identical connect args.
-    """
-    from superset.db_engine_specs import bigquery as bigquery_spec
+    """Registering a global OAuth client leaves existing connections alone."""
+    from flask import current_app
+
     from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
 
-    mocker.patch.object(bigquery_spec.bigquery.Client, "__init__", return_value=None)
-    database = mocker.MagicMock()
-
-    def connect_args(token: str) -> dict[str, Any]:
-        _, engine_kwargs = BigQueryEngineSpec.impersonate_user(
-            database,
-            username="alice",
-            user_token=token,
-            url=make_url("bigquery://my-project"),
-            engine_kwargs={},
-        )
-        return engine_kwargs["connect_args"]
-
-    assert repr(connect_args("token-a")) == repr(connect_args("token-a"))
-    assert repr(connect_args("token-a")) != repr(connect_args("token-b"))
-    assert "token-a" not in repr(connect_args("token-a"))
-
-
-def test_impersonate_user_without_token_and_without_oauth2(
-    mocker: MockerFixture,
-) -> None:
-    """
-    Without OAuth2 configured the connection is left for the service account
-    or ADC, exactly as before.
-    """
-    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
-
-    client = mocker.patch("superset.db_engine_specs.bigquery.bigquery.Client")
-    database = mocker.MagicMock()
-    database.is_oauth2_enabled.return_value = False
-
-    url, engine_kwargs = BigQueryEngineSpec.impersonate_user(
-        database,
-        username="alice",
-        user_token=None,
-        url=make_url("bigquery://my-project"),
-        engine_kwargs={},
+    mocker.patch.dict(
+        current_app.config,
+        DATABASE_OAUTH2_CLIENTS={"Google BigQuery": {"id": "client", "secret": "test"}},
+    )
+    database = Database(sqlalchemy_uri="bigquery://my-project", impersonate_user=True)
+    url = make_url(database.sqlalchemy_uri)
+    assert not database.is_oauth2_enabled()
+    assert database.get_oauth2_config() is None
+    assert BigQueryEngineSpec.impersonate_user(database, "alice", None, url, {}) == (
+        url,
+        {},
     )
 
-    assert url == make_url("bigquery://my-project")
-    assert engine_kwargs == {}
-    client.assert_not_called()
-    database.start_oauth2_dance.assert_not_called()
 
-
-@pytest.mark.parametrize("database_id", [None, 1])
-def test_impersonate_user_without_token_starts_oauth2_dance(
-    mocker: MockerFixture,
-    database_id: int | None,
-) -> None:
-    """
-    With OAuth2 configured, a missing token must not silently fall back to the
-    shared credentials; the user is asked to authorize instead.
-    """
-    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
-    from superset.exceptions import OAuth2RedirectError
-
-    g = mocker.patch("superset.db_engine_specs.bigquery.g")
-    g.user.id = 1
-    database = mocker.MagicMock()
-    database.id = database_id
-    database.is_oauth2_enabled.return_value = True
-    database.start_oauth2_dance.side_effect = OAuth2RedirectError(
-        "url", "tab_id", "redirect_uri"
-    )
-
-    with pytest.raises(OAuth2RedirectError):
-        BigQueryEngineSpec.impersonate_user(
-            database,
-            username="alice",
-            user_token=None,
-            url=make_url("bigquery://my-project"),
-            engine_kwargs={},
-        )
-
-    database.start_oauth2_dance.assert_called_once_with()
-
-
-@pytest.mark.parametrize("database_id", [None, 1])
-@pytest.mark.parametrize("anonymous", [True, False])
-def test_impersonate_user_without_token_and_without_user(
-    mocker: MockerFixture,
-    database_id: int | None,
-    anonymous: bool,
-) -> None:
-    """
-    OAuth2 connections fail closed without a user, including background jobs.
-    """
+def test_bigquery_oauth_without_user_fails_closed(mocker: MockerFixture) -> None:
     from superset.db_engine_specs.bigquery import BigQueryEngineSpec
     from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
 
-    g = mocker.patch("superset.db_engine_specs.bigquery.g")
-    if anonymous:
-        g.user.id = None
-    else:
-        del g.user
-    database = mocker.MagicMock()
-    database.id = database_id
-    database.is_oauth2_enabled.return_value = True
-
+    database = mock.Mock()
+    database.get_extra.return_value = {"use_bigquery_oauth2": True}
+    mocker.patch("superset.db_engine_specs.bigquery.g").user.id = None
     with pytest.raises(SupersetDBAPIConnectionError, match="authenticated user"):
         BigQueryEngineSpec.impersonate_user(
-            database,
-            username=None,
-            user_token=None,
-            url=make_url("bigquery://my-project"),
-            engine_kwargs={},
+            database, None, None, make_url("bigquery://project"), {}
         )
-    database.start_oauth2_dance.assert_not_called()
 
 
 def test_get_client_returns_user_supplied_client(mocker: MockerFixture) -> None:
@@ -2109,8 +1984,9 @@ def test_oauth2_parameters_round_trip(encrypted_extra: dict[str, Any] | None) ->
     )
     uri = BigQueryEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
     assert make_url(uri) == make_url("bigquery://my-project/?location=EU")
-    assert BigQueryEngineSpec.get_parameters_from_uri(uri, encrypted_extra) == {
-        **(encrypted_extra or {}),
+    assert BigQueryEngineSpec.parameters_schema.load(
+        BigQueryEngineSpec.get_parameters_from_uri(uri, encrypted_extra)
+    ) == {
         "project_id": "my-project",
         "query": {"location": "EU"},
     }
@@ -2160,23 +2036,46 @@ def test_bigquery_requires_project(encrypted_extra: dict[str, Any] | None) -> No
 
 def test_oauth2_client_preserves_query_configuration(mocker: MockerFixture) -> None:
     """Impersonation preserves cost limits, dataset, location and query billing."""
-    from sqlalchemy import create_engine
-
-    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.bigquery import _UserOAuth2Error, BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+    from superset.models.core import Database
 
     adc = mocker.patch("google.auth.default", side_effect=AssertionError("ADC used"))
-    url, kwargs = BigQueryEngineSpec.impersonate_user(
-        mock.Mock(),
-        username="alice",
-        user_token="access-token",  # noqa: S106
-        url=make_url(
-            "bigquery://data-project/dataset?location=EU&maximum_bytes_billed=1234&use_query_cache=false"
+    database = Database(
+        id=42,
+        database_name="oauth",
+        impersonate_user=True,
+        sqlalchemy_uri="bigquery://data-project/dataset?location=EU&maximum_bytes_billed=1234&use_query_cache=false",
+        extra=json.dumps(
+            {
+                "use_bigquery_oauth2": True,
+                "engine_params": {"billing_project_id": "billing-project"},
+            }
         ),
-        engine_kwargs={"billing_project_id": "billing-project"},
     )
-    engine = create_engine(url, **kwargs)
-    client = BigQueryEngineSpec._get_client(engine, mock.Mock())
-    assert client is kwargs["connect_args"]["client"]
+    mocker.patch.object(database, "get_oauth2_config", return_value={"id": "client"})
+    principal = mocker.patch("superset.db_engine_specs.bigquery.g").user
+    principal.id = 7
+    mocker.patch("superset.db.session.get", return_value=database)
+    mocker.patch("superset.models.core._ENGINE_CACHE", {})
+    tokens = mocker.patch(
+        "superset.utils.oauth2.get_oauth2_access_token", return_value="first"
+    )
+    engine = database._get_sqla_engine(nullpool=False)
+    first = BigQueryEngineSpec._get_client(engine, database)
+    assert first._credentials.token == tokens.return_value
+    tokens.return_value = "refreshed"
+    assert database._get_sqla_engine(nullpool=False) is engine
+    client = BigQueryEngineSpec._get_client(engine, database)
+    assert client._credentials.token == tokens.return_value
+    tokens.return_value = None
+    with pytest.raises(_UserOAuth2Error, match="authorization"):
+        engine.raw_connection()
+    principal.id = 8
+    assert database._get_sqla_engine(nullpool=False) is not engine
+    with pytest.raises(SupersetDBAPIConnectionError, match="user changed"):
+        engine.raw_connection()
+    tokens.assert_called_with({"id": "client"}, 42, 7, BigQueryEngineSpec)
     assert client.project == "billing-project"
     assert client.location == "EU"
     config = client.default_query_job_config

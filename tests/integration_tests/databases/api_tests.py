@@ -1231,16 +1231,26 @@ class TestDatabaseApi(SupersetTestCase):
         self.login(ADMIN_USERNAME)
         database_name = "test-bigquery-oauth2-create"
         try:
-            rv = self.client.post(
-                "api/v1/database/",
-                json={
-                    "database_name": database_name,
-                    "configuration_method": "dynamic_form",
-                    "engine": "bigquery",
-                    "parameters": {"project_id": "my-project"},
-                    "impersonate_user": True,
-                },
-            )
+            payload = {
+                "database_name": database_name,
+                "configuration_method": "dynamic_form",
+                "engine": "bigquery",
+                "parameters": {"project_id": "my-project"},
+                "impersonate_user": True,
+                "extra": json.dumps({"use_bigquery_oauth2": True}),
+            }
+            with mock.patch.object(
+                BigQueryEngineSpec,
+                "start_oauth2_dance",
+                side_effect=AssertionError("unsaved database requested consent"),
+            ):
+                rv = self.client.post(
+                    "api/v1/database/validate_parameters/", json=payload
+                )
+                assert rv.status_code == 200, rv.get_json()
+                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                assert rv.status_code == 200, rv.get_json()
+            rv = self.client.post("api/v1/database/", json=payload)
             assert rv.status_code == 201, rv.get_json()
             database = (
                 db.session.query(Database).filter_by(database_name=database_name).one()
