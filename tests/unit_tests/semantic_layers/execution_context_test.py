@@ -1197,18 +1197,19 @@ def test_chart_keys_honor_cache_query_by_user(
     )
     alice: MagicMock = MagicMock(id=7, is_anonymous=False, is_guest_user=False)
     bob: MagicMock = MagicMock(id=8, is_anonymous=False, is_guest_user=False)
+    with patch.object(SemanticView, "_user_cache_partition", return_value=None):
+        unpartitioned_key: str = _chart_key_for(app, execution_view, alice)
     alice_key: str = _chart_key_for(app, execution_view, alice)
     bob_key: str = _chart_key_for(app, execution_view, bob)
     assert _chart_key_for(app, execution_view, alice) == alice_key
     if cache_by_user:
         assert alice_key != bob_key
+        assert unpartitioned_key not in {alice_key, bob_key}
     else:
-        # Disabled deployments keep the recorded key, so no cache is invalidated.
-        assert (
-            alice_key
-            == bob_key
-            == "80b906df8cf7f4837b95d21c32c6f71bd6c810fcf7c1896dbeca74a5023ea961"
-        )
+        # Disabled deployments keep the unpartitioned key (pinned against
+        # master in test_connection_credentials_keys_unchanged), so no cache
+        # is invalidated.
+        assert alice_key == bob_key == unpartitioned_key
 
 
 def test_user_chart_keys_survive_secret_rotation_and_background_tasks(
