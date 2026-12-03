@@ -21,11 +21,12 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from flask_appbuilder.security.sqla.models import Role
 from freezegun import freeze_time
 from jinja2 import DebugUndefined
-from jinja2.exceptions import SecurityError
+from jinja2.exceptions import SecurityError, UndefinedError
 from jinja2.sandbox import SandboxedEnvironment
 from pytest_mock import MockerFixture
 from sqlalchemy.dialects import mysql
@@ -51,6 +52,7 @@ from superset.jinja_context import (
     OpaqueTemplateError,
     PrestoTemplateProcessor,
     safe_proxy,
+    SQLSafeList,
     TimeFilter,
     to_datetime,
     TrinoTemplateProcessor,
@@ -552,6 +554,137 @@ def test_get_filters_no_escaped_val_without_dialect() -> None:
         result = cache.get_filters("name")
         assert result == [{"op": "LIKE", "col": "name", "val": "O'Brien"}]
         assert "escaped_val" not in result[0]
+
+
+def test_filter_values_raw_by_default() -> None:
+    """
+    ``filter_values`` returns the raw filter values unchanged by default, even
+    when a dialect is configured. The documented list-membership pattern pipes
+    the result through ``where_in`` (see
+    ``test_filter_values_where_in_not_double_escaped``), which does its own
+    dialect-safe quoting, so the macro must not pre-quote the values.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": "O'Brien",
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache(dialect=dialect())
+        result = cache.filter_values("name")
+        # Raw value, no dialect quoting applied, and a plain list (not the
+        # whole-container SQLSafeList).
+        assert result == ["O'Brien"]
+        assert not isinstance(result, SQLSafeList)
+
+
+def test_filter_values_escape_result_opt_in_like_sibling_macros() -> None:
+    """
+    With ``escape_result=True`` ``filter_values`` renders its returned values
+    through the dialect's literal processor, keeping it consistent with the
+    sibling value macros (``current_username``, ``get_guest_user_attribute``,
+    ``get_filters``' ``escaped_val``) for template authors who interpolate the
+    values manually. A string carrying a single quote comes back with the quote
+    doubled, every list member is escaped, and the whole container renders
+    without re-introducing a raw delimiter.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": ["a') OR ('1'='1", "Smith"],
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache(dialect=dialect())
+        result = cache.filter_values("name", escape_result=True)
+        # Each value is dialect-escaped (single quotes doubled).
+        assert result == ["a'') OR (''1''=''1", "Smith"]
+        # Return type stays a SQLSafeList so whole-container rendering does
+        # not wrap elements in fresh, unescaped delimiters.
+        assert isinstance(result, SQLSafeList)
+        rendered = str(result)
+        assert "'" not in rendered.replace("''", "")
+
+
+def test_filter_values_where_in_not_double_escaped() -> None:
+    """
+    Regression: the documented ``filter_values(...) | where_in`` pattern must
+    render each value quoted exactly once. ``where_in`` applies the dialect's
+    own quoting, so a raw ``O'Brien`` becomes ``'O''Brien'`` -- a single
+    doubled quote -- and never ``'O''''Brien'`` (double-escaped), which would
+    silently stop matching rows.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": ["O'Brien", "Smith"],
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache(dialect=dialect())
+        where_in = WhereInMacro(dialect())
+        rendered = where_in(cache.filter_values("name"))
+        assert rendered == "('O''Brien', 'Smith')"
+        # Guard against the double-escape regression explicitly.
+        assert "O''''Brien" not in rendered
+
+
+def test_filter_values_unchanged_without_dialect() -> None:
+    """
+    Without a dialect ``filter_values`` returns the raw values unchanged,
+    preserving backwards compatibility for callers that did not opt into a
+    dialect-aware processor.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": "O'Brien",
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name") == ["O'Brien"]
 
 
 def test_escape_value_nested_list_is_escaped() -> None:
@@ -1658,6 +1791,136 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
     assert str(excinfo.value) == "Infinite recursion detected in template"
 
 
+@pytest.mark.parametrize(
+    "template,cause",
+    [
+        pytest.param(
+            "{{ ('abc'|int(default=none)) + 1 }}",
+            TypeError,
+            id="arithmetic-over-an-absent-parameter",
+        ),
+        pytest.param("{{ 1 / 0 }}", ZeroDivisionError, id="division-by-zero"),
+        pytest.param("{{ 1 % 0 }}", ZeroDivisionError, id="modulo-by-zero"),
+        pytest.param("{{ 'a' + 1 }}", TypeError, id="text-added-to-a-number"),
+        pytest.param("{{ ['a', 'b']|sum }}", TypeError, id="a-filter-over-text"),
+        pytest.param(
+            "{{ 'nope'|to_datetime }}",
+            ValueError,
+            id="a-filter-given-a-value-it-cannot-read",
+        ),
+    ],
+)
+def test_process_template_reports_an_expression_it_cannot_evaluate(
+    template: str, cause: type[Exception]
+) -> None:
+    """
+    An expression that fails on the shape of its values is the template's fault.
+
+    Rendering is where a template meets the values it was given, so this is
+    where a type or arithmetic mistake shows up: ``int(default=none)`` is the
+    documented way to coerce a filter value, and the ``None`` arrives whenever
+    that filter is absent. Compiling already answers a template it cannot read
+    with a template error, and rendering used to answer this with the raw
+    Python exception, which left every caller passing on a 500.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(SupersetTemplateException) as excinfo:
+        processor.process_template(template)
+
+    assert str(excinfo.value).startswith(f"Jinja2 template error ({cause.__name__}): ")
+    assert isinstance(excinfo.value.__cause__, cause)
+
+
+def test_process_template_keeps_a_macros_own_error(mocker: MockerFixture) -> None:
+    """
+    A macro that fails on its own terms keeps the message it chose.
+
+    The ``metric`` macro names the metric and the dataset it looked in. That
+    is already the right report, and rewriting it as an expression failure
+    would bury it behind the exception's own class name.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        id=1,
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        table_name="test_dataset",
+        database=database,
+        schema="my_schema",
+        sql=None,
+    )
+    mock_g = mocker.patch("superset.jinja_context.g")
+    mock_g.form_data = {"datasource": {"id": 1}}
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(SupersetTemplateException) as excinfo:
+        processor.process_template("{{ metric('blah') }}")
+
+    assert str(excinfo.value) == "Metric ``blah`` not found in test_dataset."
+
+
+def test_process_template_keeps_a_missing_dataset_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The ``dataset`` macro's own error keeps its type as well as its message.
+
+    ``DatasetNotFoundError`` is a command error with its own handler, and it
+    says which dataset is missing. Only a raw Python error from an expression
+    is rewritten, so this one arrives as it was raised.
+    """
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = None
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(DatasetNotFoundError) as excinfo:
+        processor.process_template("{{ dataset(42) }}")
+
+    assert "42" in str(excinfo.value)
+
+
+def test_process_template_keeps_the_workers_time_limit(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A macro cut short by the worker reports a timeout, not a template error.
+
+    An alert renders its SQL inside the celery task, and
+    ``commands/report/alert.py`` tells a timed-out alert apart from a failed
+    one by the type of this exception. Reading it as an expression failure
+    would report the wrong reason for the run.
+    """
+    mocker.patch.object(
+        ExtraCache,
+        "filter_values",
+        side_effect=SoftTimeLimitExceeded("soft time limit"),
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        processor.process_template("{{ filter_values('a') }}")
+
+
+def test_process_template_still_re_raises_an_undefined_reference() -> None:
+    """
+    An undefined name used as a value still arrives as ``UndefinedError``.
+
+    Six call sites catch that type to tell "the template needs a runtime
+    context it does not have" apart from "the template is wrong", so the
+    branch above has to keep winning over the expression branch.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(UndefinedError):
+        processor.process_template("SELECT {{ nope.column }}")
+
+
 def test_metric_macro_with_dataset_id_invalid_key(mocker: MockerFixture) -> None:
     """
     Test the ``metric_macro`` when passing a dataset ID and an invalid key.
@@ -2403,6 +2666,40 @@ def test_get_time_filter(
         assert cache.get_time_filter(*args, **kwargs) == time_filter, description
         assert cache.removed_filters == removed_filters
         assert cache.applied_filters == applied_filters
+
+
+def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
+    """
+    A deeply nested date expression in the ``default`` must surface as a
+    handled ``SupersetTemplateException`` instead of a bare ``ValueError``
+    that escapes the template render as a 500.
+    """
+    columns = [
+        TableColumn(column_name="dt", is_dttm=1, type="DATE"),
+        TableColumn(column_name="dttm", is_dttm=1, type="TIMESTAMP"),
+    ]
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=columns,
+        main_dttm_col="dt",
+        database=database,
+    )
+    # The grammar recurses once per nesting level; ~80 levels exhaust the
+    # interpreter stack (threshold measured between 60 and 80).
+    nested = "dateadd(" * 200 + "datetime('now')" + ", 1, day)" * 200 + " : "
+
+    with (
+        freeze_time("2024-09-03"),
+        current_app.test_request_context(json={"queries": None}),
+    ):
+        cache = ExtraCache(
+            database=database,
+            table=table,
+        )
+        with pytest.raises(SupersetTemplateException):
+            cache.get_time_filter(default=nested)
 
 
 def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
@@ -3922,3 +4219,62 @@ def test_render_for_discovery_custom_processors(mocker: MockerFixture) -> None:
     )
     with pytest.raises(OpaqueTemplateError):
         processor.render_for_discovery("{{ value.now() }}")
+
+
+def test_i18n_macro_adds_an_extra_cache_key(mocker: MockerFixture) -> None:
+    """A locale-dependent macro must vary the query cache key.
+
+    Without this, a viewer in one locale can populate a cached result holding
+    their translated SQL that a viewer in another locale then receives.
+    """
+    mocker.patch(
+        "superset.jinja_context.i18n_macro",
+        side_effect=lambda text: "Ventes" if text == "Sales" else text,
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    extra_cache_keys: list[Any] = []
+    processor = get_template_processor(
+        database=database, extra_cache_keys=extra_cache_keys
+    )
+
+    assert processor.process_template("{{ i18n('Sales') }}") == "Ventes"
+    assert extra_cache_keys == ["Ventes"]
+
+
+def test_i18n_macro_is_detected_as_cache_relevant() -> None:
+    """``ExtraCache.regex`` gates whether a query collects extra cache keys."""
+    assert ExtraCache.regex.search("SELECT '{{ i18n('Sales') }}'")
+
+
+def test_jinja_context_addon_keeps_the_i18n_name(mocker: MockerFixture) -> None:
+    """A deployment that already bound ``i18n`` keeps its own function.
+
+    The macro is new, so an addon of the same name predates it and must not be
+    silently replaced on upgrade.
+    """
+    mocker.patch(
+        "superset.jinja_context.context_addons",
+        return_value={"i18n": lambda text: f"addon:{text}"},
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    assert processor.process_template("{{ i18n('Sales') }}") == "addon:Sales"
+
+
+def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) -> None:
+    """A dataset template_param must not displace a core macro.
+
+    ``template_params`` are merged into the same context dict before the macros
+    are registered, so guarding on the whole context would leave a non-callable
+    bound to the name and break ``{{ i18n(...) }}`` for that query.
+    """
+    mocker.patch(
+        "superset.jinja_context.i18n_macro",
+        side_effect=lambda text: f"translated:{text}",
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+    processor.set_context(i18n="a template param, not a function")
+
+    assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"
