@@ -439,6 +439,8 @@ provider combines metrics with a full outer join. A saved chart whose Sort by
 names a metric no longer on the chart is not rewritten when it opens. Instead,
 the control shows an error until the author picks a metric on the chart or
 clears the sort. Removing the sorted metric from the chart clears Sort by.
+Box Plot's series limit metric is exempt and offers every metric: it only
+ranks which series to keep and does not sort the rows.
 A saved raw-mode Ordering on a column that is no longer selected is dropped
 when the chart opens, as the Table chart already does.
 There is no `SemanticViewFeature` for sorting by other metrics yet, so this is

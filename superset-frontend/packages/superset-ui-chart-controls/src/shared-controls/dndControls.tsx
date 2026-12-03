@@ -39,7 +39,7 @@ import {
   DEFAULT_SELECTED_METRIC_CONTROLS,
   getSelectedMetricLabels,
   getSemanticSortMetricErrors,
-  isSemanticViewDatasource,
+  isSortRestrictedToChartMetrics,
   semanticSortMetricNote,
   sortBySelectedMetrics,
 } from '../utils/semanticViewSortMetrics';
@@ -237,13 +237,13 @@ export const dndSortByControl: SharedControlConfig<
   type: 'DndMetricSelect',
   label: t('Sort query by'),
   default: null,
-  description: ({ datasource }) => {
+  description: ({ datasource }, controlState) => {
     const description = t(
       'Orders the query result that generates the source data for this chart. ' +
         'If a series or row limit is reached, this determines what data are truncated. ' +
         'If undefined, defaults to the first metric (where appropriate).',
     );
-    return isSemanticViewDatasource(datasource)
+    return isSortRestrictedToChartMetrics(datasource, controlState)
       ? `${description} ${semanticSortMetricNote()}`
       : description;
   },
@@ -258,7 +258,7 @@ export const dndSortByControl: SharedControlConfig<
       datasource,
       datasourceType: datasource?.type,
     };
-    if (!isSemanticViewDatasource(datasource)) {
+    if (!isSortRestrictedToChartMetrics(datasource, controlState)) {
       return props;
     }
     const sources =

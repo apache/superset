@@ -66,9 +66,27 @@ export const sortBySelectedMetrics = (controlNames: string[]) => ({
   validationDependencies: [...controlNames, 'query_mode'],
 });
 
+/**
+ * Config for a metric control that only ranks which series to keep (a series
+ * limit) and does not sort the rows, such as Box Plot's. The provider can rank
+ * by any metric, so on a semantic view it keeps offering every metric.
+ */
+export const sortByAnyMetric = () => ({
+  selectedMetricControls: null,
+  validationDependencies: undefined,
+});
+
 export const isSemanticViewDatasource = (
   datasource: { type?: string } | null | undefined,
 ) => datasource?.type === DatasourceType.SemanticView;
+
+/** Whether a Sort by control offers only the chart's metrics. */
+export const isSortRestrictedToChartMetrics = (
+  datasource: { type?: string } | null | undefined,
+  controlState: { selectedMetricControls?: string[] | null } | undefined,
+) =>
+  isSemanticViewDatasource(datasource) &&
+  controlState?.selectedMetricControls !== null;
 
 // Saved metrics are names; anything else must carry a usable label.
 const metricLabels = (value: unknown): string[] =>
@@ -123,7 +141,7 @@ export function getSemanticSortMetricErrors(
 
 type SortControlState = {
   value?: unknown;
-  selectedMetricControls?: string[];
+  selectedMetricControls?: string[] | null;
 };
 
 /**
