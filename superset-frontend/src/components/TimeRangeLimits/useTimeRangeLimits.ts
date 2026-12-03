@@ -55,6 +55,7 @@ import {
   TimeRangeLimitsFailure,
   TimeRangeLimitsState,
   toDraft,
+  typedKeyText,
   unitGoneText,
   validateTimeRangeLimits,
 } from './policyDraft';
@@ -448,13 +449,11 @@ function useTimeRangeLimits(
       return { ok: false, error: validationErrors()[0] ?? null };
     }
     const parsed = text?.trim() ? parseObject(text) : {};
+    if (parsed && EXTRA_KEY in parsed) {
+      return { ok: false, error: typedKeyText() };
+    }
     if (key === null) {
-      if (!parsed || !(EXTRA_KEY in parsed)) {
-        return { ok: true, extra: text };
-      }
-      const rest = { ...parsed };
-      delete rest[EXTRA_KEY];
-      return { ok: true, extra: JSON.stringify(rest) };
+      return { ok: true, extra: text };
     }
     if (!parsed) {
       return {

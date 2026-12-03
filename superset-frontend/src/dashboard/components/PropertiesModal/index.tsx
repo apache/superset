@@ -86,7 +86,10 @@ import {
 } from './sections';
 import TimeRangeLimitsSection from 'src/components/TimeRangeLimits/TimeRangeLimitsSection';
 import useTimeRangeLimits from 'src/components/TimeRangeLimits/useTimeRangeLimits';
-import { fieldErrorsOf } from 'src/components/TimeRangeLimits/policyDraft';
+import {
+  fieldErrorsOf,
+  typedKeyText,
+} from 'src/components/TimeRangeLimits/policyDraft';
 import { saveCheckWarns } from 'src/components/TimeRangeLimits/useSaveCheck';
 import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
 
@@ -783,12 +786,16 @@ const PropertiesModal = ({
           if (jsonAnnotations.length > 0) {
             return [t('Invalid JSON metadata')];
           }
+          if (limitsEnabled && LIMITS_KEY in getJsonMetadata()) {
+            return [typedKeyText()];
+          }
           return [];
         },
       },
     ],
     [
       form,
+      jsonMetadata,
       jsonAnnotations,
       refreshFrequency,
       dashboardInfo,

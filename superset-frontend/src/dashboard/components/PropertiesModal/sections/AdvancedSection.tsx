@@ -70,9 +70,11 @@ const AdvancedSection = ({
           'reference and for power users who may want to alter specific parameters.',
       )}
       error={
-        validationStatus.advanced?.hasErrors && jsonAnnotations.length > 0
-          ? t('Invalid JSON metadata')
-          : undefined
+        !validationStatus.advanced?.hasErrors
+          ? undefined
+          : jsonAnnotations.length > 0
+            ? t('Invalid JSON metadata')
+            : validationStatus.advanced.errors[0]
       }
       bottomSpacing={false}
     >

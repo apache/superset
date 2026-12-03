@@ -58,9 +58,11 @@ jest.mock('./sections/AdvancedSection', () => ({
   default: ({
     jsonMetadata,
     onJsonMetadataChange,
+    validationStatus,
   }: {
     jsonMetadata: string;
     onJsonMetadataChange: (value: string) => void;
+    validationStatus: { advanced?: { errors: string[] } };
   }) => (
     <div>
       <span>JSON Metadata</span>
@@ -70,6 +72,9 @@ jest.mock('./sections/AdvancedSection', () => ({
         value={jsonMetadata}
         onChange={e => onJsonMetadataChange(e.target.value)}
       />
+      {validationStatus.advanced?.errors.map(error => (
+        <div key={error}>{error}</div>
+      ))}
     </div>
   ),
 }));
@@ -1156,7 +1161,7 @@ test('failed limits save keeps values: invalid json saves no limits', async () =
   expect(invalid.onSubmit).not.toHaveBeenCalled();
 });
 
-test('advanced json omits the limits key', async () => {
+test('advanced json refuses a typed limits key', async () => {
   limitsOn();
   const nineWeeks = storedKey({ max_span: weeks(9) });
   routes({
@@ -1170,18 +1175,27 @@ test('advanced json omits the limits key', async () => {
   const { value: jsonMetadata } = await jsonEditor();
   expect(JSON.parse(jsonMetadata)).not.toHaveProperty('time_range_limits');
   expect(JSON.parse(jsonMetadata)).toHaveProperty('color_scheme');
+  const editor = screen.getByRole('textbox', { name: 'JSON metadata editor' });
 
-  fireEvent.change(
-    screen.getByRole('textbox', { name: 'JSON metadata editor' }),
-    {
-      target: {
-        value: JSON.stringify({
-          ...JSON.parse(jsonMetadata),
-          time_range_limits: storedKey({ max_span: weeks(1) }),
-        }),
-      },
+  fireEvent.change(editor, {
+    target: {
+      value: JSON.stringify({
+        ...JSON.parse(jsonMetadata),
+        time_range_limits: storedKey({ max_span: weeks(1) }),
+      }),
     },
-  );
+  });
+  expect(
+    await screen.findByText(
+      'Remove the time_range_limits key. Set the limits in the Time range limits section.',
+    ),
+  ).toBeInTheDocument();
+  expect(saveButton()).toBeDisabled();
+  expect(dashboardPuts()).toHaveLength(0);
+  expect(props.onSubmit).not.toHaveBeenCalled();
+
+  fireEvent.change(editor, { target: { value: jsonMetadata } });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
   await userEvent.click(saveButton());
   await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
   expect(sentKey()).toEqual(nineWeeks);

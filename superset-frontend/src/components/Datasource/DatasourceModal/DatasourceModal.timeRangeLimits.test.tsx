@@ -724,6 +724,31 @@ test('extra text omits the limits key', async () => {
   expect(sentExtra()).toBe('not json');
 });
 
+test('a limits key typed into Extra blocks Save with the reason', async () => {
+  limitsOn();
+  setup({
+    extra: JSON.stringify({ time_range_limits: key(weeks(4)) }),
+    get: limitsResponse({ dataset: limits(weeks(4)) }),
+  });
+  await openSettings();
+  await rowsReady();
+  await typeInto(
+    'json editor',
+    JSON.stringify({ time_range_limits: key(weeks(20)) }),
+  );
+
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(
+    await tooltipOf(
+      'Remove the time_range_limits key. Set the limits in the Time range limits section.',
+    ),
+  ).toBeInTheDocument();
+  expect(puts()).toHaveLength(0);
+
+  await typeInto('json editor', '{}');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+});
+
 test('clearing the number of a stored rule is no error and saves no key', async () => {
   limitsOn();
   setup({

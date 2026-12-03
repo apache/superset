@@ -257,6 +257,11 @@ export function datasetSaveCheckEnabled({
 
 export const EXTRA_KEY = 'time_range_limits';
 
+export const typedKeyText = () =>
+  t(
+    'Remove the time_range_limits key. Set the limits in the Time range limits section.',
+  );
+
 type JsonObject = Record<string, unknown>;
 
 export const parseObject = (text: string): JsonObject | undefined => {
