@@ -50,6 +50,7 @@ import {
   focusStop,
   FocusRouterContext,
   FULL_WIDTH_ROW,
+  focusUndrawnRow,
   useRoutedArea,
 } from './focusRouting';
 
@@ -210,8 +211,14 @@ function ExpandedArea({
       return true;
     };
     if (focusAppendedRow()) return undefined;
+    const focusUndrawn = () => {
+      if (!focusUndrawnRow(root, `row-${row}`, EXPAND_COLUMN)) return false;
+      finish();
+      return true;
+    };
+    if (focusUndrawn()) return undefined;
     const observer = new MutationObserver(() => {
-      if (focusAppendedRow()) observer.disconnect();
+      if (focusAppendedRow() || focusUndrawn()) observer.disconnect();
     });
     observer.observe(root, { childList: true, subtree: true });
     return () => {

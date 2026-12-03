@@ -52,6 +52,7 @@ import {
 import { GenericDataType } from '@apache-superset/core/common';
 import fetchMock from 'fetch-mock';
 import TreeTableChart from './TreeTableChart';
+import { CHILD_GRID_RESERVE } from './TreeTableContext';
 import * as fetchModule from './fetchTreeTableData';
 import { TreeTableTransformedProps } from './types';
 
@@ -199,6 +200,46 @@ test('a batch with no children for any parent warns about the link column; a par
   expect(await screen.findByText('No Steps')).toBeInTheDocument();
   expect(screen.queryByText(warning)).not.toBeInTheDocument();
 });
+
+test.each([
+  [80, true],
+  [3, false],
+])(
+  'a child table of %s rows scrolls on its own with its header in view: %s',
+  async (total, capped) => {
+    routeSteps(total);
+    const { container } = render(<TreeTableChart {...twoLevels()} />);
+    await openFirst();
+    await screen.findAllByText('Step 0');
+    const area = container.querySelector<HTMLElement>(
+      '.tree-table-child-group',
+    )!;
+    const grid = area.querySelector<HTMLElement>('[data-themed-ag-grid]')!;
+    const childRows = () =>
+      [
+        ...area.querySelectorAll<HTMLElement>(
+          '.ag-grid-scrolling-container > [row-index]',
+        ),
+      ].filter(row => row.closest('[data-themed-ag-grid]') === grid);
+    expect(
+      within(grid).getByRole('columnheader', { name: 'item_desc' }),
+    ).toBeInTheDocument();
+    if (capped) {
+      await waitFor(() =>
+        expect(grid.parentElement!.style.height).toBe(
+          `${400 - CHILD_GRID_RESERVE}px`,
+        ),
+      );
+      expect(grid.querySelector('.ag-layout-normal')).toBeInTheDocument();
+      await waitFor(() => expect(childRows().length).toBeGreaterThan(0));
+      expect(childRows().length).toBeLessThan(total);
+    } else {
+      expect(grid.parentElement!.style.height).toBe('');
+      expect(grid.querySelector('.ag-layout-auto-height')).toBeInTheDocument();
+      expect(childRows()).toHaveLength(total);
+    }
+  },
+);
 
 test('an open area takes its measured height and the next row starts under it', async () => {
   routeChildren();
@@ -594,6 +635,25 @@ test('keyboard: Retry keeps its node and focus while pending, then focus goes to
       parentCell(container, 'row-0', 'tree_table_expand'),
     ),
   );
+});
+
+test('keyboard: in a child table that scrolls on its own, Shift+Tab from Load more reaches the last row and the final Load more focuses the first new row', async () => {
+  routeSteps(90);
+  render(
+    keyboardChart({ levels: [level, { ...stepLevel, children_shown: 60 }] }),
+  );
+  await openFirst();
+  await screen.findAllByText('60 of 90 Steps');
+  const focusedRow = () =>
+    document.activeElement?.closest('[row-id]')?.getAttribute('row-id');
+  const [more] = screen.getAllByRole('button', { name: 'Load more' });
+  more.focus();
+  await pressTab(true);
+  await waitFor(() => expect(focusedRow()).toBe('row-59'));
+  more.focus();
+  await userEvent.type(more, '{enter}', { skipClick: true });
+  expect(await screen.findAllByText('90 Steps')).not.toHaveLength(0);
+  await waitFor(() => expect(focusedRow()).toBe('row-60'));
 });
 
 test('keyboard: level 2 final Load more focuses the appended row without scrolling', async () => {
