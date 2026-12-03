@@ -16,6 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+// Imported first: loading this before 'spec/helpers/testing-library' or
+// '@superset-ui/core' ensures mockAntdWithDesktopBreakpoint is defined
+// before anything transitively requires (and thus mocks) 'antd'.
+import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
 import fetchMock from 'fetch-mock';
 import { isFeatureEnabled } from '@superset-ui/core';
 import { mockUserSubjectsBootstrapData } from 'spec/helpers/mockBootstrapData';
@@ -32,6 +36,7 @@ import {
   renderDashboardList,
   API_ENDPOINTS,
   getLatestDashboardApiCall,
+  parseQueryFromUrl,
 } from './DashboardList.testHelpers';
 
 jest.setTimeout(30000);
@@ -49,6 +54,9 @@ jest.mock('src/utils/export', () => ({
 jest.mock('src/utils/getBootstrapData', () =>
   mockUserSubjectsBootstrapData([1]),
 );
+
+// Mock useBreakpoint to return desktop breakpoints (prevents mobile rendering)
+jest.mock('antd', () => mockAntdWithDesktopBreakpoint());
 
 const mockIsFeatureEnabled = isFeatureEnabled as jest.MockedFunction<
   typeof isFeatureEnabled
@@ -93,8 +101,55 @@ test('fetches data', async () => {
 
   const calls = fetchMock.callHistory.calls(/dashboard\/\?q/);
   expect(calls[0].url).toMatchInlineSnapshot(
-    `"http://localhost/api/v1/dashboard/?q=(order_column:changed_on_delta_humanized,order_direction:desc,page:0,page_size:25,select_columns:!(id,dashboard_title,published,url,slug,description,changed_by,changed_by.id,changed_by.first_name,changed_by.last_name,changed_on_delta_humanized,editors.id,editors.label,editors.img,editors.type,tags.id,tags.name,tags.type,status,certified_by,certification_details,changed_on))"`,
+    `"http://localhost/api/v1/dashboard/?q=(order_column:changed_on_delta_humanized,order_direction:desc,page:0,page_size:25,select_columns:!(id,dashboard_title,localized_title,published,url,slug,description,changed_by,changed_by.id,changed_by.first_name,changed_by.last_name,changed_on_delta_humanized,editors.id,editors.label,editors.img,editors.type,tags.id,tags.name,tags.type,status,certified_by,certification_details,changed_on,changed_on_utc))"`,
   );
+});
+
+test('loads thumbnails from the UTC timestamp selected by the list request', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    (feature: string) =>
+      feature === 'LISTVIEWS_DEFAULT_CARD_VIEW' || feature === 'THUMBNAILS',
+  );
+  const timestamp = '2024-01-01T00:00:00';
+  const thumbnailUrl = '/api/v1/dashboard/1/thumbnail/2024-01-01T00%3A00%3A00/';
+
+  fetchMock.removeRoute(API_ENDPOINTS.DASHBOARDS);
+  fetchMock.removeRoute(API_ENDPOINTS.CATCH_ALL);
+  fetchMock.get(
+    API_ENDPOINTS.DASHBOARDS,
+    ({ url }) => {
+      const selectedColumns: string[] =
+        parseQueryFromUrl(url)?.select_columns ?? [];
+      return {
+        result: [
+          {
+            ...mockDashboards[0],
+            thumbnail_url: undefined,
+            // The list API omits columns that were not selected.
+            changed_on_utc: selectedColumns.includes('changed_on_utc')
+              ? timestamp
+              : undefined,
+          },
+        ],
+        count: 1,
+      };
+    },
+    { name: API_ENDPOINTS.DASHBOARDS },
+  );
+  fetchMock.get(
+    thumbnailUrl,
+    {
+      body: new Blob(['thumbnail'], { type: 'image/png' }),
+      headers: { 'Content-Type': 'image/png' },
+    },
+    { name: 'dashboard-thumbnail' },
+  );
+
+  renderDashboardList(mockAdminUser);
+
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls('dashboard-thumbnail')).toHaveLength(1);
+  });
 });
 
 test('switches between card and table view', async () => {
@@ -108,7 +163,7 @@ test('switches between card and table view', async () => {
 
   // Switch to table view via the list icon
   const listViewIcon = screen.getByRole('img', { name: 'unordered-list' });
-  const listViewButton = listViewIcon.closest('[role="button"]')!;
+  const listViewButton = listViewIcon.closest('button')!;
   fireEvent.click(listViewButton);
 
   await waitFor(() => {
@@ -117,7 +172,7 @@ test('switches between card and table view', async () => {
 
   // Switch back to card view
   const cardViewIcon = screen.getByRole('img', { name: 'appstore' });
-  const cardViewButton = cardViewIcon.closest('[role="button"]')!;
+  const cardViewButton = cardViewIcon.closest('button')!;
   fireEvent.click(cardViewButton);
 
   await waitFor(() => {
@@ -307,4 +362,36 @@ test('selecting Modified by filter encodes rel_o_m changed_by in API call', asyn
       ]),
     );
   });
+});
+
+test('renders the localized dashboard title, falling back to dashboard_title', async () => {
+  // Served from a response of its own: the shared mock is asserted against by
+  // canonical title elsewhere in this suite.
+  const [translated, untranslated] = mockDashboards;
+  // Reset every route rather than replacing just this one: re-registering under
+  // the same name throws, and removing it first puts the replacement behind the
+  // helper's catch-all glob, which then answers the request instead.
+  fetchMock.removeRoutes();
+  fetchMock.get(
+    API_ENDPOINTS.DASHBOARDS,
+    {
+      result: [
+        { ...translated, localized_title: 'Tableau des ventes' },
+        untranslated,
+      ],
+      count: 2,
+    },
+    { name: API_ENDPOINTS.DASHBOARDS },
+  );
+
+  renderDashboardList(mockAdminUser);
+  await screen.findByTestId('dashboard-list-view');
+
+  expect(await screen.findByText('Tableau des ventes')).toBeInTheDocument();
+  expect(
+    screen.queryByText(translated.dashboard_title),
+  ).not.toBeInTheDocument();
+
+  // Dashboards without a translation keep showing the canonical title.
+  expect(screen.getByText(untranslated.dashboard_title)).toBeInTheDocument();
 });

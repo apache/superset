@@ -51,9 +51,16 @@ import {
   Icons,
   Typography,
   TelemetryPixel,
+  Drawer,
+  Button,
 } from '@superset-ui/core/components';
 import type { ItemType, MenuItem } from '@superset-ui/core/components/Menu';
-import { ensureAppRoot, stripAppRoot } from 'src/utils/navigationUtils';
+import {
+  ensureAppRoot,
+  navigateTo,
+  stripAppRoot,
+} from 'src/utils/navigationUtils';
+import { useIsMobile } from 'src/hooks/useIsMobile';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { findPermission } from 'src/utils/findPermission';
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
@@ -68,13 +75,15 @@ import UploadDataModal from 'src/features/databases/UploadDataModel';
 import { uploadUserPerms } from 'src/views/CRUD/utils';
 import { useThemeContext } from 'src/theme/ThemeProvider';
 import { useThemeMenuItems } from 'src/hooks/useThemeMenuItems';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { useLanguageMenuItems } from './LanguagePicker';
 import {
   ExtensionConfigs,
   GlobalMenuDataOptions,
   RightMenuProps,
 } from './types';
-import { NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
+import { asIcon, NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -119,6 +128,7 @@ const RightMenu = ({
   navbarRight,
   isFrontendRoute,
   environmentTag,
+  menu,
   setQuery,
 }: RightMenuProps & {
   setQuery: ({
@@ -130,6 +140,8 @@ const RightMenu = ({
   }) => void;
 }) => {
   const theme = useTheme();
+  const isMobile = useIsMobile();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const user = useSelector<any, UserWithPermissionsAndRoles>(
     state => state.user,
   );
@@ -478,23 +490,37 @@ const RightMenu = ({
             );
 
             sectionItems.push({
-              key: child.label,
-              label: isFrontendRoute(child.url) ? (
-                <Link to={stripAppRoot(child.url || '')}>
-                  {menuItemDisplay}
-                </Link>
-              ) : (
-                <Typography.Link
-                  href={child.url || ''}
-                  css={css`
-                    display: flex;
-                    align-items: center;
-                    line-height: ${theme.sizeUnit * 10}px;
-                  `}
-                >
-                  {menuItemDisplay}
-                </Typography.Link>
-              ),
+              // `name` where there is one, because an extension-contributed
+              // entry carries a unique one and its label is the author's to
+              // choose: a page labelled like a host entry would otherwise
+              // give two children the same key.
+              key: child.name ?? child.label,
+              icon: asIcon(child.icon),
+              // An item that runs a command has a handler and no address.
+              // Without this branch it rendered as `href=""`, which reloads
+              // the dropdown's own page and never runs the command. This
+              // menu is built here and not by `Menu.tsx`'s `buildMenuItem`,
+              // so the branch has to exist in both places.
+              ...(child.onClick && !child.url
+                ? { label: menuItemDisplay, onClick: child.onClick }
+                : {
+                    label: isFrontendRoute(child.url) ? (
+                      <Link to={stripAppRoot(child.url || '')}>
+                        {menuItemDisplay}
+                      </Link>
+                    ) : (
+                      <Typography.Link
+                        href={child.url || ''}
+                        css={css`
+                          display: flex;
+                          align-items: center;
+                          line-height: ${theme.sizeUnit * 10}px;
+                        `}
+                      >
+                        {menuItemDisplay}
+                      </Typography.Link>
+                    ),
+                  }),
             });
           }
         });
@@ -502,7 +528,10 @@ const RightMenu = ({
         items.push({
           type: 'group',
           label: section.label,
-          key: section.label,
+          // `name` where there is one, for the same reason as the children
+          // above: the trailing group that holds contributed items naming no
+          // section carries no label, so it needs a key of its own.
+          key: section.name ?? section.label,
           children: sectionItems,
         });
 
@@ -515,6 +544,22 @@ const RightMenu = ({
         items.push({ type: 'divider', key: 'user-divider' });
 
         const userItems: MenuItem[] = [];
+        const hasArchiveEntry = settings?.some(section =>
+          section.childs?.some(
+            child =>
+              typeof child !== 'string' && child.name === 'Recently Archived',
+          ),
+        );
+        if (navbarRight.can_access_recently_archived && !hasArchiveEntry) {
+          userItems.push({
+            key: 'recently-archived',
+            label: (
+              <Typography.Link href={ensureAppRoot('/archived/')}>
+                {t('Recently Archived')}
+              </Typography.Link>
+            ),
+          });
+        }
         if (navbarRight.user_info_url) {
           userItems.push({
             key: 'info',
@@ -644,8 +689,67 @@ const RightMenu = ({
     handleLogout,
   ]);
 
+  // Build mobile menu items - consumption only (no create/admin actions)
+  const mobileMenuItems = useMemo(() => {
+    const items: MenuItem[] = [];
+
+    // Add Dashboards link at top (from main menu)
+    // Match on the FAB-internal `name`, which is stable across locales
+    // (`label` is translated and would break in non-English deployments)
+    const dashboardsMenu = menu?.find(item => item.name === 'Dashboards');
+    if (dashboardsMenu) {
+      const dashboardUrl = dashboardsMenu.url || '/dashboard/list/';
+      items.push({
+        key: 'dashboards',
+        label: isFrontendRoute(dashboardUrl) ? (
+          <Link to={stripAppRoot(dashboardUrl)}>{t('Dashboards')}</Link>
+        ) : (
+          <Typography.Link href={ensureAppRoot(dashboardUrl)}>
+            {t('Dashboards')}
+          </Typography.Link>
+        ),
+        icon: <Icons.DashboardOutlined />,
+      });
+    }
+
+    // Add theme menu (flatten children directly)
+    menuItems.forEach(item => {
+      if (!item || !('key' in item)) return;
+
+      // Only include theme-sub-menu and language picker
+      if (item.key === 'theme-sub-menu' || item.key === 'language-submenu') {
+        items.push({ type: 'divider', key: `divider-before-${item.key}` });
+
+        if ('children' in item && item.children) {
+          // Theme menu already has a nested group, so just add its children directly
+          item.children.forEach(child => {
+            items.push(child);
+          });
+        } else {
+          items.push(item);
+        }
+      }
+
+      // Extract user-related items from settings
+      if (item.key === 'settings' && 'children' in item && item.children) {
+        item.children.forEach(child => {
+          if (!child || !('key' in child)) return;
+
+          // Only include user-section and about-section
+          if (child.key === 'user-section' || child.key === 'about-section') {
+            items.push({ type: 'divider', key: `divider-before-${child.key}` });
+            items.push(child);
+          }
+        });
+      }
+    });
+
+    return items;
+  }, [menu, menuItems, isFrontendRoute]);
+
   return (
     <StyledDiv align={align}>
+      <ViewListExtension viewId={ViewLocations.navbar.right} />
       {canDatabase && (
         <DatabaseModal
           onHide={handleOnHideModal}
@@ -704,48 +808,109 @@ const RightMenu = ({
             </Tag>
           );
         })()}
-      <Menu
-        css={css`
-          display: flex;
-          flex-direction: row;
-          align-items: center;
-          height: 100%;
-          border-bottom: none !important;
-
-          /* Remove the underline from menu items */
-          .ant-menu-item:after,
-          .ant-menu-submenu:after {
-            content: none !important;
-          }
-
-          .submenu-with-caret {
+      {/* Mobile: hamburger menu with drawer */}
+      {isMobile && (
+        <>
+          <Button
+            buttonStyle="link"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label={t('Menu')}
+          >
+            <Icons.MenuOutlined iconSize="l" />
+          </Button>
+          <Drawer
+            title={null}
+            placement="right"
+            onClose={() => setMobileMenuOpen(false)}
+            open={mobileMenuOpen}
+            width={280}
+            styles={{
+              header: { display: 'none' },
+              body: { padding: 0 },
+            }}
+          >
+            <Menu
+              mode="inline"
+              selectable={false}
+              onOpenChange={onMenuOpen}
+              onClick={info => {
+                handleMenuSelection(info);
+                // The reused desktop items navigate via anchors that only
+                // span their label text, but the drawer's tap target is the
+                // full menu row — navigate explicitly so row taps work.
+                if (info.key === 'info' && navbarRight.user_info_url) {
+                  navigateTo(navbarRight.user_info_url);
+                  return;
+                }
+                if (info.key === 'logout' && navbarRight.user_logout_url) {
+                  navigateTo(navbarRight.user_logout_url);
+                  return;
+                }
+                setMobileMenuOpen(false);
+              }}
+              items={mobileMenuItems}
+              css={css`
+                border-inline-end: none !important;
+              `}
+            />
+          </Drawer>
+        </>
+      )}
+      {/* Desktop: horizontal menu */}
+      {!isMobile && (
+        <Menu
+          css={css`
+            display: flex;
+            flex-direction: row;
+            align-items: center;
             height: 100%;
-            padding: 0;
-            .ant-menu-submenu-title {
-              align-items: center;
-              display: flex;
-              gap: ${theme.sizeUnit * 2}px;
-              flex-direction: row-reverse;
+            border-bottom: none !important;
+
+            /* Remove the underline from menu items */
+            .ant-menu-item:after,
+            .ant-menu-submenu:after {
+              content: none !important;
+            }
+
+            .submenu-with-caret {
               height: 100%;
-            }
-            &.ant-menu-submenu::after {
-              inset-inline: ${theme.sizeUnit}px;
-            }
-            &.ant-menu-submenu:hover,
-            &.ant-menu-submenu-active {
-              .ant-menu-title-content {
-                color: ${theme.colorPrimary};
+              padding: 0;
+              .ant-menu-submenu-title {
+                align-items: center;
+                display: flex;
+                gap: ${theme.sizeUnit * 2}px;
+                flex-direction: row-reverse;
+                height: 100%;
+              }
+              [data-icon='down'] {
+                color: ${theme.colorIcon};
+                /* sizeXS (an antd token, always computed) rather than
+                   fontSizeXS (a Superset custom token seeded only via
+                   THEME_DEFAULT in config.py) so this stays small in
+                   contexts that construct a theme without that seed, e.g.
+                   Storybook and Jest. Both resolve to the same 8px in the
+                   app's default theme. */
+                font-size: ${theme.sizeXS}px;
+              }
+              &.ant-menu-submenu::after {
+                inset-inline: ${theme.sizeUnit}px;
+              }
+              &.ant-menu-submenu:hover,
+              &.ant-menu-submenu-active {
+                .ant-menu-title-content {
+                  color: ${theme.colorPrimary};
+                }
               }
             }
-          }
-        `}
-        selectable={false}
-        mode="horizontal"
-        onClick={handleMenuSelection}
-        onOpenChange={onMenuOpen}
-        disabledOverflow
-        items={menuItems}
-      />
+          `}
+          selectable={false}
+          mode="horizontal"
+          onClick={handleMenuSelection}
+          onOpenChange={onMenuOpen}
+          disabledOverflow
+          items={menuItems}
+        />
+      )}
       {navbarRight.documentation_url && (
         <>
           <StyledAnchor
@@ -784,7 +949,7 @@ const RightMenu = ({
       )}
       {navbarRight.user_is_anonymous && (
         <StyledAnchor href={navbarRight.user_login_url}>
-          <Icons.LoginOutlined /> {t('Login')}
+          <Icons.LoginOutlined /> {t('Sign in')}
         </StyledAnchor>
       )}
       <TelemetryPixel

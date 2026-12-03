@@ -22,6 +22,7 @@ import {
   RefObject,
   useEffect,
   useMemo,
+  useContext,
   useState,
   useCallback,
   useRef,
@@ -31,6 +32,7 @@ import {
 } from 'react';
 
 import { t } from '@apache-superset/core/translation';
+import { ConfigProvider } from 'antd';
 import { ensureIsArray, formatNumber, usePrevious } from '@superset-ui/core';
 import { Constants } from '@superset-ui/core/components';
 import {
@@ -42,12 +44,16 @@ import {
 import { debounce, isEqual, uniq } from 'lodash-es';
 import {
   dropDownRenderHelper,
+  countPopupRows,
+  getPopupPlacement,
   getOption,
   getSuffixIcon,
   getValue,
   handleFilterOptionHelper,
   hasOption,
+  hasSingleValueChanged,
   isLabeledValue,
+  isNewOption,
   isObject,
   makeQuoteAwareTokenizer,
   mapOptions,
@@ -64,6 +70,7 @@ import {
   StyledCheckOutlined,
   StyledContainer,
   StyledHeader,
+  StyledNewOptionBadge,
   StyledSelect,
   StyledStopOutlined,
 } from './styles';
@@ -75,8 +82,24 @@ import {
   TOKEN_SEPARATORS,
   VIRTUAL_THRESHOLD,
 } from './constants';
-import { Space } from '../Space';
 import { Button } from '../Button';
+
+// An option is eligible for a bulk "Select all" when it carries a truthy value
+// and is neither disabled nor the transient "create new option" entry. Shared
+// by the count, the visibility gate, and the click handler so they cannot drift.
+const isBulkSelectable = (option: SelectOptionsType[number]): boolean =>
+  Boolean(option.value) && !option.disabled && !option.isNewOption;
+
+// Grouped option lists nest their selectable entries under `.options`; the group
+// headers themselves carry no `value`. Flatten one level so the bulk "Select
+// all" machinery targets the actual leaf options rather than the headers. A flat
+// list passes through unchanged.
+const flattenGroupedOptions = (options: SelectOptionsType): SelectOptionsType =>
+  options.flatMap(option =>
+    'options' in option && Array.isArray(option.options)
+      ? (option.options as SelectOptionsType)
+      : option,
+  );
 
 /**
  * This component is a customized version of the Antdesign 4.X Select component
@@ -98,6 +121,7 @@ const Select = forwardRef(
       allowNewOptions = false,
       allowNewOptionsOnPaste = false,
       allowSelectAll = true,
+      stableSelectAll = false,
       ariaLabel,
       autoClearSearchValue = true,
       filterOption = true,
@@ -133,12 +157,19 @@ const Select = forwardRef(
     ref: Ref<RefSelectProps>,
   ) => {
     const isSingleMode = mode === 'single';
+    // AntdThemeProvider can supply a context-aware container (e.g. chart
+    // fullscreen); an explicit callback below would otherwise shadow it.
+    const { getPopupContainer: configGetPopupContainer, direction } =
+      useContext(ConfigProvider.ConfigContext);
     // antd v6 widened `showSearch` to `boolean | SearchConfig`; coerce to a
     // plain boolean for Superset's internal toggles and helpers.
     const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
     const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+    const [popupPlacement, setPopupPlacement] = useState<
+      'topLeft' | 'topRight'
+    >();
     const [isSearching, setIsSearching] = useState(false);
     const [visibleOptions, setVisibleOptions] = useState<SelectOptionsType>([]);
     const [onChangeCount, setOnChangeCount] = useState(0);
@@ -293,6 +324,27 @@ const Select = forwardRef(
       [visibleOptions],
     );
 
+    // The full (search-independent) option set flattened to its leaf options, so
+    // the stableSelectAll bulk machinery treats grouped columns the same as flat
+    // ones. Gated on stableSelectAll so consumers that don't use the feature skip
+    // the work; a flat list is returned unchanged either way.
+    const flatFullSelectOptions = useMemo(
+      () =>
+        stableSelectAll
+          ? flattenGroupedOptions(fullSelectOptions)
+          : EMPTY_OPTIONS,
+      [fullSelectOptions, stableSelectAll],
+    );
+
+    // The stable, full-set counterpart of enabledOptions: every bulk-selectable
+    // option across the entire (search-independent) option set. Used when
+    // stableSelectAll is on so the "Select all" action and visibility stay
+    // pinned to the full column while a search narrows visibleOptions.
+    const fullSelectAllOptions = useMemo(
+      () => flatFullSelectOptions.filter(isBulkSelectable),
+      [flatFullSelectOptions],
+    );
+
     const selectAllEligible = useMemo(
       () =>
         visibleOptions.filter(
@@ -308,44 +360,62 @@ const Select = forwardRef(
         !isSingleMode &&
         allowSelectAll &&
         selectOptions.length > 0 &&
-        enabledOptions.length > 1,
+        // When stableSelectAll is on, gate visibility on the full eligible set
+        // so the bulk control does not hide/flicker while a search narrows
+        // visibleOptions.
+        (stableSelectAll
+          ? fullSelectAllOptions.length
+          : enabledOptions.length) > 1,
       [
         isSingleMode,
         allowSelectAll,
         selectOptions.length,
         enabledOptions.length,
+        stableSelectAll,
+        fullSelectAllOptions.length,
       ],
     );
 
     const selectAllMode = useMemo(
-      () => ensureIsArray(selectValue).length === selectAllEligible.length + 1,
-      [selectValue, selectAllEligible],
+      () =>
+        // stableSelectAll adds real values across the full column with no legacy
+        // "Select all" sentinel occupying a slot in selectValue, so the
+        // eligible+1 phantom detection does not apply. Force it off so a search
+        // that narrows selectAllEligible cannot make a normal selection read as
+        // the sentinel (which drives the collapsed-tag off-by-one).
+        !stableSelectAll &&
+        ensureIsArray(selectValue).length === selectAllEligible.length + 1,
+      [selectValue, selectAllEligible, stableSelectAll],
     );
 
     const bulkSelectCounts = useMemo(() => {
       const selectedValuesSet = new Set(
         ensureIsArray(selectValue).map(getValue),
       );
-      return visibleOptions.reduce(
-        (acc, option) => {
-          const isSelected = selectedValuesSet.has(option.value);
-          const isDisabled = option.disabled;
-          const isNew = option.isNewOption;
-
-          if (
-            (!isDisabled || isSelected) &&
-            ((isNew && isSelected) || !isNew)
-          ) {
-            acc.selectable += 1;
-          }
-          if (isSelected && !isDisabled) {
-            acc.deselectable += 1;
-          }
-          return acc;
-        },
-        { selectable: 0, deselectable: 0 },
-      );
-    }, [visibleOptions, selectValue]);
+      // When stableSelectAll is on, both counts reduce over the full
+      // (search-independent) loaded option set — flattened so grouped columns
+      // count their leaf options — so they stay stable and consistent with each
+      // other while searching. When it is off, countSource === visibleOptions,
+      // so the counts are unchanged for generic consumers.
+      const countSource = stableSelectAll
+        ? flatFullSelectOptions
+        : visibleOptions;
+      const selectable = countSource.reduce((acc, option) => {
+        // "Select all" only adds, so the post-click count is every eligible
+        // option plus any already-selected option that will remain selected
+        // (a selected disabled/new option is not toggled off). Falsy-valued
+        // options (e.g. the <NULL> option) are never bulk-selectable.
+        const willBeSelected =
+          isBulkSelectable(option) ||
+          (Boolean(option.value) && selectedValuesSet.has(option.value));
+        return willBeSelected ? acc + 1 : acc;
+      }, 0);
+      const deselectable = countSource.reduce((acc, option) => {
+        const isSelected = selectedValuesSet.has(option.value);
+        return isSelected && !option.disabled ? acc + 1 : acc;
+      }, 0);
+      return { selectable, deselectable };
+    }, [visibleOptions, selectValue, flatFullSelectOptions, stableSelectAll]);
 
     const handleOnSelect: SelectProps['onSelect'] = (selectedItem, option) => {
       if (isSingleMode) {
@@ -456,9 +526,10 @@ const Select = forwardRef(
         setSelectValue(array);
 
         // removes new option
-        if (option.isNewOption) {
+        if (isNewOption(option)) {
+          const targetVal = getValue(value);
           const updatedOptions = fullSelectOptions.filter(
-            option => getValue(option.value) !== getValue(value),
+            opt => getValue(opt.value) !== targetVal && opt.label !== targetVal,
           );
           setSelectOptions(updatedOptions);
           setVisibleOptions(updatedOptions);
@@ -523,7 +594,7 @@ const Select = forwardRef(
               isNewOption: true,
             };
             const cleanSelectOptions = ensureIsArray(fullSelectOptions).filter(
-              opt => !opt.isNewOption || hasOption(opt.value, selectValue),
+              opt => !isNewOption(opt) || hasOption(opt.value, selectValue),
             );
             updatedOptions = newOption
               ? [newOption, ...cleanSelectOptions]
@@ -569,6 +640,16 @@ const Select = forwardRef(
 
     const handleOnDropdownVisibleChange = (isDropdownVisible: boolean) => {
       setIsDropdownVisible(isDropdownVisible);
+      if (isDropdownVisible) {
+        // Inside a modal, open upward if the popup would cover the footer.
+        setPopupPlacement(
+          getPopupPlacement(
+            selectContainerRef.current,
+            countPopupRows(fullSelectOptions, helperText),
+            direction,
+          ),
+        );
+      }
 
       setVisibleOptions(fullSelectOptions);
       // if no search input value, force sort options because it won't be sorted by
@@ -589,9 +670,15 @@ const Select = forwardRef(
     const handleSelectAll = useCallback(() => {
       if (isSingleMode) return;
 
-      const optionsToSelect = isSearching
+      const searchScopedOptions = isSearching
         ? visibleOptions.filter(option => !option.isNewOption)
         : enabledOptions;
+      // When stableSelectAll is on, always select the full eligible set
+      // regardless of any active search, so "Select all" targets the whole
+      // column rather than the search-filtered subset.
+      const optionsToSelect = stableSelectAll
+        ? fullSelectAllOptions
+        : searchScopedOptions;
 
       const currentValues = ensureIsArray(selectValue);
       const currentValuesSet = new Set(currentValues.map(getValue));
@@ -614,6 +701,8 @@ const Select = forwardRef(
       isSearching,
       visibleOptions,
       enabledOptions,
+      stableSelectAll,
+      fullSelectAllOptions,
       selectValue,
       fireOnChange,
     ]);
@@ -621,7 +710,18 @@ const Select = forwardRef(
     const handleDeselectAll = useCallback(() => {
       if (isSingleMode) return;
 
-      const deselectionValues = new Set(enabledOptions.map(opt => opt.value));
+      // In stableSelectAll mode "Clear" removes the whole non-disabled
+      // selection across the full loaded set — flattened so grouped columns
+      // clear their leaf options, the full-set parallel of enabledOptions — so
+      // it matches the `deselectable` count (which counts every selected
+      // non-disabled option). Otherwise it clears only the search-scoped visible
+      // options.
+      const deselectionSource = stableSelectAll
+        ? flatFullSelectOptions.filter(option => !option.disabled)
+        : enabledOptions;
+      const deselectionValues = new Set(
+        deselectionSource.map(opt => opt.value),
+      );
 
       const newValues = ensureIsArray(selectValue).filter(item => {
         const itemValue = getValue(item);
@@ -630,7 +730,14 @@ const Select = forwardRef(
 
       setSelectValue(newValues);
       fireOnChange();
-    }, [isSingleMode, enabledOptions, selectValue, fireOnChange]);
+    }, [
+      isSingleMode,
+      enabledOptions,
+      stableSelectAll,
+      flatFullSelectOptions,
+      selectValue,
+      fireOnChange,
+    ]);
 
     const bulkSelectComponent = useMemo(
       () => (
@@ -749,11 +856,24 @@ const Select = forwardRef(
       if (onChangeCount !== previousChangeCount) {
         const array = ensureIsArray(selectValue);
         const set = new Set(array.map(getValue));
+        // Flatten grouped columns so the option metadata resolves to the leaf
+        // options rather than the value-less group headers (which would leave
+        // this array empty). A flat list is returned unchanged.
+        // Flatten grouped columns so the option metadata resolves to the leaf
+        // options rather than the value-less group headers (which would leave
+        // this array empty). A flat list is returned unchanged.
         const options = mapOptions(
-          fullSelectOptions.filter(opt => set.has(opt.value)),
+          flattenGroupedOptions(fullSelectOptions).filter(opt =>
+            set.has(opt.value),
+          ),
         );
         if (isSingleMode) {
-          handleOnChange(selectValue, selectValue ? options[0] : undefined);
+          handleOnChange(
+            selectValue,
+            selectValue !== undefined && selectValue !== null
+              ? options[0]
+              : undefined,
+          );
         } else {
           handleOnChange(array, options);
         }
@@ -814,8 +934,15 @@ const Select = forwardRef(
       const pastedText = e.clipboardData.getData('text');
       if (isSingleMode) {
         const value = getPastedTextValue(pastedText);
-        if (value) {
+        if (value !== undefined) {
+          const valueChanged = hasSingleValueChanged(
+            value,
+            selectValue as RawValue | AntdLabeledValue,
+          );
           setSelectValue(value);
+          if (valueChanged) {
+            fireOnChange();
+          }
         }
       } else {
         // Superset's prop is the array form; antd receives the function form
@@ -857,19 +984,24 @@ const Select = forwardRef(
           setSelectOptions(updatedOptions);
           setVisibleOptions(updatedOptions);
         }
-        if (labelInValue) {
-          setSelectValue(previous => [
-            ...((previous || []) as AntdLabeledValue[]),
-            ...(values as AntdLabeledValue[]),
-          ]);
-        } else {
-          setSelectValue(previous => [
-            ...((previous || []) as string[]),
-            ...(values as string[]),
-          ]);
+        const newValues = values.filter(
+          value => !hasOption(getValue(value), selectValue),
+        );
+        if (newValues.length > 0) {
+          if (labelInValue) {
+            setSelectValue(previous => [
+              ...((previous || []) as AntdLabeledValue[]),
+              ...(newValues as AntdLabeledValue[]),
+            ]);
+          } else {
+            setSelectValue(previous => [
+              ...((previous || []) as string[]),
+              ...(newValues as string[]),
+            ]);
+          }
+          fireOnChange();
         }
       }
-      fireOnChange();
     };
 
     return (
@@ -894,6 +1026,7 @@ const Select = forwardRef(
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
+          placement={popupPlacement}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.
@@ -912,8 +1045,9 @@ const Select = forwardRef(
           getPopupContainer={
             getPopupContainer ||
             ((triggerNode: HTMLElement) =>
-              (triggerNode?.closest('.ant-modal-content') as HTMLElement) ||
-              (triggerNode.parentNode as HTMLElement))
+              (triggerNode?.closest('.ant-modal-container') as HTMLElement) ||
+              configGetPopupContainer?.(triggerNode) ||
+              document.body)
           }
           headerPosition={headerPosition}
           labelInValue={labelInValue}
@@ -964,7 +1098,18 @@ const Select = forwardRef(
             )
           }
           options={visibleOptions}
-          optionRender={option => <Space>{option.label || option.value}</Space>}
+          optionRender={option =>
+            isNewOption(option.data) || isNewOption(option) ? (
+              <>
+                {option.label || option.value}
+                <StyledNewOptionBadge data-test="new-option-badge">
+                  {t('New')}
+                </StyledNewOptionBadge>
+              </>
+            ) : (
+              option.label || option.value
+            )
+          }
           oneLine={oneLine}
           popupMatchSelectWidth={oneLine ? dropdownWidth : true}
           builtinPlacements={DROPDOWN_BUILTIN_PLACEMENTS}

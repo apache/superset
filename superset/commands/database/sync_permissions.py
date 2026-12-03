@@ -33,8 +33,8 @@ from superset.commands.database.exceptions import (
 )
 from superset.commands.database.utils import (
     add_pvm,
-    add_vm,
     ping,
+    rename_permission_view_menu,
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.database import DatabaseDAO
@@ -73,6 +73,7 @@ class SyncPermissionsCommand(BaseCommand):
         self.username = username
         self._old_db_connection_name: str | None = old_db_connection_name
         self._db_connection: Database | None = db_connection
+        self._user_id: int | None = None
 
         self.async_mode: bool = app.config["SYNC_DB_PERMISSIONS_IN_ASYNC_MODE"]
 
@@ -99,11 +100,15 @@ class SyncPermissionsCommand(BaseCommand):
         if not self._db_connection:
             raise DatabaseNotFoundError()
 
-        # Need user info to impersonate for OAuth2 connections
-        if not self.username or not security_manager.get_user_by_username(
-            self.username
+        # Need user info to impersonate for OAuth2 connections. The id is
+        # captured here, at validation/enqueue time, so that an async run of
+        # this command binds to whoever held the username right now, rather
+        # than re-resolving the (mutable) username at execution time.
+        if not self.username or not (
+            user := security_manager.get_user_by_username(self.username)
         ):
             raise UserNotFoundInSessionError()
+        self._user_id = user.id
 
         with self.db_connection.get_sqla_engine() as engine:
             try:
@@ -126,7 +131,7 @@ class SyncPermissionsCommand(BaseCommand):
         self.validate()
         if self.async_mode:
             sync_database_permissions_task.delay(
-                self.db_connection_id, self.username, self.old_db_connection_name
+                self.db_connection_id, self._user_id, self.old_db_connection_name
             )
             return
 
@@ -254,7 +259,6 @@ class SyncPermissionsCommand(BaseCommand):
             catalog,
         )
         if catalog:
-            new_catalog_vm = add_vm(db.session, security_manager, new_catalog_perm_name)
             perm = security_manager.get_catalog_perm(
                 self.old_db_connection_name,
                 catalog,
@@ -264,7 +268,7 @@ class SyncPermissionsCommand(BaseCommand):
                 perm,
             )
             if existing_pvm:
-                existing_pvm.view_menu = new_catalog_vm
+                rename_permission_view_menu(existing_pvm, new_catalog_perm_name)
 
         for schema in schemas:
             new_schema_perm_name = security_manager.get_schema_perm(
@@ -284,7 +288,7 @@ class SyncPermissionsCommand(BaseCommand):
                 perm,
             )
             if existing_pvm:
-                existing_pvm.view_menu.name = new_schema_perm_name
+                rename_permission_view_menu(existing_pvm, new_schema_perm_name)
 
             # Rename permissions on datasets and charts. Bypass the
             # soft-delete visibility filter: a soft-deleted dataset's
@@ -306,21 +310,21 @@ class SyncPermissionsCommand(BaseCommand):
                 ):
                     dataset.catalog_perm = new_catalog_perm_name
                     dataset.schema_perm = new_schema_perm_name
-                    for chart in DatasetDAO.get_related_objects(dataset.id)["charts"]:
+                    for chart in DatasetDAO.get_charts_for_datasets([dataset.id]):
                         chart.catalog_perm = new_catalog_perm_name
                         chart.schema_perm = new_schema_perm_name
 
 
 @celery_app.task(name="sync_database_permissions", soft_time_limit=600)
 def sync_database_permissions_task(
-    database_id: int, username: str, old_db_connection_name: str
+    database_id: int, user_id: int, old_db_connection_name: str
 ) -> None:
     """
     Celery task that triggers the SyncPermissionsCommand in async mode.
     """
     with app.test_request_context():
         try:
-            user = security_manager.get_user_by_username(username)
+            user = security_manager.get_user_by_id(user_id)
             if not user:
                 raise UserNotFoundInSessionError()
             g.user = user
@@ -336,7 +340,7 @@ def sync_database_permissions_task(
 
             SyncPermissionsCommand(
                 database_id,
-                username,
+                user.username,
                 old_db_connection_name=old_db_connection_name,
                 db_connection=db_connection,
             ).sync_database_permissions()

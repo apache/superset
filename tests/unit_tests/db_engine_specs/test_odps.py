@@ -25,6 +25,20 @@ from superset.db_engine_specs.odps import OdpsBaseEngineSpec, OdpsEngineSpec
 from superset.sql.parse import Partition, Table
 
 
+def test_odps_properties() -> None:
+    assert OdpsEngineSpec.engine == "odps"
+    assert OdpsEngineSpec.engine_name == "ODPS (MaxCompute)"
+    assert OdpsEngineSpec.default_driver == "odps"
+    assert issubclass(OdpsEngineSpec, OdpsBaseEngineSpec)
+
+
+def test_odps_metadata() -> None:
+    metadata = OdpsEngineSpec.metadata
+    assert "MaxCompute" in metadata["description"]
+    assert "pyodps" in metadata["pypi_packages"]
+    assert "odps://" in metadata["connection_string"]
+
+
 def test_odps_base_engine_spec_get_table_metadata_raises() -> None:
     """OdpsBaseEngineSpec.get_table_metadata must not be called directly."""
     with pytest.raises(NotImplementedError):
@@ -126,7 +140,7 @@ def test_is_odps_partitioned_table_uri_no_match(
     assert "did not match" in caplog.text
 
 
-def test_is_odps_partitioned_table_partitioned(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_is_odps_partitioned_table_partitioned() -> None:
     """Returns (True, [field_names]) for a partitioned ODPS table."""
     database = MagicMock()
     database.backend = "odps"
@@ -151,9 +165,7 @@ def test_is_odps_partitioned_table_partitioned(monkeypatch: pytest.MonkeyPatch) 
     assert result == (True, ["month"])
 
 
-def test_is_odps_partitioned_table_not_partitioned(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_is_odps_partitioned_table_not_partitioned() -> None:
     """Returns (False, []) for a non-partitioned ODPS table."""
     database = MagicMock()
     database.backend = "odps"
@@ -172,3 +184,22 @@ def test_is_odps_partitioned_table_not_partitioned(
         result = DatabaseDAO.is_odps_partitioned_table(database, "my_table")
 
     assert result == (False, [])
+
+
+def test_odps_metadata_has_required_fields() -> None:
+    """Regression test for #42980: OdpsEngineSpec must expose the four
+    ``REQUIRED_FIELDS`` from ``lint_metadata.py`` so the DB picker renders
+    the driver with useful context (description, pypi package, connection
+    string template, categories).
+
+    Deliberately narrow — checks presence + the driver package name pinned
+    by the ``daos/database.py`` runtime warning for ``pyodps``. Does not
+    lock down description wording, URLs, or optional-field decisions.
+    """
+    metadata = getattr(OdpsEngineSpec, "metadata", None)
+    assert metadata is not None, "OdpsEngineSpec.metadata must be defined"
+    for field in ("description", "categories", "pypi_packages", "connection_string"):
+        assert field in metadata, (
+            f"OdpsEngineSpec.metadata missing required field: {field}"
+        )
+    assert "pyodps" in metadata["pypi_packages"]

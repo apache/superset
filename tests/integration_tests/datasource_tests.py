@@ -107,9 +107,6 @@ def create_and_cleanup_table(table=None):
 
 
 class TestDatasource(SupersetTestCase):
-    def setUp(self):
-        db.session.begin(subtransactions=True)
-
     def tearDown(self):
         db.session.rollback()
         super().tearDown()
@@ -672,8 +669,16 @@ def test_get_samples_with_incorrect_cc(test_client, login_as_admin, virtual_data
         f"/datasource/samples?datasource_id={virtual_dataset.id}&datasource_type=table"
     )
     rv = test_client.post(uri, json={})
+    # An incorrect calculated column is rejected with a clean client error
+    # (422), not a 500. Parenthesizing calculated-column expressions shifts the
+    # point at which the engine rejects the malformed SQL (a hard syntax error
+    # in ``(INCORRECT SQL)``), so it now surfaces as a ``DatasetSamplesFailedError``
+    # message ("error") rather than a structured ``INVALID_SQL_ERROR`` list
+    # ("errors"); both are a 422 describing the bad SQL.
     assert rv.status_code == 422
-    assert rv.json["errors"][0]["error_type"] == "INVALID_SQL_ERROR"
+    assert rv.json.get("error") or rv.json.get("errors"), (
+        f"Expected an error payload for the invalid calculated column: {rv.json}"
+    )
 
 
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
@@ -746,6 +751,38 @@ def test_get_samples_with_filters(test_client, login_as_admin, virtual_dataset):
         "col6",
     ]
     assert rv.json["result"]["rowcount"] == 0
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_get_samples_renders_url_params(test_client, login_as_admin):
+    """
+    Drill to detail renders ``url_param()`` with the dashboard URL params it
+    is opened with, not with the macro's default.
+    """
+    dataset = SqlaTable(
+        table_name="url_param_virtual_dataset",
+        sql="SELECT '{{ url_param('tenant', 'default_tenant') }}' AS tenant",
+        database=get_example_database(),
+    )
+    TableColumn(column_name="tenant", type="VARCHAR(255)", table=dataset)
+    db.session.add(dataset)
+    db.session.commit()
+    try:
+        uri = (
+            f"/datasource/samples?datasource_id={dataset.id}"
+            "&datasource_type=table&force=true"
+        )
+
+        rv = test_client.post(uri, json={"url_params": {"tenant": "zenda"}})
+        assert rv.status_code == 200
+        assert rv.json["result"]["data"] == [{"tenant": "zenda"}]
+
+        rv = test_client.post(uri, json={})
+        assert rv.status_code == 200
+        assert rv.json["result"]["data"] == [{"tenant": "default_tenant"}]
+    finally:
+        db.session.delete(dataset)
+        db.session.commit()
 
 
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)

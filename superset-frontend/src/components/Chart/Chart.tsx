@@ -22,6 +22,7 @@ import { logging } from '@apache-superset/core/utils';
 import {
   ensureIsArray,
   FeatureFlag,
+  getChartMetadataRegistry,
   isFeatureEnabled,
   QueryFormData,
   SqlaFormData,
@@ -30,9 +31,8 @@ import {
   type FilterState,
   type JsonObject,
   type AgGridChartState,
-  handleKeyboardActivation,
 } from '@superset-ui/core';
-import { styled } from '@apache-superset/core/theme';
+import { css, styled } from '@apache-superset/core/theme';
 import type { ChartState, Datasource, ChartStatus } from 'src/explore/types';
 import { PLACEHOLDER_DATASOURCE } from 'src/dashboard/constants';
 import { EmptyState, Loading } from '@superset-ui/core/components';
@@ -41,10 +41,11 @@ import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { isCurrentUserBot } from 'src/utils/isBot';
+import type { AsyncModeOverride } from 'src/utils/asyncMode';
 import { ChartSource } from 'src/types/ChartSource';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { Dispatch } from 'redux';
-import ChartRenderer from './ChartRenderer';
+import ChartRenderer, { hasValidPreviousData } from './ChartRenderer';
 import { ChartErrorMessage } from './ChartErrorMessage';
 import { getChartRequiredFieldsMissingMessage } from '../../utils/getChartRequiredFieldsMissingMessage';
 
@@ -89,10 +90,14 @@ export interface ChartProps {
   datasetsStatus?: 'loading' | 'error' | 'complete';
   isInView?: boolean;
   emitCrossFilters?: boolean;
+  /** False when the chart's cross-filter scope reaches no other chart */
+  hasCrossFilterTargets?: boolean;
   onChartStateChange?: (chartState: AgGridChartState) => void;
   /** Whether to suppress the loading spinner (during auto-refresh) */
   suppressLoadingSpinner?: boolean;
   filterState?: FilterState;
+  /** Per-dashboard `async_mode` override, threaded to self-contained charts. */
+  asyncModeOverride?: AsyncModeOverride;
 }
 
 export type Actions = {
@@ -209,14 +214,52 @@ function Chart({
     triggerQuery,
     postTransformProps,
     emitCrossFilters,
+    hasCrossFilterTargets,
     onChartStateChange,
     suppressLoadingSpinner,
     filterState,
+    asyncModeOverride,
   } = restProps;
 
   const renderStartTimeRef = useRef<number>(Logger.getTimestamp());
   // Update on each render to accurately track render duration
   renderStartTimeRef.current = Logger.getTimestamp();
+
+  // The form data the response in the store was queried with. A filter change
+  // updates formData as soon as the new query starts, so a chart kept on screen
+  // draws the previous response with its own form data until the new one
+  // lands. This lives here rather than in ChartRenderer, which unmounts while a
+  // virtualized chart is out of view. A chart mounted while its query is
+  // already in flight can't tell which form data that response belongs to.
+  // A response that failed to render keeps no form data either: drawn again
+  // while the retry is in flight, it would fail the same way.
+  //
+  // The store records the form data of the request that produced the response
+  // as latestQueryFormData. That can lag behind formData: with deferred data,
+  // a filter change moves formData on while the chart is off screen, and the
+  // response of the request already in flight lands against the newer form
+  // data. Charts rendered outside the store have no latestQueryFormData.
+  const queriedFormData =
+    latestQueryFormData && Object.keys(latestQueryFormData).length > 0
+      ? (latestQueryFormData as QueryFormData)
+      : formData;
+  const responseFormDataRef = useRef<{
+    queriesResponse: typeof queriesResponse;
+    formData: QueryFormData | undefined;
+  }>({
+    queriesResponse,
+    formData: chartStatus === 'loading' ? undefined : queriedFormData,
+  });
+  if (responseFormDataRef.current.queriesResponse !== queriesResponse) {
+    responseFormDataRef.current = {
+      queriesResponse,
+      formData: queriedFormData,
+    };
+  }
+  if (chartStatus === 'failed') {
+    responseFormDataRef.current.formData = undefined;
+  }
+  const responseFormData = responseFormDataRef.current.formData;
 
   const shouldRenderChart = useCallback(
     () =>
@@ -281,21 +324,26 @@ function Chart({
     }
   }, [triggerQuery, runQuery]);
 
+  const isAwaitingDatasource = useCallback(
+    (queryResponse: ChartErrorType) =>
+      !queryResponse?.errors?.[0] &&
+      !queryResponse?.message &&
+      chartAlert !== undefined &&
+      chartAlert !== NONEXISTENT_DATASET &&
+      datasource === PLACEHOLDER_DATASOURCE &&
+      datasetsStatus !== ResourceStatus.Error,
+    [chartAlert, datasetsStatus, datasource],
+  );
+
   const renderErrorMessage = useCallback(
     (queryResponse: ChartErrorType) => {
       const error = queryResponse?.errors?.[0];
-      const message = chartAlert || queryResponse?.message;
+      const message = queryResponse?.message || chartAlert;
 
       // if datasource is still loading, don't render JS errors
-      // but always show backend API errors (which have an errors array)
+      // but always show backend API errors (structured or message-only)
       // so users can see real issues like auth failures
-      if (
-        !error &&
-        chartAlert !== undefined &&
-        chartAlert !== NONEXISTENT_DATASET &&
-        datasource === PLACEHOLDER_DATASOURCE &&
-        datasetsStatus !== ResourceStatus.Error
-      ) {
+      if (isAwaitingDatasource(queryResponse)) {
         return (
           <Styles
             key={chartId}
@@ -326,9 +374,8 @@ function Chart({
       chartId,
       chartStackTrace,
       dashboardId,
-      datasetsStatus,
-      datasource,
       height,
+      isAwaitingDatasource,
     ],
   );
 
@@ -371,6 +418,7 @@ function Chart({
             chartAlert={chartAlert}
             chartStatus={chartStatus}
             queriesResponse={queriesResponse}
+            responseFormData={responseFormData}
             triggerQuery={triggerQuery}
             chartIsStale={chartIsStale}
             addFilter={addFilter}
@@ -379,11 +427,13 @@ function Chart({
             ownState={ownState}
             postTransformProps={postTransformProps}
             emitCrossFilters={emitCrossFilters}
+            hasCrossFilterTargets={hasCrossFilterTargets}
             onChartStateChange={onChartStateChange}
             latestQueryFormData={latestQueryFormData}
             filterState={filterState}
             suppressLoadingSpinner={suppressLoadingSpinner}
             source={dashboardId ? ChartSource.Dashboard : ChartSource.Explore}
+            asyncModeOverride={asyncModeOverride}
           />
         ) : (
           <Loading size={dashboardId ? 's' : 'm'} muted={!!dashboardId} />
@@ -394,6 +444,7 @@ function Chart({
       actions,
       addFilter,
       annotationData,
+      asyncModeOverride,
       chartAlert,
       chartId,
       chartIsStale,
@@ -403,6 +454,7 @@ function Chart({
       emitCrossFilters,
       filterState,
       formData,
+      hasCrossFilterTargets,
       height,
       initialValues,
       latestQueryFormData,
@@ -412,6 +464,7 @@ function Chart({
       ownState,
       postTransformProps,
       queriesResponse,
+      responseFormData,
       setControlValue,
       shouldRenderChart,
       suppressLoadingSpinner,
@@ -427,15 +480,55 @@ function Chart({
     (datasource?.database?.name as string | undefined);
 
   const isLoading = chartStatus === 'loading';
-  // Suppress spinner during auto-refresh to avoid visual flicker
-  const showSpinner = isLoading && !suppressLoadingSpinner;
+  const canDrawPreviousResponse =
+    responseFormData !== undefined &&
+    hasValidPreviousData(
+      queriesResponse,
+      responseFormData,
+      formData.viz_type || vizType,
+    );
+  // Suppress spinner during auto-refresh to avoid visual flicker. A chart that
+  // can't draw its previous response (a Matrixify grid, or one that failed to
+  // render) would leave an empty box until the new one lands, so it keeps it.
+  const showSpinner =
+    isLoading && (!suppressLoadingSpinner || !canDrawPreviousResponse);
+  // A dashboard chart with a previous response stays on screen while it
+  // refreshes, and the spinner is drawn over it instead of replacing it.
+  // A chart that fetches its own data (deck.gl Multiple Layers) only starts
+  // reloading it once its own query lands and the spinner is gone, so kept on
+  // screen it would show the previous data with no sign of the reload. It gets
+  // the regular spinner and loads its data again when it mounts.
+  const chartFetchesOwnData =
+    getChartMetadataRegistry().get(formData.viz_type || vizType)
+      ?.enableNoResults === false;
+  const keepChartOnScreen =
+    isLoading &&
+    !!dashboardId &&
+    !chartFetchesOwnData &&
+    canDrawPreviousResponse;
+
+  if (datasource?.metadata_error) {
+    return (
+      <ErrorContainer className="chart-container" height={height}>
+        {renderErrorMessage({ message: datasource.metadata_error })}
+      </ErrorContainer>
+    );
+  }
 
   if (chartStatus === 'failed') {
+    const failedResponses = (
+      queriesResponse?.length ? queriesResponse : [{}]
+    ) as ChartErrorType[];
     return (
-      <ErrorContainer height={height}>
-        {queriesResponse?.map(item =>
-          renderErrorMessage(item as ChartErrorType),
-        )}
+      <ErrorContainer
+        className={
+          failedResponses.some(item => isAwaitingDatasource(item))
+            ? undefined
+            : 'chart-container'
+        }
+        height={height}
+      >
+        {failedResponses.map(item => renderErrorMessage(item))}
       </ErrorContainer>
     );
   }
@@ -448,14 +541,21 @@ function Chart({
         description={
           <span>
             {t('Run a new query using the "Update chart" button or')}{' '}
-            <span
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               onClick={onQuery}
-              onKeyDown={handleKeyboardActivation(() => onQuery?.())}
+              css={css`
+                appearance: none;
+                border: none;
+                background: none;
+                padding: 0;
+                font: inherit;
+                cursor: pointer;
+                text-decoration: underline;
+              `}
             >
               {t('click here')}
-            </span>
+            </button>
             .
           </span>
         }
@@ -490,14 +590,21 @@ function Chart({
             {t(
               'Click on "Create chart" button in the control panel on the left to preview a visualization or',
             )}{' '}
-            <span
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               onClick={onQuery}
-              onKeyDown={handleKeyboardActivation(() => onQuery?.())}
+              css={css`
+                appearance: none;
+                border: none;
+                background: none;
+                padding: 0;
+                font: inherit;
+                cursor: pointer;
+                text-decoration: underline;
+              `}
             >
               {t('click here')}
-            </span>
+            </button>
             .
           </span>
         }
@@ -515,7 +622,10 @@ function Chart({
         height={height}
         width={width}
       >
-        {showSpinner ? renderSpinner(databaseName) : renderChartContainer()}
+        {showSpinner && !keepChartOnScreen
+          ? renderSpinner(databaseName)
+          : renderChartContainer()}
+        {showSpinner && keepChartOnScreen && <Loading size="s" muted />}
       </Styles>
     </ErrorBoundary>
   );

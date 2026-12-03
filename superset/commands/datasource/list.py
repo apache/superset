@@ -24,6 +24,7 @@ from typing import Any, cast
 
 from sqlalchemy import union_all
 
+from superset import security_manager
 from superset.commands.base import BaseCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dataset import DatasetDAO
@@ -39,6 +40,8 @@ _semantic_view_schema = SemanticViewListSchema()
 
 @dataclass
 class _Filters:
+    """Typed query parameters parsed from the endpoint's rison filters."""
+
     source_type: str = "all"
     name_filter: str | None = None
     sql_filter: bool | None = None
@@ -50,73 +53,47 @@ class _Filters:
     changed_by_filter: int | None = None
     certified_filter: bool | None = None
 
+    @property
+    def has_dataset_only_filter(self) -> bool:
+        """Whether a filter that only datasets can match is set.
 
-def _apply_owners_filter(value: Any) -> list[int] | None:
-    if isinstance(value, list):
-        try:
-            return [int(v) for v in value if v is not None]
-        except (TypeError, ValueError):
-            return None
-    if value is not None:
-        try:
-            return [int(value)]
-        except (TypeError, ValueError):
-            return None
-    return None
-
-
-def _apply_query_filter(
-    result: _Filters,
-    col: str | None,
-    opr: str | None,
-    value: Any,
-) -> None:
-    if col == "source_type":
-        result.source_type = value or "all"
-    elif col == "table_name" and opr == "ct":
-        result.name_filter = value
-    elif col == "sql":
-        if opr == "dataset_is_null_or_empty" and value == "semantic_view":
-            result.type_filter = "semantic_view"
-        elif opr == "dataset_is_null_or_empty" and isinstance(value, bool):
-            result.sql_filter = value
+        Semantic views have no schema, owners or certification, and the
+        ``changed_by`` filter is only applied to datasets, so any of these
+        narrows the result to datasets. ``sql_filter`` is dataset-only too, but
+        is handled on its own because it can also come from the Type control.
+        """
+        return (
+            self.schema_filter is not None
+            or self.owners_filter is not None
+            or self.changed_by_filter is not None
+            or self.certified_filter is not None
+        )
 
 
-def _apply_entity_filter(
-    result: _Filters,
-    col: str | None,
-    opr: str | None,
-    value: Any,
-) -> None:
-    if col == "database" and value is not None:
-        try:
-            result.database_id = int(value)
-        except (TypeError, ValueError):
-            pass
-    elif col == "semantic_layer_uuid" and value is not None:
-        result.semantic_layer_uuid = str(value)
-    elif col == "schema" and opr == "eq":
-        result.schema_filter = value
+def _parse_int(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
-def _apply_access_filter(
-    result: _Filters,
-    col: str | None,
-    opr: str | None,
-    value: Any,
-) -> None:
-    if col == "owners" and opr == "rel_m_m":
-        parsed = _apply_owners_filter(value)
-        if parsed is not None:
-            result.owners_filter = parsed
+def _apply_editorial_filter(result: _Filters, col: Any, opr: Any, value: Any) -> None:
+    """Apply an owners, changed-by or certified filter, if ``col`` is one."""
+    if col == "owners" and opr == "rel_m_m" and value is not None:
+        result.owners_filter = _parse_owners(value)
     elif col == "changed_by" and opr == "rel_o_m" and value is not None:
-        try:
-            result.changed_by_filter = int(value)
-        except (TypeError, ValueError):
-            pass
-    elif col == "id" and opr == "dataset_is_certified":
-        if isinstance(value, bool):
-            result.certified_filter = value
+        result.changed_by_filter = _parse_int(value)
+    elif col == "id" and opr == "dataset_is_certified" and isinstance(value, bool):
+        result.certified_filter = value
+
+
+def _parse_owners(value: Any) -> list[int] | None:
+    """Parse an ``owners`` filter value (one ID or a list of IDs)."""
+    values = value if isinstance(value, list) else [value]
+    owners = [_parse_int(v) for v in values if v is not None]
+    if not owners or any(owner is None for owner in owners):
+        return None
+    return cast(list[int], owners)
 
 
 class GetCombinedDatasourceListCommand(BaseCommand):
@@ -146,19 +123,17 @@ class GetCombinedDatasourceListCommand(BaseCommand):
         order_direction = self._args.get("order_direction", "desc")
         filters = self._parse_filters(self._args.get("filters", []))
 
-        filters.source_type = self._resolve_connection_source_type(
-            filters.source_type,
-            filters.database_id,
-            filters.semantic_layer_uuid,
-        )
-        filters.source_type = self._resolve_source_type(
-            filters.source_type, filters.sql_filter, filters.type_filter
-        )
+        source_type = self._resolve_connection_source_type(filters)
+        # A connection filter can already resolve to "empty" (e.g. a semantic-layer
+        # connection combined with a dataset-only filter); don't let the
+        # content-filter resolution override that terminal decision.
+        if source_type != "empty":
+            source_type = self._resolve_source_type(source_type, filters)
 
-        if filters.source_type == "empty":
+        if source_type == "empty":
             return {"count": 0, "result": []}
 
-        combined = self._build_combined_query(filters)
+        combined = self._build_combined_query(source_type, filters)
         total_count, rows = DatasourceDAO.paginate_combined_query(
             combined, order_column, order_direction, page, page_size
         )
@@ -168,25 +143,29 @@ class GetCombinedDatasourceListCommand(BaseCommand):
         return {"count": total_count, "result": result}
 
     @staticmethod
-    def _resolve_connection_source_type(
-        source_type: str,
-        database_id: int | None,
-        semantic_layer_uuid: str | None,
-    ) -> str:
+    def _resolve_connection_source_type(filters: _Filters) -> str:
         # A connection filter implicitly narrows the source type: selecting a
         # database ID means "show only datasets", and selecting a semantic layer
         # UUID means "show only semantic views". Only apply the implicit
         # narrowing when the user hasn't already set an explicit source_type.
-        if source_type == "all":
-            if database_id is not None:
+        if filters.source_type == "all":
+            if filters.database_id is not None:
                 return "database"
-            elif semantic_layer_uuid is not None:
+            elif filters.semantic_layer_uuid is not None:
+                # A semantic-layer connection selects only that layer's views,
+                # so a dataset-only filter (schema, owners, changed by,
+                # certified) matches nothing: the honest result is empty. Unlike
+                # an explicit Source="Semantic layer" selection (handled in
+                # _resolve_source_type), the user never picked a source type
+                # here, so the "explicit selection wins" rule does not apply.
+                if filters.has_dataset_only_filter:
+                    return "empty"
                 return "semantic_layer"
 
-        return source_type
+        return filters.source_type
 
     @staticmethod
-    def _build_combined_query(filters: _Filters) -> Any:
+    def _build_combined_query(source_type: str, filters: _Filters) -> Any:
         ds_q = DatasourceDAO.build_dataset_query(
             name_filter=filters.name_filter,
             sql_filter=filters.sql_filter,
@@ -200,9 +179,9 @@ class GetCombinedDatasourceListCommand(BaseCommand):
             filters.name_filter, filters.semantic_layer_uuid
         )
 
-        if filters.source_type == "database":
+        if source_type == "database":
             return ds_q.subquery()
-        if filters.source_type == "semantic_layer":
+        if source_type == "semantic_layer":
             return sv_q.subquery()
         return union_all(ds_q, sv_q).subquery()
 
@@ -216,15 +195,16 @@ class GetCombinedDatasourceListCommand(BaseCommand):
         )
 
         result: list[dict[str, Any]] = []
-        for row in rows:
-            if row.source_type == "database":
-                ds_obj = cast(SqlaTable | None, datasets_map.get(row.item_id))
-                if ds_obj:
-                    result.append(_dataset_schema.dump(ds_obj))
-            else:
-                sv_obj = cast(SemanticView | None, sv_map.get(row.item_id))
-                if sv_obj:
-                    result.append(_semantic_view_schema.dump(sv_obj))
+        with security_manager.cache_permission_checks():
+            for row in rows:
+                if row.source_type == "database":
+                    ds_obj = cast(SqlaTable | None, datasets_map.get(row.item_id))
+                    if ds_obj:
+                        result.append(_dataset_schema.dump(ds_obj))
+                else:
+                    sv_obj = cast(SemanticView | None, sv_map.get(row.item_id))
+                    if sv_obj:
+                        result.append(_semantic_view_schema.dump(sv_obj))
 
         # Inject RLS summaries for dataset entries so the combined list
         # includes the same `rls_filters` summary shape available on
@@ -253,18 +233,44 @@ class GetCombinedDatasourceListCommand(BaseCommand):
     def validate(self) -> None:
         pass  # access checks are performed by the caller (API layer)
 
-    def _resolve_source_type(
-        self,
-        source_type: str,
-        sql_filter: bool | None,
-        type_filter: str | None,
-    ) -> str:
+    def _resolve_source_type(self, source_type: str, filters: _Filters) -> str:
         """Narrow source_type based on access flags, sql filter, and type filter.
 
         Returns one of: "database", "semantic_layer", "all", or "empty".
         "empty" signals that the caller should short-circuit and return no results
         (used when the user explicitly requests semantic views but lacks access).
+
+        Resolution follows a single precedence order (highest to lowest). This
+        is what makes a dataset-only filter (schema, owners, changed by,
+        certified, sql) combined with a
+        semantic-view result behave consistently across entry points, with one
+        deliberate exception noted below:
+
+        1. Access — a principal never sees a source type it cannot read; a
+           dataset-only filter applied by a user without dataset access yields
+           "empty" (nothing to match).
+        2. Explicit ``Source`` selection — an explicit ``source_type`` of
+           "database"/"semantic_layer" is authoritative and suppresses
+           otherwise-contradictory cross-type filters (a leftover Schema chip
+           becomes a no-op rather than a contradiction). This is the one place a
+           dataset-only filter is intentionally dropped instead of yielding
+           "empty".
+        3. Implicit narrowing and content filters — honest AND: a filter that
+           cannot match the resulting rows returns "empty" rather than being
+           silently dropped. This covers Type="Semantic View" + schema and the
+           semantic-layer-*connection* + schema route (see
+           ``_resolve_connection_source_type``).
+
+        Consequence: "views + schema=X" resolves to "empty" via the Type filter
+        and via a semantic-layer connection, but an explicit ``Source``="Semantic
+        layer" selection shows all views with the schema ignored (rule 2). A
+        views-only user hits rule 1 first, so the same explicit selection yields
+        "empty" for them — access restrictions outrank the explicit-selection
+        escape hatch. All intended.
         """
+        sql_filter = filters.sql_filter
+        type_filter = filters.type_filter
+        dataset_only = filters.has_dataset_only_filter
         if not self._can_read_semantic_views:
             # If the user explicitly asked for semantic views but cannot read them,
             # return "empty" so the caller yields zero results rather than silently
@@ -273,14 +279,31 @@ class GetCombinedDatasourceListCommand(BaseCommand):
                 return "empty"
             return "database"
         if not self._can_read_datasets:
+            # These filters are all dataset-only, so a semantic-views-only
+            # user matches nothing under AND semantics; return "empty" rather than
+            # showing views with the filter dropped (mirrors the
+            # not-can_read_semantic_views branch above and the
+            # schema/Type="Semantic View" case below).
+            if dataset_only or sql_filter is not None:
+                return "empty"
             return "semantic_layer"
         # An explicit source_type selection ("database" or "semantic_layer") always
         # wins. This prevents e.g. Type="Semantic View" from overriding an explicit
         # Source="Database" filter and showing inconsistent results.
         if source_type in ("database", "semantic_layer"):
             return source_type
-        # sql_filter (physical/virtual toggle) only applies to datasets
-        if sql_filter is not None:
+        # sql_filter (physical/virtual toggle) and the dataset-only filters only
+        # apply to datasets, so any of them narrows to datasets.
+        if sql_filter is not None or dataset_only:
+            # A dataset-only filter combined with an explicit Type="Semantic View" is
+            # contradictory: no semantic view has a schema, so under AND semantics
+            # the honest result is zero rows rather than silently dropping either
+            # filter. This pair is reachable because the Schema control is not part
+            # of the frontend cascade. (Via the UI, sql_filter and type_filter come
+            # from one control and cannot collide; a direct API payload could set
+            # both, in which case sql_filter wins — see _apply_sql_null_filter.)
+            if dataset_only and type_filter == "semantic_view":
+                return "empty"
             return "database"
         # Explicit semantic-view type filter (only reached when source_type="all")
         if type_filter == "semantic_view":
@@ -288,45 +311,66 @@ class GetCombinedDatasourceListCommand(BaseCommand):
         return source_type
 
     @staticmethod
-    def _apply_filter(result: _Filters, f: dict[str, Any]) -> None:
-        col = f.get("col")
-        opr = f.get("opr")
-        value = f.get("value")
+    def _apply_sql_null_filter(
+        value: Any,
+        type_filter: str | None,
+        sql_filter: bool | None,
+    ) -> tuple[str | None, bool | None]:
+        """Interpret a ``sql``/``dataset_is_null_or_empty`` filter value.
 
-        if col in ("source_type", "table_name", "sql"):
-            _apply_query_filter(result, col, opr, value)
-        elif col in ("database", "semantic_layer_uuid", "schema"):
-            _apply_entity_filter(result, col, opr, value)
-        elif col in ("owners", "changed_by", "id"):
-            _apply_access_filter(result, col, opr, value)
+        ``"semantic_view"`` selects semantic views; a boolean toggles the
+        physical/virtual dataset split. Unrecognized values leave both inputs
+        unchanged, so the caller can pass its current values straight through.
+        """
+        if value == "semantic_view":
+            return "semantic_view", sql_filter
+        if isinstance(value, bool):
+            return type_filter, value
+        return type_filter, sql_filter
 
     @staticmethod
-    def _parse_filters(
-        filters: list[dict[str, Any]],
-    ) -> _Filters:
+    def _parse_filters(filters: list[dict[str, Any]]) -> _Filters:
         """
-        Translate raw rison filter dicts into typed query parameters.
+        Translate raw rison filter dicts into a ``_Filters`` instance.
 
-        Returns a ``_Filters`` dataclass with the following fields:
-
-            source_type:        ``"all"`` | ``"database"`` | ``"semantic_layer"``
+        Fields:
+            source_type:        "all" | "database" | "semantic_layer"
             name_filter:        substring to match against name/table_name
-            sql_filter:         ``True`` → physical only, ``False`` → virtual only,
-                                ``None`` → both
-            type_filter:        ``"semantic_view"`` when caller wants only semantic
-                                views
+            sql_filter:         True → physical only, False → virtual only, None → both
+            type_filter:        "semantic_view" when caller wants only
+                                semantic views
             database_id:        filter datasets to a specific database ID
-            semantic_layer_uuid: filter semantic views to a specific semantic layer
-                                UUID
-            schema_filter:      filter datasets by schema name
-            owners_filter:      filter datasets by owner user IDs
-            changed_by_filter:  filter datasets by last-modified user ID
-            certified_filter:   ``True`` → certified only, ``False`` → uncertified
-                                only, ``None`` → both
+            semantic_layer_uuid: filter semantic views to a specific semantic layer UUID
+            schema_filter:      filter datasets to a specific schema name
+            owners_filter:      filter datasets to those owned by any of these user IDs
+            changed_by_filter:  filter datasets last changed by this user ID
+            certified_filter:   True → certified only, False → uncertified only,
+                                None → both
         """
         result = _Filters()
 
         for f in filters:
-            GetCombinedDatasourceListCommand._apply_filter(result, f)
+            col = f.get("col")
+            opr = f.get("opr")
+            value = f.get("value")
+
+            if col == "source_type":
+                result.source_type = value or "all"
+            elif col == "table_name" and opr == "ct":
+                result.name_filter = value
+            elif col == "sql" and opr == "dataset_is_null_or_empty":
+                result.type_filter, result.sql_filter = (
+                    GetCombinedDatasourceListCommand._apply_sql_null_filter(
+                        value, result.type_filter, result.sql_filter
+                    )
+                )
+            elif col == "database" and value is not None:
+                result.database_id = _parse_int(value)
+            elif col == "semantic_layer_uuid" and value is not None:
+                result.semantic_layer_uuid = str(value)
+            elif col == "schema" and opr == "eq" and value is not None:
+                result.schema_filter = str(value)
+            else:
+                _apply_editorial_filter(result, col, opr, value)
 
         return result

@@ -20,7 +20,7 @@ import uuid
 from typing import Any, cast, Union
 
 from sqlalchemy import and_, func, literal, or_, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, Query as ORMQuery
 from sqlalchemy.sql import Select
 
 from superset import db, security_manager
@@ -33,7 +33,13 @@ from superset.daos.exceptions import (
     DatasourceValueIsIncorrect,
 )
 from superset.models.sql_lab import Query, SavedQuery
+from superset.semantic_layers.access import (
+    is_semantic_layers_enabled,
+    SemanticLayersDisabledError,
+)
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.subjects.models import sqlatable_editors, Subject
+from superset.subjects.types import SubjectType
 from superset.utils.core import DatasourceType
 from superset.utils.filters import get_dataset_access_filters
 
@@ -44,19 +50,6 @@ Datasource = Union[SqlaTable, Query, SavedQuery, SemanticView]
 
 def _escape_ilike_fragment(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def _apply_certified_filter(
-    query: Select,
-    certified_filter: bool,
-) -> Select:
-    if certified_filter:
-        return query.where(
-            SqlaTable.extra.isnot(None) & SqlaTable.extra.ilike('%"certification":%')
-        )
-    return query.where(
-        SqlaTable.extra.is_(None) | ~SqlaTable.extra.ilike('%"certification":%')
-    )
 
 
 class DatasourceDAO(BaseDAO[Datasource]):
@@ -73,12 +66,18 @@ class DatasourceDAO(BaseDAO[Datasource]):
         datasource_type: Union[DatasourceType, str],
         database_id_or_uuid: int | str,
     ) -> Datasource:
+        if (
+            datasource_type == DatasourceType.SEMANTIC_VIEW
+            and not is_semantic_layers_enabled()
+        ):
+            raise SemanticLayersDisabledError()
+
         if datasource_type not in cls.sources:
             raise DatasourceTypeNotSupportedError()
 
         model = cls.sources[datasource_type]
 
-        if str(database_id_or_uuid).isdigit():
+        if str(database_id_or_uuid).isdecimal():
             filter = model.id == int(database_id_or_uuid)
         else:
             try:
@@ -102,13 +101,46 @@ class DatasourceDAO(BaseDAO[Datasource]):
             )
             raise DatasourceNotFound()
 
+        if isinstance(datasource, SavedQuery) and datasource.db_id is None:
+            # A saved query with no associated database can't back a chart:
+            # its perm/schema_perm/data properties all need `self.database`.
+            # Reject it here with a controlled validation error instead of
+            # letting callers hit an AttributeError further down the line.
+            logger.warning(
+                "SavedQuery %s has no associated database; refusing to use "
+                "it as a chart datasource",
+                database_id_or_uuid,
+            )
+            raise DatasourceNotFound()
+
         return datasource
+
+    @classmethod
+    def get_datasources_by_ids(
+        cls, datasource_type: str, datasource_ids: set[int]
+    ) -> dict[int, Datasource]:
+        """Fetch typed integer references in one query; omit invalid/missing IDs."""
+        if datasource_type not in cls.sources:
+            raise DatasourceTypeNotSupportedError()
+        ids: set[int] = {
+            value for value in datasource_ids if type(value) is int and value > 0
+        }
+        if not ids:
+            return {}
+        model: type[Datasource] = cls.sources[datasource_type]
+        query: ORMQuery[Datasource] = db.session.query(model)
+        if model is Query:
+            # Query.perm and schema checks read the database for every member.
+            query = query.options(joinedload(Query.database))
+        return {
+            item.id: item
+            for item in query.filter(model.id.in_(ids)).all()  # type: ignore[union-attr]
+        }
 
     @staticmethod
     def build_dataset_query(
-        *,
-        name_filter: str | None = None,
-        sql_filter: bool | None = None,
+        name_filter: str | None,
+        sql_filter: bool | None,
         database_id: int | None = None,
         schema_filter: str | None = None,
         owners_filter: list[int] | None = None,
@@ -163,26 +195,32 @@ class DatasourceDAO(BaseDAO[Datasource]):
             ds_q = ds_q.where(SqlaTable.schema == schema_filter)
 
         if owners_filter is not None:
-            from superset.subjects.models import sqlatable_editors, Subject
-
-            subq = (
+            # Dataset owners are the user subjects in ``sqlatable_editors``.
+            subject_table = Subject.__table__
+            owned_ids = (
                 select(sqlatable_editors.c.table_id)
                 .join(
-                    Subject.__table__,
-                    Subject.__table__.c.id == sqlatable_editors.c.subject_id,
+                    subject_table,
+                    subject_table.c.id == sqlatable_editors.c.subject_id,
                 )
                 .where(
-                    Subject.__table__.c.type == 1,
-                    Subject.__table__.c.user_id.in_(owners_filter),
+                    subject_table.c.type == SubjectType.USER,
+                    subject_table.c.user_id.in_(owners_filter),
                 )
             )
-            ds_q = ds_q.where(ds_table.c.id.in_(subq))
+            ds_q = ds_q.where(ds_table.c.id.in_(owned_ids))
 
         if changed_by_filter is not None:
             ds_q = ds_q.where(ds_table.c.changed_by_fk == changed_by_filter)
 
         if certified_filter is not None:
-            ds_q = _apply_certified_filter(ds_q, certified_filter)
+            # Same check as ``DatasetCertifiedFilter`` on the dataset list.
+            certified = SqlaTable.extra.ilike('%"certification":%')
+            ds_q = ds_q.where(
+                certified
+                if certified_filter
+                else or_(SqlaTable.extra.is_(None), ~certified)
+            )
 
         return ds_q
 
@@ -248,9 +286,13 @@ class DatasourceDAO(BaseDAO[Datasource]):
         sort_col = combined.c[sort_col_name]
         ordered_col = sort_col.desc() if order_direction == "desc" else sort_col.asc()
 
+        # None of the sortable columns is unique across the union (a dataset
+        # and a semantic view may share a name, two datasets may share a
+        # changed_on), so offset pagination needs a total order or rows can
+        # repeat or vanish at page boundaries.
         rows = db.session.execute(
             select(combined.c.item_id, combined.c.source_type)
-            .order_by(ordered_col)
+            .order_by(ordered_col, combined.c.source_type, combined.c.item_id)
             .offset(page * page_size)
             .limit(page_size)
         ).fetchall()
@@ -281,7 +323,11 @@ class DatasourceDAO(BaseDAO[Datasource]):
             return {}
         objs = (
             db.session.query(SemanticView)
-            .options(joinedload(SemanticView.changed_by))
+            .options(
+                joinedload(SemanticView.changed_by),
+                joinedload(SemanticView.created_by),
+                joinedload(SemanticView.semantic_layer),
+            )
             .filter(cast(Any, SemanticView.id).in_(ids))
             .all()
         )

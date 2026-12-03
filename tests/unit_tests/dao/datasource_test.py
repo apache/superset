@@ -57,3 +57,85 @@ def test_build_dataset_query_excludes_soft_deleted(session: Session) -> None:
 
     assert "live_t" in names
     assert "hidden_t" not in names
+
+
+def test_build_dataset_query_filters_by_schema(session: Session) -> None:
+    """``build_dataset_query(schema_filter=...)`` restricts rows to that schema.
+
+    The existing fixtures above are all ``schema="main"``, so this test adds a
+    contrasting ``schema="public"`` row to prove non-matching schemas are excluded.
+    """
+    from superset import db, security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.datasource import DatasourceDAO
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+
+    database = Database(database_name="schema_db", sqlalchemy_uri="sqlite://")
+    main_t = SqlaTable(table_name="main_t", schema="main", database=database)
+    public_t = SqlaTable(table_name="public_t", schema="public", database=database)
+    db.session.add_all([database, main_t, public_t])
+    db.session.flush()
+
+    with patch.object(
+        security_manager, "can_access_all_datasources", return_value=True
+    ):
+        query = DatasourceDAO.build_dataset_query(
+            name_filter=None, sql_filter=None, schema_filter="main"
+        )
+        names = {row.table_name for row in session.execute(query)}
+
+    assert "main_t" in names
+    assert "public_t" not in names
+
+
+def test_build_dataset_query_filters_by_owner_changed_by_and_certified(
+    session: Session,
+) -> None:
+    """The owners, changed-by and certified filters each narrow the dataset rows."""
+    from superset import db, security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.datasource import DatasourceDAO
+    from superset.models.core import Database
+    from superset.subjects.models import Subject
+    from superset.subjects.types import SubjectType
+    from superset.utils import json
+
+    SqlaTable.metadata.create_all(session.get_bind())
+
+    database = Database(database_name="filters_db", sqlalchemy_uri="sqlite://")
+    alice = Subject(label="alice", type=SubjectType.USER, user_id=101)
+    bob = Subject(label="bob", type=SubjectType.USER, user_id=102)
+    certified = json.dumps({"certification": {"certified_by": "Data team"}})
+    owned_t = SqlaTable(
+        table_name="owned_t",
+        schema="main",
+        database=database,
+        editors=[alice],
+        extra=certified,
+        changed_by_fk=None,
+    )
+    other_t = SqlaTable(
+        table_name="other_t", schema="main", database=database, editors=[bob]
+    )
+    db.session.add_all([database, alice, bob, owned_t, other_t])
+    db.session.flush()
+
+    def names(**filters: object) -> set[str]:
+        query = DatasourceDAO.build_dataset_query(
+            name_filter=None,
+            sql_filter=None,
+            **filters,  # type: ignore[arg-type]
+        )
+        return {row.table_name for row in session.execute(query)}
+
+    with patch.object(
+        security_manager, "can_access_all_datasources", return_value=True
+    ):
+        assert names(owners_filter=[101]) == {"owned_t"}
+        assert names(owners_filter=[101, 102]) == {"owned_t", "other_t"}
+        assert names(owners_filter=[999]) == set()
+        assert names(certified_filter=True) == {"owned_t"}
+        assert names(certified_filter=False) == {"other_t"}
+        assert names(changed_by_filter=999) == set()

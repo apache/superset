@@ -20,7 +20,14 @@ import fetchMock from 'fetch-mock';
 import { mockUserSubjectsBootstrapData } from 'spec/helpers/mockBootstrapData';
 import { screen, waitFor, within } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
-import { isFeatureEnabled } from '@superset-ui/core';
+import rison from 'rison';
+import type { TagType } from 'src/types/TagType';
+import {
+  Behavior,
+  ChartMetadata,
+  getChartMetadataRegistry,
+  isFeatureEnabled,
+} from '@superset-ui/core';
 import {
   mockCharts,
   mockHandleResourceExport,
@@ -279,6 +286,139 @@ test('sorts table when clicking column headers', async () => {
   });
 });
 
+test('sends display-ordered chart type slugs only for Type sorting', async () => {
+  const registry = getChartMetadataRegistry();
+  const customVizTypes = Array.from(
+    { length: 260 },
+    (_, index) => `custom_display_order_${index}`,
+  );
+  registry
+    .registerValue(
+      'slug_a',
+      new ChartMetadata({ name: '001 Zulu', thumbnail: '', behaviors: [] }),
+    )
+    .registerValue(
+      'slug_z',
+      new ChartMetadata({ name: '000 Alpha', thumbnail: '', behaviors: [] }),
+    );
+  customVizTypes.forEach((vizType, index) =>
+    registry.registerValue(
+      vizType,
+      new ChartMetadata({
+        name: `Plugin ${index}`,
+        thumbnail: '',
+        behaviors: [],
+      }),
+    ),
+  );
+
+  try {
+    renderChartList(mockUser);
+
+    const table = await screen.findByTestId('listview-table');
+    const initialCall = fetchMock.callHistory
+      .calls(/chart\/\?q/)
+      .find(call => !call.url.includes('order_column:viz_type'));
+    expect(initialCall).toBeDefined();
+    const initialQuery = new URL(
+      initialCall!.url,
+      'http://localhost',
+    ).searchParams.get('q');
+    expect(rison.decode(initialQuery!)).not.toHaveProperty('viz_type_order');
+
+    await userEvent.click(within(table).getByTitle('Type'));
+
+    await waitFor(() => {
+      const typeSortCall = fetchMock.callHistory
+        .calls(/chart\/\?q/)
+        .find(call => call.url.includes('order_column:viz_type'));
+      expect(typeSortCall).toBeDefined();
+
+      const query = new URL(
+        typeSortCall!.url,
+        'http://localhost',
+      ).searchParams.get('q');
+      const decoded = rison.decode(query!) as {
+        order_column: string;
+        viz_type_order: string[];
+      };
+      expect(decoded.order_column).toBe('viz_type');
+      expect(decoded.viz_type_order).toHaveLength(256);
+      expect(decoded.viz_type_order.indexOf('slug_z')).toBeLessThan(
+        decoded.viz_type_order.indexOf('slug_a'),
+      );
+    });
+  } finally {
+    registry.remove('slug_a');
+    registry.remove('slug_z');
+    customVizTypes.forEach(vizType => registry.remove(vizType));
+  }
+});
+
+test('Type filter excludes chart customizations but keeps interactive native filters', async () => {
+  const registry = getChartMetadataRegistry();
+  const testVizTypes: Record<string, { name: string; behaviors: Behavior[] }> =
+    {
+      test_filter_timecolumn: {
+        name: 'Test Time column',
+        behaviors: [Behavior.InteractiveChart, Behavior.NativeFilter],
+      },
+      test_customization_timecolumn: {
+        name: 'Test Time column',
+        behaviors: [Behavior.InteractiveChart, Behavior.ChartCustomization],
+      },
+      test_filter_timegrain: {
+        name: 'Test Time grain',
+        behaviors: [Behavior.InteractiveChart, Behavior.NativeFilter],
+      },
+      test_customization_timegrain: {
+        name: 'Test Time grain',
+        behaviors: [Behavior.InteractiveChart, Behavior.ChartCustomization],
+      },
+      test_customization_only: {
+        name: 'Test Customization only',
+        behaviors: [Behavior.ChartCustomization],
+      },
+      test_native_filter_only: {
+        name: 'Test Native filter only',
+        behaviors: [Behavior.NativeFilter],
+      },
+      test_shared_name_a: { name: 'Test Shared name', behaviors: [] },
+      test_shared_name_b: { name: 'Test Shared name', behaviors: [] },
+    };
+  Object.entries(testVizTypes).forEach(([vizType, { name, behaviors }]) =>
+    registry.registerValue(
+      vizType,
+      new ChartMetadata({ name, thumbnail: '', behaviors }),
+    ),
+  );
+
+  try {
+    renderChartList(mockUser);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Type' }));
+    const listbox = await screen.findByRole('listbox', {
+      name: 'Filter options',
+    });
+    const optionLabels = within(listbox)
+      .getAllByRole('option')
+      .map(option => option.textContent?.trim());
+    const countOf = (label: string) =>
+      optionLabels.filter(optionLabel => optionLabel === label).length;
+
+    // Native filter counterparts stay; customizations with the same name do not
+    expect(countOf('Test Time column')).toBe(1);
+    expect(countOf('Test Time grain')).toBe(1);
+    expect(countOf('Test Customization only')).toBe(0);
+    // Existing nativeFilterGate behavior is preserved
+    expect(countOf('Test Native filter only')).toBe(0);
+    // Distinct chart types are not collapsed just because labels match
+    expect(countOf('Test Shared name')).toBe(2);
+  } finally {
+    Object.keys(testVizTypes).forEach(vizType => registry.remove(vizType));
+  }
+});
+
 test('displays chart data correctly in table rows', async () => {
   /**
    * @todo Implement test logic for tagging.
@@ -308,7 +448,7 @@ test('displays chart data correctly in table rows', async () => {
   // Check for favorite star column within the specific row
   const favoriteButton = within(chartRow).getByTestId('fave-unfave-icon');
   expect(favoriteButton).toBeInTheDocument();
-  expect(favoriteButton).toHaveAttribute('role', 'button');
+  expect(favoriteButton.tagName).toBe('BUTTON');
 
   // Check chart name link within the specific row
   const chartLink = within(chartRow).getByTestId(
@@ -575,6 +715,82 @@ test('renders dashboard crosslinks as navigable links', async () => {
   });
 });
 
+test.each<{
+  scenario: string;
+  tags: TagType[] | undefined;
+  visible: string[];
+  hidden: string[];
+}>([
+  {
+    scenario: 'numeric custom tags',
+    tags: [
+      { id: 1, name: 'custom-tag', type: 1 },
+      { id: 2, name: 'type:chart', type: 2 },
+      { id: 3, name: 'owner:admin', type: 3 },
+      { id: 4, name: 'favorited_by:user', type: 4 },
+    ],
+    visible: ['custom-tag'],
+    hidden: ['type:chart', 'owner:admin', 'favorited_by:user'],
+  },
+  {
+    scenario: 'legacy custom tags and tags without a type',
+    tags: [
+      { id: 1, name: 'legacy-custom', type: 'TagTypes.custom' },
+      { id: 2, name: 'untyped-tag' },
+      { id: 3, name: 'legacy-system', type: 'TagTypes.type' },
+    ],
+    visible: ['legacy-custom', 'untyped-tag'],
+    hidden: ['legacy-system'],
+  },
+  {
+    scenario: 'only system tags',
+    tags: [{ id: 1, name: 'type:chart', type: 2 }],
+    visible: [],
+    hidden: ['type:chart'],
+  },
+  { scenario: 'empty tags', tags: [], visible: [], hidden: [] },
+  { scenario: 'missing tags', tags: undefined, visible: [], hidden: [] },
+  {
+    scenario: 'truncation after filtering',
+    tags: [
+      { id: 1, name: 'custom-c', type: 1 },
+      { id: 2, name: 'aaa-system', type: 2 },
+      { id: 3, name: 'custom-a', type: 1 },
+      { id: 4, name: 'custom-e', type: 'TagTypes.custom' },
+      { id: 5, name: 'custom-b', type: 1 },
+      { id: 6, name: 'aab-system', type: 3 },
+      { id: 7, name: 'custom-d', type: 1 },
+    ],
+    visible: ['custom-a', 'custom-b', '+3...'],
+    hidden: ['aaa-system', 'aab-system', 'custom-c', 'custom-d', 'custom-e'],
+  },
+])('filters chart row tags: $scenario', async ({ tags, visible, hidden }) => {
+  mockIsFeatureEnabled.mockImplementation(
+    feature => feature === 'TAGGING_SYSTEM',
+  );
+  fetchMock.modifyRoute(API_ENDPOINTS.CHARTS, {
+    response: {
+      result: [{ ...mockCharts[0], tags }],
+      chart_count: 1,
+    },
+  });
+
+  renderChartList(mockUser);
+
+  const chart = await screen.findByText(mockCharts[0].slice_name);
+  const row = chart.closest('tr');
+  expect(row).toBeInTheDocument();
+  const tagList = row!.querySelector<HTMLElement>('.tag-list');
+  expect(tagList).toBeInTheDocument();
+  expect(tagList!.querySelectorAll('.ant-tag')).toHaveLength(visible.length);
+  visible.forEach(name => {
+    expect(within(tagList!).getByText(name)).toBeInTheDocument();
+  });
+  hidden.forEach(name => {
+    expect(within(tagList!).queryByText(name)).not.toBeInTheDocument();
+  });
+});
+
 test('shows tag column when TAGGING_SYSTEM is enabled', async () => {
   // Enable tagging system feature flag
   mockIsFeatureEnabled.mockImplementation(
@@ -636,7 +852,7 @@ test('supports bulk select and deselect all', async () => {
   });
 
   // Use the header checkbox to select all
-  const selectAllCheckbox = screen.getAllByLabelText('Select all')[0];
+  const selectAllCheckbox = screen.getAllByLabelText('Select current page')[0];
   expect(selectAllCheckbox).not.toBeChecked();
 
   await userEvent.click(selectAllCheckbox);
@@ -695,7 +911,7 @@ test('supports bulk export of selected charts', async () => {
   });
 
   // Use select all to select multiple charts
-  const selectAllCheckbox = screen.getAllByLabelText('Select all')[0];
+  const selectAllCheckbox = screen.getAllByLabelText('Select current page')[0];
   await userEvent.click(selectAllCheckbox);
 
   await waitFor(() => {
@@ -742,7 +958,7 @@ test('supports bulk delete of selected charts', async () => {
   });
 
   // Use select all to select multiple charts
-  const selectAllCheckbox = screen.getAllByLabelText('Select all')[0];
+  const selectAllCheckbox = screen.getAllByLabelText('Select current page')[0];
   await userEvent.click(selectAllCheckbox);
 
   await waitFor(() => {

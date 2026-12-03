@@ -45,6 +45,9 @@ import sqlalchemy as sa
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
+from superset.versioning.db_errors import is_missing_table_error
+from superset.versioning.metrics import incr_capture_error
+
 # Populated at app startup (superset/initialization/__init__.py) before
 # register_baseline_listener() is called.
 VERSIONED_MODELS: list[type] = []
@@ -68,11 +71,51 @@ def collect_parents_to_baseline(session: Session) -> dict[int, Any]:
         entry = child_map.get(type(obj))
         if entry is None:
             continue
-        parent_attr, parent_cls = entry
-        parent = getattr(obj, parent_attr, None)
-        if parent is not None and type(parent) is parent_cls:  # noqa: E721
+        parent = resolve_parent(session, obj, child_map)
+        if parent is not None:
             parents[id(parent)] = parent
     return parents
+
+
+def resolve_parent(
+    session: Session, child: Any, child_map: dict[type, tuple[str, type]]
+) -> Any | None:
+    """Return the versioned parent of *child*, or ``None`` when it can't be
+    resolved to an instance of the registered parent class.
+
+    A child added by foreign key alone (``DatasetDAO`` adds new metrics and
+    columns as ``SqlMetric(table_id=...)``) has nothing on its parent
+    relationship until the flush, so the parent is looked up by that key.
+    Missing it leaves the parent's version, and with it the dataset's ETag,
+    unchanged by a save that added the row.
+    """
+    parent_attr, parent_cls = child_map[type(child)]
+    parent = getattr(child, parent_attr, None)
+    if parent is None:
+        parent = _parent_by_foreign_key(session, child, parent_attr, parent_cls)
+    if parent is None or type(parent) is not parent_cls:  # noqa: E721
+        return None
+    return parent
+
+
+def _parent_by_foreign_key(
+    session: Session, child: Any, parent_attr: str, parent_cls: type
+) -> Any | None:
+    mapper = sa.inspect(type(child))
+    pairs = list(mapper.relationships[parent_attr].local_remote_pairs)
+    parent_key = sa.inspect(parent_cls).primary_key
+    # ``get`` looks the parent up by primary key, so only a single-column key
+    # that points at the parent's single-column primary key can be followed.
+    if len(pairs) != 1 or len(parent_key) != 1 or pairs[0][1] is not parent_key[0]:
+        return None
+    parent_id = getattr(child, mapper.get_property_by_column(pairs[0][0]).key)
+    if parent_id is None:
+        return None
+    # The parent is already in the identity map on the save paths, so ``get``
+    # issues no query; an expired parent costs one refresh SELECT. No
+    # autoflush: this runs during a flush.
+    with session.no_autoflush:
+        return session.get(parent_cls, parent_id)
 
 
 @functools.cache
@@ -121,7 +164,7 @@ def version_table_for(obj: Any) -> Any:
 
 
 def shadow_row_count(session: Session, obj: Any, version_table: Any) -> int | None:
-    """Return number of shadow rows for *obj.id* in *version_table*, or
+    """Return the number of shadow rows for *obj* in *version_table*, or
     ``None`` when the version table is missing (migration not yet applied)
     or the count query raised unexpectedly.
     """
@@ -136,18 +179,28 @@ def shadow_row_count(session: Session, obj: Any, version_table: Any) -> int | No
                 .execute(
                     sa.select(sa.func.count())
                     .select_from(version_table)
-                    .where(version_table.c.id == obj.id)
+                    .where(
+                        version_table.c.id == obj.id,
+                        version_table.c.uuid == obj.uuid,
+                    )
                 )
                 .scalar()
             )
-    except (OperationalError, ProgrammingError):
-        # Missing table: OperationalError on SQLite/MySQL,
-        # ProgrammingError (UndefinedTable) on PostgreSQL.
-        return None
-    except Exception:  # pylint: disable=broad-except
+    except Exception as ex:  # pylint: disable=broad-except
+        if isinstance(
+            ex, (OperationalError, ProgrammingError)
+        ) and is_missing_table_error(ex):
+            # Missing version table (migration not yet applied) — the one
+            # benign case; stay quiet.
+            return None
+        # Any other failure also returns None, and the caller then skips
+        # baseline capture for this flush — that loss must be visible on
+        # the same alerting surface as the change-record path, not filed
+        # under the migration race.
         logger.exception(
             "baseline_listener: count query failed for %s id=%s",
             type(obj).__name__,
             getattr(obj, "id", None),
         )
+        incr_capture_error("shadow_count")
         return None

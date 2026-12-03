@@ -46,10 +46,15 @@ import sqlalchemy as sa
 from flask_appbuilder import Model
 from sqlalchemy.orm import Session
 
+from superset.versioning.changes.normalization import (
+    consume_normalization_context,
+    filter_normalization_records,
+)
 from superset.versioning.changes.table import version_changes_table
 from superset.versioning.diff import (
     cap_records,
     ChangeRecord,
+    diff_canvas,
     diff_dashboard,
     diff_dataset,
     diff_slice,
@@ -88,6 +93,11 @@ def _cached_scalar_fields(model_cls: type[Model]) -> frozenset[str]:
             audit = frozenset({"last_saved_at", "last_saved_by_fk"})
         elif model_cls.__name__ == "Dashboard":
             special = frozenset({"json_metadata", "position_json"})
+        elif model_cls.__name__ == "Canvas":
+            # The definition is walked node by node by ``diff_canvas``; the
+            # revision counters move with every save.
+            special = frozenset({"definition"})
+            audit = frozenset({"revision", "definition_version"})
         _SCALAR_FIELDS_CACHE[model_cls] = scalar_fields_for(
             model_cls, special=special, audit=audit
         )
@@ -186,6 +196,8 @@ def compute_records_from_state(
         return diff_dashboard(pre_state, post_state, fields=fields)
     if name == "SqlaTable":
         return diff_dataset(pre_state, post_state, fields=fields)
+    if name == "Canvas":
+        return diff_canvas(pre_state, post_state, fields=fields)
     return []
 
 
@@ -213,6 +225,16 @@ def bulk_insert_records(
         return
     rows = []
     for (entity_kind, entity_id), records in buffered.items():
+        if entity_kind == "chart":
+            try:
+                records = filter_normalization_records(
+                    records, consume_normalization_context(session, entity_id)
+                )
+            except Exception:  # pylint: disable=broad-except
+                logger.exception(
+                    "version_changes: normalization filtering failed for chart id=%s",
+                    entity_id,
+                )
         # Bound a single save's output: collapse field-level record explosions
         # and truncate over-large values before they hit version_changes.
         for seq, r in enumerate(cap_records(records)):

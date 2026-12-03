@@ -18,6 +18,7 @@
  */
 
 import type { ReactNode } from 'react';
+import type { DatasourceType } from '@superset-ui/core';
 import { NotificationFormats } from 'src/features/reports/types';
 import type Subject from 'src/types/Subject';
 
@@ -25,6 +26,11 @@ type user = {
   id: number;
   first_name: string;
   last_name: string;
+};
+
+/** A user selectable as the executor ("Run As") of an alert/report. */
+export type RunAsUser = user & {
+  email?: string;
 };
 export type ChartObject = {
   id: number;
@@ -47,6 +53,7 @@ export enum NotificationMethodOption {
   Slack = 'Slack',
   SlackV2 = 'SlackV2',
   Webhook = 'Webhook',
+  Teams = 'Teams',
 }
 
 export type SelectValue = {
@@ -60,6 +67,12 @@ export type NotificationSetting = {
   cc?: string;
   bcc?: string;
   options: NotificationMethodOption[];
+};
+
+export type TeamsDestination = {
+  key: string;
+  label: string;
+  available: boolean;
 };
 
 export type SlackChannel = {
@@ -135,15 +148,26 @@ export type AlertObject = {
   force_screenshot: boolean;
   grace_period?: number;
   id: number;
+  include_cta?: boolean;
   last_eval_dttm?: number;
-  last_state?: 'Success' | 'Working' | 'Error' | 'Not triggered' | 'On Grace';
+  last_state?:
+    | 'Success'
+    | 'Working'
+    | 'Error'
+    | 'Not triggered'
+    | 'On Grace'
+    | 'Retrying';
   log_retention?: number;
   name?: string;
   editors?: Subject[];
   sql?: string;
   timezone?: string;
   recipients?: Array<Recipient>;
-  report_format?: NotificationFormats;
+  report_format?: NotificationFormats | 'NONE';
+  run_as_type?: 'fixed_user' | null;
+  run_alert_query_as_type?: 'fixed_user' | null;
+  run_as?: RunAsUser | MetaObject | null;
+  run_alert_query_as?: RunAsUser | MetaObject | null;
   type?: string;
   validator_config_json?: {
     op?: Operator;
@@ -151,6 +175,11 @@ export type AlertObject = {
   };
   validator_type?: string;
   working_timeout?: number;
+  retry_on_failure?: boolean;
+  retry_max_attempts?: number;
+  send_failed_reports?: boolean;
+  retry_notify_owners?: boolean;
+  retry_notify_recipients?: boolean;
 };
 
 export type LogObject = {
@@ -170,6 +199,7 @@ export enum AlertState {
   Error = 'Error',
   Noop = 'Not triggered',
   Grace = 'On Grace',
+  Retrying = 'Retrying',
 }
 
 export enum RecipientIconName {
@@ -177,11 +207,35 @@ export enum RecipientIconName {
   Slack = 'Slack',
   SlackV2 = 'SlackV2',
   Webhook = 'Webhook',
+  Teams = 'Teams',
 }
 export interface AlertsReportsConfig {
   ALERT_REPORTS_DEFAULT_WORKING_TIMEOUT: number;
   ALERT_REPORTS_DEFAULT_RETENTION: number;
   ALERT_REPORTS_DEFAULT_CRON_VALUE: string;
+  ALERT_REPORTS_RUN_AS_TOOLTIP: string | null;
+}
+
+/**
+ * Global Alerts & Reports configuration managed by admins at runtime
+ * (GET/PUT /api/v1/report/configuration/).
+ */
+export interface ReportConfiguration {
+  alerts_attach_reports: boolean | null;
+  date_format_in_email_subject: boolean | null;
+  alert_minimum_interval: number | null;
+  report_minimum_interval: number | null;
+  limit_recipients_to_users: boolean | null;
+  allowed_email_domains: string[] | null;
+}
+
+/** A schedule conflicting with a proposed global configuration. */
+export interface ImpactedSchedule {
+  id: number;
+  name: string;
+  type: string;
+  reason: 'recipient' | 'frequency';
+  detail: string;
 }
 
 export type SectionValidationObject = {
@@ -237,6 +291,7 @@ export type NativeFilterObject = {
       name: string;
     };
     datasetId: number;
+    datasourceType?: DatasourceType;
   }>;
   type: string;
 };

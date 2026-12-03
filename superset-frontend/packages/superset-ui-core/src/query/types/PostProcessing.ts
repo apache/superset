@@ -74,7 +74,8 @@ interface _PostProcessingAggregation {
   };
 }
 export type PostProcessingAggregation =
-  _PostProcessingAggregation | DefaultPostProcessing;
+  | _PostProcessingAggregation
+  | DefaultPostProcessing;
 
 export type BoxPlotQueryObjectWhiskerType = 'tukey' | 'min/max' | 'percentile';
 interface _PostProcessingBoxplot {
@@ -87,7 +88,8 @@ interface _PostProcessingBoxplot {
   };
 }
 export type PostProcessingBoxplot =
-  _PostProcessingBoxplot | DefaultPostProcessing;
+  | _PostProcessingBoxplot
+  | DefaultPostProcessing;
 
 interface _PostProcessingContribution {
   operation: 'contribution';
@@ -96,10 +98,16 @@ interface _PostProcessingContribution {
     columns?: string[];
     rename_columns?: string[];
     contribution_totals?: Record<string, number>;
+    /**
+     * The rows are one page of a result limited to this many rows; the
+     * shares are of that window, whose totals the backend supplies.
+     */
+    window_row_limit?: number;
   };
 }
 export type PostProcessingContribution =
-  _PostProcessingContribution | DefaultPostProcessing;
+  | _PostProcessingContribution
+  | DefaultPostProcessing;
 
 interface _PostProcessingPivot {
   operation: 'pivot';
@@ -129,12 +137,13 @@ interface _PostProcessingProphet {
   };
 }
 export type PostProcessingProphet =
-  _PostProcessingProphet | DefaultPostProcessing;
+  | _PostProcessingProphet
+  | DefaultPostProcessing;
 
 interface _PostProcessingDiff {
   operation: 'diff';
   options: {
-    columns: string[];
+    columns: Record<string, string>;
     periods: number;
     axis: PandasAxis;
   };
@@ -147,16 +156,17 @@ interface _PostProcessingRolling {
     rolling_type: RollingType;
     window: number;
     min_periods: number;
-    columns: string[];
+    columns: Record<string, string>;
   };
 }
 export type PostProcessingRolling =
-  _PostProcessingRolling | DefaultPostProcessing;
+  | _PostProcessingRolling
+  | DefaultPostProcessing;
 
 interface _PostProcessingCum {
   operation: 'cum';
   options: {
-    columns: string[];
+    columns: Record<string, string>;
     operator: NumpyFunction;
   };
 }
@@ -172,7 +182,8 @@ export interface _PostProcessingCompare {
   };
 }
 export type PostProcessingCompare =
-  _PostProcessingCompare | DefaultPostProcessing;
+  | _PostProcessingCompare
+  | DefaultPostProcessing;
 
 interface _PostProcessingSort {
   operation: 'sort';
@@ -190,10 +201,18 @@ interface _PostProcessingResample {
     method: string;
     rule: string;
     fill_value?: number | null;
+    /**
+     * Pad the result so it covers the whole time range of the query instead of
+     * only the span between the first and last data point. The boundaries are
+     * resolved server side, since a time range may be expressed in natural
+     * language (e.g. `Last week`).
+     */
+    fill_time_range?: boolean;
   };
 }
 export type PostProcessingResample =
-  _PostProcessingResample | DefaultPostProcessing;
+  | _PostProcessingResample
+  | DefaultPostProcessing;
 
 interface _PostProcessingRename {
   operation: 'rename';
@@ -204,7 +223,8 @@ interface _PostProcessingRename {
   };
 }
 export type PostProcessingRename =
-  _PostProcessingRename | DefaultPostProcessing;
+  | _PostProcessingRename
+  | DefaultPostProcessing;
 
 interface _PostProcessingFlatten {
   operation: 'flatten';
@@ -214,7 +234,8 @@ interface _PostProcessingFlatten {
   };
 }
 export type PostProcessingFlatten =
-  _PostProcessingFlatten | DefaultPostProcessing;
+  | _PostProcessingFlatten
+  | DefaultPostProcessing;
 
 interface _PostProcessingRank {
   operation: 'rank';
@@ -224,6 +245,32 @@ interface _PostProcessingRank {
   };
 }
 export type PostProcessingRank = _PostProcessingRank | DefaultPostProcessing;
+
+interface _PostProcessingFirstNPerGroup {
+  operation: 'first_n_per_group';
+  options: {
+    groupby: string[];
+    n: number;
+  };
+}
+export type PostProcessingFirstNPerGroup =
+  | _PostProcessingFirstNPerGroup
+  | DefaultPostProcessing;
+
+interface _PostProcessingTreeRows {
+  operation: 'tree_rows';
+  options: {
+    levels: {
+      id_column: string;
+      columns: string[];
+      time_column?: string;
+    }[];
+    bounds?: [string | null, string | null][];
+  };
+}
+export type PostProcessingTreeRows =
+  | _PostProcessingTreeRows
+  | DefaultPostProcessing;
 
 interface _PostProcessingHistogram {
   operation: 'histogram';
@@ -236,7 +283,8 @@ interface _PostProcessingHistogram {
   };
 }
 export type PostProcessingHistogram =
-  _PostProcessingHistogram | DefaultPostProcessing;
+  | _PostProcessingHistogram
+  | DefaultPostProcessing;
 
 /**
  * Parameters for chart data postprocessing.
@@ -257,7 +305,9 @@ export type PostProcessingRule =
   | PostProcessingRename
   | PostProcessingFlatten
   | PostProcessingHistogram
-  | PostProcessingRank;
+  | PostProcessingRank
+  | PostProcessingFirstNPerGroup
+  | PostProcessingTreeRows;
 
 export function isPostProcessingAggregation(
   rule?: PostProcessingRule,

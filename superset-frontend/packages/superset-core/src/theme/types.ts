@@ -268,6 +268,17 @@ export interface SupersetSpecificTokens {
   resultsGridHeaderFontSize?: number;
   resultsGridBorderRadius?: number;
   resultsGridNoStriping?: boolean;
+
+  /**
+   * Login page customization tokens.
+   * `loginPageBackgroundOverlayColor` accepts any CSS color and defaults to
+   * the theme's `colorBgMask`; `loginPageBackgroundBlur` accepts any CSS
+   * length (e.g. '4px') and defaults to no blur.
+   */
+  loginPageBackgroundImageUrl?: string;
+  loginFormBrandLogoUrl?: string;
+  loginPageBackgroundOverlayColor?: string;
+  loginPageBackgroundBlur?: string;
 }
 
 /**
@@ -550,6 +561,12 @@ export interface ThemeContextType {
   canDetectOSPreference: () => boolean;
   createDashboardThemeProvider: (themeId: string) => Promise<Theme | null>;
   getAppliedThemeId: () => number | null;
+  /**
+   * Re-reads the persisted system default/dark themes from the server and
+   * re-applies them live, so changes made on the Themes admin page take effect
+   * without a full page reload.
+   */
+  refreshSystemThemes: () => Promise<void>;
 }
 
 /**

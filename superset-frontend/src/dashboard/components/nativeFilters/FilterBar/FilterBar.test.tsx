@@ -19,35 +19,55 @@
 
 import {
   act,
+  createStore,
   fireEvent,
   render,
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { testWithId } from 'src/utils/testUtils';
-import { Preset, makeApi } from '@superset-ui/core';
+import {
+  Preset,
+  makeApi,
+  fetchTimeRange,
+  DatasourceType,
+} from '@superset-ui/core';
 import {
   TimeFilterPlugin,
   SelectFilterPlugin,
   RangeFilterPlugin,
 } from 'src/filters/components';
 import fetchMock from 'fetch-mock';
-import { FilterBarOrientation } from 'src/dashboard/types';
+import { setActiveTabs } from 'src/dashboard/actions/dashboardState';
+import type { Store } from 'redux';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import { ChartCustomizationPlugins } from 'src/constants';
 import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
 import * as dataMaskActions from 'src/dataMask/actions';
+import {
+  holdFilterKeyPublish,
+  resetFilterKeyHold,
+} from 'src/dashboard/util/sharedFilterStateHold';
 
 jest.useFakeTimers({ advanceTimers: true });
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   makeApi: jest.fn(),
+  fetchTimeRange: jest.fn(),
 }));
 
 const mockedMakeApi = makeApi as jest.Mock;
+
+const mockedFetchTimeRange = fetchTimeRange as jest.MockedFunction<
+  typeof fetchTimeRange
+>;
 
 // Register preset once for all tests
 class MainPreset extends Preset {
@@ -81,6 +101,14 @@ fetchMock.get('glob:*/api/v1/dataset/7', {
 // Cleanup between tests
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+afterEach(() => {
+  fetchMock.removeRoute('semantic-clear-chart-data');
+  fetchMock.removeRoute('index-create-filter-key');
+  fetchMock.removeRoute('index-create-filter-key-2');
+  fetchMock.removeRoute('index-update-filter-key');
+  window.history.pushState(null, '', '/');
 });
 
 const getTestId = testWithId<string>(FILTER_BAR_TEST_ID, true);
@@ -194,6 +222,7 @@ function setupTimeRangeMocks() {
     noFilter: 'glob:*/api/v1/time_range/?q=%27No%20filter%27',
     lastDay: 'glob:*/api/v1/time_range/?q=%27Last%20day%27',
     lastWeek: 'glob:*/api/v1/time_range/?q=%27Last%20week%27',
+    currentMonth: 'glob:*/api/v1/time_range/?q=%27Current%20month%27',
   };
 
   fetchMock.removeRoute(urls.noFilter);
@@ -228,11 +257,25 @@ function setupTimeRangeMocks() {
     },
     { name: urls.lastWeek },
   );
+
+  fetchMock.removeRoute(urls.currentMonth);
+  fetchMock.get(
+    urls.currentMonth,
+    {
+      result: {
+        since: '2021-04-01T00:00:00',
+        until: '2021-05-01T00:00:00',
+        timeRange: 'Current month',
+      },
+    },
+    { name: urls.currentMonth },
+  );
 }
 
 function renderFilterBar(
   props: { filtersOpen: boolean; toggleFiltersBar: jest.Mock },
   state?: object,
+  store?: Store,
 ) {
   return render(
     <FilterBar
@@ -246,12 +289,111 @@ function renderFilterBar(
     />,
     {
       initialState: state,
+      store,
       useDnd: true,
       useRedux: true,
       useRouter: true,
     },
   );
 }
+
+function hiddenSemanticCustomization(required = false) {
+  return {
+    id: 'CHART_CUSTOMIZATION-semantic',
+    type: 'CHART_CUSTOMIZATION',
+    name: 'Hidden group by',
+    filterType: ChartCustomizationPlugins.DynamicGroupBy,
+    targets: [{ datasetId: 7, datasourceType: 'semantic_view' }],
+    scope: { rootPath: ['ROOT_ID'], excluded: [] },
+    controlValues: { enableEmptyFilter: required },
+    defaultDataMask: {},
+  };
+}
+
+test('a hidden semantic display control does not block Apply or enable Clear all', async () => {
+  const customization = hiddenSemanticCustomization(true);
+  const filter = createFilter({
+    id: 'NATIVE_FILTER-visible',
+    targets: [{ datasetId: 7, column: { name: 'region' } }],
+    chartsInScope: [18],
+  });
+  const state = {
+    ...createStateWithFilter(
+      filter,
+      createDataMask(filter.id, ['East'], {
+        filters: [{ col: 'region', op: 'IN', val: ['East'] }],
+      }),
+    ),
+    dashboardInfo: {
+      ...stateWithoutNativeFilters.dashboardInfo,
+      metadata: {
+        ...stateWithoutNativeFilters.dashboardInfo.metadata,
+        native_filter_configuration: [filter],
+        chart_customization_config: [customization],
+      },
+    },
+  };
+  renderFilterBar(createOpenedBarProps(), state);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(screen.getByTestId(getTestId('clear-button'))).toBeEnabled();
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('clear-button')));
+  });
+  expect(screen.getByTestId(getTestId('apply-button'))).toBeEnabled();
+});
+
+test('a hidden semantic display control does not populate the filter bar', async () => {
+  const customization = hiddenSemanticCustomization(true);
+  const state = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      ...stateWithoutNativeFilters.dashboardInfo,
+      metadata: {
+        ...stateWithoutNativeFilters.dashboardInfo.metadata,
+        chart_customization_config: [customization],
+      },
+    },
+    dataMask: {
+      [customization.id]: createDataMask(customization.id, ['status']),
+    },
+  };
+  renderFilterBar(createOpenedBarProps(), state);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(screen.getByTestId(getTestId('clear-button'))).toBeDisabled();
+  expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+  expect(
+    screen.getByText('No global filters are currently added'),
+  ).toBeInTheDocument();
+});
+
+test('a hidden semantic display control leaves the horizontal bar empty', async () => {
+  const customization = hiddenSemanticCustomization();
+  render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
+    initialState: {
+      ...stateWithoutNativeFilters,
+      dashboardInfo: {
+        ...stateWithoutNativeFilters.dashboardInfo,
+        metadata: {
+          ...stateWithoutNativeFilters.dashboardInfo.metadata,
+          chart_customization_config: [customization],
+        },
+      },
+    },
+    useDnd: true,
+    useRedux: true,
+    useRouter: true,
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(
+    screen.getByText('No filters are currently added to this dashboard.'),
+  ).toBeInTheDocument();
+});
 
 test('FilterBar renders without crashing', () => {
   const props = createClosedBarProps();
@@ -291,7 +433,7 @@ test('FilterBar renders filter icon', () => {
   expect(screen.getByRole('img', { name: 'filter' })).toBeInTheDocument();
 });
 
-test('FilterBar calls toggleFiltersBar when collapse icon is clicked', () => {
+test('FilterBar calls toggleFiltersBar when collapse icon is clicked', async () => {
   const toggleFiltersBar = jest.fn();
   const props = createClosedBarProps(toggleFiltersBar);
   renderFilterBar(props);
@@ -299,11 +441,11 @@ test('FilterBar calls toggleFiltersBar when collapse icon is clicked', () => {
   const collapse = screen.getByRole('img', { name: 'vertical-align' });
   expect(toggleFiltersBar).not.toHaveBeenCalled();
 
-  userEvent.click(collapse);
+  await userEvent.click(collapse);
   expect(toggleFiltersBar).toHaveBeenCalled();
 });
 
-test('FilterBar opens when expand button is clicked', () => {
+test('FilterBar opens when expand button is clicked', async () => {
   const toggleFiltersBar = jest.fn();
   const props = createClosedBarProps(toggleFiltersBar);
   renderFilterBar(props);
@@ -311,7 +453,7 @@ test('FilterBar opens when expand button is clicked', () => {
   expect(screen.getByTestId(getTestId('filter-icon'))).toBeInTheDocument();
   expect(screen.getByTestId(getTestId('expand-button'))).toBeInTheDocument();
 
-  userEvent.click(screen.getByTestId(getTestId('collapsable')));
+  await userEvent.click(screen.getByTestId(getTestId('collapsable')));
   expect(toggleFiltersBar).toHaveBeenCalledWith(true);
 });
 
@@ -329,7 +471,7 @@ test('FilterBar hides edit filter button when user lacks permissions', () => {
   ).not.toBeInTheDocument();
 });
 
-test('FilterBar closes when collapse button is clicked', () => {
+test('FilterBar closes when collapse button is clicked', async () => {
   const toggleFiltersBar = jest.fn();
   const props = createOpenedBarProps(toggleFiltersBar);
   renderFilterBar(props);
@@ -337,7 +479,7 @@ test('FilterBar closes when collapse button is clicked', () => {
   const collapseButton = screen.getByTestId(getTestId('collapse-button'));
   expect(collapseButton).toBeInTheDocument();
 
-  userEvent.click(collapseButton);
+  await userEvent.click(collapseButton);
   expect(toggleFiltersBar).toHaveBeenCalledWith(false);
 });
 
@@ -391,9 +533,9 @@ test('FilterBar apply button is disabled after creating a filter', async () => {
   expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
 
   // Simulate add filter flow
-  userEvent.click(screen.getByTestId(getTestId('collapsable')));
-  userEvent.click(screen.getByLabelText('setting'));
-  userEvent.click(screen.getByText('Add or edit filters and controls'));
+  await userEvent.click(screen.getByTestId(getTestId('collapsable')));
+  await userEvent.click(screen.getByLabelText('setting'));
+  await userEvent.click(screen.getByText('Add or edit filters and controls'));
 
   // First add a filter via the dropdown (modal now shows empty state by default)
   const dropdownButton = screen.getByTestId('new-item-dropdown-button');
@@ -403,13 +545,13 @@ test('FilterBar apply button is disabled after creating a filter', async () => {
   });
   fireEvent.click(addFilterMenuItem);
 
-  userEvent.click(screen.getByText('Value'));
-  userEvent.click(screen.getByText('Time range'));
-  userEvent.type(
+  await userEvent.click(screen.getByText('Value'));
+  await userEvent.click(screen.getByText('Time range'));
+  await userEvent.type(
     screen.getByTestId(getModalTestId('name-input')),
     'Time filter 1',
   );
-  userEvent.click(screen.getByText('Save'));
+  await userEvent.click(screen.getByText('Save'));
 
   expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
 });
@@ -533,7 +675,7 @@ test('Clear All stages filter_select clear without dispatching until Apply', asy
   const clearBtn = screen.getByTestId(getTestId('clear-button'));
   expect(clearBtn).not.toBeDisabled();
   await act(async () => {
-    userEvent.click(clearBtn);
+    await userEvent.click(clearBtn);
   });
 
   // Clear All must not dispatch — staging only
@@ -543,20 +685,24 @@ test('Clear All stages filter_select clear without dispatching until Apply', asy
   const applyBtn = screen.getByTestId(getTestId('apply-button'));
   expect(applyBtn).not.toBeDisabled();
   await act(async () => {
-    userEvent.click(applyBtn);
+    await userEvent.click(applyBtn);
   });
   expect(updateDataMaskSpy).toHaveBeenCalledWith(filterId, {
     id: filterId,
-    filterState: { value: undefined, validateStatus: undefined },
+    filterState: { value: null, validateStatus: undefined },
     extraFormData: {},
   });
   updateDataMaskSpy.mockRestore();
 });
 
 test('Clear All stages filter_range clear with [null, null], dispatched on Apply', async () => {
-  fetchMock.post('glob:*/api/v1/chart/data', {
-    result: [{ data: [{ min: 0, max: 100 }] }],
-  });
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [{ data: [{ min: 0, max: 100 }] }],
+    },
+    { name: 'range-clear-chart-data' },
+  );
   const filterId = 'NATIVE_FILTER-clear-range';
   const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
   const rangeFilter = createFilter({
@@ -602,20 +748,24 @@ test('Clear All stages filter_range clear with [null, null], dispatched on Apply
   const clearBtn = screen.getByTestId(getTestId('clear-button'));
   expect(clearBtn).not.toBeDisabled();
   await act(async () => {
-    userEvent.click(clearBtn);
+    await userEvent.click(clearBtn);
   });
 
   expect(updateDataMaskSpy).not.toHaveBeenCalled();
 
   const applyBtn = screen.getByTestId(getTestId('apply-button'));
   await act(async () => {
-    userEvent.click(applyBtn);
+    await userEvent.click(applyBtn);
   });
   expect(updateDataMaskSpy).toHaveBeenCalledWith(filterId, {
     id: filterId,
     filterState: { value: [null, null], validateStatus: undefined },
     extraFormData: {},
   });
+  // Scope the catch-all chart/data mock to this test: fetch-mock matches
+  // routes in declaration order, so an unscoped route here would shadow the
+  // mocks declared by the tests that follow.
+  fetchMock.removeRoute('range-clear-chart-data');
   updateDataMaskSpy.mockRestore();
 });
 
@@ -674,181 +824,405 @@ test('Clear All + Apply only dispatches for filters present in dataMask', async 
 
   const clearBtn = screen.getByTestId(getTestId('clear-button'));
   await act(async () => {
-    userEvent.click(clearBtn);
+    await userEvent.click(clearBtn);
   });
   expect(updateDataMaskSpy).not.toHaveBeenCalled();
 
   const applyBtn = screen.getByTestId(getTestId('apply-button'));
   await act(async () => {
-    userEvent.click(applyBtn);
+    await userEvent.click(applyBtn);
   });
   expect(updateDataMaskSpy).toHaveBeenCalledTimes(1);
   expect(updateDataMaskSpy).toHaveBeenCalledWith(idInMask, {
     id: idInMask,
-    filterState: { value: undefined, validateStatus: undefined },
+    filterState: { value: null, validateStatus: undefined },
     extraFormData: {},
   });
   updateDataMaskSpy.mockRestore();
 });
 
-test('FilterBar Clear All only clears in-scope filters, not out-of-scope ones', async () => {
-  const inScopeFilterId = 'NATIVE_FILTER-in-scope';
-  const outOfScopeRequiredFilterId = 'NATIVE_FILTER-out-of-scope-required';
-  const outOfScopeNonRequiredFilterId =
-    'NATIVE_FILTER-out-of-scope-non-required';
+test('Clear All in horizontal bar does not re-apply default values', async () => {
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [
+        {
+          data: [{ test_column: 'East' }, { test_column: 'West' }],
+          colnames: ['test_column'],
+          coltypes: [1],
+        },
+      ],
+    },
+    { name: 'horizontal-clear-chart-data' },
+  );
+  const filterId = 'NATIVE_FILTER-horizontal-default';
   const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
-
-  const dashboardLayoutWithTabs = {
-    ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
-    'TABS-1': {
-      id: 'TABS-1',
-      type: 'TABS',
-      children: ['TAB-active', 'TAB-inactive'],
+  const filterWithDefault = createFilter({
+    id: filterId,
+    name: 'Region',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'test_column' } }],
+    defaultDataMask: {
+      filterState: { value: ['East'] },
+      extraFormData: {
+        filters: [{ col: 'test_column', op: 'IN', val: ['East'] }],
+      },
     },
-    'TAB-active': {
-      id: 'TAB-active',
-      type: 'TAB',
-      children: ['CHART_ROW-1'],
-      meta: { text: 'Active Tab' },
-      parents: ['ROOT_ID', 'TABS-1'],
-    },
-    'TAB-inactive': {
-      id: 'TAB-inactive',
-      type: 'TAB',
-      children: ['CHART_ROW-2'],
-      meta: { text: 'Inactive Tab' },
-      parents: ['ROOT_ID', 'TABS-1'],
-    },
-    'CHART_ROW-1': {
-      id: 'CHART_ROW-1',
-      type: 'CHART',
-      meta: { chartId: 1 },
-      parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
-    },
-    'CHART_ROW-2': {
-      id: 'CHART_ROW-2',
-      type: 'CHART',
-      meta: { chartId: 2 },
-      parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
-    },
-  };
-
-  const inScopeFilter = createFilter({
-    id: inScopeFilterId,
-    name: 'In Scope Filter',
-    targets: [{ datasetId: 1, column: { name: 'column1' } }],
-    controlValues: { enableEmptyFilter: false },
-    chartsInScope: [1],
-    tabsInScope: ['TAB-active'],
+    chartsInScope: [18],
   });
-
-  const outOfScopeRequiredFilter = createFilter({
-    id: outOfScopeRequiredFilterId,
-    name: 'Out of Scope Required Filter',
-    targets: [{ datasetId: 1, column: { name: 'column2' } }],
-    controlValues: { enableEmptyFilter: true },
-    chartsInScope: [2],
-    tabsInScope: ['TAB-inactive'],
-  });
-
-  const outOfScopeNonRequiredFilter = createFilter({
-    id: outOfScopeNonRequiredFilterId,
-    name: 'Out of Scope Non-Required Filter',
-    targets: [{ datasetId: 1, column: { name: 'column3' } }],
-    controlValues: { enableEmptyFilter: false },
-    chartsInScope: [2],
-    tabsInScope: ['TAB-inactive'],
-  });
-
-  const stateWithTabsAndFilters = {
+  const stateHorizontal = {
     ...stateWithoutNativeFilters,
-    dashboardLayout: {
-      present: dashboardLayoutWithTabs,
-      past: [],
-      future: [],
-    },
-    dashboardState: {
-      ...stateWithoutNativeFilters.dashboardState,
-      activeTabs: ['TAB-active'],
-    },
     dashboardInfo: {
       id: 1,
       dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Horizontal,
       metadata: {
-        native_filter_configuration: [
-          inScopeFilter,
-          outOfScopeRequiredFilter,
-          outOfScopeNonRequiredFilter,
-        ],
+        native_filter_configuration: [filterWithDefault],
+        chart_configuration: {},
       },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
     },
     dataMask: {
-      [inScopeFilterId]: createDataMask(inScopeFilterId, ['value1'], {
-        filters: [{ col: 'column1', op: 'IN', val: ['value1'] }],
+      [filterId]: createDataMask(filterId, ['East'], {
+        filters: [{ col: 'test_column', op: 'IN', val: ['East'] }],
       }),
-      [outOfScopeRequiredFilterId]: createDataMask(
-        outOfScopeRequiredFilterId,
-        ['value2'],
-        { filters: [{ col: 'column2', op: 'IN', val: ['value2'] }] },
-      ),
-      [outOfScopeNonRequiredFilterId]: createDataMask(
-        outOfScopeNonRequiredFilterId,
-        ['value3'],
-        { filters: [{ col: 'column3', op: 'IN', val: ['value3'] }] },
-      ),
     },
     nativeFilters: {
-      filters: {
-        [inScopeFilterId]: inScopeFilter,
-        [outOfScopeRequiredFilterId]: outOfScopeRequiredFilter,
-        [outOfScopeNonRequiredFilterId]: outOfScopeNonRequiredFilter,
+      filters: { [filterId]: filterWithDefault },
+      filtersState: {},
+    },
+  };
+
+  render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
+    initialState: stateHorizontal,
+    useDnd: true,
+    useRedux: true,
+    useRouter: true,
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  const clearBtn = screen.getByTestId(getTestId('clear-button'));
+  expect(clearBtn).not.toBeDisabled();
+  await act(async () => {
+    await userEvent.click(clearBtn);
+  });
+  // Let the clear-all trigger round-trip through the filter plugin
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // The staged clear must survive the trigger completing: the default value
+  // must not be re-applied and Apply must stay enabled
+  expect(updateDataMaskSpy).not.toHaveBeenCalled();
+  expect(screen.queryByTitle('East')).not.toBeInTheDocument();
+  expect(screen.getByTestId(getTestId('apply-button'))).not.toBeDisabled();
+  updateDataMaskSpy.mockRestore();
+});
+
+test('Clear All in vertical bar lets the same value be re-selected afterwards', async () => {
+  // Vertical counterpart to the horizontal regression test above (issue
+  // #44530). `Vertical.tsx` used to destructure `clearAllTriggers`/
+  // `onClearAllComplete` without ever forwarding them to `FilterControls`
+  // (they were also missing from the `filterControls` `useMemo` deps), so
+  // filter plugins never received the clear-all trigger and their local
+  // `useImmerReducer` state stayed pinned to the last selection. The
+  // plugin's reducer discards any action whose new state stringifies equal
+  // to that pinned state, so re-selecting the value that Clear All removed
+  // was a silent no-op: Apply never re-enabled. Without the forwarding
+  // this test fails on the last assertion.
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [
+        {
+          data: [{ test_column: 'East' }, { test_column: 'West' }],
+          colnames: ['test_column'],
+          coltypes: [1],
+        },
+      ],
+    },
+    { name: 'vertical-clear-chart-data' },
+  );
+  const filterId = 'NATIVE_FILTER-vertical-reselect';
+  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const filterWithDefault = createFilter({
+    id: filterId,
+    name: 'Region',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'test_column' } }],
+    defaultDataMask: {
+      filterState: { value: ['East'] },
+      extraFormData: {
+        filters: [{ col: 'test_column', op: 'IN', val: ['East'] }],
       },
+    },
+    chartsInScope: [18],
+  });
+  const stateVertical = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [filterWithDefault],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [filterId]: createDataMask(filterId, ['East'], {
+        filters: [{ col: 'test_column', op: 'IN', val: ['East'] }],
+      }),
+    },
+    nativeFilters: {
+      filters: { [filterId]: filterWithDefault },
       filtersState: {},
     },
   };
 
   const props = createOpenedBarProps();
-  renderFilterBar(props, stateWithTabsAndFilters);
+  renderFilterBar(props, stateVertical);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
 
+  // Clear all, let the clear-all trigger round-trip through the plugin,
+  // and commit the clear with Apply
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('clear-button')));
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+  expect(updateDataMaskSpy).toHaveBeenCalledWith(
+    filterId,
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: null }),
+      extraFormData: {},
+    }),
+  );
+  expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+
+  // Re-select the very value Clear All removed: the forwarded trigger must
+  // have reset the plugin's local state, so the selection reaches the
+  // FilterBar as pending and Apply becomes enabled again.
+  await act(async () => {
+    await userEvent.click(screen.getByRole('combobox'));
+  });
+  const eastOption = await screen.findByRole('option', { name: 'East' });
+  await act(async () => {
+    await userEvent.click(eastOption);
+  });
   await act(async () => {
     jest.advanceTimersByTime(300);
   });
 
-  const clearButton = screen.getByTestId(getTestId('clear-button'));
-  expect(clearButton).toBeInTheDocument();
-
-  await act(async () => {
-    userEvent.click(clearButton);
-  });
-  expect(updateDataMaskSpy).not.toHaveBeenCalled();
-
-  // After Apply: only the in-scope filter was cleared. Out-of-scope filters
-  // retain their original values (Apply re-dispatches them unchanged).
-  const applyButton = screen.getByTestId(getTestId('apply-button'));
-  await act(async () => {
-    userEvent.click(applyButton);
-  });
-
-  expect(updateDataMaskSpy).toHaveBeenCalledWith(inScopeFilterId, {
-    id: inScopeFilterId,
-    filterState: { value: undefined, validateStatus: undefined },
-    extraFormData: {},
-  });
-
-  // Out-of-scope filters keep their existing values; not cleared
-  const outOfScopeRequiredCall = updateDataMaskSpy.mock.calls.find(
-    call => call[0] === outOfScopeRequiredFilterId,
-  );
-  expect(outOfScopeRequiredCall?.[1]?.filterState?.value).toEqual(['value2']);
-  const outOfScopeNonRequiredCall = updateDataMaskSpy.mock.calls.find(
-    call => call[0] === outOfScopeNonRequiredFilterId,
-  );
-  expect(outOfScopeNonRequiredCall?.[1]?.filterState?.value).toEqual([
-    'value3',
-  ]);
-
+  expect(screen.getByTestId(getTestId('apply-button'))).not.toBeDisabled();
   updateDataMaskSpy.mockRestore();
+  fetchMock.removeRoute('vertical-clear-chart-data');
 });
+
+test.each([false, true])(
+  'FilterBar Clear All preserves scope and datasource rules (semantic: %s)',
+  async semantic => {
+    const inScopeFilterId = 'NATIVE_FILTER-in-scope';
+    const outOfScopeRequiredFilterId = 'NATIVE_FILTER-out-of-scope-required';
+    const outOfScopeNonRequiredFilterId =
+      'NATIVE_FILTER-out-of-scope-non-required';
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const dashboardLayoutWithTabs = {
+      ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
+      'TABS-1': {
+        id: 'TABS-1',
+        type: 'TABS',
+        children: ['TAB-active', 'TAB-inactive'],
+      },
+      'TAB-active': {
+        id: 'TAB-active',
+        type: 'TAB',
+        children: ['CHART_ROW-1'],
+        meta: { text: 'Active Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'TAB-inactive': {
+        id: 'TAB-inactive',
+        type: 'TAB',
+        children: ['CHART_ROW-2'],
+        meta: { text: 'Inactive Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'CHART_ROW-1': {
+        id: 'CHART_ROW-1',
+        type: 'CHART',
+        meta: { chartId: 1 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
+      },
+      'CHART_ROW-2': {
+        id: 'CHART_ROW-2',
+        type: 'CHART',
+        meta: { chartId: 2 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
+      },
+    };
+
+    const inScopeFilter = createFilter({
+      id: inScopeFilterId,
+      name: 'In Scope Filter',
+      targets: [
+        {
+          datasetId: 1,
+          ...(semantic ? { datasourceType: DatasourceType.SemanticView } : {}),
+          column: { name: 'column1' },
+        },
+      ],
+      controlValues: { enableEmptyFilter: false },
+      chartsInScope: [1],
+      tabsInScope: ['TAB-active'],
+    });
+
+    const outOfScopeRequiredFilter = createFilter({
+      id: outOfScopeRequiredFilterId,
+      name: 'Out of Scope Required Filter',
+      targets: [
+        {
+          datasetId: 1,
+          ...(semantic
+            ? {
+                datasourceType: DatasourceType.SemanticView,
+                semantic_selection_version: 'member-id-v1',
+              }
+            : {}),
+          column: { name: 'column2' },
+        },
+      ],
+      controlValues: { enableEmptyFilter: true },
+      chartsInScope: [2],
+      tabsInScope: ['TAB-inactive'],
+    });
+
+    const outOfScopeNonRequiredFilter = createFilter({
+      id: outOfScopeNonRequiredFilterId,
+      name: 'Out of Scope Non-Required Filter',
+      targets: [{ datasetId: 1, column: { name: 'column3' } }],
+      controlValues: { enableEmptyFilter: false },
+      chartsInScope: [semantic ? 1 : 2],
+      tabsInScope: [semantic ? 'TAB-active' : 'TAB-inactive'],
+    });
+
+    const stateWithTabsAndFilters = {
+      ...stateWithoutNativeFilters,
+      dashboardLayout: {
+        present: dashboardLayoutWithTabs,
+        past: [],
+        future: [],
+      },
+      dashboardState: {
+        ...stateWithoutNativeFilters.dashboardState,
+        activeTabs: ['TAB-active'],
+      },
+      dashboardInfo: {
+        id: 1,
+        dash_edit_perm: true,
+        metadata: {
+          native_filter_configuration: [
+            inScopeFilter,
+            outOfScopeRequiredFilter,
+            outOfScopeNonRequiredFilter,
+          ],
+        },
+      },
+      dataMask: {
+        [inScopeFilterId]: createDataMask(inScopeFilterId, ['value1'], {
+          filters: [{ col: 'column1', op: 'IN', val: ['value1'] }],
+        }),
+        [outOfScopeRequiredFilterId]: createDataMask(
+          outOfScopeRequiredFilterId,
+          ['value2'],
+          { filters: [{ col: 'column2', op: 'IN', val: ['value2'] }] },
+        ),
+        [outOfScopeNonRequiredFilterId]: createDataMask(
+          outOfScopeNonRequiredFilterId,
+          ['value3'],
+          { filters: [{ col: 'column3', op: 'IN', val: ['value3'] }] },
+        ),
+      },
+      nativeFilters: {
+        filters: {
+          [inScopeFilterId]: inScopeFilter,
+          [outOfScopeRequiredFilterId]: outOfScopeRequiredFilter,
+          [outOfScopeNonRequiredFilterId]: outOfScopeNonRequiredFilter,
+        },
+        filtersState: {},
+      },
+    };
+
+    const props = createOpenedBarProps();
+    renderFilterBar(props, stateWithTabsAndFilters);
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+
+    const clearButton = screen.getByTestId(getTestId('clear-button'));
+    expect(clearButton).toBeInTheDocument();
+
+    await act(async () => {
+      await userEvent.click(clearButton);
+    });
+    expect(updateDataMaskSpy).not.toHaveBeenCalled();
+
+    // After Apply: only the in-scope filter was cleared. Out-of-scope filters
+    // retain their original values (Apply re-dispatches them unchanged).
+    const applyButton = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyButton);
+    });
+
+    expect(updateDataMaskSpy).toHaveBeenCalledWith(inScopeFilterId, {
+      id: inScopeFilterId,
+      filterState: { value: null, validateStatus: undefined },
+      extraFormData: semantic
+        ? {
+            semantic_selection_sources: [
+              { datasource: '1__semantic_view', version: null },
+            ],
+          }
+        : {},
+    });
+
+    // Out-of-scope filters keep their existing values; not cleared
+    const outOfScopeRequiredCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === outOfScopeRequiredFilterId,
+    );
+    expect(outOfScopeRequiredCall?.[1]?.filterState?.value).toEqual(['value2']);
+    expect(outOfScopeRequiredCall?.[1]?.extraFormData).toEqual({
+      filters: [{ col: 'column2', op: 'IN', val: ['value2'] }],
+    });
+    const outOfScopeNonRequiredCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === outOfScopeNonRequiredFilterId,
+    );
+    expect(outOfScopeNonRequiredCall?.[1]?.filterState?.value).toEqual(
+      semantic ? null : ['value3'],
+    );
+    if (semantic)
+      expect(outOfScopeNonRequiredCall?.[1]?.extraFormData).toEqual({});
+
+    updateDataMaskSpy.mockRestore();
+  },
+);
 
 test('Clear All on a required filter disables Apply via validateStatus', async () => {
   const filterId = 'NATIVE_FILTER-required-clear';
@@ -895,7 +1269,7 @@ test('Clear All on a required filter disables Apply via validateStatus', async (
 
   const clearBtn = screen.getByTestId(getTestId('clear-button'));
   await act(async () => {
-    userEvent.click(clearBtn);
+    await userEvent.click(clearBtn);
   });
 
   // No dispatch yet; Apply should be disabled because the required filter is empty
@@ -952,12 +1326,12 @@ test('Clicking the gear "Add or edit filters and controls" item opens the Filter
   });
 
   const gear = await screen.findByTestId('filterbar-orientation-icon');
-  userEvent.click(gear);
+  await userEvent.click(gear);
 
   const addEditItem = await screen.findByText(
     'Add or edit filters and controls',
   );
-  userEvent.click(addEditItem);
+  await userEvent.click(addEditItem);
 
   expect(await screen.findByTestId('filter-modal')).toBeInTheDocument();
 });
@@ -1147,6 +1521,168 @@ test('required filter with a default value auto-applies on load without touching
   updateDataMaskSpy.mockRestore();
 });
 
+test('FilterBar POSTs a new filter state key and writes it to the URL when none exists', async () => {
+  window.history.pushState(null, '', '/dashboard/1/');
+
+  fetchMock.post(
+    'glob:*/api/v1/dashboard/1/filter_state*',
+    { key: 'brand-new-key' },
+    { name: 'index-create-filter-key' },
+  );
+  // Isolate this test's assertions from any debounced publishDataMask call
+  // left pending by an earlier test sharing the same module-level debounce.
+  fetchMock.clearHistory();
+
+  const filterId = 'NATIVE_FILTER-create-key-test';
+  const selectFilter = createFilter({
+    id: filterId,
+    name: 'Region',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'region' } }],
+    defaultDataMask: { filterState: { value: null }, extraFormData: {} },
+    chartsInScope: [18],
+  });
+  const stateWithSelect = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [selectFilter],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [filterId]: createDataMask(filterId, ['East'], {
+        filters: [{ col: 'region', op: 'IN', val: ['East'] }],
+      }),
+    },
+    nativeFilters: {
+      filters: { [filterId]: selectFilter },
+      filtersState: {},
+    },
+  };
+
+  const props = createOpenedBarProps();
+  renderFilterBar(props, stateWithSelect);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls('index-create-filter-key').length,
+    ).toBeGreaterThanOrEqual(1);
+  });
+  const createCalls = fetchMock.callHistory.calls('index-create-filter-key');
+  const createCall = createCalls[createCalls.length - 1];
+  expect(createCall.options?.method).toBe('post');
+  expect(JSON.parse(createCall.options?.body as string).value).toContain(
+    'East',
+  );
+
+  await waitFor(() => {
+    expect(window.location.search).toContain(
+      'native_filters_key=brand-new-key',
+    );
+  });
+});
+
+test('FilterBar PUTs the filter state key already present in the URL on Apply instead of creating a new one', async () => {
+  window.history.pushState(null, '', '/dashboard/1/');
+
+  fetchMock.post(
+    'glob:*/api/v1/dashboard/1/filter_state*',
+    { key: 'mount-key' },
+    { name: 'index-create-filter-key-2' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/dashboard/1/filter_state/mount-key*',
+    { message: 'Value updated' },
+    { name: 'index-update-filter-key' },
+  );
+  fetchMock.clearHistory();
+
+  const filterId = 'NATIVE_FILTER-update-key-test';
+  const selectFilter = createFilter({
+    id: filterId,
+    name: 'Region',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'region' } }],
+    defaultDataMask: { filterState: { value: null }, extraFormData: {} },
+    chartsInScope: [18],
+  });
+  const stateWithSelect = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [selectFilter],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [filterId]: createDataMask(filterId, ['East'], {
+        filters: [{ col: 'region', op: 'IN', val: ['East'] }],
+      }),
+    },
+    nativeFilters: {
+      filters: { [filterId]: selectFilter },
+      filtersState: {},
+    },
+  };
+
+  const props = createOpenedBarProps();
+  renderFilterBar(props, stateWithSelect);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // The initial mount always creates a fresh key (the update-vs-create branch
+  // only takes the update path once an Apply has happened in this session).
+  await waitFor(() => {
+    expect(window.location.search).toContain('native_filters_key=mount-key');
+  });
+  fetchMock.clearHistory();
+
+  const clearBtn = screen.getByTestId(getTestId('clear-button'));
+  expect(clearBtn).not.toBeDisabled();
+  await act(async () => {
+    await userEvent.click(clearBtn);
+  });
+  const applyBtn = screen.getByTestId(getTestId('apply-button'));
+  expect(applyBtn).not.toBeDisabled();
+  await act(async () => {
+    await userEvent.click(applyBtn);
+  });
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls('index-update-filter-key').length,
+    ).toBeGreaterThanOrEqual(1);
+  });
+  expect(fetchMock.callHistory.calls('index-create-filter-key-2')).toHaveLength(
+    0,
+  );
+  const updateCalls = fetchMock.callHistory.calls('index-update-filter-key');
+  const updateCall = updateCalls[updateCalls.length - 1];
+  const updatedDataMask = JSON.parse(
+    JSON.parse(updateCall.options?.body as string).value,
+  );
+  expect(updatedDataMask[filterId].filterState.value).toBeNull();
+});
+
 test('FilterBar with orientation=Vertical renders Vertical layout (sanity counterpart to the horizontal routing test)', () => {
   // Paired control for the routing test above: with Vertical orientation,
   // the settings gear must NOT be present (Vertical.tsx does not render
@@ -1158,4 +1694,1517 @@ test('FilterBar with orientation=Vertical renders Vertical layout (sanity counte
   expect(
     screen.queryByRole('img', { name: 'setting' }),
   ).not.toBeInTheDocument();
+});
+
+const TIME_FILTER_ID = 'NATIVE_FILTER-time-range';
+
+function mockTimeRangeRequests() {
+  setupTimeRangeMocks();
+  mockedFetchTimeRange.mockResolvedValue({
+    value: '2021-04-01T00:00:00 ≤ ds < 2021-05-01T00:00:00',
+    isEmpty: false,
+  });
+  fetchMock.removeRoute('time-filter-chart-data');
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [
+        {
+          data: [{ ds: '2021-04-14T00:00:00' }],
+          colnames: ['ds'],
+          coltypes: [2],
+          applied_filters: [],
+        },
+      ],
+    },
+    { name: 'time-filter-chart-data' },
+  );
+}
+
+function renderTimeFilterBar(
+  dataMask: Record<string, unknown>,
+  dashboardInfoOverrides: Record<string, unknown> = {},
+) {
+  const filter = createFilter({
+    id: TIME_FILTER_ID,
+    name: 'Time range',
+    filterType: 'filter_time',
+    targets: [{ datasetId: 7, column: { name: 'ds' } }],
+    chartsInScope: [18],
+  });
+  const state = {
+    ...createStateWithFilter(filter, createDataMask(TIME_FILTER_ID), {
+      filterBarOrientation: FilterBarOrientation.Horizontal,
+      metadata: {
+        native_filter_configuration: [filter],
+        chart_configuration: {},
+      },
+      ...dashboardInfoOverrides,
+    }),
+    dataMask,
+  };
+  const store: Store = createStore(state, reducerIndex);
+
+  render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
+    store,
+    useDnd: true,
+    useRouter: true,
+  });
+
+  return store;
+}
+
+const getAppliedTimeMask = (store: Store) =>
+  (store.getState() as RootState).dataMask[TIME_FILTER_ID];
+
+async function selectCurrentMonth(currentLabel: string) {
+  await userEvent.click(screen.getByText(currentLabel));
+  await userEvent.click(screen.getByLabelText('Range type'));
+  await userEvent.click(screen.getByText('Current'));
+  await userEvent.click(screen.getByRole('radio', { name: 'Current month' }));
+  await userEvent.click(
+    screen.getByTestId('date-filter-control__apply-button'),
+  );
+}
+
+async function applyAndClearCurrentMonth(store: Store) {
+  const applyButton = screen.getByTestId(getTestId('apply-button'));
+
+  await selectCurrentMonth('No filter');
+
+  // The selected range differs from the applied state, so Apply enables.
+  expect(screen.getByText('Current month')).toBeInTheDocument();
+  expect(applyButton).toBeEnabled();
+
+  await userEvent.click(applyButton);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(getAppliedTimeMask(store)).toEqual(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: 'Current month' }),
+      extraFormData: { time_range: 'Current month' },
+    }),
+  );
+  // The applied range stays visible in the filter bar.
+  expect(screen.getByText('Current month')).toBeInTheDocument();
+  expect(screen.queryByText('No filter')).not.toBeInTheDocument();
+  expect(applyButton).toBeDisabled();
+
+  // Clear All stays available and clears the applied range.
+  const clearAllButton = screen.getByRole('button', { name: 'Clear all' });
+  expect(clearAllButton).toBeEnabled();
+  await userEvent.click(clearAllButton);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(applyButton).toBeEnabled();
+  await userEvent.click(applyButton);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(getAppliedTimeMask(store)?.extraFormData).toEqual({});
+  expect(screen.getByText('No filter')).toBeInTheDocument();
+}
+
+test('FilterBar applies a time range selected from an empty applied entry and keeps its label', async () => {
+  mockTimeRangeRequests();
+  const store = renderTimeFilterBar({
+    [TIME_FILTER_ID]: {
+      id: TIME_FILTER_ID,
+      filterState: {},
+      extraFormData: {},
+      ownState: {},
+    },
+  });
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(screen.getByText('No filter')).toBeInTheDocument();
+  expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+
+  await applyAndClearCurrentMonth(store);
+});
+
+test('FilterBar applies a time range selected for a filter without an applied entry', async () => {
+  mockTimeRangeRequests();
+  const store = renderTimeFilterBar({});
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(screen.getByText('No filter')).toBeInTheDocument();
+
+  await applyAndClearCurrentMonth(store);
+});
+
+test('FilterBar drops the selected time range when cross-filtering is disabled', async () => {
+  mockTimeRangeRequests();
+  // The settings toggle saves the new value through the dashboard PUT API.
+  // Echo the submitted metadata so the filter configuration survives the save.
+  const updateDashboardApi = jest.fn(
+    async ({ json_metadata }: { json_metadata: string }) => ({
+      result: { json_metadata },
+      last_modified_time: 1,
+    }),
+  );
+  mockedMakeApi.mockReturnValue(updateDashboardApi);
+  const store = renderTimeFilterBar(
+    {
+      [TIME_FILTER_ID]: createDataMask(TIME_FILTER_ID, 'Last week', {
+        time_range: 'Last week',
+      }),
+    },
+    { crossFiltersEnabled: true },
+  );
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(screen.getByText('Last week')).toBeInTheDocument();
+
+  // Turn cross-filtering off through the filter bar settings menu, the same
+  // way a user does, so the production code path clears the data masks.
+  await userEvent.click(screen.getByRole('button', { name: 'setting' }));
+  await userEvent.click(screen.getByText('Enable cross-filtering'));
+  await act(async () => {
+    jest.advanceTimersByTime(300);
+  });
+
+  expect(updateDashboardApi).toHaveBeenCalledWith({
+    json_metadata: expect.stringContaining('"cross_filters_enabled":false'),
+  });
+  expect(
+    (store.getState() as RootState).dashboardInfo.crossFiltersEnabled,
+  ).toBe(false);
+  expect(getAppliedTimeMask(store)).toBeUndefined();
+  // The time filter is still configured and rendered; only its stale
+  // selection is gone.
+  expect(screen.getByText('Time range')).toBeInTheDocument();
+  expect(screen.getByText('No filter')).toBeInTheDocument();
+  expect(screen.queryByText('Last week')).not.toBeInTheDocument();
+});
+
+test('FilterBar keeps the link key while a fallback hold is active, then writes a new key on Apply', async () => {
+  fetchMock.post(
+    'glob:*/api/v1/dashboard/1/filter_state*',
+    { key: 'new-key' },
+    { name: 'index-create-filter-key' },
+  );
+  fetchMock.put(
+    'glob:*/api/v1/dashboard/1/filter_state/original-key*',
+    { message: 'updated' },
+    { name: 'index-update-filter-key' },
+  );
+  // Let any debounced or in-flight publish left by an earlier test finish
+  // before the URL and call history are set up for this test.
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  window.history.pushState(
+    null,
+    '',
+    '/dashboard/1/?native_filters_key=original-key',
+  );
+  fetchMock.clearHistory();
+  holdFilterKeyPublish('original-key');
+
+  const filterId = 'NATIVE_FILTER-hold-test';
+  const selectFilter = createFilter({
+    id: filterId,
+    name: 'Region',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'region' } }],
+    defaultDataMask: { filterState: { value: null }, extraFormData: {} },
+    chartsInScope: [18],
+  });
+  const stateWithSelect = {
+    ...stateWithoutNativeFilters,
+    user: { userId: 1 },
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [selectFilter],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [filterId]: createDataMask(filterId, ['East'], {
+        filters: [{ col: 'region', op: 'IN', val: ['East'] }],
+      }),
+    },
+    nativeFilters: {
+      filters: { [filterId]: selectFilter },
+      filtersState: {},
+    },
+  };
+
+  renderFilterBar(createOpenedBarProps(), stateWithSelect);
+  await act(async () => {
+    jest.advanceTimersByTime(2000);
+  });
+
+  // Held: nothing is created or updated and the URL keeps the original key.
+  expect(fetchMock.callHistory.calls('index-create-filter-key')).toHaveLength(
+    0,
+  );
+  expect(fetchMock.callHistory.calls('index-update-filter-key')).toHaveLength(
+    0,
+  );
+  expect(window.location.search).toContain('native_filters_key=original-key');
+
+  // The viewer changes a filter and applies it: a new key is created and the
+  // original key's saved state is not overwritten.
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('clear-button')));
+  });
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(2000);
+  });
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls('index-create-filter-key').length,
+    ).toBeGreaterThanOrEqual(1);
+  });
+  expect(fetchMock.callHistory.calls('index-update-filter-key')).toHaveLength(
+    0,
+  );
+  resetFilterKeyHold();
+});
+
+test.each([
+  { filterType: 'filter_select', value: ['East'], required: false },
+  { filterType: 'filter_select', value: undefined, required: false },
+  { filterType: 'filter_range', value: [1, 10], required: false },
+  { filterType: 'filter_select', value: ['East'], required: true },
+  {
+    filterType: 'filter_select',
+    value: ['legacy'],
+    required: false,
+    stale: true,
+  },
+  {
+    filterType: 'filter_select',
+    value: ['legacy'],
+    required: true,
+    stale: true,
+    requiredFirst: true,
+  },
+])(
+  'semantic Clear all stages a current empty mask: %j',
+  async ({
+    filterType,
+    value,
+    required,
+    stale = false,
+    requiredFirst = false,
+  }) => {
+    fetchMock.post(
+      'glob:*/api/v1/chart/data',
+      {
+        result: [
+          {
+            data: [{ test_column: 'East' }, { test_column: 'West' }],
+            colnames: ['test_column'],
+            coltypes: [1],
+          },
+        ],
+      },
+      { name: 'semantic-clear-chart-data' },
+    );
+    const id = 'NATIVE_FILTER-semantic-clear';
+    const sources = [
+      { datasource: '7__semantic_view', version: 'member-id-v1' },
+    ];
+    const extraFormData = {
+      semantic_selection_sources: sources,
+      ...(value === undefined
+        ? {}
+        : { filters: [{ col: 'test_column', op: 'IN', val: value }] }),
+    };
+    const filter = createFilter({
+      id,
+      filterType,
+      name: 'Semantic region',
+      chartsInScope: [18],
+      targets: [
+        {
+          datasetId: 7,
+          datasourceType: DatasourceType.SemanticView,
+          column: { name: 'test_column' },
+          semantic_selection_version: 'member-id-v1',
+        },
+      ],
+      controlValues: { enableEmptyFilter: required },
+      defaultDataMask: { filterState: { value }, extraFormData },
+      ...(requiredFirst ? { requiredFirst } : {}),
+    });
+    const state = createStateWithFilter(
+      filter,
+      createDataMask(
+        id,
+        value,
+        stale
+          ? { filters: [{ col: 'old_column', op: 'IN', val: value }] }
+          : extraFormData,
+      ),
+      { filterBarOrientation: FilterBarOrientation.Vertical },
+    );
+    const siblingId = 'NATIVE_FILTER-semantic-sibling';
+    const sibling = createFilter({
+      ...filter,
+      id: siblingId,
+      name: 'Other region',
+    });
+    state.nativeFilters.filters[siblingId] = sibling;
+    state.dashboardInfo.metadata.native_filter_configuration.push(sibling);
+    state.dataMask[siblingId] = createDataMask(siblingId, ['West'], {
+      semantic_selection_sources: sources,
+      filters: [{ col: 'test_column', op: 'IN', val: ['West'] }],
+    });
+    const store: Store = createStore(state, reducerIndex);
+    // createStore's object-typed reducer map loses the supplied reducer state.
+    const selectedMask = () =>
+      (store.getState() as unknown as Pick<RootState, 'dataMask'>).dataMask[id];
+    const mount = () =>
+      render(
+        <FilterBar
+          orientation={FilterBarOrientation.Vertical}
+          verticalConfig={{
+            width: 280,
+            height: 400,
+            offset: 0,
+            ...createOpenedBarProps(),
+          }}
+        />,
+        { store, useDnd: true, useRedux: true, useRouter: true },
+      );
+    const view = mount();
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.queryAllByText('Reselect saved filter values')).toHaveLength(
+      stale ? 1 : 0,
+    );
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+    const beforeClear = selectedMask();
+    await userEvent.click(screen.getByTestId(getTestId('clear-button')));
+    expect(
+      screen.queryByText('Reselect saved filter values'),
+    ).not.toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(selectedMask()).toEqual(beforeClear);
+    expect(updateDataMaskSpy).not.toHaveBeenCalled();
+    const apply = screen.getByTestId(getTestId('apply-button'));
+    if (required) {
+      expect(apply).toBeDisabled();
+    } else {
+      await userEvent.click(apply);
+      expect(selectedMask()).toEqual(
+        expect.objectContaining({
+          filterState: expect.objectContaining({
+            value: filterType === 'filter_range' ? [null, null] : null,
+          }),
+          extraFormData: { semantic_selection_sources: sources },
+        }),
+      );
+      view.unmount();
+      mount();
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(
+        screen.queryByText('Reselect saved filter values'),
+      ).not.toBeInTheDocument();
+      expect(selectedMask().filterState?.value).toEqual(
+        filterType === 'filter_range' ? [null, null] : null,
+      );
+      if (filterType === 'filter_select') {
+        await userEvent.click(screen.getAllByRole('combobox')[0]);
+        await userEvent.click(
+          await screen.findByRole('option', { name: 'East' }),
+        );
+        expect(
+          screen.getByTestId(getTestId('apply-button')),
+        ).not.toBeDisabled();
+      }
+    }
+    updateDataMaskSpy.mockRestore();
+    fetchMock.removeRoute('semantic-clear-chart-data');
+  },
+);
+
+describe('cascading native filter clear', () => {
+  const parentId = 'NATIVE_FILTER-cascade-country';
+  const childId = 'NATIVE_FILTER-cascade-city';
+
+  function createCascadeState() {
+    const parentFilter = createFilter({
+      id: parentId,
+      name: 'Country',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'country' } }],
+      chartsInScope: [18],
+    });
+    const childFilter = createFilter({
+      id: childId,
+      name: 'City',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'city' } }],
+      cascadeParentIds: [parentId],
+      chartsInScope: [18],
+    });
+    return {
+      ...stateWithoutNativeFilters,
+      dashboardInfo: {
+        id: 1,
+        dash_edit_perm: true,
+        filterBarOrientation: FilterBarOrientation.Vertical,
+        metadata: {
+          native_filter_configuration: [parentFilter, childFilter],
+          chart_configuration: {},
+        },
+      },
+      dashboardState: {
+        ...stateWithoutNativeFilters.dashboardState,
+        activeTabs: ['ROOT_ID'],
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [childId]: createDataMask(childId, ['New York'], {
+          filters: [{ col: 'city', op: 'IN', val: ['New York'] }],
+        }),
+      },
+      nativeFilters: {
+        filters: {
+          [parentId]: parentFilter,
+          [childId]: childFilter,
+        },
+        filtersState: {},
+      },
+    };
+  }
+
+  beforeEach(() => {
+    // Drop any chart/data routes registered by earlier tests in this file so
+    // this suite's static response always wins for the filter queries.
+    fetchMock.removeRoutes();
+    fetchMock.post(
+      'glob:*/api/v1/chart/data',
+      {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      },
+      { name: 'cascade-chart-data' },
+    );
+  });
+
+  test('changing a parent filter value clears the child selection', async () => {
+    // Spy must be created inside the test: earlier tests in this file restore
+    // a shared spy on the same action, which would silently detach this one.
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const state = createCascadeState();
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Locate the parent (Country) select control via its labeled form item,
+    // then change its value from USA to UK.
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    // Let the parent change propagate through the filter tree.
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Apply the staged changes. The child (City) must be dispatched with a
+    // cleared value — New York is not a valid city under UK.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === childId,
+    );
+    expect(childCall).toBeDefined();
+    expect(childCall![1]?.filterState?.value).toEqual(null);
+    expect(childCall![1]?.extraFormData).toEqual({});
+  });
+
+  test('changing a parent filter value re-seeds a defaultToFirstItem child', async () => {
+    const defaultFirstChildId = 'NATIVE_FILTER-cascade-default-first';
+    const defaultFirstChild = createFilter({
+      id: defaultFirstChildId,
+      name: 'Default City',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'city' } }],
+      cascadeParentIds: [parentId],
+      controlValues: { defaultToFirstItem: true },
+      chartsInScope: [18],
+    });
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const state = {
+      ...createCascadeState(),
+      nativeFilters: {
+        filters: {
+          [parentId]: createCascadeState().nativeFilters.filters[parentId],
+          [defaultFirstChildId]: defaultFirstChild,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...createCascadeState().dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            createCascadeState().dashboardInfo.metadata
+              .native_filter_configuration[0],
+            defaultFirstChild,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [defaultFirstChildId]: createDataMask(
+          defaultFirstChildId,
+          ['Champaign'],
+          { filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }] },
+        ),
+      },
+    };
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    // The defaultToFirstItem child is cascade-staged with undefined (not null)
+    // so the Select plugin re-seeds the first option of the new scoped set.
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === defaultFirstChildId,
+    );
+    expect(childCall).toBeDefined();
+    expect(childCall![1]?.filterState?.value).toBeUndefined();
+    expect(childCall![1]?.extraFormData).toEqual({});
+  });
+
+  test('a defaultToFirstItem child applied before its options load commits the first option once they arrive', async () => {
+    const defaultFirstChildId = 'NATIVE_FILTER-cascade-default-first';
+    const defaultFirstChild = createFilter({
+      id: defaultFirstChildId,
+      name: 'Default City',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'city' } }],
+      cascadeParentIds: [parentId],
+      controlValues: { defaultToFirstItem: true },
+      chartsInScope: [18],
+    });
+
+    // City options for the UK are held back until released, so Apply can be
+    // clicked while the child is still resolving its new first option.
+    let releaseUkCities: () => void = () => {};
+    const ukCities = new Promise<void>(resolve => {
+      releaseUkCities = resolve;
+    });
+    const cityResponse = (city: string) => ({
+      result: [
+        {
+          data: [{ city }],
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    });
+    fetchMock.removeRoutes();
+    fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+      const body = String(options.body);
+      if (!body.includes('"city"')) {
+        return {
+          result: [
+            {
+              data: [{ country: 'USA' }, { country: 'UK' }],
+              colnames: ['country'],
+              coltypes: [1],
+              applied_filters: [],
+            },
+          ],
+        };
+      }
+      if (body.includes('"UK"')) {
+        await ukCities;
+        return cityResponse('London');
+      }
+      return cityResponse('Champaign');
+    });
+
+    const baseState = createCascadeState();
+    const state = {
+      ...baseState,
+      nativeFilters: {
+        filters: {
+          [parentId]: baseState.nativeFilters.filters[parentId],
+          [defaultFirstChildId]: defaultFirstChild,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...baseState.dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            baseState.dashboardInfo.metadata.native_filter_configuration[0],
+            defaultFirstChild,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [defaultFirstChildId]: createDataMask(
+          defaultFirstChildId,
+          ['Champaign'],
+          { filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }] },
+        ),
+      },
+    };
+    const store: Store = createStore(state, reducerIndex);
+    renderFilterBar(createOpenedBarProps(), undefined, store);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Apply while the UK city options are still loading: the child commits
+    // its cleared value, dropping the stale Champaign clause.
+    await act(async () => {
+      await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+    });
+    expect(
+      (store.getState() as RootState).dataMask[defaultFirstChildId]?.filterState
+        ?.value,
+    ).toBeUndefined();
+
+    // Once the options arrive, the first one is applied without a second
+    // Apply, so the charts use the selection the control shows.
+    await act(async () => {
+      releaseUkCities();
+      jest.advanceTimersByTime(1000);
+    });
+    await waitFor(() => {
+      expect(
+        (store.getState() as RootState).dataMask[defaultFirstChildId]
+          ?.filterState?.value,
+      ).toEqual(['London']);
+    });
+    expect(
+      (store.getState() as RootState).dataMask[defaultFirstChildId]
+        ?.extraFormData?.filters,
+    ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+  });
+
+  test('changing a parent filter value clears a dependent Range child with [null, null]', async () => {
+    const rangeChildId = 'NATIVE_FILTER-cascade-age';
+    const rangeChildFilter = createFilter({
+      id: rangeChildId,
+      name: 'Age',
+      filterType: 'filter_range',
+      targets: [{ datasetId: 7, column: { name: 'age' } }],
+      cascadeParentIds: [parentId],
+      chartsInScope: [18],
+    });
+    const state = {
+      ...stateWithoutNativeFilters,
+      dashboardInfo: {
+        id: 1,
+        dash_edit_perm: true,
+        filterBarOrientation: FilterBarOrientation.Vertical,
+        metadata: {
+          native_filter_configuration: [
+            createFilter({
+              id: parentId,
+              name: 'Country',
+              filterType: 'filter_select',
+              targets: [{ datasetId: 7, column: { name: 'country' } }],
+              chartsInScope: [18],
+            }),
+            rangeChildFilter,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dashboardState: {
+        ...stateWithoutNativeFilters.dashboardState,
+        activeTabs: ['ROOT_ID'],
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [rangeChildId]: createDataMask(rangeChildId, [10, 70], {
+          filters: [
+            { col: 'age', op: '>=', val: 10 },
+            { col: 'age', op: '<=', val: 70 },
+          ],
+        }),
+      },
+      nativeFilters: {
+        filters: {
+          [parentId]: createFilter({
+            id: parentId,
+            name: 'Country',
+            filterType: 'filter_select',
+            targets: [{ datasetId: 7, column: { name: 'country' } }],
+            chartsInScope: [18],
+          }),
+          [rangeChildId]: rangeChildFilter,
+        },
+        filtersState: {},
+      },
+    };
+
+    // First call returns parent options; second call returns range data
+    // for the child (loaded after the parent dependency resolves).
+    fetchMock.removeRoutes();
+    fetchMock.post(
+      'glob:*/api/v1/chart/data',
+      {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+          {
+            data: [{ min: 0, max: 100 }],
+            colnames: ['min', 'max'],
+            coltypes: [0, 0],
+            applied_filters: [],
+          },
+        ],
+      },
+      { name: 'cascade-range-chart-data' },
+    );
+
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    // The Range child must be cleared with [null, null], not bare null.
+    // Bare null is ignored by RangeFilterPlugin's sync effect and would
+    // leave stale UI (the original reviewer concern).
+    const rangeChildCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === rangeChildId,
+    );
+    expect(rangeChildCall).toBeDefined();
+    expect(rangeChildCall![1]?.filterState?.value).toEqual([null, null]);
+    expect(rangeChildCall![1]?.extraFormData).toEqual({});
+  });
+
+  test('an optional parent first real selection clears the child', async () => {
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const state = createCascadeState();
+    // The parent starts with no value (no default, nothing persisted) while
+    // the child still holds a persisted value from a prior combination.
+    state.dataMask[parentId] = createDataMask(parentId, undefined, {});
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Locate the parent (Country) select control via its labeled form item,
+    // then pick the parent's first value.
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // The first user-selected parent value is a dependency change, so the
+    // child's stale persisted selection must be cleared.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === childId,
+    );
+    expect(childCall).toBeDefined();
+    expect(childCall![1]?.filterState?.value).toEqual(null);
+    expect(childCall![1]?.extraFormData).toEqual({});
+
+    updateDataMaskSpy.mockRestore();
+  });
+
+  test('defaultToFirstItem auto-seed does not clear the child', async () => {
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const state = createCascadeState();
+    // The parent auto-selects its first option on load; that initialization
+    // must not be treated as a dependency change.
+    state.dataMask[parentId] = createDataMask(parentId, undefined, {});
+    state.nativeFilters.filters[parentId] = createFilter({
+      id: parentId,
+      name: 'Country',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'country' } }],
+      controlValues: { defaultToFirstItem: true },
+      chartsInScope: [18],
+    });
+    state.dashboardInfo.metadata.native_filter_configuration = [
+      state.nativeFilters.filters[parentId],
+      state.nativeFilters.filters[childId],
+    ];
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // The child keeps its persisted value once the parent auto-seeds.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === childId,
+    );
+    expect(childCall).toBeDefined();
+    expect(childCall![1]?.filterState?.value).toEqual(['New York']);
+
+    updateDataMaskSpy.mockRestore();
+  });
+
+  test('inverse-selection toggle clears the child even though the selected value is unchanged', async () => {
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const state = createCascadeState();
+    // Configure the parent as an inverse-selection filter so the IN / NOT IN
+    // (exclude) control is available.
+    const inverseParentFilter = createFilter({
+      id: parentId,
+      name: 'Country',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'country' } }],
+      controlValues: { inverseSelection: true },
+      chartsInScope: [18],
+    });
+    state.nativeFilters.filters[parentId] = inverseParentFilter;
+    state.dashboardInfo.metadata.native_filter_configuration = [
+      inverseParentFilter,
+      state.nativeFilters.filters[childId],
+    ];
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+
+    // Flip the clause from the persisted IN ('is') to NOT IN ('is not') while
+    // the selected value stays ['USA']. The plugin defaults an inverse-selection
+    // filter to 'is not' on mount, so the *other* option is the real change.
+    const excludeSelect = parentFormItem.querySelector(
+      '.exclude-select',
+    ) as HTMLElement;
+    fireEvent.mouseDown(
+      excludeSelect.querySelector('.ant-select-content') as HTMLElement,
+    );
+    const isOption = await screen.findByRole('option', { name: 'is' });
+    await act(async () => {
+      await userEvent.click(isOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // NOT IN -> IN changes the dependency clause, so the child must clear.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === childId,
+    );
+    expect(childCall).toBeDefined();
+    expect(childCall![1]?.filterState?.value).toEqual(null);
+    expect(childCall![1]?.extraFormData).toEqual({});
+
+    updateDataMaskSpy.mockRestore();
+  });
+
+  test('cascading clear of a required Range child keeps Apply disabled', async () => {
+    const requiredRangeChildId = 'NATIVE_FILTER-cascade-required-age';
+    const requiredRangeChildFilter = createFilter({
+      id: requiredRangeChildId,
+      name: 'Age',
+      filterType: 'filter_range',
+      targets: [{ datasetId: 7, column: { name: 'age' } }],
+      controlValues: { enableEmptyFilter: true },
+      cascadeParentIds: [parentId],
+      chartsInScope: [18],
+    });
+    const countryFilter = createFilter({
+      id: parentId,
+      name: 'Country',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'country' } }],
+      chartsInScope: [18],
+    });
+    const state = {
+      ...stateWithoutNativeFilters,
+      dashboardInfo: {
+        id: 1,
+        dash_edit_perm: true,
+        filterBarOrientation: FilterBarOrientation.Vertical,
+        metadata: {
+          native_filter_configuration: [
+            countryFilter,
+            requiredRangeChildFilter,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dashboardState: {
+        ...stateWithoutNativeFilters.dashboardState,
+        activeTabs: ['ROOT_ID'],
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [requiredRangeChildId]: createDataMask(requiredRangeChildId, [10, 70], {
+          filters: [
+            { col: 'age', op: '>=', val: 10 },
+            { col: 'age', op: '<=', val: 70 },
+          ],
+        }),
+      },
+      nativeFilters: {
+        filters: {
+          [parentId]: countryFilter,
+          [requiredRangeChildId]: requiredRangeChildFilter,
+        },
+        filtersState: {},
+      },
+    };
+
+    fetchMock.removeRoutes();
+    // The Range child requests MIN/MAX aggregates, which lets us tell its
+    // query apart from the parent select's options query and give it numeric data.
+    fetchMock.post(
+      request => {
+        const [url, opts] = (
+          request as unknown as { args: [string, { body?: string }] }
+        ).args;
+        return (
+          url.includes('/api/v1/chart/data') &&
+          typeof opts.body === 'string' &&
+          opts.body.includes('"aggregate":"MIN"')
+        );
+      },
+      {
+        result: [
+          {
+            data: [{ min: 0, max: 100 }],
+            colnames: ['min', 'max'],
+            coltypes: [0, 0],
+            applied_filters: [],
+          },
+        ],
+      },
+      { name: 'cascade-required-range-minmax' },
+    );
+    fetchMock.post(
+      // Fallback: serve the parent select's country options
+      'glob:*/api/v1/chart/data',
+      {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      },
+      { name: 'cascade-required-range-values' },
+    );
+
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // The required Range child must not be applied empty: Apply stays
+    // disabled and the stale [10, 70] value is never re-dispatched.
+    expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+    expect(
+      updateDataMaskSpy.mock.calls.find(
+        call => call[0] === requiredRangeChildId,
+      ),
+    ).toBeUndefined();
+
+    const inputs = screen.getAllByRole('spinbutton');
+    expect(inputs[0]).toHaveValue('');
+    expect(inputs[1]).toHaveValue('');
+
+    updateDataMaskSpy.mockRestore();
+  });
+
+  test('cascading clear applies the cleared mask to an out-of-scope required descendant without blocking Apply', async () => {
+    const outOfScopeChildId = 'NATIVE_FILTER-cascade-neighborhood';
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const dashboardLayoutWithTabs = {
+      ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
+      'TABS-1': {
+        id: 'TABS-1',
+        type: 'TABS',
+        children: ['TAB-active', 'TAB-inactive'],
+      },
+      'TAB-active': {
+        id: 'TAB-active',
+        type: 'TAB',
+        children: ['CHART_ROW-1'],
+        meta: { text: 'Active Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'TAB-inactive': {
+        id: 'TAB-inactive',
+        type: 'TAB',
+        children: ['CHART_ROW-2'],
+        meta: { text: 'Inactive Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'CHART_ROW-1': {
+        id: 'CHART_ROW-1',
+        type: 'CHART',
+        meta: { chartId: 18 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
+      },
+      'CHART_ROW-2': {
+        id: 'CHART_ROW-2',
+        type: 'CHART',
+        meta: { chartId: 19 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
+      },
+    };
+
+    // Transitive descendant of the parent, scoped to the *inactive* tab, so it
+    // is out of scope while TAB-active is active. Required so the pre-fix
+    // behavior (staged validateStatus 'error') also disabled Apply.
+    const outOfScopeChildFilter = createFilter({
+      id: outOfScopeChildId,
+      name: 'Neighborhood',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'neighborhood' } }],
+      cascadeParentIds: [parentId],
+      controlValues: { enableEmptyFilter: true },
+      chartsInScope: [19],
+    });
+
+    const state = createCascadeState();
+    state.dashboardLayout = {
+      present: dashboardLayoutWithTabs,
+      past: [],
+      future: [],
+    } as unknown as typeof state.dashboardLayout;
+    state.dashboardState = {
+      ...state.dashboardState,
+      activeTabs: ['TAB-active'],
+    };
+    state.nativeFilters = {
+      ...state.nativeFilters,
+      filters: {
+        ...state.nativeFilters.filters,
+        [outOfScopeChildId]: outOfScopeChildFilter,
+      } as typeof state.nativeFilters.filters,
+    };
+    state.dashboardInfo = {
+      ...state.dashboardInfo,
+      metadata: {
+        ...state.dashboardInfo.metadata,
+        native_filter_configuration: [
+          ...state.dashboardInfo.metadata.native_filter_configuration,
+          outOfScopeChildFilter,
+        ],
+      },
+    };
+    state.dataMask = {
+      ...state.dataMask,
+      [outOfScopeChildId]: createDataMask(outOfScopeChildId, ['Texas'], {
+        filters: [{ col: 'neighborhood', op: 'IN', val: ['Texas'] }],
+      }),
+    } as typeof state.dataMask;
+
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Change the in-scope parent from USA to UK.
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Apply must stay enabled: the out-of-scope required descendant is
+    // cleared without a staged validateStatus 'error', which would otherwise
+    // disable Apply from a tab where that filter cannot even be edited.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    expect(applyBtn).not.toBeDisabled();
+
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    // The in-scope child is cascade-cleared.
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === childId,
+    );
+    expect(childCall).toBeDefined();
+    expect(childCall![1]?.filterState?.value).toEqual(null);
+    expect(childCall![1]?.extraFormData).toEqual({});
+
+    // The out-of-scope descendant's cleared mask is applied too, so the other
+    // tab's charts no longer filter on a Texas value the UK parent excludes.
+    const outOfScopeCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === outOfScopeChildId,
+    );
+    expect(outOfScopeCall).toBeDefined();
+    expect(outOfScopeCall![1]?.filterState?.value).toEqual(null);
+    expect(outOfScopeCall![1]?.extraFormData).toEqual({});
+
+    updateDataMaskSpy.mockRestore();
+  });
+
+  test('a persisted parent value does not cascade-clear a persisted child on load', async () => {
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+    const state = createCascadeState();
+    // Parent and child both hold persisted values. On mount the parent re-emits
+    // its saved mask (empty extraFormData first, then its clauses); those
+    // synchronization emissions are not user changes and must not cascade-clear
+    // the child with no user action.
+    const props = createOpenedBarProps();
+    renderFilterBar(props, state);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+
+    // No dependency changed, so nothing is re-applied: the child keeps its
+    // persisted New York value and is not dispatched.
+    const childCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === childId,
+    );
+    expect(childCall).toBeUndefined();
+
+    updateDataMaskSpy.mockRestore();
+  });
+
+  test('an out-of-scope descendant cleared by a cascade stays cleared when its tab returns', async () => {
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+    const outOfScopeChildId = 'NATIVE_FILTER-cascade-neighborhood';
+    const dashboardLayoutWithTabs = {
+      ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
+      'TABS-1': {
+        id: 'TABS-1',
+        type: 'TABS',
+        children: ['TAB-active', 'TAB-inactive'],
+      },
+      'TAB-active': {
+        id: 'TAB-active',
+        type: 'TAB',
+        children: ['CHART_ROW-1'],
+        meta: { text: 'Active Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'TAB-inactive': {
+        id: 'TAB-inactive',
+        type: 'TAB',
+        children: ['CHART_ROW-2'],
+        meta: { text: 'Inactive Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'CHART_ROW-1': {
+        id: 'CHART_ROW-1',
+        type: 'CHART',
+        meta: { chartId: 18 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
+      },
+      'CHART_ROW-2': {
+        id: 'CHART_ROW-2',
+        type: 'CHART',
+        meta: { chartId: 19 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
+      },
+    };
+
+    const outOfScopeChildFilter = createFilter({
+      id: outOfScopeChildId,
+      name: 'Neighborhood',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'neighborhood' } }],
+      cascadeParentIds: [parentId],
+      controlValues: { enableEmptyFilter: false },
+      chartsInScope: [19],
+    });
+
+    const state = createCascadeState();
+    state.dashboardLayout = {
+      present: dashboardLayoutWithTabs,
+      past: [],
+      future: [],
+    } as unknown as typeof state.dashboardLayout;
+    state.dashboardState = {
+      ...state.dashboardState,
+      activeTabs: ['TAB-active'],
+    };
+    state.nativeFilters = {
+      ...state.nativeFilters,
+      filters: {
+        ...state.nativeFilters.filters,
+        [outOfScopeChildId]: outOfScopeChildFilter,
+      } as typeof state.nativeFilters.filters,
+    };
+    state.dashboardInfo = {
+      ...state.dashboardInfo,
+      metadata: {
+        ...state.dashboardInfo.metadata,
+        native_filter_configuration: [
+          ...state.dashboardInfo.metadata.native_filter_configuration,
+          outOfScopeChildFilter,
+        ],
+      },
+    };
+    state.dataMask = {
+      ...state.dataMask,
+      [outOfScopeChildId]: createDataMask(outOfScopeChildId, ['Texas'], {
+        filters: [{ col: 'neighborhood', op: 'IN', val: ['Texas'] }],
+      }),
+    } as typeof state.dataMask;
+
+    const store: Store = createStore(state, reducerIndex);
+    const props = createOpenedBarProps();
+    renderFilterBar(props, undefined, store);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Change the in-scope parent from USA to UK.
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // Apply on the active tab commits the out-of-scope descendant's clear
+    // right away, not only once its tab is visited.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    expect(applyBtn).not.toBeDisabled();
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+    const outOfScopeCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === outOfScopeChildId,
+    );
+    expect(outOfScopeCall).toBeDefined();
+    expect(outOfScopeCall![1]?.filterState?.value).toEqual(null);
+    expect(outOfScopeCall![1]?.extraFormData).toEqual({});
+    expect(
+      (store.getState() as RootState).dataMask[outOfScopeChildId]
+        ?.extraFormData,
+    ).toEqual({});
+
+    // Switching to the descendant's tab shows it cleared, and there is no
+    // second staged change left to apply there.
+    await act(async () => {
+      store.dispatch(setActiveTabs(['TAB-inactive']));
+      jest.advanceTimersByTime(1000);
+    });
+
+    const neighborhoodLabel = await screen.findByText('Neighborhood');
+    const neighborhoodFormItem = neighborhoodLabel.closest(
+      '.ant-form-item',
+    ) as HTMLElement;
+    expect(within(neighborhoodFormItem).queryByText('Texas')).toBeNull();
+    expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+
+    updateDataMaskSpy.mockRestore();
+  });
 });

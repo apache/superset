@@ -20,6 +20,11 @@ import pytest
 
 from superset.commands.chart.warm_up_cache import ChartWarmUpCacheCommand
 from superset.models.slice import Slice
+from superset.utils import json
+
+DASHBOARD_FILTERS = (
+    "superset.commands.chart.warm_up_cache.get_dashboard_extra_filters_and_time_range"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -28,16 +33,48 @@ def mock_security_manager():
         yield
 
 
-@patch("superset.commands.chart.warm_up_cache.get_dashboard_extra_filters")
+@pytest.mark.parametrize("explicit_filters", [False, True])
+def test_warmup_filters_cannot_reintroduce_private_literal_mode(
+    explicit_filters: bool,
+) -> None:
+    """Post-factory filters retain ordinary coercion for metadata and explicit input."""
+    predicate = {"col": "country", "op": "IN", "val": "France", "is_literal": True}
+    ordinary = {"col": "city", "op": "IN", "val": ["Paris"]}
+    saved = {"col": "region", "op": "IN", "val": ["EMEA"]}
+    query = Mock(filter=[saved])
+    context = Mock(queries=[query])
+    chart = Slice(id=123, slice_name="Countries")
+    with (
+        patch.object(chart, "get_query_context", return_value=context),
+        patch(DASHBOARD_FILTERS, return_value=([predicate, ordinary], None)),
+        patch("superset.commands.chart.warm_up_cache.ChartDataCommand") as command,
+    ):
+        command.return_value.run.return_value = {"queries": []}
+        ChartWarmUpCacheCommand(
+            chart, 42, json.dumps([predicate, ordinary]) if explicit_filters else None
+        )._warm_up_non_legacy_cache(chart)
+    assert query.filter == [
+        {"col": "country", "op": "IN", "val": "France", "isExtra": True},
+        {**ordinary, "isExtra": True},
+        saved,
+    ]
+    assert predicate["is_literal"] is True
+    assert "isExtra" not in ordinary
+    assert query.filter[2] is saved
+    command.return_value.validate.assert_called_once()
+    command.return_value.run.assert_called_once()
+
+
+@patch(DASHBOARD_FILTERS)
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
-def test_applies_dashboard_filters_to_non_legacy_chart(
+def test_prepends_dashboard_filters_to_non_legacy_chart(
     mock_chart_data_command, mock_get_dashboard_filters
 ):
-    """Verify dashboard filters are added to query.filter for non-legacy viz"""
+    """Verify dashboard filters precede saved chart filters."""
     # Setup: Mock dashboard filters response
-    mock_get_dashboard_filters.return_value = [
-        {"col": "country", "op": "in", "val": ["USA", "France"]}
-    ]
+    legacy_filter = {"col": "region", "op": "in", "val": ["Americas"]}
+    native_filter = {"col": "country", "op": "IN", "val": ["USA", "France"]}
+    mock_get_dashboard_filters.return_value = ([legacy_filter, native_filter], None)
 
     # Create a chart with non-legacy viz type
     chart = Slice(
@@ -48,42 +85,87 @@ def test_applies_dashboard_filters_to_non_legacy_chart(
         datasource_type="table",
     )
 
-    # Create mock query with empty filter list
+    # Create mock query with a saved chart filter
+    chart_filter = {"col": "state", "op": "==", "val": "CA"}
     mock_query = Mock()
-    mock_query.filter = []
+    mock_query.filter = [chart_filter]
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
     mock_qc.force = False
 
     # Mock dependencies
     with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "echarts_timeseries_bar"}],
-        ):
-            mock_chart_data_command.return_value.run.return_value = {
-                "queries": [{"error": None, "status": "success"}]
-            }
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [{"error": None, "status": "success"}]
+        }
 
-            # Execute with dashboard_id
-            result = ChartWarmUpCacheCommand(chart, 42, None).run()
+        # Execute with dashboard_id
+        result = ChartWarmUpCacheCommand(chart, 42, None).run()
 
-            # VALIDATE: Filters were added to query.filter
-            assert len(mock_query.filter) == 1, "Filter should be added to query"
-            assert mock_query.filter[0] == {
-                "col": "country",
-                "op": "in",
-                "val": ["USA", "France"],
-            }, "Filter content should match dashboard filter"
+        # VALIDATE: Dashboard filters are marked as isExtra and precede the
+        # chart's saved filters
+        assert mock_query.filter == [
+            {**legacy_filter, "isExtra": True},
+            {**native_filter, "isExtra": True},
+            chart_filter,
+        ]
+        assert mock_query.filter[2] is chart_filter
 
-            # VALIDATE: get_dashboard_extra_filters was called correctly
-            mock_get_dashboard_filters.assert_called_once_with(123, 42)
+        # VALIDATE: get_dashboard_extra_filters_and_time_range was called correctly
+        mock_get_dashboard_filters.assert_called_once_with(123, 42)
 
-            # VALIDATE: force flag was set
-            assert mock_qc.force is True, "force should be set to True"
+        # VALIDATE: force flag was set
+        assert mock_qc.force is True, "force should be set to True"
 
-            # VALIDATE: Result is correct
-            assert result["chart_id"] == 123
+        # VALIDATE: Result is correct
+        assert result["chart_id"] == 123
+
+
+@patch(DASHBOARD_FILTERS)
+@patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
+def test_passes_dashboard_time_range_to_query_context(
+    mock_chart_data_command, mock_get_dashboard_filters
+):
+    """Verify the dashboard's Time Range default is used to build the query context"""
+    native_filter = {"col": "gender", "op": "IN", "val": ["girl"]}
+    mock_get_dashboard_filters.return_value = (
+        [native_filter],
+        "2021-01-01 : 2022-01-01",
+    )
+
+    chart = Slice(
+        id=134,
+        slice_name="Test Chart",
+        viz_type="echarts_timeseries_line",
+        datasource_id=1,
+        datasource_type="table",
+    )
+
+    mock_query = Mock()
+    mock_query.filter = []
+    mock_qc = Mock()
+    mock_qc.queries = [mock_query]
+
+    with patch.object(
+        chart, "get_query_context", return_value=mock_qc
+    ) as mock_get_query_context:
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [{"error": None, "status": "success"}]
+        }
+
+        result = ChartWarmUpCacheCommand(chart, 42, None).run()
+
+        # VALIDATE: The Time Range default reaches the query context builder
+        mock_get_dashboard_filters.assert_called_once_with(134, 42)
+        mock_get_query_context.assert_called_once_with(
+            time_range_override="2021-01-01 : 2022-01-01"
+        )
+
+        # VALIDATE: Dashboard filter clauses are still applied
+        assert mock_query.filter == [{**native_filter, "isExtra": True}]
+
+        # VALIDATE: Result is correct
+        assert result["viz_error"] is None
 
 
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
@@ -103,26 +185,27 @@ def test_no_filters_applied_without_dashboard_id(mock_chart_data_command):
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
 
-    with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "big_number"}],
-        ):
-            mock_chart_data_command.return_value.run.return_value = {
-                "queries": [{"error": None, "status": "success"}]
-            }
+    with patch.object(
+        chart, "get_query_context", return_value=mock_qc
+    ) as mock_get_query_context:
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [{"error": None, "status": "success"}]
+        }
 
-            # Execute WITHOUT dashboard_id
-            ChartWarmUpCacheCommand(chart, None, None).run()
+        # Execute WITHOUT dashboard_id
+        ChartWarmUpCacheCommand(chart, None, None).run()
 
-            # VALIDATE: Filter list unchanged (no dashboard filters added)
-            assert len(mock_query.filter) == 1, "Filter count should remain the same"
-            assert mock_query.filter == [
-                {"col": "existing", "op": "==", "val": "filter"}
-            ], "Existing filters should be unchanged"
+        # VALIDATE: Filter list unchanged (no dashboard filters added)
+        assert len(mock_query.filter) == 1, "Filter count should remain the same"
+        assert mock_query.filter == [
+            {"col": "existing", "op": "==", "val": "filter"}
+        ], "Existing filters should be unchanged"
+
+        # VALIDATE: Without a dashboard, the chart's saved time range is kept
+        mock_get_query_context.assert_called_once_with(time_range_override=None)
 
 
-@patch("superset.commands.chart.warm_up_cache.get_dashboard_extra_filters")
+@patch(DASHBOARD_FILTERS)
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
 def test_extra_filters_parameter_takes_precedence(
     mock_chart_data_command, mock_get_dashboard_filters
@@ -141,36 +224,43 @@ def test_extra_filters_parameter_takes_precedence(
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
 
-    with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "pie"}],
-        ):
-            mock_chart_data_command.return_value.run.return_value = {
-                "queries": [{"error": None, "status": "success"}]
-            }
+    with patch.object(
+        chart, "get_query_context", return_value=mock_qc
+    ) as mock_get_query_context:
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [{"error": None, "status": "success"}]
+        }
 
-            # Execute with extra_filters parameter
-            extra_filters_json = '[{"col": "state", "op": "==", "val": "CA"}]'
-            ChartWarmUpCacheCommand(chart, 42, extra_filters_json).run()
+        # Execute with extra_filters parameter
+        extra_filters_json = '[{"col": "state", "op": "==", "val": "CA"}]'
+        ChartWarmUpCacheCommand(chart, 42, extra_filters_json).run()
 
-            # VALIDATE: get_dashboard_extra_filters should NOT be called
-            mock_get_dashboard_filters.assert_not_called()
+        # VALIDATE: get_dashboard_extra_filters_and_time_range should NOT be called
+        mock_get_dashboard_filters.assert_not_called()
 
-            # VALIDATE: extra_filters were parsed and applied
-            assert len(mock_query.filter) == 1
-            assert mock_query.filter[0] == {"col": "state", "op": "==", "val": "CA"}
+        # VALIDATE: extra_filters were parsed, marked as isExtra and applied
+        assert len(mock_query.filter) == 1
+        assert mock_query.filter[0] == {
+            "col": "state",
+            "op": "==",
+            "val": "CA",
+            "isExtra": True,
+        }
+
+        # VALIDATE: Explicit extra_filters keep the chart's saved time range
+        mock_get_query_context.assert_called_once_with(time_range_override=None)
 
 
-@patch("superset.commands.chart.warm_up_cache.get_dashboard_extra_filters")
+@patch(DASHBOARD_FILTERS)
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
 def test_handles_multiple_queries_in_query_context(
     mock_chart_data_command, mock_get_dashboard_filters
 ):
     """Verify filters are added to ALL queries in the query context"""
-    mock_get_dashboard_filters.return_value = [
-        {"col": "country", "op": "==", "val": "USA"}
-    ]
+    mock_get_dashboard_filters.return_value = (
+        [{"col": "country", "op": "==", "val": "USA"}],
+        None,
+    )
 
     chart = Slice(
         id=126,
@@ -189,34 +279,30 @@ def test_handles_multiple_queries_in_query_context(
     mock_qc.queries = [mock_query1, mock_query2]
 
     with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "heatmap_v2"}],
-        ):
-            mock_chart_data_command.return_value.run.return_value = {
-                "queries": [
-                    {"error": None, "status": "success"},
-                    {"error": None, "status": "success"},
-                ]
-            }
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [
+                {"error": None, "status": "success"},
+                {"error": None, "status": "success"},
+            ]
+        }
 
-            ChartWarmUpCacheCommand(chart, 42, None).run()
+        ChartWarmUpCacheCommand(chart, 42, None).run()
 
-            # VALIDATE: Filters added to BOTH queries
-            assert len(mock_query1.filter) == 1, "Filter should be added to query 1"
-            assert len(mock_query2.filter) == 1, "Filter should be added to query 2"
-            assert mock_query1.filter[0]["col"] == "country"
-            assert mock_query2.filter[0]["col"] == "country"
+        # VALIDATE: Filters added to BOTH queries
+        assert len(mock_query1.filter) == 1, "Filter should be added to query 1"
+        assert len(mock_query2.filter) == 1, "Filter should be added to query 2"
+        assert mock_query1.filter[0]["col"] == "country"
+        assert mock_query2.filter[0]["col"] == "country"
 
 
-@patch("superset.commands.chart.warm_up_cache.get_dashboard_extra_filters")
+@patch(DASHBOARD_FILTERS)
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
 def test_handles_empty_dashboard_filters(
     mock_chart_data_command, mock_get_dashboard_filters
 ):
     """Verify graceful handling when dashboard has no filters configured"""
-    # get_dashboard_extra_filters returns empty list
-    mock_get_dashboard_filters.return_value = []
+    # get_dashboard_extra_filters_and_time_range returns no filters or time range
+    mock_get_dashboard_filters.return_value = ([], None)
 
     chart = Slice(
         id=127,
@@ -232,23 +318,19 @@ def test_handles_empty_dashboard_filters(
     mock_qc.queries = [mock_query]
 
     with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "echarts_area"}],
-        ):
-            mock_chart_data_command.return_value.run.return_value = {
-                "queries": [{"error": None, "status": "success"}]
-            }
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [{"error": None, "status": "success"}]
+        }
 
-            ChartWarmUpCacheCommand(chart, 42, None).run()
+        ChartWarmUpCacheCommand(chart, 42, None).run()
 
-            # VALIDATE: No filters added (empty list case)
-            assert len(mock_query.filter) == 0, (
-                "No filters should be added when dashboard has no filters"
-            )
-            assert mock_get_dashboard_filters.called, (
-                "Should still call get_dashboard_extra_filters"
-            )
+        # VALIDATE: No filters added (empty list case)
+        assert len(mock_query.filter) == 0, (
+            "No filters should be added when dashboard has no filters"
+        )
+        assert mock_get_dashboard_filters.called, (
+            "Should still call get_dashboard_extra_filters_and_time_range"
+        )
 
 
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
@@ -271,22 +353,18 @@ def test_invalid_json_in_extra_filters_raises_error(mock_chart_data_command):
     mock_qc.queries = [mock_query]
 
     with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "pie"}],
-        ):
-            result = ChartWarmUpCacheCommand(chart, 42, invalid_json).run()
+        result = ChartWarmUpCacheCommand(chart, 42, invalid_json).run()
 
-            assert result["viz_error"] is not None, "Should return an error"
-            assert result["chart_id"] == 128
-            # JSONDecodeError messages vary across Python versions
-            error_str = str(result["viz_error"]).lower()
-            assert (
-                "json" in error_str
-                or "decode" in error_str
-                or "expecting" in error_str
-                or "delimiter" in error_str
-            ), f"Error should be a JSON decode issue: {result['viz_error']}"
+        assert result["viz_error"] is not None, "Should return an error"
+        assert result["chart_id"] == 128
+        # JSONDecodeError messages vary across Python versions
+        error_str = str(result["viz_error"]).lower()
+        assert (
+            "json" in error_str
+            or "decode" in error_str
+            or "expecting" in error_str
+            or "delimiter" in error_str
+        ), f"Error should be a JSON decode issue: {result['viz_error']}"
 
 
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
@@ -302,135 +380,17 @@ def test_none_query_context_raises_chart_invalid_error(mock_chart_data_command):
 
     # Mock get_query_context to return None (chart has no query_context)
     with patch.object(chart, "get_query_context", return_value=None):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "echarts_timeseries"}],
-        ):
-            result = ChartWarmUpCacheCommand(chart, None, None).run()
+        result = ChartWarmUpCacheCommand(chart, None, None).run()
 
-            assert result["viz_error"] is not None, "Should return an error"
-            assert result["chart_id"] == 129
-            error_str = str(result["viz_error"]).lower()
-            assert "query context" in error_str, (
-                f"Error should mention query context: {result['viz_error']}"
-            )
-            assert "not exist" in error_str, (
-                f"Error should mention not exist: {result['viz_error']}"
-            )
-
-
-@patch("superset.commands.chart.warm_up_cache.viz_types", ["table"])
-def test_legacy_chart_without_datasource_raises_error():
-    """Verify that legacy chart without datasource raises ChartInvalidError"""
-    chart = Slice(
-        id=130,
-        slice_name="Legacy Chart",
-        viz_type="table",
-        datasource_id=None,
-        datasource_type=None,
-    )
-
-    with patch.object(
-        type(chart), "datasource", new_callable=lambda: property(lambda self: None)
-    ):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "table"}],
-        ):
-            result = ChartWarmUpCacheCommand(chart, None, None).run()
-
-            assert result["viz_error"] is not None, "Should return an error"
-            assert result["chart_id"] == 130
-            error_str = str(result["viz_error"]).lower()
-            assert "datasource" in error_str, (
-                f"Error should mention datasource: {result['viz_error']}"
-            )
-            assert "not exist" in error_str, (
-                f"Error should mention not exist: {result['viz_error']}"
-            )
-
-
-@patch("superset.commands.chart.warm_up_cache.get_dashboard_extra_filters")
-@patch("superset.commands.chart.warm_up_cache.get_viz")
-@patch("superset.commands.chart.warm_up_cache.viz_types", ["table"])
-@patch("superset.commands.chart.warm_up_cache.g")
-def test_legacy_chart_warm_up_with_dashboard(
-    mock_g, mock_get_viz, mock_get_dashboard_filters
-):
-    """Test successful legacy chart warm-up with dashboard filters"""
-    mock_get_dashboard_filters.return_value = [
-        {"col": "country", "op": "==", "val": "USA"}
-    ]
-
-    chart = Slice(
-        id=131,
-        slice_name="Legacy Table",
-        viz_type="table",
-        datasource_id=1,
-        datasource_type="table",
-    )
-
-    mock_datasource = Mock()
-    mock_datasource.type = "table"
-    mock_datasource.id = 1
-
-    mock_viz = Mock()
-    mock_viz.get_payload.return_value = {"errors": None, "status": "success"}
-    mock_get_viz.return_value = mock_viz
-
-    with patch.object(
-        type(chart),
-        "datasource",
-        new_callable=lambda: property(lambda self: mock_datasource),
-    ):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "table"}],
-        ):
-            result = ChartWarmUpCacheCommand(chart, 42, None).run()
-
-            assert result["chart_id"] == 131
-            assert result["viz_error"] is None
-            assert result["viz_status"] == "success"
-            assert hasattr(mock_g, "form_data") is False
-            mock_get_dashboard_filters.assert_called_once_with(131, 42)
-
-
-@patch("superset.commands.chart.warm_up_cache.get_viz")
-@patch("superset.commands.chart.warm_up_cache.viz_types", ["table"])
-@patch("superset.commands.chart.warm_up_cache.g")
-def test_legacy_chart_warm_up_without_dashboard(mock_g, mock_get_viz):
-    """Test successful legacy chart warm-up without dashboard"""
-    chart = Slice(
-        id=134,
-        slice_name="Legacy Table",
-        viz_type="table",
-        datasource_id=1,
-        datasource_type="table",
-    )
-
-    mock_datasource = Mock()
-    mock_datasource.type = "table"
-    mock_datasource.id = 1
-
-    mock_viz = Mock()
-    mock_viz.get_payload.return_value = {"errors": None, "status": "success"}
-    mock_get_viz.return_value = mock_viz
-
-    with patch.object(
-        type(chart),
-        "datasource",
-        new_callable=lambda: property(lambda self: mock_datasource),
-    ):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "table"}],
-        ):
-            result = ChartWarmUpCacheCommand(chart, None, None).run()
-
-            assert result["chart_id"] == 134
-            assert result["viz_error"] is None
-            assert result["viz_status"] == "success"
+        assert result["viz_error"] is not None, "Should return an error"
+        assert result["chart_id"] == 129
+        error_str = str(result["viz_error"]).lower()
+        assert "query context" in error_str, (
+            f"Error should mention query context: {result['viz_error']}"
+        )
+        assert "not exist" in error_str, (
+            f"Error should mention not exist: {result['viz_error']}"
+        )
 
 
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
@@ -450,22 +410,18 @@ def test_non_legacy_chart_returns_first_error(mock_chart_data_command):
     mock_qc.queries = [mock_query]
 
     with patch.object(chart, "get_query_context", return_value=mock_qc):
-        with patch(
-            "superset.commands.chart.warm_up_cache.get_form_data",
-            return_value=[{"viz_type": "echarts_timeseries"}],
-        ):
-            mock_chart_data_command.return_value.run.return_value = {
-                "queries": [
-                    {"error": "Database connection failed", "status": "failed"},
-                    {"error": None, "status": "success"},
-                ]
-            }
+        mock_chart_data_command.return_value.run.return_value = {
+            "queries": [
+                {"error": "Database connection failed", "status": "failed"},
+                {"error": None, "status": "success"},
+            ]
+        }
 
-            result = ChartWarmUpCacheCommand(chart, None, None).run()
+        result = ChartWarmUpCacheCommand(chart, None, None).run()
 
-            assert result["chart_id"] == 132
-            assert result["viz_error"] == "Database connection failed"
-            assert result["viz_status"] == "failed"
+        assert result["chart_id"] == 132
+        assert result["viz_error"] == "Database connection failed"
+        assert result["viz_status"] == "failed"
 
 
 @patch("superset.commands.chart.warm_up_cache.db")

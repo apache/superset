@@ -19,7 +19,16 @@
 import { Router } from 'react-router-dom';
 import { createMemoryHistory } from 'history';
 import { getExtensionsRegistry, VizType } from '@superset-ui/core';
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+} from 'spec/helpers/testing-library';
+import {
+  enableMobileConsumptionFlag,
+  mockMobileMatchMedia,
+} from 'spec/helpers/mobileTestUtils';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { useUiConfig } from 'src/components/UiConfigContext';
 import SliceHeader from '.';
@@ -99,6 +108,13 @@ jest.mock('src/dashboard/components/FiltersBadge', () => ({
   __esModule: true,
   default: (props: any) => (
     <div data-test="FiltersBadge" data-chart-id={props.chartId} />
+  ),
+}));
+
+jest.mock('./SliceInfo', () => ({
+  __esModule: true,
+  default: ({ slice }: { slice: { description: string } }) => (
+    <div data-test="slice-info">{slice.description}</div>
   ),
 }));
 
@@ -204,6 +220,18 @@ test('Should render', () => {
   expect(screen.getByTestId('slice-header')).toBeInTheDocument();
 });
 
+test('Should expose a class hook, not just data-test, for fullscreen styling', () => {
+  const props = createProps();
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  // The production build strips data-test attributes, so CSS that targets the
+  // header must hang off a class instead.
+  expect(screen.getByTestId('slice-header')).toHaveClass('slice-header');
+});
+
 test('Should render - default props', () => {
   const props = createProps();
 
@@ -232,7 +260,7 @@ test('Should render - default props', () => {
   expect(screen.getByTestId('slice-header')).toBeInTheDocument();
 });
 
-test('Should render default props and "call" actions', () => {
+test('Should render default props and "call" actions', async () => {
   const props = createProps();
 
   delete props.forceRefresh;
@@ -257,13 +285,13 @@ test('Should render default props and "call" actions', () => {
     useRouter: true,
     initialState,
   });
-  userEvent.click(screen.getByTestId('toggleExpandSlice'));
-  userEvent.click(screen.getByTestId('forceRefresh'));
-  userEvent.click(screen.getByTestId('exploreChart'));
-  userEvent.click(screen.getByTestId('exportCSV'));
-  userEvent.click(screen.getByTestId('addSuccessToast'));
-  userEvent.click(screen.getByTestId('addDangerToast'));
-  userEvent.click(screen.getByTestId('handleToggleFullSize'));
+  await userEvent.click(screen.getByTestId('toggleExpandSlice'));
+  await userEvent.click(screen.getByTestId('forceRefresh'));
+  await userEvent.click(screen.getByTestId('exploreChart'));
+  await userEvent.click(screen.getByTestId('exportCSV'));
+  await userEvent.click(screen.getByTestId('addSuccessToast'));
+  await userEvent.click(screen.getByTestId('addDangerToast'));
+  await userEvent.click(screen.getByTestId('handleToggleFullSize'));
   expect(screen.getByTestId('slice-header')).toBeInTheDocument();
 });
 
@@ -288,7 +316,7 @@ test('Should render click to edit prompt and run onExploreChart on click', async
     </Router>,
     { useRedux: true, initialState },
   );
-  userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
   expect(
     await screen.findByText('Click to edit Vaccine Candidates per Phase.'),
   ).toBeInTheDocument();
@@ -296,7 +324,7 @@ test('Should render click to edit prompt and run onExploreChart on click', async
     await screen.findByText('Use ctrl + click to open in a new tab.'),
   ).toBeInTheDocument();
 
-  userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
   expect(history.location.pathname).toMatch('/explore');
 });
 
@@ -308,7 +336,7 @@ test('Display cmd button in tooltip if running on MacOS', async () => {
     useRouter: true,
     initialState,
   });
-  userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
   expect(
     await screen.findByText('Click to edit Vaccine Candidates per Phase.'),
   ).toBeInTheDocument();
@@ -317,7 +345,7 @@ test('Display cmd button in tooltip if running on MacOS', async () => {
   ).toBeInTheDocument();
 });
 
-test('Should not render click to edit prompt and run onExploreChart on click if supersetCanExplore=false', () => {
+test('Should not render click to edit prompt and run onExploreChart on click if supersetCanExplore=false', async () => {
   const props = createProps({ supersetCanExplore: false });
   const history = createMemoryHistory({
     initialEntries: ['/superset/dashboard/1/'],
@@ -328,18 +356,18 @@ test('Should not render click to edit prompt and run onExploreChart on click if 
     </Router>,
     { useRedux: true, initialState },
   );
-  userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
   expect(
     screen.queryByText(
       'Click to edit Vaccine Candidates per Phase in a new tab',
     ),
   ).not.toBeInTheDocument();
 
-  userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
   expect(history.location.pathname).toMatch('/superset/dashboard');
 });
 
-test('Should not render click to edit prompt and run onExploreChart on click if in edit mode', () => {
+test('Should not render click to edit prompt and run onExploreChart on click if in edit mode', async () => {
   const props = createProps({ editMode: true });
   const history = createMemoryHistory({
     initialEntries: ['/superset/dashboard/1/'],
@@ -350,15 +378,53 @@ test('Should not render click to edit prompt and run onExploreChart on click if 
     </Router>,
     { useRedux: true, initialState },
   );
-  userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
   expect(
     screen.queryByText(
       'Click to edit Vaccine Candidates per Phase in a new tab',
     ),
   ).not.toBeInTheDocument();
 
-  userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
+  await userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
   expect(history.location.pathname).toMatch('/superset/dashboard');
+});
+
+// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
+describe('mobile consumption mode', () => {
+  let restoreMatchMedia: () => void;
+  let restoreFlag: () => void;
+
+  beforeEach(() => {
+    restoreMatchMedia = mockMobileMatchMedia();
+    restoreFlag = enableMobileConsumptionFlag();
+  });
+
+  afterEach(() => {
+    restoreMatchMedia();
+    restoreFlag();
+  });
+
+  test('Should not render click to edit prompt or SliceHeaderControls on mobile', async () => {
+    const props = createProps();
+    const history = createMemoryHistory({
+      initialEntries: ['/superset/dashboard/1/'],
+    });
+    render(
+      <Router history={history}>
+        <SliceHeader {...props} />
+      </Router>,
+      { useRedux: true, initialState },
+    );
+    await userEvent.hover(screen.getByText('Vaccine Candidates per Phase'));
+    expect(
+      screen.queryByText('Click to edit Vaccine Candidates per Phase.'),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Vaccine Candidates per Phase'));
+    expect(history.location.pathname).toMatch('/superset/dashboard');
+
+    expect(screen.queryByTestId('SliceHeaderControls')).not.toBeInTheDocument();
+  });
 });
 
 test('Should render "annotationsLoading"', () => {
@@ -480,7 +546,7 @@ test('Correct props to "SliceHeaderControls"', () => {
   );
 });
 
-test('Correct actions to "SliceHeaderControls"', () => {
+test('Correct actions to "SliceHeaderControls"', async () => {
   const props = createProps();
   render(<SliceHeader {...props} />, {
     useRedux: true,
@@ -489,32 +555,198 @@ test('Correct actions to "SliceHeaderControls"', () => {
   });
 
   expect(props.toggleExpandSlice).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('toggleExpandSlice'));
+  await userEvent.click(screen.getByTestId('toggleExpandSlice'));
   expect(props.toggleExpandSlice).toHaveBeenCalledTimes(1);
 
   expect(props.forceRefresh).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('forceRefresh'));
+  await userEvent.click(screen.getByTestId('forceRefresh'));
   expect(props.forceRefresh).toHaveBeenCalledTimes(1);
 
   expect(props.logExploreChart).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('exploreChart'));
+  await userEvent.click(screen.getByTestId('exploreChart'));
   expect(props.logExploreChart).toHaveBeenCalledTimes(1);
 
   expect(props.exportCSV).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('exportCSV'));
+  await userEvent.click(screen.getByTestId('exportCSV'));
   expect(props.exportCSV).toHaveBeenCalledTimes(1);
 
   expect(props.addSuccessToast).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('addSuccessToast'));
+  await userEvent.click(screen.getByTestId('addSuccessToast'));
   expect(props.addSuccessToast).toHaveBeenCalledTimes(1);
 
   expect(props.addDangerToast).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('addDangerToast'));
+  await userEvent.click(screen.getByTestId('addDangerToast'));
   expect(props.addDangerToast).toHaveBeenCalledTimes(1);
 
   expect(props.handleToggleFullSize).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByTestId('handleToggleFullSize'));
+  await userEvent.click(screen.getByTestId('handleToggleFullSize'));
   expect(props.handleToggleFullSize).toHaveBeenCalledTimes(1);
+});
+
+test('Should show chart description info icon when description exists and is collapsed', () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  expect(screen.getByTestId('chart-description-info-icon')).toBeInTheDocument();
+});
+
+test('Should hide chart description info icon when description is expanded', () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: true,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  expect(
+    screen.queryByTestId('chart-description-info-icon'),
+  ).not.toBeInTheDocument();
+});
+
+test('Should hide chart description info icon when chart has no description', () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: '',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  expect(
+    screen.queryByTestId('chart-description-info-icon'),
+  ).not.toBeInTheDocument();
+});
+
+test('Chart description icon is a keyboard-focusable button', () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  const icon = screen.getByRole('button', { name: 'Chart description' });
+  icon.focus();
+  expect(icon).toHaveFocus();
+});
+
+test('Should show chart description in popover on hover', async () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+
+  expect(screen.queryByTestId('slice-info')).not.toBeInTheDocument();
+
+  await userEvent.hover(screen.getByTestId('chart-description-info-icon'));
+
+  expect(await screen.findByTestId('slice-info')).toHaveTextContent(
+    'Test chart description',
+  );
+});
+
+test('Should show chart description in popover on click', async () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+
+  expect(screen.queryByTestId('slice-info')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByTestId('chart-description-info-icon'));
+
+  expect(await screen.findByTestId('slice-info')).toHaveTextContent(
+    'Test chart description',
+  );
+});
+
+test('Should open chart description popover with Enter', async () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+
+  const icon = screen.getByRole('button', { name: 'Chart description' });
+  expect(screen.queryByTestId('slice-info')).not.toBeInTheDocument();
+
+  // user-event v12 (pinned in this repo) doesn't expose .keyboard(); use
+  // fireEvent to dispatch keydown directly to the focused icon.
+  icon.focus();
+  fireEvent.keyDown(icon, { key: 'Enter' });
+  expect(await screen.findByTestId('slice-info')).toHaveTextContent(
+    'Test chart description',
+  );
+});
+
+test('Should open chart description popover with Space', async () => {
+  const props = createProps({
+    slice: {
+      ...createProps().slice,
+      description: 'Test chart description',
+    },
+    isExpanded: false,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+
+  const icon = screen.getByRole('button', { name: 'Chart description' });
+  expect(screen.queryByTestId('slice-info')).not.toBeInTheDocument();
+
+  icon.focus();
+  fireEvent.keyDown(icon, { key: ' ' });
+  expect(await screen.findByTestId('slice-info')).toHaveTextContent(
+    'Test chart description',
+  );
 });
 
 test('Add extension to SliceHeader', () => {
@@ -819,6 +1051,61 @@ test('Should show row count warning for non-table chart when row limit is reache
   mockUseUiConfig.mockRestore();
 });
 
+test.each([
+  ['warns when the parent count reaches the limit', 1000, true],
+  ['hides the warning when the parent count is below the limit', 120, false],
+] as const)('Tree mode %s', (_label, total, warned) => {
+  const treeTable = {
+    ...createProps().formData,
+    viz_type: VizType.TableAgGrid,
+    query_mode: 'tree',
+    row_limit: 1000,
+  };
+  const props = createProps({
+    formData: treeTable,
+    slice: {
+      ...createProps().slice,
+      form_data: { ...createProps().slice.form_data, ...treeTable },
+      viz_type: VizType.TableAgGrid,
+      query_mode: 'tree',
+    },
+  });
+  const treeTableState = {
+    ...initialState,
+    charts: {
+      [props.slice.slice_id]: {
+        id: MOCKED_CHART_ID,
+        chartStatus: 'rendered',
+        queriesResponse: [
+          { sql_rowcount: 50, data: Array(50).fill({}) },
+          { data: [{ rowcount: total }] },
+        ],
+      },
+    },
+  };
+  const mockUseUiConfig = useUiConfig as jest.MockedFunction<
+    typeof useUiConfig
+  >;
+  mockUseUiConfig.mockReturnValue({
+    hideTitle: false,
+    hideTab: false,
+    hideNav: false,
+    hideChartControls: false,
+    emitDataMasks: false,
+    showRowLimitWarning: true,
+  });
+
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState: treeTableState,
+  });
+
+  expect(screen.queryByTestId('warning') !== null).toBe(warned);
+
+  mockUseUiConfig.mockRestore();
+});
+
 test('Should show row count warning for ag-grid table chart with server pagination when limit is reached', () => {
   const props = createProps({
     formData: {
@@ -939,4 +1226,89 @@ test('Should NOT show row count warning for table chart with server pagination w
   expect(screen.queryByTestId('warning')).not.toBeInTheDocument();
 
   mockUseUiConfig.mockRestore();
+});
+
+const mockDefaultUiConfig = () => {
+  (useUiConfig as jest.Mock).mockReturnValue({
+    hideTitle: false,
+    hideTab: false,
+    hideNav: false,
+    hideChartControls: false,
+    emitDataMasks: false,
+    showRowLimitWarning: false,
+  });
+};
+
+test('Should display the localized name when not in edit mode', () => {
+  mockDefaultUiConfig();
+  const props = createProps({
+    editMode: false,
+    sliceName: 'Sales',
+    localizedName: 'Ventes',
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  expect(screen.getByText('Ventes')).toBeInTheDocument();
+  expect(screen.queryByText('Sales')).not.toBeInTheDocument();
+});
+
+test('Should display the canonical name in edit mode so edits target it', () => {
+  mockDefaultUiConfig();
+  const props = createProps({
+    editMode: true,
+    sliceName: 'Sales',
+    localizedName: 'Ventes',
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  // In edit mode the editable field must show the canonical name, otherwise a
+  // save would round-trip the translation into slice_name. Asserted on the
+  // field's value: EditableTitle renders an Input.TextArea when editing.
+  expect(screen.getByDisplayValue('Sales')).toBeInTheDocument();
+  expect(screen.queryByDisplayValue('Ventes')).not.toBeInTheDocument();
+  expect(screen.queryByText('Ventes')).not.toBeInTheDocument();
+});
+
+test('Should fall back to the canonical name when no localized name is set', () => {
+  mockDefaultUiConfig();
+  const props = createProps({
+    editMode: false,
+    sliceName: 'Sales',
+    localizedName: undefined,
+  });
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState,
+  });
+  expect(screen.getByText('Sales')).toBeInTheDocument();
+});
+
+test('Should use the localized name in the click-to-edit tooltip', async () => {
+  mockDefaultUiConfig();
+  const props = createProps({
+    editMode: false,
+    sliceName: 'Sales',
+    localizedName: 'Ventes',
+  });
+  const history = createMemoryHistory({
+    initialEntries: ['/superset/dashboard/1/'],
+  });
+  render(
+    <Router history={history}>
+      <SliceHeader {...props} />
+    </Router>,
+    { useRedux: true, initialState },
+  );
+
+  // The tooltip describes what is on screen, so it names the localized title
+  // rather than the canonical one behind it.
+  await userEvent.hover(screen.getByText('Ventes'));
+  expect(await screen.findByText('Click to edit Ventes.')).toBeInTheDocument();
 });

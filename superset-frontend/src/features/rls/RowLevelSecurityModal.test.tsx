@@ -25,6 +25,11 @@ import {
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import {
+  registerTestView,
+  cleanupExtensions,
+} from 'spec/helpers/extensionTestHelpers';
+import { ViewLocations } from 'src/core/viewLocations';
 import RowLevelSecurityModal, {
   RowLevelSecurityModalProps,
 } from './RowLevelSecurityModal';
@@ -130,7 +135,7 @@ const mockGetTablesResult = {
   ],
 };
 
-fetchMock.get(getRuleEndpoint, mockGetRuleResult);
+fetchMock.get(getRuleEndpoint, mockGetRuleResult, { name: 'getRule' });
 fetchMock.get(getRelatedSubjectsEndpoint, mockGetSubjectsResult);
 fetchMock.get(getRelatedTablesEndpoint, mockGetTablesResult);
 fetchMock.post(postRuleEndpoint, {}, { name: postRuleEndpoint });
@@ -204,8 +209,8 @@ describe('Rule modal', () => {
 
     const name = await screen.findByTestId('rule-name-test');
     expect(name).toHaveDisplayValue('rls 1');
-    userEvent.clear(name);
-    userEvent.type(name, 'rls 2');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'rls 2');
     expect(name).toHaveDisplayValue('rls 2');
 
     const filterType = await screen.findByText('Base');
@@ -219,20 +224,20 @@ describe('Rule modal', () => {
 
     const groupKey = await screen.findByTestId('group-key-test');
     expect(groupKey).toHaveValue('g1');
-    userEvent.clear(groupKey);
-    userEvent.type(groupKey, 'g2');
+    await userEvent.clear(groupKey);
+    await userEvent.type(groupKey, 'g2');
     expect(groupKey).toHaveValue('g2');
 
     const clause = await screen.findByTestId('clause-test');
     expect(clause).toHaveValue('gender="girl"');
-    userEvent.clear(clause);
-    userEvent.type(clause, 'gender="boy"');
+    await userEvent.clear(clause);
+    await userEvent.type(clause, 'gender="boy"');
     expect(clause).toHaveValue('gender="boy"');
 
     const description = await screen.findByTestId('description-test');
     expect(description).toHaveValue('test rls rule with RTL');
-    userEvent.clear(description);
-    userEvent.type(description, 'test description');
+    await userEvent.clear(description);
+    await userEvent.type(description, 'test description');
     expect(description).toHaveValue('test description');
   });
 
@@ -244,7 +249,7 @@ describe('Rule modal', () => {
     expect(addButton).toBeDisabled();
 
     const nameTextBox = screen.getByTestId('rule-name-test');
-    userEvent.type(nameTextBox, 'name');
+    await userEvent.type(nameTextBox, 'name');
 
     expect(addButton).toBeDisabled();
 
@@ -252,7 +257,7 @@ describe('Rule modal', () => {
     expect(addButton).toBeDisabled();
 
     const clause = await screen.findByTestId('clause-test');
-    userEvent.type(clause, 'gender="girl"');
+    await userEvent.type(clause, 'gender="girl"');
 
     expect(addButton).toBeEnabled();
   });
@@ -263,16 +268,18 @@ describe('Rule modal', () => {
     const addButton = screen.getByRole('button', { name: /add/i });
 
     const nameTextBox = screen.getByTestId('rule-name-test');
-    userEvent.type(nameTextBox, 'name');
+    await userEvent.type(nameTextBox, 'name');
 
     await selectOption('birth_names', 'Tables');
 
     const clause = await screen.findByTestId('clause-test');
-    userEvent.type(clause, 'gender="girl"');
+    await userEvent.type(clause, 'gender="girl"');
 
     fetchMock.clearHistory();
 
-    await waitFor(() => userEvent.click(addButton), { timeout: 10000 });
+    await waitFor(async () => await userEvent.click(addButton), {
+      timeout: 10000,
+    });
 
     await waitFor(
       () => {
@@ -293,7 +300,7 @@ describe('Rule modal', () => {
     });
 
     const addButton = screen.getByRole('button', { name: /save/i });
-    await waitFor(() => userEvent.click(addButton));
+    await waitFor(async () => await userEvent.click(addButton));
 
     await waitFor(
       () => {
@@ -309,5 +316,81 @@ describe('Rule modal', () => {
       },
       { timeout: 10000 },
     );
+  });
+  describe('contributed views', () => {
+    afterEach(() => {
+      cleanupExtensions();
+    });
+
+    test('renders a contributed view above the form when adding a rule', async () => {
+      registerTestView(
+        ViewLocations.rls.ruleForm,
+        'test.rls.ruleForm.add',
+        'Rule form',
+        ({ assetId }: any) => <span>{`form-${assetId}`}</span>,
+      );
+      await renderAndWait(addNewRuleDefaultProps);
+
+      // A rule being added has no id yet, which is what tells a contributed
+      // view it is looking at a creation rather than an edit.
+      expect(screen.getByText('form-undefined')).toBeInTheDocument();
+    });
+
+    test('hands a contributed view the rule id when editing', async () => {
+      registerTestView(
+        ViewLocations.rls.ruleForm,
+        'test.rls.ruleForm.edit',
+        'Rule form',
+        ({ assetId }: any) => <span>{`form-${assetId}`}</span>,
+      );
+      await renderAndWait({
+        ...addNewRuleDefaultProps,
+        rule: {
+          id: 1,
+          name: 'test rule',
+          filter_type: FilterType.Base,
+          tables: [{ id: 1, table_name: 'birth_names' }],
+          subjects: [],
+        },
+      });
+
+      expect(await screen.findByText('form-1')).toBeInTheDocument();
+    });
+
+    test('hands a contributed view the rule id even if the rule cannot be fetched', async () => {
+      // The id comes from the row the list handed over, not from the fetched
+      // rule: until the fetch resolves -- and for good, if it never does --
+      // the form state is the empty default, and a view reading the id from
+      // there would take an edit for a creation.
+      fetchMock.modifyRoute('getRule', {
+        response: { status: 404, body: { message: 'Rule not found' } },
+      });
+      registerTestView(
+        ViewLocations.rls.ruleForm,
+        'test.rls.ruleForm.fetch-failed',
+        'Rule form',
+        ({ assetId }: any) => <span>{`form-${assetId}`}</span>,
+      );
+      await renderAndWait({
+        ...addNewRuleDefaultProps,
+        rule: {
+          id: 1,
+          name: 'test rule',
+          filter_type: FilterType.Base,
+          tables: [{ id: 1, table_name: 'birth_names' }],
+          subjects: [],
+        },
+      });
+
+      expect(await screen.findByText('form-1')).toBeInTheDocument();
+      fetchMock.modifyRoute('getRule', { response: mockGetRuleResult });
+    });
+
+    test('renders the form unchanged when nothing is registered', async () => {
+      await renderAndWait(addNewRuleDefaultProps);
+
+      expect(screen.getByText('Add Rule')).toBeInTheDocument();
+      expect(screen.getByTestId('rule-name-test')).toBeInTheDocument();
+    });
   });
 });

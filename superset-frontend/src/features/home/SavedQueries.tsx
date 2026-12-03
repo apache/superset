@@ -21,7 +21,8 @@ import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient, handleKeyboardActivation } from '@superset-ui/core';
 import { styled, useTheme, css } from '@apache-superset/core/theme';
-import CodeSyntaxHighlighter, {
+import {
+  CodeSyntaxHighlighter,
   preloadLanguages,
 } from '@superset-ui/core/components/CodeSyntaxHighlighter';
 import { LoadingCards } from 'src/pages/Home';
@@ -303,6 +304,10 @@ export const SavedQueries = ({
           {queries.map(q => (
             <CardStyles
               key={q.id}
+              // Deliberate role="button" on this card wrapper — it wraps a
+              // nested interactive control (the kebab menu button below), so
+              // a real <button> tag would produce invalid nested buttons.
+              // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
               role="button"
               tabIndex={0}
               aria-label={q.label}

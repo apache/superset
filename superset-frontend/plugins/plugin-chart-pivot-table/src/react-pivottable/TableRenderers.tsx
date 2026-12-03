@@ -20,14 +20,13 @@
 import {
   ReactNode,
   MouseEvent,
-  SyntheticEvent,
   useState,
   useCallback,
   useRef,
   useMemo,
   useEffect,
 } from 'react';
-import { safeHtmlSpan, handleKeyboardActivation } from '@superset-ui/core';
+import { safeHtmlSpan } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { supersetTheme } from '@apache-superset/core/theme';
 import PropTypes from 'prop-types';
@@ -42,8 +41,25 @@ import {
   ObjectFormattingEnum,
   ResolvedColorFormatterResult,
 } from '@superset-ui/chart-controls';
+import { MetricsLayoutEnum } from '../types';
 import { PivotData, flatKey } from './utilities';
 import { Styles } from './Styles';
+
+/**
+ * Pivot keys are stringified on their way through `PivotData`, so a temporal
+ * header holding an epoch timestamp arrives as e.g. "1700000000000". Coerce
+ * such numeric strings back to numbers so temporal formatters (which expect
+ * an epoch) render correctly. Only a digit-only string of at least 10 digits
+ * is long enough to plausibly be an epoch in milliseconds; shorter ones are
+ * date keys or plain integers - "2017" is the ISO 8601 year-only form and
+ * "20260903" a YYYYMMDD key - and coercing either would render it as a moment
+ * near 1970. Those are passed through as strings, which the shared
+ * `stringifyTimeInput` in core resolves or returns untouched.
+ */
+const toDateFormatterInput = (value: unknown): unknown =>
+  typeof value === 'string' && /^-?\d{10,}$/.test(value.trim())
+    ? Number(value)
+    : value;
 
 type ClickCallback = (
   e: MouseEvent,
@@ -66,6 +82,8 @@ interface TableOptions {
   colTotals?: boolean;
   rowSubTotals?: boolean;
   colSubTotals?: boolean;
+  /** Collapse every row group until the viewer expands it. Requires row subtotals. */
+  collapseRows?: boolean;
   clickCallback?: ClickCallback;
   clickColumnHeaderCallback?: HeaderClickCallback;
   clickRowHeaderCallback?: HeaderClickCallback;
@@ -105,6 +123,9 @@ interface TableRendererProps {
     filters?: Record<string, string>,
   ) => void;
   allowRenderHtml?: boolean;
+  defaultRowExpansionDepth?: number;
+  defaultColExpansionDepth?: number;
+  leadingMetricAxis?: MetricsLayoutEnum;
   [key: string]: unknown;
 }
 
@@ -135,6 +156,61 @@ interface PivotSettings {
   visibleRowCount?: number;
 }
 
+/**
+ * Computes the initial collapsed-state map for a set of keys and a depth.
+ *
+ * Semantics:
+ *   - depth = 0 (or invalid): disabled / fully expanded (returns an empty map)
+ *   - depth = 1: collapse at level 1 (show only top-level rows/columns)
+ *   - depth = N: collapse at level N (show N levels expanded)
+ *
+ * Every intermediate level from `depth` up to `maxDepth - 1` is collapsed, so
+ * expanding a group reveals only the next level while deeper levels stay
+ * collapsed until clicked. The leaf level (`maxDepth`) is never collapsed.
+ *
+ * @param keys - Array of key arrays (e.g. rowKeys or colKeys)
+ * @param depth - The (1-based) depth at which to collapse. Must be a positive
+ *   integer (>= 1) to apply any collapse.
+ * @param maxDepth - Optional total number of grouping levels (e.g.
+ *   rows.length or cols.length). Inferred from the longest key when omitted.
+ * @returns A map of flatKey => true for every key that should be collapsed.
+ */
+export function computeCollapsedMap(
+  keys: string[][],
+  depth?: number,
+  maxDepth?: number,
+): Record<string, boolean> {
+  // depth must be a positive integer (>= 1); 0/invalid means fully expanded.
+  if (!Number.isInteger(depth) || (depth as number) <= 0) {
+    return {};
+  }
+  const collapseDepth = depth as number;
+
+  const effectiveMaxDepth = Number.isInteger(maxDepth)
+    ? (maxDepth as number)
+    : Math.max(0, ...keys.map(k => (Array.isArray(k) ? k.length : 0)));
+  if (effectiveMaxDepth <= collapseDepth) {
+    return {};
+  }
+
+  const collapsed: Record<string, boolean> = {};
+  const seen = new Set<string>();
+  keys.forEach(k => {
+    if (!Array.isArray(k) || k.length < collapseDepth) {
+      return;
+    }
+    const limit = Math.min(k.length, effectiveMaxDepth - 1);
+    for (let i = collapseDepth; i <= limit; i += 1) {
+      const keyStr = flatKey(k.slice(0, i));
+      if (!seen.has(keyStr)) {
+        seen.add(keyStr);
+        collapsed[keyStr] = true;
+      }
+    }
+  });
+  return collapsed;
+}
+
 const parseLabel = (value: unknown): string | number => {
   if (typeof value === 'string') {
     if (value === 'metric') return t('metric');
@@ -146,6 +222,81 @@ const parseLabel = (value: unknown): string | number => {
   return String(value);
 };
 
+/**
+ * Convert a grouping depth to a key prefix length, skipping a leading metric.
+ * Zero or any invalid value means fully expanded.
+ */
+function toExpansionDepth(value: unknown, hasLeadingMetric: boolean): number {
+  const depth = Number(value);
+  return Number.isInteger(depth) && depth > 0
+    ? depth + Number(hasLeadingMetric)
+    : 0;
+}
+
+/**
+ * Prefixes that have a subtotal to render: shorter than the full key and
+ * actually produced. A shorter key without a subtotal must stay expanded.
+ */
+function getCollapsiblePrefixes(
+  keys: string[][],
+  numAttrs: number,
+): ReadonlySet<string> {
+  const prefixes = new Set<string>();
+  keys.forEach(key => {
+    if (key.length > 0 && key.length < numAttrs) {
+      prefixes.add(flatKey(key));
+    }
+  });
+  return prefixes;
+}
+
+const NO_COLLAPSIBLE_PREFIXES: ReadonlySet<string> = new Set();
+
+/**
+ * Prefixes collapsed by default for a depth: those `computeCollapsedMap`
+ * marks that also have a subtotal to render, so hidden children always keep an
+ * arrow to open them. Empty when the depth is inactive.
+ */
+function getDefaultCollapsedPrefixes(
+  keys: string[][],
+  depth: number,
+  numAttrs: number,
+  collapsiblePrefixes: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set(
+    Object.keys(computeCollapsedMap(keys, depth, numAttrs)).filter(key =>
+      collapsiblePrefixes.has(key),
+    ),
+  );
+}
+
+/**
+ * Whether a row prefix is collapsed. An explicit toggle wins. Otherwise the
+ * prefix is collapsed only when default collapse is on and a subtotal row for
+ * that prefix will actually render. Prefixes with no subtotal (for example the
+ * metric pseudo-dimension) stay expanded, so their descendants are not hidden
+ * with no arrow left to open them. The empty prefix is always expanded,
+ * because the ancestor walk visits it for every key.
+ *
+ * `Object.hasOwn` ignores `Object.prototype`, so a group named `constructor`
+ * or `toString` is not treated as collapsed.
+ */
+function isEffectivelyCollapsed(
+  key: string[],
+  collapsed: Record<string, boolean>,
+  collapseByDefault: boolean,
+  collapsiblePrefixes: ReadonlySet<string>,
+): boolean {
+  if (key.length === 0) {
+    return false;
+  }
+  const keyId = flatKey(key);
+  if (Object.hasOwn(collapsed, keyId)) {
+    return Boolean(collapsed[keyId]);
+  }
+  return collapseByDefault && collapsiblePrefixes.has(keyId);
+}
+
 function displayCell(value: unknown, allowRenderHtml?: boolean): ReactNode {
   if (allowRenderHtml && typeof value === 'string') {
     return safeHtmlSpan(value);
@@ -155,10 +306,7 @@ function displayCell(value: unknown, allowRenderHtml?: boolean): ReactNode {
 function displayHeaderCell(
   needToggle: boolean,
   ArrowIcon: ReactNode,
-  // `SyntheticEvent` (rather than `MouseEvent`) so this callback can also be
-  // used as the keyboard-activation handler via `handleKeyboardActivation`,
-  // which invokes it with a `KeyboardEvent`.
-  onArrowClick: ((e: SyntheticEvent) => void) | null,
+  onArrowClick: ((e: MouseEvent<HTMLButtonElement>) => void) | null,
   value: unknown,
   namesMapping: Record<string, string>,
   allowRenderHtml?: boolean,
@@ -171,17 +319,13 @@ function displayHeaderCell(
       : parsedLabel;
   return needToggle ? (
     <span className="toggle-wrapper">
-      <span
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         className="toggle"
         onClick={onArrowClick || undefined}
-        onKeyDown={
-          onArrowClick ? handleKeyboardActivation(onArrowClick) : undefined
-        }
       >
         {ArrowIcon}
-      </span>
+      </button>
       <span className="toggle-val">{labelContent}</span>
     </span>
   ) : (
@@ -344,6 +488,10 @@ export function TableRenderer(props: TableRendererProps) {
     namesMapping: namesMappingProp,
     onContextMenu,
     allowRenderHtml,
+    defaultRowExpansionDepth = 0,
+    defaultColExpansionDepth = 0,
+    leadingMetricAxis,
+    hideEmptyColumns,
   } = props;
 
   const [collapsedRows, setCollapsedRows] = useState<Record<string, boolean>>(
@@ -355,6 +503,32 @@ export function TableRenderer(props: TableRendererProps) {
   const [sortingOrder, setSortingOrder] = useState<string[]>([]);
   const [activeSortColumn, setActiveSortColumn] = useState<number | null>(null);
   const [sortedRowKeys, setSortedRowKeys] = useState<string[][] | null>(null);
+
+  // Default collapse only applies while row subtotals are on. Without them
+  // there is no subtotal row to show and no arrow to expand a hidden group.
+  const collapseRowsByDefault = Boolean(
+    tableOptions.collapseRows && tableOptions.rowSubTotals,
+  );
+
+  const rowExpansionDepth = toExpansionDepth(
+    defaultRowExpansionDepth,
+    leadingMetricAxis === MetricsLayoutEnum.ROWS,
+  );
+  const colExpansionDepth = toExpansionDepth(
+    defaultColExpansionDepth,
+    leadingMetricAxis === MetricsLayoutEnum.COLUMNS,
+  );
+
+  // Manual expands live in this state and would otherwise outlive the
+  // checkbox or a depth change. Resetting on each change makes the Explore
+  // preview match a chart that opens with the new setting.
+  useEffect(() => {
+    setCollapsedRows({});
+  }, [collapseRowsByDefault, rowExpansionDepth]);
+
+  useEffect(() => {
+    setCollapsedCols({});
+  }, [colExpansionDepth]);
 
   const sortCacheRef = useRef(new Map<string, string[][]>());
 
@@ -468,24 +642,30 @@ export function TableRenderer(props: TableRendererProps) {
   );
 
   const toggleRowKey = useCallback(
-    (flatRowKey: string) => (e: SyntheticEvent) => {
-      e.stopPropagation();
-      setCollapsedRows(state => ({
-        ...state,
-        [flatRowKey]: !state[flatRowKey],
-      }));
-    },
+    (flatRowKey: string, collapsedByDefault: boolean) =>
+      (e: MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        setCollapsedRows(state => ({
+          ...state,
+          [flatRowKey]: !(Object.hasOwn(state, flatRowKey)
+            ? state[flatRowKey]
+            : collapsedByDefault),
+        }));
+      },
     [],
   );
 
   const toggleColKey = useCallback(
-    (flatColKey: string) => (e: SyntheticEvent) => {
-      e.stopPropagation();
-      setCollapsedCols(state => ({
-        ...state,
-        [flatColKey]: !state[flatColKey],
-      }));
-    },
+    (flatColKey: string, collapsedByDefault: boolean) =>
+      (e: MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        setCollapsedCols(state => ({
+          ...state,
+          [flatColKey]: !(Object.hasOwn(state, flatColKey)
+            ? state[flatColKey]
+            : collapsedByDefault),
+        }));
+      },
     [],
   );
 
@@ -535,8 +715,15 @@ export function TableRenderer(props: TableRendererProps) {
       const groups: Record<string, HierarchicalNode> = {};
       const rowsData = pivotData.rowKeys;
       rowsData.forEach(rowKey => {
+        const aggregator = pivotData.getAggregator(rowKey, visibleColName);
+        // Prefer `sortValue()`: a blanked mixed-metric slot still orders by
+        // the value it would otherwise carry, instead of every such row
+        // collapsing to the same `?? 0` fallback and sorting arbitrarily
+        // against one another.
         const aggValue =
-          pivotData.getAggregator(rowKey, visibleColName).value() ?? 0;
+          (aggregator.sortValue
+            ? aggregator.sortValue()
+            : aggregator.value()) ?? 0;
 
         if (rowPartialOnTop) {
           const parent = rowKey
@@ -721,17 +908,25 @@ export function TableRenderer(props: TableRendererProps) {
       collapsed: Record<string, boolean>,
       numAttrs: number,
       subtotalDisplay: SubtotalDisplay,
+      collapseByDefault: boolean,
+      collapsiblePrefixes: ReadonlySet<string>,
     ) =>
       keys.filter(
         (key: string[]) =>
           // Is the key hidden by one of its parents?
-          !key.some(
-            (_k: string, j: number) => collapsed[flatKey(key.slice(0, j))],
+          !key.some((_k: string, j: number) =>
+            isEffectivelyCollapsed(
+              key.slice(0, j),
+              collapsed,
+              collapseByDefault,
+              collapsiblePrefixes,
+            ),
           ) &&
           // Leaf key.
           (key.length === numAttrs ||
             // Children hidden. Must show total.
-            flatKey(key) in collapsed ||
+            Object.hasOwn(collapsed, flatKey(key)) ||
+            (collapseByDefault && collapsiblePrefixes.has(flatKey(key))) ||
             // Don't hide totals.
             !subtotalDisplay.hideOnExpand),
       ),
@@ -764,6 +959,7 @@ export function TableRenderer(props: TableRendererProps) {
     subtotalOptions,
     namesMappingProp,
     allowRenderHtml,
+    hideEmptyColumns,
   ]);
 
   // Use sorted row keys if available, otherwise use base row keys
@@ -780,6 +976,70 @@ export function TableRenderer(props: TableRendererProps) {
 
   const rowKeys = effectiveRowKeys;
 
+  // Subtotal rows are the only prefixes default collapse may hide children
+  // under.
+  const collapsibleRowPrefixes = useMemo(
+    () =>
+      getCollapsiblePrefixes(
+        basePivotSettings.rowKeys,
+        basePivotSettings.rowAttrs.length,
+      ),
+    [basePivotSettings],
+  );
+
+  // Row prefixes collapsed by default. `collapseRows` collapses every group
+  // and overrides the depth; otherwise a depth applies only while subtotals
+  // are shown and there are levels below it to hide.
+  const defaultCollapsedRowPrefixes = useMemo(() => {
+    if (collapseRowsByDefault) {
+      return collapsibleRowPrefixes;
+    }
+    if (
+      rowExpansionDepth > 0 &&
+      rowSubtotalDisplay.enabled &&
+      rowAttrs.length > rowExpansionDepth
+    ) {
+      return getDefaultCollapsedPrefixes(
+        basePivotSettings.rowKeys,
+        rowExpansionDepth,
+        rowAttrs.length,
+        collapsibleRowPrefixes,
+      );
+    }
+    return NO_COLLAPSIBLE_PREFIXES;
+  }, [
+    collapseRowsByDefault,
+    collapsibleRowPrefixes,
+    rowExpansionDepth,
+    rowSubtotalDisplay.enabled,
+    rowAttrs.length,
+    basePivotSettings.rowKeys,
+  ]);
+  const collapseRowsInitially = defaultCollapsedRowPrefixes.size > 0;
+
+  // Column prefixes collapsed by default, from the column depth.
+  const defaultCollapsedColPrefixes = useMemo(() => {
+    if (
+      colExpansionDepth > 0 &&
+      colSubtotalDisplay.enabled &&
+      colAttrs.length > colExpansionDepth
+    ) {
+      return getDefaultCollapsedPrefixes(
+        basePivotSettings.colKeys,
+        colExpansionDepth,
+        colAttrs.length,
+        getCollapsiblePrefixes(basePivotSettings.colKeys, colAttrs.length),
+      );
+    }
+    return NO_COLLAPSIBLE_PREFIXES;
+  }, [
+    colExpansionDepth,
+    colSubtotalDisplay.enabled,
+    colAttrs.length,
+    basePivotSettings.colKeys,
+  ]);
+  const collapseColsInitially = defaultCollapsedColPrefixes.size > 0;
+
   // Need to account for exclusions to compute the effective row
   // and column keys.
   const visibleRowKeys = visibleKeys(
@@ -787,12 +1047,16 @@ export function TableRenderer(props: TableRendererProps) {
     collapsedRows,
     rowAttrs.length,
     rowSubtotalDisplay,
+    collapseRowsInitially,
+    defaultCollapsedRowPrefixes,
   );
   const visibleColKeys = visibleKeys(
     colKeys,
     collapsedCols,
     colAttrs.length,
     colSubtotalDisplay,
+    collapseColsInitially,
+    defaultCollapsedColPrefixes,
   );
 
   const pivotSettings: PivotSettings = {
@@ -896,16 +1160,6 @@ export function TableRenderer(props: TableRendererProps) {
         return null;
       }
 
-      const spaceCell =
-        attrIdx === 0 && settingsRowAttrs.length !== 0 ? (
-          <th
-            key="padding"
-            colSpan={settingsRowAttrs.length}
-            rowSpan={settingsColAttrs.length}
-            aria-hidden="true"
-          />
-        ) : null;
-
       const needToggle =
         settingsColSubtotalDisplay.enabled === true &&
         attrIdx !== settingsColAttrs.length - 1;
@@ -919,8 +1173,24 @@ export function TableRenderer(props: TableRendererProps) {
         subArrow =
           attrIdx + 1 < maxColVisible! ? arrowExpanded : arrowCollapsed;
       }
+      // With row dimensions, the corner block above the frozen row labels
+      // is rowAttrs.length + 1 columns wide: the row-attribute columns plus
+      // the padding column that renderTableRow folds into the last row
+      // label. Span the column-attribute name across that whole block so a
+      // single cell can freeze it when sticky positioning applies (see
+      // canFreezeRowLabels below, which limits that to a single row
+      // dimension; with more it falls back to `position: inherit`), rather
+      // than a rowAttrs-wide spacer that leaves the name's own column
+      // scrolling through the corner.
+      const hasRowAttrs = settingsRowAttrs.length !== 0;
       const attrNameCell = (
-        <th key="label" className="pvtAxisLabel">
+        <th
+          key="label"
+          className={
+            hasRowAttrs ? 'pvtAxisLabel pvtCornerLabel' : 'pvtAxisLabel'
+          }
+          colSpan={hasRowAttrs ? settingsRowAttrs.length + 1 : undefined}
+        >
           {displayHeaderCell(
             needToggle,
             subArrow,
@@ -970,7 +1240,13 @@ export function TableRenderer(props: TableRendererProps) {
           const rowSpan =
             1 + (attrIdx === settingsColAttrs.length - 1 ? rowIncrSpan : 0);
           const flatColKey = flatKey(colKey.slice(0, attrIdx + 1));
-          const onArrowClick = needToggle ? toggleColKey(flatColKey) : null;
+          const onArrowClick = needToggle
+            ? toggleColKey(
+                flatColKey,
+                collapseColsInitially &&
+                  defaultCollapsedColPrefixes.has(flatColKey),
+              )
+            : null;
           const getSortIcon = (key: number) => {
             if (activeSortColumn !== key) {
               return (
@@ -997,15 +1273,9 @@ export function TableRenderer(props: TableRendererProps) {
               />
             );
           };
-          // Coerce numeric timestamp strings to numbers so temporal formatters
-          // (which typically expect an epoch) render correctly.
           const rawHeaderCellValue = colKey[attrIdx];
           const headerCellFormatterValue =
-            typeof rawHeaderCellValue === 'string' &&
-            rawHeaderCellValue.trim() !== '' &&
-            Number.isFinite(Number(rawHeaderCellValue))
-              ? Number(rawHeaderCellValue)
-              : rawHeaderCellValue;
+            toDateFormatterInput(rawHeaderCellValue);
           const headerCellFormattedValue =
             dateFormatters?.[attrName]?.(headerCellFormatterValue) ??
             rawHeaderCellValue;
@@ -1038,15 +1308,22 @@ export function TableRenderer(props: TableRendererProps) {
             >
               {displayHeaderCell(
                 needToggle,
-                collapsedCols[flatColKey] ? arrowCollapsed : arrowExpanded,
+                isEffectivelyCollapsed(
+                  colKey.slice(0, attrIdx + 1),
+                  collapsedCols,
+                  collapseColsInitially,
+                  defaultCollapsedColPrefixes,
+                )
+                  ? arrowCollapsed
+                  : arrowExpanded,
                 onArrowClick,
                 headerCellFormattedValue,
                 namesMapping,
                 settingsAllowRenderHtml,
               )}
-              <span
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
+                className="sort-icon-btn"
                 // Prevents event bubbling to avoid conflict with column header click handlers
                 // Ensures sort operation executes without triggering cross-filtration
                 onClick={e => {
@@ -1060,7 +1337,7 @@ export function TableRenderer(props: TableRendererProps) {
                 }
               >
                 {visibleSortIcon && getSortIcon(i)}
-              </span>
+              </button>
             </th>,
           );
         } else if (attrIdx === colKey.length) {
@@ -1110,7 +1387,7 @@ export function TableRenderer(props: TableRendererProps) {
           </th>
         ) : null;
 
-      const cells = [spaceCell, attrNameCell, ...attrValueCells, totalCell];
+      const cells = [attrNameCell, ...attrValueCells, totalCell];
       return <tr key={`colAttr-${attrIdx}`}>{cells}</tr>;
     },
     [
@@ -1124,6 +1401,8 @@ export function TableRenderer(props: TableRendererProps) {
       activeSortColumn,
       sortingOrder,
       collapsedCols,
+      collapseColsInitially,
+      defaultCollapsedColPrefixes,
       sortData,
     ],
   );
@@ -1145,12 +1424,33 @@ export function TableRenderer(props: TableRendererProps) {
         namesMapping,
         allowRenderHtml: settingsAllowRenderHtml,
       } = settings;
+      // When column attributes are present, renderTableRow gives the last
+      // row-label cell in the body an extra colSpan to absorb the corner
+      // placeholder column (see colIncrSpan below) -- except for a subtotal
+      // row, where that extra span instead lands on the separate
+      // attrValuePaddingCell rendered after the row's own label cells.
+      // Mirror the full-row case here by folding the trailing placeholder
+      // into the last axis-label cell instead of rendering it separately,
+      // so the corner block in the header spans the same columns as the
+      // cell(s) it sits above when sticky positioning applies (a single row
+      // dimension only; canFreezeRowLabels falls back to non-sticky for more).
+      const mergeTotalLabel =
+        settingsColAttrs.length !== 0 && settingsRowAttrs.length !== 0;
+      const totalLabelClickHandler = clickHeaderHandler(
+        pivotData,
+        [],
+        rows,
+        0,
+        tableOptions.clickRowHeaderCallback,
+        false,
+        true,
+      );
       return (
-        <tr key="rowHdr">
+        <tr key="rowHdr" className="pvtRowHeaderRow">
           {settingsRowAttrs.map((r, i) => {
+            const isLastRowAttr = i === settingsRowAttrs.length - 1;
             const needLabelToggle =
-              settingsRowSubtotalDisplay.enabled === true &&
-              i !== settingsRowAttrs.length - 1;
+              settingsRowSubtotalDisplay.enabled === true && !isLastRowAttr;
             let arrowClickHandle = null;
             let subArrow = null;
             if (needLabelToggle) {
@@ -1162,7 +1462,16 @@ export function TableRenderer(props: TableRendererProps) {
                 i + 1 < maxRowVisible! ? arrowExpanded : arrowCollapsed;
             }
             return (
-              <th className="pvtAxisLabel" key={`rowAttr-${i}`}>
+              <th
+                className="pvtAxisLabel"
+                key={`rowAttr-${i}`}
+                colSpan={isLastRowAttr && mergeTotalLabel ? 2 : undefined}
+                onClick={
+                  isLastRowAttr && mergeTotalLabel
+                    ? totalLabelClickHandler
+                    : undefined
+                }
+              >
                 {displayHeaderCell(
                   needLabelToggle,
                   subArrow,
@@ -1174,21 +1483,15 @@ export function TableRenderer(props: TableRendererProps) {
               </th>
             );
           })}
-          <th
-            className="pvtTotalLabel"
-            key="padding"
-            onClick={clickHeaderHandler(
-              pivotData,
-              [],
-              rows,
-              0,
-              tableOptions.clickRowHeaderCallback,
-              false,
-              true,
-            )}
-          >
-            {settingsColAttrs.length === 0 ? t('Total') : null}
-          </th>
+          {mergeTotalLabel ? null : (
+            <th
+              className="pvtTotalLabel"
+              key="padding"
+              onClick={totalLabelClickHandler}
+            >
+              {t('Total')}
+            </th>
+          )}
         </tr>
       );
     },
@@ -1268,17 +1571,14 @@ export function TableRenderer(props: TableRendererProps) {
             settingsRowSubtotalDisplay.enabled === true &&
             i !== settingsRowAttrs.length - 1;
           const onArrowClick = needRowToggle
-            ? toggleRowKey(flatRowKeySlice)
+            ? toggleRowKey(
+                flatRowKeySlice,
+                collapseRowsInitially &&
+                  defaultCollapsedRowPrefixes.has(flatRowKeySlice),
+              )
             : null;
 
-          // Coerce numeric timestamp strings to numbers so temporal formatters
-          // (which typically expect an epoch) render correctly.
-          const headerFormatterValue =
-            typeof r === 'string' &&
-            r.trim() !== '' &&
-            Number.isFinite(Number(r))
-              ? Number(r)
-              : r;
+          const headerFormatterValue = toDateFormatterInput(r);
           const headerCellFormattedValue =
             dateFormatters?.[settingsRowAttrs[i]]?.(headerFormatterValue) ?? r;
           const isActiveHeader = valueCellClassName.includes('active');
@@ -1310,7 +1610,14 @@ export function TableRenderer(props: TableRendererProps) {
             >
               {displayHeaderCell(
                 needRowToggle,
-                collapsedRows[flatRowKeySlice] ? arrowCollapsed : arrowExpanded,
+                isEffectivelyCollapsed(
+                  rowKey.slice(0, i + 1),
+                  collapsedRows,
+                  collapseRowsInitially,
+                  defaultCollapsedRowPrefixes,
+                )
+                  ? arrowCollapsed
+                  : arrowExpanded,
                 onArrowClick,
                 headerCellFormattedValue,
                 namesMapping,
@@ -1415,6 +1722,8 @@ export function TableRenderer(props: TableRendererProps) {
       clickHeaderHandler,
       rows,
       collapsedRows,
+      collapseRowsInitially,
+      defaultCollapsedRowPrefixes,
     ],
   );
 
@@ -1511,7 +1820,10 @@ export function TableRenderer(props: TableRendererProps) {
   );
 
   return (
-    <Styles isDashboardEditMode={isDashboardEditMode()}>
+    <Styles
+      isDashboardEditMode={isDashboardEditMode()}
+      canFreezeRowLabels={rowAttrs.length <= 1}
+    >
       <table className="pvtTable" role="grid">
         <thead>
           {colAttrs.map((c: string, j: number) =>

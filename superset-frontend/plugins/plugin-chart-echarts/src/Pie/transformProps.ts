@@ -39,9 +39,6 @@ import {
   EchartsPieLabelType,
   PieChartDataItem,
   PieChartTransformedProps,
-  TotalValuePaddingProps,
-  PaddingResult,
-  HalfDonut,
 } from './types';
 import { DEFAULT_LEGEND_FORM_DATA, OpacityEnum } from '../constants';
 import {
@@ -49,24 +46,36 @@ import {
   getChartPadding,
   getColtypesMapping,
   getLegendProps,
+  getLegendScrollDataIndex,
+  getLegendTextWidthBudget,
+  measureTextWidth,
   sanitizeHtml,
 } from '../utils/series';
 import { resolveLegendLayout } from '../utils/legendLayout';
 import { defaultGrid } from '../defaults';
 import { convertInteger } from '../utils/convertInteger';
 import { getDefaultTooltip } from '../utils/tooltip';
-import { Refs } from '../types';
+import { LegendOrientation, Refs } from '../types';
 import { getContributionLabel } from './utils';
+import { applyLabelOverflow } from './labelOverflow';
 
-const percentFormatter = getNumberFormatter(NumberFormats.PERCENT_2_POINT);
+// Upper bound for a single legend item's text, so one long name can't take a
+// whole legend row.
+const MAX_LEGEND_TEXT_WIDTH = 250;
+
+const defaultPercentFormatter = getNumberFormatter(
+  NumberFormats.PERCENT_2_POINT,
+);
 
 export function parseParams({
   params,
   numberFormatter,
+  percentFormatter = defaultPercentFormatter,
   sanitizeName = false,
 }: {
   params: Pick<CallbackDataParams, 'name' | 'value' | 'percent'>;
   numberFormatter: ValueFormatter;
+  percentFormatter?: ValueFormatter;
   sanitizeName?: boolean;
 }): string[] {
   const { name: rawName = '', value, percent } = params;
@@ -76,120 +85,179 @@ export function parseParams({
   return [name, formattedValue, formattedPercent];
 }
 
-const HALF_DONUT_SWEEP_LIMIT = 180;
+/**
+ * Bounding box of the pie arc in unit coordinates: outer radius = 1,
+ * mathematical y-up convention matching ECharts' angle convention
+ * (0° points right, 90° points up, angles sweep clockwise from
+ * `startAngle` to `startAngle - sweptAngle`).
+ */
+export interface ArcBoundingBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
 
 /**
- * Geometric configuration for each type of semi-circular layout.
+ * Computes the bounding box of an annular sector from its angles.
  *
- * - `centerOffset` — offset of the chart center from the baseline 50% on the X and Y axes.
- *                    Resulting position: `50% + offset`.
- * - `totalBase`    — base position of the "Total" text as a percentage on the X and Y axes.
+ * The box is spanned by the outer arc endpoints, the inner arc endpoints
+ * (which collapse to the pie origin when `innerRatio` is 0), and every axis
+ * extreme (0°/90°/180°/270°) the arc sweeps through.
  *
- * The values are empirically tuned so that the "Total" text visually remains
- * at the geometric center of the arc after the chart is re-centered. The
- * `left`/`right` totalBase values sit 5% inside the shifted chart center
- * (60% and 40% respectively) to compensate for the text being positioned by
- * its left edge rather than its midpoint.
+ * @param startAngle - The start angle of the arc in degrees.
+ * @param sweptAngle - The total angle covered by the arc in degrees.
+ * @param innerRatio - Inner radius as a fraction of the outer radius (0–1).
  */
-const HALF_DONUT_LAYOUT: Record<
-  HalfDonut,
-  {
-    centerOffset: { x: number; y: number };
-    totalBase: { left: number; top: number };
-  }
-> = {
-  top: { centerOffset: { x: 0, y: 20 }, totalBase: { left: 50, top: 68.5 } },
-  bottom: { centerOffset: { x: 0, y: -20 }, totalBase: { left: 50, top: 30 } },
-  left: { centerOffset: { x: 10, y: 0 }, totalBase: { left: 55, top: 50 } },
-  right: { centerOffset: { x: -10, y: 0 }, totalBase: { left: 35, top: 50 } },
-  none: { centerOffset: { x: 0, y: 0 }, totalBase: { left: 50, top: 50 } },
-};
-
-/**
- * Determines the type of semicircular layout based on the start angle and swept angle.
- *
- * All four semicircle orientations are supported:
- * - `'top'`    — the arc is positioned at the top; the chart center shifts downwards.
- * - `'bottom'` — the arc is positioned at the bottom; the chart center shifts upwards.
- * - `'left'`   — the arc is positioned at the left; the chart center shifts right.
- * - `'right'`  — the arc is positioned at the right; the chart center shifts left.
- *
- * @param startAngle - The start angle of the arc in degrees (0–360).
- * @param sweptAngle - The swept angle of the arc in degrees (10–360).
- * @returns The type of semicircular layout.
- */
-export const getHalfDonut = (
+export function getArcBoundingBox(
   startAngle: number,
   sweptAngle: number,
-): HalfDonut => {
-  if (sweptAngle > HALF_DONUT_SWEEP_LIMIT) return 'none';
+  innerRatio: number,
+): ArcBoundingBox {
+  if (sweptAngle >= 360) {
+    return { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+  }
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const endAngle = startAngle - sweptAngle;
+  const points: [number, number][] = [];
+  [startAngle, endAngle].forEach(angle => {
+    const x = Math.cos(toRad(angle));
+    const y = Math.sin(toRad(angle));
+    points.push([x, y], [innerRatio * x, innerRatio * y]);
+  });
+  for (
+    let axis = Math.ceil(endAngle / 90) * 90;
+    axis <= startAngle;
+    axis += 90
+  ) {
+    points.push([Math.cos(toRad(axis)), Math.sin(toRad(axis))]);
+  }
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  return {
+    minX: Math.min(...xs),
+    maxX: Math.max(...xs),
+    minY: Math.min(...ys),
+    maxY: Math.max(...ys),
+  };
+}
 
-  const normalized = startAngle % 360;
+/**
+ * Arcs covering only a sliver of the circle would otherwise scale up without
+ * bound; cap the fit scale at the factor a quarter arc reaches naturally.
+ */
+const MAX_RADIUS_SCALE = 2;
 
-  if (normalized === 180) return 'top';
-  if (normalized === 0) return 'bottom';
-  if (normalized === 270) return 'left';
-  if (normalized === 90) return 'right';
+export interface PieLayout {
+  /**
+   * Pie origin relative to the padded series rect: px, or percent strings
+   * when the chart size is unknown.
+   */
+  center: [number, number] | [string, string];
+  /** Inner/outer radius percent strings, scaled to fit the arc's box. */
+  radius: [string, string];
+  /**
+   * Spot for the "Total" text: px in container coordinates (for the graphic
+   * component), or percent strings of the padded series rect when the chart
+   * size is unknown.
+   */
+  totalAnchor: { x: number; y: number } | { left: string; top: string };
+}
 
-  return 'none';
-};
-
-const getHalfDonutLayout = (startAngle: number, sweptAngle: number) =>
-  HALF_DONUT_LAYOUT[getHalfDonut(startAngle, sweptAngle)];
-
-export function getTotalValuePadding({
-  chartPadding,
-  donut,
+/**
+ * Lays out the pie geometrically for any start/sweep angle combination:
+ * scales the radius until the arc's bounding box fills the available rect
+ * (so partial arcs reclaim the space a full circle would leave empty) and
+ * shifts the pie origin so that box is centered. A full circle reproduces
+ * ECharts' default layout exactly.
+ *
+ * Without a chart size (e.g. the Cartodiagram, which transforms props once
+ * and renders them at a zoom-dependent size), the layout assumes a square
+ * rect and returns a percentage center that ECharts resolves at render time.
+ */
+export function getPieLayout({
   width,
   height,
+  padding,
   startAngle,
   sweptAngle,
-}: TotalValuePaddingProps): PaddingResult {
-  const safeHeight = height || 1;
-  const safeWidth = width || 1;
+  donut,
+  innerRadius,
+  outerRadius,
+}: {
+  width: number | null;
+  height: number | null;
+  padding: { top: number; bottom: number; left: number; right: number };
+  startAngle: number;
+  sweptAngle: number;
+  donut: boolean;
+  innerRadius: number;
+  outerRadius: number;
+}): PieLayout {
+  // A 100x100 rect makes the px results double as percentages of the rect.
+  const hasSize = !!width && width > 0 && !!height && height > 0;
+  const rectWidth = hasSize
+    ? Math.max(width - padding.left - padding.right, 1)
+    : 100;
+  const rectHeight = hasSize
+    ? Math.max(height - padding.top - padding.bottom, 1)
+    : 100;
+  const innerRatio = donut ? innerRadius / Math.max(outerRadius, 1) : 0;
+  const box = getArcBoundingBox(startAngle, sweptAngle, innerRatio);
+  const boxWidth = box.maxX - box.minX;
+  const boxHeight = box.maxY - box.minY;
 
-  const halfType = getHalfDonut(startAngle, sweptAngle);
-  const layout = HALF_DONUT_LAYOUT[halfType];
-  const isHalf = halfType !== 'none';
+  // ECharts resolves percentage radii against min(rect width, height) / 2.
+  // Grow that basis until the arc's bounding box hits the rect on one axis.
+  const fullBasis = Math.min(rectWidth, rectHeight) / 2;
+  const fitBasis = Math.min(rectWidth / boxWidth, rectHeight / boxHeight);
+  const scale = Math.min(fitBasis / fullBasis, MAX_RADIUS_SCALE);
+  const outerPx = (outerRadius / 100) * fullBasis * scale;
 
-  const calculateTop = (): string => {
-    if (chartPadding.bottom) {
-      return donut
-        ? `${layout.totalBase.top - (chartPadding.bottom / safeHeight) * 50}%`
-        : '0';
-    }
+  // Place the pie origin so the arc's box is centered in the rect. Unit y
+  // points up while screen y points down, hence the sign flip.
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const centerX = rectWidth / 2 - ((box.minX + box.maxX) / 2) * outerPx;
+  const centerY = rectHeight / 2 + ((box.minY + box.maxY) / 2) * outerPx;
+  const radius: [string, string] = [
+    `${round(donut ? innerRadius * scale : 0)}%`,
+    `${round(outerRadius * scale)}%`,
+  ];
 
-    if (chartPadding.top || isHalf) {
-      if (donut) {
-        return `${layout.totalBase.top + (chartPadding.top / safeHeight) * 50}%`;
-      }
-      return `${(chartPadding.top / safeHeight) * 100}%`;
-    }
+  // The pie origin is the natural spot for the "Total" text (the middle of
+  // the hole, or the flat edge of a half donut), but for narrow arcs it can
+  // fall far outside the drawn shape, even off-canvas. Clamp it into the
+  // arc's bounding box, which always sits within the rect.
+  const clamp = (value: number, min: number, max: number) =>
+    Math.min(Math.max(value, min), max);
+  const halfBoxWidth = (boxWidth / 2) * outerPx;
+  const halfBoxHeight = (boxHeight / 2) * outerPx;
+  const anchorX = clamp(
+    centerX,
+    rectWidth / 2 - halfBoxWidth,
+    rectWidth / 2 + halfBoxWidth,
+  );
+  const anchorY = clamp(
+    centerY,
+    rectHeight / 2 - halfBoxHeight,
+    rectHeight / 2 + halfBoxHeight,
+  );
 
-    return donut ? 'middle' : '0';
-  };
-
-  const calculateLeft = (): string => {
-    if (chartPadding.right) {
-      const rightPercent = (chartPadding.right / safeWidth) * 100;
-      return `${layout.totalBase.left - rightPercent * 0.75}%`;
-    }
-
-    if (chartPadding.left) {
-      const leftPercent = (chartPadding.left / safeWidth) * 100;
-      return `${layout.totalBase.left + leftPercent * 0.25}%`;
-    }
-
-    if (isHalf && (halfType === 'left' || halfType === 'right')) {
-      return `${layout.totalBase.left}%`;
-    }
-
-    return 'center';
-  };
+  if (!hasSize) {
+    return {
+      center: [`${round(centerX)}%`, `${round(centerY)}%`],
+      radius,
+      totalAnchor: { left: `${round(anchorX)}%`, top: `${round(anchorY)}%` },
+    };
+  }
 
   return {
-    top: calculateTop(),
-    left: calculateLeft(),
+    center: [round(centerX), round(centerY)],
+    radius,
+    totalAnchor: {
+      x: round(padding.left + anchorX),
+      y: round(padding.top + anchorY),
+    },
   };
 }
 
@@ -207,6 +275,8 @@ export default function transformProps(
     inContextMenu,
     emitCrossFilters,
     datasource,
+    legendState,
+    legendIndex,
   } = chartProps;
   const {
     columnFormats = {},
@@ -226,6 +296,8 @@ export default function transformProps(
     labelLine,
     labelType,
     labelTemplate,
+    labelMaxWidth,
+    labelOverflow,
     legendMargin,
     legendOrientation,
     legendType,
@@ -237,6 +309,7 @@ export default function transformProps(
     outerRadius,
     showLabels,
     showLegend,
+    showSelectorLegend,
     showLabelsThreshold,
     startAngle,
     sweptAngle,
@@ -266,6 +339,9 @@ export default function transformProps(
     currencyCodeColumn,
     detectedCurrency,
   );
+  const percentFormatter = numberFormat?.endsWith('%')
+    ? getNumberFormatter(numberFormat)
+    : defaultPercentFormatter;
 
   let data = rawData;
   const otherRows: DataRecord[] = [];
@@ -330,9 +406,17 @@ export default function transformProps(
     };
   }, {});
 
-  const { setDataMask = () => {}, onContextMenu } = hooks;
-  const colorFn = CategoricalColorNamespace.getScale(colorScheme as string);
+  const {
+    setDataMask = () => {},
+    onContextMenu,
+    onLegendStateChanged,
+    onLegendScroll,
+  } = hooks;
+  const colorFn =
+    chartProps.colorScale ??
+    CategoricalColorNamespace.getScale(colorScheme as string);
 
+  const isSliceVisible = (name: string) => legendState?.[name] !== false;
   let totalValue = 0;
 
   const transformedData: PieSeriesOption[] = data.map(datum => {
@@ -347,7 +431,10 @@ export default function transformProps(
       filterState.selectedValues && !filterState.selectedValues.includes(name);
     const value = datum[metricLabel];
 
-    if (typeof value === 'number' || typeof value === 'string') {
+    if (
+      isSliceVisible(name) &&
+      (typeof value === 'number' || typeof value === 'string')
+    ) {
       totalValue += convertInteger(value);
     }
 
@@ -364,7 +451,9 @@ export default function transformProps(
   });
   if (otherDatum) {
     transformedData.push(otherDatum);
-    totalValue += otherSum;
+    if (isSliceVisible(otherDatum.name)) {
+      totalValue += otherSum;
+    }
   }
 
   const selectedValues = (filterState.selectedValues || []).reduce(
@@ -379,6 +468,8 @@ export default function transformProps(
     },
     {},
   );
+
+  const measureLabelText = (text: string) => measureTextWidth(text, theme);
 
   const formatTemplate = (
     template: string,
@@ -412,10 +503,11 @@ export default function transformProps(
     );
   };
 
-  const formatter = (params: CallbackDataParams) => {
+  const formatLabel = (params: CallbackDataParams): string => {
     const [name, formattedValue, formattedPercent] = parseParams({
       params,
       numberFormatter,
+      percentFormatter,
     });
     switch (labelType) {
       case EchartsPieLabelType.Key:
@@ -450,10 +542,22 @@ export default function transformProps(
     }
   };
 
+  // Labels are shortened here rather than through ECharts' `label.width`, as
+  // setting a width disables ECharts' own viewport-aware limit for outside
+  // labels, which keeps them on-canvas when the chart is narrow.
+  const formatter = (params: CallbackDataParams) =>
+    applyLabelOverflow(formatLabel(params), {
+      maxWidth: Number(labelMaxWidth) || 0,
+      overflow: labelOverflow,
+      measure: measureLabelText,
+    });
+
   const defaultLabel = {
     formatter,
     show: showLabels,
     color: theme.colorText,
+    // Render at the size the overflow handling measures text with.
+    ...(Number(labelMaxWidth) > 0 ? { fontSize: theme.fontSizeSM } : {}),
   };
   const legendData = transformedData
     .map(datum => datum.name)
@@ -461,13 +565,29 @@ export default function transformProps(
       if (!legendSort) return 0;
       return legendSort === 'asc' ? a.localeCompare(b) : b.localeCompare(a);
     });
+  // Pie category names can be arbitrarily long, so legend items are truncated
+  // to a width that leaves room for the icon, pager and selector buttons, and
+  // the full name is shown in a tooltip on hover.
+  const isVerticalLegend =
+    legendOrientation === LegendOrientation.Left ||
+    legendOrientation === LegendOrientation.Right;
+  const legendTextWidth = isVerticalLegend
+    ? MAX_LEGEND_TEXT_WIDTH
+    : getLegendTextWidthBudget({
+        chartWidth: width,
+        maxWidth: MAX_LEGEND_TEXT_WIDTH,
+        showSelectors: showSelectorLegend !== false,
+        type: legendType,
+      });
   const { effectiveLegendMargin, effectiveLegendType } = resolveLegendLayout({
     chartHeight: height,
     chartWidth: width,
     legendItems: legendData,
     legendMargin,
+    maxLabelWidth: legendTextWidth,
     orientation: legendOrientation,
     show: showLegend,
+    showSelectors: showSelectorLegend !== false,
     theme,
     type: legendType,
   });
@@ -478,7 +598,56 @@ export default function transformProps(
     effectiveLegendMargin,
   );
 
-  const { centerOffset } = getHalfDonutLayout(startAngle, sweptAngle);
+  const pieLayout = getPieLayout({
+    width,
+    height,
+    padding: chartPadding,
+    startAngle,
+    sweptAngle,
+    donut,
+    innerRadius,
+    outerRadius,
+  });
+
+  const totalText = {
+    type: 'text',
+    style: {
+      text: t('Total: %s', numberFormatter(totalValue)),
+      align: 'center',
+      verticalAlign: donut ? 'middle' : 'top',
+      fontSize: 16,
+      fontWeight: 'bold',
+      fill: theme.colorText,
+    },
+    z: 10,
+  };
+  const { totalAnchor } = pieLayout;
+  let totalGraphic: object | null = null;
+  if (showTotal && 'x' in totalAnchor) {
+    // Donut: center the text on the pie origin (the middle of the hole, or
+    // the flat edge of a partial arc). Pie: park it at the top center of the
+    // padded rect so it doesn't overlap the slices.
+    totalGraphic = {
+      ...totalText,
+      x: donut
+        ? totalAnchor.x
+        : chartPadding.left +
+          (width - chartPadding.left - chartPadding.right) / 2,
+      y: donut ? totalAnchor.y : chartPadding.top,
+    };
+  } else if (showTotal && donut) {
+    // Without a chart size the anchor is only known in percent. ECharts lines
+    // up an element's top-left corner with percentage left/top, so place a
+    // zero-size group there and center the text on the group's origin.
+    totalGraphic = {
+      type: 'group',
+      ...totalAnchor,
+      bounding: 'raw',
+      children: [totalText],
+    };
+  } else if (showTotal) {
+    totalGraphic = { ...totalText, left: 'center', top: chartPadding.top };
+  }
 
   const series: PieSeriesOption[] = [
     {
@@ -486,8 +655,8 @@ export default function transformProps(
       ...chartPadding,
       animation: false,
       roseType: roseType || undefined,
-      radius: [`${donut ? innerRadius : 0}%`, `${outerRadius}%`],
-      center: [`${50 + centerOffset.x}%`, `${50 + centerOffset.y}%`],
+      radius: pieLayout.radius,
+      center: pieLayout.center,
       startAngle,
       endAngle: startAngle - sweptAngle,
       avoidLabelOverlap: true,
@@ -527,6 +696,7 @@ export default function transformProps(
         const [name, formattedValue, formattedPercent] = parseParams({
           params,
           numberFormatter,
+          percentFormatter,
           sanitizeName: true,
         });
         if (params?.data?.isOther) {
@@ -544,30 +714,29 @@ export default function transformProps(
         legendOrientation,
         showLegend,
         theme,
+        showSelectorLegend,
+        false,
+        legendState,
+        // Left/Right legends are also limited to the margin reserved for them.
+        isVerticalLegend ? chartPadding : undefined,
+        legendTextWidth,
       ),
+      scrollDataIndex: getLegendScrollDataIndex(legendIndex, legendData.length),
       data: legendData,
     },
-    graphic: showTotal
-      ? {
-          type: 'text',
-          ...getTotalValuePadding({
-            chartPadding,
-            donut,
-            width,
-            height,
-            startAngle,
-            sweptAngle,
-          }),
-          style: {
-            text: t('Total: %s', numberFormatter(totalValue)),
-            fontSize: 16,
-            fontWeight: 'bold',
-            fill: theme.colorText,
-          },
-          z: 10,
-        }
-      : null,
+    graphic: totalGraphic,
     series,
+    // Truncated legend names are otherwise only recoverable by hovering, so
+    // expose the full slice names to assistive technology via ECharts' ARIA
+    // description of the chart.
+    ...(showLegend
+      ? {
+          aria: {
+            enabled: true,
+            label: { data: { maxCount: legendData.length } },
+          },
+        }
+      : {}),
   };
 
   return {
@@ -580,6 +749,8 @@ export default function transformProps(
     groupby,
     selectedValues,
     onContextMenu,
+    onLegendStateChanged,
+    onLegendScroll,
     refs,
     emitCrossFilters,
     coltypeMapping,
