@@ -144,6 +144,7 @@ SQLGLOT_DIALECTS = {
     "impala": Dialects.HIVE,
     # "kustosql": ???
     # "kylin": ???
+    "materialize": Dialects.MATERIALIZE,
     "mariadb": Dialects.MYSQL,
     "motherduck": Dialects.DUCKDB,
     "mssql": Dialects.TSQL,
@@ -1353,6 +1354,27 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_LOGICAL_EMIT_MESSAGE",
             "PG_CREATE_RESTORE_POINT",
             "PG_DROP_REPLICATION_SLOT",
+            # pg_terminate_backend forcibly ends another session (same admin
+            # class as pg_cancel_backend, which cancels its current query).
+            "PG_TERMINATE_BACKEND",
+            # Advisory-lock functions acquire or release a server-side lock that
+            # outlives the statement and is visible to every other session, so
+            # the call changes shared state even though it reads like a boolean
+            # probe. The session-level forms hold until explicitly released (or
+            # the session ends); the pg_try_* forms differ only in returning
+            # instead of waiting; the _xact_ forms scope the lock to the current
+            # transaction. _shared takes the lock in shared mode.
+            "PG_ADVISORY_LOCK",
+            "PG_ADVISORY_LOCK_SHARED",
+            "PG_ADVISORY_UNLOCK",
+            "PG_ADVISORY_UNLOCK_SHARED",
+            "PG_ADVISORY_UNLOCK_ALL",
+            "PG_ADVISORY_XACT_LOCK",
+            "PG_ADVISORY_XACT_LOCK_SHARED",
+            "PG_TRY_ADVISORY_LOCK",
+            "PG_TRY_ADVISORY_LOCK_SHARED",
+            "PG_TRY_ADVISORY_XACT_LOCK",
+            "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
         }
     )
 

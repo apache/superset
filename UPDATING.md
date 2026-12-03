@@ -24,6 +24,89 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Table and Interactive Table charts with server pagination compute percentage
+  metrics in the default "Row limit" mode over all the rows within the row
+  limit, as unpaged charts do, instead of over the current page. Such charts
+  show different (corrected) percentages after the upgrade, and their page
+  results are recomputed once because the page queries now carry the window in
+  their cache key. Each request adds one window-totals query, a `SUM` over the
+  row-limited query on SQL datasources, cached and shared by every page. Three
+  combinations are now refused with an explanation instead of showing
+  per-page percentages: time comparison, semantic views whose row limit is
+  above `SQL_MAX_ROW`, and SQL databases without column aliases in `SELECT`.
+  With server pagination in "Row limit" mode, Explore shows a warning on the
+  percentage metrics control: that the chart will fail when time comparison
+  is on, and otherwise that some data sources and databases can't compute
+  these percentages. On SQL
+  Server, the window `SUM` of an `INT` metric keeps the `INT` type, so a window
+  total above 2^31 - 1 fails with an arithmetic overflow error instead of
+  returning a wrong number. Deploy web servers and async workers together: during a mixed-version
+  rollout, paged charts with percentage metrics can show per-page percentages
+  or need a reload, and an older backend runs the window query as an ordinary
+  query.
+
+- Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
+  fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
+  record their login time, so they are no longer rejected for users with a session
+  invalidation epoch (for example after a password change or reset). A custom
+  `MACHINE_AUTH_PROVIDER_CLASS` or `WEBDRIVER_AUTH_FUNC` that mints its own session
+  with `login_user` must also call `stamp_login_time()` (from
+  `superset.security.session_invalidation`) after a successful `login_user()`;
+  otherwise these sessions are rejected: API fetches return 401, while browser
+  captures can redirect to login and fail.
+
+- The MCP service verifies the Redis server certificate and hostname for
+  `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
+  verification was disabled. Deployments whose Redis uses a certificate from a
+  private CA should set `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CA_CERTS"]` to that
+  CA bundle; `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CERT_REQS"] = "none"` restores
+  the old unverified behavior as an explicit opt-out, and
+  `MCP_STORE_CONFIG["CACHE_REDIS_SSL_CHECK_HOSTNAME"] = False` keeps chain
+  verification while skipping the hostname check (e.g. IP-address URLs). TLS
+  parameters in the URL query string (`?ssl_cert_reqs=...`) are ignored; use
+  the `CACHE_REDIS_SSL_*` keys. MCP Redis connections also gain bounded socket
+  and connect timeouts (5 seconds per attempt; redis-py retries, so with
+  redis-py 8 defaults a stalled Redis fails an operation after roughly a minute
+  instead of hanging), configurable with `CACHE_REDIS_SOCKET_TIMEOUT` and
+  `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT`. This supersedes the earlier note that
+  the MCP Redis store keeps no socket timeout by default. A Redis certificate
+  that cannot be verified makes every MCP request that uses the response cache
+  or the Redis EventStore fail while the server still starts, so check the CA
+  setup before upgrading. Invalid certificate-verification settings (including
+  booleans) are logged and prevent Redis store creation instead; consumers
+  fall back to in-memory storage.
+
+- `superset.mcp_service.server.run_server()` no longer accepts
+  `use_factory_config`, and `MCP_FACTORY_CONFIG` / `get_mcp_factory_config()`
+  are removed from `superset.mcp_service.mcp_config`. That path served a
+  separate FastMCP instance with no registered tools and no authentication.
+  `superset mcp run` never used it. To customize authentication, use
+  `MCP_AUTH_ENABLED` / `MCP_AUTH_FACTORY`; to customize the instance in code,
+  call `superset.mcp_service.app.init_fastmcp_server()`.
+
+- `Button` and `Tooltip` are now published from `@apache-superset/core/components`,
+  and the host shares that subpath over Module Federation. **An extension
+  scaffolded before this change has to add the share key to its own
+  `frontend/webpack.config.js` by hand**, because `superset-extensions init`
+  writes that file once when the project is created and nothing regenerates it
+  on a later build:
+
+  ```javascript
+  shared: {
+    // ...existing keys
+    '@apache-superset/core/components': { singleton: true, import: false },
+  },
+  ```
+
+  Module Federation matches a share key against the exact request, so the
+  existing `'@apache-superset/core'` key does not cover the subpath. Without
+  the key the extension bundles its own copy of the package and of the
+  `@emotion/react` behind it, and a themed component such as `Button` finds no
+  `ThemeContext` in that second copy and throws on first render. Only
+  `@apache-superset/core` and `@apache-superset/core/components` are shared;
+  see [the extensions architecture guide](docs/developer_docs/extensions/architecture.md)
+  for why other subpaths must not be listed.
+
 - MCP `get_table` query failures now populate `error_code`. Untyped dataset
   engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
   specific `SupersetErrorType` code for typed errors, while guests receive
@@ -44,12 +127,60 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
+- Permissions on a resource an extension registers with `@api` are now
+  classified admin-only during role sync. `_is_gamma_pvm` is a denylist, so
+  until now every such permission was granted to the stock Gamma and Alpha
+  roles on the next `superset init` -- which meant a screen gated on an
+  extension permission stopped being gated at the next role sync. A fresh
+  `@api` permission now goes to Admin alone until an operator grants it to a
+  role of their own.
+
+  **Deployments where Gamma or Alpha already hold an extension permission
+  lose it on the next `superset init`.** Re-grant it to a custom role, which
+  role sync does not rebuild, or to Admin. Custom roles are unaffected.
+
+  The classification is recorded in the metadata database as the extension's
+  API registers, so it survives a `superset init` run where no extension
+  loaded -- a feature flag turned off, discovery failing, an entrypoint
+  raising, or an extension uninstalled while its permissions remain. Such a
+  run keeps the permissions admin-only rather than handing them back to the
+  stock roles.
+
 - Provider tests inheriting `SemanticProviderConformance` must supply four
   additional `semantic_query_cases`: `or_not_in`, `or_not_equals`, `or_not_like`,
   and `or_not_ilike`. These check the existing normalized exclusion-filter
   contract, including NULL retention and outer AND predicates. Update any
   explicit conformance-case allowlist when adopting the kit; see the
   [provider testing guide](docs/developer_docs/semantic-layer-provider-testing.md).
+
+- [46276](https://github.com/apache/superset/pull/46276): Adds a `canvas_id`
+  column to the `logs` table so canvas activity can be attributed the way
+  dashboard and chart activity already is. The column is nullable with no
+  backfill, and `AbstractEventLogger.log()` is unchanged — `canvas_id` is
+  passed as a keyword argument, so a custom `EVENT_LOGGER` that predates the
+  column keeps working untouched.
+
+- **`superset init` adds Canvas and Widget permissions to the built-in roles.**
+  Gamma and Alpha receive `can_read` and `can_write` on `Canvas` and `Widget`,
+  even with the `CANVAS` feature flag off: the APIs are registered regardless
+  and answer 404 while the flag is off, so roles are ready before it is turned
+  on. Grant those permissions to custom roles that should use canvases, or
+  remove them from the built-in roles to keep canvases off for those users.
+
+- **`build_configuration_schema` reads a `field_order` class attribute.** A
+  configuration model (or a nested model in its `$defs`) that declares
+  `field_order: ClassVar[list[str]]` has its properties rendered in that order,
+  and the builder raises `ValueError` unless the list is an exact permutation of
+  the model's properties. Models without the attribute are unchanged; rename an
+  unrelated attribute that happens to use the name.
+
+- **`AFTER_ASSET_CREATE` now also fires for canvases.** The hook's `asset_type`
+  argument can be `"canvas"` as well as `"chart"` and `"dashboard"`, and a
+  canvas has neither `slice_name` nor `dashboard_title` — its name is `title`.
+  Because the hook runs inside the creation transaction, a hook that assumes a
+  chart or dashboard model raises and cancels every canvas create. Branch on
+  `asset_type` before reading model fields. Canvases are behind the `CANVAS`
+  feature flag, so deployments with the flag off are unaffected.
 
 - Dashboard history records related chart archives using the new
   `version_chart_archive_scope` table. Run `superset db upgrade` before deploying
@@ -358,6 +489,13 @@ assists people when migrating to a new version.
   If `CACHE_REDIS_DB` is not 0, coordination state (task state, locks and streams)
   moves to that DB: avoid running old and new versions side by side, and drain
   in-flight tasks before upgrading.
+
+- [45186](https://github.com/apache/superset/pull/45186): Sets pyarrow>=23.0.1
+  in superset-core (without an upper ceiling) and explicitly bounds
+  msgpack>=1.2.3,<1.3.0 in requirements/base.in. The relaxed floor in core
+  resolves CVE-2026-25087 while preserving compatibility for downstream
+  extensions, whereas application builds and container images continue to
+  enforce pyarrow>=26.0.1 via requirements/base.in and requirements/base.txt.
 
 - Partition filter mapping no longer suggests bare `unix_timestamp(:value)` on Hive/Impala-family engines. Existing temporal-to-numeric mappings using that expression, or any transform that answers raw epoch instants in seconds through nanoseconds (for example `CAST(unix_timestamp(:value) AS BIGINT)` or `utc_to_unix_micros(:value)`, from a timestamp column or a text one in any common layout), stop pruning to prevent incorrect counts on hour/day epoch keys; this includes keys that really store raw epoch instants. Replace it with the expression that populates the partition key, including rounding and timezone. The dataset editor can explicitly compare a candidate against sampled rows from selected numeric partitions; a sample match is not a guarantee for the entire dataset.
 
@@ -723,6 +861,21 @@ reattached to a reachable container by layout repair.
   owner and role changes. Update the dashboard in its external source of truth
   instead; the response sets `managed_externally: true`. Read-only tools and
   certification inspection are unaffected.
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL sequence functions `setval`
+  and `nextval`, and the ClickHouse table functions that read outside the
+  configured database (`remote`, `remoteSecure`, `s3`, `s3Cluster`, `gcs`,
+  `oss`, `urlCluster`, `file`, `fileCluster`, `hdfs`, `hdfsCluster`, `mysql`,
+  `postgresql`, `mongodb`, `jdbc`, `odbc`). `DISALLOWED_SQL_TABLES` adds
+  `mysql.global_priv`. The `mysql` entries of both dicts also apply to MariaDB
+  through a new `mariadb` key, and the `clickhouse` functions apply to the
+  clickhouse-connect driver through a new `clickhousedb` key. clickhouse-connect
+  had no defaults before, so saved charts and virtual datasets on it that call
+  functions such as `currentDatabase()`, `version()` or `s3()` start failing.
+  Queries that use these are refused in SQL Lab and Charts. To keep them,
+  override the lists in `superset_config.py`; deployments that replace the
+  dicts wholesale should set the `mariadb` and `clickhousedb` keys explicitly.
+  The ClickHouse list is not exhaustive; restrict external reads with
+  ClickHouse's `SOURCES` grants.
 
 - `DISALLOWED_SQL_FUNCTIONS` now names the whole PostgreSQL XML family, plus the
   two full-text search functions that share its blind spot. Seven shapes were
@@ -1258,6 +1411,7 @@ on working-timeout recovery. Error-notification delivery and its database marker
 are not atomic: a send followed by a marker-write failure can result in a duplicate
 error notice. This does not authorize replay of data-bearing notifications.
 
+- [44499](https://github.com/apache/superset/pull/44499): New opt-in config setting `REQUIRE_DOWNLOAD_REASON` in `superset_config.py` (default `False`; a regular config key, not a feature flag, because it is a long-lived deployment policy). When enabled, users are asked why they are downloading data before CSV/XLSX exports (chart data, SQL Lab, dashboard Excel export) and the answer is sent as the new `download_reason` query parameter, which the event logger records in `logs.json` (Security → Action Log). With the setting on, `GET/POST /api/v1/chart/data`, `GET /api/v1/sqllab/export/<client_id>/`, `POST /api/v1/sqllab/export_streaming/` and `POST /api/v1/dashboard/<pk>/export_xlsx/` return `400` when the parameter is missing; API clients must pass it. Scheduled reports supply their own reason automatically. Nothing changes while the setting is off.
 - With `SEMANTIC_LAYERS` enabled, combined connection discovery honors `Database.can_read` and `SemanticLayer.can_read` independently. Each permitted source retains its normal row filters, including dynamic database filters for Admin. A source filter never includes rows or counts from a denied source; callers with neither read permission are denied. Feature-off database browsing is unchanged.
 - The combined datasource list (`GET /api/v1/datasource/`) accepts Dataset read without an additional Datasource read grant, regardless of `SEMANTIC_LAYERS`. With the flag enabled, SemanticView read independently permits semantic-view discovery. Existing row-level dataset/chart access remains enforced.
 - The `presto` extra requires PyHive 0.7.0 or later. PyHive 0.6.5 cannot load
@@ -3109,6 +3263,13 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   returns HTTP 422 (`A saved query with this name already exists`) instead of
   succeeding. Existing duplicate rows are not modified. Updates that leave both
   the name and database unchanged remain allowed.
+
+### `paramiko` upgraded to v5
+
+`paramiko` has been upgraded to v5 with several breaking changes in terms of security hardening. Please upgrade your system(s) to support following SSH-related items:
+- Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
+- SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
+- SHA2-based signature with RSA keys.
 
 ## 6.1.0
 

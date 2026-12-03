@@ -38,6 +38,8 @@ import {
   setItem,
 } from 'src/utils/localStorageHelpers';
 import withToasts from 'src/components/MessageToasts/withToasts';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   CardContainer,
   createErrorHandler,
@@ -194,6 +196,11 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
     'welcome.main.replacement',
   );
 
+  // Subscribed, not read once: extensions are fetched after this page has
+  // rendered, so a one-shot read never sees them.
+  const primarySections = useViews(ViewLocations.home.sectionPrimary);
+  const contributedSections = useViews(ViewLocations.home.section);
+
   const [otherTabTitle, otherTabFilters] = useMemo(() => {
     const lastTab = bootstrapData.common?.conf
       .WELCOME_PAGE_LAST_TAB as WelcomePageLastTab;
@@ -227,7 +234,14 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
     // its results are discarded instead of overwriting newer state.
     let isStale = false;
     const activeTab = getItem(LocalStorageKeys.HomepageActivityFilter, null);
-    setActiveState(collapseState.length > 0 ? collapseState : DEFAULT_TAB_ARR);
+    // Collapse state and the initial tab are only restored on first load, so
+    // later refreshes update the data without overriding user choices.
+    const isInitialLoad = refreshKey === 0;
+    if (isInitialLoad) {
+      setActiveState(
+        collapseState.length > 0 ? collapseState : DEFAULT_TAB_ARR,
+      );
+    }
     getRecentActivityObjs(user.userId!, recent, addDangerToast, otherTabFilters)
       .then(res => {
         if (isStale) return;
@@ -236,13 +250,14 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
         if (res.viewed) {
           const filtered = reject(res.viewed, ['item_url', null]).map(r => r);
           data[TableTab.Viewed] = filtered;
-          if (!activeTab && data[TableTab.Viewed]) {
-            setActiveChild(TableTab.Viewed);
-          } else if (!activeTab && !data[TableTab.Viewed]) {
-            setActiveChild(TableTab.Created);
-          } else setActiveChild(activeTab || TableTab.Created);
-        } else if (!activeTab) setActiveChild(TableTab.Created);
-        else setActiveChild(activeTab);
+        }
+        if (isInitialLoad) {
+          if (res.viewed) {
+            if (!activeTab) setActiveChild(TableTab.Viewed);
+            else setActiveChild(activeTab);
+          } else if (!activeTab) setActiveChild(TableTab.Created);
+          else setActiveChild(activeTab);
+        }
         setActivityData(activityData => ({ ...activityData, ...data }));
       })
       .catch(
@@ -389,6 +404,13 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
               onChange={handleCollapse}
               ghost
               items={[
+                // Ahead of the host's own sections, which is the only thing
+                // separating these from `home.section` below.
+                ...(primarySections ?? []).map(view => ({
+                  key: view.id,
+                  label: view.name,
+                  children: resolveView(view.id),
+                })),
                 {
                   key: 'recents',
                   label: t('Recents'),
@@ -469,6 +491,14 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                       },
                     ]
                   : []),
+                // After the host's own, so an extension cannot push the
+                // page's primary content below the fold. Collapsed at first,
+                // so the component fetches nothing until a reader opens it.
+                ...(contributedSections ?? []).map(view => ({
+                  key: view.id,
+                  label: view.name,
+                  children: resolveView(view.id),
+                })),
               ]}
             />
           </>
