@@ -768,6 +768,35 @@ def test_edit_schema_refuses_unavailable_saved_configuration(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("method", ["post", "put"])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        "bad",
+        {"configuration": []},
+        {"configuration": {}, "type": []},
+        {"configuration": {}, "semantic_layer_uuid": 42},
+        {"configuration": {}, "semantic_layer_uuid": "bad"},
+    ],
+)
+def test_malformed_private_drafts_return_400(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    payload: Any,
+) -> None:
+    """Malformed client JSON never escapes validation as a server error."""
+    mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
+    route = "/api/v1/semantic_layer/drafts"
+    if method == "put":
+        route += f"/{uuid_lib.uuid4()}"
+    response = getattr(client, method)(route, json=payload)
+    assert response.status_code == 400
+
+
+@SEMANTIC_LAYERS_APP
 def test_execute_private_draft_action(
     client: FlaskClient,
     full_api_access: None,

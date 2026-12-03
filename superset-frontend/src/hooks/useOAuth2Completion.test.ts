@@ -124,3 +124,21 @@ test('does not retry a deferred completion after unmount', () => {
   notify('storage');
   expect(onComplete).toHaveBeenCalledTimes(1);
 });
+
+test.each(['broadcast', 'storage'])(
+  'does not repeat a completed %s attempt after A to B to A',
+  transport => {
+    const onComplete = jest.fn();
+    const { rerender } = renderHook(
+      ({ tabId }) => useOAuth2Completion(tabId, onComplete),
+      { initialProps: { tabId: 'A' } },
+    );
+    notify(transport, 'A');
+    rerender({ tabId: 'B' });
+    notify(transport, 'B');
+    rerender({ tabId: 'A' });
+    notify('broadcast', 'A');
+    notify('storage', 'A');
+    expect(onComplete).toHaveBeenCalledTimes(2);
+  },
+);

@@ -73,7 +73,7 @@ class OAuth2Attempt(AuditMixinNullable, Model):
     payload: Mapped[str] = Column(
         encrypted_field_factory.create(JSONType), nullable=False
     )
-    expires_on: Mapped[datetime] = Column(DateTime, nullable=False)
+    expires_on: Mapped[datetime] = Column(DateTime, nullable=False, index=True)
 
 
 def oauth_config(provider: Any, configuration: dict[str, Any]) -> OAuth2Config | None:
@@ -279,11 +279,22 @@ def finish_authorization(
             },
         )
         entry.value = encode_secret(tokens, scope, session)
+        entry.authorization_epoch = uuid4()
     return payload["tab_id"]
 
 
+def _validate_authorization_epoch(
+    expected: str | None, actual: str, tokens: Any
+) -> None:
+    """Prevent a request pinned before reconnect from executing with a new grant."""
+    if tokens and expected is not None and expected != actual:
+        from superset.exceptions import QueryObjectValidationError
+
+        raise QueryObjectValidationError("Authorization changed; retry this operation")
+
+
 def resolve_credentials(
-    provider: Any, configuration: dict[str, Any]
+    provider: Any, configuration: dict[str, Any], *, expected_epoch: str | None = None
 ) -> OAuth2Credentials:
     """Reread under a transaction-lifetime lock and refresh exactly once."""
     try:
@@ -296,6 +307,9 @@ def resolve_credentials(
     binding = _binding(config)
     with locked_secret(TOKEN_KEY) as (session, entry, scope):
         tokens = decode_secret(entry, scope, session)
+        _validate_authorization_epoch(
+            expected_epoch, str(entry.authorization_epoch), tokens
+        )
         if not tokens or tokens.get("binding") != binding:
             tokens = None
         if tokens and tokens["expires_at"] <= time.time() + 30:
