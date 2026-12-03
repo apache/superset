@@ -2579,8 +2579,7 @@ class TestRBACToolVisibilityMiddleware:
         return tool
 
     @pytest.mark.asyncio
-    async def test_fails_open_on_exception(self) -> None:
-        """Returns all tools when unexpected setup exception occurs (fail open)."""
+    async def test_hides_tools_when_app_context_setup_fails(self) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2591,17 +2590,10 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_metadata_thread_setup_raises(self) -> None:
-        """Returns all tools when run_in_metadata_thread's own setup fails.
-
-        Unlike test_fails_open_on_exception, this failure happens before
-        _visible_tools ever runs -- e.g. the metadata pool is exhausted while
-        run_in_metadata_thread reloads the caller's ORM user -- so
-        _visible_tools's own try/except never gets a chance to fail open.
-        """
+    async def test_hides_tools_when_metadata_thread_setup_fails(self) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2612,11 +2604,10 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_user_is_none(self, app) -> None:
-        """Returns all tools when get_user_from_request returns None."""
+    async def test_hides_tools_when_user_is_none(self, app) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2632,7 +2623,7 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
     async def test_filters_tools_by_rbac(self, app) -> None:
@@ -2665,6 +2656,25 @@ class TestRBACToolVisibilityMiddleware:
 
         assert read_tool in result
         assert write_tool not in result
+
+    @pytest.mark.asyncio
+    async def test_discards_partial_list_when_permission_check_fails(self, app) -> None:
+        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app", return_value=app
+            ),
+            patch("superset.mcp_service.middleware.get_user_from_request"),
+            patch(
+                "superset.mcp_service.middleware.is_tool_visible_to_current_user",
+                side_effect=[True, RuntimeError("permission lookup failed")],
+            ),
+        ):
+            result = await RBACToolVisibilityMiddleware().on_list_tools(
+                MagicMock(), AsyncMock(return_value=tools)
+            )
+
+        assert result == []
 
     @pytest.mark.asyncio
     async def test_fails_closed_on_permission_error(self, app) -> None:
@@ -2707,9 +2717,14 @@ class TestRBACToolVisibilityMiddleware:
         assert result == []
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_no_auth_configured(self, app) -> None:
-        """Returns all tools when no auth source is configured at all."""
-        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+    async def test_lists_only_public_tools_without_credentials(self, app) -> None:
+        from superset.mcp_service.app import mcp
+
+        public = await mcp.get_tool("generate_bug_report")
+        protected = await mcp.get_tool("health_check")
+        assert public is not None
+        assert protected is not None
+        tools = [public, protected]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
 
@@ -2726,7 +2741,7 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == [public]
 
 
 class TestGlobalErrorHandlerStatsMetrics:

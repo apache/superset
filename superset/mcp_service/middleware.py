@@ -57,6 +57,7 @@ from superset.mcp_service.auth import (
     _mcp_user_id_var,
     get_user_from_request,
     is_tool_visible_to_current_user,
+    is_tool_visible_without_user,
     MCPNoAuthSourceError,
     MCPPermissionDeniedError,
 )
@@ -1294,16 +1295,8 @@ class StructuredContentStripperMiddleware(ToolResultCompatibilityMiddleware):
 class RBACToolVisibilityMiddleware(Middleware):
     """Filter tools/list response based on current user's RBAC permissions.
 
-    Intercepts every ``tools/list`` request and removes tools the calling user
-    is not permitted to execute. Public tools (no ``class_permission_name``) and
-    tools whose permission check passes are included; all others are hidden.
-
-    Fail-open vs fail-closed behaviour:
-    - No auth context at all (no Flask context, no auth header, no dev user
-      configured) → fail open (return all tools). Call-time RBAC enforces.
-    - Auth was attempted but credentials are invalid (bad API key, dev
-      username not in DB, etc.) → fail closed (return empty list).
-    - Unexpected errors → fail open. Call-time RBAC still enforces.
+    Without an authentication source, only public tools are visible.
+    If credentials are rejected or the filter fails, return an empty list.
     """
 
     async def on_list_tools(
@@ -1318,54 +1311,27 @@ class RBACToolVisibilityMiddleware(Middleware):
         try:
             return await run_in_metadata_thread(self._visible_tools, tools)
         except Exception:  # noqa: BLE001
-            # A failure setting up the metadata thread itself (e.g. the
-            # metadata pool is exhausted) happens before _visible_tools's own
-            # try/except ever runs. Fail open the same way that branch does;
-            # call-time RBAC still enforces permissions.
-            logger.warning(
-                "MCP tool list: failed to filter tools, showing all", exc_info=True
-            )
-            return tools
+            logger.warning("MCP tool list: failed to filter tools", exc_info=True)
+            return []
 
     @staticmethod
     def _visible_tools(tools: list[Tool]) -> list[Tool]:
         """Return the tools the calling user may execute."""
-        try:
-            with _get_app_context_manager():
-                # Use get_user_from_request directly rather than
-                # _setup_user_context, which carries per-call execution
-                # overhead (retry loop, session management, error logging)
-                # that is unnecessary and noisy during tools/list.
-                try:
-                    user = get_user_from_request()
-                except ValueError as exc:
-                    if isinstance(exc, MCPNoAuthSourceError):
-                        # No auth source configured at all → fail open.
-                        # No log: this is expected in dev/internal deployments.
-                        return tools
-                    # Auth was attempted (e.g. MCP_DEV_USERNAME set) but the
-                    # user was not found in the DB → fail closed
-                    logger.warning(
-                        "MCP tool list: credential failure, hiding all tools: %s",
-                        exc,
-                    )
-                    return []
-                except PermissionError as exc:
-                    # API key present but invalid/expired → fail closed
-                    logger.warning(
-                        "MCP tool list: credential failure, hiding all tools: %s",
-                        exc,
-                    )
-                    return []
+        with _get_app_context_manager():
+            try:
+                user = get_user_from_request()
+            except MCPNoAuthSourceError:
+                return [t for t in tools if is_tool_visible_without_user(t)]
+            except (PermissionError, ValueError) as exc:
+                logger.warning(
+                    "MCP tool list: credential failure, hiding all tools: %s", exc
+                )
+                return []
 
-                if user is None:
-                    return tools  # no Flask app context → fail open
-                g.user = user
-                return [t for t in tools if is_tool_visible_to_current_user(t)]
-        except Exception:  # noqa: BLE001
-            # Unexpected setup errors (ImportError, etc.) → fail open.
-            # Call-time RBAC still enforces permissions.
-            return tools
+            if user is None:
+                return []
+            g.user = user
+            return [t for t in tools if is_tool_visible_to_current_user(t)]
 
 
 class GlobalErrorHandlerMiddleware(Middleware):

@@ -120,13 +120,7 @@ _warned_permissionless_tools: set[str] = set()
 
 
 class MCPNoAuthSourceError(ValueError):
-    """Raised when no authentication source is configured for MCP.
-
-    Inherits from ``ValueError`` so callers can catch ``ValueError`` broadly
-    and then use ``isinstance(exc, MCPNoAuthSourceError)`` to distinguish
-    "no auth configured at all" (safe to fail open) from other value errors
-    (fail closed).
-    """
+    """Raised when no authentication source is configured for MCP."""
 
 
 # Maps a tool's method permission to the OAuth-style token scope it requires.
@@ -530,6 +524,16 @@ def check_tool_permission(  # noqa: C901
     except (AttributeError, ValueError, RuntimeError) as e:
         logger.warning("Error checking tool permission: %s", e)
         return False
+
+
+def is_tool_visible_without_user(tool: Any) -> bool:
+    """Protected tools can require authentication even without an RBAC class."""
+    func = getattr(tool, "fn", None)
+    return (
+        callable(func)
+        and not getattr(func, "_mcp_auth_protected", False)
+        and not getattr(func, CLASS_PERMISSION_ATTR, None)
+    )
 
 
 def is_tool_visible_to_current_user(tool: Any) -> bool:
