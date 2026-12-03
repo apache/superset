@@ -823,6 +823,83 @@ def test_refused_personal_principals_get_no_authorization_link(
     assert raised.value.error.error_type.value != "OAUTH2_REDIRECT"
 
 
+@pytest.mark.parametrize("draft_state", ["new", "existing", "stale"])
+def test_old_writer_edit_promotes_reachable_credentials(
+    flow: SimpleNamespace, mocker: Any, draft_state: str
+) -> None:
+    """NULL-generation edits acquire a real namespace without accepting stale drafts."""
+    from superset.semantic_layers.drafts import save_draft
+
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    mocker.patch.object(SemanticLayer, "raise_for_access")
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    mocker.patch("superset.security_manager.semantic_layer_before_update")
+    mocker.patch(
+        "superset.commands.semantic_layer.update.unmask_stored_configuration",
+        return_value=flow.config,
+    )
+    layer = SemanticLayer(
+        uuid=uuid4(), name="legacy", type="test", configuration=json.dumps(flow.config)
+    )
+    flow.session.add(layer)
+    flow.session.commit()
+    flow.session.execute(
+        update(SemanticLayer)
+        .where(SemanticLayer.uuid == layer.uuid)
+        .values(credential_generation=None)
+    )
+    flow.session.commit()
+    if draft_state == "new":
+        draft = save_draft(
+            {"semantic_layer_uuid": str(layer.uuid), "configuration": flow.config}
+        )
+        assert draft.base_generation == layer.credential_generation
+        assert draft.base_generation is not None
+    else:
+        draft = flow.draft
+        draft.target_uuid = layer.uuid
+        draft.base_generation = None
+        flow.session.commit()
+    token = semantic_secret_resource.set(str(draft.uuid))
+    try:
+        url = start_authorization(Provider, flow.config, str(uuid4()))
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        payload = consume_attempt(state)
+        flow.transport.request.return_value = response("edit-access")
+        finish_authorization(Provider, flow.config, payload, "code")
+        if draft_state == "stale":
+            # Another writer changes the baseline after this draft was captured.
+            with flow.engine.begin() as connection:
+                connection.execute(
+                    update(SemanticLayer)
+                    .where(SemanticLayer.uuid == layer.uuid)
+                    .values(credential_generation=uuid4())
+                )
+            with pytest.raises(ValueError, match="Connection changed"):
+                promote_draft(str(draft.uuid), layer, flow.config, creating=False)
+            flow.session.rollback()
+            assert (
+                resolve_credentials(Provider, flow.config).access_token == "edit-access"
+            )
+            return
+        promote_draft(str(draft.uuid), layer, flow.config, creating=False)
+        flow.session.commit()
+    finally:
+        semantic_secret_resource.reset(token)
+    token = semantic_secret_resource.set(str(layer.uuid))
+    try:
+        assert layer.credential_generation is not None
+        assert resolve_credentials(Provider, flow.config).access_token == "edit-access"
+        entry = flow.session.scalar(
+            select(ExtensionSecret).where(ExtensionSecret.resource == str(layer.uuid))
+        )
+        assert entry.generation == str(layer.credential_generation)
+    finally:
+        semantic_secret_resource.reset(token)
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_edit_promotion_preserves_or_replaces_saved_grants(
     flow: SimpleNamespace,

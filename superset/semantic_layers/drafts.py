@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from flask_appbuilder import Model
@@ -37,6 +37,9 @@ from superset.models.helpers import AuditMixinNullable
 from superset.semantic_layers.resource_lock import lock_resource, reserve_sqlite_writer
 from superset.utils import json
 from superset.utils.core import get_user_id
+
+if TYPE_CHECKING:
+    from superset.semantic_layers.models import SemanticLayer
 
 
 class SemanticLayerDraft(AuditMixinNullable, Model):
@@ -124,6 +127,17 @@ def auth_binding(sl_type: str, configuration: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
 
+def _draft_base_generation(target: SemanticLayer | None) -> UUID | None:
+    """Capture a locked baseline, initializing generations omitted by older writers."""
+    if target is None:
+        return None
+    lock_resource(db.session.connection(), target.__table__, target.uuid)
+    db.session.refresh(target, ["credential_generation"], with_for_update=True)
+    if target.credential_generation is None:
+        target.credential_generation = uuid4()
+    return target.credential_generation
+
+
 def save_draft(
     data: dict[str, Any], identifier: str | None = None
 ) -> SemanticLayerDraft:
@@ -189,7 +203,7 @@ def save_draft(
             configuration=json.dumps(configuration),
             generation=uuid4(),
             target_uuid=target.uuid if target else None,
-            base_generation=target.credential_generation if target else None,
+            base_generation=_draft_base_generation(target),
             expires_on=datetime.utcnow() + timedelta(hours=24),
         )
         db.session.add(draft)
@@ -242,7 +256,9 @@ def promote_draft(
         ):
             raise ValueError("Connection changed while this dialog was open; reopen it")
         changed = json.loads(layer.configuration) != configuration
-        generation = uuid4() if changed else layer.credential_generation
+        generation = (
+            uuid4() if changed or current_generation is None else current_generation
+        )
         if changed:
             db.session.execute(
                 delete(ExtensionSecret).where(
