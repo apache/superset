@@ -28,6 +28,11 @@ const FIELD_TEXT_MAP = {
     ),
     placeholder: t('e.g. xy12345.us-east-2.aws'),
   },
+  materializedb_cluster: {
+    label: t('Cluster'),
+    placeholder: t('e.g. quickstart'),
+    helpText: t('Materialize cluster to run queries on.'),
+  },
   warehouse: {
     label: t('Warehouse'),
     placeholder: t('e.g. compute_wh'),
@@ -36,6 +41,30 @@ const FIELD_TEXT_MAP = {
   role: {
     label: t('Role'),
     placeholder: t('e.g. AccountAdmin'),
+    className: 'form-group-w-50',
+  },
+  aws_access_key_id: {
+    label: t('AWS Access Key ID'),
+    placeholder: t('e.g. AKIAIOSFODNN7EXAMPLE'),
+  },
+  region_name: {
+    label: t('Region'),
+    placeholder: t('e.g. us-east-1'),
+    className: 'form-group-w-50',
+  },
+  s3_staging_dir: {
+    label: t('S3 query results location'),
+    placeholder: t('e.g. s3://my-bucket/athena-results/'),
+    helpText: t('Optional if your workgroup sets a result location.'),
+  },
+  schema_name: {
+    label: t('Schema'),
+    placeholder: t('e.g. default'),
+    className: 'form-group-w-50',
+  },
+  work_group: {
+    label: t('Work Group'),
+    placeholder: t('e.g. primary'),
     className: 'form-group-w-50',
   },
 };

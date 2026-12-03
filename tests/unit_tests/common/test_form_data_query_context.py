@@ -14,13 +14,63 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
+
+import pytest
+from pytest_mock import MockerFixture
+
 from superset.common.form_data_query_context import (
     adhoc_filters_to_query_filters,
     build_query_context_from_form_data,
     columns_from_form_data,
+    FORM_DATA_QUERY_FIELD_ALIASES,
+    query_fields_from_form_data,
 )
+from superset.utils.core import QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
+
+
+@pytest.mark.parametrize(
+    "alias,target",
+    FORM_DATA_QUERY_FIELD_ALIASES.items(),
+)
+def test_shared_query_field_aliases_match_frontend_extraction(
+    alias: str, target: str
+) -> None:
+    """Every extractQueryFields.ts alias reaches its canonical query bucket."""
+    value: object = '["region", true]' if target == "orderby" else "revenue"
+    columns, metrics, orderby = query_fields_from_form_data({alias: value})
+    target = "columns" if target == "groupby" else target
+    expected = {
+        "columns": ["revenue"],
+        "metrics": ["revenue"],
+        "orderby": [["region", True]],
+    }
+    assert {"columns": columns, "metrics": metrics, "orderby": orderby}[target] == (
+        expected[target]
+    )
+
+
+def test_shared_query_field_extraction_honors_frontend_query_modes() -> None:
+    aggregate = query_fields_from_form_data(
+        {
+            "query_mode": "aggregate",
+            "all_columns": ["raw"],
+            "groupby": ["region"],
+            "metric_2": "revenue",
+        }
+    )
+    raw = query_fields_from_form_data(
+        {
+            "query_mode": "raw",
+            "all_columns": ["raw"],
+            "groupby": ["region"],
+            "metric_2": "revenue",
+        }
+    )
+    assert aggregate == (["region"], ["revenue"], [])
+    assert raw == (["raw"], [], [])
 
 
 def test_adhoc_filters_converts_simple_and_drops_custom_sql() -> None:
@@ -139,17 +189,19 @@ def test_build_context_merges_legacy_and_adhoc_filters() -> None:
     ]
 
 
-def test_big_number_trendline_promotes_granularity_sqla_column() -> None:
-    # A Big Number *with a trendline* (viz_type "big_number") has no
-    # groupby/columns; its time column (granularity_sqla) becomes the sole column.
+def test_big_number_legacy_trendline_uses_timestamp_axis_without_columns() -> None:
+    # Legacy Big Number form data carries granularity_sqla without an explicit
+    # x_axis. The frontend uses the implicit __timestamp axis in that mode.
     form_data = {"metric": "count", "granularity_sqla": "order_date"}
 
     query = build_query_context_from_form_data(
         form_data, DATASOURCE, viz_type="big_number"
     )["queries"][0]
 
-    assert query["columns"] == ["order_date"]
+    assert query["columns"] == []
     assert query["metrics"] == ["count"]
+    assert query["is_timeseries"] is True
+    assert query["post_processing"][0]["options"]["index"] == ["__timestamp"]
 
 
 def test_big_number_total_does_not_promote_granularity_sqla_column() -> None:
@@ -262,6 +314,16 @@ def test_orderby_raw_mode_parses_order_by_cols() -> None:
     assert query["orderby"] == [["a", True], ["b", False]]
 
 
+def test_column_extraction_ignores_stale_malformed_ordering() -> None:
+    form_data = {
+        "groupby": ["region"],
+        "order_by_cols": ["not json"],
+    }
+
+    assert columns_from_form_data(form_data) == ["region"]
+    assert query_fields_from_form_data(form_data) == (["region"], [], [])
+
+
 def test_aggregate_mode_ignores_stale_order_by_cols() -> None:
     # order_by_cols is a raw-mode-only control (resetOnHide: false), so it isn't
     # reset when switching to aggregate mode. The rebuild must ignore a stale value
@@ -343,8 +405,8 @@ def test_table_groupby_time_column_without_time_range_is_bucketed() -> None:
     assert query["granularity"] == "order_date"
 
 
-def test_simple_having_filter_converted_by_default_but_not_where_only() -> None:
-    # Default: all SIMPLE filters convert (the behavior MCP relies on).
+def test_simple_having_filter_rejected_by_default_but_not_where_only() -> None:
+    # Default conversion must not silently turn HAVING into WHERE.
     # where_only=True: SIMPLE HAVING is dropped (matching the chart), which the
     # export uses so it doesn't filter on a clause the chart ignores.
     adhoc = [
@@ -356,9 +418,8 @@ def test_simple_having_filter_converted_by_default_but_not_where_only() -> None:
             "comparator": 5,
         }
     ]
-    assert adhoc_filters_to_query_filters(adhoc) == [
-        {"col": "count", "op": ">", "val": 5}
-    ]
+    with pytest.raises(ValueError, match="SIMPLE HAVING filters are unsupported"):
+        adhoc_filters_to_query_filters(adhoc)
     assert adhoc_filters_to_query_filters(adhoc, where_only=True) == []
 
 
@@ -388,8 +449,8 @@ def test_build_context_ignores_simple_having_filter() -> None:
 
 
 def test_big_number_trendline_sets_granularity_without_time_range() -> None:
-    # A Big Number trendline groups by its time column; granularity must be set so
-    # time_grain_sqla buckets it even when there's no active time range.
+    # Legacy Big Number relies on is_timeseries + __timestamp rather than
+    # materializing granularity_sqla as an explicit query column.
     form_data = {
         "metric": "count",
         "granularity_sqla": "ds",
@@ -398,9 +459,11 @@ def test_big_number_trendline_sets_granularity_without_time_range() -> None:
     query = build_query_context_from_form_data(
         form_data, DATASOURCE, viz_type="big_number"
     )["queries"][0]
-    assert query["columns"] == ["ds"]
+    assert query["columns"] == []
+    assert query["is_timeseries"] is True
     assert query["granularity"] == "ds"
     assert query["extras"]["time_grain_sqla"] == "P1M"
+    assert query["post_processing"][0]["options"]["index"] == ["__timestamp"]
 
 
 def test_time_range_falls_back_to_since_until() -> None:
@@ -408,6 +471,44 @@ def test_time_range_falls_back_to_since_until() -> None:
     form_data = {"metrics": ["count"], "since": "2020-01-01", "until": "2020-12-31"}
     query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
     assert query["time_range"] == "2020-01-01 : 2020-12-31"
+
+
+def test_table_inherit_offset_requires_an_inherited_value() -> None:
+    base = {
+        "metrics": ["count"],
+        "groupby": ["region"],
+        "time_compare": ["inherit"],
+        "comparison_type": "values",
+    }
+    without_value = build_query_context_from_form_data(
+        base, DATASOURCE, viz_type="table"
+    )["queries"][0]
+    with_value = build_query_context_from_form_data(
+        {**base, "extra_form_data": {"time_compare": "1 year ago"}},
+        DATASOURCE,
+        viz_type="table",
+    )["queries"][0]
+
+    assert without_value["time_offsets"] == []
+    assert with_value["time_offsets"] == ["1 year ago"]
+
+
+@pytest.mark.parametrize("clause", [None, "where", "Where"])
+def test_legacy_simple_filter_where_clause_is_normalized(clause: str | None) -> None:
+    filters = adhoc_filters_to_query_filters(
+        [
+            {
+                "expressionType": "SIMPLE",
+                "clause": clause,
+                "subject": "region",
+                "operator": "==",
+                "comparator": "EMEA",
+            }
+        ],
+        where_only=True,
+    )
+
+    assert filters == [{"col": "region", "op": "==", "val": "EMEA"}]
 
 
 def test_raw_mode_ignores_stale_metrics_and_groupby() -> None:
@@ -593,3 +694,421 @@ def test_non_pie_carries_no_post_processing() -> None:
         "queries"
     ][0]
     assert "post_processing" not in query
+
+
+def test_mixed_secondary_sort_direction_ignores_primary_override() -> None:
+    """Query B owns its top-N direction even when the caller overrides A."""
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+
+    queries = build_query_objects_from_form_data(
+        {
+            "viz_type": "mixed_timeseries",
+            "x_axis": "ds",
+            "metrics": ["revenue"],
+            "metrics_b": ["cost"],
+            "groupby_b": ["region"],
+            "order_desc": True,
+            "order_desc_b": False,
+            "series_limit_b": 1,
+        },
+        order_desc=True,
+    )
+    assert queries[0]["order_desc"] is True
+    assert queries[1]["order_desc"] is False
+    assert queries[1]["series_limit"] == 1
+
+
+def test_big_number_native_axis_pivot_references_selected_column() -> None:
+    """Native axes must use the same label in SELECT and post-processing."""
+    context = build_query_context_from_form_data(
+        {
+            "viz_type": "big_number",
+            "x_axis": {"column_name": "ds"},
+            "granularity_sqla": "ds",
+            "metric": "revenue",
+        },
+        DATASOURCE,
+    )
+    query = context["queries"][0]
+    assert query["columns"][0]["sqlExpression"] == "ds"
+    assert query["columns"][0]["isColumnReference"] is True
+    assert query["granularity"] == "ds"
+    pivot = next(p for p in query["post_processing"] if p["operation"] == "pivot")
+    assert pivot["options"]["index"] == ["ds"]
+
+
+def test_candlestick_fallback_selects_all_ohlc_metrics() -> None:
+    """Saved Candlestick controls participate in the shared metric extractor."""
+    context = build_query_context_from_form_data(
+        {
+            "viz_type": "candlestick",
+            "open": "opening",
+            "close": "closing",
+            "high": "highest",
+            "low": "lowest",
+        },
+        DATASOURCE,
+    )
+    assert context["queries"][0]["metrics"] == [
+        "opening",
+        "closing",
+        "highest",
+        "lowest",
+    ]
+
+
+def test_unused_query_builders_are_removed() -> None:
+    """Only the shared query adapter remains available for future fixes."""
+    import superset.common.form_data_query_context as common
+    import superset.mcp_service.chart.chart_helpers as helpers
+
+    assert not hasattr(common, "_columns_and_metrics")
+    for name in (
+        "with_x_axis_column",
+        "build_mixed_timeseries_secondary",
+        "_DECK_TIMESERIES_VIZ_TYPES",
+    ):
+        assert not hasattr(helpers, name)
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize(
+    "page_size,row_limit,expected",
+    [
+        (0, 2, 2),
+        (None, 2, 2),
+        (1, 2, 1),
+        (10, 2, 2),
+        (10, 0, 10),
+        (0, 0, 0),
+    ],
+    ids=[
+        "zero-page",
+        "missing-page",
+        "smaller-page",
+        "larger-page",
+        "page-only",
+        "defaults",
+    ],
+)
+def test_table_pagination_respects_explicit_limit_without_positive_page_size(
+    viz_type: str,
+    page_size: int | None,
+    row_limit: int,
+    expected: int,
+) -> None:
+    """An unset pagination size cannot erase a caller's compile or preview cap."""
+    query = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": page_size,
+            "row_limit": row_limit,
+        },
+        DATASOURCE,
+    )["queries"][0]
+    assert query["row_limit"] == expected
+    assert query["row_offset"] == 0
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize("page_size,expected", [(0, 2), (10, 2), (1, 1)])
+def test_table_pagination_keeps_query_builder_caller_cap(
+    viz_type: str, page_size: int, expected: int
+) -> None:
+    """The explicit compile cap takes precedence over the saved chart row limit."""
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+
+    query = build_query_objects_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": page_size,
+            "row_limit": 1000,
+        },
+        row_limit=2,
+    )[0]
+    assert query["row_limit"] == expected
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize(
+    "result_format,expected_queries",
+    [("json", 3), ("csv", 2), ("xlsx", 2)],
+)
+def test_table_file_export_skips_summary_but_keeps_percent_denominator(
+    viz_type: str, result_format: str, expected_queries: int
+) -> None:
+    """A CSV or Excel export drops the summary query but keeps the all-records
+    query, which is the denominator of the percent metrics."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "percent_metric_calculation": "all_records",
+            "show_totals": True,
+            "result_format": result_format,
+        },
+        DATASOURCE,
+    )["queries"]
+    assert len(queries) == expected_queries
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize("result_format", ["csv", "xlsx"])
+def test_table_file_export_skips_the_summary_query(
+    viz_type: str, result_format: str
+) -> None:
+    """Show summary alone adds a totals query for json, but not for a file."""
+    form_data = {
+        "viz_type": viz_type,
+        "query_mode": "aggregate",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "show_totals": True,
+    }
+
+    display = build_query_context_from_form_data(
+        {**form_data, "result_format": "json"}, DATASOURCE
+    )["queries"]
+    export = build_query_context_from_form_data(
+        {**form_data, "result_format": result_format}, DATASOURCE
+    )["queries"]
+
+    assert len(display) == 2
+    assert len(export) == 1
+
+
+@pytest.mark.parametrize(
+    "axis",
+    [
+        {"column_name": "ds"},
+        {"expressionType": "SQL", "sqlExpression": "ds", "label": "ds"},
+    ],
+)
+def test_big_number_saved_axis_keeps_monthly_range_binding(
+    axis: dict[str, str],
+) -> None:
+    """Native saved axes retain the same temporal contract as physical strings."""
+    form_data = {
+        "viz_type": "big_number",
+        "granularity_sqla": "ds",
+        "time_grain_sqla": "P1M",
+        "time_range": "2026-01-01 : 2026-02-01",
+        "metric": "revenue",
+    }
+    query = build_query_context_from_form_data(
+        {**form_data, "x_axis": axis}, DATASOURCE
+    )["queries"][0]
+    assert query["granularity"] == "ds"
+    assert query["extras"]["time_grain_sqla"] == "P1M"
+    assert query["time_range"] == form_data["time_range"]
+    assert query["columns"][0]["sqlExpression"] == "ds"
+    assert query["columns"][0]["timeGrain"] == "P1M"
+    pivot = next(p for p in query["post_processing"] if p["operation"] == "pivot")
+    assert pivot["options"]["index"] == ["ds"]
+
+
+@pytest.mark.parametrize("viz_type", ["pivot_table_v2", "ag-grid-pivot-table"])
+def test_temporal_lookup_non_mapping_on_pivot_siblings(viz_type: str) -> None:
+    """Sibling pivot adapters ignore malformed temporal metadata like Sunburst."""
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+
+    [query] = build_query_objects_from_form_data(
+        {
+            "viz_type": viz_type,
+            "groupbyRows": ["ts"],
+            "groupbyColumns": [],
+            "groupby": ["ts"],
+            "metrics": ["count"],
+            "time_grain_sqla": "P1M",
+            "temporal_columns_lookup": ["ts"],
+        }
+    )
+    assert query["columns"] == ["ts"]
+
+
+@pytest.mark.parametrize("entry_point", ["common", "mcp-normalizer", "legacy-to-adhoc"])
+def test_temporal_drill_grain_survives_adhoc_adapters(entry_point: str) -> None:
+    """A modal filter retains its grain through every server filter adapter."""
+    from superset.utils.core import (
+        simple_filter_to_adhoc,
+        split_adhoc_filters_into_base_filters,
+    )
+
+    expected: QueryObjectFilterClause = {
+        "col": "ts",
+        "op": "==",
+        "val": 1785542400000,
+        "grain": "P1M",
+    }
+    adhoc = {
+        "expressionType": "SIMPLE",
+        "clause": "WHERE",
+        "subject": "ts",
+        "operator": "==",
+        "comparator": 1785542400000,
+        "timeGrain": "P1M",
+    }
+    if entry_point == "common":
+        assert adhoc_filters_to_query_filters([adhoc]) == [expected]
+    elif entry_point == "mcp-normalizer":
+        form_data = {"adhoc_filters": [adhoc]}
+        split_adhoc_filters_into_base_filters(form_data)
+        assert form_data["filters"] == [expected]
+    else:
+        assert simple_filter_to_adhoc(expected)["timeGrain"] == "P1M"
+
+
+@pytest.mark.parametrize(
+    "metadata", [{}, {"temporal_columns_lookup": None}, {"temporal_columns_lookup": {}}]
+)
+@pytest.mark.parametrize("entrypoint", ["shared", "export", "mcp"])
+def test_legacy_sunburst_dashboard_grain_without_lookup(
+    metadata: dict[str, object], entrypoint: str, mocker: MockerFixture
+) -> None:
+    """Unknown temporal metadata preserves the semantic mapper's grain fallback."""
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+    from superset.mcp_service.chart.chart_helpers import (
+        build_query_dicts_from_form_data,
+    )
+
+    form_data = {
+        "viz_type": "sunburst_v2",
+        "columns": ["order_date", "category"],
+        "metric": "total_sales",
+        "time_grain_sqla": "P1M",
+        **metadata,
+    }
+    if entrypoint == "export":
+        [query] = build_query_context_from_form_data(
+            form_data, {"id": 7, "type": "semantic_view"}
+        )["queries"]
+    elif entrypoint == "mcp":
+        mocker.patch(
+            "superset.mcp_service.chart.chart_helpers.resolve_datasource_engine",
+            return_value=None,
+        )
+        [query] = build_query_dicts_from_form_data(
+            {**form_data, "time_grain_sqla": "P1D"},
+            7,
+            "semantic_view",
+            extra_form_data={"time_grain_sqla": "P1M"},
+        )
+    else:
+        [query] = build_query_objects_from_form_data(form_data)
+    assert query["columns"] == ["order_date", "category"]
+    if metadata.get("temporal_columns_lookup") is None:
+        assert query.get("extras", {}).get("time_grain_sqla") == "P1M"
+    else:
+        assert "time_grain_sqla" not in query.get("extras", {})
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_paged_row_limit_percentages_request_the_window_totals(viz_type: str) -> None:
+    """A paged table's "Row limit" percentages are shares of the row-limit
+    window, so the page declares that window and a window-totals query follows
+    it in the slot the all-records query would use; the summary row keeps its
+    own denominator."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "show_totals": True,
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, rowcount, window, summary = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 100
+    assert rowcount["is_rowcount"] is True
+    assert window["is_window_totals"] is True
+    assert (window["row_limit"], window["row_offset"]) == (100, 0)
+    assert window["post_processing"] == []
+    assert window["columns"] == page["columns"]
+    assert window["orderby"] == page["orderby"]
+    assert "window_row_limit" not in summary["post_processing"][0]["options"]
+
+
+@pytest.mark.parametrize("row_limit", [0, None], ids=["zero", "unset"])
+def test_paged_percentages_without_a_row_limit_still_declare_the_window(
+    row_limit: int | None,
+) -> None:
+    """Without a row limit the pages are still cut from the effective limit,
+    so the page declares a window of 0 (resolved by the server, which then
+    sets the page's window to match) rather than dividing by itself."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": row_limit,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, _rowcount, window = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 0
+    assert window["is_window_totals"] is True
+    assert window["row_limit"] == 0
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {"server_pagination": False},
+        {"percent_metric_calculation": "all_records"},
+        {"result_format": "csv"},
+        {"percent_metrics": []},
+    ],
+    ids=["unpaged", "all-records", "download", "no-percent"],
+)
+def test_window_totals_only_for_paged_row_limit_percentages(
+    form_data: dict[str, Any],
+) -> None:
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+            **form_data,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    assert not any(query.get("is_window_totals") for query in queries)
+    for query in queries:
+        for rule in query.get("post_processing") or []:
+            assert "window_row_limit" not in (rule.get("options") or {})

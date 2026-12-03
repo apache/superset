@@ -44,6 +44,7 @@ from superset.models.slice import Slice
 from superset.reports.types import ReportScheduleExtra
 from superset.subjects.models import report_schedule_editors, Subject
 from superset.tasks.cron_util import get_cron_description
+from superset.utils import json
 from superset.utils.backports import StrEnum
 from superset.utils.core import MediumText
 
@@ -69,6 +70,7 @@ class ReportRecipientType(StrEnum):
     SLACK = "Slack"
     SLACKV2 = "SlackV2"
     WEBHOOK = "Webhook"
+    TEAMS = "Teams"
 
 
 class ReportState(StrEnum):
@@ -86,11 +88,36 @@ class ReportDataFormat(StrEnum):
     CSV = "CSV"
     XLSX = "XLSX"
     TEXT = "TEXT"
+    # (Alerts only) Deliver the notification without any attachment
+    NONE = "NONE"
 
     @classmethod
     def tabular(cls: type["ReportDataFormat"]) -> set["ReportDataFormat"]:
         """Formats produced from tabular chart data via the chart export path."""
         return {cls.CSV, cls.XLSX}
+
+
+class ReportConfigKey(StrEnum):
+    """
+    Keys of the global Alerts & Reports configuration stored in ``key_value``.
+
+    A missing key in the stored settings document means "not configured",
+    in which case the effective value falls back to the application config or
+    feature flag (see ``ReportConfigDAO.get_effective_config``).
+    """
+
+    # Migrated from the ``ALERTS_ATTACH_REPORTS`` FF.
+    ALERTS_ATTACH_REPORTS = "alerts_attach_reports"
+    # Migrated from the ``DATE_FORMAT_IN_EMAIL_SUBJECT`` FF.
+    DATE_FORMAT_IN_EMAIL_SUBJECT = "date_format_in_email_subject"
+    # Migrated from ``ALERT_MINIMUM_INTERVAL`` (seconds).
+    ALERT_MINIMUM_INTERVAL = "alert_minimum_interval"
+    # Migrated from ``REPORT_MINIMUM_INTERVAL`` (seconds).
+    REPORT_MINIMUM_INTERVAL = "report_minimum_interval"
+    # Only e-mail addresses belonging to existing users are accepted as recipients.
+    LIMIT_RECIPIENTS_TO_USERS = "limit_recipients_to_users"
+    # Allow-list of e-mail domains accepted as recipients (empty = any domain).
+    ALLOWED_EMAIL_DOMAINS = "allowed_email_domains"
 
 
 class ReportCreationMethod(StrEnum):
@@ -141,6 +168,26 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         secondary=report_schedule_editors,
         passive_deletes=True,
     )
+
+    # (Alerts/Reports) User whose credentials (RBAC, database OAuth2 tokens) are
+    # used when rendering the content. When both the type and user are NULL,
+    # the legacy ``ALERT_REPORTS_EXECUTORS`` resolution is used. Only honored when the
+    # ``ALERT_REPORT_DYNAMIC_EXECUTOR`` feature flag is enabled.
+    # The type survives user deletion, so a deleted fixed user cannot become
+    # an unset legacy executor.
+    run_as_type = Column(String(50), nullable=True)
+    run_as_fk = Column(
+        Integer, ForeignKey("ab_user.id", ondelete="SET NULL"), nullable=True
+    )
+    run_as = relationship("User", foreign_keys=[run_as_fk])
+
+    # (Alerts) User whose credentials are used when running the alert condition
+    # SQL query. NULL falls back to ``run_as`` and then to the legacy resolution.
+    run_alert_query_as_type = Column(String(50), nullable=True)
+    run_alert_query_as_fk = Column(
+        Integer, ForeignKey("ab_user.id", ondelete="SET NULL"), nullable=True
+    )
+    run_alert_query_as = relationship("User", foreign_keys=[run_alert_query_as_fk])
 
     # (Alerts) Stamped last observations
     last_eval_dttm = Column(DateTime)
@@ -237,10 +284,41 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
                 if filter_warning:
                     warnings.append(filter_warning)
                 params = {**params, **filter_config}
-        # hack(hughhh): workaround for escaping prison not handling quotes right
-        decoded = rison.dumps(params)
-        decoded = decoded.replace("'", "%27")
-        return decoded, warnings
+            warnings.extend(self._missing_native_filter_warnings(native_filters))
+        # The value is URL-encoded exactly once when the permalink redirect
+        # builds the dashboard URL, so it must stay raw rison here.
+        return rison.dumps(params), warnings
+
+    def _missing_native_filter_warnings(self, native_filters: Any) -> list[str]:
+        """
+        Warn about filters whose id no longer exists on the live dashboard.
+
+        A filter deleted after the report was saved would otherwise be dropped
+        from the rendered dashboard without any trace in the execution log.
+        Anything that cannot be read (no dashboard, malformed metadata) yields
+        no warnings rather than failing the run.
+        """
+        dashboard = getattr(self, "dashboard", None)
+        if dashboard is None or not isinstance(native_filters, list):
+            return []
+        try:
+            metadata = json.loads(dashboard.json_metadata or "{}")
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(metadata, dict):
+            return []
+        configuration = metadata.get("native_filter_configuration") or []
+        if not isinstance(configuration, list):
+            return []
+        live_ids = {f.get("id") for f in configuration if isinstance(f, dict)}
+        return [
+            f"Native filter {native_filter_id} no longer exists on the dashboard; "
+            "the report is sent without it"
+            for native_filter in native_filters
+            if isinstance(native_filter, dict)
+            and (native_filter_id := native_filter.get("nativeFilterId")) is not None
+            and native_filter_id not in live_ids
+        ]
 
     def _generate_native_filter(
         self,

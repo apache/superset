@@ -44,8 +44,7 @@ Common pre-commit failures:
 ### Testing Strategy Migration
 - **Prefer unit tests** over integration tests
 - **Prefer integration tests** over end-to-end tests
-- **Use Playwright for E2E tests** - Migrating from Cypress
-- **Cypress is deprecated** - Will be removed once migration is completed
+- **Use Playwright for E2E tests** - Cypress has been removed
 - **Use Jest + React Testing Library** for component testing
 - **Use `test()` instead of `describe()`** - Follow [avoid nesting when testing](https://kentcdodds.com/blog/avoid-nesting-when-youre-testing) principles
 
@@ -95,6 +94,14 @@ Automated scanners (LLM-based code scanners, static analyzers, dependency tools)
 2. The principal the finding assumes the attacker holds (Public, Gamma, sql_lab, Alpha, Admin, Embedded guest token, or a custom role with explicit capability grants).
 
 Findings that cannot identify both should be filed as questions, not vulnerabilities. This requirement exists to ensure every reported issue is testable against the published security model and to keep speculative or pattern-match-only reports out of the triage queue.
+
+## Hold Labels for Sensitive Paths
+
+A PR touching certain paths is automatically tagged with a `hold:audit-*` label and blocked from merging until a reviewer removes it: `check-hold-label` (`no-hold-label.yml`) is a required status check in `.asf.yaml`, and it fails while any `hold:*` label is present.
+
+The labels, the paths that trigger each one, and what to check before removing it are kept in one place, the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page (raw markdown: `https://raw.githubusercontent.com/wiki/apache/superset/Audit-Hold-Paths.md`). `wiki-labeler.yml` reads that page, so it is always what CI enforces. Read the section for a label before acting on a PR that carries it.
+
+Removing the label is an explicit acknowledgment that the specific risk described there was checked and is either not present or has been addressed - not a formality to clear once the rest of the review looks fine.
 
 ## Key Directories
 
@@ -201,18 +208,14 @@ The Developer Portal auto-generates MDX documentation from Storybook stories. **
 # Frontend
 npm run test                           # All tests
 npm run test -- filename.test.tsx     # Single file
+JEST_MAX_WORKERS=2 npm run test -- filename.test.tsx  # Cap workers on a shared machine
 
-# E2E Tests (Playwright - NEW)
+# E2E Tests (Playwright)
 npm run playwright:test                # All Playwright tests
 npm run playwright:ui                  # Interactive UI mode
 npm run playwright:headed              # See browser during tests
 npx playwright test tests/auth/login.spec.ts  # Single file
 npm run playwright:debug tests/auth/login.spec.ts  # Debug specific file
-
-# E2E Tests (Cypress - DEPRECATED)
-cd superset-frontend/cypress-base
-npm run cypress-run-chrome             # All Cypress tests (headless)
-npm run cypress-debug                  # Interactive Cypress UI
 
 # Backend  
 pytest                                 # All tests
@@ -253,6 +256,7 @@ curl -f http://localhost:8088/health || echo "❌ Setup required - see https://s
    - Format: `type(scope): description`
    - Example: `fix(dashboard): load charts correctly`
    - Types: `fix`, `feat`, `docs`, `style`, `refactor`, `perf`, `test`, `chore`
+4. **Follow guideline on AI-assisted PRs**: Understands expectations from reviewers for AI-assisted PRs in `docs/developer_docs/contributing/ai-pr-guideline.md`.
 
 **Important**: Always reference the actual template file at `.github/PULL_REQUEST_TEMPLATE.md` instead of using cached content, as the template may be updated over time.
 

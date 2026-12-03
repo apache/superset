@@ -49,7 +49,7 @@ import { VerticalBarProps } from './types';
 import Header from './Header';
 import FilterControls from './FilterControls/FilterControls';
 import CrossFiltersVertical from './CrossFilters/Vertical';
-import crossFiltersSelector from './CrossFilters/selectors';
+import { crossFiltersSelector } from './CrossFilters/selectors';
 import UrlFiltersVertical from './UrlFilters/Vertical';
 
 enum SectionType {
@@ -159,18 +159,22 @@ export const FilterBarScrollContext = createContext(false);
 const VerticalFilterBar: FC<VerticalBarProps> = ({
   actions,
   canEdit,
+  clearAllTriggers,
   dataMaskSelected,
   filtersOpen,
   filterValues,
   chartCustomizationValues,
   height,
   isInitialized,
+  onClearAllComplete,
   offset,
   onSelectionChange,
   onPendingCustomizationDataMaskChange,
   toggleFiltersBar,
   width,
   mobileMode,
+  cascadeClearTriggers,
+  onCascadeClearComplete,
 }) => {
   const theme = useTheme();
   const [isScrolling, setIsScrolling] = useState(false);
@@ -261,13 +265,17 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
     return hasFiltersOrCustomizations ? (
       <FilterControlsWrapper bounded={embedded}>
         <FilterControls
+          clearAllTriggers={clearAllTriggers}
           dataMaskSelected={dataMaskSelected}
+          onClearAllComplete={onClearAllComplete}
           onFilterSelectionChange={onSelectionChange}
           onPendingCustomizationDataMaskChange={
             onPendingCustomizationDataMaskChange
           }
           chartCustomizationValues={chartCustomizationValues}
           hideHeader={hasOnlyOneSectionType}
+          cascadeClearTriggers={cascadeClearTriggers}
+          onCascadeClearComplete={onCascadeClearComplete}
         />
       </FilterControlsWrapper>
     ) : (
@@ -287,13 +295,17 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
     );
   }, [
     canEdit,
+    clearAllTriggers,
     dataMaskSelected,
     embedded,
     filterValues.length,
+    onClearAllComplete,
     onSelectionChange,
     onPendingCustomizationDataMaskChange,
     chartCustomizationValues,
     hasOnlyOneSectionType,
+    cascadeClearTriggers,
+    onCascadeClearComplete,
   ]);
 
   return (

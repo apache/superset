@@ -24,6 +24,8 @@ import {
   type SupersetTheme,
 } from '@apache-superset/core/theme';
 import { ObjectFormattingEnum } from '@superset-ui/chart-controls';
+import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
+import { ValueGetterParams } from '@superset-ui/core/components/ThemedAgGridReact';
 import tinycolor from 'tinycolor2';
 import { createElement, type ComponentProps, ReactNode } from 'react';
 import { useColDefs } from '../../src/utils/useColDefs';
@@ -169,6 +171,46 @@ test('boolean columns use agCheckboxCellRenderer', () => {
   expect(colDef.cellDataType).toBe('boolean');
 });
 
+test('uses columnWidth as minWidth and falls back to 100 when auto', () => {
+  const wideCol = makeColumn({
+    key: 'name',
+    label: 'Name',
+    config: { columnWidth: 400 },
+  });
+  const autoCol = makeColumn({
+    key: 'city',
+    label: 'City',
+    config: {},
+  });
+
+  const { result, rerender } = renderHook(
+    ({ columns }) =>
+      useColDefs({
+        ...defaultProps,
+        columns,
+        data: [{ name: 'Alice', city: 'Paris' }],
+      }),
+    {
+      wrapper: defaultThemeWrapper,
+      initialProps: { columns: [wideCol, autoCol] },
+    },
+  );
+
+  expect(result.current.map(col => [col.field, col.minWidth])).toEqual([
+    ['name', 400],
+    ['city', 100],
+  ]);
+
+  rerender({
+    columns: [makeColumn({ key: 'name', label: 'Name', config: {} }), autoCol],
+  });
+
+  expect(result.current.map(col => [col.field, col.minWidth])).toEqual([
+    ['name', 100],
+    ['city', 100],
+  ]);
+});
+
 test('string columns use custom TextCellRenderer', () => {
   const stringCol = makeColumn({
     key: 'name',
@@ -213,6 +255,74 @@ test('numeric columns use custom NumericCellRenderer', () => {
   const colDef = result.current[0];
   expect(colDef.cellRenderer).toBeInstanceOf(Function);
   expect(colDef.cellDataType).toBe('number');
+});
+
+test('percent metric filters on the value shown by its format', () => {
+  const percentCol = makeColumn({
+    key: '%share',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isPercentMetric: true,
+    formatter: getNumberFormatter(NumberFormats.PERCENT_3_POINT),
+  });
+  const adaptiveCol = makeColumn({
+    key: '%ratio',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isPercentMetric: true,
+    formatter: getNumberFormatter(NumberFormats.SMART_NUMBER),
+  });
+  const data = { '%share': 0.25, '%ratio': 0.25 };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        columns: [percentCol, adaptiveCol],
+        data: [data],
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const filterValue = (index: number) => {
+    const colDef = result.current[index];
+    const getter = colDef.filterValueGetter as (
+      params: ValueGetterParams,
+    ) => unknown;
+    return getter({ data, colDef } as unknown as ValueGetterParams);
+  };
+  expect(filterValue(0)).toBe(25);
+  expect(filterValue(1)).toBe(0.25);
+});
+
+test('percent metric Main comparison column filters on its row value', () => {
+  const mainCol = makeColumn({
+    key: 'Main %share',
+    label: 'Main',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isPercentMetric: true,
+    formatter: getNumberFormatter(NumberFormats.PERCENT_3_POINT),
+  });
+  const data = { 'Main %share': 0.25 };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        columns: [mainCol],
+        data: [data],
+        isUsingTimeComparison: true,
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const colDef = result.current[0];
+  const getter = colDef.filterValueGetter as (
+    params: ValueGetterParams,
+  ) => unknown;
+  expect(colDef.field).toBe('%share');
+  expect(getter({ data, colDef } as unknown as ValueGetterParams)).toBe(25);
 });
 
 test('temporal columns use custom TextCellRenderer', () => {

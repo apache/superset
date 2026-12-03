@@ -142,6 +142,7 @@ def test_column_type_recognition() -> None:
         "INTEGER",
         "BIGINT",
         "SMALLINT",
+        "TINYINT",
         # DuckDB-specific unsigned types
         "HUGEINT",
         "UBIGINT",
@@ -158,11 +159,150 @@ def test_column_type_recognition() -> None:
             f"got {col_spec.generic_type}"
         )
 
-    # Test that TINYINT (non-unsigned) is also recognized
-    # Note: TINYINT is not in the default mappings, but should be handled
-    col_spec = DuckDBEngineSpec.get_column_spec("TINYINT")
-    # TINYINT matches the pattern "^int" so it should be recognized
-    assert col_spec is None, "TINYINT doesn't match any patterns"
+
+def test_motherduck_impersonation(mocker: MockerFixture) -> None:
+    """
+    Test ``impersonate_user`` embeds the username in the md: path.
+
+    The hook lives on DuckDBEngineSpec because engine spec resolution is by
+    backend name, so md: databases resolve to the DuckDB spec.
+    """
+    from sqlalchemy.engine.url import URL
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    database = mocker.MagicMock()
+
+    url = URL.create("duckdb", database="md:my_db", query={"motherduck_token": "abc"})
+    url, engine_kwargs = DuckDBEngineSpec.impersonate_user(
+        database=database,
+        username="alice",
+        user_token=None,
+        url=url,
+        engine_kwargs={},
+    )
+    assert url.database == "md:my_db?session_name=alice"
+    assert url.username is None
+    assert url.query["motherduck_token"] == "abc"  # noqa: S105
+    assert engine_kwargs == {}
+
+
+def test_duckdb_local_impersonation_is_a_noop(mocker: MockerFixture) -> None:
+    """
+    Test ``impersonate_user`` leaves local DuckDB URLs alone.
+
+    The base implementation puts the username in the URL, which duckdb-engine
+    forwards as a ``connect()`` kwarg that duckdb rejects.
+    """
+    from sqlalchemy.engine.url import URL
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    database = mocker.MagicMock()
+
+    url = URL.create("duckdb", database="/path/to/duck.db")
+    url, _ = DuckDBEngineSpec.impersonate_user(
+        database=database,
+        username="alice",
+        user_token=None,
+        url=url,
+        engine_kwargs={},
+    )
+    assert url == URL.create("duckdb", database="/path/to/duck.db")
+
+
+def test_duckdb_impersonation_drops_configured_username(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test ``impersonate_user`` drops a username configured in the URI.
+
+    duckdb-engine forwards it as a ``connect()`` kwarg that duckdb rejects.
+    """
+    from sqlalchemy.engine.url import URL
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    database = mocker.MagicMock()
+
+    for db in ["md:my_db", "/path/to/duck.db"]:
+        url, _ = DuckDBEngineSpec.impersonate_user(
+            database=database,
+            username="alice",
+            user_token=None,
+            url=URL.create("duckdb", username="configured", database=db),
+            engine_kwargs={},
+        )
+        assert url.username is None
+
+
+def test_motherduck_impersonation_escapes_structural_characters(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test ``impersonate_user`` escapes characters that would inject parameters.
+    """
+    from sqlalchemy.engine.url import URL
+
+    from superset.db_engine_specs.duckdb import MotherDuckEngineSpec
+
+    database = mocker.MagicMock()
+
+    url = URL.create("duckdb", database="md:my_db?attach_mode=single")
+    url, _ = MotherDuckEngineSpec.impersonate_user(  # inherited from DuckDBEngineSpec
+        database=database,
+        username="a&host=evil",
+        user_token=None,
+        url=url,
+        engine_kwargs={},
+    )
+    assert url.database == "md:my_db?attach_mode=single&session_name=a%26host%3Devil"
+
+
+def test_motherduck_impersonation_replaces_configured_session_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test ``impersonate_user`` replaces a session_name configured in the path.
+    """
+    from sqlalchemy.engine.url import URL
+
+    from superset.db_engine_specs.duckdb import MotherDuckEngineSpec
+
+    database = mocker.MagicMock()
+
+    url = URL.create(
+        "duckdb", database="md:my_db?session_name=fixed&attach_mode=single"
+    )
+    url, _ = MotherDuckEngineSpec.impersonate_user(
+        database=database,
+        username="alice",
+        user_token=None,
+        url=url,
+        engine_kwargs={},
+    )
+    assert url.database == "md:my_db?attach_mode=single&session_name=alice"
+
+
+def test_motherduck_impersonation_without_username(mocker: MockerFixture) -> None:
+    """
+    Test ``impersonate_user`` leaves the URL alone when there is no username.
+    """
+    from sqlalchemy.engine.url import URL
+
+    from superset.db_engine_specs.duckdb import MotherDuckEngineSpec
+
+    database = mocker.MagicMock()
+
+    url = URL.create("duckdb", database="md:my_db")
+    url, _ = MotherDuckEngineSpec.impersonate_user(
+        database=database,
+        username=None,
+        user_token=None,
+        url=url,
+        engine_kwargs={},
+    )
+    assert url == URL.create("duckdb", database="md:my_db")
 
 
 def test_fetch_data_preserves_cursor_description(mocker: MockerFixture) -> None:
@@ -170,7 +310,7 @@ def test_fetch_data_preserves_cursor_description(mocker: MockerFixture) -> None:
     DuckDBEngineSpec previously overrode fetch_data to capture and restore
     cursor.description around fetchall(), working around a duckdb-engine bug
     that no longer reproduces at current pinned versions (duckdb-engine
-    0.17.0, duckdb 1.5.5). Confirm the inherited base fetch_data still works
+    0.17.0, duckdb 1.5.5 and 2.0.0). Confirm the inherited base fetch_data still works
     correctly against a real cursor now that the override is gone.
     """
     from sqlalchemy import create_engine
@@ -217,8 +357,7 @@ def test_extended_aggregation_func_median_stddev_var_compiles() -> None:
 
 
 def test_extended_aggregation_func_median_stddev_var_executes() -> None:
-    """
-    MEDIAN/STDDEV_SAMP/VAR_SAMP execute against a live in-process DuckDB
+    """MEDIAN/STDDEV_SAMP/VAR_SAMP execute against a live in-process DuckDB
     instance and return values matching Python's `statistics` module
     (sample standard deviation/variance) for the same input.
     """
@@ -250,3 +389,147 @@ def test_extended_aggregation_func_median_stddev_var_executes() -> None:
             query = select(func(literal_column("sales"))).select_from(text("t"))
             result = conn.execute(query).scalar()
             assert result == pytest.approx(expected_value)
+
+
+def test_register_engine_events_disables_backslash_escaping() -> None:
+    """
+    The duckdb dialect inherits ``_backslash_escapes = True`` from the
+    psycopg2 PostgreSQL dialect and never probes a live connection to correct
+    it, so string literals compiled with ``literal_binds`` double every
+    backslash. A filter value like ``name\\email`` then matches zero rows
+    (#38453). DuckDB has no escape character; the flag must be off.
+    """
+    from sqlalchemy import create_engine
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    DuckDBEngineSpec.register_engine_events(engine)
+
+    assert engine.dialect._backslash_escapes is False
+
+
+def test_backslash_filter_value_compiles_verbatim_and_matches() -> None:
+    """
+    End-to-end: a string filter value containing a backslash compiles to a
+    literal that a live in-process DuckDB instance reads back as the original
+    value — the exact scenario of #38453.
+    """
+    from sqlalchemy import column, create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    DuckDBEngineSpec.register_engine_events(engine)
+
+    value = "name\\email"
+    expr = column("columnA").in_([value])
+    compiled = str(expr.compile(engine, compile_kwargs={"literal_binds": True}))
+
+    # verbatim single backslash inside the literal, not an escaped pair
+    assert "'name\\email'" in compiled
+
+    with engine.connect() as conn:
+        conn.execute(text("CREATE TABLE t (columnA VARCHAR)"))
+        conn.execute(
+            text("INSERT INTO t VALUES (:v), (:o)"),
+            [{"v": value, "o": "other"}],
+        )
+        # feed the compiled IN-list through the driver as a table function so
+        # the literal SQL text itself (not a bound parameter) is exercised
+        rows = conn.execute(
+            text(
+                # IN-list text comes from SQLAlchemy's literal compiler
+                f"SELECT * FROM t WHERE columnA IN {compiled[compiled.index('(') :]}"  # noqa: S608
+            )
+        ).fetchall()
+        assert [row[0] for row in rows] == [value]
+
+
+def test_where_in_jinja_backslash_preserved_on_fresh_dialect() -> None:
+    """A DuckDB virtual dataset using the ``where_in`` Jinja filter must not
+    double backslashes. The Jinja helpers compile against
+    ``Database.get_dialect()`` — a fresh dialect instance where
+    ``_backslash_escapes`` is back to ``True`` — so the shared normalizer in
+    ``jinja_context`` has to cover DuckDB too, not just PostgreSQL (#38453).
+    """
+    from duckdb_engine import Dialect as DuckDBDialect
+
+    from superset.jinja_context import WhereInMacro
+
+    where_in = WhereInMacro(DuckDBDialect())
+    assert where_in([r"C:\Users"]) == r"('C:\Users')"
+    assert where_in(["name\\email"]) == r"('name\email')"
+
+
+def test_extra_cache_escape_value_backslash_preserved_on_fresh_dialect() -> None:
+    """The value-escaping path in ``ExtraCache`` uses the same fresh-dialect
+    compilation (``current_username`` / ``url_param`` / guest attributes), so
+    a backslash in a viewer-controlled macro must also round-trip verbatim.
+    """
+    from duckdb_engine import Dialect as DuckDBDialect
+
+    from superset.jinja_context import ExtraCache
+
+    cache = ExtraCache(dialect=DuckDBDialect())
+    assert cache._escape_value(r"C:\Users") == r"C:\Users"
+
+
+def test_live_reflection_and_types_roundtrip() -> None:
+    """
+    Compatibility check against the installed DuckDB (1.x or 2.x): schema,
+    table and column reflection, plus date/time, decimal and null values
+    round-tripping through a time grain and a ``convert_dttm`` filter.
+    """
+    from decimal import Decimal
+
+    from sqlalchemy import create_engine, inspect, text
+
+    from superset.constants import TimeGrain
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.connect() as conn:
+        conn.execute(text("CREATE SCHEMA s"))
+        conn.execute(
+            text(
+                "CREATE TABLE s.t (ts TIMESTAMP, d DATE, amt DECIMAL(10, 2), "
+                "name VARCHAR)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO s.t VALUES "
+                "('2024-03-15 10:30:00', '2024-03-15', 12.34, 'a'), "
+                "(NULL, NULL, NULL, NULL)"
+            )
+        )
+
+        inspector = inspect(conn)
+        assert "memory.s" in inspector.get_schema_names()
+        assert inspector.get_table_names(schema="s") == ["t"]
+        columns = {
+            col["name"]: str(col["type"])
+            for col in inspector.get_columns("t", schema="s")
+        }
+        assert columns == {
+            "ts": "TIMESTAMP",
+            "d": "DATE",
+            "amt": "NUMERIC(10, 2)",
+            "name": "VARCHAR",
+        }
+
+        month = DuckDBEngineSpec._time_grain_expressions[TimeGrain.MONTH]
+        rows = conn.execute(
+            text(f"SELECT {month.format(col='ts')}, d, amt, name FROM s.t")  # noqa: S608
+        ).fetchall()
+        assert rows == [
+            (datetime(2024, 3, 1), datetime(2024, 3, 15).date(), Decimal("12.34"), "a"),
+            (None, None, None, None),
+        ]
+
+        literal = DuckDBEngineSpec.convert_dttm("TIMESTAMP", datetime(2024, 3, 1))
+        count = conn.execute(
+            text(f"SELECT COUNT(*) FROM s.t WHERE ts >= {literal}")  # noqa: S608
+        ).scalar()
+        assert count == 1
