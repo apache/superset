@@ -54,6 +54,7 @@ def test_time_range_selection_ignores_non_string_values(invalid_value: object) -
         "DATETRUNC(DATETIME('today'), bogus) : today",
         "LASTDAY(DATETIME('today'), bogus) : today",
         "HOLIDAY('Nonexistent Holiday', DATETIME('today'))",
+        "2024-01-01T00:00:00Z : 2024-01-02",
     ],
 )
 def test_temporal_filter_range_failure_is_a_bad_request(
@@ -61,7 +62,8 @@ def test_temporal_filter_range_failure_is_a_bad_request(
 ) -> None:
     """
     A range that cannot be parsed is a bad request however it fails, whether as
-    a marshmallow ``ValidationError`` or as a bare ``ValueError``.
+    a marshmallow ``ValidationError``, a bare ``ValueError``, or a ``TypeError``
+    from comparing an offset-aware bound with an offset-naive one.
     """
     with pytest.raises(QueryObjectValidationError) as excinfo:
         get_since_until_from_temporal_filter(time_range, column="other_ds")
