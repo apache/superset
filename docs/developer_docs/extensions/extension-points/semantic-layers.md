@@ -191,12 +191,14 @@ where they are not allowed with `SemanticQueryRejectedError(INVALID_QUERY)`.
 Constructing a `DimensionSelection` outside the supplied dimension's envelope
 raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
 caller-widened grain, a forged native operand and a grain the metrics narrow
-out. From the `grain` fixture it also checks that a grained `>=` with a
-mid-bucket bound compares raw values and that grained `=` and `IN` on bucket
-starts keep exactly those buckets (a provider may instead refuse them with
-`UNSUPPORTED_QUERY`), and that declared defaults stay inside each
-dimension's grains, also when narrowed by metrics. The grain fixture's first
-bucket must hold rows after its start and before its last second (last day for a DATE member).
+out. From the `grain` fixture it also checks that a grained `>=` with a bound
+inside the first bucket returns what the same bound on the native leaf returns
+(so it compares raw values, neither dropping nor keeping the whole bucket),
+that grained `=` and `IN` on bucket starts keep exactly those buckets (a
+provider may instead refuse them with `UNSUPPORTED_QUERY`), and that declared
+defaults stay inside each dimension's grains, also when narrowed by each
+metric. The grain fixture's first bucket must hold rows on both sides of some
+point inside it, and rows after its first second (first day for a DATE member).
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`

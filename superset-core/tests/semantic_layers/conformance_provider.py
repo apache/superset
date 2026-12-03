@@ -19,7 +19,7 @@
 
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import pyarrow as pa
@@ -139,7 +139,8 @@ class QueryView(ExampleView):
         if (not query.dimensions and not query.metrics) or query.group_limit:
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
         selection: DimensionSelection
-        for selection in query.dimensions:
+        for selection in [*query.dimensions, *_filter_operands(query.filters)]:
+            # Filter operands bind too: caller-supplied capabilities grant nothing.
             catalog_selection(selection, self.get_dimensions())
         if any(m not in self.get_metrics() for m in query.metrics):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
@@ -225,6 +226,22 @@ def _predicate(expression: FilterExpression, parameters: list[object]) -> str:
     return _category_predicate(expression, parameters)
 
 
+def _filter_operands(
+    filters: set[FilterExpression] | None,
+) -> list[DimensionSelection]:
+    """Return the dimension operands of a predicate set, including OR leaves."""
+    operands: list[DimensionSelection] = []
+    expression: FilterExpression
+    for expression in filters or set():
+        leaf: Filter
+        for leaf in (
+            expression.filters if isinstance(expression, OrFilter) else {expression}
+        ):
+            if isinstance(leaf.column, DimensionSelection):
+                operands.append(leaf.column)
+    return operands
+
+
 _RANGES: dict[Operator, str] = {
     Operator.GREATER_THAN: ">",
     Operator.GREATER_THAN_OR_EQUAL: ">=",
@@ -233,13 +250,24 @@ _RANGES: dict[Operator, str] = {
 }
 
 
+# DATE text padded to the instant format, so datetime bounds compare correctly.
+_OCCURRED_INSTANT: str = "occurred || 'T00:00:00.000000'"
+
+
+def _instant(value: date) -> str:
+    """Render a date or datetime bound as sortable instant text."""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%dT%H:%M:%S.%f")
+    return value.isoformat() + "T00:00:00.000000"
+
+
 def _occurred_predicate(
     expression: Filter, selection: DimensionSelection, parameters: list[object]
 ) -> str:
     """Compare ranges on the raw day whatever the grain; grained equality by month."""
     if expression.operator in _RANGES and isinstance(expression.value, date):
-        parameters.append(expression.value.isoformat())
-        return f"occurred {_RANGES[expression.operator]} ?"
+        parameters.append(_instant(expression.value))
+        return f"{_OCCURRED_INSTANT} {_RANGES[expression.operator]} ?"
     if selection.grain == Grains.MONTH and expression.operator in {
         Operator.EQUALS,
         Operator.IN,
@@ -252,9 +280,9 @@ def _occurred_predicate(
         values: list[date] = sorted(value for value in raw if isinstance(value, date))
         if not values or len(values) != len(raw):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
-        parameters.extend(value.isoformat() for value in values)
+        parameters.extend(_instant(value) for value in values)
         placeholders: str = ", ".join("?" for _ in values)
-        return f"substr(occurred, 1, 7) || '-01' IN ({placeholders})"
+        return f"substr(occurred, 1, 7) || '-01T00:00:00.000000' IN ({placeholders})"
     raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
 
 

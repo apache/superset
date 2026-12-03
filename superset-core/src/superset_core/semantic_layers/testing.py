@@ -340,14 +340,19 @@ class SemanticProviderConformance:
         """Grained ranges compare raw values; grained equality compares buckets.
 
         Derived from the ``grain`` case, filtering its grained temporal member at
-        the grouping grain. ``range_raw`` adds ``>=`` one second (one day for
-        DATE members) before the second bucket starts: later buckets must be
-        unchanged and the first bucket must lose the rows before the bound.
-        ``equals_bucket`` and ``in_bucket`` filter on bucket starts and must keep
-        exactly those buckets. The grain fixture's first bucket must hold rows
-        after its start and before its last second (day), or the cases cannot tell
-        raw from bucket comparison. A provider that cannot render a leaf with
-        these semantics may refuse it with ``UNSUPPORTED_QUERY``.
+        the grouping grain. ``range_raw`` adds a ``>=`` bound inside the first
+        bucket. Where the member allows native selection, the bound is the first
+        candidate that splits the first bucket on the native (raw) leaf, and the
+        grained result must equal the native one: comparing bucket starts with
+        the bound drops the first bucket, truncating both sides keeps it whole.
+        Otherwise the bound is one second (one day for DATE members) after the
+        first bucket starts and that bucket must survive. Later buckets must be
+        unchanged either way. ``equals_bucket`` keeps the first bucket and
+        ``in_bucket`` a strict subset of buckets. The grain fixture's first
+        bucket must hold rows after its first second (first day) and, for the
+        native comparison, rows on both sides of some point inside it. A
+        provider that cannot render a leaf with these semantics may refuse it
+        with ``UNSUPPORTED_QUERY``.
         """
         if "grain" not in semantic_query_cases:
             pytest.skip("grain: no grain fixture")
@@ -380,17 +385,22 @@ class SemanticProviderConformance:
         if len(starts) < 2:
             pytest.skip("grained filter: grain fixture has fewer than two buckets")
         first: date = starts[0]
+        catalog: Dimension = next(
+            dimension
+            for dimension in semantic_view.get_dimensions()
+            if dimension.name == target.name
+        )
         leaf: Filter
         keep: set[date]
+        native: SemanticResult | None = None
         if semantics == "range_raw":
-            epsilon: timedelta = (
-                timedelta(days=1)
-                if pa.types.is_date(target.type)
-                else timedelta(seconds=1)
+            bound: date | None
+            bound, native = _splitting_bound(
+                semantic_view, query, expected, target, catalog, starts
             )
-            bound: date = starts[1] - epsilon
-            if bound == first:
+            if bound is None:
                 pytest.skip("grained filter: the grain is the member's precision")
+            assert bound is not None  # pytest.skip raises; narrows for type checkers
             leaf = Filter(
                 PredicateType.WHERE, target, Operator.GREATER_THAN_OR_EQUAL, bound
             )
@@ -399,15 +409,13 @@ class SemanticProviderConformance:
             leaf = Filter(PredicateType.WHERE, target, Operator.EQUALS, first)
             keep = {first}
         else:
-            leaf = Filter(
-                PredicateType.WHERE, target, Operator.IN, frozenset(starts[:2])
-            )
-            keep = set(starts[:2])
-        filtered: SemanticQuery = replace(
-            query, filters={*(query.filters or set()), leaf}
-        )
+            # Every other bucket from the second: a strict subset, never all.
+            keep = set(starts[1::2])
+            leaf = Filter(PredicateType.WHERE, target, Operator.IN, frozenset(keep))
         try:
-            actual: pa.Table = semantic_view.get_table(filtered).results
+            actual: pa.Table = semantic_view.get_table(
+                replace(query, filters={*(query.filters or set()), leaf})
+            ).results
         except SemanticQueryRejectedError as error:
             code: SemanticQueryErrorCode = error.code
             assert code == SemanticQueryErrorCode.UNSUPPORTED_QUERY, (
@@ -419,23 +427,18 @@ class SemanticProviderConformance:
         if semantics != "range_raw":
             _assert_result_equal(actual, expected.filter(pa.array(mask)))
             return
-        later: list[bool] = [
-            value != first for value in actual.column(target.name).to_pylist()
-        ]
+        values: list[date | None] = actual.column(target.name).to_pylist()
         _assert_result_equal(
-            actual.filter(pa.array(later)), expected.filter(pa.array(mask))
+            actual.filter(pa.array([value != first for value in values])),
+            expected.filter(pa.array(mask)),
         )
-        partial: pa.Table = actual.filter(pa.array([not flag for flag in later]))
-        whole: pa.Table = expected.filter(
-            pa.array([value == first for value in buckets])
+        assert first in values, (
+            "range_raw: the first bucket vanished, so the range leaf compared "
+            "bucket starts with the bound instead of raw values"
         )
-        assert partial.num_rows == 0 or any(
-            partial.column(name).to_pylist() != whole.column(name).to_pylist()
-            for name in expected.column_names
-        ), (
-            "range_raw: the first bucket came back whole, so the range leaf "
-            "compared bucket starts instead of raw values"
-        )
+        if native is not None:
+            # Equal to the raw leaf: comparing buckets would keep the whole bucket.
+            _assert_result_equal(actual, native.results)
 
     def test_grain_defaults_consistent(self, semantic_view: SemanticView) -> None:
         """Declared defaults stay inside each member's grains, also when narrowed.
@@ -764,6 +767,75 @@ def _assert_result_equal(actual: pa.Table, expected: pa.Table) -> None:
             f"got {actual.column(name).to_pylist()}; "
             f"expected schema {expected.schema}, got {actual.schema}"
         )
+
+
+def _splitting_bound(
+    view: SemanticView,
+    query: SemanticQuery,
+    expected: pa.Table,
+    target: DimensionSelection,
+    catalog: Dimension,
+    starts: list[date],
+) -> tuple[date | None, SemanticResult | None]:
+    """Choose a ``>=`` bound inside the first bucket, preferring one that splits it.
+
+    With native selection, probe candidate bounds on the native (raw) leaf and
+    return the first one whose result keeps part, but not all, of the first
+    bucket, with that native result; fail when none does. Without native
+    selection, return one unit after the bucket starts and no result.
+    """
+    first: date = starts[0]
+    unit: timedelta = (
+        timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
+    )
+    span: timedelta = starts[1] - first
+    candidates: list[date] = sorted(
+        {first + max(unit, (span * step / 8) // unit * unit) for step in range(0, 8)}
+    )
+    candidates = [bound for bound in candidates if bound < starts[1]]
+    if not candidates:
+        return None, None
+    if not catalog.allows_default_grain:
+        return candidates[0], None
+    whole: dict[str, list[object]] = {
+        name: expected.filter(
+            pa.array(
+                [value == first for value in expected.column(target.name).to_pylist()]
+            )
+        )
+        .column(name)
+        .to_pylist()
+        for name in expected.column_names
+    }
+    bound: date
+    for bound in candidates:
+        raw: Filter = Filter(
+            PredicateType.WHERE,
+            DimensionSelection(catalog),
+            Operator.GREATER_THAN_OR_EQUAL,
+            bound,
+        )
+        result: SemanticResult = view.get_table(
+            replace(query, filters={*(query.filters or set()), raw})
+        )
+        kept: pa.Table = result.results.filter(
+            pa.array(
+                [
+                    value == first
+                    for value in result.results.column(target.name).to_pylist()
+                ]
+            )
+        )
+        if kept.num_rows and any(
+            kept.column(name).to_pylist() != whole[name]
+            for name in expected.column_names
+        ):
+            return bound, result
+    raise AssertionError(
+        "range_raw: no >= bound inside the first bucket splits it on the native "
+        "leaf; the grain fixture's first bucket needs rows on both sides of a "
+        "point inside it, or native ranges are not compared on raw values"
+    )
 
 
 def _catalog(view: SemanticView) -> _Catalog:
