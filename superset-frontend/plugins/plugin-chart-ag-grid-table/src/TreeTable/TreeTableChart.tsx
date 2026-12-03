@@ -96,6 +96,7 @@ function ConfiguredTreeTableChart({
   coltypes,
   columns,
   rowcount,
+  rowLimitReached,
   pageSize,
   currentPage,
   serverPageLength,
@@ -750,6 +751,7 @@ function ConfiguredTreeTableChart({
         currentPage={currentPage}
         pageSize={pageSize}
         total={rowcount}
+        totalIsCapped={rowLimitReached}
         sliceId={sliceId}
         onPageChange={page => update({ currentPage: page })}
         onPageSizeChange={size => update({ pageSize: size, currentPage: 0 })}

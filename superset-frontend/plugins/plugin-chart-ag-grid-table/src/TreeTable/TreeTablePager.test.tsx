@@ -85,6 +85,17 @@ test('page start and end use the same integer formatter as the total', () => {
   expect(screen.getByText('1,001 to 1,050 of 1,284')).toBeInTheDocument();
 });
 
+test('a total cut off by the row limit reads "of 10,000+" and explains how to find a row', async () => {
+  renderPager({ total: 10_000, totalIsCapped: true });
+  const total = screen.getByText('1 to 50 of 10,000+');
+  await userEvent.hover(total);
+  expect(
+    await screen.findByText(
+      'The row limit of 10,000 was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit.',
+    ),
+  ).toBeInTheDocument();
+});
+
 test('one page keeps the pager and its total (no hideOnSinglePage)', () => {
   renderPager({ total: 12 });
   expect(screen.getByText('1 to 12 of 12')).toBeInTheDocument();

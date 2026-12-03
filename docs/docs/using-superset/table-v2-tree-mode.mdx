@@ -100,6 +100,11 @@ menu lists 10, 20, 50, 100, and 200 parents per page in ascending order. The
 default is 50. The parent row limit caps the available parents, independently of
 the child and export limits.
 The default parent row limit is 10000 and uses Table V2's row-limit control.
+When the parent count reaches the row limit, the pager total ends with a plus
+sign, for example "1 to 50 of 10,000+", because more parents may match; its
+tooltip explains the cut-off. Parents beyond the limit are not shown. To reach a specific parent, add a
+filter on its ID column, for example a dashboard native filter on `session_id`,
+or raise the row limit.
 Page length is a Tree-only setting, independent of Aggregate and Raw records.
 Tree uses the instance's `SQL_MAX_ROW` cap regardless of retained server
 pagination settings. Tree uses its own page length and falls back to 50 for a

@@ -19,7 +19,12 @@
 import { forwardRef, useEffect, useRef } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
-import { Flex, Pagination, Select } from '@superset-ui/core/components';
+import {
+  Flex,
+  Pagination,
+  Select,
+  Tooltip,
+} from '@superset-ui/core/components';
 import { SelectWrapper } from '../styles';
 import { SERVER_PAGE_SIZE_OPTIONS } from '../consts';
 
@@ -28,6 +33,8 @@ export interface TreeTablePagerProps {
   currentPage: number;
   pageSize: number;
   total: number;
+  /** The row limit cut off parents beyond `total`. */
+  totalIsCapped?: boolean;
   sliceId: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
@@ -44,7 +51,15 @@ const formatInteger = getNumberFormatter(NumberFormats.INTEGER);
  */
 const TreeTablePager = forwardRef<HTMLDivElement, TreeTablePagerProps>(
   (
-    { currentPage, pageSize, total, sliceId, onPageChange, onPageSizeChange },
+    {
+      currentPage,
+      pageSize,
+      total,
+      totalIsCapped = false,
+      sliceId,
+      onPageChange,
+      onPageSizeChange,
+    },
     ref,
   ) => {
     const root = useRef<HTMLDivElement | null>(null);
@@ -118,11 +133,28 @@ const TreeTablePager = forwardRef<HTMLDivElement, TreeTablePagerProps>(
             showSizeChanger={false}
             showQuickJumper={false}
             showTotal={() =>
-              t('%(start)s to %(end)s of %(total)s', {
-                start: formatInteger(start),
-                end: formatInteger(end),
-                total: formatInteger(total),
-              })
+              totalIsCapped ? (
+                <Tooltip
+                  title={t(
+                    'The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit.',
+                    formatInteger(total),
+                  )}
+                >
+                  <span>
+                    {t('%(start)s to %(end)s of %(total)s+', {
+                      start: formatInteger(start),
+                      end: formatInteger(end),
+                      total: formatInteger(total),
+                    })}
+                  </span>
+                </Tooltip>
+              ) : (
+                t('%(start)s to %(end)s of %(total)s', {
+                  start: formatInteger(start),
+                  end: formatInteger(end),
+                  total: formatInteger(total),
+                })
+              )
             }
             onChange={page => {
               keepFocus.current = Boolean(
