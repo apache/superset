@@ -22,6 +22,7 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import { getTimeFormatter } from '@superset-ui/core';
+import { MetricsLayoutEnum } from '../../src/types';
 import { TableRenderer } from '../../src/react-pivottable/TableRenderers';
 import {
   aggregatorTemplates,
@@ -226,6 +227,13 @@ test('TableRenderer renders grand total when both totals are enabled', () => {
  * empty key on the metric axis. Records carry `__metricKey` so PivotData can
  * mirror the value into rowTotals / allTotal. (Regression guard for the gap that
  * in-app verification surfaced: a null right-hand "Total" column.)
+ *
+ * This fixture uses a single metric ("m1") throughout, so every record
+ * mirrored into a shared total slot agrees on the metric -- the case this
+ * guards is "no data at all reaches the slot", not a metric mismatch. See
+ * `TAGGED_MULTI_METRIC_ON_COLUMNS` below for the genuinely-mixed-metric case,
+ * where the same slot receiving two different metrics' records correctly
+ * blanks instead of picking one.
  */
 const TAGGED_METRIC_ON_COLUMNS = [
   // leaf cells: rows = [color], columns = [Metric] (metric on the column axis)
@@ -442,6 +450,28 @@ test('TableRenderer renders with multiple column dimensions', () => {
   // Q1 appears under both 2023 and 2024, so use getAllByText.
   expect(screen.getAllByText('Q1').length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText('Q2')).toBeInTheDocument();
+});
+
+test('TableRenderer invokes clickRowHeaderCallback as a grand total click when the merged row-attribute name cell is clicked', () => {
+  const clickRowHeaderCallback = jest.fn();
+  const props = buildDefaultProps({
+    tableOptions: { clickRowHeaderCallback },
+  });
+  renderWithTheme(<TableRenderer {...props} />);
+
+  // With one row attribute and one column attribute, the row-attribute name
+  // cell absorbs the removed blank pvtTotalLabel spacer's click contract (see
+  // mergeTotalLabel in TableRenderers.tsx), so clicking it should invoke
+  // clickRowHeaderCallback with isGrandTotal=true, same as the old spacer.
+  const rowAttrNameCell = screen.getByText('color').closest('th');
+  expect(rowAttrNameCell).not.toBeNull();
+  fireEvent.click(rowAttrNameCell!);
+
+  expect(clickRowHeaderCallback).toHaveBeenCalledTimes(1);
+  const [, , , , isSubtotal, isGrandTotal] =
+    clickRowHeaderCallback.mock.calls[0];
+  expect(isSubtotal).toBe(false);
+  expect(isGrandTotal).toBe(true);
 });
 
 test('TableRenderer renders value cells with the pvtVal class', () => {
@@ -1001,13 +1031,16 @@ test('TableRenderer shows actual values when showValuesAs is unset (default)', (
 /**
  * Regression guard: the grand-total corner cell is a single shared aggregator
  * slot that "Metric-collapse totals" mirrors every metric's grand-total
- * record into (see `processRecord`), so both its own value and `metricAxis`
- * reflect the last metric pushed (m2). The denominator lookup must resolve
- * against that same metric's own total (m2's 300, not m1's 30) so the corner
- * cell reads a self-consistent 100% instead of an obviously wrong
- * cross-metric ratio (300 / 30 = "1000.0%").
+ * record into (see `processRecord`), so it receives one record per metric
+ * (m1 then m2 here). `cellValue`'s `push()` detects that the records disagree
+ * on which metric they belong to and renders the cell blank -- there's no
+ * meaningful single ratio for "m1 as a fraction of m1's total, or is it m2's,
+ * mixed with m2's own numerator" -- rather than a fabricated number: neither
+ * an obviously wrong cross-metric ratio (m2's 300 / m1's 30 = "1000.0%") nor
+ * a self-consistent-looking but still meaningless 100% (m2 / m2, discarding
+ * m1's contribution) is actually correct.
  */
-test('TableRenderer keeps the grand-total corner cell self-consistent when it mixes multiple metrics in fraction mode', () => {
+test('TableRenderer blanks the grand-total corner cell instead of fabricating a cross-metric ratio in fraction mode', () => {
   const props = buildDefaultProps({
     data: TAGGED_MULTI_METRIC_ON_COLUMNS,
     rows: ['color'],
@@ -1022,7 +1055,51 @@ test('TableRenderer keeps the grand-total corner cell self-consistent when it mi
     .getAllByRole('gridcell')
     .filter(cell => cell.classList.contains('pvtGrandTotal'));
   expect(grandTotalCells).toHaveLength(1);
-  expect(grandTotalCells[0]).toHaveTextContent('100.0%');
+  expect(grandTotalCells[0]).toHaveTextContent('');
+});
+
+/**
+ * Regression guard: `processRecord`'s "Metric-collapse totals" mirrors the
+ * same per-metric records into a row's own Total slot (not just the
+ * grand-total corner) whenever the Metric axis collapses for that row -- here
+ * "blue" receives both m1=10 and m2=250 into its own `.pvtTotal` cell through
+ * the identical `cellValue`-based aggregator. A fix that only special-cased
+ * the grand corner would leave this cell fabricating a value unnoticed.
+ */
+test('TableRenderer blanks a row total cell that combines two different metrics', () => {
+  const props = buildDefaultProps({
+    data: TAGGED_MULTI_METRIC_ON_COLUMNS,
+    rows: ['color'],
+    cols: ['Metric'],
+    vals: ['value'],
+    tableOptions: { rowTotals: true, colTotals: true },
+  });
+  renderWithTheme(<TableRenderer {...props} />);
+
+  const blueRow = screen.getByText('blue').closest('tr');
+  const rowTotalCell = blueRow?.querySelector('.pvtTotal');
+  expect(rowTotalCell).toHaveTextContent('');
+});
+
+test('TableRenderer renders a mixed-metric Minimum total as blank, not "null"', () => {
+  const props = buildDefaultProps({
+    data: TAGGED_MULTI_METRIC_ON_COLUMNS,
+    rows: ['color'],
+    cols: ['Metric'],
+    vals: ['value'],
+    aggregateFunction: 'Minimum',
+    tableOptions: { rowTotals: true, colTotals: true },
+  });
+  renderWithTheme(<TableRenderer {...props} />);
+
+  const grandTotalCells = screen
+    .getAllByRole('gridcell')
+    .filter(cell => cell.classList.contains('pvtGrandTotal'));
+  expect(grandTotalCells).toHaveLength(1);
+  expect(grandTotalCells[0].textContent).toBe('');
+  expect(
+    screen.getAllByRole('gridcell').some(c => c.textContent === 'null'),
+  ).toBe(false);
 });
 
 /**
@@ -1433,6 +1510,206 @@ test('TableRenderer ignores collapseRows when row subtotals are off', () => {
   expect(screen.getByText('London')).toBeInTheDocument();
 });
 
+const NESTED_COL_DATA = [
+  {
+    kind: 'fruit',
+    item: 'apple',
+    metric: 'sales',
+    value: 1,
+    __rows: ['metric'],
+    __columns: ['kind', 'item'],
+  },
+  {
+    kind: 'fruit',
+    item: 'pear',
+    metric: 'sales',
+    value: 2,
+    __rows: ['metric'],
+    __columns: ['kind', 'item'],
+  },
+  {
+    kind: 'veg',
+    item: 'leek',
+    metric: 'sales',
+    value: 4,
+    __rows: ['metric'],
+    __columns: ['kind', 'item'],
+  },
+  {
+    kind: 'fruit',
+    metric: 'sales',
+    value: 3,
+    __rows: ['metric'],
+    __columns: ['kind'],
+  },
+  {
+    kind: 'veg',
+    metric: 'sales',
+    value: 4,
+    __rows: ['metric'],
+    __columns: ['kind'],
+  },
+];
+
+function buildDepthProps(tableOptions: Record<string, unknown>, depth = 0) {
+  return buildDefaultProps({
+    data: THREE_LEVEL_ROW_DATA,
+    rows: ['country', 'region', 'city'],
+    cols: [],
+    vals: ['value'],
+    tableOptions,
+    defaultRowExpansionDepth: depth,
+  });
+}
+
+function rerenderWithTheme(
+  rerender: (ui: ReactElement) => void,
+  props: Record<string, unknown>,
+) {
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <TableRenderer {...(props as ReturnType<typeof buildDefaultProps>)} />
+    </ThemeProvider>,
+  );
+}
+
+test('TableRenderer collapses rows below the default row expansion depth', () => {
+  const props = buildDepthProps({ rowSubTotals: true }, 2);
+  renderWithTheme(<TableRenderer {...props} />);
+
+  expect(screen.getByText('US')).toBeInTheDocument();
+  expect(screen.getByText('West')).toBeInTheDocument();
+  expect(screen.getByText('East')).toBeInTheDocument();
+  expect(screen.queryByText('LA')).not.toBeInTheDocument();
+  expect(screen.queryByText('NYC')).not.toBeInTheDocument();
+
+  clickRowGroupToggle('West');
+
+  expect(screen.getByText('LA')).toBeInTheDocument();
+  expect(screen.getByText('SF')).toBeInTheDocument();
+  expect(screen.queryByText('NYC')).not.toBeInTheDocument();
+});
+
+test.each([MetricsLayoutEnum.ROWS, MetricsLayoutEnum.COLUMNS])(
+  'TableRenderer keeps the first dimension visible with a leading metric on %s',
+  leadingMetricAxis => {
+    const names = ['Metric', 'kind', 'item'];
+    const metricsOnRows = leadingMetricAxis === MetricsLayoutEnum.ROWS;
+    const data = [
+      { Metric: 'sales', kind: 'fruit', item: 'apple', value: 3 },
+      { Metric: 'sales', kind: 'fruit', value: 3 },
+      { Metric: 'sales', value: 3 },
+    ].map((record, index) => {
+      const level = names.slice(0, names.length - index);
+      return {
+        ...record,
+        __metricKey: 'Metric',
+        __rows: metricsOnRows ? level : [],
+        __columns: metricsOnRows ? [] : level,
+      };
+    });
+    const props = buildDefaultProps({
+      data,
+      rows: metricsOnRows ? names : [],
+      cols: metricsOnRows ? [] : names,
+      vals: ['value'],
+      tableOptions: { rowSubTotals: true, colSubTotals: true },
+      leadingMetricAxis,
+      defaultRowExpansionDepth: 1,
+      defaultColExpansionDepth: 1,
+    });
+    renderWithTheme(<TableRenderer {...props} />);
+
+    expect(screen.getByText('fruit')).toBeInTheDocument();
+    expect(screen.queryByText('apple')).not.toBeInTheDocument();
+  },
+);
+
+test('TableRenderer re-applies the default row expansion depth when it changes', () => {
+  const { rerender } = renderWithTheme(
+    <TableRenderer {...buildDepthProps({ rowSubTotals: true }, 0)} />,
+  );
+  expect(screen.getByText('LA')).toBeInTheDocument();
+
+  rerenderWithTheme(rerender, buildDepthProps({ rowSubTotals: true }, 1));
+  expect(screen.getByText('US')).toBeInTheDocument();
+  expect(screen.queryByText('West')).not.toBeInTheDocument();
+  expect(screen.queryByText('LA')).not.toBeInTheDocument();
+
+  rerenderWithTheme(rerender, buildDepthProps({ rowSubTotals: true }, 2));
+  expect(screen.getByText('West')).toBeInTheDocument();
+  expect(screen.queryByText('LA')).not.toBeInTheDocument();
+
+  rerenderWithTheme(rerender, buildDepthProps({ rowSubTotals: true }, 0));
+  expect(screen.getByText('LA')).toBeInTheDocument();
+});
+
+test('TableRenderer resets manual toggles when the default row expansion depth changes', () => {
+  const { rerender } = renderWithTheme(
+    <TableRenderer {...buildDepthProps({ rowSubTotals: true }, 2)} />,
+  );
+  clickRowGroupToggle('West');
+  expect(screen.getByText('LA')).toBeInTheDocument();
+
+  // Depth 1 collapses West by default. A surviving manual expand of West
+  // would keep LA visible once US is expanded.
+  rerenderWithTheme(rerender, buildDepthProps({ rowSubTotals: true }, 1));
+  clickRowGroupToggle('US');
+  expect(screen.getByText('West')).toBeInTheDocument();
+  expect(screen.queryByText('LA')).not.toBeInTheDocument();
+});
+
+test('TableRenderer lets collapseRows override the default row expansion depth', () => {
+  const props = buildDepthProps({ rowSubTotals: true, collapseRows: true }, 2);
+  renderWithTheme(<TableRenderer {...props} />);
+
+  expect(screen.getByText('US')).toBeInTheDocument();
+  expect(screen.queryByText('West')).not.toBeInTheDocument();
+  expect(screen.queryByText('LA')).not.toBeInTheDocument();
+});
+
+test('TableRenderer ignores the default row expansion depth when row subtotals are off', () => {
+  const props = buildDepthProps({ rowSubTotals: false }, 1);
+  renderWithTheme(<TableRenderer {...props} />);
+
+  expect(screen.getByText('West')).toBeInTheDocument();
+  expect(screen.getByText('LA')).toBeInTheDocument();
+  expect(screen.getByText('NYC')).toBeInTheDocument();
+});
+
+test('TableRenderer collapses column groups below the default column expansion depth', () => {
+  const buildColProps = (depth: number) =>
+    buildDefaultProps({
+      data: NESTED_COL_DATA,
+      rows: ['metric'],
+      cols: ['kind', 'item'],
+      vals: ['value'],
+      tableOptions: { colSubTotals: true },
+      defaultColExpansionDepth: depth,
+    });
+  const { rerender } = renderWithTheme(<TableRenderer {...buildColProps(1)} />);
+
+  expect(screen.getByText('fruit')).toBeInTheDocument();
+  expect(screen.getByText('veg')).toBeInTheDocument();
+  expect(screen.queryByText('apple')).not.toBeInTheDocument();
+  expect(screen.queryByText('leek')).not.toBeInTheDocument();
+
+  const toggle = screen
+    .getByText('fruit')
+    .closest('th')
+    ?.querySelector('button.toggle');
+  if (!toggle) {
+    throw new Error('No column-group toggle for fruit');
+  }
+  fireEvent.click(toggle);
+  expect(screen.getByText('apple')).toBeInTheDocument();
+  expect(screen.queryByText('leek')).not.toBeInTheDocument();
+
+  rerenderWithTheme(rerender, buildColProps(0));
+  expect(screen.getByText('apple')).toBeInTheDocument();
+  expect(screen.getByText('leek')).toBeInTheDocument();
+});
+
 test('TableRenderer does not treat prototype key names as collapsed', () => {
   // Leaf keys are `constructor\\0NYC`, so PivotData can store them. The
   // ancestor walk still looks up the bare prefix `constructor` / `toString`.
@@ -1666,3 +1943,56 @@ test('TableRenderer keeps each metric aggregation on its own formatter', () => {
   expect(grandTotalCells.length).toBe(1);
   expect(grandTotalCells[0]).toHaveTextContent('3.000 r');
 });
+
+test.each([
+  { hideEmptyColumns: false, sortColumn: 'B' },
+  { hideEmptyColumns: false, sortColumn: 'C' },
+  { hideEmptyColumns: true, sortColumn: 'C' },
+])(
+  'reset sorting when empty-column visibility changes ($hideEmptyColumns, $sortColumn)',
+  ({ hideEmptyColumns, sortColumn }) => {
+    const props = buildDefaultProps({
+      rows: ['row'],
+      cols: ['column'],
+      vals: ['value'],
+      aggregateFunction: 'Sum',
+      data: ['first', 'second'].flatMap(row => [
+        { row, column: 'A', value: 1 },
+        { row, column: 'B', value: null },
+        { row, column: 'C', value: row === 'first' ? 20 : 10 },
+      ]),
+    });
+    const { container, rerender } = renderWithTheme(
+      <TableRenderer {...props} hideEmptyColumns={hideEmptyColumns} />,
+    );
+    const sort = (column: string) => {
+      const header = Array.from(
+        container.querySelectorAll('th.pvtColLabel'),
+      ).find(node => node.textContent === column)!;
+      fireEvent.click(header.querySelector('.anticon')!);
+    };
+    const rowLabels = () =>
+      Array.from(container.querySelectorAll('th.pvtRowLabel')).map(
+        node => node.textContent,
+      );
+    sort(sortColumn);
+    expect(
+      screen.getByRole('button', { name: `Sorted by ${sortColumn} ascending` }),
+    ).toBeInTheDocument();
+    if (sortColumn === 'C') expect(rowLabels()).toEqual(['second', 'first']);
+    rerender(
+      <ThemeProvider theme={supersetTheme}>
+        <TableRenderer {...props} hideEmptyColumns={!hideEmptyColumns} />
+      </ThemeProvider>,
+    );
+    expect(
+      screen.queryByRole('button', { name: /Sorted by/ }),
+    ).not.toBeInTheDocument();
+    expect(rowLabels()).toEqual(['first', 'second']);
+    sort('C');
+    expect(
+      screen.getByRole('button', { name: 'Sorted by C ascending' }),
+    ).toBeInTheDocument();
+    expect(rowLabels()).toEqual(['second', 'first']);
+  },
+);

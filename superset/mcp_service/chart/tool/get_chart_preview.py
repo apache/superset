@@ -19,15 +19,30 @@
 MCP tool: get_chart_preview
 """
 
+import asyncio
+import base64
 import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from io import BytesIO
 from typing import Any, Dict, List, Protocol
+from urllib.parse import urlencode
 
 from fastmcp import Context
+from flask import g
+from PIL import Image
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset import security_manager
 from superset.commands.exceptions import CommandException
-from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetException
+from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
+    SupersetException,
+    SupersetSecurityException,
+)
 from superset.extensions import db, event_logger
 from superset.mcp_service import guest_scope
 from superset.mcp_service.chart.ascii_charts import (
@@ -70,6 +85,7 @@ from superset.mcp_service.chart.schemas import (
     GetChartPreviewRequest,
     InteractivePreview,
     PerformanceMetadata,
+    PNGPreview,
     TablePreview,
     URLPreview,
     VegaLitePreview,
@@ -83,6 +99,9 @@ from superset.superset_typing import Column, Metric
 from superset.utils.core import DatasourceType
 
 logger = logging.getLogger(__name__)
+
+# Keep browser captures separate from the default pool used for transport auth.
+_PNG_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mcp-png")
 
 
 def _finalize_response(
@@ -268,17 +287,37 @@ class PreviewFormatStrategy:
         )
 
 
+def _preview_form_data_key(chart: Any, request: GetChartPreviewRequest) -> str | None:
+    """Retain cached state, including the legacy key-as-identifier input."""
+    if request.form_data_key:
+        return request.form_data_key
+    if not chart.id and isinstance(request.identifier, str):
+        return request.identifier
+    return None
+
+
+def _preview_explore_url(chart: Any, request: GetChartPreviewRequest) -> str:
+    params: dict[str, Any] = {}
+    if key := _preview_form_data_key(chart, request):
+        params["form_data_key"] = key
+    if chart.id:
+        params["slice_id"] = chart.id
+    if not params:
+        return ""
+    return f"{get_superset_base_url()}/explore/?{urlencode(params)}"
+
+
 class URLPreviewStrategy(PreviewFormatStrategy):
     """Generate URL-based preview with explore link."""
 
     def generate(self) -> URLPreview | ChartError:
         chart = self.chart
-        if not chart.id:
+        explore_url = _preview_explore_url(chart, self.request)
+        if not explore_url:
             return ChartError(
-                error="URL preview not available for transient charts without an ID",
+                error="URL preview requires a saved chart or cached form_data_key",
                 error_type="UnsupportedFormat",
             )
-        explore_url = f"{get_superset_base_url()}/explore/?slice_id={chart.id}"
         return URLPreview(
             preview_url=explore_url,
             width=self.request.width or 800,
@@ -1188,6 +1227,119 @@ class PreviewFormatGenerator:
         return strategy.generate()
 
 
+async def _run_png_render(
+    render: Callable[[], PNGPreview | ChartError],
+) -> PNGPreview | ChartError:
+    """Run the blocking PNG render in a worker thread with error mapping.
+
+    Chart-level access denials raised inside render() surface as Forbidden,
+    not as a rendering failure. Browser errors may contain URLs or page data,
+    so those stay server-side.
+    """
+    try:
+        context = copy_context()
+        return await asyncio.get_running_loop().run_in_executor(
+            _PNG_EXECUTOR, context.run, render
+        )
+    except SupersetSecurityException:
+        return ChartError(error="Chart access denied", error_type="Forbidden")
+    except Exception:
+        logger.exception("PNG chart rendering failed")
+        return ChartError(error="Chart rendering failed", error_type="RenderError")
+
+
+async def _generate_png_preview(
+    chart_id: int, request: GetChartPreviewRequest
+) -> PNGPreview | ChartError:
+    """Render saved charts as the caller in an isolated browser and app context."""
+    if (
+        not chart_id
+        or request.form_data_key
+        or request.extra_form_data
+        or guest_scope.is_guest_read()
+    ):
+        return ChartError(
+            error="PNG previews require a saved chart and a non-guest user, "
+            "without unsaved state or extra filters.",
+            error_type="UnsupportedFormat",
+        )
+    user_id = getattr(getattr(g, "user", None), "id", None)
+    if not isinstance(user_id, int):
+        return ChartError(error="Authentication required", error_type="Forbidden")
+    width = 800 if request.width is None else request.width
+    height = 600 if request.height is None else request.height
+    if not (64 <= width <= 4096 and 64 <= height <= 4096):
+        return ChartError(
+            error="PNG dimensions must be between 64 and 4096 pixels.",
+            error_type="ValidationError",
+        )
+
+    def render() -> PNGPreview | ChartError:
+        from superset import is_feature_enabled
+        from superset.mcp_service.auth import _mcp_tool_call_context
+        from superset.utils.core import override_user
+        from superset.utils.screenshots import (
+            PNG_MAGIC_BYTES,
+            validate_screenshot_image,
+        )
+        from superset.utils.urls import get_url_path
+        from superset.utils.webdriver import (
+            _PlaywrightBrowserManager,
+            WebDriverPlaywright,
+        )
+
+        # Resolve ORM objects in a fresh context; neither the request session nor
+        # Flask's mutable g is shared with the rendering worker.
+        with _mcp_tool_call_context():
+            user = security_manager.find_user(id=user_id)
+            if user is None or not user.is_active:
+                return ChartError(
+                    error="Authentication required", error_type="Forbidden"
+                )
+            with override_user(user):
+                chart = find_chart_by_identifier(chart_id)
+                if chart is None:
+                    return ChartError(error="Chart not found", error_type="NotFound")
+                security_manager.raise_for_access(chart=chart)
+                if is_feature_enabled(
+                    "GRANULAR_EXPORT_CONTROLS"
+                ) and not security_manager.can_access("can_export_image", "Superset"):
+                    return ChartError(
+                        error="Image export is not permitted", error_type="Forbidden"
+                    )
+                url = get_url_path(
+                    "Superset.slice", slice_id=chart_id, standalone="true"
+                )
+                manager = _PlaywrightBrowserManager()
+                try:
+                    driver = WebDriverPlaywright(
+                        "",
+                        (width, height),
+                        require_complete_capture=True,
+                        browser_manager=manager,
+                    )
+                    image = driver.get_screenshot(url, "chart-container", user=user)
+                    if (
+                        image is None
+                        or not image.startswith(PNG_MAGIC_BYTES)
+                        or validate_screenshot_image(image)
+                    ):
+                        return ChartError(
+                            error="Chart rendering failed", error_type="RenderError"
+                        )
+                    with Image.open(BytesIO(image)) as rendered:
+                        image_width, image_height = rendered.size
+                    return PNGPreview(
+                        data=base64.b64encode(image).decode("ascii"),
+                        width=image_width,
+                        height=image_height,
+                    )
+                finally:
+                    manager._cleanup()
+
+    return await _run_png_render(render)
+
+
 async def _get_chart_preview_internal(  # noqa: C901
     request: GetChartPreviewRequest,
     ctx: Context,
@@ -1413,9 +1565,9 @@ async def _get_chart_preview_internal(  # noqa: C901
                 for warning in validation_result.warnings:
                     await ctx.warning("Dataset warning: %s" % (warning,))
 
-        # If form_data_key is provided, override chart.params with cached
-        # form_data so the preview reflects what the user actually sees
-        if request.form_data_key and getattr(chart, "id", None) is not None:
+        # Unsaved charts already loaded their cached state above. For saved
+        # charts, apply cached edits only when they load successfully.
+        if request.form_data_key and getattr(chart, "id", None):
             with event_logger.log_context(
                 action="mcp.get_chart_preview.unsaved_state_override"
             ):
@@ -1434,22 +1586,26 @@ async def _get_chart_preview_internal(  # noqa: C901
                     cmd_params = CommandParameters(key=request.form_data_key)
                     cached_form_data = GetFormDataCommand(cmd_params).run()
                     if cached_form_data:
-                        chart.params = cached_form_data
                         from superset.utils import json as utils_json
 
                         parsed = utils_json.loads(cached_form_data)
-                        if isinstance(parsed, dict) and "viz_type" in parsed:
+                        if not isinstance(parsed, dict):
+                            raise ValueError("Cached form data must be an object")
+                        chart.params = cached_form_data
+                        if "viz_type" in parsed:
                             chart.viz_type = parsed["viz_type"]
                         await ctx.info(
                             "Chart params overridden with unsaved state from cache"
                         )
                     else:
+                        request = request.model_copy(update={"form_data_key": None})
                         await ctx.warning(
                             "form_data_key provided but no cached data found. "
                             "The cache may have expired. Using saved chart "
                             "configuration."
                         )
                 except (CommandException, ValueError, KeyError) as e:
+                    request = request.model_copy(update={"form_data_key": None})
                     await ctx.warning(
                         "Failed to retrieve cached form_data: %s. "
                         "Using saved chart configuration." % (str(e),)
@@ -1476,8 +1632,11 @@ async def _get_chart_preview_internal(  # noqa: C901
         with event_logger.log_context(
             action="mcp.get_chart_preview.preview_generation"
         ):
-            preview_generator = PreviewFormatGenerator(chart, request)
-            content = preview_generator.generate()
+            content = (
+                await _generate_png_preview(chart.id, request)
+                if request.format == "png"
+                else PreviewFormatGenerator(chart, request).generate()
+            )
 
         if isinstance(content, ChartError):
             await ctx.error(
@@ -1522,7 +1681,8 @@ async def _get_chart_preview_internal(  # noqa: C901
             chart_id=chart.id,
             chart_name=chart.slice_name or f"Chart {chart.id}",
             chart_type=chart.viz_type or "unknown",
-            explore_url=f"{get_superset_base_url()}/explore/?slice_id={chart.id}",
+            explore_url=_preview_explore_url(chart, request),
+            form_data_key=_preview_form_data_key(chart, request),
             content=content,
             chart_description=_build_chart_description(chart),
             accessibility=accessibility,
@@ -1584,7 +1744,10 @@ async def get_chart_preview(
 ) -> ChartPreview | ChartError:
     """Get chart preview by ID or UUID.
 
-    Returns preview URL or formatted content (ascii, table, vega_lite).
+    Returns preview URL or formatted content (ascii, table, vega_lite, png).
+
+    PNG renders saved charts as the calling non-guest user; unsaved state and
+    extra filters are unsupported.
 
     Pass extra_form_data (e.g. a dashboard's active native filters) to render
     the preview over the filtered data rather than the full dataset.

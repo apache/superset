@@ -26,7 +26,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import glob from 'glob';
 import * as parser from '@babel/parser';
 import traverseModule from '@babel/traverse';
 
@@ -283,15 +282,13 @@ function checkEagerTranslationsInConfig(ast, filepath) {
       if (hasEslintDisable(path, 'i18n-strings/no-eager-t-in-config')) return;
 
       // Warn (not error) because there are many pre-existing violations.
-      // The ESLint plugin provides an autofix so authors can sweep files
-      // as they touch them. Promote to error once the codebase is clean.
+      // Promote to error once the codebase is clean.
       // eslint-disable-next-line no-console
       console.warn(
         `${YELLOW}⚠${RESET} ${filepath}:${node.loc?.start.line ?? '?'}: ` +
           `Eager \`${keyName}: ${value.callee.name}(...)\` is evaluated at ` +
           `module load, before i18n is initialized. Wrap in an arrow ` +
-          `function: \`${keyName}: () => ${value.callee.name}(...)\`. ` +
-          `Run \`eslint --fix\` to autofix.`,
+          `function: \`${keyName}: () => ${value.callee.name}(...)\`. `,
       );
       warningCount += 1;
     },
@@ -860,8 +857,8 @@ function main() {
   // `*.test.jsx` is still rejected.
   const tsOnlyCandidates =
     args.length === 0
-      ? glob.sync('{src,packages/*/src,plugins/*/src}/**/*.{js,jsx}', {
-          ignore: [
+      ? fs.globSync('{src,packages/*/src,plugins/*/src}/**/*.{js,jsx}', {
+          exclude: [
             '**/node_modules/**',
             '**/esm/**',
             '**/lib/**',
@@ -875,8 +872,8 @@ function main() {
   // from the raw file list, because the ignore patterns below strip out tests.
   const testCandidates =
     args.length === 0
-      ? glob.sync('**/*.{test,spec}.{ts,tsx,js,jsx}', {
-          ignore: [
+      ? fs.globSync('**/*.{test,spec}.{ts,tsx,js,jsx}', {
+          exclude: [
             '**/node_modules/**',
             '**/esm/**',
             '**/lib/**',
@@ -897,8 +894,8 @@ function main() {
 
   // If no files specified, check all
   if (files.length === 0) {
-    files = glob.sync('src/**/*.{ts,tsx,js,jsx}', {
-      ignore: [
+    files = fs.globSync('src/**/*.{ts,tsx,js,jsx}', {
+      exclude: [
         '**/*.test.*',
         '**/*.spec.*',
         '**/test/**',

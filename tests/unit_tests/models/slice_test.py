@@ -15,9 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import logging
 import uuid
 from datetime import datetime
+from typing import Any
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
@@ -28,6 +30,10 @@ from sqlalchemy.orm.session import Session
 from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
 from superset.models.slice import id_or_uuid_filter, set_related_perm, Slice
+
+APPLY_TIME_RANGE_OVERRIDE = (
+    "superset.charts.data.dashboard_filter_context.apply_time_range_override"
+)
 
 
 class TestSlice:
@@ -456,3 +462,174 @@ def test_set_related_perm_resolves_soft_deleted_dataset(
     assert target.perm == dataset.perm
     assert target.catalog_perm == dataset.catalog_perm
     assert target.schema_perm == dataset.schema_perm
+
+
+def test_get_query_context_returns_none_without_stored_context() -> None:
+    """No query_context stored: return None without touching the factory."""
+    slc = Slice(slice_name="no context", query_context=None)
+    assert slc.get_query_context() is None
+
+
+def test_get_query_context_returns_none_on_malformed_json(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Malformed JSON is logged and returns None rather than raising."""
+    slc = Slice(slice_name="malformed", query_context="{not valid json")
+    with caplog.at_level(logging.ERROR, logger="superset.models.slice"):
+        assert slc.get_query_context() is None
+    assert "Malformed json" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "query_context",
+    [
+        '{"queries": [{"metrics": ["count"]}]}',  # missing datasource
+        '{"datasource": {"id": 1, "type": "table"}}',  # missing queries
+    ],
+)
+def test_get_query_context_returns_none_when_metadata_incomplete(
+    query_context: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """apache/superset#35774: a stored query_context missing 'datasource' or
+    'queries' must not reach QueryContextFactory.create() -- it requires both
+    as keyword-only arguments and would raise a raw TypeError. The chart
+    should fail closed (None) with a clear log message instead, so a legacy
+    row saved before the ChartPostSchema/ChartPutSchema validation existed
+    degrades gracefully rather than crashing every read."""
+    slc = Slice(slice_name="incomplete", query_context=query_context)
+    slc.id = 7
+    slc.query_context_factory = MagicMock()
+
+    with caplog.at_level(logging.ERROR, logger="superset.models.slice"):
+        result = slc.get_query_context()
+
+    assert result is None
+    slc.query_context_factory.create.assert_not_called()
+    assert "missing required" in caplog.text
+
+
+def test_get_query_context_calls_factory_with_complete_metadata() -> None:
+    """A complete query_context is passed through to the factory, with
+    current_slice bound in."""
+    slc = Slice(
+        slice_name="complete",
+        query_context=(
+            '{"datasource": {"id": 1, "type": "table"}, '
+            '"queries": [{"metrics": ["count"]}]}'
+        ),
+    )
+    mock_factory = MagicMock()
+    slc.query_context_factory = mock_factory
+
+    result = slc.get_query_context()
+
+    assert result is mock_factory.create.return_value
+    mock_factory.create.assert_called_once_with(
+        datasource={"id": 1, "type": "table"},
+        queries=[{"metrics": ["count"]}],
+        current_slice=slc,
+    )
+
+
+def test_get_query_context_calls_factory_with_empty_queries() -> None:
+    """An empty 'queries' list is a complete, valid query_context -- it must
+    still reach the factory rather than being treated as missing."""
+    slc = Slice(
+        slice_name="empty-queries",
+        query_context='{"datasource": {"id": 1, "type": "table"}, "queries": []}',
+    )
+    mock_factory = MagicMock()
+    slc.query_context_factory = mock_factory
+
+    result = slc.get_query_context()
+
+    assert result is mock_factory.create.return_value
+    mock_factory.create.assert_called_once_with(
+        datasource={"id": 1, "type": "table"},
+        queries=[],
+        current_slice=slc,
+    )
+
+
+def test_get_query_context_applies_time_range_override() -> None:
+    """A time range override is applied to the parsed payload before it reaches
+    the factory, and the chart's stored query_context is left unchanged."""
+    stored = (
+        '{"datasource": {"id": 1, "type": "table"}, '
+        '"queries": [{"time_range": "2000-01-01 : 2005-01-01"}]}'
+    )
+    slc = Slice(slice_name="override", query_context=stored)
+    mock_factory = MagicMock()
+    slc.query_context_factory = mock_factory
+    received: list[dict[str, Any]] = []
+
+    def apply_override(query_context: dict[str, Any], time_range: str) -> None:
+        received.append(copy.deepcopy(query_context))
+        query_context["queries"][0]["time_range"] = time_range
+
+    with patch(APPLY_TIME_RANGE_OVERRIDE, side_effect=apply_override):
+        result = slc.get_query_context(time_range_override="2005-01-01 : 2010-01-01")
+
+    assert result is mock_factory.create.return_value
+    # The helper receives the stored payload, still holding the chart's range.
+    assert received == [
+        {
+            "datasource": {"id": 1, "type": "table"},
+            "queries": [{"time_range": "2000-01-01 : 2005-01-01"}],
+        }
+    ]
+    mock_factory.create.assert_called_once_with(
+        datasource={"id": 1, "type": "table"},
+        queries=[{"time_range": "2005-01-01 : 2010-01-01"}],
+        current_slice=slc,
+    )
+    assert slc.query_context == stored
+
+
+@pytest.mark.parametrize("time_range_override", [None, ""])
+def test_get_query_context_skips_empty_time_range_override(
+    time_range_override: str | None,
+) -> None:
+    """Without a time range override, the stored payload reaches the factory
+    as saved."""
+    slc = Slice(
+        slice_name="no-override",
+        query_context=(
+            '{"datasource": {"id": 1, "type": "table"}, '
+            '"queries": [{"time_range": "2000-01-01 : 2005-01-01"}]}'
+        ),
+    )
+    mock_factory = MagicMock()
+    slc.query_context_factory = mock_factory
+
+    with patch(APPLY_TIME_RANGE_OVERRIDE) as mock_apply_override:
+        result = slc.get_query_context(time_range_override=time_range_override)
+
+    assert result is mock_factory.create.return_value
+    mock_apply_override.assert_not_called()
+    mock_factory.create.assert_called_once_with(
+        datasource={"id": 1, "type": "table"},
+        queries=[{"time_range": "2000-01-01 : 2005-01-01"}],
+        current_slice=slc,
+    )
+
+
+def test_get_query_context_skips_override_when_metadata_incomplete(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An incomplete stored query_context still returns None before the time
+    range override is applied."""
+    slc = Slice(slice_name="incomplete", query_context='{"queries": []}')
+    slc.id = 7
+    slc.query_context_factory = MagicMock()
+
+    with (
+        patch(APPLY_TIME_RANGE_OVERRIDE) as mock_apply_override,
+        caplog.at_level(logging.ERROR, logger="superset.models.slice"),
+    ):
+        result = slc.get_query_context(time_range_override="2005-01-01 : 2010-01-01")
+
+    assert result is None
+    mock_apply_override.assert_not_called()
+    slc.query_context_factory.create.assert_not_called()
+    assert "missing required" in caplog.text

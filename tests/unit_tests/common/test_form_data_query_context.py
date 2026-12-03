@@ -14,7 +14,10 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
+
 import pytest
+from pytest_mock import MockerFixture
 
 from superset.common.form_data_query_context import (
     adhoc_filters_to_query_filters,
@@ -23,6 +26,7 @@ from superset.common.form_data_query_context import (
     FORM_DATA_QUERY_FIELD_ALIASES,
     query_fields_from_form_data,
 )
+from superset.utils.core import QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
 
@@ -837,6 +841,57 @@ def test_table_pagination_keeps_query_builder_caller_cap(
     assert query["row_limit"] == expected
 
 
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize(
+    "result_format,expected_queries",
+    [("json", 3), ("csv", 2), ("xlsx", 2)],
+)
+def test_table_file_export_skips_summary_but_keeps_percent_denominator(
+    viz_type: str, result_format: str, expected_queries: int
+) -> None:
+    """A CSV or Excel export drops the summary query but keeps the all-records
+    query, which is the denominator of the percent metrics."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "percent_metric_calculation": "all_records",
+            "show_totals": True,
+            "result_format": result_format,
+        },
+        DATASOURCE,
+    )["queries"]
+    assert len(queries) == expected_queries
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize("result_format", ["csv", "xlsx"])
+def test_table_file_export_skips_the_summary_query(
+    viz_type: str, result_format: str
+) -> None:
+    """Show summary alone adds a totals query for json, but not for a file."""
+    form_data = {
+        "viz_type": viz_type,
+        "query_mode": "aggregate",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "show_totals": True,
+    }
+
+    display = build_query_context_from_form_data(
+        {**form_data, "result_format": "json"}, DATASOURCE
+    )["queries"]
+    export = build_query_context_from_form_data(
+        {**form_data, "result_format": result_format}, DATASOURCE
+    )["queries"]
+
+    assert len(display) == 2
+    assert len(export) == 1
+
+
 @pytest.mark.parametrize(
     "axis",
     [
@@ -865,3 +920,195 @@ def test_big_number_saved_axis_keeps_monthly_range_binding(
     assert query["columns"][0]["timeGrain"] == "P1M"
     pivot = next(p for p in query["post_processing"] if p["operation"] == "pivot")
     assert pivot["options"]["index"] == ["ds"]
+
+
+@pytest.mark.parametrize("viz_type", ["pivot_table_v2", "ag-grid-pivot-table"])
+def test_temporal_lookup_non_mapping_on_pivot_siblings(viz_type: str) -> None:
+    """Sibling pivot adapters ignore malformed temporal metadata like Sunburst."""
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+
+    [query] = build_query_objects_from_form_data(
+        {
+            "viz_type": viz_type,
+            "groupbyRows": ["ts"],
+            "groupbyColumns": [],
+            "groupby": ["ts"],
+            "metrics": ["count"],
+            "time_grain_sqla": "P1M",
+            "temporal_columns_lookup": ["ts"],
+        }
+    )
+    assert query["columns"] == ["ts"]
+
+
+@pytest.mark.parametrize("entry_point", ["common", "mcp-normalizer", "legacy-to-adhoc"])
+def test_temporal_drill_grain_survives_adhoc_adapters(entry_point: str) -> None:
+    """A modal filter retains its grain through every server filter adapter."""
+    from superset.utils.core import (
+        simple_filter_to_adhoc,
+        split_adhoc_filters_into_base_filters,
+    )
+
+    expected: QueryObjectFilterClause = {
+        "col": "ts",
+        "op": "==",
+        "val": 1785542400000,
+        "grain": "P1M",
+    }
+    adhoc = {
+        "expressionType": "SIMPLE",
+        "clause": "WHERE",
+        "subject": "ts",
+        "operator": "==",
+        "comparator": 1785542400000,
+        "timeGrain": "P1M",
+    }
+    if entry_point == "common":
+        assert adhoc_filters_to_query_filters([adhoc]) == [expected]
+    elif entry_point == "mcp-normalizer":
+        form_data = {"adhoc_filters": [adhoc]}
+        split_adhoc_filters_into_base_filters(form_data)
+        assert form_data["filters"] == [expected]
+    else:
+        assert simple_filter_to_adhoc(expected)["timeGrain"] == "P1M"
+
+
+@pytest.mark.parametrize(
+    "metadata", [{}, {"temporal_columns_lookup": None}, {"temporal_columns_lookup": {}}]
+)
+@pytest.mark.parametrize("entrypoint", ["shared", "export", "mcp"])
+def test_legacy_sunburst_dashboard_grain_without_lookup(
+    metadata: dict[str, object], entrypoint: str, mocker: MockerFixture
+) -> None:
+    """Unknown temporal metadata preserves the semantic mapper's grain fallback."""
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+    from superset.mcp_service.chart.chart_helpers import (
+        build_query_dicts_from_form_data,
+    )
+
+    form_data = {
+        "viz_type": "sunburst_v2",
+        "columns": ["order_date", "category"],
+        "metric": "total_sales",
+        "time_grain_sqla": "P1M",
+        **metadata,
+    }
+    if entrypoint == "export":
+        [query] = build_query_context_from_form_data(
+            form_data, {"id": 7, "type": "semantic_view"}
+        )["queries"]
+    elif entrypoint == "mcp":
+        mocker.patch(
+            "superset.mcp_service.chart.chart_helpers.resolve_datasource_engine",
+            return_value=None,
+        )
+        [query] = build_query_dicts_from_form_data(
+            {**form_data, "time_grain_sqla": "P1D"},
+            7,
+            "semantic_view",
+            extra_form_data={"time_grain_sqla": "P1M"},
+        )
+    else:
+        [query] = build_query_objects_from_form_data(form_data)
+    assert query["columns"] == ["order_date", "category"]
+    if metadata.get("temporal_columns_lookup") is None:
+        assert query.get("extras", {}).get("time_grain_sqla") == "P1M"
+    else:
+        assert "time_grain_sqla" not in query.get("extras", {})
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_paged_row_limit_percentages_request_the_window_totals(viz_type: str) -> None:
+    """A paged table's "Row limit" percentages are shares of the row-limit
+    window, so the page declares that window and a window-totals query follows
+    it in the slot the all-records query would use; the summary row keeps its
+    own denominator."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "show_totals": True,
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, rowcount, window, summary = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 100
+    assert rowcount["is_rowcount"] is True
+    assert window["is_window_totals"] is True
+    assert (window["row_limit"], window["row_offset"]) == (100, 0)
+    assert window["post_processing"] == []
+    assert window["columns"] == page["columns"]
+    assert window["orderby"] == page["orderby"]
+    assert "window_row_limit" not in summary["post_processing"][0]["options"]
+
+
+@pytest.mark.parametrize("row_limit", [0, None], ids=["zero", "unset"])
+def test_paged_percentages_without_a_row_limit_still_declare_the_window(
+    row_limit: int | None,
+) -> None:
+    """Without a row limit the pages are still cut from the effective limit,
+    so the page declares a window of 0 (resolved by the server, which then
+    sets the page's window to match) rather than dividing by itself."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": row_limit,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, _rowcount, window = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 0
+    assert window["is_window_totals"] is True
+    assert window["row_limit"] == 0
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {"server_pagination": False},
+        {"percent_metric_calculation": "all_records"},
+        {"result_format": "csv"},
+        {"percent_metrics": []},
+    ],
+    ids=["unpaged", "all-records", "download", "no-percent"],
+)
+def test_window_totals_only_for_paged_row_limit_percentages(
+    form_data: dict[str, Any],
+) -> None:
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+            **form_data,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    assert not any(query.get("is_window_totals") for query in queries)
+    for query in queries:
+        for rule in query.get("post_processing") or []:
+            assert "window_row_limit" not in (rule.get("options") or {})

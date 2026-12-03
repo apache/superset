@@ -88,7 +88,15 @@ def test_version_history_retention_env_loads_application_config(
     assert "SUPERSET_VERSION_HISTORY_RETENTION_DAYS" not in app.config
 
 
-def test_invalid_version_history_retention_env_defers_cleanup(
+def test_semantic_containment_cache_defaults_are_safe() -> None:
+    from superset import config
+
+    assert config.DEFAULT_FEATURE_FLAGS["SEMANTIC_LAYER_CONTAINMENT_CACHE"] is False
+    assert config.SEMANTIC_CACHE_COORDINATION_WAIT_SECONDS == 1.0
+    assert config.SEMANTIC_CACHE_COORDINATION_LEASE_SECONDS == 30
+
+
+def test_invalid_version_history_retention_env_uses_default(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -649,6 +657,26 @@ def test_theme_default_logo_defaults() -> None:
     assert config.THEME_DEFAULT["token"]["brandLogoUrl"] == config.APP_ICON
 
 
+def test_theme_defaults_seed_tooltip_component_tokens() -> None:
+    """
+    Regression test for #38726: tooltips must render at the small font size.
+
+    The shipped light and dark themes both carry a ``components.Tooltip``
+    override; without it Ant Design falls back to the global ``fontSize``
+    and every tooltip renders two pixels larger than intended.
+    """
+    from superset import config
+
+    expected = {"fontSize": 12, "lineHeight": 1.6}
+    default_components = config.THEME_DEFAULT["components"]
+    assert default_components is not None
+    assert default_components["Tooltip"] == expected
+    assert config.THEME_DARK is not None
+    dark_components = config.THEME_DARK["components"]
+    assert dark_components is not None
+    assert dark_components["Tooltip"] == expected
+
+
 def test_smtp_ssl_server_auth_defaults_to_true() -> None:
     """
     The shipped default for SMTP_SSL_SERVER_AUTH validates the SMTP server's
@@ -767,3 +795,66 @@ def test_send_mime_email_server_auth_disabled_skips_context(
 
     assert not create_default_context.called
     smtp_ssl.assert_called_once_with("localhost", 25, context=None, timeout=30)
+
+
+@pytest.mark.parametrize(
+    "engine, function",
+    [
+        # State-changing sequence functions.
+        *(("postgresql", f) for f in ("setval", "nextval")),
+        # Table functions that read outside the configured database.
+        *(
+            ("clickhouse", f)
+            for f in (
+                "remote",
+                "remoteSecure",
+                "s3",
+                "s3Cluster",
+                "gcs",
+                "oss",
+                "file",
+                "fileCluster",
+                "hdfs",
+                "hdfsCluster",
+                "url",
+                "urlCluster",
+                "mysql",
+                "postgresql",
+                "mongodb",
+                "jdbc",
+                "odbc",
+            )
+        ),
+    ],
+)
+def test_default_disallowed_functions(engine: str, function: str) -> None:
+    """
+    Each entry is checked on its own so dropping one from ``config.py`` names
+    the missing function instead of failing a whole-set comparison.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert function in DISALLOWED_SQL_FUNCTIONS[engine]
+
+
+@pytest.mark.parametrize("function", ["currval", "lastval"])
+def test_sequence_readers_not_disallowed(function: str) -> None:
+    """
+    ``currval`` and ``lastval`` only read the session's own value, and this
+    denylist ignores ``allow_dml``, so listing them would refuse
+    ``INSERT ...; SELECT currval(...)`` on DML-enabled databases.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert function not in DISALLOWED_SQL_FUNCTIONS["postgresql"]
+
+
+def test_mysql_disallowed_tables_cover_mariadb_credentials() -> None:
+    """
+    MariaDB 10.4+ stores credentials in ``mysql.global_priv``, with
+    ``mysql.user`` a view over it, so both must be listed. The ``mariadb`` key
+    mirrors ``mysql``, which ``test_mariadb.py`` covers.
+    """
+    from superset.config import DISALLOWED_SQL_TABLES
+
+    assert {"mysql.user", "mysql.global_priv"} <= DISALLOWED_SQL_TABLES["mysql"]

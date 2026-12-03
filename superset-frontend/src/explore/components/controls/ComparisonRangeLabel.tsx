@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { isEmpty, isEqual, noop } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
+import { Alert } from '@apache-superset/core/components';
 import {
   BinaryAdhocFilter,
   ensureIsArray,
@@ -64,6 +65,7 @@ export const ComparisonRangeLabel = ({
   noop(multi); // This is to avoid unused variable warning, can be removed if not needed
 
   const [labels, setLabels] = useState<string[]>([]);
+  const [isEmptyRange, setIsEmptyRange] = useState(false);
   const currentTimeRangeFilters = useSelector<RootState, BinaryAdhocFilter[]>(
     state =>
       state.explore.form_data.adhoc_filters.filter(
@@ -97,12 +99,15 @@ export const ComparisonRangeLabel = ({
   );
 
   useEffect(() => {
+    let cancelled = false;
+
     const shiftsArray = ensureIsArray(shifts);
     if (
       isEmpty(currentTimeRangeFilters) ||
       (isEmpty(shiftsArray) && !startDate)
     ) {
       setLabels([]);
+      setIsEmptyRange(false);
     } else if (!isEmpty(shifts) || startDate) {
       let useStartDate = startDate;
       if (!startDate && !isEmpty(previousCustomFilter)) {
@@ -135,65 +140,79 @@ export const ComparisonRangeLabel = ({
             startDate) ||
           ensureIsArray(customOrInheritShifts).includes('inherit')
         ) {
-          return fetchTimeRange(filter.comparator, filter.subject).then(res => {
-            const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
-            const [parsedStartDate, parsedEndDate] = dates ?? [];
-            if (parsedStartDate) {
-              const parsedDateDayjs = extendedDayjs(
-                parseDttmToDate(parsedStartDate),
-              );
-              const startDateDayjs = extendedDayjs(parseDttmToDate(startDate));
-              if (
-                startDateDayjs.isBefore(parsedDateDayjs) ||
-                startDateDayjs.isSame(parsedDateDayjs) ||
-                !startDate
-              ) {
-                const postProcessedShifts = getTimeOffset({
-                  timeRangeFilter: {
-                    ...filter,
-                    comparator: `${parsedStartDate} : ${parsedEndDate}`,
-                  },
-                  shifts: customOrInheritShifts,
-                  startDate: useStartDate,
-                  includeFutureOffsets: false, // So we don't trigger requests for future dates
-                });
-                return fetchTimeRange(
-                  filter.comparator,
-                  filter.subject,
-                  ensureIsArray(
-                    postProcessedShifts.concat(nonCustomNorInheritShifts),
-                  ),
+          return fetchTimeRange(filter.comparator, filter.subject).then(
+            async res => {
+              const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
+              const [parsedStartDate, parsedEndDate] = dates ?? [];
+              if (parsedStartDate) {
+                const parsedDateDayjs = extendedDayjs(
+                  parseDttmToDate(parsedStartDate),
                 );
+                const startDateDayjs = extendedDayjs(
+                  parseDttmToDate(startDate),
+                );
+                if (
+                  startDateDayjs.isBefore(parsedDateDayjs) ||
+                  startDateDayjs.isSame(parsedDateDayjs) ||
+                  !startDate
+                ) {
+                  const postProcessedShifts = getTimeOffset({
+                    timeRangeFilter: {
+                      ...filter,
+                      comparator: `${parsedStartDate} : ${parsedEndDate}`,
+                    },
+                    shifts: customOrInheritShifts,
+                    startDate: useStartDate,
+                    includeFutureOffsets: false, // So we don't trigger requests for future dates
+                  });
+                  return fetchTimeRange(
+                    filter.comparator,
+                    filter.subject,
+                    ensureIsArray(
+                      postProcessedShifts.concat(nonCustomNorInheritShifts),
+                    ),
+                  );
+                }
               }
-            }
-            return Promise.resolve({ value: '' });
-          });
+              return Promise.resolve({ value: '' });
+            },
+          );
         }
         return Promise.resolve({ value: '' });
       });
       Promise.all(promises).then(res => {
-        // access the value property inside the res and set the labels with it in the state
-        setLabels(res.map(r => r.value ?? ''));
+        if (!cancelled) {
+          // access the value property inside the res and set the labels with it in the state
+          setLabels(res.map(r => r.value ?? '').filter(Boolean));
+          setIsEmptyRange(res.some(r => 'isEmpty' in r && Boolean(r.isEmpty)));
+        }
       });
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentTimeRangeFilters, shifts, startDate]);
 
   return labels.length ? (
     <>
       <ControlHeader label={t('Actual range for comparison')} />
-      {labels.flat().map(label => (
-        <>
-          <div
-            css={theme => css`
-              font-size: ${theme.fontSize}px;
-              color: ${theme.colorText};
-            `}
-            key={label}
-          >
-            {label}
-          </div>
-        </>
+      {labels.flat().map((label, index) => (
+        <div
+          css={theme => css`
+            font-size: ${theme.fontSize}px;
+            color: ${theme.colorText};
+          `}
+          key={`${index}-${label}`}
+        >
+          {label}
+        </div>
       ))}
+      {isEmptyRange && (
+        <Alert type="warning" closable={false}>
+          {t('This comparison time range is empty.')}
+        </Alert>
+      )}
     </>
   ) : null;
 };

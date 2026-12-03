@@ -50,6 +50,7 @@ from superset.mcp_service.chart.schemas import (
     XYChartConfig,
 )
 from superset.mcp_service.chart.tool.get_chart_type_schema import _CHART_EXAMPLES
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 # The package ``__init__.py`` re-exports the ``update_chart_preview`` tool
 # function under the same dotted path as the module, so mock.patch's string
@@ -69,7 +70,7 @@ def mcp_server():
 def mock_auth():
     """Mock authentication for tool-invocation tests."""
     with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-        user = Mock()
+        user = regular_user()
         user.id = 1
         user.username = "admin"
         mock_get_user.return_value = user
@@ -289,7 +290,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """Cached iteration retains only roles declared for the target dataset."""
-        mock_get_user_from_request.return_value = Mock(id=1, username="admin")
+        mock_get_user_from_request.return_value = regular_user(id=1, username="admin")
         dataset = _mock_dataset(id=99)
         mock_find_dataset.return_value = dataset
         mock_get_previous_form_data.return_value = {
@@ -347,7 +348,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """A complete replacement config does not need the source role contract."""
-        mock_get_user_from_request.return_value = Mock(id=1, username="admin")
+        mock_get_user_from_request.return_value = regular_user(id=1, username="admin")
         mock_find_dataset.return_value = _mock_dataset(id=99)
         mock_get_previous_form_data.return_value = {
             "viz_type": "word_cloud",
@@ -403,7 +404,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """Cached iteration does not treat the same datasource as a rebind."""
-        mock_get_user_from_request.return_value = Mock(id=1, username="admin")
+        mock_get_user_from_request.return_value = regular_user(id=1, username="admin")
         dataset = _mock_dataset(id=99)
         mock_find_dataset.return_value = dataset
         mock_get_previous_form_data.return_value = {
@@ -1207,7 +1208,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """Invalid previous form_data_key is warning-only for preview updates."""
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_get_user_from_request.return_value = mock_user
         mock_find_dataset.return_value = _mock_dataset(id=3)
@@ -1271,7 +1272,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """Valid previous form_data preserves filters without a cache warning."""
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_get_user_from_request.return_value = mock_user
         mock_find_dataset.return_value = _mock_dataset(id=3)
@@ -1355,7 +1356,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """Cached preview iteration keeps state and UI-only formatting."""
-        mock_user = Mock(id=1)
+        mock_user = regular_user(id=1)
         mock_get_user_from_request.return_value = mock_user
         mock_find_dataset.return_value = _mock_dataset(id=3)
         mock_find_by_id.return_value = _mock_dataset(id=3)
@@ -1435,7 +1436,7 @@ class TestUpdateChartPreview:
         mock_validate_and_compile,
     ) -> None:
         """Preview updates honor supported preview_formats."""
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_get_user_from_request.return_value = mock_user
         mock_find_dataset.return_value = _mock_dataset(id=3)
@@ -1788,3 +1789,62 @@ def test_gantt_validation_error_includes_response_versions(mock_auth: Mock) -> N
     assert result["error"]["error_type"] == "gantt_semantic_validation_error"
     assert result["schema_version"] == "2.0"
     assert result["api_version"] == "v1"
+
+
+@patch.object(update_chart_preview_module, "validate_and_compile")
+@patch.object(update_chart_preview_module, "has_dataset_access", return_value=True)
+@patch.object(update_chart_preview_module, "analyze_chart_semantics")
+@patch.object(update_chart_preview_module, "analyze_chart_capabilities")
+@patch.object(update_chart_preview_module, "generate_explore_link")
+@patch.object(update_chart_preview_module, "_get_previous_form_data")
+@patch.object(update_chart_preview_module, "_find_dataset")
+def test_cached_sql_trendline_is_kept_by_an_update_that_omits_it(
+    mock_find_dataset: Mock,
+    mock_get_previous_form_data: Mock,
+    mock_generate_explore_link: Mock,
+    mock_analyze_chart_capabilities: Mock,
+    mock_analyze_chart_semantics: Mock,
+    unused_access_mock: Mock,
+    mock_validate_and_compile: Mock,
+    mock_auth: Mock,
+) -> None:
+    """An update that only changes the metric keeps a cached SQL trendline."""
+    sql_time_column = {
+        "expressionType": "SQL",
+        "sqlExpression": "DATE(ds)",
+        "label": "day",
+    }
+    mock_find_dataset.return_value = _mock_dataset(id=99)
+    mock_generate_explore_link.return_value = (
+        "http://localhost:8088/explore/?form_data_key=new_key"
+    )
+    mock_analyze_chart_capabilities.return_value = None
+    mock_analyze_chart_semantics.return_value = None
+    mock_validate_and_compile.return_value = Mock(success=True)
+    mock_get_previous_form_data.return_value = {
+        "viz_type": "big_number",
+        "datasource": "99__table",
+        "metric": "count",
+        "x_axis": sql_time_column,
+        "compare_lag": 7,
+    }
+    request = UpdateChartPreviewRequest(
+        form_data_key="old_key",
+        dataset_id=99,
+        config=BigNumberChartConfig(
+            chart_type="big_number",
+            metric=ColumnRef(name="ds", aggregate="COUNT"),
+        ),
+        generate_preview=False,
+    )
+
+    result = asyncio.run(
+        update_chart_preview_module.update_chart_preview(request=request, ctx=Mock())
+    )
+
+    assert result["success"] is True, result
+    generated = mock_generate_explore_link.call_args.args[1]
+    assert generated["viz_type"] == "big_number"
+    assert generated["x_axis"] == sql_time_column
+    assert generated["metric"]["label"] == "COUNT(ds)"
+    assert generated["compare_lag"] == 7

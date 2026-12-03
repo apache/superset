@@ -25,9 +25,13 @@ from fastmcp.server.auth.providers.jwt import JWTVerifier
 from flask import Flask
 
 from superset.constants import CHANGE_ME_GUEST_TOKEN_JWT_SECRET
-from superset.mcp_service.composite_token_verifier import CompositeTokenVerifier
+from superset.mcp_service.composite_token_verifier import (
+    CompositeTokenVerifier,
+    get_verifier_client_id,
+)
 from superset.mcp_service.constants import (
     DEFAULT_MAX_LIST_ITEMS,
+    DEFAULT_MAX_PNG_RESPONSE_BYTES,
     DEFAULT_MAX_RESPONSE_BYTES,
     DEFAULT_WARN_THRESHOLD_PCT,
 )
@@ -158,6 +162,11 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
+# Whether agents may publish canvas drafts with commit_canvas_draft. With
+# False the tool is removed and agents hand drafts to people to publish from
+# the canvas page.
+MCP_CANVAS_AGENT_PUBLISH = True
+
 # Structured MCP tool output is opt-in because some clients and transport
 # bridges cannot handle outputSchema and structuredContent consistently. False
 # preserves the legacy text-only wire contract by removing both fields at the
@@ -192,6 +201,14 @@ MCP_STRUCTURED_OUTPUT_ENABLED = False
 # by the hook itself are caught and logged as a warning; they never affect
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
+
+# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
+# to enable RBAC-only behaviour for security providers which force to provide
+# a scope when requesting a token
+#
+# Example:
+#   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+MCP_IGNORED_SCOPES: set[str] = set()
 
 # =============================================================================
 # MCP Chart Plugin Filtering
@@ -251,10 +268,10 @@ MCP_JWT_DEBUG_ERRORS = False
 MCP_API_KEY_ENABLED: bool | None = None
 
 # URL surfaced to users when an API key is rejected, pointing them at the
-# place to create or rotate a key. Defaults to the FAB user profile page;
-# deployments that manage keys elsewhere can override this to point at their
-# own key-management UI without forking the auth code.
-MCP_API_KEY_CREATE_URL = "/profile/"
+# place to create or rotate a key. Defaults to the user info page, where API
+# keys are managed; deployments that manage keys elsewhere can override this to
+# point at their own key-management UI without forking the auth code.
+MCP_API_KEY_CREATE_URL = "/user_info/"
 
 # Accept Superset embedded guest tokens on the MCP transport (opt-in, default
 # False). Requires the EMBEDDED_SUPERSET flag and the shared core
@@ -296,19 +313,6 @@ MCP_SESSION_CONFIG = {
 MCP_CSRF_CONFIG = {
     "WTF_CSRF_ENABLED": True,
     "WTF_CSRF_TIME_LIMIT": None,
-}
-
-# FastMCP Factory Configuration
-MCP_FACTORY_CONFIG = {
-    "name": None,  # Will derive from APP_NAME in app.py
-    "branding": None,  # Will derive from APP_NAME in app.py
-    "instructions": None,  # Will use default from app.py (parameterized with branding)
-    "auth": None,  # No authentication by default
-    "lifespan": None,  # No custom lifespan
-    "tools": None,  # Auto-discover tools
-    "include_tags": None,  # Include all tags
-    "exclude_tags": None,  # Exclude no tags
-    "config": None,  # No additional config
 }
 
 # =============================================================================
@@ -379,6 +383,23 @@ MCP_FACTORY_CONFIG = {
 MCP_STORE_CONFIG: dict[str, Any] = {
     "enabled": False,  # Disabled by default - caching uses in-memory store
     "CACHE_REDIS_URL": None,  # Redis URL, e.g., "redis://localhost:6379/0"
+    # TLS settings, applied to rediss:// URLs only. The server certificate and
+    # hostname are verified by default. Point CACHE_REDIS_SSL_CA_CERTS at a CA
+    # bundle (PEM) when Redis uses a certificate from a private CA.
+    # CACHE_REDIS_SSL_CERT_REQS accepts ssl.CERT_* constants (integers) or
+    # "required" (default), "optional" or "none". "none" / ssl.CERT_NONE
+    # disables certificate verification and is an explicit opt-out.
+    "CACHE_REDIS_SSL_CERT_REQS": "required",
+    "CACHE_REDIS_SSL_CA_CERTS": None,
+    # Set False to verify the certificate chain but not the hostname, e.g.
+    # when connecting by IP address or through a name the certificate does
+    # not cover. Ignored when CACHE_REDIS_SSL_CERT_REQS is "none".
+    "CACHE_REDIS_SSL_CHECK_HOSTNAME": True,
+    # Seconds per attempt before a Redis read/write or connection attempt is
+    # abandoned. redis-py retries timeouts, so with redis-py 8 defaults a
+    # stalled Redis fails an operation after roughly a minute.
+    "CACHE_REDIS_SOCKET_TIMEOUT": 5.0,
+    "CACHE_REDIS_SOCKET_CONNECT_TIMEOUT": 5.0,
     # Wrapper class that prefixes all keys. Each consumer provides their own prefix.
     "WRAPPER_TYPE": "key_value.aio.wrappers.prefix_keys.PrefixKeysWrapper",
     # EventStore settings (for multi-pod session management)
@@ -418,14 +439,24 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     # non-read-only tool is added without also being added here.
     "excluded_tools": [
         "add_chart_to_existing_dashboard",
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "create_canvas",
+        "create_canvas_draft",
+        "delete_canvas_draft",
+        # Changes with every draft write; a cached read would be stale.
+        "get_canvas_draft",
+        "update_canvas",
         "apply_dashboard_filters",
         "create_dataset",
+        "create_dataset_column",
         "create_dataset_metric",
         "create_theme",
         "create_virtual_dataset",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
+        "delete_dataset_column",
         "delete_dataset_metric",
         "duplicate_dashboard",
         "execute_sql",
@@ -446,6 +477,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "update_chart_preview",
         "update_dashboard",
         "update_dataset",
+        "update_dataset_column",
         "update_dataset_metric",
     ],
 }
@@ -475,6 +507,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
 # --------------
 # - enabled: Toggle the guard on/off (default: True)
 # - max_bytes: Maximum serialized response size in bytes (default: 50,000)
+# - png_max_bytes: Maximum serialized PNG preview response size (default: 1,000,000)
 # - excluded_tools: Tools to skip checking (e.g., streaming tools)
 # - warn_threshold_pct: Log warnings above this % of limit (default: 80%)
 # - max_list_items: Cap applied to list fields (e.g. ``charts``,
@@ -494,6 +527,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
 MCP_RESPONSE_SIZE_CONFIG: dict[str, Any] = {
     "enabled": True,  # Enabled by default to protect LLM clients
     "max_bytes": DEFAULT_MAX_RESPONSE_BYTES,
+    "png_max_bytes": DEFAULT_MAX_PNG_RESPONSE_BYTES,
     "warn_threshold_pct": DEFAULT_WARN_THRESHOLD_PCT,
     "max_list_items": DEFAULT_MAX_LIST_ITEMS,
     "excluded_tools": [  # Tools to skip size checking
@@ -951,8 +985,9 @@ def default_user_resolver(app: Any, access_token: Any) -> str | None:
     # Legacy attribute access for backward compatibility
     if hasattr(access_token, "subject") and access_token.subject:
         return access_token.subject
-    if hasattr(access_token, "client_id") and access_token.client_id:
-        return access_token.client_id
+    # The verifier's own client_id, not FastMCP MultiAuth's qualified form.
+    if client_id := get_verifier_client_id(access_token):
+        return client_id
     if hasattr(access_token, "payload") and isinstance(access_token.payload, dict):
         return (
             access_token.payload.get("sub")
@@ -987,7 +1022,9 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_CANVAS_AGENT_PUBLISH": MCP_CANVAS_AGENT_PUBLISH,
         "MCP_STRUCTURED_OUTPUT_ENABLED": MCP_STRUCTURED_OUTPUT_ENABLED,
+        "MCP_IGNORED_SCOPES": set(MCP_IGNORED_SCOPES),
         "MCP_DISABLED_CHART_PLUGINS": MCP_DISABLED_CHART_PLUGINS,
         "MCP_CHART_PLUGIN_ENABLED_FUNC": MCP_CHART_PLUGIN_ENABLED_FUNC,
         "MCP_EMBEDDED_GUEST_AUTH_ENABLED": MCP_EMBEDDED_GUEST_AUTH_ENABLED,
@@ -1016,16 +1053,3 @@ def get_mcp_config_with_overrides(
 
     # Start with defaults, then overlay any app_config values
     return {**defaults, **app_config}
-
-
-def get_mcp_factory_config() -> dict[str, Any]:
-    """
-    Get FastMCP factory configuration.
-
-    This can be customized by users to provide their own auth providers,
-    middleware, lifespan handlers, and other FastMCP configuration.
-
-    Returns:
-        Dictionary of FastMCP factory configuration options
-    """
-    return MCP_FACTORY_CONFIG.copy()

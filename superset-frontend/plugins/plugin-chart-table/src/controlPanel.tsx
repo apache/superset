@@ -39,21 +39,28 @@ import {
   shouldSkipMetricColumn,
   isRegularMetric,
   isPercentMetric,
+  isServerPaginationUnsupported,
+  hasMatchingDatasourceMetadata,
+  isTimeComparison,
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
+  getKnownColumnConfigKeys,
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
+  ComparisonType,
   ensureIsArray,
   DatasourceType,
   isAdhocColumn,
   isPhysicalColumn,
   validateInteger,
   QueryFormColumn,
+  QueryFormData,
   QueryMode,
+  QueryObject,
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
@@ -132,6 +139,50 @@ const allColumnsControl: typeof sharedControls.groupby = {
   rerender: ['order_by_cols'],
 };
 
+/**
+ * "Row limit" percentages on a server-paginated chart are shares of every row
+ * within the row limit. The backend refuses the combinations it can't compute;
+ * Explore can only see time comparison, so the other cases (some data sources
+ * and databases) get a general note.
+ */
+function getPercentMetricsWarning(
+  controls: ControlStateMapping,
+  formData: QueryFormData,
+): string | undefined {
+  if (
+    !controls?.server_pagination?.value ||
+    (controls.percent_metric_calculation?.value || 'row_limit') !==
+      'row_limit' ||
+    ensureIsArray(controls.percent_metrics?.value).length === 0
+  ) {
+    return undefined;
+  }
+  // As buildQuery decides: only regular metrics are compared, so without any
+  // the request carries no time offsets and the backend does not refuse it.
+  if (
+    isTimeComparison(
+      {
+        // form_data only satisfies the type; the controls below decide.
+        ...formData,
+        comparison_type: controls.comparison_type?.value as
+          | ComparisonType
+          | undefined,
+        time_compare: controls.time_compare?.value as
+          | QueryFormData['time_compare']
+          | undefined,
+      },
+      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+    )
+  ) {
+    return t(
+      'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
+    );
+  }
+  return t(
+    "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error.",
+  );
+}
+
 const percentMetricsControl: typeof sharedControls.metrics = {
   ...sharedControls.metrics,
   label: t('Percentage metrics'),
@@ -142,7 +193,10 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   ),
   visibility: isAggMode,
   resetOnHide: false,
-  mapStateToProps: ({ datasource, controls }, controlState) => ({
+  // The warning reads other controls, so recompute at render from the current
+  // controls rather than track each one as a dependency.
+  shouldMapStateToProps: () => true,
+  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -153,6 +207,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
+    warning: getPercentMetricsWarning(controls, form_data),
   }),
   rerender: ['groupby', 'metrics'],
   default: [],
@@ -438,6 +493,16 @@ const config: ControlPanelConfig = {
                 'Enable server side pagination of results (experimental feature)',
               ),
               default: false,
+              shouldMapStateToProps: () => true,
+              mapStateToProps: state => ({
+                disabled: isServerPaginationUnsupported(state),
+                disabledReason: hasMatchingDatasourceMetadata(state)
+                  ? t('This semantic view does not support server pagination.')
+                  : undefined,
+                resetLabel: hasMatchingDatasourceMetadata(state)
+                  ? t('Turn off server pagination')
+                  : undefined,
+              }),
             },
           },
         ],
@@ -450,6 +515,10 @@ const config: ControlPanelConfig = {
               label: t('Server Page Length'),
               default: 10,
               choices: SERVER_PAGE_SIZE_OPTIONS,
+              shouldMapStateToProps: () => true,
+              mapStateToProps: state => ({
+                disabled: isServerPaginationUnsupported(state),
+              }),
               description: t('Rows per page, 0 means no pagination'),
               visibility: ({ controls }: ControlPanelsContainerProps) =>
                 Boolean(controls?.server_pagination?.value),
@@ -465,7 +534,17 @@ const config: ControlPanelConfig = {
               freeForm: true,
               label: t('Row limit'),
               clearable: false,
+              shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
+                paginationUnsupported: isServerPaginationUnsupported(state),
+                choices: formatSelectOptions(
+                  ROW_LIMIT_OPTIONS_TABLE.filter(
+                    value =>
+                      !isServerPaginationUnsupported(state) ||
+                      value <=
+                        (state?.common?.conf?.SQL_MAX_ROW || DEFAULT_MAX_ROW),
+                  ),
+                ),
                 maxValue: state?.common?.conf?.TABLE_VIZ_MAX_ROW_SERVER,
                 server_pagination: state?.form_data?.server_pagination,
                 maxValueWithoutServerPagination:
@@ -479,12 +558,24 @@ const config: ControlPanelConfig = {
                     state?.maxValue || DEFAULT_MAX_ROW_TABLE_SERVER,
                   ),
                 (v, state) =>
-                  validateServerPagination(
-                    v,
-                    state?.server_pagination,
-                    state?.maxValueWithoutServerPagination || DEFAULT_MAX_ROW,
-                    state?.maxValue || DEFAULT_MAX_ROW_TABLE_SERVER,
-                  ),
+                  state?.paginationUnsupported && !state?.server_pagination
+                    ? validateMaxValue(
+                        v,
+                        state?.maxValueWithoutServerPagination ||
+                          DEFAULT_MAX_ROW,
+                      ) &&
+                      t(
+                        'Lower the row limit to SQL_MAX_ROW (%s) or less.',
+                        state?.maxValueWithoutServerPagination ||
+                          DEFAULT_MAX_ROW,
+                      )
+                    : validateServerPagination(
+                        v,
+                        state?.server_pagination,
+                        state?.maxValueWithoutServerPagination ||
+                          DEFAULT_MAX_ROW,
+                        state?.maxValue || DEFAULT_MAX_ROW_TABLE_SERVER,
+                      ),
               ],
               // Re run the validations when this control value
               validationDependencies: ['server_pagination'],
@@ -747,6 +838,10 @@ const config: ControlPanelConfig = {
                     coltypes,
                     childColumnMap,
                     timeComparisonColumnMap,
+                    knownKeys: getKnownColumnConfigKeys(
+                      _colnames || [],
+                      explore.datasource,
+                    ),
                   },
                 };
               },

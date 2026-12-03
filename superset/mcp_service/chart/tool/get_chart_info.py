@@ -286,7 +286,13 @@ async def _attach_dashboard_filters(
             await ctx.warning("Dashboard not accessible: %s" % (str(exc),))
             return ChartError(error=str(exc), error_type="DashboardNotAccessible")
 
-        if dashboard_filters:
+        if dashboard_filters is None:
+            await ctx.warning(
+                "Dashboard %s filter configuration or layout is malformed; "
+                "dashboard filters applied to this chart could not be resolved."
+                % (dashboard_id,)
+            )
+        elif dashboard_filters:
             if result.filters is None:
                 result.filters = ChartFiltersInfo(dashboard_filters=dashboard_filters)
             else:
@@ -478,6 +484,10 @@ async def get_chart_info(  # noqa: C901
       Explore permalink (/explore/p/<key>/), e.g. a link a user shared or one
       returned by generate_explore_link. The chart is resolved from the
       permalink, so identifier is optional
+    - Before editing or copying a chart, add "form_data" to select_columns;
+      it is not returned by default. It comes back as stored (native control
+      names, not a valid config), null if the role cannot view dataset
+      metadata, and may be clipped when _response_truncated=true
 
     Example usage:
     ```json
@@ -491,6 +501,11 @@ async def get_chart_info(  # noqa: C901
     {
         "identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"
     }
+    ```
+
+    Read before write:
+    ```json
+    {"identifier": 123, "select_columns": ["id", "viz_type", "form_data"]}
     ```
 
     With unsaved state (form_data_key from Explore URL):
