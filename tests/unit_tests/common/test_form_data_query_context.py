@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
+
 import pytest
 from pytest_mock import MockerFixture
 
@@ -1017,3 +1019,96 @@ def test_legacy_sunburst_dashboard_grain_without_lookup(
         assert query.get("extras", {}).get("time_grain_sqla") == "P1M"
     else:
         assert "time_grain_sqla" not in query.get("extras", {})
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_paged_row_limit_percentages_request_the_window_totals(viz_type: str) -> None:
+    """A paged table's "Row limit" percentages are shares of the row-limit
+    window, so the page declares that window and a window-totals query follows
+    it in the slot the all-records query would use; the summary row keeps its
+    own denominator."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "show_totals": True,
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, rowcount, window, summary = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 100
+    assert rowcount["is_rowcount"] is True
+    assert window["is_window_totals"] is True
+    assert (window["row_limit"], window["row_offset"]) == (100, 0)
+    assert window["post_processing"] == []
+    assert window["columns"] == page["columns"]
+    assert window["orderby"] == page["orderby"]
+    assert "window_row_limit" not in summary["post_processing"][0]["options"]
+
+
+@pytest.mark.parametrize("row_limit", [0, None], ids=["zero", "unset"])
+def test_paged_percentages_without_a_row_limit_still_declare_the_window(
+    row_limit: int | None,
+) -> None:
+    """Without a row limit the pages are still cut from the effective limit,
+    so the page declares a window of 0 (resolved by the server, which then
+    sets the page's window to match) rather than dividing by itself."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": row_limit,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, _rowcount, window = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 0
+    assert window["is_window_totals"] is True
+    assert window["row_limit"] == 0
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {"server_pagination": False},
+        {"percent_metric_calculation": "all_records"},
+        {"result_format": "csv"},
+        {"percent_metrics": []},
+    ],
+    ids=["unpaged", "all-records", "download", "no-percent"],
+)
+def test_window_totals_only_for_paged_row_limit_percentages(
+    form_data: dict[str, Any],
+) -> None:
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+            **form_data,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    assert not any(query.get("is_window_totals") for query in queries)
+    for query in queries:
+        for rule in query.get("post_processing") or []:
+            assert "window_row_limit" not in (rule.get("options") or {})
