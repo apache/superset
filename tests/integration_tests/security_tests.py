@@ -1729,6 +1729,15 @@ class TestRolePermission(SupersetTestCase):
             # of none of the three; the contract is pinned by
             # tests/integration_tests/views/archived_assets_tests.py.
             ["ArchivedAssetsView", "list"],
+            # The application shell for a page contributed by an extension.
+            # Login-gated by @signed_in and no more, deliberately: the shell
+            # carries no data, and the permission a page names on
+            # `registerView` is checked client-side against the bootstrap
+            # payload, which decides whether the entry is advertised and
+            # whether the page renders. @has_access here would instead ask
+            # for can_read on Extensions -- an Admin-only permission -- and
+            # make every contributed page Admin-only on a cold load.
+            ["ExtensionsView", "page"],
             # TODO (embedded) remove Dashboard:embedded after uuids have been shipped
             ["Dashboard", "embedded"],
             ["EmbeddedView", "embedded"],
@@ -1903,8 +1912,12 @@ class TestSecurityManager(SupersetTestCase):
             sql="SELECT * FROM foo",
             catalog=None,
         )
+        # A physical dataset backs the named table. Under strict scoping only
+        # a physical dataset describes the same object (a virtual dataset would
+        # merely share the name while wrapping its own stored query), so the
+        # mock sets ``is_virtual=False`` to stand in for that physical row.
         mock_query_datasources.return_value = [
-            Mock(perm="[examples].[bar].[foo](id:1)")
+            Mock(perm="[examples].[bar].[foo](id:1)", is_virtual=False)
         ]
         # Only datasource_access succeeds; database_access / schema_access
         # / catalog_access return False.
@@ -1959,10 +1972,12 @@ class TestSecurityManager(SupersetTestCase):
             sql="SELECT * FROM foo",
             catalog=None,
         )
-        # A dataset exists for the table and the user is its editor, but holds
-        # no datasource_access (nor any catalog/schema/database grant).
+        # A physical dataset exists for the table and the user is its editor,
+        # but holds no datasource_access (nor any catalog/schema/database
+        # grant). ``is_virtual=False`` keeps the mock a physical match so the
+        # denial is driven by the editor-only rule, not the physical-only skip.
         mock_query_datasources.return_value = [
-            Mock(perm="[examples].[bar].[foo](id:1)")
+            Mock(perm="[examples].[bar].[foo](id:1)", is_virtual=False)
         ]
         mock_can_access.return_value = False
         mock_is_editor.return_value = True
@@ -2231,8 +2246,11 @@ class TestSecurityManager(SupersetTestCase):
             return_value="public",
         ):
             table = Table("foo", None, None)
+            # Physical dataset backing the named table (see
+            # ``is_virtual=False`` note above): strict scoping accepts only a
+            # physical dataset as a match for a directly named table.
             mock_query_datasources.return_value = [
-                Mock(perm="[examples].[public].[foo](id:1)")
+                Mock(perm="[examples].[public].[foo](id:1)", is_virtual=False)
             ]
             mock_can_access.side_effect = lambda perm, _vm: perm == "datasource_access"
             mock_is_editor.return_value = False

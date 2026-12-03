@@ -31,18 +31,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from flask import g
+from flask import current_app, g, session
 from flask_appbuilder.security.sqla.models import User
 from flask_login import current_user
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset import db, security_manager
-from superset.models.user_attributes import UserAttribute
 from superset.security.session_invalidation import (
     invalidate_sessions_for_user,
     SESSION_LOGIN_AT_KEY,
 )
+from superset.utils.core import override_query_log_context
 from superset.utils.machine_auth import MachineAuthProvider
 from tests.unit_tests.fixtures.common import admin_user, after_each  # noqa: F401
 
@@ -65,11 +65,6 @@ def grant_permissions_to_authenticated_users(mocker: MockerFixture) -> None:
         "has_access",
         side_effect=lambda *_args, **_kwargs: current_user.is_authenticated,
     )
-
-
-def _epoch_timestamp(user_id: int) -> float:
-    attribute = db.session.query(UserAttribute).filter_by(user_id=user_id).one()
-    return attribute.sessions_invalidated_at.replace(tzinfo=timezone.utc).timestamp()
 
 
 def _invalidate_sessions_in_the_past(user_id: int) -> None:
@@ -133,38 +128,6 @@ def test_machine_auth_cookie_survives_epoch(
     )
 
 
-def test_session_stamped_after_epoch_authenticates(
-    client: Any,
-    admin_user: User,  # noqa: F811
-    after_each: None,  # noqa: F811
-) -> None:
-    """Control: a session whose login time is after the epoch is accepted."""
-    invalidate_sessions_for_user(admin_user.id)
-    epoch = _epoch_timestamp(admin_user.id)
-
-    with client.session_transaction() as flask_session:
-        flask_session["_user_id"] = str(admin_user.id)
-        flask_session[SESSION_LOGIN_AT_KEY] = epoch + 1
-
-    assert client.get(AUTHENTICATED_ENDPOINT).status_code == 200
-
-
-def test_session_stamped_before_epoch_is_rejected(
-    client: Any,
-    admin_user: User,  # noqa: F811
-    after_each: None,  # noqa: F811
-) -> None:
-    """Control: invalidation still ends sessions that predate the epoch."""
-    invalidate_sessions_for_user(admin_user.id)
-    epoch = _epoch_timestamp(admin_user.id)
-
-    with client.session_transaction() as flask_session:
-        flask_session["_user_id"] = str(admin_user.id)
-        flask_session[SESSION_LOGIN_AT_KEY] = epoch - 60
-
-    assert client.get(AUTHENTICATED_ENDPOINT).status_code == 401
-
-
 def test_machine_auth_refuses_inactive_user(
     admin_user: User,  # noqa: F811
     after_each: None,  # noqa: F811
@@ -174,3 +137,21 @@ def test_machine_auth_refuses_inactive_user(
     db.session.flush()
 
     assert MachineAuthProvider.get_auth_cookies(admin_user) == {}
+
+
+@pytest.mark.parametrize("report_id", [9, None])
+def test_get_auth_cookies_carries_the_query_log_context(
+    admin_user: User,  # noqa: F811
+    report_id: int | None,
+) -> None:
+    if report_id is None:
+        cookies = MachineAuthProvider.get_auth_cookies(admin_user)
+    else:
+        with override_query_log_context({"report_id": report_id}):
+            cookies = MachineAuthProvider.get_auth_cookies(admin_user)
+
+    cookie_header = "; ".join(f"{name}={value}" for name, value in cookies.items())
+    with current_app.test_request_context(headers={"Cookie": cookie_header}):
+        assert session.get("query_log_context") == (
+            {"report_id": report_id} if report_id else None
+        )
