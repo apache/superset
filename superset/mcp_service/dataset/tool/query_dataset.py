@@ -39,7 +39,10 @@ from superset.common.tabular_query import (
 )
 from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetException
 from superset.extensions import event_logger
-from superset.mcp_service.chart.query_result import validate_query_result_envelope
+from superset.mcp_service.chart.query_result import (
+    MAX_QUERY_RESULT_ROWS_PER_QUERY,
+    validate_query_result_envelope,
+)
 from superset.mcp_service.chart.response_preflight import (
     bounded_exception_message,
     finalize_query_dataset_response,
@@ -418,7 +421,13 @@ async def _query_dataset(  # noqa: C901
             dttm_cols = _dttm_cols(dataset)
             if temporal_col not in dttm_cols:
                 main_dttm_col = _effective_time_column(temporal_col, dataset)
-                if main_dttm_col is not None:
+                if main_dttm_col == temporal_col:
+                    warnings.append(
+                        f"Column '{temporal_col}' is not marked as a datetime "
+                        "column. The engine uses this configured main datetime "
+                        "column for time filtering."
+                    )
+                elif main_dttm_col is not None:
                     warnings.append(
                         f"Column '{temporal_col}' is not marked as a datetime "
                         f"column. The engine uses the main datetime column "
@@ -487,9 +496,11 @@ async def _query_dataset(  # noqa: C901
         # ------------------------------------------------------------------
         await ctx.report_progress(3, 5, "Building query")
         # Ask for one row more than requested: getting it back proves the
-        # result was cut at row_limit. The server cap can absorb the probe row
-        # (or lower the limit itself), in which case completeness is unknown.
-        probe_limit = apply_max_row_limit(request.row_limit + 1)
+        # result was cut at row_limit. The server or response-validator cap can
+        # absorb the probe row (or lower the limit), making completeness unknown.
+        probe_limit = min(
+            apply_max_row_limit(request.row_limit + 1), MAX_QUERY_RESULT_ROWS_PER_QUERY
+        )
         row_limit = min(request.row_limit, probe_limit)
         if row_limit < request.row_limit:
             warnings.append(
@@ -599,7 +610,8 @@ async def _query_dataset(  # noqa: C901
         elif truncated is None:
             warnings.append(
                 f"The result has exactly row_limit={row_limit} rows and the "
-                "server row cap prevented checking for more, so it may be "
+                "server or response-validation row cap prevented checking for more, "
+                "so it may be "
                 "incomplete."
             )
         total_rows = len(data) if truncated is False else None

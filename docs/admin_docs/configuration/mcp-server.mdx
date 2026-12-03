@@ -1964,11 +1964,16 @@ explicit comparison filters for additional column constraints.
   the filter, because the engine does not report how a template used it.
 - `truncated` is `true` when more rows matched than `row_limit` and only the
   first `row_limit` rows are returned, `false` when every matching row is
-  returned, and `null` when the server's `SQL_MAX_ROW` cap left no room to check.
+  returned, and `null` when the server's `SQL_MAX_ROW` cap or the response
+  validator's row cap left no room to check.
   The tool asks the engine for one row more than `row_limit` to tell these apart.
   `row_limit` in the response is the limit the query ran with; it is lower than
   the request when `SQL_MAX_ROW` capped it. `total_rows` equals `row_count` when
-  `truncated` is `false` and is `null` otherwise.
+  `truncated` is `false` and is `null` otherwise. The response-size guard can
+  also drop rows after query execution: it sets `truncated: true`, clears
+  `total_rows` to `null`, and updates `summary` and `warnings` to identify the
+  truncation and returned row count. `row_limit` still describes the query limit,
+  not the smaller response-size allowance.
 
 Tool calls that fail return an error schema with an `error_type`. When response
 caching is enabled, these failed results are never cached, so a transient

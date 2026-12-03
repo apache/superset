@@ -1716,7 +1716,7 @@ class QueryDatasetResponse(BaseModel):
         None,
         description=(
             "True: not every matching row is returned. False: all rows "
-            "returned. Null: unknown (server row cap)."
+            "returned. Null: unknown (server or response-validation row cap)."
         ),
     )
     from_dttm: datetime | None = Field(

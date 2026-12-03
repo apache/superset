@@ -674,7 +674,6 @@ async def test_rows_dropped_by_the_response_size_guard_are_reported_truncated() 
     assert tool is not None
     server.add_tool(tool)
     server.add_middleware(ResponseSizeGuardMiddleware(max_bytes=4_000))
-    # The guard returns text only, as in the default server stack.
     server.add_middleware(
         ToolResultCompatibilityMiddleware(structured_output_enabled=False)
     )
@@ -697,6 +696,11 @@ async def test_rows_dropped_by_the_response_size_guard_are_reported_truncated() 
     assert payload["_response_truncated"] is True
     assert payload["row_count"] == len(payload["data"]) < 200
     assert payload["truncated"] is True
+    assert payload["total_rows"] is None
+    assert f"{payload['row_count']} rows returned" in payload["summary"]
+    assert "truncated" in payload["summary"]
+    assert any("Result truncated:" in warning for warning in payload["warnings"])
+    assert len(result.content[0].text.encode()) <= 4_000
 
 
 @pytest.mark.asyncio
@@ -765,3 +769,78 @@ async def test_time_range_with_other_temporal_column_is_rejected_before_query(
     assert "TEMPORAL_RANGE" in payload["error"]
     assert "data" not in payload
     assert queries == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("time_column", [None, "ship_label"])
+async def test_unmarked_main_time_column_warning_is_not_circular(
+    time_column: str | None,
+) -> None:
+    """Using the configured column is not a fallback to another column."""
+    with _real_sql_builder(main_dttm_col="ship_label") as compiled:
+        payload, _ = await _call(
+            {
+                "time_column": time_column,
+                "time_range": "2026-01-01 : 2026-02-01",
+            }
+        )
+    assert "ship_label >= '2026-01-01" in compiled[0]
+    assert payload["warnings"] == [
+        "Column 'ship_label' is not marked as a datetime column. "
+        "The engine uses this configured main datetime column for time filtering."
+    ]
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.asyncio
+async def test_dashboard_filter_consumed_by_template_is_not_reported_applied(
+    strict: bool,
+) -> None:
+    """Dashboard-injected filters use the same engine evidence as caller filters."""
+    from tests.unit_tests.mcp_service.test_dashboard_scope import (
+        dashboard,
+        encode,
+        scope_header,
+        scope_payload,
+    )
+
+    with (
+        _real_sql_builder(
+            main_dttm_col="region", template_consumes_column=True
+        ) as compiled,
+        scope_header(encode(scope_payload({"11": {"filters": [REGION]}}))),
+        dashboard([11], chart_datasets={11: 7}),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            side_effect=query_dataset_module.resolve_dataset,
+        ),
+    ):
+        payload, _ = await _call({"strict_filters": strict})
+    assert "region = 'east'" not in compiled[0]
+    if strict:
+        assert payload["error_type"] == "FilterNotApplied"
+        assert "Filter region == was unresolved" in payload["error"]
+        assert "data" not in payload
+    else:
+        assert payload["data"] == ROWS
+        assert payload["filter_status"][0]["status"] == "unresolved"
+        assert "template" in payload["filter_status"][0]["reason"]
+        assert any("Filter region == was unresolved" in w for w in payload["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_probe_row_respects_response_validation_row_cap(app: Any) -> None:
+    """A probe must not request an envelope the response validator rejects."""
+    from superset.mcp_service.chart.query_result import MAX_QUERY_RESULT_ROWS_PER_QUERY
+
+    with (
+        patch.dict(app.config, {"SQL_MAX_ROW": 100_000}),
+        _engine(_engine_result(ROWS)) as captured,
+    ):
+        payload, _ = await _call({"row_limit": MAX_QUERY_RESULT_ROWS_PER_QUERY})
+    assert captured[0]["row_limit"] == MAX_QUERY_RESULT_ROWS_PER_QUERY
+    assert payload.get("error_type") is None
+    assert payload["truncated"] is False

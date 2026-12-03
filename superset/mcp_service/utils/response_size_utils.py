@@ -1217,6 +1217,8 @@ def _truncate_rows_field(
     row_field: str,
     max_bytes: int,
     advice: str,
+    *,
+    query_dataset: bool = False,
 ) -> list[str] | None:
     """Try to bisect ``data[row_field]`` down to fit the limit.
 
@@ -1241,6 +1243,16 @@ def _truncate_rows_field(
     data["_response_truncated"] = True
     data["_truncation_notes"] = [placeholder_note]
 
+    # Reserve the public completeness metadata too, not just the guard notes.
+    # Other tabular tools retain their own total_rows/summary contracts.
+    original_metadata = {
+        key: data.get(key) for key in ("summary", "warnings", "total_rows")
+    }
+    if query_dataset:
+        data["total_rows"] = None
+        data["summary"] = f"{original_count} rows returned (response size truncated)."
+        data["warnings"] = [*(data.get("warnings") or []), placeholder_note]
+
     kept = _bisect_row_limit(data, row_field, original_rows, max_bytes)
 
     if kept < original_count:
@@ -1249,6 +1261,9 @@ def _truncate_rows_field(
             f"(limit ~{max_bytes:,} bytes). {advice}"
         ]
         data["_truncation_notes"] = notes
+        if query_dataset:
+            data["summary"] = f"{kept} rows returned (response size truncated)."
+            data["warnings"][-1] = notes[0]
         if "row_count" in data:
             data["row_count"] = kept
         if "truncated" in data:
@@ -1260,6 +1275,8 @@ def _truncate_rows_field(
     # were actually dropped, so undo the placeholder metadata.
     del data["_response_truncated"]
     del data["_truncation_notes"]
+    if query_dataset:
+        data.update(original_metadata)
     return None
 
 
@@ -1396,7 +1413,8 @@ def truncate_query_result(
     QueryDatasetResponse, GetChartDataResponse) that contain a ``rows`` or
     ``data`` field. Note that summary/column-level statistics (e.g.
     ``summary``, per-column ``null_count``/``unique_count``, ``insights``)
-    describe the pre-truncation dataset and are not recomputed here; callers
+    describe the pre-truncation dataset and are not recomputed here, except
+    query_dataset's summary, warnings and completeness metadata. Other callers
     rely on ``_truncation_notes`` and the true ``total_rows`` to catch this.
 
     Args:
@@ -1433,7 +1451,13 @@ def truncate_query_result(
 
     notes = _truncate_chart_query_results(data, max_bytes, advice)
     if notes is None:
-        notes = _truncate_rows_field(data, row_field, max_bytes, advice)
+        notes = _truncate_rows_field(
+            data,
+            row_field,
+            max_bytes,
+            advice,
+            query_dataset=tool_name == "query_dataset",
+        )
     if notes is None:
         notes = _truncate_named_string_field(
             data,
