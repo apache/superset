@@ -99,7 +99,9 @@ json_metadata_description = (
     "`auto_refresh_policy` means no policy. An update that omits "
     "`auto_refresh_policy` keeps the stored policy, and so does a copy unless "
     "`replace_metadata` is true; send null to remove it. Bounds left out of a "
-    "sent `auto_refresh_policy` keep their stored values; send null to clear one."
+    "sent `auto_refresh_policy` keep their stored values; send null to clear one. "
+    "A copy is a new dashboard: its policy and refresh frequency must fit the "
+    "administrator's current interval list and minimum."
 )
 published_description = (
     "Determines whether or not this dashboard is visible in the list of all dashboards."

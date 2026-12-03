@@ -75,6 +75,7 @@ import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
 import DashboardEmbedModal from '../EmbeddedModal';
 import OverwriteConfirm from '../OverwriteConfirm';
+import CopyRefreshAdjustConfirm from '../CopyRefreshAdjustConfirm';
 import {
   addDangerToast,
   addSuccessToast,
@@ -1073,6 +1074,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       )}
 
       <OverwriteConfirm />
+      <CopyRefreshAdjustConfirm />
 
       {userCanCurate && (
         <DashboardEmbedModal

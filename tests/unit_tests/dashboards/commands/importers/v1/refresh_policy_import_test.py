@@ -562,3 +562,46 @@ def test_import_allow_only_policy_replaces_the_kept_limits_with_the_flag_off(
     assert post_import(client, "dashboard", config(ALLOW_ONLY)).status_code == 200
     db.session.refresh(dashboard)
     assert dashboard.params_dict["auto_refresh_policy"] == ALLOW_ONLY
+
+
+@pytest.mark.parametrize("kind", ["dashboard", "assets"])
+def test_import_refuses_a_bound_the_admin_removed_new_or_overwritten(
+    kind: str,
+    schema: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A bundle with a bound the admin removed is refused with the list message,
+    whether it creates a dashboard or overwrites one that keeps that bound."""
+    six_hours = {"auto_refresh_allowed": True, "maximum_refresh_interval": 21600}
+    mocker.patch.dict(
+        current_app.config,
+        {"DASHBOARD_AUTO_REFRESH_INTERVALS": [[v, str(v)] for v in [0, 60, 300, 3600]]},
+    )
+    expected = {
+        "auto_refresh_policy.maximum_refresh_interval": [
+            "6 hours isn't a standard interval. Select one from the list."
+        ]
+    }
+
+    response = post_import(client, kind, config(six_hours, 300))
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"][FILE]["metadata"] == expected
+    assert db.session.query(Dashboard).count() == 0
+
+    mocker.patch.dict(
+        current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": [[21600, "6h"]]}
+    )
+    dashboard = import_dashboard(config(six_hours, 0), ignore_permissions=True)
+    db.session.commit()
+    mocker.patch.dict(
+        current_app.config,
+        {"DASHBOARD_AUTO_REFRESH_INTERVALS": [[v, str(v)] for v in [0, 60, 300, 3600]]},
+    )
+
+    response = post_import(client, kind, config(six_hours, 0))
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"][FILE]["metadata"] == expected
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == six_hours

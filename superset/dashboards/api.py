@@ -79,6 +79,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
     DashboardNotFoundError,
+    DashboardRefreshPolicyInvalidError,
     DashboardRestoreFailedError,
     DashboardSlugConflictError,
     DashboardUpdateFailedError,
@@ -3612,7 +3613,40 @@ class DashboardRestApi(
             404:
               $ref: '#/components/responses/404'
             422:
-              $ref: '#/components/responses/422'
+              description: >-
+                Invalid parameters, with message mapping fields to errors and
+                errors listing each refresh setting with its code. A copy is a
+                new dashboard, so with AUTO_REFRESH_POLICY enabled its refresh
+                settings must fit the administrator's current limits. When only
+                those limits are broken, refresh_policy_adjustments lists the
+                changes ({field, old, new}, in seconds) that fit them, and
+                adjusted_refresh_settings holds the auto_refresh_policy and
+                refresh_frequency to send in json_metadata to copy within them.
+                Nothing is copied.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: object
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                      refresh_policy_adjustments:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            old:
+                              type: integer
+                            new:
+                              type: integer
+                      adjusted_refresh_settings:
+                        type: object
             500:
               $ref: '#/components/responses/500'
         """
@@ -3627,6 +3661,20 @@ class DashboardRestApi(
             dash = CopyDashboardCommand(original_dash, data).run()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardRefreshPolicyInvalidError as ex:
+            fitted = (
+                {
+                    "refresh_policy_adjustments": [
+                        adjustment.payload() for adjustment in ex.fitted.adjustments
+                    ],
+                    "adjusted_refresh_settings": ex.fitted.settings,
+                }
+                if ex.fitted
+                else {}
+            )
+            return self.response(
+                422, message=ex.normalized_messages(), errors=ex.errors, **fitted
+            )
         except DashboardInvalidError as ex:
             if ex.errors is not None:
                 return self.response(

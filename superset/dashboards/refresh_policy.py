@@ -550,3 +550,123 @@ def check_refresh_policy_on_save(
     if is_malformed_policy(policy) or policy.get("auto_refresh_allowed") is False:
         return [_prohibited_error()]
     return []
+
+
+@dataclass(frozen=True)
+class RefreshPolicyAdjustment:
+    """A refresh setting a new dashboard must change to fit the admin's limits."""
+
+    field: str
+    old: int
+    new: int
+
+    def payload(self) -> dict[str, Any]:
+        """The change as the API lists it."""
+        return {
+            "field": f"json_metadata.{self.field}",
+            "old": self.old,
+            "new": self.new,
+        }
+
+    def describe(self) -> str:
+        """The change as text, e.g. "Longest interval: 6 hours → 1 hour"."""
+        labels = {
+            f"{POLICY_KEY}.{MIN_KEY}": __("Shortest interval"),
+            f"{POLICY_KEY}.{MAX_KEY}": __("Longest interval"),
+            "refresh_frequency": __("Default refresh frequency"),
+        }
+        old, new = _format_bound(self.old), _format_bound(self.new)
+        return f"{labels[self.field]}: {old} → {new}"
+
+
+@dataclass(frozen=True)
+class FittedRefreshSettings:
+    """Refresh settings moved within the admin's limits, and what changed."""
+
+    settings: dict[str, Any]
+    adjustments: list[RefreshPolicyAdjustment]
+
+
+def _within(seconds: int, bounds: dict[str, int | None]) -> bool:
+    minimum, maximum = bounds[MIN_KEY], bounds[MAX_KEY]
+    return (minimum is None or seconds >= minimum) and (
+        maximum is None or seconds <= maximum
+    )
+
+
+def fit_new_dashboard_refresh_settings(
+    metadata: dict[str, Any],
+) -> FittedRefreshSettings | None:
+    """
+    For a new dashboard whose refresh settings break only the administrator's
+    limits (a bound or default refresh frequency that is no longer in the
+    interval list or is under the administrator's minimum), the closest settings
+    within those limits: a shortest interval moves up, a longest interval moves
+    down, and a default inside the dashboard's own bounds moves to the nearest
+    allowed interval, longer first. ``None`` when nothing needs to change, the
+    feature flag is off, or the settings also break the dashboard's own rules.
+    """
+    policy = metadata.get(POLICY_KEY)
+    if (
+        not is_feature_enabled("AUTO_REFRESH_POLICY")
+        or not isinstance(policy, dict)
+        or is_malformed_policy(policy)
+        or policy.get("auto_refresh_allowed") is False
+    ):
+        return None
+    refresh_limit = _normalize_refresh_limit_seconds(
+        current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
+    )
+    choices = sorted(
+        int(seconds)
+        for seconds in get_standard_refresh_intervals()
+        if seconds >= refresh_limit
+    )
+    if not choices:
+        return None
+
+    bounds = {key: _bound_seconds(policy.get(key)) for key in BOUND_KEYS}
+    fitted = dict(bounds)
+    if (minimum := bounds[MIN_KEY]) is not None and minimum not in choices:
+        fitted[MIN_KEY] = next((s for s in choices if s >= minimum), choices[-1])
+    if (maximum := bounds[MAX_KEY]) is not None and maximum not in choices:
+        floor = fitted[MIN_KEY] or 0
+        fitted[MAX_KEY] = next(
+            (s for s in reversed(choices) if floor <= s <= maximum),
+            next((s for s in choices if s >= floor), choices[-1]),
+        )
+    adjustments = [
+        RefreshPolicyAdjustment(f"{POLICY_KEY}.{key}", bound, fitted_bound)
+        for key in BOUND_KEYS
+        if (bound := bounds[key]) is not None
+        and (fitted_bound := fitted[key]) is not None
+        and fitted_bound != bound
+    ]
+
+    frequency = metadata.get("refresh_frequency", 0)
+    fitted_frequency = frequency
+    seconds = _bound_seconds(frequency)
+    if seconds is not None and _within(seconds, bounds):
+        allowed = [s for s in choices if _within(s, fitted)]
+        if allowed and seconds not in allowed:
+            fitted_frequency = next((s for s in allowed if s >= seconds), allowed[-1])
+            adjustments.append(
+                RefreshPolicyAdjustment("refresh_frequency", seconds, fitted_frequency)
+            )
+    if not adjustments:
+        return None
+
+    settings = {
+        POLICY_KEY: {
+            **policy,
+            **{
+                key: fitted[key]
+                for key in BOUND_KEYS
+                if bounds[key] is not None and fitted[key] != bounds[key]
+            },
+        },
+        "refresh_frequency": fitted_frequency,
+    }
+    if check_refresh_policy({**metadata, **settings}):
+        return None
+    return FittedRefreshSettings(settings, adjustments)

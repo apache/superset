@@ -32,7 +32,10 @@ from superset.commands.exceptions import (
     ObjectNotFoundError,
     UpdateFailedError,
 )
-from superset.dashboards.refresh_policy import RefreshPolicyError
+from superset.dashboards.refresh_policy import (
+    FittedRefreshSettings,
+    RefreshPolicyError,
+)
 
 
 class DashboardSlugExistsValidationError(ValidationError):
@@ -91,8 +94,14 @@ class DashboardRefreshPolicyInvalidError(DashboardInvalidError):
         self,
         exceptions: list[ValidationError],
         errors: list[RefreshPolicyError],
+        fitted: FittedRefreshSettings | None = None,
     ) -> None:
-        """Preserve ordinary validation messages alongside coded policy errors."""
+        """
+        Preserve ordinary validation messages alongside coded policy errors.
+        ``fitted`` holds the settings within the admin's limits a new
+        dashboard could use instead, when only those limits are broken.
+        """
+        self.fitted = fitted
         field_errors = [
             {
                 "field": f"json_metadata.{error.field}",

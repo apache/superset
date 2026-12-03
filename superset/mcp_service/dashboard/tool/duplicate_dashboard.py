@@ -401,6 +401,14 @@ async def duplicate_dashboard(  # noqa: C901
             ),
         )
     except DashboardRefreshPolicyInvalidError as exc:
+        fitted = (
+            " A copy must fit the admin's current refresh limits. Copying within "
+            "them would change: "
+            + "; ".join(item.describe() for item in exc.fitted.adjustments)
+            + ". Use Save as in Superset to review and apply these changes."
+            if exc.fitted
+            else ""
+        )
         return DuplicateDashboardResponse(
             error=(
                 f"Dashboard '{request.dashboard_id}' could not be duplicated "
@@ -409,6 +417,7 @@ async def duplicate_dashboard(  # noqa: C901
                     f"{error['field']}: {error['message']}"
                     for error in exc.errors or []
                 )
+                + fitted
             ),
         )
     except DashboardInvalidError:

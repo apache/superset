@@ -245,7 +245,8 @@ def test_api_keeps_a_stored_default_below_administrator_minimum(
     mocker: MockerFixture,
     method: str,
 ) -> None:
-    """Saves that leave a stored low default alone still succeed."""
+    """Saves that leave a stored low default alone still succeed; a copy is
+    a new dashboard and is refused with the default it could use instead."""
     from superset.extensions import feature_flag_manager
 
     saved = {"auto_refresh_policy": {}, "refresh_frequency": 60}
@@ -256,8 +257,16 @@ def test_api_keeps_a_stored_default_below_administrator_minimum(
     mocker.patch.dict(
         feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
     )
-    write = put if method == "put" else copy
-    assert write(client, dashboard, saved).status_code == 200
+    if method == "copy":
+        response = copy(client, dashboard, saved)
+        assert response.status_code == 422
+        assert error_codes(response) == [(FREQ, "below_minimum")]
+        assert response.json["adjusted_refresh_settings"] == {
+            "auto_refresh_policy": {},
+            "refresh_frequency": 300,
+        }
+    else:
+        assert put(client, dashboard, saved).status_code == 200
     response = put(
         client,
         dashboard,
@@ -944,12 +953,19 @@ def test_equal_bounds_left_the_list_on_put_and_copy(
     mocker.patch.dict(
         current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": without(60)}
     )
-    expected = [(MIN, "no_standard_interval"), (MAX, "no_standard_interval")]
+    expected = [(MIN, "invalid_boundary"), (MAX, "invalid_boundary")]
 
     assert put(client, dashboard, {"auto_refresh_policy": policy}).status_code == 200
     response = copy(client, dashboard, {})
     assert response.status_code == 422
     assert error_codes(response) == expected
+    assert response.json["adjusted_refresh_settings"] == {
+        "auto_refresh_policy": {
+            "minimum_refresh_interval": 300,
+            "maximum_refresh_interval": 300,
+        },
+        "refresh_frequency": 0,
+    }
 
 
 def test_copy_checks_the_original_policy(
@@ -1870,3 +1886,231 @@ def test_saves_and_copy_keep_a_deeply_nested_stored_policy(
         assert response.status_code == 200
         new = db.session.get(Dashboard, response.json["result"]["id"])
         assert new.params_dict["auto_refresh_policy"] == expected
+
+
+UP_TO_AN_HOUR = [[v, str(v)] for v in [0, 10, 30, 60, 300, 1800, 3600]]
+SIX_HOURS = {
+    "auto_refresh_allowed": True,
+    "minimum_refresh_interval": 60,
+    "maximum_refresh_interval": 21600,
+}
+
+
+def dashboard_count() -> int:
+    """Dashboard count."""
+    from superset.models.dashboard import Dashboard
+
+    return db.session.query(Dashboard).count()
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"auto_refresh_policy": SIX_HOURS, "refresh_frequency": 300},
+        {"refresh_frequency": 300},
+        {},
+    ],
+    ids=["save_as", "frequency_only", "nothing"],
+)
+def test_copy_refuses_a_bound_the_admin_removed_and_offers_settings_within_limits(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    sent: dict[str, Any],
+) -> None:
+    """A copy is a new dashboard: a bound the admin removed is refused, and the
+    422 lists the change and the settings that fit the admin's limits."""
+    from superset.models.dashboard import Dashboard
+
+    source = {"auto_refresh_policy": SIX_HOURS, "refresh_frequency": 300}
+    dashboard = make_dashboard(source)
+    mocker.patch.dict(
+        current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": UP_TO_AN_HOUR}
+    )
+    count = dashboard_count()
+
+    response = copy(client, dashboard, sent)
+    assert response.status_code == 422
+    assert response.json["errors"] == [
+        {
+            "field": MAX,
+            "code": "invalid_boundary",
+            "message": "6 hours isn't a standard interval. Select one from the list.",
+        }
+    ]
+    assert response.json["refresh_policy_adjustments"] == [
+        {"field": MAX, "old": 21600, "new": 3600}
+    ]
+    fitted = response.json["adjusted_refresh_settings"]
+    assert fitted == {
+        "auto_refresh_policy": {**SIX_HOURS, "maximum_refresh_interval": 3600},
+        "refresh_frequency": 300,
+    }
+    assert dashboard_count() == count
+    assert stored(dashboard) == source
+
+    response = copy(client, dashboard, {**sent, **fitted})
+    assert response.status_code == 200
+    new = db.session.get(Dashboard, response.json["result"]["id"])
+    assert {key: new.params_dict[key] for key in fitted} == fitted
+    assert stored(dashboard) == source
+
+
+@pytest.mark.parametrize(
+    "source, limit, adjustments, fitted",
+    [
+        (
+            {"auto_refresh_policy": {}, "refresh_frequency": 60},
+            300,
+            [(FREQ, 60, 300)],
+            {"auto_refresh_policy": {}, "refresh_frequency": 300},
+        ),
+        (
+            {
+                "auto_refresh_policy": {"minimum_refresh_interval": 60},
+                "refresh_frequency": 60,
+            },
+            300,
+            [(MIN, 60, 300), (FREQ, 60, 300)],
+            {
+                "auto_refresh_policy": {"minimum_refresh_interval": 300},
+                "refresh_frequency": 300,
+            },
+        ),
+        (
+            {
+                "auto_refresh_policy": {"maximum_refresh_interval": 21600},
+                "refresh_frequency": 21600,
+            },
+            0,
+            [(MAX, 21600, 3600), (FREQ, 21600, 3600)],
+            {
+                "auto_refresh_policy": {"maximum_refresh_interval": 3600},
+                "refresh_frequency": 3600,
+            },
+        ),
+        (
+            {
+                "auto_refresh_policy": {
+                    "minimum_refresh_interval": 21600,
+                    "maximum_refresh_interval": 21600,
+                },
+                "refresh_frequency": 0,
+            },
+            0,
+            [(MIN, 21600, 3600), (MAX, 21600, 3600)],
+            {
+                "auto_refresh_policy": {
+                    "minimum_refresh_interval": 3600,
+                    "maximum_refresh_interval": 3600,
+                },
+                "refresh_frequency": 0,
+            },
+        ),
+    ],
+    ids=["default_under_minimum", "bound_under_minimum", "default_removed", "equal"],
+)
+def test_copy_fits_kept_settings_to_the_admin_limits(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    source: dict[str, Any],
+    limit: int,
+    adjustments: list[tuple[str, int, int]],
+    fitted: dict[str, Any],
+) -> None:
+    """Settings an existing dashboard keeps under changed admin limits are moved
+    within them for a copy: bounds narrow, and the default follows."""
+    dashboard = make_dashboard(source)
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DASHBOARD_AUTO_REFRESH_INTERVALS": UP_TO_AN_HOUR,
+            "SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit,
+        },
+    )
+    response = copy(client, dashboard, {})
+    assert response.status_code == 422
+    assert [
+        (item["field"], item["old"], item["new"])
+        for item in response.json["refresh_policy_adjustments"]
+    ] == adjustments
+    assert response.json["adjusted_refresh_settings"] == fitted
+    assert copy(client, dashboard, fitted).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "source, sent",
+    [
+        ({"auto_refresh_policy": PROHIBITED, "refresh_frequency": 60}, {}),
+        ({"auto_refresh_policy": SIX_HOURS}, {"refresh_frequency": 10}),
+        (
+            {"auto_refresh_policy": {"legacy": True}, "refresh_frequency": 60},
+            {},
+        ),
+    ],
+    ids=["prohibited", "own_bounds", "malformed"],
+)
+def test_copy_offers_no_adjustment_when_its_own_rules_break(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    source: dict[str, Any],
+    sent: dict[str, Any],
+) -> None:
+    """Only the admin's limits are fitted; other refused copies list no change."""
+    dashboard = make_dashboard(source)
+    mocker.patch.dict(
+        current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": UP_TO_AN_HOUR}
+    )
+    count = dashboard_count()
+
+    response = copy(client, dashboard, sent)
+    assert response.status_code == 422
+    assert response.json["errors"]
+    assert "refresh_policy_adjustments" not in response.json
+    assert "adjusted_refresh_settings" not in response.json
+    assert dashboard_count() == count
+
+
+def test_copy_that_fits_the_admin_limits_needs_no_adjustment(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A copy within the admin's limits saves as sent."""
+    from superset.models.dashboard import Dashboard
+
+    source = {"auto_refresh_policy": SIX_HOURS, "refresh_frequency": 300}
+    dashboard = make_dashboard(source)
+
+    response = copy(client, dashboard, source)
+    assert response.status_code == 200
+    new = db.session.get(Dashboard, response.json["result"]["id"])
+    assert {key: new.params_dict[key] for key in source} == source
+
+
+def test_flag_off_copy_keeps_a_bound_the_admin_removed(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    disable_policy: None,
+) -> None:
+    """With the flag off a copy keeps the source's policy unchecked, as before."""
+    from superset.models.dashboard import Dashboard
+
+    source = {"auto_refresh_policy": SIX_HOURS, "refresh_frequency": 300}
+    dashboard = make_dashboard(source)
+    mocker.patch.dict(
+        current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": UP_TO_AN_HOUR}
+    )
+
+    response = copy(client, dashboard, source)
+    assert response.status_code == 200
+    new = db.session.get(Dashboard, response.json["result"]["id"])
+    assert new.params_dict["auto_refresh_policy"] == SIX_HOURS

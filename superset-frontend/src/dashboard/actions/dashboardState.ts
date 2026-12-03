@@ -42,6 +42,7 @@ import { t } from '@apache-superset/core/translation';
 import { chart as initChart } from 'src/components/Chart/chartReducer';
 import { applyDefaultFormData } from 'src/explore/store';
 import {
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
 } from 'src/dashboard/util/constants';
@@ -66,7 +67,7 @@ import { navigateWithState, navigateTo } from 'src/utils/navigationUtils';
 import type { AnyAction } from 'redux';
 import type { ThunkDispatch } from 'redux-thunk';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
-import type { AgGridChartState } from '@superset-ui/core';
+import type { AgGridChartState, ClientErrorObject } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { nanoid } from 'nanoid';
 // Written out rather than through `announceIfDeferred`: both save
@@ -97,7 +98,13 @@ import {
   getFreshSharedLabels,
   getDynamicLabelsColors,
 } from '../../utils/colorScheme';
-import type { DashboardState, GetState, RootState, Slice } from '../types';
+import type {
+  DashboardState,
+  GetState,
+  RefreshPolicyAdjustment,
+  RootState,
+  Slice,
+} from '../types';
 
 // Dashboard dispatch type. The base ThunkDispatch handles dashboard-specific
 // thunks. The intersection with a generic function-accepting overload allows
@@ -389,6 +396,22 @@ export function setOverrideConfirm(
   return {
     type: SET_OVERRIDE_CONFIRM,
     overwriteConfirmMetadata,
+  };
+}
+
+export const SET_COPY_REFRESH_ADJUST = 'SET_COPY_REFRESH_ADJUST';
+
+interface SetCopyRefreshAdjustAction {
+  type: typeof SET_COPY_REFRESH_ADJUST;
+  copyRefreshAdjustMetadata: DashboardState['copyRefreshAdjustMetadata'];
+}
+
+export function setCopyRefreshAdjust(
+  copyRefreshAdjustMetadata: DashboardState['copyRefreshAdjustMetadata'],
+): SetCopyRefreshAdjustAction {
+  return {
+    type: SET_COPY_REFRESH_ADJUST,
+    copyRefreshAdjustMetadata,
   };
 }
 
@@ -826,7 +849,29 @@ export function saveDashboardRequest(
       jsonPayload: copyPayload,
     })
       .then(response => onCopySuccess(response))
-      .catch(response => onError(response));
+      .catch(async response => {
+        const {
+          refresh_policy_adjustments: adjustments,
+          adjusted_refresh_settings: settings,
+        } = (await getClientErrorObject(response)) as ClientErrorObject & {
+          refresh_policy_adjustments?: RefreshPolicyAdjustment[];
+          adjusted_refresh_settings?: JsonObject;
+        };
+        if (!Array.isArray(adjustments) || !adjustments.length || !settings) {
+          return onError(response);
+        }
+        dispatch(saveDashboardFinished());
+        dispatch(
+          setCopyRefreshAdjust({
+            dashboardId: id,
+            data,
+            adjustments,
+            settings,
+            changed: saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+          }),
+        );
+        return undefined;
+      });
   };
 }
 

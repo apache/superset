@@ -31,6 +31,7 @@ import {
   SAVE_DASHBOARD_STARTED,
   saveDashboardRequest,
   SET_OVERRIDE_CONFIRM,
+  SET_COPY_REFRESH_ADJUST,
   fetchCharts,
   onRefresh,
   ON_FILTERS_REFRESH,
@@ -55,6 +56,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
   SAVE_TYPE_NEWDASHBOARD,
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
 } from 'src/dashboard/util/constants';
 import {
   filterId,
@@ -1716,5 +1718,140 @@ test('colors sync still rejects on other save errors', async () => {
 
   await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
     failure,
+  );
+});
+
+const removedIntervalRefusal = (adjusted: boolean) =>
+  new Response(
+    JSON.stringify({
+      message: {
+        'json_metadata.auto_refresh_policy.maximum_refresh_interval': [
+          "6 hours isn't a standard interval. Select one from the list.",
+        ],
+      },
+      errors: [
+        {
+          field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+          code: 'invalid_boundary',
+          message:
+            "6 hours isn't a standard interval. Select one from the list.",
+        },
+      ],
+      ...(adjusted && {
+        refresh_policy_adjustments: [
+          {
+            field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+            old: 21600,
+            new: 3600,
+          },
+        ],
+        adjusted_refresh_settings: {
+          auto_refresh_policy: { maximum_refresh_interval: 3600 },
+          refresh_frequency: 300,
+        },
+      }),
+    }),
+    { status: 422 },
+  );
+
+test.each([
+  [SAVE_TYPE_NEWDASHBOARD, false],
+  [SAVE_TYPE_NEWDASHBOARD_ADJUSTED, true],
+])(
+  'a %s Save As outside the admin refresh limits asks instead of copying',
+  async (saveType, changed) => {
+    const { getState, dispatch } = setup({
+      dashboardState: { hasUnsavedChanges: true },
+    });
+    mockNavigateTo.mockClear();
+    postStub.mockRestore();
+    postStub = jest
+      .spyOn(SupersetClient, 'post')
+      .mockRejectedValue(removedIntervalRefusal(true));
+
+    await saveDashboardRequest(
+      newDashboardData,
+      13,
+      saveType,
+    )(dispatch, getState);
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({
+        type: SET_COPY_REFRESH_ADJUST,
+        copyRefreshAdjustMetadata: {
+          dashboardId: 13,
+          data: newDashboardData,
+          adjustments: [
+            {
+              field:
+                'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+              old: 21600,
+              new: 3600,
+            },
+          ],
+          settings: {
+            auto_refresh_policy: { maximum_refresh_interval: 3600 },
+            refresh_frequency: 300,
+          },
+          changed,
+        },
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+    expect(findDangerToast(dispatch)).toBeUndefined();
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+  },
+);
+
+test('a refused Save As with no adjustment shows the error toast', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  postStub.mockRestore();
+  postStub = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValue(removedIntervalRefusal(false));
+
+  await saveDashboardRequest(
+    newDashboardData,
+    13,
+    SAVE_TYPE_NEWDASHBOARD,
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(findDangerToast(dispatch)?.payload.text).toContain(
+      "6 hours isn't a standard interval. Select one from the list.",
+    ),
+  );
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: SET_COPY_REFRESH_ADJUST }),
+  );
+});
+
+test('an adjusted Save As posts the settings within the limits and opens the copy', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: { id: 40, last_modified_time: 0 } },
+  } as unknown as JsonResponse);
+  const settings = {
+    auto_refresh_policy: { maximum_refresh_interval: 3600 },
+    refresh_frequency: 300,
+  };
+
+  await saveDashboardRequest(
+    { ...newDashboardData, metadata: settings },
+    13,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+  )(dispatch, getState);
+
+  const { endpoint, jsonPayload } = postStub.mock.calls[0][0];
+  expect(endpoint).toBe('/api/v1/dashboard/13/copy/');
+  expect(JSON.parse(jsonPayload.json_metadata)).toMatchObject(settings);
+  await waitFor(() =>
+    expect(mockNavigateTo).toHaveBeenCalledWith('/dashboard/40/'),
   );
 });
