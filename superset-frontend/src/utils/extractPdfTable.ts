@@ -70,12 +70,13 @@ export default function extractPdfTable(
   const headers = headerRow ? Array.from(headerRow.cells).map(textOf) : [];
   if (headers.length !== totalColumns) return null;
 
-  // A totals row sits in <tfoot>. It is part of what the chart shows, so it is kept apart from
-  // the body rows (the PDF draws it last and the row bounds never cut it); a footer that does
-  // not line up with the header is left out.
-  const footRows = Array.from(bodyTable.tFoot?.rows ?? []).filter(
-    row => row.cells.length === totalColumns,
-  );
+  // A totals row sits in <tfoot>, in the body table or, when the table scrolls inside its
+  // tile, in a footer table of its own (as the header can be). It is part of what the chart
+  // shows, so it is kept apart from the body rows (the PDF draws it last and the row bounds
+  // never cut it); a footer that does not line up with the header is left out.
+  const footRows = tables
+    .flatMap(table => Array.from(table.tFoot?.rows ?? []))
+    .filter(row => row.cells.length === totalColumns);
   const readRow = (row: HTMLTableRowElement) =>
     Array.from(row.cells).slice(0, maxColumns).map(textOf);
 

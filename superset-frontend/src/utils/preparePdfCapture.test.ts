@@ -81,6 +81,26 @@ test('opens a clipped scroll area while preparing and puts it back afterwards', 
   expect(scrollBox.getAttribute('style')).toBe('overflow: auto; height: 80px;');
 });
 
+test('keeps the sideways clip on a dashboard so a wide table cannot paint over the next tile', () => {
+  const root = document.createElement('div');
+  root.classList.add('dashboard');
+  const scrollBox = document.createElement('div');
+  scrollBox.setAttribute('style', 'overflow: auto; height: 80px;');
+  setScrollSize(scrollBox, { scrollHeight: 5000, clientHeight: 80 });
+  root.appendChild(scrollBox);
+  document.body.appendChild(root);
+
+  const { restore } = preparePdfCapture(root);
+
+  expect(scrollBox.style.getPropertyValue('overflow-x')).toBe('clip');
+  expect(scrollBox.style.getPropertyValue('overflow-y')).toBe('visible');
+  expect(scrollBox.style.getPropertyValue('height')).toBe('auto');
+
+  restore();
+
+  expect(scrollBox.getAttribute('style')).toBe('overflow: auto; height: 80px;');
+});
+
 test('leaves scroll areas that clip nothing untouched', () => {
   const root = document.createElement('div');
   const box = document.createElement('div');
@@ -216,6 +236,30 @@ test('gives tables a header and alternating rows that read well on paper, then r
   expect(rows[1].cells[0].style.getPropertyValue('border-bottom')).toContain(
     '1px solid',
   );
+
+  restore();
+
+  expect(root.innerHTML).toBe(before);
+});
+
+test('keeps the background of a cell that already has one, such as conditional formatting', () => {
+  const { root, table } = buildTable(2, 2);
+  const [row0, row1] = Array.from(table.tBodies[0].rows);
+  const highlighted = row1.cells[0];
+  highlighted.style.backgroundColor = 'rgb(255, 0, 0)';
+  const before = root.innerHTML;
+
+  const { restore } = preparePdfCapture(root, 10, 10);
+
+  expect(highlighted.style.getPropertyValue('background-color')).toBe(
+    'rgb(255, 0, 0)',
+  );
+  expect(highlighted.style.getPropertyPriority('background-color')).toBe('');
+  expect(highlighted.style.getPropertyValue('border-bottom')).toContain(
+    '1px solid',
+  );
+  // A plain cell in the same table still gets the print striping.
+  expect(row0.cells[0].style.getPropertyValue('background-color')).not.toBe('');
 
   restore();
 

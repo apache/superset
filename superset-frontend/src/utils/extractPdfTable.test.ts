@@ -112,6 +112,22 @@ test('joins a header table split from its body table', () => {
   expect(result?.table.rows).toEqual([['r0c0'], ['r1c0']]);
 });
 
+test('reads the totals row from a footer table of its own', () => {
+  const root = tableRoot(2, 2);
+  const footerTable = document.createElement('table');
+  const footer = footerTable.createTFoot().insertRow();
+  ['Totals', 't1'].forEach(text => {
+    footer.insertCell().textContent = text;
+  });
+  root.appendChild(footerTable);
+
+  const result = extractPdfTable(root, 'Sticky');
+
+  expect(result?.table.rows).toHaveLength(2);
+  expect(result?.table.footerRows).toEqual([['Totals', 't1']]);
+  expect(result?.totalRows).toBe(2);
+});
+
 const pictureCases: [string, () => HTMLElement][] = [
   [
     'a dashboard',

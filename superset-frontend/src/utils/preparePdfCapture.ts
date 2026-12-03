@@ -63,6 +63,18 @@ export const truncationWarning = (
 
 const gray = (level: number) => `rgb(${level}, ${level}, ${level})`;
 
+// A cell that already has a background of its own, such as conditional formatting
+// (painted through a class on the cell), keeps it: the print striping only fills
+// the plain cells.
+const hasOwnBackground = (cell: HTMLElement) => {
+  const { backgroundColor } = window.getComputedStyle(cell);
+  return (
+    backgroundColor !== '' &&
+    backgroundColor !== 'transparent' &&
+    backgroundColor !== 'rgba(0, 0, 0, 0)'
+  );
+};
+
 const clips = (element: HTMLElement) => {
   // Shorthand and longhands are both read: browsers resolve the longhands, jsdom
   // only echoes whichever form was specified.
@@ -112,8 +124,12 @@ export default function preparePdfCapture(
   // 1. Clipped scroll areas (a table's own scroll box, a tile that hides overflow),
   // and every ancestor up to the root: once a scroll box grows to its full height,
   // a parent with a fixed height and hidden overflow would clip it again.
+  // On a dashboard the sideways clip stays, as in downloadAsImage, so a wide table
+  // cannot paint its hidden columns over the tiles next to it.
   const open = {
-    overflow: 'visible',
+    ...(root.classList.contains('dashboard')
+      ? { 'overflow-x': 'clip', 'overflow-y': 'visible' }
+      : { overflow: 'visible' }),
     height: 'auto',
     'max-height': 'none',
   };
@@ -170,8 +186,9 @@ export default function preparePdfCapture(
   });
 
   // 3. Print-friendly table styling: the on-screen striping is too faint on paper.
-  // Only background-color and bottom borders are set, so cell bars (gradients) and
-  // conditional-format colors keep showing.
+  // Only background-color and bottom borders are set, and a cell that has its own
+  // background is left as it is, so cell bars (gradients) and conditional-format
+  // colors keep showing.
   root.querySelectorAll('table').forEach(table => {
     table.querySelectorAll<HTMLElement>('thead th').forEach(header =>
       setStyle(header, {
@@ -186,10 +203,14 @@ export default function preparePdfCapture(
       .forEach((row, index) =>
         Array.from(row.cells).forEach(cell =>
           setStyle(cell, {
-            'background-color':
-              index % 2 === 0
-                ? gray(PDF_PRINT_GRAYS.row)
-                : gray(PDF_PRINT_GRAYS.stripeFill),
+            ...(hasOwnBackground(cell)
+              ? {}
+              : {
+                  'background-color':
+                    index % 2 === 0
+                      ? gray(PDF_PRINT_GRAYS.row)
+                      : gray(PDF_PRINT_GRAYS.stripeFill),
+                }),
             'border-bottom': `1px solid ${gray(PDF_PRINT_GRAYS.rowRule)}`,
           }),
         ),
