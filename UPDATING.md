@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- On databases configured to disallow DML, SQL Lab now re-checks the
+  regenerated statement text that is actually sent to the engine against the
+  statement-type policy, in addition to the up-front check on the parsed query.
+  As a result, a `SQL_QUERY_MUTATOR` that introduces a data-modifying statement
+  will cause those queries to be rejected on such databases. With
+  `MUTATE_AFTER_SPLIT=False` the mutator sees the whole query, so a mutator that
+  adds a data-modifying statement there will cause every query on a DML-disabled
+  database to be rejected. This is operator configuration; adjust the mutator if
+  it intentionally rewrites queries on DML-disabled databases.
+
 - MCP `get_table` query failures now populate `error_code`. Untyped dataset
   engine failures use `GENERIC_DB_ENGINE_ERROR`; signed-in users retain the
   specific `SupersetErrorType` code for typed errors, while guests receive
