@@ -837,3 +837,66 @@ def test_clickhouse_disallowed_table_functions_default(
     disallowed = DISALLOWED_SQL_FUNCTIONS["clickhouse"]
     matched = SQLScript(sql, "clickhouse").get_disallowed_functions(disallowed)
     assert matched == expected
+
+
+@pytest.mark.parametrize(
+    "engine, function",
+    [
+        # State-changing sequence functions.
+        *(("postgresql", f) for f in ("setval", "nextval")),
+        # Table functions that read outside the configured database.
+        *(
+            ("clickhouse", f)
+            for f in (
+                "remote",
+                "remoteSecure",
+                "s3",
+                "s3Cluster",
+                "gcs",
+                "oss",
+                "file",
+                "fileCluster",
+                "hdfs",
+                "hdfsCluster",
+                "url",
+                "urlCluster",
+                "mysql",
+                "postgresql",
+                "mongodb",
+                "jdbc",
+                "odbc",
+            )
+        ),
+    ],
+)
+def test_default_disallowed_functions(engine: str, function: str) -> None:
+    """
+    Each entry is checked on its own so dropping one from ``config.py`` names
+    the missing function instead of failing a whole-set comparison.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert function in DISALLOWED_SQL_FUNCTIONS[engine]
+
+
+@pytest.mark.parametrize("function", ["currval", "lastval"])
+def test_sequence_readers_not_disallowed(function: str) -> None:
+    """
+    ``currval`` and ``lastval`` only read the session's own value, and this
+    denylist ignores ``allow_dml``, so listing them would refuse
+    ``INSERT ...; SELECT currval(...)`` on DML-enabled databases.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert function not in DISALLOWED_SQL_FUNCTIONS["postgresql"]
+
+
+def test_mysql_disallowed_tables_cover_mariadb_credentials() -> None:
+    """
+    MariaDB 10.4+ stores credentials in ``mysql.global_priv``, with
+    ``mysql.user`` a view over it, so both must be listed. The ``mariadb`` key
+    mirrors ``mysql``, which ``test_mariadb.py`` covers.
+    """
+    from superset.config import DISALLOWED_SQL_TABLES
+
+    assert {"mysql.user", "mysql.global_priv"} <= DISALLOWED_SQL_TABLES["mysql"]
