@@ -2766,7 +2766,20 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "currentRoles",
         "version",
         "buildID",
+        # Table functions that read from an argument-supplied location rather
+        # than a configured table: they read file contents or open an outbound
+        # connection from inside a plain `SELECT ... FROM <fn>(...)`. These are
+        # table-valued, so (like the existing `url` entry) they appear in the
+        # AST as functions and are matched by name here.
         "url",
+        "remote",
+        "remoteSecure",
+        "mysql",
+        "postgresql",
+        "s3",
+        "hdfs",
+        "odbc",
+        "jdbc",
         "filesystemPath",
         "getOSInformation",
         "getMacro",
