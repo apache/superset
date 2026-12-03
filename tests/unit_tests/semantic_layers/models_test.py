@@ -690,7 +690,7 @@ def test_semantic_view_cache_keys_mark_default_series_rank(
     """
     from superset.superset_typing import QueryObjectDict
 
-    query_obj = {
+    query_obj: dict[str, Any] = {
         "metrics": ["total_sales"],
         "columns": ["category"],
         "series_columns": ["category"],

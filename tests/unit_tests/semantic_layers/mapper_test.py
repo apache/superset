@@ -1039,14 +1039,14 @@ def test_get_group_limit_without_sort_by_ranks_by_first_metric(
     first chart metric, as datasets do, instead of leaving the provider to rank
     them by name.
     """
-    all_metrics = {
+    all_metrics: dict[str, Metric] = {
         metric.name: metric for metric in mock_datasource.implementation.get_metrics()
     }
-    all_dimensions = {
+    all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
     }
 
-    query_object = ValidatedQueryObject(
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
         metrics=["order_count", "total_sales"],
         columns=["category"],
@@ -1056,7 +1056,7 @@ def test_get_group_limit_without_sort_by_ranks_by_first_metric(
         order_desc=order_desc,
     )
 
-    result = _get_group_limit_from_query_object(
+    result: GroupLimit | None = _get_group_limit_from_query_object(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
@@ -1080,14 +1080,14 @@ def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
     An explicit "Sort by" metric still ranks the series, even when it is not the
     first chart metric.
     """
-    all_metrics = {
+    all_metrics: dict[str, Metric] = {
         metric.name: metric for metric in mock_datasource.implementation.get_metrics()
     }
-    all_dimensions = {
+    all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
     }
 
-    query_object = ValidatedQueryObject(
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
         metrics=["order_count", "total_sales"],
         columns=["category"],
@@ -1097,7 +1097,7 @@ def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
         order_desc=False,
     )
 
-    result = _get_group_limit_from_query_object(
+    result: GroupLimit | None = _get_group_limit_from_query_object(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
@@ -1116,14 +1116,14 @@ def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
     With neither a "Sort by" metric nor chart metrics there is nothing to rank by,
     so the group limit carries no metric, as before.
     """
-    all_metrics = {
+    all_metrics: dict[str, Metric] = {
         metric.name: metric for metric in mock_datasource.implementation.get_metrics()
     }
-    all_dimensions = {
+    all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
     }
 
-    query_object = ValidatedQueryObject(
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
         metrics=[],
         columns=["category"],
@@ -1132,7 +1132,7 @@ def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
         series_limit_metric=None,
     )
 
-    result = _get_group_limit_from_query_object(
+    result: GroupLimit | None = _get_group_limit_from_query_object(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
