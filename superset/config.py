@@ -2799,6 +2799,34 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "xdburitype",
         "httpuritype",
     },
+    # Hive exposes a pair of reflection helpers that hand their string
+    # arguments straight to the JVM: ``reflect(class, method, args...)`` (and
+    # its alias ``java_method``) invoke an arbitrary public static Java method
+    # by name on the worker. They exist to reach JVM facilities the query
+    # language does not model -- reading host files through ``java.nio``,
+    # opening sockets, inspecting system properties -- and have no analytics
+    # use, so they belong on the default denylist rather than being reached
+    # for in a SELECT. ``ADD JAR`` / ``ADD FILE`` are statements and are
+    # already covered by the mutation gate; these two are the function-shaped
+    # hole left over.
+    "hive": {
+        "reflect",
+        "java_method",
+    },
+    # Spark SQL inherits the same two reflection builtins from the Hive
+    # lineage, with identical semantics and the same absence of any analytics
+    # use.
+    "spark": {
+        "reflect",
+        "java_method",
+    },
+    # Databricks runs the Spark SQL dialect and carries the same ``reflect`` /
+    # ``java_method`` reflection builtins on cluster runtimes; denying them by
+    # default keeps the behaviour consistent with the Hive and Spark specs.
+    "databricks": {
+        "reflect",
+        "java_method",
+    },
 }
 
 # Per-engine blocklist of system catalog tables/views that should not be queried.
