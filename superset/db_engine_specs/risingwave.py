@@ -25,6 +25,10 @@ from superset.db_engine_specs.postgres import PostgresEngineSpec
 class RisingWaveDbEngineSpec(PostgresEngineSpec):
     engine = "risingwave"
     engine_name = "RisingWave"
+
+    # ``TO_TIMESTAMP(text, text)`` with PostgreSQL templates is not verified
+    # against RisingWave, so temporal string columns keep the plain ``CAST``.
+    supports_to_timestamp_template = False
     default_driver = ""
     sqlalchemy_uri_placeholder = (
         "risingwave://user:password@host:port/dbname[?key=value&key=value...]"

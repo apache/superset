@@ -529,6 +529,75 @@ def test_get_timestamp_expr_string_column_casts_every_grain_reference() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "pdf,mask",
+    [
+        ("%d/%m/%Y", "DD/MM/YYYY"),
+        ("%m/%d/%Y %H:%M", "MM/DD/YYYY HH24:MI"),
+        ("%d.%m.%y %I:%M:%S %p", "DD.MM.YY HH12:MI:SS AM"),
+        ("%d %b %Y", "DD Mon YYYY"),
+        ("%Y", "YYYY"),
+        ("%d-%m-%YT%H:%M:%S.%f", 'DD-MM-YYYY"T"HH24:MI:SS.US'),
+    ],
+)
+def test_get_timestamp_expr_string_column_parses_python_date_format(
+    pdf: str, mask: str
+) -> None:
+    """
+    DB Eng Specs (postgres): a string column with a ``python_date_format`` that
+    ``CAST`` cannot read is parsed with ``TO_TIMESTAMP`` and the matching mask.
+
+    ``CAST('25/12/2024' AS TIMESTAMP)`` fails under the default ``DateStyle``
+    and ``CAST('05/12/2024' AS TIMESTAMP)`` reads it as May 12th.
+    """
+    col = column("event_timestamp", type_=types.String())
+    expr = spec.get_timestamp_expr(col, pdf, "P1D")
+    assert _compile(expr) == (
+        f"DATE_TRUNC('day', CAST(TO_TIMESTAMP(event_timestamp, '{mask}') AS TIMESTAMP))"
+    )
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        # read natively by ``CAST``
+        "%Y-%m-%d",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y%m%d",
+        # no ``TO_TIMESTAMP`` equivalent, or unsafe to embed in a SQL literal
+        "%Y-%m-%d %H:%M:%S%z",
+        "%d/%m/%Y 'x'",
+        "%d/%m/%Y%%",
+    ],
+)
+def test_get_timestamp_expr_string_column_python_date_format_falls_back_to_cast(
+    pdf: str,
+) -> None:
+    """
+    DB Eng Specs (postgres): formats ``CAST`` already reads, and formats with no
+    safe ``TO_TIMESTAMP`` mask, keep the plain ``CAST``.
+    """
+    col = column("event_timestamp", type_=types.String())
+    expr = spec.get_timestamp_expr(col, pdf, "P1D")
+    assert _compile(expr) == "DATE_TRUNC('day', CAST(event_timestamp AS TIMESTAMP))"
+
+
+def test_get_timestamp_expr_string_column_python_date_format_unsupported_engine() -> (
+    None
+):
+    """
+    DB Eng Specs (postgres): engines that inherit from the Postgres spec without
+    PostgreSQL's ``TO_TIMESTAMP(text, text)`` keep the plain ``CAST``.
+    """
+    from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    col = column("event_timestamp", type_=types.String())
+    for engine_spec in (CockroachDbEngineSpec, SnowflakeEngineSpec):
+        expr = engine_spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
+        assert "TO_TIMESTAMP" not in _compile(expr)
+
+
 def test_get_timestamp_expr_date_column_without_grain_not_cast() -> None:
     """
     DB Eng Specs (postgres): without a time grain there is no DATE_TRUNC, so the
