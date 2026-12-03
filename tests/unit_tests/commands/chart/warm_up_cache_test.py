@@ -290,6 +290,29 @@ def test_invalid_json_in_extra_filters_raises_error(mock_chart_data_command):
 
 
 @patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
+def test_non_list_extra_filters_returns_error(mock_chart_data_command):
+    """Verify a JSON value that is not a list of clauses is reported, not
+    silently warmed without filters"""
+    chart = Slice(
+        id=129,
+        slice_name="Test Chart",
+        viz_type="pie",
+        datasource_id=1,
+        datasource_type="table",
+    )
+
+    with patch.object(chart, "get_query_context") as mock_get_query_context:
+        result = ChartWarmUpCacheCommand(
+            chart, 42, '{"col": "state", "op": "==", "val": "CA"}'
+        ).run()
+
+    assert result["chart_id"] == 129
+    assert "extra_filters must be a JSON list" in str(result["viz_error"])
+    mock_get_query_context.assert_not_called()
+    mock_chart_data_command.assert_not_called()
+
+
+@patch("superset.commands.chart.warm_up_cache.ChartDataCommand")
 def test_none_query_context_raises_chart_invalid_error(mock_chart_data_command):
     """Verify that None query context raises ChartInvalidError for non-legacy charts"""
     chart = Slice(

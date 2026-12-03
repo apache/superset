@@ -60,7 +60,12 @@ class ChartWarmUpCacheCommand(BaseCommand):
             return [], {}
 
         if self._extra_filters:
-            return json.loads(self._extra_filters), {}
+            extra_filters = json.loads(self._extra_filters)
+            if not isinstance(extra_filters, list):
+                raise ChartInvalidError(
+                    "extra_filters must be a JSON list of filter clauses"
+                )
+            return extra_filters, {}
 
         return get_dashboard_extra_filters_and_overrides(chart_id, self._dashboard_id)
 

@@ -898,24 +898,145 @@ def test_warm_up_time_grain_overrides_saved_grain_slots() -> None:
     "extras",
     [None, {}, {"time_grain_sqla": None}, {"time_grain_sqla": ""}],
 )
-def test_warm_up_time_grain_skips_query_saved_without_grain(
+def test_warm_up_time_grain_fills_query_saved_without_grain(
     extras: dict[str, Any] | None,
 ) -> None:
-    """A builder that drops the grain (a Sunburst without a temporal level, or a
-    dormant table grain) drops the dashboard's default too, so a query saved
-    without one stays as saved."""
-    query: dict[str, Any] = {"columns": ["ds", "gender"]}
+    """``buildQueryObject`` sends the dashboard's grain in extras whether or not
+    the chart saved one (a Pie or Big Number, or an x-axis saved with Time Grain
+    None), and ``normalizeTimeColumn`` copies it onto the x-axis."""
+    ungrained_axis = {
+        key: value for key, value in _base_axis("P1D").items() if key != "timeGrain"
+    }
+    query: dict[str, Any] = {"columns": [ungrained_axis, "gender"]}
+    if extras is not None:
+        query["extras"] = extras
+    query_context: dict[str, Any] = {
+        "form_data": {"viz_type": "echarts_timeseries_bar", "x_axis": "ds"},
+        "queries": [query],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M")
+
+    (query,) = query_context["queries"]
+    assert query["extras"] == {"time_grain_sqla": "P1M"}
+    assert query["columns"] == [_base_axis("P1M"), "gender"]
+
+
+@pytest.mark.parametrize("extras", [None, {"time_grain_sqla": "P1D"}])
+def test_warm_up_time_grain_keeps_calendar_heatmap_grain(
+    extras: dict[str, Any] | None,
+) -> None:
+    """The Calendar Heatmap builder forces its grain from the subdomain
+    granularity after the dashboard override, so its query stays as saved."""
+    query: dict[str, Any] = {"columns": [], "is_timeseries": True}
     if extras is not None:
         query["extras"] = extras
     saved = json.loads(json.dumps(query))
     query_context: dict[str, Any] = {
-        "form_data": {"viz_type": "sunburst_v2"},
+        "form_data": {"viz_type": "cal_heatmap"},
         "queries": [query],
     }
 
     apply_warm_up_time_grain(query_context, "P1M")
 
     assert query_context["queries"] == [saved]
+
+
+def test_warm_up_time_grain_leaves_dormant_sunburst_grain_out() -> None:
+    """A Sunburst without a temporal level or time subject drops the grain."""
+    query: dict[str, Any] = {"columns": ["gender", "state"]}
+    saved = json.loads(json.dumps(query))
+    query_context: dict[str, Any] = {
+        "form_data": {
+            "viz_type": "sunburst_v2",
+            "temporal_columns_lookup": {"gender": False, "state": False},
+        },
+        "queries": [query],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M")
+
+    assert query_context["queries"] == [saved]
+
+
+def test_warm_up_time_grain_grains_sunburst_temporal_level() -> None:
+    """A Sunburst grains its temporal levels as ``BASE_AXIS`` references."""
+    query_context: dict[str, Any] = {
+        "form_data": {
+            "viz_type": "sunburst_v2",
+            "temporal_columns_lookup": {"ds": True, "gender": False},
+        },
+        "queries": [{"columns": ["ds", "gender"]}],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M")
+
+    (query,) = query_context["queries"]
+    assert query["extras"] == {"time_grain_sqla": "P1M"}
+    assert query["columns"] == [
+        {**_base_axis("P1M"), "isColumnReference": True},
+        "gender",
+    ]
+
+
+def test_warm_up_time_grain_keeps_sunburst_grain_with_time_column() -> None:
+    """A Time Column default gives a Sunburst a time subject, so it keeps the
+    grain even without a temporal level."""
+    query_context: dict[str, Any] = {
+        "form_data": {
+            "viz_type": "sunburst_v2",
+            "temporal_columns_lookup": {"gender": False},
+        },
+        "queries": [{"columns": ["gender"], "granularity": "ds"}],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", granularity_sqla="ds")
+
+    (query,) = query_context["queries"]
+    assert query["extras"] == {"time_grain_sqla": "P1M"}
+    assert query["columns"] == ["gender"]
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_warm_up_time_grain_omits_dormant_semantic_table_grain(
+    viz_type: str,
+) -> None:
+    """Table builders drop a duration grain from an aggregate semantic view query
+    whose columns are all non-temporal, and keep it otherwise."""
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "semantic_view"},
+        "form_data": {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "temporal_columns_lookup": {"gender": False, "ds": True},
+        },
+        "queries": [
+            {"columns": ["gender"], "extras": {"time_grain_sqla": "P1D"}},
+            {"columns": ["gender", "ds"]},
+        ],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", viz_type=viz_type)
+
+    dormant, temporal = query_context["queries"]
+    assert dormant["extras"] == {}
+    assert temporal["extras"] == {"time_grain_sqla": "P1M"}
+
+
+def test_warm_up_time_grain_keeps_table_grain_outside_semantic_views() -> None:
+    """``omitDormantTimeGrain`` only runs on semantic views."""
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "form_data": {
+            "viz_type": "table",
+            "temporal_columns_lookup": {"gender": False},
+        },
+        "queries": [{"columns": ["gender"]}],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", viz_type="table")
+
+    assert query_context["queries"][0]["extras"] == {"time_grain_sqla": "P1M"}
 
 
 def test_warm_up_time_grain_keeps_saved_axis_grain_for_box_plot() -> None:
@@ -941,6 +1062,7 @@ def test_warm_up_time_grain_keeps_forecast_grain_of_grained_x_axis() -> None:
         "form_data": {"x_axis": _base_axis("P1W")},
         "queries": [
             {
+                "columns": [_base_axis("P1W")],
                 "extras": {"time_grain_sqla": "P1D"},
                 "post_processing": [
                     {"operation": "prophet", "options": {"time_grain": "P1W"}}
@@ -953,6 +1075,8 @@ def test_warm_up_time_grain_keeps_forecast_grain_of_grained_x_axis() -> None:
 
     (query,) = query_context["queries"]
     assert query["extras"] == {"time_grain_sqla": "P1M"}
+    # ``normalizeTimeColumn`` spreads the adhoc x-axis over the extras grain.
+    assert query["columns"] == [_base_axis("P1W")]
     assert query["post_processing"][0]["options"]["time_grain"] == "P1W"
 
 
@@ -1002,6 +1126,23 @@ def test_dashboard_warm_up_context_applies_overrides() -> None:
     assert grained["extras"] == {"time_grain_sqla": "P1Y"}
     assert grained["columns"] == [_base_axis("P1Y")]
     assert grained["granularity"] == "other_ds"
-    assert "extras" not in ungrained
+    assert ungrained["extras"] == {"time_grain_sqla": "P1Y"}
     assert ungrained["granularity"] == "other_ds"
     assert overrides == {"time_grain_sqla": "P1Y", "granularity_sqla": "other_ds"}
+
+
+def test_dashboard_warm_up_context_tree_table_ignores_time_column() -> None:
+    """A Table V2 in tree mode clears granularity, so it keeps no Time Column
+    default."""
+    query_context: dict[str, Any] = {
+        "form_data": {"viz_type": "ag-grid-table", "query_mode": "tree"},
+        "queries": [{"columns": ["id"]}],
+    }
+
+    apply_dashboard_warm_up_context(
+        query_context, [], {"granularity_sqla": "ds", "time_grain_sqla": "P1M"}
+    )
+
+    (query,) = query_context["queries"]
+    assert "granularity" not in query
+    assert query["extras"] == {"time_grain_sqla": "P1M"}

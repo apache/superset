@@ -414,41 +414,168 @@ def apply_dashboard_filter_context(  # noqa: C901
 # ``buildQuery``).
 SAVED_AXIS_GRAIN_VIZ_TYPES = frozenset({"box_plot"})
 
+# Charts whose query builder forces ``extras.time_grain_sqla`` itself, ignoring
+# the dashboard's Time Grain override (see the Calendar Heatmap ``buildQuery``).
+BUILDER_GRAIN_VIZ_TYPES = frozenset({"cal_heatmap"})
 
-def apply_warm_up_time_grain(
+# Charts whose query builder grains temporal hierarchy levels and drops a
+# dormant grain (see the Sunburst ``buildQuery``).
+SUNBURST_VIZ_TYPES = frozenset({"sunburst_v2"})
+
+# Table charts whose query builder runs ``omitDormantTimeGrain`` on aggregate
+# semantic view queries.
+DORMANT_GRAIN_TABLE_VIZ_TYPES = frozenset({"table", "ag-grid-table"})
+
+# The duration grains ``omitDormantTimeGrain`` treats as dormant: the
+# frontend's ``TimeGranularity`` values without an anchor.
+DORMANT_DURATION_TIME_GRAINS = frozenset(
+    {
+        "PT1S",
+        "PT1M",
+        "PT5M",
+        "PT10M",
+        "PT15M",
+        "PT30M",
+        "PT1H",
+        "P1D",
+        "P1W",
+        "P1M",
+        "P3M",
+        "P1Y",
+    }
+)
+
+TREE_QUERY_MODE = "tree"
+
+
+def _is_tree_table(form_data: Mapping[str, Any], viz_type: str | None) -> bool:
+    """Whether the chart is a Table V2 in tree mode, as ``isTreeQueryMode``."""
+    return viz_type == "ag-grid-table" and form_data.get("query_mode") == (
+        TREE_QUERY_MODE
+    )
+
+
+def _table_query_mode(form_data: Mapping[str, Any]) -> str:
+    """Resolve a table chart's query mode, as the table ``getQueryMode``."""
+    mode = form_data.get("query_mode")
+    if mode in ("aggregate", "raw"):
+        return mode
+    return "raw" if form_data.get("all_columns") else "aggregate"
+
+
+def _grain_sunburst_levels(
+    query: dict[str, Any],
+    form_data: Mapping[str, Any],
+    time_grain: str,
+    granularity_sqla: str | None,
+) -> bool:
+    """
+    Grain a Sunburst query's temporal hierarchy levels, as its ``buildQuery``.
+
+    Physical levels that are the Time Column or a temporal column become
+    ``BASE_AXIS`` column references carrying the grain.
+
+    :returns: Whether the builder keeps the grain: a level is grained, the query
+        has a legacy granularity subject, or temporal columns are unknown
+    """
+    lookup = form_data.get("temporal_columns_lookup")
+    granularity_sqla = granularity_sqla or form_data.get("granularity_sqla")
+    grained = False
+    columns = query.get("columns")
+    if isinstance(columns, list):
+        for idx, column in enumerate(columns):
+            if isinstance(column, dict) and column.get("columnType") == "BASE_AXIS":
+                grained = True
+            elif isinstance(column, str) and (
+                column == granularity_sqla
+                or (isinstance(lookup, dict) and bool(lookup.get(column)))
+            ):
+                columns[idx] = {
+                    "timeGrain": time_grain,
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": column,
+                    "label": column,
+                    "expressionType": "SQL",
+                    "isColumnReference": True,
+                }
+                grained = True
+    return grained or bool(query.get("granularity")) or lookup is None
+
+
+def _omits_dormant_time_grain(
+    query_context: Mapping[str, Any],
+    query: Mapping[str, Any],
+    form_data: Mapping[str, Any],
+    viz_type: str | None,
+    time_grain: str,
+) -> bool:
+    """
+    Whether a table builder's ``omitDormantTimeGrain`` drops the grain: an
+    aggregate semantic view query with a duration grain, no time subject and
+    only columns known to be non-temporal.
+    """
+    datasource = query_context.get("datasource")
+    if (
+        viz_type not in DORMANT_GRAIN_TABLE_VIZ_TYPES
+        or not isinstance(datasource, Mapping)
+        or datasource.get("type") != "semantic_view"
+        or _table_query_mode(form_data) != "aggregate"
+        or time_grain not in DORMANT_DURATION_TIME_GRAINS
+        or query.get("granularity")
+        or query.get("is_timeseries")
+    ):
+        return False
+    lookup = form_data.get("temporal_columns_lookup")
+    columns = query.get("columns")
+    return (
+        isinstance(columns, list)
+        and isinstance(lookup, Mapping)
+        and all(
+            isinstance(column, str) and lookup.get(column) is False
+            for column in columns
+        )
+    )
+
+
+def apply_warm_up_time_grain(  # noqa: C901
     query_context: dict[str, Any],
     time_grain: str,
     viz_type: str | None = None,
+    granularity_sqla: str | None = None,
 ) -> None:
     """
     Apply a dashboard's native Time Grain default to a chart's saved raw query
     context where the dashboard's first load places it.
 
-    Chart query builders decide where a grain goes, and the saved query records
-    those placements for the saved grain. The default is written only to the
-    slots the saved grain already fills:
+    ``buildQueryObject`` writes the dashboard's grain to every query's
+    ``extras.time_grain_sqla``, whether or not the chart saved one, and
+    ``normalizeTimeColumn`` copies it onto the x-axis ``BASE_AXIS`` column. The
+    default is written to:
 
-    - ``extras.time_grain_sqla``, only on queries saved with one. Builders drop a
-      grain the query cannot use (a Sunburst without a temporal level, a table
-      through ``omitDormantTimeGrain``), and drop the dashboard's default the
-      same way.
+    - ``extras.time_grain_sqla``, except where the builder replaces or drops it:
+      a Calendar Heatmap forces its own grain, a Sunburst without a grained
+      level or time subject drops it, and table charts drop a dormant grain
+      on semantic views through ``omitDormantTimeGrain``.
     - ``BASE_AXIS`` columns, except for charts whose builder keeps the saved
-      grain on the axis.
+      grain on the axis, and an adhoc x-axis with its own ``timeGrain``, which
+      ``normalizeTimeColumn`` keeps.
     - ``prophet`` post-processing steps, unless the x-axis column carries its own
       grain, matching ``prophetOperator``.
 
-    Queries saved without a grain are left as saved: the placements a builder
-    derives for a new grain, such as a table turning a plain temporal column
-    into a ``BASE_AXIS`` column, cannot be reproduced from the saved query.
+    Placements a table or pivot builder derives for a new grain, such as a plain
+    temporal column turned into a ``BASE_AXIS`` column, are not reproduced.
 
     :param query_context: The chart's raw query context (mutated in place)
     :param time_grain: The dashboard's in-scope native Time Grain default
     :param viz_type: The chart's viz type, defaulting to the saved form data's
+    :param granularity_sqla: The dashboard's in-scope Time Column default
     """
     form_data = query_context.get("form_data")
     if not isinstance(form_data, dict):
         form_data = {}
     viz_type = viz_type or form_data.get("viz_type")
+    if viz_type in BUILDER_GRAIN_VIZ_TYPES:
+        return
     x_axis = form_data.get("x_axis")
     axis_has_own_grain = isinstance(x_axis, dict) and bool(x_axis.get("timeGrain"))
 
@@ -456,10 +583,26 @@ def apply_warm_up_time_grain(
         if not isinstance(query, dict):
             continue  # Malformed saved queries are left to the query factory.
         extras = query.get("extras")
-        if not isinstance(extras, dict) or not extras.get("time_grain_sqla"):
+        if extras is None:
+            extras = {}
+        elif not isinstance(extras, dict):
+            continue  # Malformed saved extras are left to the query factory.
+
+        keeps_grain = not _omits_dormant_time_grain(
+            query_context, query, form_data, viz_type, time_grain
+        )
+        if viz_type in SUNBURST_VIZ_TYPES:
+            keeps_grain = (
+                _grain_sunburst_levels(query, form_data, time_grain, granularity_sqla)
+                and keeps_grain
+            )
+        if not keeps_grain:
+            extras.pop("time_grain_sqla", None)
             continue
+
         extras["time_grain_sqla"] = time_grain
-        if viz_type not in SAVED_AXIS_GRAIN_VIZ_TYPES:
+        query["extras"] = extras
+        if viz_type not in SAVED_AXIS_GRAIN_VIZ_TYPES and not axis_has_own_grain:
             apply_time_grain_to_base_axis(query, time_grain)
         if axis_has_own_grain:
             continue
@@ -488,18 +631,33 @@ def apply_dashboard_warm_up_context(
     clauses must be in the payload the factory receives, ahead of the chart's
     saved filters and marked ``isExtra`` as the dashboard sends them.
 
+    A Table V2 in tree mode clears each query's granularity, so it does not
+    take a Time Column default.
+
     :param query_context: The chart's raw query context (mutated in place)
     :param filters: The dashboard's default filter clauses
     :param overrides: The dashboard's in-scope native override defaults, such as
         its Time Range, Time Grain and Time Column defaults (not mutated)
     :param viz_type: The chart's viz type
     """
+    form_data = query_context.get("form_data")
+    if not isinstance(form_data, dict):
+        form_data = {}
+    viz_type = viz_type or form_data.get("viz_type")
     regular_overrides = dict(overrides)
     time_grain = regular_overrides.pop("time_grain_sqla", None)
+    if _is_tree_table(form_data, viz_type):
+        regular_overrides.pop("granularity_sqla", None)
     if regular_overrides:
         apply_dashboard_filter_context(query_context, regular_overrides)
     if isinstance(time_grain, str) and time_grain:
-        apply_warm_up_time_grain(query_context, time_grain, viz_type)
+        granularity_sqla = regular_overrides.get("granularity_sqla")
+        apply_warm_up_time_grain(
+            query_context,
+            time_grain,
+            viz_type,
+            granularity_sqla if isinstance(granularity_sqla, str) else None,
+        )
     if not isinstance(filters, (list, tuple)) or not filters:
         return
 
