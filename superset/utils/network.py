@@ -348,9 +348,9 @@ def _resolve_addresses(
             if _RESOLVER is None:
                 _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
             resolver: ThreadPoolExecutor = _RESOLVER
-        # submit() is not deadline-bounded: it takes the executor's own locks,
-        # contended only at shutdown, and may start a worker thread. The lookup
-        # below and every later transport stage re-check the deadline.
+        # submit() is not deadline-bounded: it takes the executor's own locks and
+        # may start a worker thread. The worker, the wait below and every later
+        # transport stage re-check the deadline.
         # Never cancel timed-out submissions: cancellation leaves the work item
         # queued. The worker returns the slot when it finishes.
         lookup: Future[Any] = resolver.submit(claim.lookup, host, port, deadline)
