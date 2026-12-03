@@ -2102,7 +2102,7 @@ test('Enter from the Range type or a date picker, while valid or pending, moves 
   expect(rangeType).toHaveFocus();
 });
 
-test('Enter in a Custom date picker moves nothing', async () => {
+test('Enter in a Custom date picker while invalid moves focus to the Start mode', async () => {
   renderPicker('2025-01-01T00:00:00 : 2025-05-31T00:00:00', limitsOn());
   await openPicker();
   const startMode = await screen.findByRole('combobox', {
@@ -2112,8 +2112,30 @@ test('Enter in a Custom date picker moves nothing', async () => {
 
   const [, endDate] = screen.getAllByPlaceholderText('Select date');
   endDate.focus();
+  await waitFor(() => expect(endDate).toHaveFocus());
   await userEvent.type(endDate, '{Enter}', { skipClick: true });
+  await waitFor(() => expect(startMode).toHaveFocus());
+  expect(applyButton()).toBeDisabled();
+});
+
+test('Enter in a Custom date picker commits a typed date and keeps focus when it fits', async () => {
+  const onChange = renderPicker(
+    '2025-01-01T00:00:00 : 2025-05-31T00:00:00',
+    limitsOn(),
+  );
+  await openPicker();
+  const startMode = await screen.findByRole('combobox', {
+    name: /^Start \(inclusive\)/,
+  });
+  await waitFor(() => expect(startMode).toHaveFocus());
+
+  const [, endDate] = screen.getAllByPlaceholderText('Select date');
+  await userEvent.clear(endDate);
+  await userEvent.type(endDate, '2025-03-01 00:00:00{Enter}');
+  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
   expect(endDate).toHaveFocus();
+  expect(endDate).toHaveValue('2025-03-01 00:00:00');
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 test('Enter on the Custom End mode while invalid moves nothing', async () => {

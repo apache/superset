@@ -143,6 +143,7 @@ export function useDateFilterLimitsState({
   const contentRef = useRef<HTMLDivElement>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const focusOnCheckRef = useRef(false);
+  const [, setFocusRequest] = useState(0);
   const rangeTypeRef = useRef<RefSelectProps>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -154,6 +155,15 @@ export function useDateFilterLimitsState({
         setDraftCheck(check);
       }
     });
+  }
+
+  /**
+   * After a keyboard submit that may also commit a typed value: once the draft
+   * is checked, focus moves to its first invalid field.
+   */
+  function focusAfterCheck() {
+    focusOnCheckRef.current = true;
+    setFocusRequest(request => request + 1);
   }
 
   /** On open: the draft starts from the applied check, and presets are checked. */
@@ -197,6 +207,7 @@ export function useDateFilterLimitsState({
     triggerRef,
     checkDraft,
     checkOnOpen,
+    focusAfterCheck,
   };
 }
 
@@ -471,10 +482,23 @@ export function useDateFilterLimitsView({
       }
       return;
     }
-    if (!limitsOn || event.key !== 'Enter' || event.defaultPrevented) {
+    if (!limitsOn || event.key !== 'Enter') {
       return;
     }
     const target = event.target as HTMLInputElement;
+    // Enter in a Custom date or quantity commits what was typed; the focus
+    // move waits for that value's check.
+    if (
+      frame === 'Custom' &&
+      target.tagName === 'INPUT' &&
+      target.getAttribute('role') !== 'combobox'
+    ) {
+      picker.focusAfterCheck();
+      return;
+    }
+    if (event.defaultPrevented) {
+      return;
+    }
     const fromPreset = PRESET_FRAMES.includes(frame) && target.type === 'radio';
     const fromAdvanced =
       frame === 'Advanced' &&
