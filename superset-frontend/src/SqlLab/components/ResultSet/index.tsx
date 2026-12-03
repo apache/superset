@@ -26,7 +26,7 @@ import {
   useMemo,
 } from 'react';
 
-import AutoSizer from 'react-virtualized-auto-sizer';
+import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { shallowEqual, useSelector } from 'react-redux';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { useHistory } from 'react-router-dom';
@@ -93,7 +93,7 @@ import ExploreCtasResultsButton from '../ExploreCtasResultsButton';
 import ExploreResultsButton from '../ExploreResultsButton';
 import HighlightedSql from '../HighlightedSql';
 import PanelToolbar from 'src/components/PanelToolbar';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 
 enum LimitingFactor {
   Query = 'QUERY',
@@ -729,6 +729,7 @@ const ResultSet = ({
         filterText: searchText,
         expandedColumns,
         allowHTML,
+        expandLongText: true,
         themeOverrides: resultsGridThemeOverrides,
       };
 
@@ -793,11 +794,11 @@ const ResultSet = ({
                 padding-bottom: ${theme.sizeUnit * 3}px;
               `}
             >
-              <AutoSizer disableWidth>
-                {({ height: autoHeight }) => (
-                  <ResultTable {...tableProps} height={autoHeight} />
+              <AutoSizer
+                renderProp={({ height }) => (
+                  <ResultTable {...tableProps} height={height ?? 0} />
                 )}
-              </AutoSizer>
+              />
             </div>
           </ResultContainer>
           <StreamingExportModal

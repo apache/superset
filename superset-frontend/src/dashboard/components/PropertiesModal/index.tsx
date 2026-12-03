@@ -62,6 +62,7 @@ import {
 import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { StandardModal, useModalValidation } from 'src/components/Modal';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import { validateRefreshFrequency } from '../RefreshFrequency';
 import {
   BasicInfoSection,
@@ -102,7 +103,6 @@ type DashboardInfo = {
   certifiedBy: string;
   certificationDetails: string;
   isManagedExternally: boolean;
-  metadata: Record<string, any>;
   common?: {
     conf?: {
       SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT?: number;
@@ -213,7 +213,13 @@ const PropertiesModal = ({
         certificationDetails: certification_details || '',
         isManagedExternally: is_managed_externally || false,
         css: css || '',
-        metadata,
+        // `metadata` is deliberately left out: this object feeds the form
+        // store, which deep-merges every value it is given, and no form field
+        // reads metadata. On dashboards with many charts it holds a
+        // chart_configuration whose chartsInScope lists grow with the square
+        // of the chart count, which made the merge block the main thread.
+        // The raw metadata is kept in `jsonMetadata` and
+        // `originalDashboardMetadata` instead.
       };
 
       form.setFieldsValue(dashboardInfo);
@@ -479,7 +485,14 @@ const PropertiesModal = ({
         endpoint: `/api/v1/dashboard/${dashboardId}`,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(saveData),
-      }).then(() => {
+      }).then(response => {
+        // Nothing was applied, so the properties the dialog is holding are
+        // not the dashboard's: `onSubmit` would push them into state as if
+        // they were.
+        if (announceIfDeferred(response, addSuccessToast)) {
+          onHide();
+          return;
+        }
         dispatch(dashboardSaveSucceeded(dashboardId));
         onSubmit(onSubmitProps);
         onHide();

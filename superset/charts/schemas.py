@@ -40,7 +40,7 @@ from superset.common.chart_data_timing import CHART_DATA_TIMING_VERSION
 from superset.constants import SemanticCacheStatus
 from superset.db_engine_specs.base import builtin_time_grains
 from superset.semantic_layers.bundle_schemas import SemanticViewReferenceSchema
-from superset.subjects.schemas import SubjectResponseSchema
+from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
 from superset.utils import pandas_postprocessing, schema as utils
 from superset.utils.core import (
@@ -156,6 +156,15 @@ chart_get_list_schema = {
                 "order_column is viz_type."
             ),
         },
+        "include_archived_dashboards": {
+            "type": "boolean",
+            "default": False,
+            "description": (
+                "Append archived dashboards the caller may enumerate to each "
+                "returned chart's dashboards, marked archived. Ignored unless "
+                "soft delete is enabled."
+            ),
+        },
     },
 }
 
@@ -198,13 +207,17 @@ get_fav_star_ids_schema = {
 #
 id_description = "The id of the chart."
 slice_name_description = "The name of the chart."
+localized_name_description = (
+    "The chart name resolved for the viewer's locale (read-only). "
+    "Falls back to slice_name when no translation applies."
+)
 description_description = "A description of the chart propose."
 viz_type_description = "The type of chart visualization used."
 editors_description = (
-    "A list of subject IDs (users, roles, or groups) that can alter the chart."
+    "Subject IDs or explicit principal references that can alter the chart."
 )
 viewers_description = (
-    "A list of subject IDs (users, roles, or groups) that can view the chart."
+    "Subject IDs or explicit principal references that can view the chart."
 )
 params_description = (
     "Parameters are generated dynamically when clicking the save "
@@ -277,6 +290,11 @@ class ChartEntityResponseSchema(Schema):
 
     id = fields.Integer(metadata={"description": id_description})
     slice_name = fields.String(metadata={"description": slice_name_description})
+    localized_name = fields.String(
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_name_description},
+    )
     cache_timeout = fields.Integer(metadata={"description": cache_timeout_description})
     changed_on = fields.DateTime(metadata={"description": changed_on_description})
     description = fields.String(metadata={"description": description_description})
@@ -311,8 +329,12 @@ class ChartPostSchema(Schema):
         },
         validate=Length(0, 250),
     )
-    editors = fields.List(fields.Integer(metadata={"description": editors_description}))
-    viewers = fields.List(fields.Integer(metadata={"description": viewers_description}))
+    editors = fields.List(
+        SubjectReferenceField(metadata={"description": editors_description})
+    )
+    viewers = fields.List(
+        SubjectReferenceField(metadata={"description": viewers_description})
+    )
     params = fields.String(
         metadata={"description": params_description},
         allow_none=True,
@@ -375,8 +397,12 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
         allow_none=True,
         validate=Length(0, 250),
     )
-    editors = fields.List(fields.Integer(metadata={"description": editors_description}))
-    viewers = fields.List(fields.Integer(metadata={"description": viewers_description}))
+    editors = fields.List(
+        SubjectReferenceField(metadata={"description": editors_description})
+    )
+    viewers = fields.List(
+        SubjectReferenceField(metadata={"description": viewers_description})
+    )
     params = fields.String(
         metadata={"description": params_description},
         allow_none=True,
@@ -1619,6 +1645,16 @@ class ChartDataQueryObjectSchema(Schema):
         metadata={"description": "Should the rowcount of the actual query be returned"},
         allow_none=True,
     )
+    is_window_totals = fields.Boolean(
+        metadata={
+            "description": "Return the sum of each metric over the first "
+            "`row_limit` rows of the query. Used as the denominator of "
+            "percentages over the row limit when the chart is paged; see the "
+            "`window_row_limit` option of the `contribution` post-processing "
+            "operation."
+        },
+        allow_none=True,
+    )
     time_offsets = fields.List(
         fields.String(),
         allow_none=True,
@@ -1666,10 +1702,29 @@ class ChartDataQueryObjectSchema(Schema):
     )
 
 
+class ChartDataStopSchema(Schema):
+    """Request body for POST /api/v1/chart/data/stop."""
+
+    client_id = fields.String(
+        required=True,
+        validate=Length(min=1, max=64),
+        metadata={
+            "description": "The `client_id` sent with the chart-data request whose "
+            "query should be cancelled. Resolved within the requesting user's own "
+            "in-flight queries only."
+        },
+    )
+
+
 class ChartDataQueryContextSchema(Schema):
     query_context_factory: QueryContextFactory | None = None
-    datasource = fields.Nested(ChartDataDatasourceSchema)
-    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema))
+    # Both fields are required: QueryContextFactory.create() takes them as
+    # required keyword-only arguments, so a payload missing either one cannot
+    # build a QueryContext. Declaring them required makes schema.load() raise
+    # a ValidationError (HTTP 400) instead of letting the post_load hook raise
+    # a raw TypeError (HTTP 500).
+    datasource = fields.Nested(ChartDataDatasourceSchema, required=True)
+    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema), required=True)
     custom_cache_timeout = fields.Integer(
         metadata={"description": "Override the default cache timeout"},
         required=False,
@@ -1696,6 +1751,18 @@ class ChartDataQueryContextSchema(Schema):
         },
         required=False,
         allow_none=True,
+    )
+
+    client_id = fields.String(
+        metadata={
+            "description": "Client-generated id identifying this chart query run. "
+            "When the database supports query cancellation, it lets the client "
+            "stop the running query via POST /api/v1/chart/data/stop. Scoped to "
+            "the requesting user, so it can never address another user's query."
+        },
+        required=False,
+        allow_none=True,
+        validate=Length(max=64),
     )
 
     result_type = fields.Enum(ChartDataResultType, by_value=True)
@@ -2123,6 +2190,7 @@ class ChartGetResponseSchema(Schema):
     description = fields.String()
     params = fields.String()
     slice_name = fields.String()
+    localized_name = fields.String(dump_only=True, allow_none=True)
     thumbnail_url = fields.String()
     viz_type = fields.String()
     query_context = fields.String()

@@ -44,11 +44,17 @@ from superset.jinja_context import (
     dataset_macro,
     ExtraCache,
     get_template_processor,
+    JinjaTemplateProcessor,
     JsonValue,
     metric_macro,
+    NoOpTemplateProcessor,
+    OpaqueTemplateError,
+    PrestoTemplateProcessor,
     safe_proxy,
+    SQLSafeList,
     TimeFilter,
     to_datetime,
+    TrinoTemplateProcessor,
     WhereInMacro,
 )
 from superset.models.core import Database
@@ -262,6 +268,80 @@ def test_get_filters_remove_not_present() -> None:
     assert cache.removed_filters == []
 
 
+@pytest.mark.parametrize("value", [0, False])
+def test_get_filters_falsy_value(value: Any) -> None:
+    """
+    Test that ``get_filters`` returns filters whose value is falsy but set.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": value,
+                            "expressionType": "SIMPLE",
+                            "operator": "==",
+                            "subject": "amount",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.get_filters("amount", remove_filter=True) == [
+            {"op": "==", "col": "amount", "val": value}
+        ]
+        assert cache.removed_filters == ["amount"]
+        assert cache.applied_filters == ["amount"]
+
+
+def test_get_filters_range_filter_starting_at_zero() -> None:
+    """
+    Test that both bounds of a native Range filter starting at 0 are returned.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "extra_form_data": {
+                        "filters": [
+                            {"col": "amount", "op": ">=", "val": 0},
+                            {"col": "amount", "op": "<=", "val": 100},
+                        ]
+                    }
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.get_filters("amount") == [
+            {"op": ">=", "col": "amount", "val": 0},
+            {"op": "<=", "col": "amount", "val": 100},
+        ]
+
+
+@pytest.mark.parametrize("value", [0, False])
+def test_filter_values_falsy_value(value: Any) -> None:
+    """
+    Test that ``filter_values`` returns falsy but set values.
+    """
+    cache = ExtraCache(
+        query_context_filters=[{"col": "amount", "op": "==", "val": value}]
+    )
+    assert cache.filter_values("amount", default="fallback") == [value]
+
+
+def test_filter_values_empty_string_uses_default() -> None:
+    """
+    Test that ``filter_values`` treats an empty-string value as absent.
+    """
+    cache = ExtraCache(query_context_filters=[{"col": "amount", "op": "==", "val": ""}])
+    assert cache.filter_values("amount", default="fallback") == ["fallback"]
+
+
 def test_get_filters_query_context_filters() -> None:
     """
     Test that ``get_filters`` falls back to native query_context_filters when no
@@ -473,6 +553,137 @@ def test_get_filters_no_escaped_val_without_dialect() -> None:
         result = cache.get_filters("name")
         assert result == [{"op": "LIKE", "col": "name", "val": "O'Brien"}]
         assert "escaped_val" not in result[0]
+
+
+def test_filter_values_raw_by_default() -> None:
+    """
+    ``filter_values`` returns the raw filter values unchanged by default, even
+    when a dialect is configured. The documented list-membership pattern pipes
+    the result through ``where_in`` (see
+    ``test_filter_values_where_in_not_double_escaped``), which does its own
+    dialect-safe quoting, so the macro must not pre-quote the values.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": "O'Brien",
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache(dialect=dialect())
+        result = cache.filter_values("name")
+        # Raw value, no dialect quoting applied, and a plain list (not the
+        # whole-container SQLSafeList).
+        assert result == ["O'Brien"]
+        assert not isinstance(result, SQLSafeList)
+
+
+def test_filter_values_escape_result_opt_in_like_sibling_macros() -> None:
+    """
+    With ``escape_result=True`` ``filter_values`` renders its returned values
+    through the dialect's literal processor, keeping it consistent with the
+    sibling value macros (``current_username``, ``get_guest_user_attribute``,
+    ``get_filters``' ``escaped_val``) for template authors who interpolate the
+    values manually. A string carrying a single quote comes back with the quote
+    doubled, every list member is escaped, and the whole container renders
+    without re-introducing a raw delimiter.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": ["a') OR ('1'='1", "Smith"],
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache(dialect=dialect())
+        result = cache.filter_values("name", escape_result=True)
+        # Each value is dialect-escaped (single quotes doubled).
+        assert result == ["a'') OR (''1''=''1", "Smith"]
+        # Return type stays a SQLSafeList so whole-container rendering does
+        # not wrap elements in fresh, unescaped delimiters.
+        assert isinstance(result, SQLSafeList)
+        rendered = str(result)
+        assert "'" not in rendered.replace("''", "")
+
+
+def test_filter_values_where_in_not_double_escaped() -> None:
+    """
+    Regression: the documented ``filter_values(...) | where_in`` pattern must
+    render each value quoted exactly once. ``where_in`` applies the dialect's
+    own quoting, so a raw ``O'Brien`` becomes ``'O''Brien'`` -- a single
+    doubled quote -- and never ``'O''''Brien'`` (double-escaped), which would
+    silently stop matching rows.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": ["O'Brien", "Smith"],
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache(dialect=dialect())
+        where_in = WhereInMacro(dialect())
+        rendered = where_in(cache.filter_values("name"))
+        assert rendered == "('O''Brien', 'Smith')"
+        # Guard against the double-escape regression explicitly.
+        assert "O''''Brien" not in rendered
+
+
+def test_filter_values_unchanged_without_dialect() -> None:
+    """
+    Without a dialect ``filter_values`` returns the raw values unchanged,
+    preserving backwards compatibility for callers that did not opt into a
+    dialect-aware processor.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": "O'Brien",
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name") == ["O'Brien"]
 
 
 def test_escape_value_nested_list_is_escaped() -> None:
@@ -1146,7 +1357,7 @@ def test_where_in_chart_compilation(
 
     sql_dialect = dialect_factory()
     engine = mocker.MagicMock(dialect=sql_dialect)
-    database = Database(database_name="test")
+    database = Database(database_name="test", sqlalchemy_uri="sqlite://")
     mocker.patch.object(
         database, "get_sqla_engine"
     ).return_value.__enter__.return_value = engine
@@ -2227,6 +2438,61 @@ def test_metric_macro_embedded_user_skips_base_filter(mocker: MockerFixture) -> 
             ["dttm"],
             ["dttm"],
         ),
+        (
+            "A custom SQL filter listed before the time filter is skipped",
+            ["dttm"],
+            {},
+            "postgresql://mydb",
+            [
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SQL",
+                            "sqlExpression": "status = 'active'",
+                        },
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "subject": "dttm",
+                            "operator": "TEMPORAL_RANGE",
+                            "comparator": "Last week",
+                        },
+                    ],
+                }
+            ],
+            TimeFilter(
+                from_expr="TO_TIMESTAMP('2024-08-27 00:00:00.000000', 'YYYY-MM-DD HH24:MI:SS.US')",  # noqa: E501
+                to_expr="TO_TIMESTAMP('2024-09-03 00:00:00.000000', 'YYYY-MM-DD HH24:MI:SS.US')",  # noqa: E501
+                time_range="Last week",
+            ),
+            [],
+            ["dttm"],
+        ),
+        (
+            "A custom SQL filter and no time filter falls back to the default",
+            ["dttm"],
+            {"default": "Last week", "target_type": "TIMESTAMP"},
+            "postgresql://mydb",
+            [
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SQL",
+                            "sqlExpression": "status = 'active'",
+                        },
+                    ],
+                }
+            ],
+            TimeFilter(
+                from_expr="TO_TIMESTAMP('2024-08-27 00:00:00.000000', 'YYYY-MM-DD HH24:MI:SS.US')",  # noqa: E501
+                to_expr="TO_TIMESTAMP('2024-09-03 00:00:00.000000', 'YYYY-MM-DD HH24:MI:SS.US')",  # noqa: E501
+                time_range="Last week",
+            ),
+            [],
+            [],
+        ),
     ],
 )
 def test_get_time_filter(
@@ -2269,6 +2535,40 @@ def test_get_time_filter(
         assert cache.get_time_filter(*args, **kwargs) == time_filter, description
         assert cache.removed_filters == removed_filters
         assert cache.applied_filters == applied_filters
+
+
+def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
+    """
+    A deeply nested date expression in the ``default`` must surface as a
+    handled ``SupersetTemplateException`` instead of a bare ``ValueError``
+    that escapes the template render as a 500.
+    """
+    columns = [
+        TableColumn(column_name="dt", is_dttm=1, type="DATE"),
+        TableColumn(column_name="dttm", is_dttm=1, type="TIMESTAMP"),
+    ]
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=columns,
+        main_dttm_col="dt",
+        database=database,
+    )
+    # The grammar recurses once per nesting level; ~80 levels exhaust the
+    # interpreter stack (threshold measured between 60 and 80).
+    nested = "dateadd(" * 200 + "datetime('now')" + ", 1, day)" * 200 + " : "
+
+    with (
+        freeze_time("2024-09-03"),
+        current_app.test_request_context(json={"queries": None}),
+    ):
+        cache = ExtraCache(
+            database=database,
+            table=table,
+        )
+        with pytest.raises(SupersetTemplateException):
+            cache.get_time_filter(default=nested)
 
 
 def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
@@ -3608,3 +3908,242 @@ def test_get_rendered_sql_filter_values_index_error_on_empty_list() -> None:
         match=r"Virtual dataset template error: list object has no element 0",
     ):
         table.get_rendered_sql(processor)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        # Warehouse, metadata and viewer-dependent callables.
+        "{{ presto.latest_partition('t') }}",
+        "{{ presto.latest_sub_partition('t', ds='x') }}",
+        "{% if presto.latest_partition %}x{% endif %}",
+        "{{ dataset(1) }}",
+        "{{ metric('m') }}",
+        "{{ current_username() }}",
+        "{{ current_user_id() }}",
+        "{{ get_time_filter('ds') }}",
+        "{{ addon() }}",
+        # Any use of a stub, not only a call.
+        "{{ current_username }}",
+        "{{ current_username ~ '' }}",
+        "{% for x in current_username %}{% endfor %}",
+        "{{ current_username == 1 }}",
+        "{% if current_username %}x{% endif %}",
+        "{{ current_username | length }}",
+        "{{ current_username.__name__ }}",
+        # Non-deterministic built-ins could render differently at execution.
+        "{{ ['a', 'b'] | random }}",
+        "{{ lipsum(1) }}",
+        "{{ 'a' | custom_probe }}",
+        "{{ 'a' is custom_test }}",
+        # Tests and filters can inspect a stub without using it.
+        "{% if presto is mapping %}x{% endif %}",
+        "{% if presto is not sameas trino %}x{% endif %}",
+        "{% if current_username is callable %}x{% endif %}",
+        "{% if current_username is defined %}x{% endif %}",
+        "{{ current_username | default('x') }}",
+        "{% if addon_value is not callable %}x{% endif %}",
+        # Existing attributes, whose sandbox undefined names the real type.
+        "{{ current_user_id.__class__ }}",
+        "{{ current_user_id.__doc__ }}",
+        "{% if 'partial' in (current_user_id.__class__|string) %}x{% endif %}",
+        "{% if 'dict' in (presto.__class__|string) %}x{% endif %}",
+        # The engine namespace persists across execution renders.
+        "{{ presto.update({'x': 1}) }}",
+        "{% if presto.seen is defined %}x{% endif %}",
+    ],
+)
+def test_render_for_discovery_stubs_macros(
+    mocker: MockerFixture, template: str
+) -> None:
+    """Discovery rendering never runs a macro; using one makes it opaque."""
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    probe = mocker.MagicMock(return_value="1")
+    mocker.patch(
+        "superset.jinja_context.context_addons",
+        return_value={"addon": probe, "addon_value": datetime(2020, 1, 1)},
+    )
+    mocker.patch.object(PrestoTemplateProcessor, "latest_partitions", probe)
+    mocker.patch.object(PrestoTemplateProcessor, "latest_sub_partition", probe)
+    processor = TrinoTemplateProcessor(database=database)
+    processor.env.filters["custom_probe"] = probe
+    processor.env.tests["custom_test"] = probe
+    with pytest.raises(OpaqueTemplateError):
+        processor.render_for_discovery(template)
+    probe.assert_not_called()
+
+
+def test_render_for_discovery_matches_execution_for_data() -> None:
+    """Plain parameters, built-ins and structure render exactly as execution."""
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = PrestoTemplateProcessor(
+        database=database,
+        p="(FROM t) + LENGTH('",
+        q=[1],
+        d={"k": "v"},
+        s={"a"},
+        r="')",
+    )
+    template = (
+        "{{ p ~ q ~ r }}|{{ p + q|string + r }}|{{ d.k|upper }}|{{ d['k'] }}"
+        "|{{ q|join(',') }}|{{ s|first }}|{% set x = namespace(v=1) %}{{ x.v }}"
+        "|{% for i in range(2) %}{{ i }}{% endfor %}|{{ q is sequence }}"
+        "|{{ ['a']|map('upper')|join }}"
+        "|{{ q|where_in }}|{{ ''|to_datetime }}|{{ missing }}"
+    )
+    rendered = processor.render_for_discovery(template)
+    assert rendered == processor.process_template(template)
+    assert rendered.startswith("(FROM t) + LENGTH('[1]')|")
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        # The clock could differ between discovery and execution renders.
+        "{% if ('2020-01-01 00:00:00'|to_datetime).now().second % 2 %}1"
+        "{% else %}(SELECT MAX(col1) FROM physical){% endif %}",
+        "{{ ('2020-01-01 00:00:00'|to_datetime).today() }}",
+        "{{ ('2020-01-01 00:00:00'|to_datetime).utcnow() }}",
+        "{{ ('2020-01-01 00:00:00'|to_datetime).date().today() }}",
+        "{{ ('2020-01-01 00:00:00'|to_datetime).min.now() }}",
+        "{{ '2020-01-01 00:00:00'|to_datetime }}",
+        "{% if '2020-01-01 00:00:00'|to_datetime %}x{% endif %}",
+    ],
+)
+def test_render_for_discovery_stubs_to_datetime_results(template: str) -> None:
+    """A ``to_datetime`` result exposes clock methods, so discovery stubs it."""
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = JinjaTemplateProcessor(database=database)
+    with pytest.raises(OpaqueTemplateError):
+        processor.render_for_discovery(template)
+
+
+def test_render_for_discovery_runs_request_filter_readers(
+    mocker: MockerFixture,
+) -> None:
+    """Request-only readers stay live, so FROM removal state is discoverable."""
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": "foo",
+                "expressionType": "SIMPLE",
+                "operator": "in",
+                "subject": "name",
+            }
+        ],
+        "url_params": {"p": "bar"},
+    }
+    mocker.patch("superset.views.utils.get_form_data", return_value=(form_data, None))
+    removed: list[str] = []
+    processor = JinjaTemplateProcessor(database=database, removed_filters=removed)
+    template = (
+        "{{ filter_values('name', remove_filter=True) }}"
+        "{{ get_filters('name')[0].op }}{{ url_param('p') }}"
+        "{{ cache_key_wrapper('k') }}"
+    )
+    with current_app.test_request_context():
+        assert processor.render_for_discovery(template) == "['foo']INbark"
+    assert removed == ["name"]
+
+
+def test_render_for_discovery_custom_processors(mocker: MockerFixture) -> None:
+    """Processors whose rendering is unknown are opaque; no-op ones are exact."""
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+
+    class CustomProcessor(JinjaTemplateProcessor):
+        def process_template(self, sql: str, **kwargs: Any) -> str:
+            return sql.replace("$X", "(SELECT 1 FROM t)")
+
+    class CustomNoOp(NoOpTemplateProcessor):
+        def process_template(self, sql: str, **kwargs: Any) -> str:
+            return sql.replace("$X", "(SELECT 1 FROM t)")
+
+    for processor_class in (CustomProcessor, CustomNoOp):
+        with pytest.raises(OpaqueTemplateError):
+            processor_class(database=database).render_for_discovery("$X")
+    assert (
+        NoOpTemplateProcessor(database=database).render_for_discovery("{{ $X }}")
+        == "{{ $X }}"
+    )
+
+    processor = JinjaTemplateProcessor(database=database)
+    processor.env.finalize = str
+    with pytest.raises(OpaqueTemplateError):
+        processor.render_for_discovery("1")
+    processor = JinjaTemplateProcessor(database=database)
+    processor.env.add_extension("jinja2.ext.do")
+    with pytest.raises(OpaqueTemplateError):
+        processor.render_for_discovery("1")
+    # Unknown context values and globals are stubbed rather than evaluated.
+    processor = JinjaTemplateProcessor(database=database)
+    processor.env.globals["probe"] = mocker.MagicMock()
+    with pytest.raises(OpaqueTemplateError):
+        processor.render_for_discovery("{{ probe() }}")
+    processor = JinjaTemplateProcessor(database=database, value=datetime(2020, 1, 1))
+    mocker.patch(
+        "superset.jinja_context.validate_template_context",
+        side_effect=lambda engine, context: context,
+    )
+    with pytest.raises(OpaqueTemplateError):
+        processor.render_for_discovery("{{ value.now() }}")
+
+
+def test_i18n_macro_adds_an_extra_cache_key(mocker: MockerFixture) -> None:
+    """A locale-dependent macro must vary the query cache key.
+
+    Without this, a viewer in one locale can populate a cached result holding
+    their translated SQL that a viewer in another locale then receives.
+    """
+    mocker.patch(
+        "superset.jinja_context.i18n_macro",
+        side_effect=lambda text: "Ventes" if text == "Sales" else text,
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    extra_cache_keys: list[Any] = []
+    processor = get_template_processor(
+        database=database, extra_cache_keys=extra_cache_keys
+    )
+
+    assert processor.process_template("{{ i18n('Sales') }}") == "Ventes"
+    assert extra_cache_keys == ["Ventes"]
+
+
+def test_i18n_macro_is_detected_as_cache_relevant() -> None:
+    """``ExtraCache.regex`` gates whether a query collects extra cache keys."""
+    assert ExtraCache.regex.search("SELECT '{{ i18n('Sales') }}'")
+
+
+def test_jinja_context_addon_keeps_the_i18n_name(mocker: MockerFixture) -> None:
+    """A deployment that already bound ``i18n`` keeps its own function.
+
+    The macro is new, so an addon of the same name predates it and must not be
+    silently replaced on upgrade.
+    """
+    mocker.patch(
+        "superset.jinja_context.context_addons",
+        return_value={"i18n": lambda text: f"addon:{text}"},
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    assert processor.process_template("{{ i18n('Sales') }}") == "addon:Sales"
+
+
+def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) -> None:
+    """A dataset template_param must not displace a core macro.
+
+    ``template_params`` are merged into the same context dict before the macros
+    are registered, so guarding on the whole context would leave a non-callable
+    bound to the name and break ``{{ i18n(...) }}`` for that query.
+    """
+    mocker.patch(
+        "superset.jinja_context.i18n_macro",
+        side_effect=lambda text: f"translated:{text}",
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+    processor.set_context(i18n="a template param, not a function")
+
+    assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"

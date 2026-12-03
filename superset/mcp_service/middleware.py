@@ -24,7 +24,11 @@ from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Sequence
 
 import mcp.types as mt
-from fastmcp.exceptions import ToolError, ValidationError as FastMCPValidationError
+from fastmcp.exceptions import (
+    NotFoundError,
+    ToolError,
+    ValidationError as FastMCPValidationError,
+)
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.server.middleware.middleware import CallNext
 from fastmcp.tools import Tool, ToolResult
@@ -56,6 +60,11 @@ from superset.mcp_service.auth import (
     MCPNoAuthSourceError,
     MCPPermissionDeniedError,
 )
+from superset.mcp_service.canvas.telemetry import (
+    canvas_id_from_params,
+    canvas_id_from_result,
+    is_canvas_tool,
+)
 from superset.mcp_service.constants import (
     CONNECTION_ERROR_TYPES,
     DEFAULT_MAX_LIST_ITEMS,
@@ -68,9 +77,11 @@ from superset.mcp_service.utils.response_size_utils import (
     COMMITTED_WRITE_TOOLS,
     CommittedWriteSpec,
     DATA_QUERY_TOOLS,
+    finalize_dashboard_filter_values_response,
     format_size_limit_error,
     get_response_size_bytes,
     INFO_TOOLS,
+    PNG_PREVIEW_TOOLS,
     RESPONSE_AWARE_SUGGESTION_TOOLS,
     string_clip_chars,
     STRING_FIELD_TRUNCATION_TOOLS,
@@ -449,6 +460,7 @@ _USER_ERROR_TYPES = (
     MCPPermissionDeniedError,
     ValueError,
     FileNotFoundError,
+    NotFoundError,
     CommandInvalidError,
     ObjectNotFoundError,
     ForbiddenError,
@@ -501,6 +513,7 @@ _SENSITIVE_PARAM_KEYS = frozenset(
         "credentials",
         "authorization",
         "cookie",
+        "draft_token",
     }
 )
 
@@ -701,28 +714,50 @@ class LoggingMiddleware(Middleware):
             return params["name"]
         return None
 
+    def _extract_output_canvas_id(
+        self, tool_name: str | None, result: ToolResult
+    ) -> int | None:
+        """The canvas id in a canvas tool's response, if it carries one."""
+        from superset.utils.json import loads as json_loads
+
+        if not is_canvas_tool(tool_name):
+            return None
+        try:
+            data = json_loads(result.content[0].text)
+        except (AttributeError, IndexError, ValueError, TypeError):
+            return None
+        return canvas_id_from_result(data)
+
     def _backfill_output_ids(
         self,
         success: bool,
         result: Any,
         dashboard_id: int | None,
         slice_id: int | None,
-    ) -> tuple[int | None, int | None]:
+        canvas_id: int | None = None,
+        tool_name: str | None = None,
+    ) -> tuple[int | None, int | None, int | None]:
         """Fill in missing ids from a create tool's response on success.
 
         Create-style tools (generate_chart, generate_dashboard) don't take
         the new object's ID as input, so it's missing from params. On a
         successful call, pull it from the response instead so retried
         creates are distinguishable.
+
+        For canvases this is load-bearing rather than a refinement: the draft
+        tools take an opaque token and nothing else, so the response is the
+        only place their canvas is named.
         """
         if not success or not isinstance(result, ToolResult):
-            return dashboard_id, slice_id
+            return dashboard_id, slice_id, canvas_id
         output_dashboard_id, output_slice_id = self._extract_output_ids(result)
         if dashboard_id is None:
             dashboard_id = output_dashboard_id
         if slice_id is None:
             slice_id = output_slice_id
-        return dashboard_id, slice_id
+        if canvas_id is None:
+            canvas_id = self._extract_output_canvas_id(tool_name, result)
+        return dashboard_id, slice_id, canvas_id
 
     @staticmethod
     def _build_call_tool_payload(
@@ -735,6 +770,7 @@ class LoggingMiddleware(Middleware):
         dashboard_id: int | None,
         slice_id: int | None,
         dataset_id: int | None,
+        canvas_id: int | None,
         success: bool,
         mcp_tool: str | None,
         error_type: str | None,
@@ -748,6 +784,7 @@ class LoggingMiddleware(Middleware):
             "dashboard_id": dashboard_id,
             "slice_id": slice_id,
             "dataset_id": dataset_id,
+            "canvas_id": canvas_id,
             "success": success,
         }
         if mcp_tool is not None:
@@ -768,6 +805,7 @@ class LoggingMiddleware(Middleware):
         dashboard_id: int | None,
         slice_id: int | None,
         dataset_id: int | None,
+        canvas_id: int | None,
         params: Any,
         success: bool,
         error_type: str | None,
@@ -775,8 +813,13 @@ class LoggingMiddleware(Middleware):
         start_time: float,
     ) -> None:
         duration_ms = int((time.time() - start_time) * 1000)
-        dashboard_id, slice_id = self._backfill_output_ids(
-            success, result, dashboard_id, slice_id
+        dashboard_id, slice_id, canvas_id = self._backfill_output_ids(
+            success,
+            result,
+            dashboard_id,
+            slice_id,
+            canvas_id,
+            mcp_tool or tool_name,
         )
         payload = self._build_call_tool_payload(
             mcp_call_id=mcp_call_id,
@@ -787,6 +830,7 @@ class LoggingMiddleware(Middleware):
             dashboard_id=dashboard_id,
             slice_id=slice_id,
             dataset_id=dataset_id,
+            canvas_id=canvas_id,
             success=success,
             mcp_tool=mcp_tool,
             error_type=error_type,
@@ -799,6 +843,7 @@ class LoggingMiddleware(Middleware):
                     dashboard_id=dashboard_id,
                     duration_ms=duration_ms,
                     slice_id=slice_id,
+                    canvas_id=canvas_id,
                     referrer=None,
                     curated_payload=payload,
                 )
@@ -918,6 +963,10 @@ class LoggingMiddleware(Middleware):
         )
         tool_name = getattr(context.message, "name", None)
         mcp_tool = self._resolve_tool_name(tool_name, params)
+        # Only the tools that take a canvas id as an argument are covered here;
+        # the draft tools are named by a token alone and are resolved from the
+        # response instead (see _backfill_output_ids).
+        canvas_id = canvas_id_from_params(params)
 
         mcp_call_id = secrets.token_hex(16)
         _mcp_call_id_var.set(mcp_call_id)
@@ -991,6 +1040,7 @@ class LoggingMiddleware(Middleware):
                     dashboard_id=dashboard_id,
                     slice_id=slice_id,
                     dataset_id=dataset_id,
+                    canvas_id=canvas_id,
                     params=params,
                     success=success,
                     error_type=error_type,
@@ -1382,7 +1432,13 @@ class GlobalErrorHandlerMiddleware(Middleware):
             exc_info=not is_user,
         )
 
-        # Log to Superset's event system
+        # Log to Superset's event system. ``mcp_call_id`` is what ties this row
+        # to the ``mcp_tool_call`` row for the same call; without it a failure
+        # cannot be joined back to the call that produced it.
+        failed_call_id = _mcp_call_id_var.get(None)
+        failed_canvas_id = canvas_id_from_params(
+            getattr(context.message, "arguments", None)
+        )
         try:
             await run_in_metadata_thread(
                 event_logger.log,
@@ -1391,9 +1447,12 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 dashboard_id=None,
                 duration_ms=duration_ms,
                 slice_id=None,
+                canvas_id=failed_canvas_id,
                 referrer=None,
                 curated_payload={
+                    "mcp_call_id": failed_call_id,
                     "tool": tool_name,
+                    "canvas_id": failed_canvas_id,
                     "error_type": type(error).__name__,
                     "error_message": sanitized_error,
                     "method": context.method,
@@ -1419,6 +1478,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
                     "tool_name": tool_name,
                     "mcp_call_id": mcp_call_id,
                     "user_id": user_id,
+                    "canvas_id": failed_canvas_id,
                     "error_type": type(error).__name__,
                     "sanitized_message": sanitized_error,
                     "duration_ms": duration_ms,
@@ -1431,6 +1491,17 @@ class GlobalErrorHandlerMiddleware(Middleware):
             # raised deliberately by tool code (it carries no cause, or no
             # FastMCP wrapper prefix) and is already formatted for MCP.
             raise error
+        elif isinstance(error, NotFoundError):
+            # FastMCP's own lookup miss for an unknown resource, prompt or
+            # tool (e.g. "Unknown resource: 'foo://bar'"). FastMCP turns it
+            # into the matching protocol error, which names what was missing;
+            # the generic branch below would report an "Internal error". When
+            # it arrives wrapped (a tool such as the ``call_tool`` proxy
+            # looked up another tool), re-raising it bare would make FastMCP
+            # report the outer tool as the unknown one, so keep the message.
+            if error is wrapped_error:
+                raise error
+            raise ToolError(str(error)) from error
         elif isinstance(error, (ValidationError, FastMCPValidationError)):
             raise ToolError(await validation_message(error, context)) from error
         elif isinstance(error, (OperationalError, TimeoutError)):
@@ -2186,6 +2257,56 @@ class ResponseSizeGuardMiddleware(Middleware):
             )
         )
 
+    @staticmethod
+    def _discovery_target(response: Any, estimation_target: Any) -> Any:
+        """Select the object that carries dashboard filter value discovery."""
+        if isinstance(response, ToolResult) and isinstance(
+            response.structured_content, dict
+        ):
+            structured = response.structured_content
+            if isinstance(structured.get("filter_value_discovery"), dict):
+                # Structured-only results and inconsistent duplicate payloads
+                # must use the same protected final object on both channels.
+                estimation_target = structured
+        if (
+            not isinstance(estimation_target, ToolResult)
+            and hasattr(estimation_target, "model_dump")
+            and getattr(estimation_target, "filter_value_discovery", None) is not None
+        ):
+            estimation_target = estimation_target.model_dump()
+        return estimation_target
+
+    def _bounded_discovery_response(self, response: Any, target: Any) -> Any | None:
+        """Bound a discovery envelope, or return None for any other payload."""
+        if not (
+            isinstance(target, dict)
+            and isinstance(target.get("native_filters"), list)
+            and isinstance(target.get("filter_value_discovery"), dict)
+        ):
+            return None
+        # This also handles the outer call_tool proxy. Run at every size:
+        # the choice cap is smaller than the ordinary whole-response cap.
+        # Never send this envelope through destructive generic truncation.
+        bounded = finalize_dashboard_filter_values_response(
+            target, self.max_bytes, self.max_list_items
+        )
+        if not isinstance(response, ToolResult):
+            return bounded
+        from mcp.types import TextContent
+
+        from superset.utils.json import dumps as json_dumps
+
+        return ToolResult(
+            content=[
+                TextContent(type="text", text=json_dumps(bounded, ensure_ascii=False))
+            ],
+            structured_content=(
+                bounded if response.structured_content is not None else None
+            ),
+            meta=response.meta,
+            is_error=response.is_error,
+        )
+
     async def on_call_tool(
         self,
         context: MiddlewareContext,
@@ -2194,18 +2315,33 @@ class ResponseSizeGuardMiddleware(Middleware):
         """Check response size after tool execution."""
         tool_name = getattr(context.message, "name", "unknown")
 
-        # Skip excluded tools
-        if tool_name in self.excluded_tools:
-            return await call_next(context)
-
         # Execute the tool
         response = await call_next(context)
+
+        # Excluded catalog and metadata tools need no payload decoding. Only
+        # dashboard info and its configurable proxy can carry discovery.
+        if tool_name in self.excluded_tools and tool_name not in {
+            "get_dashboard_info",
+            "call_tool",
+            LoggingMiddleware._call_tool_proxy_name(),
+        }:
+            return response
 
         # When the response is a ToolResult, measure the size of the actual
         # payload inside content[0].text rather than the ToolResult wrapper
         # (which would double-serialize the JSON string).
         extracted = self._extract_payload_from_tool_result(response)
         estimation_target = extracted if extracted is not None else response
+
+        estimation_target = self._discovery_target(response, estimation_target)
+        bounded = self._bounded_discovery_response(response, estimation_target)
+        if bounded is not None:
+            return bounded
+
+        # Ordinary excluded tools retain their existing behavior. Discovery's
+        # exact-value contract requires its guard even for an excluded proxy.
+        if tool_name in self.excluded_tools:
+            return response
 
         # Never raises: a response that cannot be serialized measures as
         # UNMEASURABLE_RESPONSE_BYTES, which exceeds any limit and so takes
@@ -2220,11 +2356,37 @@ class ResponseSizeGuardMiddleware(Middleware):
             else None
         )
         if (
-            tool_name == "get_chart_preview"
+            tool_name in PNG_PREVIEW_TOOLS
             and isinstance(content, dict)
             and content.get("type") == "png"
         ):
             if actual_bytes > self.png_max_bytes:
+                logger.warning(
+                    "Response blocked for %s: %d bytes exceeds png_max_bytes of %d",
+                    tool_name,
+                    actual_bytes,
+                    self.png_max_bytes,
+                )
+                # Hop off the transport loop for the metadata write, as the
+                # text-path audit does: the loop must never wait on a pooled
+                # connection that a tool worker may be holding.
+                try:
+                    await run_in_metadata_thread(
+                        event_logger.log,
+                        user_id=get_user_id(),
+                        action="mcp_response_size_exceeded",
+                        dashboard_id=None,
+                        duration_ms=None,
+                        slice_id=None,
+                        referrer=None,
+                        curated_payload={
+                            "tool": tool_name,
+                            "actual_bytes": actual_bytes,
+                            "max_bytes": self.png_max_bytes,
+                        },
+                    )
+                except Exception as log_error:  # noqa: BLE001
+                    logger.warning("Failed to log size exceeded event: %s", log_error)
                 raise ToolError(
                     f"PNG preview is {actual_bytes} bytes, exceeding the "
                     f"{self.png_max_bytes}-byte limit. Request smaller width and "
