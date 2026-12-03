@@ -43,6 +43,15 @@ jest.mock('src/utils/getBootstrapData', () => ({
   default: () => ({ common: { conf: mockConf } }),
 }));
 
+let mockReasonRequired = false;
+const mockRequestReason = jest.fn();
+jest.mock('src/utils/downloadReason', () => ({
+  isDownloadReasonRequired: () => mockReasonRequired,
+  requestDownloadReason: () => mockRequestReason(),
+  withDownloadReason: (url: string, reason: string) =>
+    `${url}?download_reason=${encodeURIComponent(reason)}`,
+}));
+
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   SupersetClient: {
@@ -60,6 +69,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
   mockConf.FULL_DATA_EXPORT_AVAILABLE = true;
+  mockReasonRequired = false;
   SupersetClient.post.mockResolvedValue({ json: { job_id: 'job-1' } });
   global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 });
 });
@@ -294,6 +304,7 @@ test('polling stops when the user navigates away', async () => {
 
 test('the action is only available where the deployment can deliver one', () => {
   mockConf.FULL_DATA_EXPORT_AVAILABLE = true;
+  mockReasonRequired = false;
   expect(isFullDataExportAvailable()).toBe(true);
 
   mockConf.FULL_DATA_EXPORT_AVAILABLE = false;
@@ -301,4 +312,35 @@ test('the action is only available where the deployment can deliver one', () => 
 
   delete mockConf.FULL_DATA_EXPORT_AVAILABLE;
   expect(isFullDataExportAvailable()).toBe(false);
+});
+
+test('a deployment that requires a download reason asks for one', async () => {
+  // An uncapped export is a data export like any other; the reason rides the
+  // query string because the backend reads args/form, not the JSON body.
+  mockReasonRequired = true;
+  mockRequestReason.mockResolvedValue('quarterly audit');
+  const { result } = renderHook(() => useFullDataExport());
+
+  await act(async () => {
+    await result.current.requestExport({ endpoint: ENDPOINT });
+  });
+
+  expect(SupersetClient.post).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: `${ENDPOINT}?download_reason=quarterly%20audit`,
+    }),
+  );
+});
+
+test('dismissing the reason prompt exports nothing', async () => {
+  mockReasonRequired = true;
+  mockRequestReason.mockResolvedValue(null);
+  const { result } = renderHook(() => useFullDataExport());
+
+  await act(async () => {
+    await result.current.requestExport({ endpoint: ENDPOINT });
+  });
+
+  expect(SupersetClient.post).not.toHaveBeenCalled();
+  expect(mockAddInfoToast).not.toHaveBeenCalled();
 });

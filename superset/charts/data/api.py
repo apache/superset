@@ -534,6 +534,10 @@ class ChartDataRestApi(ChartRestApi):
             return self.response_404()
         if not self._has_export_permission():
             return self.response_403()
+        # An uncapped export is a data export like any other, so it answers to
+        # REQUIRE_DOWNLOAD_REASON too; the reason rides the query string and
+        # the event logger folds it into the action log.
+        check_download_reason()  # 400 via the SupersetErrorException handler
 
         try:
             body = ChartFullExportPostSchema().load(request.get_json(silent=True) or {})

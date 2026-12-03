@@ -1128,6 +1128,12 @@ msgstr ""
 msgid "A full export is not available for a query with multiple statements. Run the statement whose results you want to export on its own, then export it."
 msgstr ""
 
+msgid ""
+"A full export is not available for this query: its own row limit cannot "
+"be read. Re-run it with a higher limit, or export it without the full "
+"option."
+msgstr ""
+
 msgid "A full export is not available for this query: its row limit cannot be removed. Re-run it with a higher limit, or export it without the full option."
 msgstr ""
 
