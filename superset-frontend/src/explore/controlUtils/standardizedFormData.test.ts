@@ -752,6 +752,8 @@ test('a viz switch keeps the dashboard colour context for colour controls', () =
     dashboard_color_scheme: 'supersetColors',
     label_colors: { a: '#fff' },
     shared_label_colors: ['a'],
+    map_label_colors: { a: '#000' },
+    color_namespace: 'ns',
   } as unknown as QueryFormData;
 
   const { controlsState } = new StandardizedFormData(formData).transform(
@@ -766,6 +768,8 @@ test('a viz switch keeps the dashboard colour context for colour controls', () =
   expect(controlsState.color_scheme.hasDashboardColorScheme).toBe(true);
   expect(controlsState.color_scheme.hasCustomLabelsColor).toBe(true);
   expect(controlsState.color_scheme.sharedLabelsColors).toEqual(['a']);
+  expect(controlsState.color_scheme.mapLabelsColors).toEqual({ a: '#000' });
+  expect(controlsState.color_scheme.colorNamespace).toBe('ns');
   getChartControlPanelRegistry().remove('colour_source');
   getChartControlPanelRegistry().remove('colour_target');
 });

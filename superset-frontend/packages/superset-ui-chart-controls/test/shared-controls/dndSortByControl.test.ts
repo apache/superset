@@ -178,7 +178,8 @@ test('an adhoc metric on the chart is matched by its label', () => {
     sqlExpression: 'SUM(x)',
     label: 'total',
   };
-  // a malformed adhoc metric has no label, so it is skipped, not fatal
+  // a SIMPLE metric with no column has no derivable label (getMetricLabel
+  // throws), so it is skipped, not fatal
   const broken = { expressionType: 'SIMPLE', aggregate: 'SUM' };
 
   expect(
