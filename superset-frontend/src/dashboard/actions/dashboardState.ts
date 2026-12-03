@@ -1464,14 +1464,17 @@ export const ensureSyncedLabelsColorMap =
   (dispatch: AppDispatch, getState: GetState): void => {
     const syncLabelsColorMap = (): void => {
       const {
+        dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
       } = getState();
-      const customLabelsColor = (metadata.label_colors || {}) as Record<
+      // the metadata may have changed during the delay (e.g. a new color scheme)
+      const currentMetadata: JsonObject = dashboardInfo?.metadata ?? metadata;
+      const customLabelsColor = (currentMetadata.label_colors || {}) as Record<
         string,
         string
       >;
       const fullLabelsColors = getDynamicLabelsColors(
-        (metadata.map_label_colors || {}) as Record<string, string>,
+        (currentMetadata.map_label_colors || {}) as Record<string, string>,
         customLabelsColor,
       );
       const freshColorMapEntries =

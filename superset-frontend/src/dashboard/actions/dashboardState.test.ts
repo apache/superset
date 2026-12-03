@@ -1713,3 +1713,30 @@ test('ensureSyncedLabelsColorMap keeps stored labels of charts that have not ren
   getLabelsColorMap().reset();
   jest.useRealTimers();
 });
+
+test('ensureSyncedLabelsColorMap compares against the metadata current when it runs', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#aaaaaa', 1);
+  const dispatchedMetadata = {
+    map_label_colors: { Alpha: '#111111', Gamma: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(dispatchedMetadata);
+  // a new color scheme replaces the stored map before the sync runs
+  getState().dashboardInfo.metadata = {
+    map_label_colors: { Alpha: '#aaaaaa', Gamma: '#cccccc' },
+    label_colors: {},
+  };
+
+  ensureSyncedLabelsColorMap(dispatchedMetadata)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toBeUndefined();
+  expect(dispatch).not.toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
