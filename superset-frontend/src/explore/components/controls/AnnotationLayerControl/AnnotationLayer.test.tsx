@@ -535,6 +535,37 @@ test('shows a saved dashboard filters opt-in as checked', async () => {
   }
 });
 
+test('opts a Superset annotation layer in to dashboard filters', async () => {
+  const addAnnotationLayer = jest.fn();
+  await waitForRender({
+    name: 'Test',
+    value: 'a',
+    annotationType: ANNOTATION_TYPES_METADATA.EVENT.value,
+    sourceType: 'NATIVE',
+    addAnnotationLayer,
+  });
+
+  const checkbox = await screen.findByRole('checkbox', {
+    name: 'Apply dashboard filters',
+  });
+  expect(checkbox).not.toBeChecked();
+  await userEvent.click(checkbox);
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(addAnnotationLayer).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      sourceType: 'NATIVE',
+      overrides: { filters: null },
+    }),
+  );
+});
+
+test('does not offer dashboard filters on a formula layer', async () => {
+  await waitForRender({ name: 'Test', value: '2x' });
+  expect(
+    screen.queryByRole('checkbox', { name: 'Apply dashboard filters' }),
+  ).not.toBeInTheDocument();
+});
+
 test('survives a chart endpoint that fails', async () => {
   // The bug this replaces was an unhandled rejection that left the popover in a
   // half-populated state, so a failure has to stay contained and reported.

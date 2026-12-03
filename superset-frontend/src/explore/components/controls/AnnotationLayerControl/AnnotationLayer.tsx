@@ -844,6 +844,33 @@ function AnnotationLayer({
     isValidFormulaAnnotation,
   ]);
 
+  const renderDashboardFiltersControl = useCallback(
+    (): React.ReactNode => (
+      <CheckboxControl
+        hovered
+        name="annotation-override-filters"
+        label={t('Apply dashboard filters')}
+        description={
+          sourceType === ANNOTATION_SOURCE_TYPES.NATIVE
+            ? t(`This controls whether the dashboard filters and cross-filters
+                applied to the current view should also be applied to the annotations.
+                An annotation is hidden when none of its dimension values pass a filter.
+                Annotations without dimensions for a filtered column are always shown.`)
+            : t(`This controls whether the dashboard filters and cross-filters
+                applied to the current view should also be applied to the chart containing
+                the annotation data. Filters on columns that chart does not have are skipped.`)
+        }
+        value={'filters' in overrides}
+        onChange={v => {
+          const newOverrides = { ...overrides };
+          delete newOverrides.filters;
+          setOverrides(v ? { ...newOverrides, filters: null } : newOverrides);
+        }}
+      />
+    ),
+    [overrides, sourceType],
+  );
+
   const renderSliceConfiguration = useCallback((): React.ReactNode => {
     if (!slice || !value) {
       return '';
@@ -976,22 +1003,7 @@ function AnnotationLayer({
                   }
                 }}
               />
-              <CheckboxControl
-                hovered
-                name="annotation-override-filters"
-                label={t('Apply dashboard filters')}
-                description={t(`This controls whether the dashboard filters and cross-filters
-                  applied to the current view should also be applied to the chart containing
-                  the annotation data. Filters on columns that chart does not have are skipped.`)}
-                value={'filters' in overrides}
-                onChange={v => {
-                  const newOverrides = { ...overrides };
-                  delete newOverrides.filters;
-                  setOverrides(
-                    v ? { ...newOverrides, filters: null } : newOverrides,
-                  );
-                }}
-              />
+              {renderDashboardFiltersControl()}
               <TextControl
                 hovered
                 name="annotation-layer-timeshift"
@@ -1018,6 +1030,7 @@ function AnnotationLayer({
     titleColumn,
     descriptionColumns,
     overrides,
+    renderDashboardFiltersControl,
   ]);
 
   const renderDisplayConfiguration = useCallback((): React.ReactNode => {
@@ -1282,6 +1295,8 @@ function AnnotationLayer({
               />
             )}
             {renderValueConfiguration()}
+            {sourceType === ANNOTATION_SOURCE_TYPES.NATIVE &&
+              renderDashboardFiltersControl()}
           </PopoverSection>
         </div>
         {sliceConfiguration}

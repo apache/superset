@@ -78,6 +78,7 @@ type LineSourceAnnotationLayer = {
 };
 
 type NativeSourceAnnotationLayer = {
+  overrides?: AnnotationOverrides;
   sourceType: AnnotationSourceType.Native;
   // annotation id
   value: number;
@@ -162,7 +163,7 @@ export function isTableAnnotationLayer(
 
 export type AnnotationResult = {
   records?: DataRecord[];
-  // dashboard filter columns the layer's source chart does not have
+  // columns of the dashboard filters the layer skipped
   rejected_filter_columns?: string[];
 };
 

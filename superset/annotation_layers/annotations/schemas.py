@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from typing import Union
+from typing import Any, Union
 
 from marshmallow import fields, Schema, ValidationError
 from marshmallow.validate import Length
@@ -50,6 +50,13 @@ annotation_layer = "The annotation layer id"
 annotation_short_descr = "A short description"
 annotation_long_descr = "A long description"
 annotation_json_metadata = "JSON metadata"
+annotation_dimensions = (
+    "Dimension values the annotation applies to, keyed by column name, for "
+    'example {"country": ["USA", "Canada"]}. An annotation layer that applies '
+    "dashboard filters hides the annotation when none of its values for a "
+    "filtered column pass the filter. An annotation without values for a "
+    "column passes every filter on that column."
+)
 
 
 def validate_json(value: Union[bytes, bytearray, str]) -> None:
@@ -57,6 +64,25 @@ def validate_json(value: Union[bytes, bytearray, str]) -> None:
         json.validate_json(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+
+
+def validate_dimension_value(value: Any) -> None:
+    """Accept only the scalar types a filter value can be compared with."""
+    if not isinstance(value, (str, int, float, bool)):
+        raise ValidationError("Dimension values must be strings, numbers or booleans")
+
+
+def dimensions_field(**kwargs: Any) -> fields.Dict:
+    """Build the ``dimensions`` field: column names mapped to lists of values."""
+    return fields.Dict(
+        keys=fields.String(validate=Length(min=1)),
+        values=fields.List(
+            fields.Raw(validate=validate_dimension_value), validate=Length(min=1)
+        ),
+        metadata={"description": annotation_dimensions},
+        allow_none=True,
+        **kwargs,
+    )
 
 
 class AnnotationPostSchema(Schema):
@@ -82,6 +108,7 @@ class AnnotationPostSchema(Schema):
         validate=validate_json,
         allow_none=True,
     )
+    dimensions = dimensions_field()
 
 
 class AnnotationPutSchema(Schema):
@@ -105,3 +132,4 @@ class AnnotationPutSchema(Schema):
         required=False,
         allow_none=True,
     )
+    dimensions = dimensions_field(required=False)

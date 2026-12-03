@@ -500,6 +500,65 @@ def _apply_host_filters(
     return rejected
 
 
+# The filter operators an annotation's ``dimensions`` can be matched against.
+_DIMENSION_INCLUDE_OPERATORS = {FilterOperator.EQUALS, FilterOperator.IN}
+_DIMENSION_EXCLUDE_OPERATORS = {FilterOperator.NOT_EQUALS, FilterOperator.NOT_IN}
+
+
+def _split_dimension_filters(
+    filters: list[QueryObjectFilterClause],
+) -> tuple[list[QueryObjectFilterClause], list[str]]:
+    """Split dashboard filters into those annotations can be matched against.
+
+    Returns the ``IN``, ``NOT IN``, ``==`` and ``!=`` filters, and the columns
+    of the remaining ones, which are skipped.
+    """
+    supported: list[QueryObjectFilterClause] = []
+    skipped: list[str] = []
+    for flt in filters:
+        operator = str(flt.get("op")).upper()
+        if operator in _DIMENSION_INCLUDE_OPERATORS | _DIMENSION_EXCLUDE_OPERATORS:
+            supported.append(flt)
+        elif (column := cast(str, flt["col"])) not in skipped:
+            skipped.append(column)
+    return supported, skipped
+
+
+def _matches_dimensions(
+    dimensions: Any, filters: list[QueryObjectFilterClause]
+) -> bool:
+    """Whether an annotation tagged with ``dimensions`` passes every filter.
+
+    ``dimensions`` maps column names to the values the annotation applies to.
+    A filter passes when the annotation has no values for the filter's column,
+    or when at least one of its values does. Columns are matched on their exact
+    name and values as strings, so a tag of ``2004`` passes a filter on
+    ``"2004"``.
+    """
+    if not isinstance(dimensions, dict):
+        return True
+    for flt in filters:
+        tagged = dimensions.get(flt["col"])
+        if not isinstance(tagged, list) or not tagged:
+            continue
+        values = {str(value) for value in tagged}
+        filter_value = flt.get("val")
+        selected = {
+            str(value)
+            for value in (
+                filter_value
+                if isinstance(filter_value, (list, tuple))
+                else [filter_value]
+            )
+        }
+        if str(flt.get("op")).upper() in _DIMENSION_EXCLUDE_OPERATORS:
+            if values <= selected:
+                return False
+        elif not values & selected:
+            return False
+    return True
+
+
 def _apply_annotation_overrides(
     query_context: QueryContext,
     annotation_layer: dict[str, Any],
@@ -1660,6 +1719,13 @@ class QueryContextProcessor:
 
     @staticmethod
     def get_native_annotation_data(query_obj: QueryObject) -> dict[str, Any]:
+        """Return the annotations of the query's Superset annotation layers.
+
+        A layer whose ``overrides`` inherit the dashboard filters only returns
+        the annotations whose ``dimensions`` pass the dashboard filters of
+        ``query_obj``, and lists the columns of the filters it could not
+        evaluate as ``rejected_filter_columns``.
+        """
         annotation_data = {}
         annotation_layers = [
             layer
@@ -1676,6 +1742,10 @@ class QueryContextProcessor:
             layer_object.id: layer_object
             for layer_object in AnnotationLayerDAO.find_by_ids(layer_ids)
         }
+
+        dimension_filters, skipped_filter_columns = _split_dimension_filters(
+            _host_dashboard_filters(query_obj)
+        )
 
         # annotations
         for layer in annotation_layers:
@@ -1697,11 +1767,19 @@ class QueryContextProcessor:
                 "long_descr",
                 "json_metadata",
             ]
-            records = [
+            annotations = layer_object.annotation
+            result: dict[str, Any] = {"columns": columns}
+            if _inherits_host_filters(layer):
+                annotations = [
+                    annotation
+                    for annotation in annotations
+                    if _matches_dimensions(annotation.dimensions, dimension_filters)
+                ]
+                result["rejected_filter_columns"] = skipped_filter_columns
+            result["records"] = [
                 {column: getattr(annotation, column) for column in columns}
-                for annotation in layer_object.annotation
+                for annotation in annotations
             ]
-            result = {"columns": columns, "records": records}
             annotation_data[layer_name] = result
         return annotation_data
 

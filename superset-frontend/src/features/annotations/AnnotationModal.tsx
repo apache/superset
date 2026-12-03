@@ -23,13 +23,18 @@ import { styled } from '@apache-superset/core/theme';
 import { useSingleViewResource } from 'src/views/CRUD/hooks';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import withToasts from 'src/components/MessageToasts/withToasts';
-import { Input, Modal, RangePicker } from '@superset-ui/core/components';
+import {
+  Input,
+  Modal,
+  RangePicker,
+  Typography,
+} from '@superset-ui/core/components';
 import { useJsonValidation } from '@superset-ui/core/components/AsyncAceEditor';
 import type { editors } from '@apache-superset/core';
 import { EditorHost } from 'src/core/editors';
 import { OnlyKeyWithType } from 'src/utils/types';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
-import { AnnotationObject } from './types';
+import { AnnotationDimensions, AnnotationObject } from './types';
 
 type EditorAnnotation = editors.EditorAnnotation;
 
@@ -50,6 +55,47 @@ const toEditorAnnotations = (
     column: ann.column,
     message: ann.text,
   }));
+
+/**
+ * Parse the Dimensions editor text. Empty text means no dimensions; anything
+ * else has to map column names to non-empty lists of scalar values.
+ */
+export const parseDimensions = (
+  text: string,
+): { value: AnnotationDimensions | null } | { error: string } => {
+  if (!text.trim()) {
+    return { value: null };
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      Object.entries(parsed).every(
+        ([column, values]) =>
+          column.length > 0 &&
+          Array.isArray(values) &&
+          values.length > 0 &&
+          values.every(value =>
+            ['string', 'number', 'boolean'].includes(typeof value),
+          ),
+      )
+    ) {
+      return { value: parsed as AnnotationDimensions };
+    }
+  } catch {
+    // reported below, like a value of the wrong shape
+  }
+  return {
+    error: t(
+      'Dimensions must be a JSON object of column names and lists of values, for example {"country": ["USA", "Canada"]}',
+    ),
+  };
+};
+
+const formatDimensions = (dimensions?: AnnotationDimensions | null): string =>
+  dimensions ? JSON.stringify(dimensions, null, 2) : '';
 
 interface AnnotationModalProps {
   addDangerToast: (msg: string) => void;
@@ -99,7 +145,10 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
   const [disableSave, setDisableSave] = useState<boolean>(true);
   const [currentAnnotation, setCurrentAnnotation] =
     useState<AnnotationObject | null>(null);
+  const [dimensionsText, setDimensionsText] = useState<string>('');
   const isEditMode = annotation !== null;
+  const dimensions = parseDimensions(dimensionsText);
+  const dimensionsError = 'error' in dimensions ? dimensions.error : null;
 
   // JSON validation for metadata
   const jsonAnnotations = useJsonValidation(currentAnnotation?.json_metadata, {
@@ -127,11 +176,13 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
       json_metadata: '',
       long_descr: '',
     });
+    setDimensionsText('');
   };
 
   const hide = () => {
     if (isEditMode) {
       setCurrentAnnotation(resource);
+      setDimensionsText(formatDimensions(resource?.dimensions));
     } else {
       resetAnnotation();
     }
@@ -139,6 +190,9 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
   };
 
   const onSave = () => {
+    if ('error' in dimensions) {
+      return;
+    }
     if (isEditMode) {
       // Edit
       if (currentAnnotation?.id) {
@@ -148,7 +202,10 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
         delete currentAnnotation.changed_by;
         delete currentAnnotation.changed_on_delta_humanized;
         delete currentAnnotation.layer;
-        updateResource(update_id, currentAnnotation).then(response => {
+        updateResource(update_id, {
+          ...currentAnnotation,
+          dimensions: dimensions.value,
+        }).then(response => {
           // No response on error
           if (!response) {
             return;
@@ -165,7 +222,10 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
       }
     } else if (currentAnnotation) {
       // Create
-      createResource(currentAnnotation).then(response => {
+      createResource({
+        ...currentAnnotation,
+        dimensions: dimensions.value,
+      }).then(response => {
         if (!response) {
           return;
         }
@@ -233,7 +293,8 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
     if (
       currentAnnotation?.short_descr?.length &&
       currentAnnotation?.start_dttm?.length &&
-      currentAnnotation?.end_dttm?.length
+      currentAnnotation?.end_dttm?.length &&
+      !dimensionsError
     ) {
       setDisableSave(false);
     } else {
@@ -265,6 +326,11 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
   useEffect(() => {
     if (resource) {
       setCurrentAnnotation(resource);
+      // The resource is also set by a successful create, which must not
+      // prefill the editor for the next annotation.
+      if (isEditMode) {
+        setDimensionsText(formatDimensions(resource.dimensions));
+      }
     }
   }, [resource]);
 
@@ -275,6 +341,7 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
     currentAnnotation ? currentAnnotation.short_descr : '',
     currentAnnotation ? currentAnnotation.start_dttm : '',
     currentAnnotation ? currentAnnotation.end_dttm : '',
+    dimensionsError,
   ]);
 
   return (
@@ -342,6 +409,23 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
           placeholder={t('Description (this can be seen in the list)')}
           onChange={onAnnotationTextChange}
         />
+      </AnnotationContainer>
+      <AnnotationContainer>
+        <div className="control-label">{t('Dimensions')}</div>
+        <StyledEditorHost
+          id="annotation-dimensions"
+          onChange={setDimensionsText}
+          value={dimensionsText}
+          language="json"
+          width="100%"
+          height="80px"
+        />
+        <Typography.Text type={dimensionsError ? 'danger' : 'secondary'}>
+          {dimensionsError ??
+            t(
+              'Optional. The dimension values this annotation applies to, for example {"country": ["USA", "Canada"]}. Annotation layers that apply dashboard filters hide the annotation when none of its values pass a filter.',
+            )}
+        </Typography.Text>
       </AnnotationContainer>
       <AnnotationContainer>
         <div className="control-label">{t('JSON metadata')}</div>

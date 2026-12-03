@@ -31,6 +31,7 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.chart_data_timing import QueryDataResult, QueryTiming
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import (
+    _matches_dimensions,
     normalize_contribution_totals,
     QueryContextProcessor,
 )
@@ -2924,6 +2925,129 @@ def test_get_native_annotation_data_requires_annotation_read_access():
             QueryContextProcessor.get_native_annotation_data(query_obj)
     security_manager_mock.can_access.assert_called_once_with("can_read", "Annotation")
     find_by_ids_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("dimensions", "filters", "expected"),
+    [
+        # Untagged annotations, and tags on other columns, pass every filter.
+        (None, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        ({}, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        ({"region": ["EMEA"]}, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        ({"country": ["USA"]}, [], True),
+        # IN and == pass when one of the annotation's values is selected.
+        ({"country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        (
+            {"country": ["USA", "France"]},
+            [{"col": "country", "op": "in", "val": ["France", "Spain"]}],
+            True,
+        ),
+        ({"country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["UK"]}], False),
+        ({"country": ["USA"]}, [{"col": "country", "op": "==", "val": "USA"}], True),
+        ({"country": ["USA"]}, [{"col": "country", "op": "==", "val": "UK"}], False),
+        # NOT IN and != pass when one of the annotation's values is left.
+        (
+            {"country": ["USA"]},
+            [{"col": "country", "op": "NOT IN", "val": ["USA"]}],
+            False,
+        ),
+        (
+            {"country": ["USA", "France"]},
+            [{"col": "country", "op": "NOT IN", "val": ["USA"]}],
+            True,
+        ),
+        ({"country": ["USA"]}, [{"col": "country", "op": "!=", "val": "USA"}], False),
+        ({"country": ["USA"]}, [{"col": "country", "op": "!=", "val": "UK"}], True),
+        # Values are compared as strings; column names are matched exactly.
+        ({"year": [2004]}, [{"col": "year", "op": "IN", "val": ["2004"]}], True),
+        ({"Country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["UK"]}], True),
+        # Every filter has to pass.
+        (
+            {"country": ["USA"], "status": ["Shipped"]},
+            [
+                {"col": "country", "op": "IN", "val": ["USA"]},
+                {"col": "status", "op": "IN", "val": ["Disputed"]},
+            ],
+            False,
+        ),
+        # A stored value of the wrong shape is treated as untagged.
+        ("USA", [{"col": "country", "op": "IN", "val": ["UK"]}], True),
+        ({"country": "USA"}, [{"col": "country", "op": "IN", "val": ["UK"]}], True),
+    ],
+)
+def test_matches_dimensions(
+    dimensions: Any, filters: list[QueryObjectFilterClause], expected: bool
+) -> None:
+    """An annotation passes a filter when untagged on it or one value passes."""
+    assert _matches_dimensions(dimensions, filters) is expected
+
+
+def _native_layer_data(
+    layer: dict[str, Any], filters: list[QueryObjectFilterClause]
+) -> dict[str, Any]:
+    """Return the data of a Superset annotation layer holding three annotations."""
+    annotations: list[MagicMock] = [
+        MagicMock(short_descr="usa", dimensions={"country": ["USA"]}),
+        MagicMock(short_descr="france", dimensions={"country": ["France"]}),
+        MagicMock(short_descr="untagged", dimensions=None),
+    ]
+    query_obj: QueryObject = QueryObject(
+        columns=[],
+        metrics=[],
+        filters=filters,
+        annotation_layers=[
+            {
+                "annotationType": "EVENT",
+                "sourceType": "NATIVE",
+                "name": "Events",
+                "value": 1,
+                **layer,
+            }
+        ],
+    )
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager"
+        ) as security_manager_mock,
+        patch(
+            "superset.common.query_context_processor.AnnotationLayerDAO.find_by_ids",
+            return_value=[MagicMock(id=1, annotation=annotations)],
+        ),
+    ):
+        security_manager_mock.can_access = MagicMock(return_value=True)
+        return QueryContextProcessor.get_native_annotation_data(query_obj)["Events"]
+
+
+NATIVE_DASHBOARD_FILTERS: list[QueryObjectFilterClause] = [
+    {"col": "country", "op": "IN", "val": ["USA"], "isExtra": True},
+    {"col": "sales", "op": ">", "val": 100, "isExtra": True},
+    # The host chart's own filter is not a dashboard filter.
+    {"col": "country", "op": "IN", "val": ["France"]},
+]
+
+
+def test_get_native_annotation_data_filters_on_dimensions() -> None:
+    """An opted-in layer keeps the annotations the dashboard filters allow."""
+    result: dict[str, Any] = _native_layer_data(
+        {"overrides": {"filters": None}}, NATIVE_DASHBOARD_FILTERS
+    )
+    assert [record["short_descr"] for record in result["records"]] == [
+        "usa",
+        "untagged",
+    ]
+    # Filters with an operator annotations cannot be matched on are reported.
+    assert result["rejected_filter_columns"] == ["sales"]
+
+
+def test_get_native_annotation_data_ignores_filters_by_default() -> None:
+    """Without the opt-in every annotation of the layer is returned."""
+    result: dict[str, Any] = _native_layer_data({}, NATIVE_DASHBOARD_FILTERS)
+    assert [record["short_descr"] for record in result["records"]] == [
+        "usa",
+        "france",
+        "untagged",
+    ]
+    assert "rejected_filter_columns" not in result
 
 
 # =============================================================================

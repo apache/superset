@@ -408,14 +408,28 @@ filtered, the annotations are not. This lets you compare filtered data against u
 annotations.
 
 To filter a layer together with its chart, tick **Apply dashboard filters** in the layer's
-settings. It is available on layers whose Annotation Source is another chart (**Table** or
-**Line**). The native filters and cross-filters that reach the chart are then also applied to the
-chart the layer reads from:
+settings. Only the native filters and cross-filters in scope for the chart drawing the layer are
+applied, and the dashboard time range is not part of this option.
 
-- Only filters in scope for the chart drawing the layer are applied.
-- A filter on a column the source chart's dataset does not have is skipped. The chart data API
-  lists the skipped columns as `rejected_filter_columns` in the layer's `annotation_data` entry.
-- The dashboard time range is not part of this option. Use **Override time range** for it.
+**Layers that read another chart** (Annotation Source **Table** or **Line**): the filters are also
+applied to the chart the layer reads from. A filter on a column that chart's dataset does not have
+is skipped. Use **Override time range** to also follow the dashboard time range.
+
+**Superset annotation layers**: each annotation can be tagged with the dimension values it applies
+to. Edit the annotation in the Annotation Layers list and fill in **Dimensions** with a JSON object
+of column names and lists of values:
+
+```json
+{ "country": ["USA", "Canada"] }
+```
+
+With **Apply dashboard filters** ticked, an annotation is shown when, for every dashboard filter,
+it either has no values for the filtered column or at least one of its values passes the filter.
+Annotations without dimensions are always shown. Column names have to match the filtered column
+exactly, and only `IN`, `NOT IN`, `==` and `!=` filters are evaluated; other filters are skipped.
+
+The chart data API lists the columns of skipped filters as `rejected_filter_columns` in the
+layer's `annotation_data` entry.
 
 ### Advanced Analytics
 

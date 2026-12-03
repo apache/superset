@@ -1868,10 +1868,12 @@ class AnnotationDataSchema(Schema):
     rejected_filter_columns = fields.List(
         fields.String(),
         metadata={
-            "description": "Columns of filters the layer's source chart could "
-            "not apply because its dataset lacks them. Only present on a "
-            "chart-sourced layer whose `overrides` inherit the dashboard "
-            "filters of the chart drawing it."
+            "description": "Columns of dashboard filters the layer skipped: "
+            "for a chart-sourced layer, filters on columns its source dataset "
+            "lacks; for a Superset annotation layer, filters with an operator "
+            "annotation dimensions cannot be matched on. Only present on a "
+            "layer whose `overrides` inherit the dashboard filters of the "
+            "chart drawing it."
         },
     )
 
