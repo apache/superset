@@ -24,7 +24,7 @@ from uuid import UUID
 import yaml
 
 from superset import db, security_manager
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import ForbiddenError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
@@ -72,6 +72,20 @@ def filter_chart_annotations(
     params["annotation_layers"] = annotation_layers
 
 
+def _ensure_can_read_existing_chart(
+    existing: Slice,
+    user: Any,
+    error_message: str,
+) -> None:
+    # Reusing an existing chart matched by UUID (returning it so the bundle
+    # attaches it unchanged) requires the same read access the create / update
+    # paths already enforce. Keyed on ``user``: background / example-loader
+    # paths run without a request user and have established trust at the
+    # command level, mirroring the editorship checks below.
+    if user and not security_manager.can_access_chart(existing):
+        raise ForbiddenError(error_message)
+
+
 def _ensure_can_edit_existing_chart(
     existing: Slice,
     user: Any,
@@ -81,7 +95,7 @@ def _ensure_can_edit_existing_chart(
         not security_manager.can_access_chart(existing)
         or not security_manager.is_editor(existing)
     ):
-        raise ImportFailedError(error_message)
+        raise ForbiddenError(error_message)
 
 
 def _restore_existing_chart_for_import(
@@ -101,7 +115,7 @@ def _restore_existing_chart_for_import(
         # Name the chart: a dashboard bundle imports many charts, and
         # without the identity the operator can't tell which of N
         # charts in the bundle hit the soft-deleted match.
-        raise ImportFailedError(
+        raise ForbiddenError(
             f"Chart {existing.slice_name!r} (uuid {config['uuid']}) "
             f"was deleted and re-import requires can_write "
             f"permission to restore it"
@@ -149,8 +163,16 @@ def _prepare_existing_chart_for_import(
 
     # OVERWRITE path — existing alive row. Without ``overwrite`` or
     # write permission, return it unchanged (the pre-soft-delete
-    # overwrite-without-permission behaviour).
+    # overwrite-without-permission behaviour). The caller still has to
+    # be able to read the chart it is reusing, matching the read access
+    # the create / update paths enforce.
     if not overwrite or not can_write:
+        _ensure_can_read_existing_chart(
+            existing,
+            user,
+            f"Chart {existing.slice_name!r} (uuid {config['uuid']}) "
+            f"already exists and user doesn't have permission to read it",
+        )
         return existing
     _ensure_can_edit_existing_chart(
         existing,
@@ -222,7 +244,7 @@ def import_chart(
         ):
             return existing_chart
     elif not can_write:
-        raise ImportFailedError(
+        raise ForbiddenError(
             "Chart doesn't exist and user doesn't have permission to create charts"
         )
 

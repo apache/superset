@@ -71,8 +71,10 @@ import {
   ListView,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
+  type ListViewColumn,
   type ListViewFilters,
   type ListViewFetchDataConfig,
+  ListViewTitleCell,
 } from 'src/components';
 import type { SelectOption } from 'src/components/ListView/types';
 import { Typography } from '@superset-ui/core/components/Typography';
@@ -129,6 +131,9 @@ import type {
   UserWithPermissionsAndRoles,
 } from 'src/types/bootstrapTypes';
 import type User from 'src/types/User';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 // Keep saved Default URLs compatible with the prefix-free SPA route.
 const normalizeLegacyDashboardUrl = (url: string) =>
@@ -150,16 +155,6 @@ const DatasetDeleteRelatedExtension = extensionsRegistry.get(
   'dataset.delete.related',
 );
 
-const FlexRowContainer = styled.div`
-  align-items: center;
-  display: flex;
-  gap: ${({ theme }) => theme.sizeUnit}px;
-
-  svg {
-    margin-right: ${({ theme }) => theme.sizeUnit}px;
-  }
-`;
-
 const Actions = styled.div`
   ${({ theme }) => css`
     color: ${theme.colorIcon};
@@ -176,6 +171,7 @@ type Dataset = {
   } | null;
   kind: 'physical' | 'virtual' | 'semantic_view';
   source_type?: 'database' | 'semantic_layer';
+  can_modify?: boolean;
   explore_url: string;
   id: number;
   editors: Array<Subject>;
@@ -754,10 +750,32 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
 
   const canEdit = hasPerm('can_write');
   const canDelete = hasPerm('can_write');
+  const canModifySemanticView = datasets.some(
+    dataset => isSemanticView(dataset) && dataset.can_modify === true,
+  );
   // When soft-delete is on, deleting archives the dataset (recoverable), so the
   // confirmation drops the type-DELETE friction and explains the archive (the
   // linked charts/dashboards warning is preserved).
   const softDelete = isFeatureEnabled(FeatureFlag.SoftDelete);
+  const deletePermissionError = useCallback(
+    (dataset: Dataset): string | undefined => {
+      if (isSemanticView(dataset)) {
+        return dataset.can_modify === true
+          ? undefined
+          : t('You do not have permission to modify this semantic view.');
+      }
+      if (canDelete && isUserEditorOrAdmin(user, dataset.editors))
+        return undefined;
+      return softDelete
+        ? t(
+            'You must be a dataset editor in order to archive. Please reach out to a dataset editor to request modifications or edit access.',
+          )
+        : t(
+            'You must be a dataset editor in order to delete. Please reach out to a dataset editor to request modifications or edit access.',
+          );
+    },
+    [user, softDelete, canDelete],
+  );
   // The bulk confirm may promise recovery only when soft-delete is on AND
   // nothing in the selection routes to the hard-deleting semantic_view API.
   const bulkIsRecoverable = softDelete && pendingBulkSemanticCount === 0;
@@ -946,7 +964,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     }
   };
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<Dataset>[]>(
     () => [
       {
         accessor: 'id',
@@ -958,6 +976,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Cell: ({
           row: {
             original: {
+              id,
               extra,
               table_name: datasetTitle,
               description,
@@ -1001,26 +1020,39 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                 ? JSON.parse(extra)
                 : (extra as DatasetExtra | null);
             return (
-              <FlexRowContainer>
-                {parsedExtra?.certification && (
-                  <CertifiedBadge
-                    certifiedBy={parsedExtra.certification.certified_by}
-                    details={parsedExtra.certification.details}
-                    size="l"
-                  />
-                )}
-                {parsedExtra?.warning_markdown && (
-                  <WarningIconWithTooltip
-                    warningMarkdown={parsedExtra.warning_markdown}
-                    size="l"
-                  />
-                )}
-                {rlsFilters && rlsFilters.length > 0 && (
-                  <RlsBadge rlsFilters={rlsFilters} size="l" />
-                )}
+              <ListViewTitleCell
+                leading={
+                  <>
+                    {parsedExtra?.certification && (
+                      <CertifiedBadge
+                        certifiedBy={parsedExtra.certification.certified_by}
+                        details={parsedExtra.certification.details}
+                        size="l"
+                      />
+                    )}
+                    {parsedExtra?.warning_markdown && (
+                      <WarningIconWithTooltip
+                        warningMarkdown={parsedExtra.warning_markdown}
+                        size="l"
+                      />
+                    )}
+                    {rlsFilters && rlsFilters.length > 0 && (
+                      <RlsBadge rlsFilters={rlsFilters} size="l" />
+                    )}
+                  </>
+                }
+                trailing={
+                  <>
+                    {description && <InfoTooltip tooltip={description} />}
+                    <ViewListExtension
+                      viewId={ViewLocations.listView.dataset.nameCell}
+                      viewProps={{ assetId: id }}
+                    />
+                  </>
+                }
+              >
                 {titleLink}
-                {description && <InfoTooltip tooltip={description} />}
-              </FlexRowContainer>
+              </ListViewTitleCell>
             );
           } catch {
             return titleLink;
@@ -1028,7 +1060,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         },
         Header: t('Name'),
         accessor: 'table_name',
-        size: 'xxxl',
+        layout: 'title',
         id: 'table_name',
       },
       {
@@ -1045,7 +1077,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Header: t('Type'),
         accessor: 'kind',
         disableSortBy: true,
-        size: 'sm',
+        layout: 'status',
         id: 'kind',
       },
       {
@@ -1056,7 +1088,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         }: CellProps<Dataset>) => database?.database_name || '-',
         Header: databaseLabel(),
         accessor: 'database.database_name',
-        size: 'xl',
+        layout: 'identifier',
         id: 'database.database_name',
       },
       {
@@ -1067,7 +1099,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         }: CellProps<Dataset>) => schema || '-',
         Header: t('Schema'),
         accessor: 'schema',
-        size: 'lg',
+        layout: 'identifier',
         id: 'schema',
       },
       {
@@ -1085,7 +1117,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Header: t('Editors'),
         id: 'editors',
         disableSortBy: true,
-        size: 'lg',
+        layout: 'people',
       },
       {
         Cell: ({
@@ -1100,7 +1132,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         ),
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -1117,23 +1149,20 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       },
       {
         Cell: ({ row: { original } }: CellProps<Dataset>) => {
-          const allowEdit = isUserEditorOrAdmin(user, original.editors);
+          const allowEdit = isSemanticView(original)
+            ? original.can_modify === true
+            : isUserEditorOrAdmin(user, original.editors);
+          const deleteError = deletePermissionError(original);
 
           // Semantic view: show edit and delete buttons
           if (isSemanticView(original)) {
-            if (!canEdit && !canDelete) return null;
+            if (!canEdit && !canDelete && !allowEdit) return null;
             return (
               <Actions className="actions">
-                {canDelete && (
+                {(canDelete || allowEdit) && (
                   <ActionButton
                     label={t('Delete')}
-                    tooltip={
-                      allowEdit
-                        ? t('Delete')
-                        : t(
-                            'You must be a dataset editor in order to delete. Please reach out to a dataset editor to request modifications or edit access.',
-                          )
-                    }
+                    tooltip={deleteError ?? t('Delete')}
                     placement="bottom"
                     icon={<Icons.DeleteOutlined iconSize="l" />}
                     dataTest="dataset-row-delete"
@@ -1141,14 +1170,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                     onClick={() => handleSemanticViewDelete(original)}
                   />
                 )}
-                {canEdit && (
+                {(canEdit || allowEdit) && (
                   <ActionButton
                     label={t('Edit')}
                     tooltip={
                       allowEdit
                         ? t('Edit')
                         : t(
-                            'You must be a dataset editor in order to edit. Please reach out to a dataset editor to request modifications or edit access.',
+                            'You do not have permission to modify this semantic view.',
                           )
                     }
                     placement="bottom"
@@ -1216,17 +1245,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
               {canDelete && (
                 <ActionButton
                   label={deleteActionLabel()}
-                  tooltip={
-                    allowEdit
-                      ? deleteActionLabel()
-                      : softDelete
-                        ? t(
-                            'You must be a dataset editor in order to archive. Please reach out to a dataset editor to request modifications or edit access.',
-                          )
-                        : t(
-                            'You must be a dataset editor in order to delete. Please reach out to a dataset editor to request modifications or edit access.',
-                          )
-                  }
+                  tooltip={deleteError ?? deleteActionLabel()}
                   placement="bottom"
                   icon={<Icons.DeleteOutlined iconSize="l" />}
                   dataTest="dataset-row-delete"
@@ -1234,12 +1253,18 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                   onClick={handleDelete}
                 />
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.dataset.actions}
+                viewProps={{ assetId: original.id }}
+              />
             </Actions>
           );
         },
         Header: t('Actions'),
         id: 'actions',
-        hidden: !canEdit && !canDelete && !canDuplicate,
+        layout: 'actions',
+        hidden:
+          !canEdit && !canDelete && !canDuplicate && !canModifySemanticView,
         disableSortBy: true,
       },
       {
@@ -1251,6 +1276,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     [
       canEdit,
       canDelete,
+      canModifySemanticView,
+      deletePermissionError,
       canExport,
       canDuplicate,
       openDatasetEditModal,
@@ -1449,7 +1476,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     });
   }
 
-  if (canDelete || canExport) {
+  if (canDelete || canModifySemanticView || canExport) {
     buttonArr.push({
       name: t('Bulk select'),
       onClick: toggleBulkSelect,
@@ -1528,9 +1555,12 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     SupersetClient.delete({
       endpoint: `/api/v1/dataset/${id}`,
     }).then(
-      () => {
+      response => {
         refreshData();
         setDatasetCurrentlyDeleting(null);
+        // Nothing was archived, so nothing should be remembered as archived:
+        // that is what sends the reader to an empty Recently Archived.
+        if (announceIfDeferred(response, addSuccessToast)) return;
         rememberArchivedType('dataset');
         const toast = deletedToastContent(tableName, 'dataset');
         addSuccessToast(toast.text, toast.options);
@@ -1785,6 +1815,10 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                   dataset={datasetCurrentlyDeleting}
                 />
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.dataset.deleteConfirmation}
+                viewProps={{ assetId: datasetCurrentlyDeleting.id }}
+              />
             </>
           }
           onConfirm={() => {
@@ -2042,11 +2076,28 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       >
         {confirmDelete => {
           const bulkActions: ListViewProps['bulkActions'] = [];
-          if (canDelete) {
+          if (canDelete || canModifySemanticView) {
             bulkActions.push({
               key: 'delete',
               name: deleteActionLabel(),
               onSelect: (selected: Dataset[]) => {
+                const reasons = [
+                  ...new Set(
+                    selected
+                      .filter(dataset => isSemanticView(dataset) || !canDelete)
+                      .map(deletePermissionError)
+                      .filter(Boolean),
+                  ),
+                ];
+                if (reasons.length) {
+                  addDangerToast(
+                    [
+                      ...reasons,
+                      t('Deselect the items you cannot modify and try again.'),
+                    ].join(' '),
+                  );
+                  return;
+                }
                 setPendingBulkSemanticCount(
                   selected.filter(isSemanticView).length,
                 );
