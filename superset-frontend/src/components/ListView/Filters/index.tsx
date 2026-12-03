@@ -158,16 +158,11 @@ function UIFilters(
     },
   }));
 
-  // Search always leads the filter bar regardless of declaration order.
-  // Only the first search filter renders; subsequent ones are skipped (see note below).
-  // NOTE: This means secondary search fields (e.g. Email/Username on Users,
-  // Group Key on RLS) are not currently accessible via the filter bar. Those
-  // pages previously relied on multiple inline inputs. This is a known UX
-  // trade-off — revisit if admin workflows require additional search fields.
-  let searchFilterRendered = false;
+  // The first `search` filter is the global search and leads the bar; any
+  // other one renders as a pill, like `text`.
+  const globalSearchIndex = filters.findIndex(f => f.input === 'search');
 
-  // Render in two passes: search first, then all other filter types.
-  const renderFilter = (_: (typeof filters)[number], index: number) => {
+  const renderFilter = (index: number) => {
     const {
       Header,
       fetchSelects,
@@ -184,6 +179,8 @@ function UIFilters(
       inputName,
       popupStyle,
       dateFilterValueType,
+      placeholder,
+      numeric,
     } = filters[index];
     const initialValue = internalFilters?.[index]?.value;
     if (input === 'select') {
@@ -240,26 +237,67 @@ function UIFilters(
         </span>
       );
     }
-    if (input === 'search' && typeof Header === 'string') {
-      if (searchFilterRendered) return null;
-      searchFilterRendered = true;
+    const submitText = (value: string) => {
+      if (onFilterUpdate) {
+        onFilterUpdate(value);
+      }
+
+      updateFilterValue(index, value);
+    };
+    // A value restored from the URL may be a number.
+    const textValue =
+      initialValue === undefined || initialValue === null
+        ? ''
+        : String(initialValue);
+    if (
+      input === 'search' &&
+      index === globalSearchIndex &&
+      typeof Header === 'string'
+    ) {
       return (
         <SearchFilter
           ref={filterRefs[index]}
           Header={Header}
-          initialValue={initialValue}
+          initialValue={textValue}
           key={key}
           name={inputName ?? id}
           toolTipDescription={toolTipDescription}
-          onSubmit={(value: string) => {
-            if (onFilterUpdate) {
-              onFilterUpdate(value);
-            }
-
-            updateFilterValue(index, value);
-          }}
+          placeholder={placeholder}
+          onSubmit={submitText}
           autoComplete={autoComplete}
         />
+      );
+    }
+    if (
+      (input === 'text' || input === 'search') &&
+      typeof Header === 'string'
+    ) {
+      return (
+        <CompactFilterTrigger
+          key={key}
+          label={Header}
+          hasValue={textValue !== ''}
+          tooltipTitle={textValue || undefined}
+          popupType="dialog"
+          onClear={() => clearFilterAtIndex(index)}
+        >
+          {({ onClose }) => (
+            <FilterPopoverContent onClose={onClose}>
+              <SearchFilter
+                ref={filterRefs[index]}
+                Header={Header}
+                initialValue={textValue}
+                name={inputName ?? id}
+                toolTipDescription={toolTipDescription}
+                placeholder={placeholder}
+                onSubmit={submitText}
+                autoComplete={autoComplete}
+                numeric={numeric}
+                autoFocus
+              />
+            </FilterPopoverContent>
+          )}
+        </CompactFilterTrigger>
       );
     }
     if (input === 'datetime_range') {
@@ -367,17 +405,9 @@ function UIFilters(
 
   return (
     <>
-      {/* Search first */}
+      {globalSearchIndex >= 0 && renderFilter(globalSearchIndex)}
       {filters.map((_, index) =>
-        filters[index].input === 'search'
-          ? renderFilter(filters[index], index)
-          : null,
-      )}
-      {/* Then all other filter types */}
-      {filters.map((_, index) =>
-        filters[index].input !== 'search'
-          ? renderFilter(filters[index], index)
-          : null,
+        index === globalSearchIndex ? null : renderFilter(index),
       )}
     </>
   );
