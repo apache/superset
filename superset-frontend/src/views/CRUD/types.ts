@@ -176,3 +176,13 @@ export interface FileEncryptedExtraFields {
   fileName: string;
   fields: EncryptedExtraField[];
 }
+
+/**
+ * One entry of the `errors` list returned by a failed
+ * `/api/v1/<resource>/import/` request. `extra` maps each bundle file name to
+ * its validation errors (plus an optional `issue_codes` entry).
+ */
+export interface ImportError {
+  message?: string;
+  extra?: Record<string, unknown> | null;
+}

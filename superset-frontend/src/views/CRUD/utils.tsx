@@ -52,6 +52,7 @@ import {
   EncryptedExtraField,
   FileEncryptedExtraFields,
   Filter,
+  ImportError,
   TableTab,
 } from './types';
 
@@ -613,6 +614,70 @@ export const getEncryptedExtraFieldsNeeded = (
       })),
   );
 
+// The message marshmallow reports for a key the import schema does not declare,
+// typically a field from an export made by a different Superset version.
+const UNKNOWN_FIELD_MESSAGE = 'Unknown field.';
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Collects the path of every "Unknown field." leaf in a marshmallow error
+ * payload. Nested schemas report errors as nested objects, and lists of nested
+ * schemas are keyed by item index (e.g. `{ columns: { 3: { foo: [...] } } }`).
+ *
+ * Returns `null` when the payload contains any other kind of error, including
+ * schema-level `_schema` errors, which are never unknown fields.
+ */
+const collectUnknownFieldPaths = (
+  payload: Record<string, unknown>,
+  path: string[] = [],
+): string[][] | null => {
+  const paths: string[][] = [];
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === '_schema') return null;
+    const keyPath = [...path, key];
+    if (isPlainObject(value)) {
+      const nested = collectUnknownFieldPaths(value, keyPath);
+      if (nested === null || nested.length === 0) return null;
+      paths.push(...nested);
+    } else if (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(message => message === UNKNOWN_FIELD_MESSAGE)
+    ) {
+      paths.push(keyPath);
+    } else {
+      return null;
+    }
+  }
+  return paths;
+};
+
+/**
+ * True when a file's error payload consists only of "Unknown field." errors,
+ * which the user can resolve by retrying with `ignore_unknown_fields=true`.
+ */
+export const isUnknownField = (payload: unknown): boolean => {
+  if (!isPlainObject(payload)) return false;
+  const paths = collectUnknownFieldPaths(payload);
+  return paths !== null && paths.length > 0;
+};
+
+/**
+ * Lists the unknown fields of every file whose errors are only unknown fields,
+ * formatted like the backend's import warnings: `databases/x.yaml: extra.cluster`.
+ */
+export const getUnknownFields = (errors: ImportError[]): string[] =>
+  errors.flatMap(error =>
+    Object.entries(error.extra || {}).flatMap(([fileName, payload]) => {
+      if (!isPlainObject(payload)) return [];
+      const paths = collectUnknownFieldPaths(payload);
+      if (paths === null) return [];
+      return paths.map(path => `${fileName}: ${path.join('.')}`);
+    }),
+  );
+
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {
     const noIssuesCodes = Object.entries(error.extra || {}).filter(
@@ -625,6 +690,7 @@ export const hasTerminalValidation = (errors: Record<string, any>[]) =>
       ([, payload]) =>
         isNeedsPassword(payload) ||
         isAlreadyExists(payload) ||
+        isUnknownField(payload) ||
         isNeedsSSHPassword(payload) ||
         isNeedsSSHPrivateKey(payload) ||
         isNeedsSSHPrivateKeyPassword(payload) ||

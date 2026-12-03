@@ -26,6 +26,7 @@ import {
   useSingleViewResource,
   useFavoriteStatus,
   useChartEditModal,
+  useImportResource,
   REALTIME_REFETCH_DEBOUNCE_MS,
 } from './hooks';
 import type Chart from 'src/types/Chart';
@@ -1355,4 +1356,149 @@ test('useChartEditModal: handleChartUpdated leaves non-matching charts unchanged
     { id: 1, slice_name: 'A' },
     { id: 2, slice_name: 'B' },
   ]);
+});
+
+// useImportResource
+
+const importBundle = () => new File(['bundle'], 'bundle.zip');
+
+const importBodyOf = (spy: jest.SpyInstance): FormData =>
+  (spy.mock.calls[spy.mock.calls.length - 1][0] as { body: FormData }).body;
+
+const unknownFieldsResponse = () =>
+  new Response(
+    JSON.stringify({
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          level: 'warning',
+          extra: {
+            'databases/x.yaml': { extra: { cluster: ['Unknown field.'] } },
+            'dashboards/z.yaml':
+              'Dashboard already exists and `overwrite=true` was not passed',
+            issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+          },
+        },
+      ],
+    }),
+    { status: 422, headers: { 'Content-Type': 'application/json' } },
+  );
+
+test('useImportResource: appends ignore_unknown_fields only when requested', async () => {
+  const postSpy = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({ json: { message: 'OK' } } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+  expect(importBodyOf(postSpy).has('ignore_unknown_fields')).toBe(false);
+
+  await act(async () => {
+    await result.current.importResource(
+      importBundle(),
+      {},
+      {},
+      {},
+      {},
+      {},
+      true,
+      false,
+      true,
+    );
+  });
+  const body = importBodyOf(postSpy);
+  expect(body.get('ignore_unknown_fields')).toBe('true');
+  expect(body.get('overwrite')).toBe('true');
+});
+
+test('useImportResource: populates unknownFields and alreadyExists from a 422', async () => {
+  jest.spyOn(SupersetClient, 'post').mockRejectedValue(unknownFieldsResponse());
+  const handleErrorMsg = jest.fn();
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', handleErrorMsg),
+  );
+
+  let imported: boolean | undefined;
+  await act(async () => {
+    imported = await result.current.importResource(importBundle());
+  });
+
+  expect(imported).toBe(false);
+  expect(handleErrorMsg).not.toHaveBeenCalled();
+  expect(result.current.state.unknownFields).toEqual([
+    'databases/x.yaml: extra.cluster',
+  ]);
+  expect(result.current.state.alreadyExists).toEqual(['dashboards/z.yaml']);
+  expect(result.current.state.failed).toBe(true);
+});
+
+test('useImportResource: reads warnings from a successful import', async () => {
+  const warnings = ['databases/x.yaml: extra.cluster'];
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { message: 'OK', warnings },
+  } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  let imported: boolean | undefined;
+  await act(async () => {
+    imported = await result.current.importResource(importBundle());
+  });
+
+  expect(imported).toBe(true);
+  expect(result.current.state.importWarnings).toEqual(warnings);
+  expect(result.current.state.unknownFields).toEqual([]);
+});
+
+test('useImportResource: defaults warnings to an empty list', async () => {
+  jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({ json: { message: 'OK' } } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+
+  expect(result.current.state.importWarnings).toEqual([]);
+});
+
+test('useImportResource: resetImportState clears unknown fields and warnings', async () => {
+  const postSpy = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValueOnce(unknownFieldsResponse())
+    .mockResolvedValueOnce({
+      json: { message: 'OK', warnings: ['databases/x.yaml: extra.cluster'] },
+    } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+  expect(result.current.state.unknownFields).toHaveLength(1);
+  act(() => {
+    result.current.resetImportState();
+  });
+  expect(result.current.state.unknownFields).toEqual([]);
+  expect(result.current.state.alreadyExists).toEqual([]);
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+  expect(postSpy).toHaveBeenCalledTimes(2);
+  expect(result.current.state.importWarnings).toHaveLength(1);
+  act(() => {
+    result.current.resetImportState();
+  });
+  expect(result.current.state.importWarnings).toEqual([]);
 });
