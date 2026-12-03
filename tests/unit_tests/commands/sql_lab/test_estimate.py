@@ -18,7 +18,7 @@
 
 from collections.abc import Iterator
 from typing import cast
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, Mock, patch, PropertyMock
 
 import pytest
 
@@ -359,6 +359,41 @@ def test_apply_sql_security_blocks_function_configured_for_parent_spec(
     )
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         command._apply_sql_security(sql)
+
+
+@patch("superset.commands.sql_lab.estimate.app")
+def test_run_blocks_inherited_function_before_cost_estimation(
+    mock_app: MagicMock,
+) -> None:
+    """Mock only estimation IO; the wrapped spec must enforce its parent's list."""
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"url"}},
+        "DISALLOWED_SQL_TABLES": {},
+        "SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT": 10,
+        "QUERY_COST_FORMATTERS_BY_ENGINE": {},
+    }
+    spec = Mock(
+        wraps=ClickHouseConnectEngineSpec, engine=ClickHouseConnectEngineSpec.engine
+    )
+    spec.estimate_query_cost.return_value = 100
+    spec.query_cost_formatter.return_value = [{"value": 100}]
+    command = _make_command_with_db("SELECT 1")
+    database = MagicMock()
+    database.db_engine_spec = spec
+    command._database = database
+
+    with patch.object(command, "validate"):
+        assert command.run() == [{"value": 100}]
+        spec.estimate_query_cost.assert_called_once()
+        spec.estimate_query_cost.reset_mock()
+
+        command._sql = "SELECT * FROM url('http://example.com/data', 'CSV')"
+        with pytest.raises(SupersetDisallowedSQLFunctionException):
+            command.run()
+
+    spec.estimate_query_cost.assert_not_called()
 
 
 @pytest.mark.parametrize(
