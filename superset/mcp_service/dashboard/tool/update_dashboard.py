@@ -308,9 +308,7 @@ def _validate_update_request(  # noqa: C901
         return DashboardError(error=str(ex), error_type="InvalidRequest")
 
     from superset.dashboards.refresh_policy import (
-        check_refresh_policy,
-        POLICY_KEY,
-        refresh_settings_changed,
+        check_refresh_policy_on_save,
         stored_metadata,
     )
 
@@ -318,9 +316,7 @@ def _validate_update_request(  # noqa: C901
         _merge_json_metadata(dashboard, _collect_metadata_overrides(request))
     )
     stored = stored_metadata(dashboard.json_metadata)
-    if refresh_settings_changed(metadata, stored) and (
-        errors := check_refresh_policy(metadata, stored.get(POLICY_KEY))
-    ):
+    if errors := check_refresh_policy_on_save(metadata, stored):
         return DashboardError(
             error="; ".join(f"{error.field}: {error.message}" for error in errors),
             error_type="InvalidRefreshPolicy",

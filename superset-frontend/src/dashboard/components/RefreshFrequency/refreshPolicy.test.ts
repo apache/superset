@@ -1038,3 +1038,38 @@ test.each([undefined, null, { auto_refresh_allowed: false }])(
     ).toEqual({});
   },
 );
+
+test('getRefreshPolicyErrors: unchanged settings report only a prohibited positive frequency', () => {
+  const prohibited = { auto_refresh_allowed: false };
+  expect(
+    getRefreshPolicyErrors(
+      { refresh_frequency: 300, auto_refresh_policy: prohibited },
+      prohibited,
+      DEFAULT_LIST,
+      300,
+    ),
+  ).toEqual({
+    refresh_frequency: {
+      code: 'auto_refresh_prohibited',
+      message:
+        'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
+    },
+  });
+  expect(
+    getRefreshPolicyErrors(
+      { refresh_frequency: 0, auto_refresh_policy: prohibited },
+      prohibited,
+      DEFAULT_LIST,
+      0,
+    ),
+  ).toEqual({});
+  const bounded = { minimum_refresh_interval: 600 };
+  expect(
+    getRefreshPolicyErrors(
+      { refresh_frequency: 300, auto_refresh_policy: bounded },
+      bounded,
+      DEFAULT_LIST,
+      300,
+    ),
+  ).toEqual({});
+});

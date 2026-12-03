@@ -50,11 +50,10 @@ from superset.commands.utils import (
 from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
 from superset.dashboards.refresh_policy import (
-    check_refresh_policy,
+    check_refresh_policy_on_save,
     keep_stored_policy,
     log_refresh_policy_change,
     POLICY_KEY,
-    refresh_settings_changed,
     stored_metadata,
 )
 from superset.dashboards.schemas import validate_css
@@ -84,13 +83,6 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
     #: see the dashboard), not dashboard content, so an update touching
     #: ONLY these fields passes the managed-externally gate.
     _MANAGED_LOCAL_ONLY_FIELDS: frozenset[str] = frozenset({"published"})
-
-    #: Re-check the stored ``auto_refresh_policy`` on every update. The
-    #: native filters, chart customizations and colors commands turn this
-    #: off: their payloads never touch the policy or the refresh frequency,
-    #: so they must not fail on a dashboard whose stored policy no longer
-    #: passes.
-    _checks_refresh_policy: bool = True
 
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
@@ -245,11 +237,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         if incoming := self._properties.get("json_metadata"):
             submitted = json.loads(incoming)
             metadata.update(submitted)
-        if (
-            self._checks_refresh_policy
-            and refresh_settings_changed(metadata, stored)
-            and (errors := check_refresh_policy(metadata, stored.get(POLICY_KEY)))
-        ):
+        if errors := check_refresh_policy_on_save(metadata, stored):
             raise DashboardRefreshPolicyInvalidError(exceptions, errors)
 
         if exceptions:
@@ -492,8 +480,6 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
 
 
 class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
-    _checks_refresh_policy = False
-
     def __init__(
         self,
         model_id: int,
@@ -552,8 +538,6 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
 
 
 class UpdateDashboardChartCustomizationsCommand(UpdateDashboardCommand):
-    _checks_refresh_policy = False
-
     @transaction(
         on_error=partial(
             on_error, reraise=DashboardChartCustomizationsUpdateFailedError
@@ -577,7 +561,6 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
     # inputs are the dashboard's real content, owned by the external source
     # of truth; validate() refuses a payload that would change them.
     _refuses_externally_managed = False
-    _checks_refresh_policy = False
 
     #: json_metadata keys a colors-config save may NOT change on an
     #: externally managed dashboard. The other accepted keys

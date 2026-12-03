@@ -716,8 +716,11 @@ Prohibited auto-refresh requires zero.
 the effective metadata before saving. V1 imports, legacy CLI imports, dashboard
 MCP writes and version restores also validate policies. REST PUT, Properties
 saves, MCP updates, and version restores validate refresh rules only when the policy or default
-frequency changes. Unchanged invalid settings appear as warnings in Properties
-and do not block unrelated saves. Warnings without a dedicated control direct
+frequency changes, with one exception: every save, including native filter, chart
+customization and color saves, is rejected with `auto_refresh_prohibited` while the
+resulting policy prohibits auto-refresh and the default refresh frequency is positive,
+until the default is set to “Don't refresh”. Other unchanged invalid settings appear as
+warnings in Properties and do not block unrelated saves. Warnings without a dedicated control direct
 editors to Advanced settings and show each validation message on its own line,
 with the policy key for field-specific problems. Copy creates a new dashboard and validates its
 refresh rules. If the copied policy matches the source's, its bounds need not themselves be
@@ -747,5 +750,7 @@ checked against the standard intervals or each other, and `refresh_frequency` is
 against it. A stored policy is retained, and saves, copies and restores that leave
 it unchanged aren't checked; a boolean sent as a number counts as a change.
 Turning the flag back on reapplies the stored policy and validates it on the next
-save that changes the refresh settings, or on a copy. No database migration is
+save that changes the refresh settings, or on a copy. A dashboard whose stored policy
+prohibits auto-refresh while its default refresh frequency is positive can't be saved
+at all until the default is set to “Don't refresh”. No database migration is
 required.

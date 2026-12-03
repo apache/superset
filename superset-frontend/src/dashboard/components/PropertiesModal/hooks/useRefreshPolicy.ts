@@ -319,12 +319,14 @@ export function useRefreshPolicy({
           readPolicy,
           adminList,
         ),
-      ).map(([field, { code, message }]) => [
-        field,
-        (field === FREQUENCY_FIELD &&
-          getDefaultFrequencyMessage(code, refreshFrequency, adminList)) ||
-          message,
-      ]),
+      )
+        .filter(([, { code }]) => code !== 'auto_refresh_prohibited')
+        .map(([field, { code, message }]) => [
+          field,
+          (field === FREQUENCY_FIELD &&
+            getDefaultFrequencyMessage(code, refreshFrequency, adminList)) ||
+            message,
+        ]),
     );
   }, [enabled, policy, readPolicy, refreshFrequency, readFrequency, adminList]);
 

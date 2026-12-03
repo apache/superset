@@ -470,3 +470,23 @@ def check_refresh_policy(  # noqa: C901
                 ),
             )
     return list(errors.values())
+
+
+def check_refresh_policy_on_save(
+    metadata: dict[str, Any], stored: dict[str, Any]
+) -> list[RefreshPolicyError]:
+    """
+    Check a save's resulting metadata against the stored metadata. Changed
+    refresh settings get the full check. Unchanged ones only fail when, with
+    the feature flag on, the policy prohibits auto-refresh and the dashboard
+    keeps a positive refresh frequency; other stale settings keep saving.
+    """
+    if refresh_settings_changed(metadata, stored):
+        return check_refresh_policy(metadata, stored.get(POLICY_KEY))
+    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+        return []
+    return [
+        error
+        for error in check_refresh_policy(metadata, stored.get(POLICY_KEY))
+        if error.code == "auto_refresh_prohibited"
+    ]

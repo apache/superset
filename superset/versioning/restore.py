@@ -678,19 +678,17 @@ def restore_version(  # noqa: C901
             DashboardRefreshPolicyInvalidError,
         )
         from superset.dashboards.refresh_policy import (
-            check_refresh_policy,
+            check_refresh_policy_on_save,
             log_refresh_policy_change,
             POLICY_KEY,
-            refresh_settings_changed,
             stored_metadata,
         )
 
         current_metadata = stored_metadata(entity.json_metadata)
         old_policy = current_metadata.get(POLICY_KEY)
         target_metadata = stored_metadata(target_version.json_metadata)
-        if refresh_settings_changed(target_metadata, current_metadata):
-            if errors := check_refresh_policy(target_metadata, old_policy):
-                raise DashboardRefreshPolicyInvalidError([], errors)
+        if errors := check_refresh_policy_on_save(target_metadata, current_metadata):
+            raise DashboardRefreshPolicyInvalidError([], errors)
 
     relations = _RESTORE_RELATIONS.get(model_cls.__name__)
     if relations is None:

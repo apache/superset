@@ -1975,7 +1975,7 @@ test('an empty policy without whole-second choices blocks Save and shows an acce
   expect(body.auto_refresh_policy).toEqual({ auto_refresh_allowed: false });
 });
 
-test('a stored prohibited policy with a positive frequency warns on Default and allows Save', async () => {
+test('a stored prohibited policy with a positive frequency is an error on Default and Save focuses it', async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   await renderRefreshModal({
     refresh_frequency: 300,
@@ -1983,19 +1983,14 @@ test('a stored prohibited policy with a positive frequency warns on Default and 
   });
   await openRefresh();
 
-  const error = await screen.findByText(PROHIBITED_DEFAULT_ERROR);
-  expect(
-    screen.getByRole('radiogroup', { name: 'Default refresh frequency' }),
-  ).not.toHaveAttribute('aria-invalid');
-  expect(error.closest('[role="alert"]')).toBeTruthy();
-  expect(
-    screen.getByRole('radiogroup', { name: 'Default refresh frequency' }),
-  ).toHaveAttribute('aria-describedby', error.closest('[role="alert"]')?.id);
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
-  );
+  await screen.findByText(PROHIBITED_DEFAULT_ERROR);
+  expect(defaultGroup()).toHaveAttribute('aria-invalid', 'true');
+  expect(defaultGroup()).toHaveAccessibleDescription(PROHIBITED_DEFAULT_ERROR);
+  expect(document.querySelector('.ant-alert-warning')).toBeNull();
+
   await jsonEditor();
   expect(jsonText().refresh_frequency).toBe(300);
+  await saveFocusesInvalidField(put, defaultGroup);
 
   await openRefresh();
   await userEvent.click(screen.getByRole('radio', { name: "Don't refresh" }));

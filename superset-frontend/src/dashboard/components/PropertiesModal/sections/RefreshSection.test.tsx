@@ -478,6 +478,21 @@ test("prohibited with a saved 300 shows the error on Default, offering only Don'
   expect(allow).not.toHaveAttribute('aria-describedby');
 });
 
+test('a stored prohibited policy with a saved 300 shows the error on Default before any edit', async () => {
+  setup({
+    refresh_frequency: 300,
+    auto_refresh_policy: { auto_refresh_allowed: false },
+  });
+  const error = await screen.findByText(
+    'A default of 5 minutes is set, but auto-refresh is off. Pick "Don\'t refresh".',
+  );
+  const group = screen.getByRole('radiogroup', {
+    name: 'Default refresh frequency',
+  });
+  expect(group).toHaveAttribute('aria-describedby', error.id);
+  expect(group).toHaveAttribute('aria-invalid', 'true');
+});
+
 test('Allow off keeps a positive default and shows its error on Default', async () => {
   setup({
     refresh_frequency: 300,

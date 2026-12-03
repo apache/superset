@@ -505,18 +505,99 @@ def test_put_merges_the_stored_policy(
     assert put(client, dashboard, {"refresh_frequency": 45}).status_code == 200
 
 
-def test_put_without_metadata_preserves_stored_policy(
+STORED_PROHIBITED = {"auto_refresh_policy": PROHIBITED, "refresh_frequency": 60}
+PROHIBITED_MESSAGE = (
+    "Auto-refresh isn't allowed on this dashboard. Set refresh frequency to \"Don't "
+    'refresh".'
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"dashboard_title": "renamed"},
+        {"position_json": json.dumps({"ROOT_ID": {"type": "ROOT"}})},
+        {
+            "dashboard_title": "renamed",
+            "json_metadata": json.dumps({**STORED_PROHIBITED, "color_scheme": "x"}),
+        },
+    ],
+    ids=["title", "layout", "full-resend"],
+)
+def test_put_rejects_a_stored_prohibited_policy_with_a_positive_frequency(
+    body: dict[str, Any],
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A save that keeps prohibited auto-refresh with a positive default fails."""
+    dashboard = make_dashboard(STORED_PROHIBITED)
+    response = client.put(f"/api/v1/dashboard/{dashboard.id}", json=body)
+    assert response.status_code == 422
+    assert response.json["errors"] == [
+        {
+            "field": FREQ,
+            "code": "auto_refresh_prohibited",
+            "message": PROHIBITED_MESSAGE,
+        }
+    ]
+    db.session.refresh(dashboard)
+    assert dashboard.dashboard_title == "my dashboard"
+    assert dashboard.position_json is None
+    assert stored(dashboard) == STORED_PROHIBITED
+    assert history() == []
+
+
+def test_put_with_zero_frequency_fixes_a_stored_prohibited_policy(
     make_dashboard: Callable[..., Any], client: Any, full_api_access: None
 ) -> None:
-    """Unrelated writes preserve an outdated stored policy."""
-    dashboard = make_dashboard(
-        {"auto_refresh_policy": PROHIBITED, "refresh_frequency": 60}
-    )
+    """Setting the default to Don't refresh is the way out."""
+    dashboard = make_dashboard(STORED_PROHIBITED)
+    response = put(client, dashboard, {"refresh_frequency": 0}, dashboard_title="ok")
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == PROHIBITED
+    assert stored(dashboard)["refresh_frequency"] == 0
+    assert dashboard.dashboard_title == "ok"
+
+
+def test_put_without_metadata_keeps_a_stored_prohibited_policy_with_the_flag_off(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    disable_policy: None,
+) -> None:
+    """With the flag off unrelated writes keep saving."""
+    dashboard = make_dashboard(STORED_PROHIBITED)
     response = client.put(
         f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
     )
     assert response.status_code == 200
+    assert stored(dashboard) == STORED_PROHIBITED
     assert history() == []
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("filters", {"modified": [], "deleted": [], "reordered": []}),
+        ("chart_customizations", {"modified": [], "deleted": [], "reordered": []}),
+        ("colors", {"color_scheme": "blue"}),
+        ("colors?mark_updated=false", {"color_scheme": "blue"}),
+    ],
+)
+def test_partial_saves_reject_a_stored_prohibited_policy_with_a_positive_frequency(
+    path: str,
+    body: dict[str, Any],
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """Filter, chart customization and colors saves fail the same way."""
+    dashboard = make_dashboard(STORED_PROHIBITED)
+    response = client.put(f"/api/v1/dashboard/{dashboard.id}/{path}", json=body)
+    assert response.status_code == 422
+    assert error_codes(response) == [(FREQ, "auto_refresh_prohibited")]
+    assert stored(dashboard) == STORED_PROHIBITED
 
 
 def test_colors_endpoint_retains_policy(

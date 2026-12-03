@@ -74,7 +74,11 @@ export const getRefreshPolicyErrors = (
     isEqual(metadata[POLICY_KEY], readPolicy) &&
     isEqual(metadata.refresh_frequency ?? 0, readFrequency)
   ) {
-    return {};
+    return Object.fromEntries(
+      Object.entries(
+        getRefreshPolicyErrors(metadata, readPolicy, adminList),
+      ).filter(([, { code }]) => code === 'auto_refresh_prohibited'),
+    );
   }
   const policy = metadata[POLICY_KEY];
   if (policy === undefined || policy === null) {

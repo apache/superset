@@ -443,6 +443,90 @@ def test_restore_rejects_policy_before_reverting(mocker: MockerFixture) -> None:
     target.revert.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "overrides, rejected",
+    [
+        ({}, True),
+        ({"color_scheme": "x"}, True),
+        ({"refresh_frequency": 0}, False),
+    ],
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_mcp_update_checks_a_stored_prohibited_policy_with_a_positive_frequency(
+    mocker: MockerFixture,
+    overrides: dict[str, Any],
+    rejected: bool,
+    enabled: bool,
+) -> None:
+    """MCP refuses any update that keeps prohibited auto-refresh with a default."""
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _validate_update_request,
+    )
+
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    metadata = {"auto_refresh_policy": {"auto_refresh_allowed": False}}
+    dashboard = Dashboard(
+        json_metadata=json.dumps({**metadata, "refresh_frequency": 60})
+    )
+    request = UpdateDashboardRequest(
+        identifier=1,
+        dashboard_title="Renamed",
+        json_metadata_overrides=overrides or None,
+    )
+    error = _validate_update_request(dashboard, request)
+    if enabled and rejected:
+        assert error is not None
+        assert error.error_type == "InvalidRefreshPolicy"
+        assert error.error.startswith("refresh_frequency: Auto-refresh isn't allowed")
+    else:
+        assert error is None
+
+
+@pytest.mark.parametrize(
+    "restored, rejected",
+    [
+        ({"refresh_frequency": 60}, True),
+        ({"refresh_frequency": 60, "color_scheme": "x"}, True),
+        ({"refresh_frequency": 0}, False),
+    ],
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_restore_checks_a_prohibited_policy_with_a_positive_frequency(
+    mocker: MockerFixture,
+    restored: dict[str, Any],
+    rejected: bool,
+    enabled: bool,
+) -> None:
+    """A restore can't keep prohibited auto-refresh with a positive default."""
+    from superset.commands.dashboard.exceptions import (
+        DashboardRefreshPolicyInvalidError,
+    )
+    from superset.versioning.restore import restore_version
+
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    policy = {"auto_refresh_policy": {"auto_refresh_allowed": False}}
+    current = {**policy, "refresh_frequency": 60}
+    dashboard = Dashboard(id=1, uuid=uuid4(), json_metadata=json.dumps(current))
+    target = MagicMock(json_metadata=json.dumps({**policy, **restored}))
+    _restore_mocks(mocker, dashboard, target)
+    if enabled and rejected:
+        with pytest.raises(DashboardRefreshPolicyInvalidError) as excinfo:
+            restore_version(Dashboard, dashboard.uuid, 1, entity=dashboard)
+        assert [error["code"] for error in excinfo.value.errors] == [
+            "auto_refresh_prohibited"
+        ]
+        target.revert.assert_not_called()
+        assert dashboard.params_dict == current
+    else:
+        assert restore_version(Dashboard, dashboard.uuid, 1, entity=dashboard)
+        assert dashboard.params_dict == {**policy, **restored}
+
+
 def test_mcp_title_update_preserves_removed_default(mocker: MockerFixture) -> None:
     """An unrelated MCP update preserves refresh settings outside the admin list."""
     from flask import current_app
