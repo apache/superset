@@ -3195,6 +3195,9 @@ msgstr ""
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr ""
 
+msgid "Cannot sort by metric %(metric)s because it is not among the chart's metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
+
 msgid "Canvas"
 msgstr ""
 
@@ -14462,9 +14465,6 @@ msgid "Sort by data"
 msgstr ""
 
 msgid "Sort by metric"
-msgstr ""
-
-msgid "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it."
 msgstr ""
 
 msgid "Sort by original table order"

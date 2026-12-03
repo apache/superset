@@ -1892,16 +1892,31 @@ def _validate_orderby(
         )
 
     # A provider can sort only by metrics the query selects, and one that
-    # ignores an unselected sort key would return an arbitrary top N. Refuse
-    # here so every provider gives the same answer. A name that is also a
-    # dimension orders by the dimension (see ``_get_order_from_query_object``).
-    # Box Plot's series limit ranks by any metric through
-    # ``series_limit_metric`` (the group limit), not through ``orderby``.
+    # ignores an unselected metric sort key would return an arbitrary top N.
+    # Refuse here so every provider refuses an unselected metric the same way.
+    # A name that is also a dimension orders by the dimension (see
+    # ``_get_order_from_query_object``). This checks ``orderby`` only: the
+    # group limit's ``series_limit_metric`` may rank by any view metric, which
+    # is how Box Plot's "Series limit by" works. Charts that also copy their
+    # series limit metric into ``orderby`` (``normalizeOrderBy``) are checked.
     selected_metrics: set[str] = set(query_object.metrics or [])
-    if (elements & metric_names) - dimension_names - selected_metrics:
+    unselected: Metric | None = next(
+        (
+            metric
+            for element, _ascending in query_object.orderby
+            for metric in metadata.metrics
+            if metric.name == element
+            and element not in dimension_names
+            and element not in selected_metrics
+        ),
+        None,
+    )
+    if unselected is not None:
         raise SemanticQueryInputError(
             _(
-                "Sort by must be one of the chart's metrics on this semantic "
-                "view. Choose one or clear it."
+                "Cannot sort by metric %(metric)s because it is not among the "
+                "chart's metrics. Add it to the chart's metrics or change the "
+                "sort.",
+                metric=unselected.verbose_name or unselected.name,
             )
         )

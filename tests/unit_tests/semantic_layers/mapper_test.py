@@ -3700,10 +3700,11 @@ def test_validate_query_object_orderby_undefined_element_error(
         validate_query_object(query_object)
 
 
-SORT_BY_OFF_CHART_MESSAGE = (
-    "Sort by must be one of the chart's metrics on this semantic view. "
-    "Choose one or clear it."
-)
+def _off_chart_sort_message(metric: str) -> str:
+    return (
+        f"Cannot sort by metric {metric} because it is not among the chart's "
+        "metrics. Add it to the chart's metrics or change the sort."
+    )
 
 
 @pytest.mark.parametrize("metrics", [["total_sales"], [], None])
@@ -3721,7 +3722,40 @@ def test_validate_query_object_refuses_sort_by_metric_off_chart(
 
     with pytest.raises(QueryObjectValidationError) as excinfo:
         validate_query_object(query_object)
-    assert str(excinfo.value) == SORT_BY_OFF_CHART_MESSAGE
+    assert str(excinfo.value) == _off_chart_sort_message("order_count")
+
+
+def test_validate_query_object_off_chart_sort_names_metric_by_label(
+    mocker: MockerFixture,
+) -> None:
+    """The refusal names the metric as the chart shows it."""
+    datasource = mocker.Mock()
+    category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
+    sales_metric = Metric(
+        "total_sales", "total_sales", pa.float64(), "SUM(amount)", "Sales"
+    )
+    count_metric = Metric(
+        id="orders.order_count",
+        name="order_count",
+        type=pa.int64(),
+        definition="COUNT(*)",
+        verbose_name="Order count",
+    )
+    datasource.implementation = MockSemanticView(
+        dimensions={category_dim},
+        metrics={sales_metric, count_metric},
+        features=frozenset(),
+    )
+    query_object = ValidatedQueryObject(
+        datasource=datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=[("order_count", False)],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        validate_query_object(query_object)
+    assert str(excinfo.value) == _off_chart_sort_message("Order count")
 
 
 def test_get_results_refuses_sort_by_metric_off_chart_before_dispatch(
@@ -3737,7 +3771,9 @@ def test_get_results_refuses_sort_by_metric_off_chart_before_dispatch(
         orderby=[("total_sales", False), ("order_count", True)],
     )
 
-    with pytest.raises(QueryObjectValidationError, match="Sort by must be one of"):
+    with pytest.raises(
+        QueryObjectValidationError, match="Cannot sort by metric order_count"
+    ):
         get_results(query_object)
     mock_datasource.implementation.get_table.assert_not_called()
 
@@ -3746,21 +3782,82 @@ def test_get_results_refuses_sort_by_metric_off_chart_before_dispatch(
     "orderby",
     [
         [("total_sales", False)],
-        [("category", True)],
-        # A dimension orders the rows whether or not it is grouped by.
-        [("region", True), ("total_sales", False)],
+        [("category", True), ("total_sales", False)],
     ],
 )
 def test_validate_query_object_accepts_sort_by_selected_member(
     mock_datasource: MagicMock,
     orderby: list[tuple[str, bool]],
 ) -> None:
-    """Selected metrics and view dimensions remain valid order keys."""
+    """Selected metrics and grouped dimensions remain valid order keys."""
     query_object = ValidatedQueryObject(
         datasource=mock_datasource,
         metrics=["total_sales"],
         columns=["category"],
         orderby=orderby,
+    )
+
+    assert validate_query_object(query_object)
+
+
+def test_paged_window_totals_sorted_by_another_metric_pass_the_guard(
+    app_context: None,
+    mock_datasource: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A paged table's "row limit" window sums only its percent metrics but
+    keeps the page's order; the window read selects that order metric, so the
+    host does not refuse it as an off-chart sort."""
+    from superset.common.query_context_processor import QueryContextProcessor
+
+    rows = pa.table(
+        {"category": ["a", "b"], "total_sales": [3.0, 4.0], "order_count": [2, 1]}
+    )
+    mock_datasource.implementation.get_table = mocker.Mock(
+        return_value=SemanticResult(requests=[], results=rows)
+    )
+    mock_datasource.get_query_result.side_effect = get_results
+    mock_datasource.verbose_map = {}
+    context = mocker.MagicMock()
+    context.datasource = mock_datasource
+    context.client_id = None
+    window = QueryObject(
+        datasource=mock_datasource,
+        columns=["category"],
+        metrics=["total_sales"],
+        orderby=[("order_count", False)],
+        row_limit=10,
+        is_window_totals=True,
+    )
+
+    result = QueryContextProcessor(cast(QueryContext, context)).get_query_result(window)
+
+    sent = mock_datasource.implementation.get_table.call_args.args[0]
+    assert [metric.name for metric in sent.metrics] == ["total_sales", "order_count"]
+    assert result.df.to_dict("records") == [{"total_sales": 7.0}]
+
+
+def test_validate_query_object_accepts_sort_by_name_shared_with_dimension(
+    mocker: MockerFixture,
+) -> None:
+    """A name that is both a dimension and a metric orders by the dimension."""
+    datasource = mocker.Mock()
+    category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
+    shared_dim = Dimension("status", "status", pa.utf8(), "status", "Status")
+    sales_metric = Metric(
+        "total_sales", "total_sales", pa.float64(), "SUM(amount)", "Sales"
+    )
+    shared_metric = Metric("status", "status", pa.int64(), "MAX(status)", "Status")
+    datasource.implementation = MockSemanticView(
+        dimensions={category_dim, shared_dim},
+        metrics={sales_metric, shared_metric},
+        features=frozenset(),
+    )
+    query_object = ValidatedQueryObject(
+        datasource=datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=[("status", True)],
     )
 
     assert validate_query_object(query_object)
