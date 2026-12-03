@@ -205,7 +205,7 @@ async def test_filter_not_reported_by_engine_is_unresolved() -> None:
     [
         ("order_date", JANUARY, "applied"),
         ("order_date", (None, None), "unresolved"),
-        ("region", JANUARY, "rejected"),
+        ("region", JANUARY, "applied"),
     ],
     ids=["engine-bounds", "no-engine-bounds", "not-a-datetime-column"],
 )
@@ -216,7 +216,7 @@ async def test_time_range_status_follows_engine_time_bounds(
 
     The query context removes the TEMPORAL_RANGE filter on the time column, so
     it never appears in the engine's filter report. A time column that is not
-    a datetime column is swapped by the engine and the range is not applied.
+    a datetime column falls back to the main datetime column, if configured.
     """
     with _engine(_engine_result(ROWS, bounds=bounds)):
         payload, _ = await _call(
@@ -228,7 +228,7 @@ async def test_time_range_status_follows_engine_time_bounds(
         )
 
     assert payload["applied_filters"][0]["op"] == "TEMPORAL_RANGE"
-    assert payload["filter_status"][0]["col"] == time_column
+    assert payload["filter_status"][0]["col"] == "order_date"
     assert payload["filter_status"][0]["status"] == status
 
 
@@ -351,23 +351,14 @@ async def test_server_row_cap_makes_completeness_unknown(
     assert any("capped" in warning for warning in payload["warnings"])
 
 
-@pytest.mark.parametrize(
-    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
-)
-@pytest.mark.parametrize(
-    ("template_consumes_column", "strict"),
-    [(False, True), (True, False), (True, True)],
-    ids=["physical", "template-warning", "template-strict"],
-)
-@pytest.mark.asyncio
-async def test_real_sql_builder_reports_requested_and_time_filters_applied(
-    template_consumes_column: bool, strict: bool
-) -> None:
-    """The real SqlaTable builder, not a fixture, decides the filter status.
-
-    Mirrors ``query_actions._filter_status``: the builder's applied and rejected
-    filter columns become the payload's ``applied_filters``/``rejected_filters``.
-    """
+@contextmanager
+def _real_sql_builder(
+    *,
+    template_consumes_column: bool = False,
+    main_dttm_col: str | None = "order_date",
+    always_filter_main_dttm: bool = False,
+) -> Iterator[list[str]]:
+    """Compile through the real QueryContext and SqlaTable with no warehouse IO."""
     from sqlalchemy import create_engine
 
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
@@ -381,9 +372,12 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
         id=7,
         table_name="orders",
         database=database,
-        main_dttm_col="order_date",
+        main_dttm_col=main_dttm_col,
+        always_filter_main_dttm=always_filter_main_dttm,
         columns=[
             TableColumn(column_name="region", type="TEXT"),
+            TableColumn(column_name="ship_label", type="TEXT"),
+            TableColumn(column_name="ship_date", type="DATETIME", is_dttm=True),
             TableColumn(column_name="order_date", type="DATETIME", is_dttm=True),
         ],
         metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
@@ -391,7 +385,7 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
     if template_consumes_column:
         dataset.sql = (
             "{% set ignored = filter_values('order_date', remove_filter=True) %}"
-            "SELECT region, order_date FROM orders"
+            "SELECT region, order_date, ship_date, ship_label FROM orders"
         )
     compiled: list[str] = []
 
@@ -425,9 +419,6 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
             bounds=(query_object.from_dttm, query_object.to_dttm),
         )
 
-    filters = [REGION]
-    if template_consumes_column:
-        filters.append({"col": "order_date", "op": ">=", "val": "2026-01-01"})
     with (
         patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
         patch.object(database, "get_sqla_engine", return_value=engine_context),
@@ -436,6 +427,35 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
             query_dataset_module, "execute_tabular_query", side_effect=execute
         ),
     ):
+        try:
+            yield compiled
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize(
+    ("template_consumes_column", "strict"),
+    [(False, True), (True, False), (True, True)],
+    ids=["physical", "template-warning", "template-strict"],
+)
+@pytest.mark.asyncio
+async def test_real_sql_builder_reports_requested_and_time_filters_applied(
+    template_consumes_column: bool, strict: bool
+) -> None:
+    """The real SqlaTable builder, not a fixture, decides the filter status.
+
+    Mirrors ``query_actions._filter_status``: the builder's applied and rejected
+    filter columns become the payload's ``applied_filters``/``rejected_filters``.
+    """
+    filters = [REGION]
+    if template_consumes_column:
+        filters.append({"col": "order_date", "op": ">=", "val": "2026-01-01"})
+    with _real_sql_builder(
+        template_consumes_column=template_consumes_column
+    ) as compiled:
         payload, _ = await _call(
             {
                 "columns": ["region"],
@@ -467,6 +487,115 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
     assert "region = 'east'" in compiled[0]
     assert "order_date >=" in compiled[0]
     assert "LIMIT 3" in compiled[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+async def test_real_sql_builder_reports_fallback_time_column(strict: bool) -> None:
+    """A text time column falls back to the main datetime column, not no filter."""
+    with _real_sql_builder() as compiled:
+        payload, _ = await _call(
+            {
+                "columns": ["region"],
+                "time_column": "ship_label",
+                "time_range": "2026-01-01 : 2026-02-01",
+                "strict_filters": strict,
+            }
+        )
+    assert "order_date >= '2026-01-01" in compiled[0]
+    assert "order_date < '2026-02-01" in compiled[0]
+    assert payload.get("error_type") is None, payload
+    assert payload["filter_status"] == [
+        {
+            "col": "order_date",
+            "op": "TEMPORAL_RANGE",
+            "status": "applied",
+            "reason": None,
+        }
+    ]
+    assert any(
+        "ship_label" in w and "order_date" in w and "instead" in w
+        for w in payload["warnings"]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("main_column", ["order_date", "ship_date", None])
+@pytest.mark.parametrize("always_filter", [True, False])
+async def test_real_sql_builder_reports_additional_main_time_bounds(
+    main_column: str | None, always_filter: bool
+) -> None:
+    """The dataset's additional main-column predicate must be disclosed."""
+    with _real_sql_builder(
+        main_dttm_col=main_column, always_filter_main_dttm=always_filter
+    ) as compiled:
+        payload, _ = await _call(
+            {
+                "columns": ["region"],
+                "time_column": "ship_date",
+                "time_range": "2026-01-01 : 2026-02-01",
+                "strict_filters": True,
+            }
+        )
+    assert payload.get("error_type") is None, payload
+    assert "ship_date >= '2026-01-01" in compiled[0]
+    assert "ship_date < '2026-02-01" in compiled[0]
+    additional = always_filter and main_column == "order_date"
+    assert ("order_date >= '2026-01-01" in compiled[0]) is additional
+    assert ("order_date < '2026-02-01" in compiled[0]) is additional
+    warnings = [w for w in payload["warnings"] if "always_filter_main_dttm" in w]
+    assert bool(warnings) is additional
+    if additional:
+        assert "order_date" in warnings[0]
+        assert "also applies" in warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_real_sql_builder_rejects_text_time_column_without_main() -> None:
+    """Only a dataset without a main datetime column drops the text time range."""
+    with _real_sql_builder(main_dttm_col=None) as compiled:
+        payload, _ = await _call(
+            {
+                "columns": ["region"],
+                "time_column": "ship_label",
+                "time_range": "2026-01-01 : 2026-02-01",
+            }
+        )
+    assert "2026-01-01" not in compiled[0]
+    assert "2026-02-01" not in compiled[0]
+    assert _statuses(payload) == {"ship_label": "rejected"}
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize("fallback", [True, False])
+@pytest.mark.asyncio
+async def test_real_sql_builder_main_time_bounds_consumed_by_template(
+    fallback: bool,
+) -> None:
+    """Neither fallback nor the dataset flag proves template-consumed bounds."""
+    with _real_sql_builder(
+        template_consumes_column=True, always_filter_main_dttm=True
+    ) as compiled:
+        payload, _ = await _call(
+            {
+                "columns": ["region"],
+                "time_column": "ship_label" if fallback else "ship_date",
+                "time_range": "2026-01-01 : 2026-02-01",
+                "filters": [{"col": "order_date", "op": ">=", "val": "2026-01-01"}],
+            }
+        )
+    assert "order_date >=" not in compiled[0]
+    if fallback:
+        assert payload["filter_status"][-1]["col"] == "order_date"
+        assert payload["filter_status"][-1]["status"] == "unresolved"
+    else:
+        assert "ship_date >=" in compiled[0]
+        warnings = [w for w in payload["warnings"] if "always_filter_main_dttm" in w]
+        assert len(warnings) == 1
+        assert "order_date" in warnings[0]
+        assert "unresolved" in warnings[0]
 
 
 @pytest.mark.asyncio

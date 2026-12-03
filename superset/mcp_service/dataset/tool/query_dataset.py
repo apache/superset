@@ -107,7 +107,8 @@ def _time_range_status(
     The query context removes that filter and applies the range as the
     engine's primary time bounds instead, so it never appears in the engine's
     filter report. The engine also swaps a time column that is not a datetime
-    column for the dataset's main datetime column (``get_sqla_query``).
+    column for the dataset's main datetime column (``get_sqla_query``); the
+    tool normalizes that fallback before building the query and its statuses.
     """
     if column not in dttm_cols:
         return FILTER_REJECTED, (
@@ -409,13 +410,21 @@ async def _query_dataset(  # noqa: C901
                     error_type="ValidationError",
                 )
             # Warn if the chosen temporal column isn't marked as datetime
-            dttm_cols = {c.column_name for c in dataset.columns if c.is_dttm}
+            dttm_cols = _dttm_cols(dataset)
             if temporal_col not in dttm_cols:
-                warnings.append(
-                    f"Column '{temporal_col}' is not marked as a datetime "
-                    f"column on this dataset. Time filtering may not work "
-                    f"as expected."
-                )
+                main_dttm_col = getattr(dataset, "main_dttm_col", None)
+                if main_dttm_col in dttm_cols:
+                    warnings.append(
+                        f"Column '{temporal_col}' is not marked as a datetime "
+                        f"column. The engine uses the main datetime column "
+                        f"'{main_dttm_col}' for time filtering instead."
+                    )
+                    temporal_col = main_dttm_col
+                else:
+                    warnings.append(
+                        f"Column '{temporal_col}' is not marked as a datetime "
+                        "column and no main datetime column is configured."
+                    )
 
             query_filters.append(
                 {
@@ -533,6 +542,30 @@ async def _query_dataset(  # noqa: C901
             time_column=granularity,
             dttm_cols=_dttm_cols(dataset),
         )
+        main_dttm_col = getattr(dataset, "main_dttm_col", None)
+        if (
+            getattr(dataset, "always_filter_main_dttm", False) is True
+            and granularity is not None
+            and main_dttm_col in _dttm_cols(dataset)
+            and main_dttm_col != granularity
+            and (
+                query_result.get("from_dttm") is not None
+                or query_result.get("to_dttm") is not None
+            )
+        ):
+            if main_dttm_col in _string_list(
+                query_result.get("applied_template_filters")
+            ):
+                warnings.append(
+                    "Dataset setting always_filter_main_dttm requests additional "
+                    f"time bounds on main datetime column '{main_dttm_col}', but "
+                    "its template consumed that column; application is unresolved."
+                )
+            else:
+                warnings.append(
+                    "Dataset setting always_filter_main_dttm also applies the "
+                    f"primary time bounds to main datetime column '{main_dttm_col}'."
+                )
         unapplied = _describe_unapplied(filter_status)
         if unapplied and request.strict_filters:
             await ctx.warning("Strict filter check failed")

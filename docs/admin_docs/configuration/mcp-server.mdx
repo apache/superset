@@ -1948,6 +1948,14 @@ explicit comparison filters for additional column constraints.
   filter on the time column: removing that column can remove both predicates.
   `applied_filters` keeps listing the requested filters and is not proof that
   they were enforced.
+- If `time_column` is not a datetime column, the engine uses the dataset's
+  main datetime column instead. The tool names that fallback in `warnings`
+  and reports the effective column in `applied_filters` and `filter_status`.
+  With no main datetime column, the range is rejected.
+- If the dataset enables `always_filter_main_dttm` and a different datetime
+  column is selected, `warnings` also names the additional main-column time
+  bounds. If a template consumes the main column, the warning reports that
+  application of those additional bounds is unresolved.
 - Set `strict_filters: true` for reporting: the tool then returns a
   `FilterNotApplied` error instead of rows when any filter is not `applied`.
   Without it, rows are returned and every such filter is also listed in
