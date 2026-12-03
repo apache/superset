@@ -670,32 +670,19 @@ def test_semantic_view_get_extra_cache_keys(
 
 
 @pytest.mark.parametrize(
-    ("query_obj", "marked"),
+    ("overrides", "marked"),
     [
-        ({"series_columns": ["category"], "series_limit": 5}, True),
-        (
-            {
-                "series_columns": ["category"],
-                "series_limit": 5,
-                "series_limit_metric": None,
-            },
-            True,
-        ),
-        (
-            {
-                "series_columns": ["category"],
-                "series_limit": 5,
-                "series_limit_metric": "total_sales",
-            },
-            False,
-        ),
-        ({"series_columns": ["category"], "series_limit": 0}, False),
-        ({"series_columns": [], "series_limit": 5}, False),
-        ({}, False),
+        ({}, True),
+        ({"series_limit_metric": None}, True),
+        ({"series_limit_metric": "total_sales"}, False),
+        ({"series_limit": 0}, False),
+        ({"series_columns": []}, False),
+        ({"columns": []}, False),
+        ({"metrics": []}, False),
     ],
 )
 def test_semantic_view_cache_keys_mark_default_series_rank(
-    query_obj: dict[str, Any], marked: bool, explicit_model_namespace: None
+    overrides: dict[str, Any], marked: bool, explicit_model_namespace: None
 ) -> None:
     """
     A series limit without a Sort by metric now ranks by the first metric, so its
@@ -703,6 +690,13 @@ def test_semantic_view_cache_keys_mark_default_series_rank(
     """
     from superset.superset_typing import QueryObjectDict
 
+    query_obj = {
+        "metrics": ["total_sales"],
+        "columns": ["category"],
+        "series_columns": ["category"],
+        "series_limit": 5,
+        **overrides,
+    }
     provider: MagicMock = MagicMock()
     provider.result_cache_version = None
     view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))

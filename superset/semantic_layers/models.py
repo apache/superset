@@ -900,6 +900,8 @@ class SemanticView(AuditMixinNullable, Model):
         if (
             query_obj.get("series_limit")
             and query_obj.get("series_columns")
+            and query_obj.get("columns")
+            and query_obj.get("metrics")
             and not query_obj.get("series_limit_metric")
         ):
             keys.append("semantic-series-rank-first-metric-v1")
