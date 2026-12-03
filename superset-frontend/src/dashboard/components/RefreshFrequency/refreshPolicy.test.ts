@@ -1073,3 +1073,35 @@ test('getRefreshPolicyErrors: unchanged settings report only a prohibited positi
     ),
   ).toEqual({});
 });
+
+test('getRefreshPolicyErrors: "Don\'t refresh" under the saved policy always passes, even with inverted saved bounds', () => {
+  const inverted = {
+    auto_refresh_allowed: false,
+    minimum_refresh_interval: 3600,
+    maximum_refresh_interval: 60,
+  };
+  expect(
+    getRefreshPolicyErrors(
+      { refresh_frequency: 0, auto_refresh_policy: inverted },
+      inverted,
+      DEFAULT_LIST,
+      30,
+    ),
+  ).toEqual({});
+  expect(
+    Object.keys(
+      getRefreshPolicyErrors(
+        {
+          refresh_frequency: 0,
+          auto_refresh_policy: { ...inverted, auto_refresh_allowed: true },
+        },
+        inverted,
+        DEFAULT_LIST,
+        30,
+      ),
+    ),
+  ).toEqual([
+    'auto_refresh_policy.minimum_refresh_interval',
+    'auto_refresh_policy.maximum_refresh_interval',
+  ]);
+});

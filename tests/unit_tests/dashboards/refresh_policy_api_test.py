@@ -560,6 +560,32 @@ def test_put_with_zero_frequency_fixes_a_stored_prohibited_policy(
     assert dashboard.dashboard_title == "ok"
 
 
+INVERTED = {"minimum_refresh_interval": 3600, "maximum_refresh_interval": 60}
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+@pytest.mark.parametrize("resend_policy", [False, True])
+def test_put_with_zero_frequency_is_a_way_out_of_stored_inverted_bounds(
+    allowed: bool,
+    resend_policy: bool,
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """Don't refresh saves under any stored policy, even inverted bounds."""
+    policy = {"auto_refresh_allowed": allowed, **INVERTED}
+    dashboard = make_dashboard({"auto_refresh_policy": policy, "refresh_frequency": 30})
+
+    metadata: dict[str, Any] = {"refresh_frequency": 0}
+    if resend_policy:
+        metadata["auto_refresh_policy"] = policy
+    response = put(client, dashboard, metadata, dashboard_title="renamed")
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == policy
+    assert stored(dashboard)["refresh_frequency"] == 0
+    assert dashboard.dashboard_title == "renamed"
+
+
 def test_put_without_metadata_keeps_a_stored_prohibited_policy_with_the_flag_off(
     make_dashboard: Callable[..., Any],
     client: Any,

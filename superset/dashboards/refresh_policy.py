@@ -477,10 +477,19 @@ def check_refresh_policy_on_save(
 ) -> list[RefreshPolicyError]:
     """
     Check a save's resulting metadata against the stored metadata. Changed
-    refresh settings get the full check. Unchanged ones only fail when, with
-    the feature flag on, the policy prohibits auto-refresh and the dashboard
-    keeps a positive refresh frequency; other stale settings keep saving.
+    refresh settings get the full check, except that "Don't refresh" under the
+    stored policy always saves, so it stays a way out of any stored policy.
+    Unchanged ones only fail when, with the feature flag on, the policy
+    prohibits auto-refresh and the dashboard keeps a positive refresh
+    frequency; other stale settings keep saving.
     """
+    frequency = metadata.get("refresh_frequency", 0)
+    if (
+        _is_number(frequency)
+        and frequency == 0
+        and same_stored_policy(metadata.get(POLICY_KEY), stored.get(POLICY_KEY))
+    ):
+        return []
     if refresh_settings_changed(metadata, stored):
         return check_refresh_policy(metadata, stored.get(POLICY_KEY))
     if not is_feature_enabled("AUTO_REFRESH_POLICY"):

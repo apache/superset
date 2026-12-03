@@ -72,6 +72,13 @@ export const getRefreshPolicyErrors = (
   if (
     readFrequency !== undefined &&
     isEqual(metadata[POLICY_KEY], readPolicy) &&
+    (metadata.refresh_frequency ?? 0) === 0
+  ) {
+    return {};
+  }
+  if (
+    readFrequency !== undefined &&
+    isEqual(metadata[POLICY_KEY], readPolicy) &&
     isEqual(metadata.refresh_frequency ?? 0, readFrequency)
   ) {
     return Object.fromEntries(
