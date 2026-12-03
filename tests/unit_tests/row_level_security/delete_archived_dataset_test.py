@@ -224,3 +224,59 @@ def test_delete_endpoint_unknown_rule(
     response = client.delete("/api/v1/rowlevelsecurity/999999")
 
     assert response.status_code == 404
+
+
+def test_bulk_delete_endpoint_forbidden_without_datasource_access(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    rule_with_archived_dataset: dict[str, Any],
+) -> None:
+    """Bulk delete refuses a rule naming an archived dataset the caller cannot
+    access, and leaves the rule in place."""
+    rule_id = rule_with_archived_dataset["rule_id"]
+    archived_id = rule_with_archived_dataset["archived_id"]
+
+    with patch(
+        "superset.commands.security.utils.security_manager.can_access_datasource",
+        side_effect=lambda datasource: datasource.id != archived_id,
+    ):
+        response = client.delete(f"/api/v1/rowlevelsecurity/?q=!({rule_id})")
+
+    assert response.status_code == 403
+    assert session.get(RowLevelSecurityFilter, rule_id) is not None
+    assert _association_count(session, rule_id) == 2
+
+
+def test_bulk_delete_endpoint_failure_does_not_leak_database_error(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    rule_with_archived_dataset: dict[str, Any],
+) -> None:
+    """A database failure during bulk delete returns a generic message."""
+    rule_id = rule_with_archived_dataset["rule_id"]
+    db_error = IntegrityError(
+        "DELETE FROM row_level_security_filters WHERE id = ?",
+        (rule_id,),
+        Exception("FOREIGN KEY constraint failed"),
+    )
+
+    with (
+        patch(
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            return_value=True,
+        ),
+        patch(
+            "superset.commands.security.delete.RLSDAO.delete",
+            side_effect=db_error,
+        ),
+    ):
+        response = client.delete(f"/api/v1/rowlevelsecurity/?q=!({rule_id})")
+
+    body = response.get_data(as_text=True)
+    assert response.status_code == 422
+    assert response.json == {"message": "RLS rules could not be deleted."}
+    assert "FOREIGN KEY" not in body
+    assert "row_level_security_filters" not in body
+    assert "IntegrityError" not in body
