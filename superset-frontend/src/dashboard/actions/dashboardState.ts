@@ -57,6 +57,7 @@ import {
 import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilterValues';
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
+import { getSaveRefusal } from 'src/dashboard/util/getSaveRefusalReason';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
@@ -1353,7 +1354,15 @@ export const persistDashboardLabelsColor =
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      try {
+        await storeDashboardColorConfig(id, metadata);
+      } catch (error) {
+        const refusal = await getSaveRefusal(error);
+        if (refusal?.code !== 'auto_refresh_prohibited') {
+          throw error;
+        }
+        logging.warn('Skipped saving dashboard label colors:', refusal.reason);
+      }
     }
   };
 

@@ -32,6 +32,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from superset.commands.dashboard.exceptions import (
     DashboardAccessDeniedError,
     DashboardNotFoundError,
+    DashboardRefreshPolicyInvalidError,
 )
 from superset.exceptions import SupersetSecurityException
 from superset.mcp_service.dashboard.schemas import DashboardMutationErrorFields
@@ -127,3 +128,26 @@ def managed_dashboard_refusal(dashboard: "Dashboard") -> str | None:
             "and it cannot be changed here. Do not retry."
         )
     return None
+
+
+def save_error_reason(error: Exception) -> str:
+    """Return the refresh-policy refusal text, else ``str(error)``.
+
+    ``DashboardRefreshPolicyInvalidError`` keeps its reason in ``errors``;
+    its ``str()`` is the generic "Dashboard parameters are invalid.". Other
+    validation errors raised with it are appended as ``field: message``.
+    """
+    if isinstance(error, DashboardRefreshPolicyInvalidError) and error.errors:
+        policy_fields = {item["field"] for item in error.errors}
+        parts = [item["message"] for item in error.errors]
+        for field, messages in error.normalized_messages().items():
+            if field in policy_fields:
+                continue
+            text = (
+                " ".join(str(message) for message in messages)
+                if isinstance(messages, list)
+                else str(messages)
+            )
+            parts.append(f"{field}: {text}")
+        return "; ".join(parts)
+    return str(error)

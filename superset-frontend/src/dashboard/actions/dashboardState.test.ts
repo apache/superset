@@ -24,6 +24,7 @@ import {
   getChartMetadataRegistry,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { logging } from '@apache-superset/core/utils';
 import { waitFor } from 'spec/helpers/testing-library';
 
 import {
@@ -43,6 +44,7 @@ import {
   addSliceToDashboard,
   SET_UNSAVED_CHANGES,
   SAVE_DASHBOARD_FINISHED,
+  persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
@@ -1641,4 +1643,78 @@ test('a held publish toggle does not move the dashboard to a state the server re
     ),
   ).toBe(false);
   expect(heard).toHaveLength(1);
+});
+
+const colorsSyncState = {
+  dashboardInfo: { id: 7, metadata: { color_scheme: 'supersetColors' } },
+  dashboardState: {
+    labelsColorMapMustSync: true,
+    sharedLabelsColorsMustSync: false,
+  },
+};
+
+const colorsRefusal = (code: string, message: string) =>
+  new Response(
+    JSON.stringify({
+      errors: [{ code, field: 'json_metadata.refresh_frequency', message }],
+      message: { 'json_metadata.refresh_frequency': [message] },
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+test('colors sync skips and logs a save refused for prohibited auto-refresh, without a toast', async () => {
+  const message =
+    'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".';
+  const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
+  const { getState, dispatch } = setup(colorsSyncState);
+  putStub.mockRestore();
+  putStub = jest
+    .spyOn(SupersetClient, 'put')
+    .mockRejectedValue(colorsRefusal('auto_refresh_prohibited', message));
+
+  await expect(
+    persistDashboardLabelsColor()(dispatch, getState),
+  ).resolves.toBeUndefined();
+
+  expect(putStub).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/dashboard/7/colors?mark_updated=false',
+    }),
+  );
+  expect(warn).toHaveBeenCalledWith(
+    'Skipped saving dashboard label colors:',
+    message,
+  );
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: ADD_TOAST }),
+  );
+  warn.mockRestore();
+});
+
+test('colors sync still rejects on other validation errors', async () => {
+  const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
+  const { getState, dispatch } = setup(colorsSyncState);
+  const failure = colorsRefusal('below_minimum', 'Too short.');
+  putStub.mockRestore();
+  putStub = jest.spyOn(SupersetClient, 'put').mockRejectedValue(failure);
+
+  await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
+    failure,
+  );
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+test('colors sync still rejects on other save errors', async () => {
+  const { getState, dispatch } = setup(colorsSyncState);
+  const failure = new Response('{}', {
+    status: 500,
+    statusText: 'INTERNAL SERVER ERROR',
+  });
+  putStub.mockRestore();
+  putStub = jest.spyOn(SupersetClient, 'put').mockRejectedValue(failure);
+
+  await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
+    failure,
+  );
 });

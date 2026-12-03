@@ -41,12 +41,19 @@ from fastmcp import Client
 from fastmcp.client.client import CallToolResult
 
 from superset import security_manager
+from superset.commands.dashboard.exceptions import DashboardRefreshPolicyInvalidError
+from superset.dashboards.refresh_policy import RefreshPolicyError
 from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.security.manager import SupersetSecurityManager
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
+
+PROHIBITED = (
+    "Auto-refresh isn't allowed on this dashboard. "
+    'Set refresh frequency to "Don\'t refresh".'
+)
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +367,44 @@ async def test_successful_add(
     assert "/superset/superset/dashboard/" not in content["dashboard_url"]
     assert content["position"] is not None
     assert "chart_key" in content["position"]
+
+
+@patch("superset.commands.dashboard.update.UpdateDashboardCommand")
+@patch("superset.db.session.get")
+@patch("superset.security_manager.raise_for_editorship")
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_refresh_policy_refusal_returns_the_reason(
+    mock_find_by_id: Mock,
+    mock_raise_for_editorship: Mock,
+    mock_session_get: Mock,
+    mock_update_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    """A refresh-policy refusal reports its reason, not the generic text."""
+    mock_find_by_id.return_value = _mock_dashboard(id=1)
+    mock_raise_for_editorship.return_value = None
+    mock_session_get.return_value = _mock_chart(id=10)
+    mock_update_cmd_cls.return_value.run.side_effect = (
+        DashboardRefreshPolicyInvalidError(
+            [],
+            [
+                RefreshPolicyError(
+                    "refresh_frequency", "auto_refresh_prohibited", PROHIBITED
+                )
+            ],
+        )
+    )
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "add_chart_to_existing_dashboard",
+            {"request": {"dashboard_id": 1, "chart_id": 10}},
+        )
+
+    content = result.structured_content
+    assert content["error"] == f"Failed to add chart to dashboard: {PROHIBITED}"
+    assert content["permission_denied"] is False
 
 
 @patch("superset.commands.dashboard.update.UpdateDashboardCommand")
