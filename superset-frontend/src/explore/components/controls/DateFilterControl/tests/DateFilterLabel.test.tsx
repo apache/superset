@@ -3260,3 +3260,75 @@ test('switching a calendar range to Advanced clears the fields with limits false
   expect(start).not.toHaveAttribute('aria-invalid');
   expect(end).not.toHaveAttribute('aria-invalid');
 });
+
+const SEVENTY_FIVE_DAYS = '2025-01-01T00:00:00 : 2025-03-17T00:00:00';
+const spanDays = (days: number) =>
+  limitsOn(policy({ max_span: rule(days, 'P1D') }));
+const seventyFiveDays = (timeRangeLimits?: TimeRangeLimits) => (
+  <Provider store={mockStore({})}>
+    <input aria-label="Other field" />
+    <DateFilterLabel
+      name="time_range"
+      value={SEVENTY_FIVE_DAYS}
+      onChange={jest.fn()}
+      timeRangeLimits={timeRangeLimits}
+    />
+  </Provider>
+);
+
+test('limits tightened while the picker is open: the draft is checked again and focus moves', async () => {
+  mockServer();
+  const { rerender } = render(seventyFiveDays(spanDays(90)));
+  await openPicker();
+  await waitFor(() => expect(applyButton()).toBeEnabled());
+  const startMode = () =>
+    screen.getByRole('combobox', { name: /^Start \(inclusive\)/ });
+  expect(startMode()).not.toHaveFocus();
+
+  rerender(seventyFiveDays(undefined));
+  rerender(seventyFiveDays(spanDays(60)));
+
+  await waitFor(() => expect(applyButton()).toBeDisabled());
+  expect(
+    await screen.findByText(
+      "Range can't be longer than 60 days. This one is 75 days.",
+      { exact: false },
+    ),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(startMode()).toHaveFocus());
+});
+
+test('reopening after the limits tightened focuses the first invalid field', async () => {
+  mockServer();
+  const { rerender } = render(seventyFiveDays(spanDays(90)));
+  await waitFor(() => expect(trigger()).not.toHaveAttribute('aria-invalid'));
+  rerender(seventyFiveDays(undefined));
+  rerender(seventyFiveDays(spanDays(60)));
+  await waitFor(() =>
+    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
+  );
+
+  trigger().focus();
+  await userEvent.keyboard('{Enter}');
+  const startMode = await screen.findByRole('combobox', {
+    name: /^Start \(inclusive\)/,
+  });
+  await waitFor(() => expect(startMode).toHaveFocus());
+});
+
+test('limits that stay the same while the picker is open move nothing', async () => {
+  mockServer();
+  const { rerender } = render(seventyFiveDays(spanDays(60)));
+  await openPicker();
+  const startMode = await screen.findByRole('combobox', {
+    name: /^Start \(inclusive\)/,
+  });
+  await waitFor(() => expect(startMode).toHaveFocus());
+  const other = screen.getByRole('textbox', { name: 'Other field' });
+  other.focus();
+
+  rerender(seventyFiveDays(undefined));
+  rerender(seventyFiveDays(spanDays(60)));
+
+  expect(other).toHaveFocus();
+});

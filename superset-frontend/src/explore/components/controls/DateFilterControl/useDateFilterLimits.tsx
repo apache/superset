@@ -166,6 +166,17 @@ export function useDateFilterLimitsState({
     setFocusRequest(request => request + 1);
   }
 
+  /**
+   * New limits while the picker is open, such as the reload after a server
+   * rejection: the draft is checked again and, if it no longer fits, focus
+   * moves to its first invalid field.
+   */
+  function recheckDraft(timeRange: string) {
+    setDraftCheck(current => current && { ...current, seeded: true });
+    focusOnCheckRef.current = true;
+    checkDraft(timeRange);
+  }
+
   /** On open: the draft starts from the applied check, and presets are checked. */
   function checkOnOpen(value: string) {
     setDraftCheck(
@@ -208,6 +219,7 @@ export function useDateFilterLimitsState({
     checkDraft,
     checkOnOpen,
     focusAfterCheck,
+    recheckDraft,
   };
 }
 
@@ -345,6 +357,8 @@ export function useDateFilterLimitsView({
     focusOnCheckRef,
     rangeTypeRef,
     triggerRef,
+    levelsKey,
+    recheckDraft,
   } = picker;
   const draftPending =
     !draftCheck ||
@@ -538,6 +552,19 @@ export function useDateFilterLimitsView({
       }
     }
   });
+
+  // After the focus effect above, so the draft it judges is already pending.
+  const checkedLevels = useRef(levelsKey);
+  useEffect(() => {
+    if (!limitsOn || checkedLevels.current === levelsKey) {
+      return;
+    }
+    checkedLevels.current = levelsKey;
+    if (show) {
+      recheckDraft(timeRangeValue);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [levelsKey, limitsOn]);
 
   let openEndedLabel: string | undefined;
   if (appliedOpenEnded) {
