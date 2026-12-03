@@ -64,7 +64,7 @@ import {
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
-import ExportDashboardDataModal from '.';
+import { ExportDashboardDataModal } from '.';
 import { SupersetClient } from '@superset-ui/core';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import * as XLSX from 'xlsx';

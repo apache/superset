@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled, t } from '@apache-superset/core';
+import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
 import { Checkbox } from '@superset-ui/core/components';
 
 const Container = styled.div`

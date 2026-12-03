@@ -19,7 +19,6 @@
 import { useState, useCallback } from 'react';
 import { SupersetClient } from '@superset-ui/core';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
-import { ensureAppRoot } from 'src/utils/pathUtils';
 
 export interface ChartExportData {
   chartId: number;
@@ -90,7 +89,7 @@ export const useBulkExport = ({
 
       // Call chart data API
       const response = await SupersetClient.post({
-        endpoint: ensureAppRoot('/api/v1/chart/data'),
+        endpoint: '/api/v1/chart/data',
         jsonPayload: payload,
       });
 

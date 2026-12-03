@@ -70,7 +70,7 @@ import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
 import DashboardEmbedModal from '../EmbeddedModal';
 import OverwriteConfirm from '../OverwriteConfirm';
-import ExportDashboardDataModal from '../ExportDashboardDataModal';
+import { ExportDashboardDataModal } from '../ExportDashboardDataModal';
 import {
   addDangerToast,
   addSuccessToast,

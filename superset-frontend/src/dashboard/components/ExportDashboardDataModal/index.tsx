@@ -17,7 +17,8 @@
  * under the License.
  */
 import { useState, useEffect, useMemo } from 'react';
-import { styled, t } from '@apache-superset/core';
+import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
 import { Modal, Button } from '@superset-ui/core/components';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { ChartSelector, ChartInfo } from './ChartSelector';

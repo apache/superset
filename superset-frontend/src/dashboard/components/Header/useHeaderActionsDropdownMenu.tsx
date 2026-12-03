@@ -81,6 +81,8 @@ export const useHeaderActionsMenu = ({
   ReactElement,
   boolean,
   Dispatch<SetStateAction<boolean>>,
+  boolean,
+  Dispatch<SetStateAction<boolean>>,
 ] => {
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const dispatch = useDispatch();
