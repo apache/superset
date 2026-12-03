@@ -9712,3 +9712,40 @@ def test_extract_tables_cte_folds_only_ascii(
         expected.add(Table(reference))
     assert SQLStatement(sql, "oracle").tables == expected
     assert extract_tables_from_sql(sql, "oracle") == expected
+
+
+@pytest.mark.parametrize(
+    "engine",
+    ["hive", "spark", "databricks"],
+)
+@pytest.mark.parametrize(
+    "function",
+    ["reflect", "java_method"],
+)
+def test_reflection_builtins_are_denied_by_default(engine: str, function: str) -> None:
+    """
+    The JVM reflection helpers ``reflect`` and ``java_method`` invoke an
+    arbitrary public static Java method by name on the worker, which is how a
+    SELECT reaches host files, sockets or system properties it otherwise could
+    not. They have no analytics use, so the shipped defaults list them for
+    every Spark-lineage engine string.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert function in DISALLOWED_SQL_FUNCTIONS[engine]
+
+    # Red half: a call to the function is matched against the shipped entry
+    # through the real parser for that engine's dialect.
+    sql = f"SELECT {function}('java.lang.System', 'getProperty', 'user.name')"
+    matched = SQLStatement(sql, engine).get_disallowed_functions(
+        DISALLOWED_SQL_FUNCTIONS[engine]
+    )
+    assert function in {name.lower() for name in matched}
+
+    # Green half: an ordinary analytic SELECT trips nothing on the same list,
+    # so the entry does not collide with a column or alias that merely shares
+    # the name as a substring.
+    benign = SQLStatement(
+        "SELECT count(*) AS reflect_total FROM events", engine
+    ).get_disallowed_functions(DISALLOWED_SQL_FUNCTIONS[engine])
+    assert benign == set()
