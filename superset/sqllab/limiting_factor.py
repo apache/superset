@@ -28,8 +28,8 @@ class LimitingFactor(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
-# Limiting factors whose executed SQL carries the ``limit + 1`` probe row, so an
-# export that reruns it has to drop that row again.
+# Limiting factors whose executed SQL can carry the ``limit + 1`` probe row.
+# Exports drop that row only when the query has a configured limit.
 PADDED_LIMIT_FACTORS = frozenset(
     {
         LimitingFactor.QUERY,

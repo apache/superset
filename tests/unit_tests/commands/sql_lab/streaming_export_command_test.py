@@ -206,13 +206,28 @@ def test_csv_generation_with_select_sql(mocker, mock_query, mock_result_proxy):
 
 
 @patch("superset.commands.sql_lab.streaming_export_command.SQLScript")
+@pytest.mark.parametrize(
+    ("limiting_factor", "query_limit", "expected_rows"),
+    [
+        (LimitingFactor.QUERY, 2, 2),
+        (LimitingFactor.MEMORY, 2, 2),
+        (LimitingFactor.MEMORY, None, 3),
+    ],
+)
 def test_csv_generation_with_executed_sql_and_limit(
-    mock_sqlscript, mocker, mock_query, mock_result_proxy
-):
+    mock_sqlscript: MagicMock,
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    mock_result_proxy: MagicMock,
+    limiting_factor: LimitingFactor,
+    query_limit: int | None,
+    expected_rows: int,
+) -> None:
     """Test CSV generation with executed_sql and applies limit."""
     mock_query.select_sql = None
-    mock_query.executed_sql = "SELECT * FROM test LIMIT 2"
-    mock_query.limiting_factor = LimitingFactor.QUERY
+    mock_query.executed_sql = "SELECT * FROM test LIMIT 3"
+    mock_query.limit = query_limit
+    mock_query.limiting_factor = limiting_factor
 
     mock_statement = Mock()
     mock_statement.get_limit_value.return_value = 3
@@ -225,7 +240,7 @@ def test_csv_generation_with_executed_sql_and_limit(
     mock_result = MagicMock()
     mock_result.keys.return_value = ["id", "name"]
     mock_result.fetchmany.side_effect = [
-        [(1, "test1"), (2, "test2"), (3, "test3"), (4, "test4")],
+        [(1, "test1"), (2, "test2"), (3, "test3")],
         [],
     ]
 
@@ -250,7 +265,7 @@ def test_csv_generation_with_executed_sql_and_limit(
     csv_data = "".join(generator)
 
     lines = [line.strip() for line in csv_data.strip().split("\n")]
-    assert len(lines) == 3  # header + 2 rows (limit - 1)
+    assert lines == ["id,name"] + [f"{n},test{n}" for n in range(1, expected_rows + 1)]
 
 
 def test_csv_generation_with_special_characters(mocker, mock_query):

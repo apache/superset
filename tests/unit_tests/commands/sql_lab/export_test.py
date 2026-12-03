@@ -116,17 +116,20 @@ def test_csv_export_mixed_frame_is_byte_identical(
 
 
 @pytest.mark.parametrize(
-    ("limiting_factor", "uses_results_backend"),
+    ("limiting_factor", "uses_results_backend", "query_limit", "expected_count"),
     [
-        (LimitingFactor.MEMORY, False),
-        (LimitingFactor.DROPDOWN, True),
-        (LimitingFactor.NOT_LIMITED, True),
+        (LimitingFactor.MEMORY, False, 3, 3),
+        (LimitingFactor.MEMORY, False, None, 4),
+        (LimitingFactor.DROPDOWN, True, 3, 1),
+        (LimitingFactor.NOT_LIMITED, True, 3, 1),
     ],
 )
 def test_csv_export_reruns_memory_truncated_results_without_cap(
     mocker: MockerFixture,
     limiting_factor: LimitingFactor,
     uses_results_backend: bool,
+    query_limit: int | None,
+    expected_count: int,
 ) -> None:
     """
     Stored SQL Lab results cut short by an engine fetch memory cap are
@@ -149,6 +152,7 @@ def test_csv_export_reruns_memory_truncated_results_without_cap(
     query.results_key = "key"
     query.select_sql = None
     query.executed_sql = "SELECT n FROM t LIMIT 4"
+    query.limit = query_limit
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = "bigquery"
     cap_disabled: list[bool] = []
@@ -168,8 +172,13 @@ def test_csv_export_reruns_memory_truncated_results_without_cap(
         assert result["count"] == 1
         query.database.get_df.assert_not_called()
     else:
-        # LIMIT 4 holds the extra probe row, so 3 rows are exported.
-        assert result["count"] == 3
+        # Only a configured query limit adds a probe to the user SQL limit.
+        assert result["count"] == expected_count
+        assert isinstance(result["data"], bytes)
+        assert result["data"].decode().splitlines() == [
+            "n",
+            *[str(n) for n in range(1, expected_count + 1)],
+        ]
         assert cap_disabled == [True]
     assert is_fetch_memory_cap_disabled() is False
 

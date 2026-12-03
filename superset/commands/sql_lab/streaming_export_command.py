@@ -157,7 +157,11 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             limit = script.statements[-1].get_limit_value()
 
         # Adjust limit based on limiting factor
-        if limit is not None and limiting_factor in PADDED_LIMIT_FACTORS:
+        if (
+            limit is not None
+            and self._query.limit is not None
+            and limiting_factor in PADDED_LIMIT_FACTORS
+        ):
             # remove extra row from `increased_limit`
             limit -= 1
 

@@ -151,6 +151,7 @@ class SqlResultExportCommand(BaseCommand):
                 limit = script.statements[-1].get_limit_value()
             if (
                 limit is not None
+                and self._query.limit is not None
                 and self._query.limiting_factor in PADDED_LIMIT_FACTORS
             ):
                 # remove extra row from `increased_limit`
