@@ -6296,7 +6296,14 @@ def test_raise_for_access_dashboard_final_check_never_reads_queries_for_non_gues
 
     sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
-    mocker.patch.object(sm, "can_access", return_value=False)
+    # ``can_samples``/``Datasource`` is the permission ``/datasource/samples``
+    # requires for the chartless drill-to-detail rows; grant only that so the
+    # drill-to-detail branch is reached while every other grant stays denied.
+    mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (perm, view) == ("can_samples", "Datasource"),
+    )
     mocker.patch.object(sm, "can_access_schema", return_value=False)
     mocker.patch.object(sm, "_semantic_layer_grant_allows", return_value=False)
     mocker.patch.object(sm, "is_editor", return_value=False)
@@ -6374,6 +6381,45 @@ def test_raise_for_access_dashboard_final_check_never_reads_queries_for_non_gues
     else:
         dashboard.has_member_datasource.assert_called_once_with(datasource)
     final_check.assert_called_once_with(dashboard)
+
+
+@pytest.mark.parametrize("has_samples_permission", [True, False])
+def test_has_drill_access_chartless_requires_samples_permission(
+    mocker: MockerFixture,
+    app_context: None,
+    has_samples_permission: bool,
+) -> None:
+    """
+    The chartless drill-to-detail branch returns the member datasource's rows
+    only to a principal that also holds ``can_samples`` on ``Datasource`` -- the
+    permission ``/datasource/samples`` enforces for the same data (its
+    ``@has_access_api`` decorator). A dashboard member datasource alone is not
+    sufficient, so the chartless ``/api/v1/chart/data`` path and
+    ``/datasource/samples`` grant this data to exactly the same principals.
+
+    A principal without the permission is refused; one with it keeps working.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    can_access: MagicMock = mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (
+            (perm, view) == ("can_samples", "Datasource") and has_samples_permission
+        ),
+    )
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    datasource: MagicMock = mocker.MagicMock()
+
+    # Chartless drill-to-detail: no slice_id / chart_id, only the dashboard id.
+    form_data: dict[str, Any] = {"dashboardId": _DASHBOARD_ID}
+
+    assert (
+        sm.has_drill_access(form_data, dashboard, datasource) is has_samples_permission
+    )
+    dashboard.has_member_datasource.assert_called_once_with(datasource)
+    can_access.assert_any_call("can_samples", "Datasource")
 
 
 def test_dataset_delete_uses_stored_permission_identity(
