@@ -777,28 +777,45 @@ def _splitting_bound(
 ) -> tuple[date | None, SemanticResult | None]:
     """Choose a ``>=`` bound inside the first bucket that splits its rows.
 
-    With native selection, group the query by the native member to find the
-    first bucket's raw values, bound at the second distinct one, and return the
-    native-leaf result for that bound. Without it, return one unit after the
-    bucket starts and no result.
+    When the query's metrics allow native grouping, group the query by the
+    native member to find the first bucket's raw values, bound at the second
+    distinct one, and return the native-leaf result for that bound. Otherwise,
+    or when the provider refuses a native probe as ``UNSUPPORTED_QUERY``, return
+    one unit after the bucket starts and no result.
     """
     first: date = starts[0]
-    if not catalog.allows_default_grain:
-        bound: date = first + (
-            timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
-        )
-        return (bound if bound < starts[1] else None), None
-    native: DimensionSelection = DimensionSelection(catalog)
-    probe: pa.Table = view.get_table(
-        replace(
-            query,
-            dimensions=[
-                native if selection is target else selection
-                for selection in query.dimensions
-            ],
-            order=None,
-        )
-    ).results
+    fallback: date = first + (
+        timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
+    )
+    unprobed: tuple[date | None, None] = (
+        fallback if fallback < starts[1] else None,
+        None,
+    )
+    context: Dimension | None = next(
+        (
+            dimension
+            for dimension in view.get_compatible_dimensions(set(query.metrics), set())
+            if dimension.name == target.name
+        ),
+        None,
+    )
+    if context is None or not context.allows_default_grain:
+        return unprobed
+    try:
+        probe: pa.Table = view.get_table(
+            replace(
+                query,
+                dimensions=[
+                    DimensionSelection(context) if selection is target else selection
+                    for selection in query.dimensions
+                ],
+                order=None,
+            )
+        ).results
+    except SemanticQueryRejectedError as error:
+        if error.code != SemanticQueryErrorCode.UNSUPPORTED_QUERY:
+            raise
+        return unprobed
     raw: list[date] = sorted(
         {
             value
@@ -811,11 +828,19 @@ def _splitting_bound(
         "native values, so a bound inside it can split its rows"
     )
     leaf: Filter = Filter(
-        PredicateType.WHERE, native, Operator.GREATER_THAN_OR_EQUAL, raw[1]
+        PredicateType.WHERE,
+        DimensionSelection(catalog),
+        Operator.GREATER_THAN_OR_EQUAL,
+        raw[1],
     )
-    return raw[1], view.get_table(
-        replace(query, filters={*(query.filters or set()), leaf})
-    )
+    try:
+        return raw[1], view.get_table(
+            replace(query, filters={*(query.filters or set()), leaf})
+        )
+    except SemanticQueryRejectedError as error:
+        if error.code != SemanticQueryErrorCode.UNSUPPORTED_QUERY:
+            raise
+        return unprobed
 
 
 def _catalog(view: SemanticView) -> _Catalog:
