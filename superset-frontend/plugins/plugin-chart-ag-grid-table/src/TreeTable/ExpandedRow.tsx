@@ -238,7 +238,7 @@ function ExpandedArea({
         : t('No %s', childrenName),
       '',
       '',
-      entry.noChildrenInBatch
+      context?.depthsWithoutChildren?.has(path.length)
         ? t(
             'None of the %(parents)s on this page has %(children)s. Check the "Linked to %(parent)s by" column of the %(children)s level.',
             {

@@ -67,6 +67,8 @@ export interface TreeTableContextValue {
    * keeps its header in view. Without it, child tables grow to fit.
    */
   childGridMaxHeight?: number;
+  /** Parent path lengths where no answered parent has a child. */
+  depthsWithoutChildren?: Set<number>;
 }
 
 /** The grid context of a child table: its parent row's path and height reporter. */

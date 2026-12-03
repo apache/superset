@@ -18,7 +18,13 @@
  */
 import { GenericDataType } from '@apache-superset/core/common';
 import { DataRecord, DataRecordValue } from '@superset-ui/core';
-import { appendMore, keyOf, toEntries } from './childrenState';
+import {
+  appendMore,
+  depthsWithoutChildren,
+  keyOf,
+  loadingEntry,
+  toEntries,
+} from './childrenState';
 import { TreeTableQueryResult } from './fetchTreeTableData';
 import { ChildrenEntry, TreeLevel } from './types';
 
@@ -397,38 +403,63 @@ test('a single path with no children is empty: an empty answer is no cut', () =>
   expect(entries.get(JSON.stringify([SALES, PRIYA]))?.status).toBe('empty');
 });
 
-test('a batch where no parent has a child flags every empty entry', () => {
-  const entries = toEntries(
-    answer([], []),
-    { level: 1, paths: [['S1'], ['S2'], ['S3']] },
-    levelsWith(100),
-  );
-  ['S1', 'S2', 'S3'].forEach(id =>
-    expect(entries.get(one(id))).toMatchObject({
-      status: 'empty',
-      noChildrenInBatch: true,
-    }),
-  );
+const batch = (paths: string[][], answered: TreeTableQueryResult[]) =>
+  toEntries(answered, { level: 1, paths }, levelsWith(100));
+
+test('a level where no answered parent has a child is reported', () => {
+  const entries = batch([['S1'], ['S2'], ['S3']], answer([], []));
+  expect(depthsWithoutChildren(entries)).toEqual(new Set([1]));
 });
 
-test('an empty parent beside one with children is a normal empty entry', () => {
+test('an empty parent beside one with children is not reported', () => {
+  const entries = batch([['S1'], ['S2']], answer(rowsOf('S1', 2), [['S1', 2]]));
+  expect(entries.get(one('S2'))?.status).toBe('empty');
+  expect(depthsWithoutChildren(entries).size).toBe(0);
+});
+
+test('a single empty parent is not reported: one parent proves nothing', () => {
+  expect(depthsWithoutChildren(batch([['S1']], answer([], []))).size).toBe(0);
+});
+
+test('empty parents under the child date filter are not reported', () => {
   const entries = toEntries(
-    answer(rowsOf('S1', 2), [['S1', 2]]),
+    answer([], []),
     { level: 1, paths: [['S1'], ['S2']] },
     levelsWith(100),
+    true,
   );
-  expect(entries.get(one('S2'))?.status).toBe('empty');
-  expect(entries.get(one('S2'))).not.toHaveProperty('noChildrenInBatch');
+  expect(depthsWithoutChildren(entries).size).toBe(0);
 });
 
-test('a single empty parent is not flagged: one parent proves nothing', () => {
-  const entries = toEntries(
-    answer([], []),
-    { level: 1, paths: [['S1']] },
-    levelsWith(100),
+test('a parent with children in a later batch keeps the earlier empty batch unreported', () => {
+  const steps = Array.from({ length: 1001 }, (_, index) => ['S1', `T${index}`]);
+  const entries = new Map<string, ChildrenEntry>(
+    steps
+      .slice(0, 1000)
+      .map(path => [
+        JSON.stringify(path),
+        { ...loadingEntry, status: 'empty' },
+      ]),
   );
-  expect(entries.get(one('S1'))?.status).toBe('empty');
-  expect(entries.get(one('S1'))).not.toHaveProperty('noChildrenInBatch');
+  entries.set(JSON.stringify(steps[1000]), loadingEntry);
+  expect(depthsWithoutChildren(entries).size).toBe(0);
+  entries.set(JSON.stringify(steps[1000]), {
+    ...loadingEntry,
+    status: 'loaded',
+    rows: [{ event_id: 'E1' }],
+    total: 1,
+  });
+  expect(depthsWithoutChildren(entries).size).toBe(0);
+});
+
+test('each depth is judged on its own parents', () => {
+  const entries = new Map<string, ChildrenEntry>([
+    [one('S1'), { ...loadingEntry, status: 'loaded', rows: [{}], total: 1 }],
+    [one('S2'), { ...loadingEntry, status: 'empty' }],
+    [JSON.stringify(['S1', 'T1']), { ...loadingEntry, status: 'empty' }],
+    [JSON.stringify(['S1', 'T2']), { ...loadingEntry, status: 'empty' }],
+  ]);
+  expect(depthsWithoutChildren(entries)).toEqual(new Set([2]));
 });
 
 test('short rows across many paths need repair, never a false empty', () => {

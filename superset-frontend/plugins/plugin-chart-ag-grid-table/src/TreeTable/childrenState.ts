@@ -78,11 +78,6 @@ export function toEntries(
     if (key !== undefined) totals.set(key, Number(row[label] ?? 0));
   });
   const countsCut = countRows.length >= countsRowLimit(levels, request);
-  const noChildrenInBatch =
-    request.paths.length > 1 &&
-    countRows.length === 0 &&
-    groups.size === 0 &&
-    !countsCut;
   const ambiguous: string[][] = [];
   const colnames = rowsResult?.colnames ?? [];
   const coltypes = rowsResult?.coltypes ?? [];
@@ -113,10 +108,31 @@ export function toEntries(
       total,
       colnames,
       coltypes,
-      ...(noChildrenInBatch && { noChildrenInBatch }),
     });
   });
   return Object.assign(entries, { ambiguous });
+}
+
+/**
+ * The depths (parent path lengths) where at least two parents have answered
+ * and none has a child, which suggests a wrong link column. A depth with any
+ * child, a pending or failed answer, or the child date filter is left out.
+ */
+export function depthsWithoutChildren(
+  entries: Map<string, ChildrenEntry>,
+): Set<number> {
+  const counts = new Map<number, number>();
+  const excluded = new Set<number>();
+  entries.forEach((entry, key) => {
+    const depth = (JSON.parse(key) as string[]).length;
+    if (entry.status !== 'empty' || entry.inRange) excluded.add(depth);
+    else counts.set(depth, (counts.get(depth) ?? 0) + 1);
+  });
+  return new Set(
+    [...counts]
+      .filter(([depth, count]) => count > 1 && !excluded.has(depth))
+      .map(([depth]) => depth),
+  );
 }
 
 /** Append a Load more answer to the entry's rows, in order, and clear `more`. */

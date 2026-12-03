@@ -42,7 +42,7 @@ import useParentColDefs, { ParentGridContext } from './useParentColDefs';
 import { defaultSort } from './levelsToMirrors';
 import useColumnSort from './useColumnSort';
 import buildColumns from './columns';
-import { keyOf } from './childrenState';
+import { depthsWithoutChildren, keyOf } from './childrenState';
 import ExpandedRow, { AreaStatusContext } from './ExpandedRow';
 import {
   CHILD_GRID_MIN_HEIGHT,
@@ -589,6 +589,7 @@ function ConfiguredTreeTableChart({
     gridHeight - CHILD_GRID_RESERVE,
     CHILD_GRID_MIN_HEIGHT,
   );
+  const emptyDepths = useMemo(() => depthsWithoutChildren(entries), [entries]);
   const treeTableContext = useMemo<TreeTableContextValue>(
     () => ({
       levels,
@@ -608,6 +609,7 @@ function ConfiguredTreeTableChart({
       areaHeights,
       keepsFocus,
       childGridMaxHeight,
+      depthsWithoutChildren: emptyDepths,
     }),
     [
       levels,
@@ -627,6 +629,7 @@ function ConfiguredTreeTableChart({
       areaHeights,
       keepsFocus,
       childGridMaxHeight,
+      emptyDepths,
     ],
   );
   const isActiveFilterValue = useCallback(
