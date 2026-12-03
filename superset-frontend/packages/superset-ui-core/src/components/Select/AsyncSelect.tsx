@@ -51,6 +51,7 @@ import { Constants, Icons } from '@superset-ui/core/components';
 import {
   getValue,
   hasOption,
+  hasSingleValueChanged,
   isLabeledValue,
   isNewOption,
   sortSelectedFirstHelper,
@@ -58,6 +59,8 @@ import {
   sortComparatorForNoSearchHelper,
   getSuffixIcon,
   dropDownRenderHelper,
+  countPopupRows,
+  getPopupPlacement,
   handleFilterOptionHelper,
   makeQuoteAwareTokenizer,
   mapOptions,
@@ -161,15 +164,18 @@ const AsyncSelect = forwardRef(
     const isSingleMode = mode === 'single';
     // AntdThemeProvider can supply a context-aware container (e.g. chart
     // fullscreen); an explicit callback below would otherwise shadow it.
-    const { getPopupContainer: configGetPopupContainer } = useContext(
-      ConfigProvider.ConfigContext,
-    );
+    const { getPopupContainer: configGetPopupContainer, direction } =
+      useContext(ConfigProvider.ConfigContext);
     const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
     const [isLoading, setIsLoading] = useState(loading);
     const [error, setError] = useState('');
     const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+    const [popupPlacement, setPopupPlacement] = useState<
+      'topLeft' | 'topRight'
+    >();
+    const selectContainerRef = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(0);
     const [totalCount, setTotalCount] = useState(0);
     const [loadingEnabled, setLoadingEnabled] = useState(!lazyLoading);
@@ -695,6 +701,19 @@ const AsyncSelect = forwardRef(
 
     const handleOnDropdownVisibleChange = (isDropdownVisible: boolean) => {
       setIsDropdownVisible(isDropdownVisible);
+      if (isDropdownVisible) {
+        // Inside a modal, open upward if the popup would cover the footer.
+        // Options load only after opening; size for a full page until then.
+        setPopupPlacement(
+          getPopupPlacement(
+            selectContainerRef.current,
+            fullSelectOptions.length
+              ? countPopupRows(fullSelectOptions, helperText)
+              : pageSize,
+            direction,
+          ),
+        );
+      }
 
       // loading is enabled when dropdown is open,
       // disabled when dropdown is closed
@@ -899,8 +918,15 @@ const AsyncSelect = forwardRef(
       const pastedText = e.clipboardData.getData('text');
       if (isSingleMode) {
         const value = await getPastedTextValue(pastedText);
-        if (value) {
+        if (value !== undefined) {
+          const valueChanged = hasSingleValueChanged(
+            value,
+            selectValueRef.current as RawValue | AntdLabeledValue,
+          );
           setSelectValue(value);
+          if (valueChanged) {
+            fireOnChange();
+          }
         }
       } else {
         // Superset's prop is the array form; antd receives the function form
@@ -911,16 +937,21 @@ const AsyncSelect = forwardRef(
         const values = (
           await Promise.all(array.map(item => getPastedTextValue(item)))
         ).filter(item => item !== undefined) as AntdLabeledValue[];
-        setSelectValue(previous => [
-          ...((previous || []) as AntdLabeledValue[]),
-          ...values.filter(value => !hasOption(value.value, previous)),
-        ]);
+        const newValues = values.filter(
+          value => !hasOption(value.value, selectValueRef.current),
+        );
+        if (newValues.length > 0) {
+          setSelectValue(previous => [
+            ...((previous || []) as AntdLabeledValue[]),
+            ...newValues.filter(value => !hasOption(value.value, previous)),
+          ]);
+          fireOnChange();
+        }
       }
-      fireOnChange();
     };
 
     return (
-      <StyledContainer headerPosition={headerPosition}>
+      <StyledContainer ref={selectContainerRef} headerPosition={headerPosition}>
         {header && (
           <StyledHeader headerPosition={headerPosition}>{header}</StyledHeader>
         )}
@@ -936,6 +967,7 @@ const AsyncSelect = forwardRef(
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
+          placement={popupPlacement}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.
