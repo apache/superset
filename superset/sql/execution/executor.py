@@ -168,13 +168,8 @@ def _check_regenerated_blocks(
             reparsed = SQLScript(block, engine=engine)
         except SupersetParseError:
             if tolerate_parse_errors:
-                # Mirror `_has_executable_statements`: the engine is the
-                # authority on operator mutator output.
                 continue
-            # Otherwise the block was regenerated from an already parsed
-            # script, so a re-parse failure means the executed text cannot be
-            # verified against the gate; fail closed. Surface it as the parse
-            # error it is, rather than a misleading "DML not allowed".
+            # Text we regenerated ourselves must re-parse; fail closed.
             raise
         regenerated_mutation_count += reparsed.mutation_count()
     if regenerated_mutation_count > validated_mutation_count:
@@ -238,7 +233,9 @@ def build_statement_blocks(
     blocks_hold_raw_mutator_output = False
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
-            blocks_hold_raw_mutator_output = True
+            # With no mutator configured the blocks are only our own
+            # regenerated text, which must re-parse.
+            blocks_hold_raw_mutator_output = bool(app.config["SQL_QUERY_MUTATOR"])
             # These engines never actually execute statements individually, so
             # the per-block mutation call at execution time (whose `is_split` is
             # always `False` here) would never fire. Mutate each statement here,
@@ -722,11 +719,7 @@ class SQLExecutor:
             has_mutation = transformed_script.has_mutation()
             final_sql = transformed_script.format()
 
-            # 3b. Re-check the regenerated text that is actually executed. This
-            # path runs the regenerated statements directly, without going
-            # through `build_statement_blocks`, so apply the same executed-text
-            # re-check here: regenerating a validated statement can surface a
-            # mutating statement the gate never saw.
+            # 3b. Re-check the regenerated text that is actually executed.
             self._reject_added_mutations(transformed_script, final_sql)
 
             # DRY RUN: Return transformed SQL without execution
@@ -911,11 +904,8 @@ class SQLExecutor:
 
         # 3. Get mutation status and format SQL
         has_mutation = transformed_script.has_mutation()
-        # How many mutating statements the gate above validated. The worker
-        # re-parses `final_sql` (the regenerated text), so a statement that
-        # `format()` surfaces would already be in its baseline and sail
-        # through. Carry the gate's count onto the task so the worker's
-        # executed-text re-check compares against what was actually validated.
+        # The worker re-parses the regenerated `final_sql`, so carry the count
+        # the gate validated (see `build_statement_blocks`).
         validated_mutation_count = transformed_script.mutation_count()
         final_sql = transformed_script.format()
 
@@ -1035,19 +1025,9 @@ class SQLExecutor:
         self, transformed_script: SQLScript, final_sql: str
     ) -> None:
         """
-        Re-check the regenerated text this path executes against the gate.
-
-        The sync ``execute`` path runs the regenerated SQL (``final_sql``)
-        directly rather than through ``build_statement_blocks``, so mirror that
-        function's executed-text re-check here: regenerating a validated
-        statement can turn it into text that re-parses into extra statements
-        (e.g. a collapsed doubled quote re-opening a literal). No-op when the
-        database allows DML.
-
-        The SQL mutator is applied once, at execution time, so it is not
-        re-invoked here; the check runs on the regenerated text. ``final_sql``
-        is the whole regenerated script, so re-parsing it is equivalent to
-        re-parsing the per-statement blocks the engine runs.
+        Apply ``build_statement_blocks``' executed-text re-check to the sync
+        path, which runs the regenerated SQL without building blocks. No-op when
+        the database allows DML.
 
         :param transformed_script: the gate-validated script, before regeneration
         :param final_sql: the regenerated text that will be executed
@@ -1869,9 +1849,7 @@ class SQLExecutor:
 
         :param query: Query model instance
         :param rendered_sql: Rendered SQL to execute
-        :param validated_mutation_count: the gate's pre-regeneration baseline,
-            carried to the worker for the executed-text re-check (see
-            ``execute_async`` and ``build_statement_blocks``)
+        :param validated_mutation_count: see ``build_statement_blocks``
         :raises: Re-raises any exception after marking query as failed
         """
         from superset.sql.execution.celery_task import execute_sql_task

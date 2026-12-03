@@ -170,9 +170,7 @@ def _prepare_statement_blocks(
     (``sql_lab``) and async (this module) SQL Lab paths apply
     ``SQL_QUERY_MUTATOR``/``MUTATE_AFTER_SPLIT`` identically.
 
-    ``rendered_query`` is already-regenerated text, so ``validated_mutation_count``
-    carries the gate's pre-regeneration baseline for the executed-text re-check
-    (see ``build_statement_blocks``).
+    ``validated_mutation_count``: see ``build_statement_blocks``.
     """
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
     return build_statement_blocks(
@@ -442,10 +440,8 @@ def execute_sql_task(
     :param rendered_query: Pre-rendered SQL query to execute
     :param username: Username for context override
     :param start_time: Query start time for timing metrics
-    :param validated_mutation_count: the gate's pre-regeneration baseline for
-        the executed-text re-check (see ``build_statement_blocks``). ``None`` for
-        tasks enqueued before this argument existed, falling back to the
-        re-parsed count.
+    :param validated_mutation_count: see ``build_statement_blocks``; ``None``
+        for tasks enqueued before this argument existed.
     :returns: Query result payload or None
     """
     with app.test_request_context():
@@ -608,8 +604,7 @@ def _execute_sql_statements(
     """
     Execute SQL statements and store results.
 
-    :param validated_mutation_count: the gate's pre-regeneration baseline for
-        the executed-text re-check (see ``build_statement_blocks``)
+    :param validated_mutation_count: see ``build_statement_blocks``
     :param on_results_key: called with the key of results stored in the results
         backend, before any metadata read or write that can fail
     """
