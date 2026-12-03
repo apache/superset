@@ -78,6 +78,7 @@ export interface UseDownloadMenuItemsProps {
   userCanExport?: boolean;
   canExportImage?: boolean;
   editMode?: boolean;
+  onExportDashboardData?: () => void;
 }
 
 export const useDownloadMenuItems = (
@@ -480,6 +481,12 @@ export const useDownloadMenuItems = (
   const xlsxExportLabel = (mode: 'data' | 'images', text: string) =>
     exportingXlsx === mode ? t('Preparing export…') : text;
 
+  const dataExportMenuItem: MenuItem = {
+    key: 'export-dashboard-data',
+    label: t('Export Dashboard Data'),
+    onClick: props.onExportDashboardData,
+  };
+
   const exportMenuItems: MenuItem[] = [
     ...(userCanExport
       ? [
@@ -506,6 +513,10 @@ export const useDownloadMenuItems = (
               ]
             : []),
         ]
+      : []),
+    ...(props.onExportDashboardData ? [dataExportMenuItem] : []),
+    ...(props.onExportDashboardData
+      ? [{ type: 'divider' as const, key: 'data-export-divider' }]
       : []),
     // Bundle exports are refused for sessions without a user id.
     ...(!isGuestSession

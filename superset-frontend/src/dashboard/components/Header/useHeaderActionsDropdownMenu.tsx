@@ -81,10 +81,13 @@ export const useHeaderActionsMenu = ({
   ReactElement,
   boolean,
   Dispatch<SetStateAction<boolean>>,
+  boolean,
+  Dispatch<SetStateAction<boolean>>,
 ] => {
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const dispatch = useDispatch();
   const { canExportImage } = usePermissions();
+  const [showExportModal, setShowExportModal] = useState(false);
   const history = useHistory();
   const location = useLocation();
   const directPathToChild = useSelector(
@@ -194,6 +197,11 @@ export const useHeaderActionsMenu = ({
     addDangerToast,
   });
 
+  const handleExportDashboardData = useCallback(() => {
+    setShowExportModal(true);
+    setIsDropdownVisible(false);
+  }, []);
+
   const downloadMenuItem = useDownloadMenuItems({
     pdfMenuItemTitle: t('Export to PDF'),
     imageMenuItemTitle: t('Download as Image'),
@@ -205,6 +213,7 @@ export const useHeaderActionsMenu = ({
     userCanExport,
     canExportImage,
     editMode,
+    onExportDashboardData: handleExportDashboardData,
   });
 
   const reportMenuItem = useHeaderReportMenuItems({
@@ -458,5 +467,11 @@ export const useHeaderActionsMenu = ({
     userCanShare,
   ]);
 
-  return [menu, isDropdownVisible, setIsDropdownVisible];
+  return [
+    menu,
+    isDropdownVisible,
+    setIsDropdownVisible,
+    showExportModal,
+    setShowExportModal,
+  ];
 };
