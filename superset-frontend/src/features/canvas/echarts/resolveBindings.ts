@@ -54,19 +54,17 @@ const FUNCTION_ONLY_KEYS = new Set(['labelLayout']);
 const URL_KEYS = new Set(['link', 'sublink']);
 // JavaScript source in a TEMPLATE_KEYS string: ECharts would draw it as text.
 const JAVASCRIPT_FUNCTION =
-  /^\s*(?:async\s+)?(?:function\b\s*[\w$]*\s*\(|(?:\([^)]*\)|[\w$]+)\s*=>)/;
+  /^\s*(?:async\s+)?(?:function\b\s*[^\s(]*\s*\(|(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>)/;
 const FUNCTION_ALTERNATIVES =
   'use {"$template": "<Handlebars>"} where ECharts takes a formatter, a $bind marker for a value from the query, or an ECharts template string such as \'{c} USD\'';
 // Elsewhere a string may be prose ("2023 => 2024"), so only a whole function
 // counts: one with a braced body, or an arrow whose body is braced or uses its
 // parameters. Mirrors `javascript_functions` on the server.
 const WHOLE_FUNCTION =
-  /^\s*(?:async\s+)?function\b\s*[\w$]*\s*\([^)]*\)\s*\{[\s\S]*\}\s*$/;
+  /^\s*(?:async\s+)?function\b\s*[^\s(]*\s*\([^)]*\)\s*\{[\s\S]*\}\s*$/;
 const ARROW_FUNCTION =
-  /^\s*(?:async\s+)?(?:\(([^)]*)\)|([\w$]+))\s*=>\s*([\s\S]+)$/;
-
-const escapeRegExp = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /^\s*(?:async\s+)?(?:\(([^)]*)\)|([A-Za-z0-9_$]+))\s*=>\s*([\s\S]+)$/;
+const IDENTIFIER = /[A-Za-z0-9_$]+/g;
 
 function isFunctionSource(text: string): boolean {
   if (WHOLE_FUNCTION.test(text)) return true;
@@ -75,24 +73,11 @@ function isFunctionSource(text: string): boolean {
   const [, list, single, rawBody] = arrow;
   const body = rawBody.trim();
   if (body.startsWith('{') && body.endsWith('}')) return true;
-  const params =
-    single !== undefined
-      ? [single]
-      : list
-          .split(',')
-          .filter(name => name.trim())
-          .map(name =>
-            name
-              .split('=')[0]
-              .trim()
-              .replace(/^[\s.{}[\]]+|[\s.{}[\]]+$/g, ''),
-          );
-  if (single === undefined && params.length === 0) return true;
-  return params.some(
-    name =>
-      name !== '' &&
-      new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(body),
-  );
+  const names = new Set(body.match(IDENTIFIER) ?? []);
+  if (single !== undefined) return names.has(single);
+  // Every name in the list, so destructured and defaulted parameters count.
+  const params = list.match(IDENTIFIER) ?? [];
+  return params.length === 0 || params.some(name => names.has(name));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -169,12 +154,30 @@ function stripUrlKeys(value: unknown): unknown {
   );
 }
 
-function resolveValue(value: unknown, ctx: BindContext): unknown {
-  if (typeof value === 'string' && isFunctionSource(value)) {
-    throw new Error(
-      `${JSON.stringify(value)} is a JavaScript function, which a JSON option cannot carry; ${FUNCTION_ALTERNATIVES}`,
-    );
+// The authored option only, as the server checks it: strings the structured
+// layer adds (metric labels, display names) and query values are data, and a
+// `$template` is Handlebars. A formatter string is left to `resolveValue`,
+// which refuses any that starts like a function.
+function assertNoFunctionSource(value: unknown, key = ''): void {
+  if (typeof value === 'string') {
+    if (!TEMPLATE_KEYS.has(key) && isFunctionSource(value)) {
+      throw new Error(
+        `${JSON.stringify(value)} is a JavaScript function, which a JSON option cannot carry; ${FUNCTION_ALTERNATIVES}`,
+      );
+    }
+    return;
   }
+  if (Array.isArray(value)) {
+    value.forEach(item => assertNoFunctionSource(item));
+    return;
+  }
+  if (!isObject(value) || '$bind' in value || isTemplate(value)) return;
+  Object.entries(value).forEach(([name, item]) =>
+    assertNoFunctionSource(item, name),
+  );
+}
+
+function resolveValue(value: unknown, ctx: BindContext): unknown {
   if (Array.isArray(value)) return value.map(item => resolveValue(item, ctx));
   if (!isObject(value)) return value;
   if ('$bind' in value) {
@@ -252,12 +255,15 @@ const withTooltip = (
 /**
  * An ECharts option with its `$bind` markers replaced by query results or
  * theme tokens. Tooltips render as rich text rather than HTML, so strings in
- * the option can't inject markup into viewers' pages.
+ * the option can't inject markup into viewers' pages. `authored` is the
+ * option as written, when `option` has had series added to it.
  */
 export function resolveOption(
   option: Record<string, unknown>,
   ctx: BindContext,
+  authored: Record<string, unknown> = option,
 ): Record<string, unknown> {
+  assertNoFunctionSource(authored);
   const resolved = forceRichText(resolveValue(option, ctx)) as Record<
     string,
     unknown
