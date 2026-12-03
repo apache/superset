@@ -24,7 +24,7 @@ under the License.
 
 # File Upload Formats
 
-The database upload API exposes a catalog of built-in formats through
+The database upload API exposes a catalog of available formats through
 `GET /api/v1/database/upload_formats/`. The endpoint requires `can_upload` on
 `Database`, the same permission used for file metadata inspection and uploads.
 
@@ -52,6 +52,41 @@ clients should not offer it for file selection. Configuration is evaluated for
 each request. The catalog does not grant access to a destination database or
 schema; existing destination upload checks still apply.
 
-The built-in formats are available independently of `ENABLE_EXTENSIONS`.
-This catalog does not introduce a public extension registration API or change
-the upload interface's menus. External importer registration is separate work.
+## Adding an importer
+
+In an installed extension's backend entrypoint, expose a sequence named
+`file_importers` containing instances of
+`superset_core.extensions.file_importers.ExtensionFileImporter`:
+
+```python
+from .importer import MyFileImporter
+
+file_importers = (MyFileImporter(),)
+```
+
+Enable `ENABLE_EXTENSIONS` and load the bundle using the
+[extension deployment configuration](../deployment.md). Restart Superset to
+load the importer. Built-in formats are available independently of the feature
+flag.
+
+Each importer declares an `id`, a display `name`, and `extensions` (a
+frozenset of suffixes without leading dots). Use a stable ID, ideally prefixed
+with the extension's ID, such as `acme.sqlite`. Duplicate IDs are rejected.
+An operator must add the extension's suffixes to `ALLOWED_EXTENSIONS` while
+retaining any built-in suffixes they want to allow.
+
+- `list_sources(file)` returns a list of objects with an `id` and `name`.
+  Use unique, nonempty IDs within each file. For a single-source format, return
+  a list containing one source.
+- `read_source(file, source_id)` returns one pandas DataFrame. Superset
+  validates the source against the file before calling this method and rewinds
+  the stream. Both methods borrow the stream and must leave it open. Keep
+  request data local to each call because the importer is shared. Raise
+  `FileImportError` for unreadable content.
+
+Send the extension's ID as `type` in the metadata request. Its response
+contains `result.sources`, for example
+`[{"id": "orders", "name": "Orders"}]`. Send the file again to the upload
+endpoint with one of those IDs as `source_id`, along with the destination
+`table_name`. Superset writes the DataFrame and registers the dataset using
+the shared upload pipeline. Extension formats can be used through the API.
