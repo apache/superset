@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_mock import MockerFixture
@@ -179,3 +179,17 @@ def test_an_unknown_format_is_rejected(
 
     assert response.status_code == 400
     queued.assert_not_called()
+
+
+def test_a_deployment_requiring_a_download_reason_refuses_without_one(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """The same gate /export/ beside it applies."""
+    from flask import current_app
+
+    with patch.dict(current_app.config, {"REQUIRE_DOWNLOAD_REASON": True}):
+        refused = client.post(URL)
+        allowed = client.post(f"{URL}?download_reason=quarterly+audit")
+
+    assert refused.status_code == 400
+    assert allowed.status_code == 202

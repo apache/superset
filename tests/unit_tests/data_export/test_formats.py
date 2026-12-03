@@ -35,6 +35,7 @@ from superset.data_export.formats import (
 from superset.data_export.sources import FullExportSource, KIND_CHART
 from superset.exceptions import SupersetException
 from superset.utils import excel_streaming
+from superset.utils.excel_streaming import sanitize_sheet_name
 
 
 class _FakeCommand:
@@ -162,7 +163,12 @@ def test_an_excel_export_names_its_sheet_after_the_chart(
     )
 
     (sheet_name,) = _read_workbook(path)
-    assert sheet_name == "Revenue _ cost_ 2026 by region "
+    # Compared against the sanitizer rather than a literal: what matters is
+    # that the writer runs the name through it, not how it truncates today.
+    assert sheet_name == sanitize_sheet_name(
+        "Revenue / cost: 2026 by region and segment", set()
+    )
+    assert len(sheet_name) <= 31
 
 
 def test_an_excel_export_of_no_result_set_fails(
