@@ -54,17 +54,19 @@ _FUNCTION_KEYS = frozenset({"formatter", "valueFormatter"})
 # JavaScript source rather than a template: `function (p) {...}` or an arrow
 # function. ECharts template strings (`{c} USD`) don't match.
 _JAVASCRIPT_FUNCTION = re.compile(
-    r"^\s*(?:async\s+)?(?:function\b\s*[\w$]*\s*\(|(?:\([^)]*\)|[\w$]+)\s*=>)"
+    r"^\s*(?:async\s+)?(?:function\b\s*[^\s(]*\s*\(|(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>)"
 )
 # Elsewhere a string may be prose (`"2023 => 2024"`, `"function (beta) x"`),
 # so only a whole function counts: one with a braced body, or an arrow whose
 # body is braced or uses its parameters.
 _WHOLE_FUNCTION = re.compile(
-    r"^\s*(?:async\s+)?function\b\s*[\w$]*\s*\([^)]*\)\s*\{[\s\S]*\}\s*$"
+    r"^\s*(?:async\s+)?function\b\s*[^\s(]*\s*\([^)]*\)\s*\{[\s\S]*\}\s*$"
 )
 _ARROW_FUNCTION = re.compile(
-    r"^\s*(?:async\s+)?(?:\((?P<params>[^)]*)\)|(?P<param>[\w$]+))\s*=>\s*(?P<body>[\s\S]+)$"
+    r"^\s*(?:async\s+)?(?:\((?P<params>[^)]*)\)|(?P<param>[A-Za-z0-9_$]+))\s*=>\s*(?P<body>[\s\S]+)$"
 )
+# JavaScript's `\w` is ASCII, so the server reads a name as the renderer does.
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_$]+")
 FUNCTION_ALTERNATIVES = (
     'use {"$template": "<Handlebars>"} where ECharts takes a formatter, a '
     "$bind marker for a value from the query, or an ECharts template string "
@@ -81,20 +83,10 @@ def _is_function(text: str) -> bool:
     if body.startswith("{") and body.endswith("}"):
         return True
     if arrow["param"] is not None:
-        params = [arrow["param"]]
-    else:
-        params = [
-            name.split("=")[0].strip(" .{}[]")
-            for name in arrow["params"].split(",")
-            if name.strip()
-        ]
-        if not params:
-            return True
-    return any(
-        re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", body)
-        for name in params
-        if name
-    )
+        return arrow["param"] in set(_IDENTIFIER.findall(body))
+    # Every name in the list, so destructured and defaulted parameters count.
+    params = set(_IDENTIFIER.findall(arrow["params"]))
+    return not params or not params.isdisjoint(_IDENTIFIER.findall(body))
 
 
 def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]:
@@ -111,6 +103,9 @@ def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]
             function = _is_function(value)
         return [path] if function else []
     if isinstance(value, dict):
+        # Query values and Handlebars, not JavaScript; the renderer skips them.
+        if "$bind" in value or isinstance(value.get("$template"), str):
+            return []
         return [
             found
             for name, item in value.items()

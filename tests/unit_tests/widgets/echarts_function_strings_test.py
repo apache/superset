@@ -118,3 +118,42 @@ def test_prose_that_looks_like_an_arrow_is_kept_outside_formatters() -> None:
     }
 
     assert javascript_functions(options) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "function λ(p) { return p; }",
+        "({ value: point }) => point",
+        "([first, second], { x = 1 }) => first + x",
+        "(\tv) => v",
+        "(a, b) =>\n  a - b",
+    ],
+)
+def test_unusual_parameter_lists_still_read_as_functions(source: str) -> None:
+    assert javascript_functions({"series": [{"symbolSize": source}]}) == [
+        "series[0].symbolSize"
+    ]
+
+
+def test_a_template_or_bind_holding_an_arrow_is_not_a_function() -> None:
+    options = {
+        "tooltip": {"valueFormatter": {"$template": "Change => {{value}}"}},
+        "series": [
+            {
+                "data": {"$bind": {"source": "records", "fields": {"x": "p => p"}}},
+                "label": {"formatter": {"$template": "x => {{name}}"}},
+            }
+        ],
+    }
+
+    assert javascript_functions(options) == []
+    assert registry["echarts"].validate_control_values(props(options)) == []
+
+
+def test_a_long_parameter_list_is_checked_without_a_scan_per_name() -> None:
+    names = ", ".join(f"p{index}" for index in range(20_000))
+    body = " ".join(["q"] * 20_000)
+
+    assert javascript_functions({"a": f"({names}) => {body}"}) == []
+    assert javascript_functions({"a": f"({names}) => p19999 + {body}"}) == ["a"]
