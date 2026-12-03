@@ -1111,13 +1111,41 @@ test('the filter picker gets the global limits, the datasets of its charts and t
   });
 });
 
-test('the filter picker gets no limits while they load, or with the flag off', () => {
+test('a reload of the same limits keeps the last loaded ones for the filter picker', () => {
   expect(
     selectFilterTimeRangeLimits(
       limitsState({
         timeRangeLimits: {
           ...limitsState().timeRangeLimits,
           status: 'loading',
+          request: 2,
+        },
+      }),
+      [1],
+    ),
+  ).toEqual(selectFilterTimeRangeLimits(limitsState(), [1]));
+});
+
+test('the filter picker gets no limits on the first load, after a failed load, or with the flag off', () => {
+  expect(
+    selectFilterTimeRangeLimits(
+      limitsState({
+        timeRangeLimits: {
+          ...limitsState().timeRangeLimits,
+          status: 'loading',
+          payload: null,
+        },
+      }),
+      [1],
+    ),
+  ).toBeUndefined();
+  expect(
+    selectFilterTimeRangeLimits(
+      limitsState({
+        timeRangeLimits: {
+          ...limitsState().timeRangeLimits,
+          status: 'failed',
+          payload: null,
         },
       }),
       [1],

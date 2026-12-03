@@ -343,14 +343,20 @@ const datasetIdOfChart = (state: RootState, chartId: number) => {
 /**
  * The limits a Time Range filter's picker checks against: the global policy,
  * the datasets of the charts in its scope that set a policy, the dashboard
- * policy. `undefined` unless the limits are on.
+ * policy. `undefined` unless the limits are on. A reload of the same
+ * dashboard's limits keeps the last loaded ones, so an open picker isn't
+ * re-rendered without them; Apply filters stays blocked while it runs.
  */
 export const selectFilterTimeRangeLimits = (
   state: RootState,
   chartsInScope: number[] | undefined,
 ): TimeRangeLimits | undefined => {
   const { payload, dashboardId } = state.timeRangeLimits ?? {};
-  if (selectTimeRangeLimitsMode(state) !== 'on' || !payload) {
+  const mode = selectTimeRangeLimitsMode(state);
+  const reloading =
+    mode === 'loading' &&
+    chartHoldMode({ ...state.timeRangeLimits, status: 'loaded' }) === 'on';
+  if ((mode !== 'on' && !reloading) || !payload) {
     return undefined;
   }
   const datasetIds = chartsInScope

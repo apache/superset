@@ -217,7 +217,6 @@ const FilterValue: FC<FilterValueProps> = ({
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
   const isTimeRangeFilter = filterType === 'filter_time';
   const limitsMode = useTimeRangeLimitsMode();
-  const limitsLoading = limitsMode === 'loading' && isTimeRangeFilter;
   const canHoldRequest =
     isFeatureEnabled(FeatureFlag.TimeRangeLimits) &&
     !isCustomization &&
@@ -226,6 +225,8 @@ const FilterValue: FC<FilterValueProps> = ({
     filterType,
     isCustomization ? undefined : filter.chartsInScope,
   );
+  const limitsLoading =
+    limitsMode === 'loading' && isTimeRangeFilter && !timeRangeLimits;
   const serverMark = useServerMarks()[id];
   const held =
     useOptionQueryHeld() &&

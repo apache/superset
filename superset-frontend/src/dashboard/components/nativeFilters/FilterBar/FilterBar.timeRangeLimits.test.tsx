@@ -23,6 +23,7 @@ import {
   render,
   screen,
   userEvent,
+  within,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import rison from 'rison';
@@ -38,7 +39,10 @@ import {
 import fetchMock from 'fetch-mock';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { LIMITS_FAILED_TEXT_ID } from 'src/dashboard/components/DashboardBuilder/TimeRangeLimitsAlert';
-import { TIME_RANGE_LIMITS_LOADED } from 'src/dashboard/actions/timeRangeLimits';
+import {
+  TIME_RANGE_LIMITS_LOADED,
+  fetchTimeRangeLimits,
+} from 'src/dashboard/actions/timeRangeLimits';
 import * as dataMaskActions from 'src/dataMask/actions';
 import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
@@ -841,6 +845,66 @@ test('flag off: Apply filters records nothing', async () => {
 
     expect(store.getState().timeRangeLimits.userApply).toBeUndefined();
   } finally {
+    teardownLimits();
+  }
+});
+
+test('limits reloaded unchanged while the picker is open: focus stays in the picker', async () => {
+  const CUSTOM_WEEK = '2026-10-23T00:00:00 : 2026-10-30T00:00:00';
+  setupLimits();
+  getExtensionsRegistry().set('filter.dateFilterControl', undefined);
+  TIME_SERVER[CUSTOM_WEEK] = ['2026-10-23T00:00:00', '2026-10-30T00:00:00'];
+  let answer: (payload: object) => void = () => {};
+  fetchMock.get(
+    'glob:*/api/v1/dashboard/1/time_range_limits/*',
+    () =>
+      new Promise(resolve => {
+        answer = resolve;
+      }),
+    { name: 'limits' },
+  );
+  try {
+    const store = renderLimitsBar(timeRangeState({ value: CUSTOM_WEEK }));
+    const loaded = store.getState().timeRangeLimits.payload;
+    await until(() =>
+      expect(screen.getByTestId('time-range-trigger')).toBeInTheDocument(),
+    );
+    await userEvent.click(
+      within(screen.getByTestId('time-range-trigger')).getByRole('button'),
+    );
+    await until(() =>
+      expect(
+        screen.getByRole('combobox', { name: /^Start \(inclusive\)/ }),
+      ).toBeInTheDocument(),
+    );
+    act(() => {
+      screen.getByRole('combobox', { name: /^Start \(inclusive\)/ }).focus();
+    });
+    const popover = document.querySelector('.time-range-popover')!;
+    expect(popover).toContainElement(document.activeElement as HTMLElement);
+
+    let reload: Promise<void> = Promise.resolve();
+    act(() => {
+      reload = (
+        store.dispatch as unknown as (
+          thunk: ReturnType<typeof fetchTimeRangeLimits>,
+        ) => Promise<void>
+      )(fetchTimeRangeLimits(1));
+    });
+    expect(store.getState().timeRangeLimits.status).toBe('loading');
+    await until(() =>
+      expect(fetchMock.callHistory.called('limits')).toBe(true),
+    );
+    await act(async () => {
+      answer({ result: loaded });
+      await reload;
+    });
+
+    expect(store.getState().timeRangeLimits.status).toBe('loaded');
+    expect(popover).toContainElement(document.activeElement as HTMLElement);
+  } finally {
+    delete TIME_SERVER[CUSTOM_WEEK];
+    fetchMock.removeRoute('limits');
     teardownLimits();
   }
 });
