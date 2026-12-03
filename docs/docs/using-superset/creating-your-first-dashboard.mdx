@@ -667,8 +667,12 @@ select optional shortest and longest intervals from `DASHBOARD_AUTO_REFRESH_INTE
 When `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` is positive, both bounds
 must meet that minimum when you change a policy that allows auto-refresh. The
 default refresh frequency must also meet it when you change the policy or the
-default, even when both bounds are “No limit”. Saves that leave a saved default
-alone still work.
+default, even when both bounds are “No limit”. A saved positive default below the
+minimum, for example from before the administrator raised it, blocks every save
+until the default is “Don't refresh” or at least the minimum, and viewers never
+run it: under a policy, intervals below the minimum aren't offered and such a
+default doesn't run, in embedded dashboards too. The saved value itself is not
+changed. Dashboards without a policy keep the existing behavior.
 The limit is read in seconds, with values of at least 1000 that are divisible
 by 1000 interpreted as milliseconds. You can save unrelated dashboard changes
 or turn off auto-refresh if a saved bound is below the minimum.
@@ -736,7 +740,11 @@ frequency changes, with one exception: every save, including native filter, char
 customization and color saves and the MCP layout, owner, role and certification
 tools, is rejected with `auto_refresh_prohibited` while the resulting policy
 prohibits auto-refresh or is malformed and the default refresh frequency is anything
-but 0, until the default is set to “Don't refresh”. Setting the default to “Don't
+but 0, until the default is set to “Don't refresh”. Likewise, while the policy
+allows auto-refresh and the default is positive but below
+`SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT`, every save is rejected with
+`below_minimum` (“The interval must be at least the administrator's minimum of
+…”) until the default is “Don't refresh” or at least the minimum. Setting the default to “Don't
 refresh” under the stored policy always saves, even when other stored policy values
 are invalid. Other unchanged invalid settings appear as
 warnings in Properties and do not block unrelated saves. Warnings without a dedicated control direct
