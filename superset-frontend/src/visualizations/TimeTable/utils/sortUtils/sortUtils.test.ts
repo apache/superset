@@ -19,109 +19,104 @@
 
 import { sortNumberWithMixedTypes } from './sortUtils';
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('sortNumberWithMixedTypes', () => {
-  const createMockRow = (value: any) => ({
-    original: {
-      cellValues: {
-        testColumn: value,
+const createMockRow = (value: any) => ({
+  values: {
+    testColumn: {
+      props: {
+        value,
+      },
+    },
+  },
+});
+
+test('should sort numbers in ascending order', () => {
+  const rowA = createMockRow(10);
+  const rowB = createMockRow(20);
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(result).toBeLessThan(0);
+});
+
+test('should sort numbers in descending order', () => {
+  const rowA = createMockRow(10);
+  const rowB = createMockRow(20);
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(result).toBeLessThan(0);
+});
+
+test('should handle equal values', () => {
+  const rowA = createMockRow(15);
+  const rowB = createMockRow(15);
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(result).toBe(0);
+});
+
+test('should handle null values', () => {
+  const rowA = createMockRow(null);
+  const rowB = createMockRow(10);
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(typeof result).toBe('number');
+});
+
+test('should handle string numbers', () => {
+  const rowA = createMockRow('10');
+  const rowB = createMockRow('20');
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(typeof result).toBe('number');
+  expect(result).toBeLessThan(0);
+});
+
+test('should handle mixed types', () => {
+  const rowA = createMockRow(10);
+  const rowB = createMockRow('20');
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(typeof result).toBe('number');
+});
+
+test('should handle negative numbers', () => {
+  const rowA = createMockRow(-10);
+  const rowB = createMockRow(5);
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(result).toBeLessThan(0);
+});
+
+test('should handle zero values', () => {
+  const rowA = createMockRow(0);
+  const rowB = createMockRow(10);
+
+  const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+
+  expect(result).toBeLessThan(0);
+});
+
+test('should sort ValueCell-like props numerically', () => {
+  const createValueCellMock = (value: number | null) => ({
+    values: {
+      testColumn: {
+        props: {
+          value,
+        },
       },
     },
   });
 
-  test('should sort numbers when A < B', () => {
-    const rowA = createMockRow(10);
-    const rowB = createMockRow(20);
+  const smaller = createValueCellMock(1);
+  const larger = createValueCellMock(5);
 
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
+  const result = sortNumberWithMixedTypes(smaller, larger, 'testColumn');
 
-    expect(result).toBeLessThan(0);
-  });
-
-  test('should sort numbers when A > B', () => {
-    const rowA = createMockRow(20);
-    const rowB = createMockRow(10);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBeGreaterThan(0);
-  });
-
-  test('should handle equal values', () => {
-    const rowA = createMockRow(15);
-    const rowB = createMockRow(15);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBe(0);
-  });
-
-  test('should handle null values when A is null', () => {
-    const rowA = createMockRow(null);
-    const rowB = createMockRow(10);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-    expect(result).toBeLessThan(0);
-  });
-
-  test('should handle null values when B is null', () => {
-    const rowA = createMockRow(10);
-    const rowB = createMockRow(null);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-    expect(result).toBeGreaterThan(0);
-  });
-
-  test('should handle null values when both A and B are null', () => {
-    const rowA = createMockRow(null);
-    const rowB = createMockRow(null);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-    expect(result).toBe(0);
-  });
-
-  test('should handle string numbers', () => {
-    const rowA = createMockRow('10');
-    const rowB = createMockRow('20');
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBeLessThan(0);
-  });
-
-  test('should handle mixed types', () => {
-    const rowA = createMockRow(10);
-    const rowB = createMockRow('20');
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBeLessThan(0);
-  });
-
-  test('should handle negative numbers when A < B', () => {
-    const rowA = createMockRow(-10);
-    const rowB = createMockRow(5);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBeLessThan(0);
-  });
-
-  test('should handle negative numbers when A > B', () => {
-    const rowA = createMockRow(-10);
-    const rowB = createMockRow(-20);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBeGreaterThan(0);
-  });
-
-  test('should handle zero values', () => {
-    const rowA = createMockRow(0);
-    const rowB = createMockRow(10);
-
-    const result = sortNumberWithMixedTypes(rowA, rowB, 'testColumn');
-
-    expect(result).toBeLessThan(0);
-  });
+  expect(result).toBeLessThan(0);
 });

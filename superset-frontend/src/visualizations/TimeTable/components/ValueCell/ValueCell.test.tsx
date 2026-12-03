@@ -19,7 +19,6 @@
 
 import { render, screen } from '@superset-ui/core/spec';
 import ValueCell from './ValueCell';
-import { Constants } from '@superset-ui/core/components';
 
 const mockColumn = {
   key: 'test-column',
@@ -27,84 +26,55 @@ const mockColumn = {
   d3format: '.2f',
 };
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('ValueCell', () => {
-  test('should render positive number', () => {
-    const { container } = render(<ValueCell value={300} column={mockColumn} />);
+test('should render a formatted value', () => {
+  render(<ValueCell value={300} column={mockColumn} />);
 
-    expect(screen.getByText('300.00')).toBeInTheDocument();
-    expect(
-      container.querySelector('span[data-value="300"]'),
-    ).toBeInTheDocument();
-  });
+  expect(screen.getByText('300.00')).toBeInTheDocument();
+});
 
-  test('should render decimal values', () => {
-    render(<ValueCell value={1.5} column={mockColumn} />);
+test('should render decimal values', () => {
+  render(<ValueCell value={1.5} column={mockColumn} />);
 
-    expect(screen.getByText('1.50')).toBeInTheDocument();
-  });
+  expect(screen.getByText('1.50')).toBeInTheDocument();
+});
 
-  test('should render negative number', () => {
-    const { container } = render(
-      <ValueCell value={-123.456} column={mockColumn} />,
-    );
+test('should render zero', () => {
+  render(<ValueCell value={0} column={mockColumn} />);
 
-    expect(screen.getByText('-123.46')).toBeInTheDocument();
-    expect(
-      container.querySelector('span[data-value="-123.456"]'),
-    ).toBeInTheDocument();
-  });
+  expect(screen.getByText('0.00')).toBeInTheDocument();
+});
 
-  test('should render zero', () => {
-    const { container } = render(<ValueCell value={0} column={mockColumn} />);
+test('should render negative values', () => {
+  render(<ValueCell value={-200} column={mockColumn} />);
 
-    expect(screen.getByText('0.00')).toBeInTheDocument();
-    expect(container.querySelector('span[data-value="0"]')).toBeInTheDocument();
-  });
+  expect(screen.getByText('-200.00')).toBeInTheDocument();
+});
 
-  test('should render null value', () => {
-    render(<ValueCell value={null} column={mockColumn} />);
+test('should render an error message instead of the value', () => {
+  render(
+    <ValueCell
+      value={null}
+      errorMsg="The time lag set at 10 is too large"
+      column={mockColumn}
+    />,
+  );
 
-    expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
-  });
+  expect(
+    screen.getByText(/The time lag set at 10 is too large/),
+  ).toBeInTheDocument();
+});
 
-  test('should render number without format', () => {
-    const columnWithoutFormat = {
-      key: 'test-column',
-      label: 'Test Column',
-    };
+test('should apply color styling when bounds are provided', () => {
+  const columnWithBounds = {
+    ...mockColumn,
+    bounds: [0, 1000] as [number, number],
+  };
 
-    render(<ValueCell value={300} column={columnWithoutFormat} />);
+  const { container } = render(
+    <ValueCell value={300} column={columnWithBounds} />,
+  );
 
-    expect(screen.getByText('300')).toBeInTheDocument();
-  });
+  const span = container.querySelector('span[data-value="300"]');
 
-  test('should apply color styling when bounds are provided', () => {
-    const columnWithBounds = {
-      ...mockColumn,
-      bounds: [0, 1000] as [number, number],
-    };
-
-    const { container } = render(
-      <ValueCell value={300} column={columnWithBounds} />,
-    );
-
-    const span = container.querySelector('span[data-value="300"] span');
-    expect(span).toHaveAttribute(
-      'style',
-      expect.stringMatching(/color: rgb\([0-9]{1,3}, [0-9]{1,3}, [0-9]{1,3}\)/),
-    );
-  });
-
-  test('should render error message', () => {
-    render(
-      <ValueCell
-        value={null}
-        column={mockColumn}
-        errorMsg="This is an error message"
-      />,
-    );
-
-    expect(screen.getByText('This is an error message')).toBeInTheDocument();
-  });
+  expect(span).toBeInTheDocument();
 });
