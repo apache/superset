@@ -227,10 +227,12 @@ test('refreshes native filter options without cached results or changing the sel
   mockRequestChartData
     .mockResolvedValueOnce(initialData)
     .mockResolvedValueOnce(refreshedData);
-  const filter = createMockFilter({
-    targets: [{ datasetId: 1, column: { name: 'personne' } }],
+  const filter = {
+    ...createMockFilter({
+      targets: [{ datasetId: 1, column: { name: 'personne' } }],
+    }),
     dataMask: { filterState: { value: ['paul'] } },
-  });
+  };
   const initialState = getDefaultStoreState();
   const store = createStore(
     (state: typeof initialState = initialState, action: { type: string }) => ({
