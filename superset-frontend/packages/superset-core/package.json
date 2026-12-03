@@ -27,6 +27,10 @@
       "types": "./lib/canvas/index.d.ts",
       "default": "./lib/canvas/index.js"
     },
+    "./charts": {
+      "types": "./lib/charts/index.d.ts",
+      "default": "./lib/charts/index.js"
+    },
     "./chat": {
       "types": "./lib/chat/index.d.ts",
       "default": "./lib/chat/index.js"
