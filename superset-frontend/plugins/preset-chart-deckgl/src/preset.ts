@@ -28,6 +28,7 @@ import PolygonChartPlugin from './layers/Polygon';
 import ScatterChartPlugin from './layers/Scatter';
 import ScreengridChartPlugin from './layers/Screengrid';
 import ContourChartPlugin from './layers/Contour';
+import H3HexagonChartPlugin from './layers/H3Hexagon';
 import VectorTileChartPlugin from './layers/VectorTile';
 
 export default class DeckGLChartPreset extends Preset {
@@ -46,6 +47,7 @@ export default class DeckGLChartPreset extends Preset {
         new ScatterChartPlugin().configure({ key: 'deck_scatter' }),
         new ScreengridChartPlugin().configure({ key: 'deck_screengrid' }),
         new ContourChartPlugin().configure({ key: 'deck_contour' }),
+        new H3HexagonChartPlugin().configure({ key: 'deck_h3_hexagon' }),
         new VectorTileChartPlugin().configure({ key: 'deck_vector_tile' }),
       ],
     });
