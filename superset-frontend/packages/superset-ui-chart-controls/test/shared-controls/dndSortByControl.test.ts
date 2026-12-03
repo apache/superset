@@ -172,6 +172,25 @@ test('a sort by a metric on the chart, or no sort, is valid', () => {
   ).toEqual([]);
 });
 
+test('an adhoc metric on the chart is matched by its label', () => {
+  const total = {
+    expressionType: 'SQL',
+    sqlExpression: 'SUM(x)',
+    label: 'total',
+  };
+  // a malformed adhoc metric has no label, so it is skipped, not fatal
+  const broken = { expressionType: 'SIMPLE', aggregate: 'SUM' };
+
+  expect(
+    mapState(semanticView, { metrics: [total, broken] }, total)
+      .externalValidationErrors,
+  ).toEqual([]);
+  expect(
+    mapState(semanticView, { metrics: [broken] }, total)
+      .externalValidationErrors,
+  ).toEqual([semanticSortMetricError()]);
+});
+
 test('a raw-records table ignores the hidden aggregate sort', () => {
   const props = mapState(
     semanticView,
