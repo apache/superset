@@ -1063,3 +1063,47 @@ class TestChartRestoreDataAccess(SupersetTestCase):
             with pytest.raises(ChartForbiddenError):
                 RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
         db.session.rollback()
+
+    def test_restore_denied_when_snapshot_datasource_cannot_be_resolved(
+        self,
+    ) -> None:
+        """The re-check fails closed when the snapshot's data source will not
+        resolve to a bindable row.
+
+        A saved query with no associated database cannot back a chart, so
+        resolving it the way the write path does raises instead of returning a
+        row. The editor passes the schema-level data-access grant, but there is
+        no data source to authorize, so the restore must be refused rather than
+        proceeding without the ownership/access re-check. An equivalent update
+        refuses the same binding.
+        """
+        from superset.commands.chart.exceptions import ChartForbiddenError
+        from superset.models.sql_lab import SavedQuery
+        from superset.utils.core import get_example_default_schema, override_user
+
+        self._drop_probe_and_role()  # defensive: clear any leftover
+        admin = self.get_user(ADMIN_USERNAME)
+        # A saved query owned by another user with NO associated database.
+        saved_query = SavedQuery(
+            db_id=None,
+            label=self.SAVED_QUERY_LABEL,
+            schema=get_example_default_schema(),
+            sql="SELECT 1 AS one",
+            created_by=admin,
+            user=admin,
+        )
+        db.session.add(saved_query)
+        db.session.commit()
+
+        entity_uuid, version_uuid = self._single_source_chart_history(
+            saved_query, datasource_type="saved_query"
+        )
+        editor = self._make_editor_without_access(entity_uuid)
+        # Grant broad data access so the schema-level check would pass; the data
+        # source still will not resolve, so the restore must fail closed.
+        self._grant_all_data_access()
+
+        with override_user(editor):
+            with pytest.raises(ChartForbiddenError):
+                RestoreChartVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()

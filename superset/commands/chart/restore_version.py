@@ -85,9 +85,10 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
         (``lock_snapshot_datasource`` reads under ``skip_visibility_filter``),
         so the row authorized here is the exact row the write path binds,
         including an archived (soft-deleted) data source the visibility-filtered
-        lookup would hide. When that resolution finds nothing, there is no
-        bindable data source to authorize and ``_lock_dependencies`` refuses the
-        restore on the same unfiltered read, so the restore cannot proceed.
+        lookup would hide. When that resolution raises instead of returning a
+        row (nothing bindable at all, or a data source that cannot back a chart
+        such as a saved query with no associated database), there is no data
+        source that can be authorized, so the restore fails closed.
         """
         # pylint: disable=import-outside-toplevel
         from superset.daos.datasource import DatasourceDAO
@@ -109,11 +110,13 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
                 datasource = get_datasource_by_id(
                     snapshot.datasource_id, snapshot.datasource_type
                 )
-        except ValidationError:
-            # Resolving as the write path does still found nothing bindable;
-            # ``_lock_dependencies`` refuses the restore on the same read, so
-            # leave that refusal to stand rather than mask it here.
-            return
+        except ValidationError as ex:
+            # Resolving as the write path does either found nothing bindable or
+            # refused a data source that cannot back a chart (e.g. a saved query
+            # with no associated database). Either way there is no data source
+            # to authorize, so fail closed rather than let the restore bind an
+            # unchecked data source that an equivalent update would reject.
+            raise self.forbidden_exc() from ex
         try:
             raise_for_saved_query_ownership(datasource)
             raise_for_chart_datasource_access(datasource)
