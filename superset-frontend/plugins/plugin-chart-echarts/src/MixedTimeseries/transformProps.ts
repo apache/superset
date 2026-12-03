@@ -76,7 +76,6 @@ import {
   extractTooltipKeys,
   getAxisType,
   getColtypesMapping,
-  getGrainBarMaxWidth,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getLegendScrollDataIndex,
@@ -117,6 +116,8 @@ import { getDefaultTooltip } from '../utils/tooltip';
 import {
   createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
+  getBoundaryTimeFormatter,
+  getZoomLabelOptions,
   getTooltipTimeFormatter,
   getXAxisDomain,
   getXAxisFormatter,
@@ -263,9 +264,10 @@ export default function transformProps(
   const refs: Refs = {};
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
 
-  let xAxisLabel = getXAxisLabel(
+  const xAxisColumn = getXAxisLabel(
     chartProps.rawFormData as QueryFormData,
   ) as string;
+  let xAxisLabel = xAxisColumn;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
     isDefined(verboseMap[xAxisLabel])
@@ -436,14 +438,6 @@ export default function transformProps(
       primarySeries.add(seriesOption.id as string);
     }
   };
-  const showValueIndexesA = extractShowValueIndexes(rawSeriesA, {
-    stack,
-    onlyTotal,
-  });
-  const showValueIndexesB = extractShowValueIndexes(rawSeriesB, {
-    stack,
-    onlyTotal,
-  });
 
   annotationLayers
     .filter((layer: AnnotationLayer) => layer.show)
@@ -520,6 +514,15 @@ export default function transformProps(
   // lookups working (#41622).
   const displayLabelMap: Record<string, string[]> = {};
   const displayLabelMapB: Record<string, string[]> = {};
+
+  // Value labels are matched against the ECharts series index, which also
+  // counts the annotation series and, for Query B, the Query A series
+  // rendered before them.
+  const showValueIndexesA = extractShowValueIndexes(rawSeriesA, {
+    stack,
+    onlyTotal,
+    seriesIndexOffset: series.length,
+  });
 
   rawSeriesA.forEach(entry => {
     const entryName = String(entry.name || '');
@@ -625,6 +628,12 @@ export default function transformProps(
       series.push(transformedSeries);
       mapSeriesIdToAxis(transformedSeries, yAxisIndex);
     }
+  });
+
+  const showValueIndexesB = extractShowValueIndexes(rawSeriesB, {
+    stack: stackB,
+    onlyTotal: onlyTotalB,
+    seriesIndexOffset: series.length,
   });
 
   rawSeriesB.forEach(entry => {
@@ -764,10 +773,11 @@ export default function transformProps(
   // spacing check below (which blanks labels that would otherwise visually
   // collide) has to be bypassed too, not just ECharts' own hideOverlap.
   const showAllLabels = xAxisLabelInterval === '0';
-  // The domain is only read by the two Time-axis formatters below, and the
-  // scan coerces every record's x value, so keep it behind the Time check
-  // instead of walking the data on every render of a category axis.
-  const [xDomainMin, xDomainMax] =
+  // The domain is only read on a Time axis (the spacing formatter, the
+  // padded-extent floor and the zoom labels), and the scan coerces every
+  // record's x value, so keep it behind the Time check instead of walking the
+  // data on every render of a category axis.
+  const xAxisDomain: [number | undefined, number | undefined] =
     xAxisType === AxisType.Time
       ? getXAxisDomain(
           [
@@ -777,21 +787,31 @@ export default function transformProps(
           xAxisLabel,
         )
       : [undefined, undefined];
+  const boundaryFormatter = getBoundaryTimeFormatter(
+    xAxisTimeFormat,
+    resolvedTimeGrain,
+  );
   // ECharts pads a time axis beyond the data extent, and a tick on that
   // padding can carry sub-second noise that drops smart_date to its
   // millisecond tier ('.943ms', #44698). Floor only ticks outside the data
   // domain — the padding — so genuine sub-second data keeps its precision.
+  // The forced boundary labels sit on that padded extent, so the boundary
+  // formatter needs the same floor as the regular tick formatter.
   const paddedExtentFormatter =
     xAxisType === AxisType.Time
-      ? createPaddedExtentFloorFormatter(xAxisFormatter, xDomainMin, xDomainMax)
+      ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
       : xAxisFormatter;
+  const paddedExtentBoundaryFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(boundaryFormatter, ...xAxisDomain)
+      : boundaryFormatter;
   const deduplicatedFormatter = showMaxLabel
     ? createSpacedXAxisFormatter(
         paddedExtentFormatter,
-        xDomainMin,
-        xDomainMax,
+        ...xAxisDomain,
         Math.max(width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft, 0),
         showAllLabels,
+        paddedExtentBoundaryFormatter,
       )
     : paddedExtentFormatter;
 
@@ -864,46 +884,6 @@ export default function transformProps(
     onLegendStateChanged,
     onLegendScroll,
   } = hooks;
-
-  // Size a bar series to its own grain-bucket pixel width instead of a flat
-  // constant, so a sparse bucket doesn't visually spill into neighboring,
-  // unpopulated buckets. Computed here — after `chartPadding` (legend,
-  // axis title, zoomable padding) is fully finalized — and applied as a
-  // post-pass over the already-built `series`, so the plot-length used
-  // matches the actual grid area ECharts will render into (a heavily-
-  // padded chart, e.g. a side legend, genuinely has far less plot area
-  // than `width` alone suggests) rather than a flat per-side constant.
-  // Only meaningful when a bar series is actually rendered — skip the
-  // domain scan otherwise. Combines both queries' data for the domain
-  // estimate, matching the same combined-domain approach the x-axis label
-  // spacing formatter below already uses. MixedTimeseries has no
-  // chart-orientation control (confirmed: no `orientation`/
-  // `OrientationType` field on its form data, no xAxis/yAxis swap anywhere
-  // in this file), so the temporal axis always renders along `width` —
-  // no horizontal-orientation case to account for. See getGrainBarMaxWidth
-  // for the domain/grain part of the mechanism.
-  if (
-    seriesType === EchartsTimeseriesSeriesType.Bar ||
-    seriesTypeB === EchartsTimeseriesSeriesType.Bar
-  ) {
-    const barMaxWidthPx = getGrainBarMaxWidth(
-      xAxisType,
-      resolvedTimeGrain,
-      [
-        rebasedDataA as Record<string, unknown>[],
-        rebasedDataB as Record<string, unknown>[],
-      ],
-      xAxisLabel,
-      Math.max(width - chartPadding.left - chartPadding.right, 0),
-    );
-    if (barMaxWidthPx !== undefined) {
-      series.forEach(s => {
-        if (s.type === 'bar') {
-          (s as { barMaxWidth?: number }).barMaxWidth = barMaxWidthPx;
-        }
-      });
-    }
-  }
 
   const alignTicks = yAxisIndex !== yAxisIndexB;
 
@@ -1131,6 +1111,9 @@ export default function transformProps(
             start: TIMESERIES_CONSTANTS.dataZoomStart,
             end: TIMESERIES_CONSTANTS.dataZoomEnd,
             bottom: TIMESERIES_CONSTANTS.zoomBottom,
+            ...(xAxisType === AxisType.Time
+              ? getZoomLabelOptions(width, xAxisDomain, boundaryFormatter)
+              : {}),
           },
         ]
       : [],
@@ -1166,6 +1149,7 @@ export default function transformProps(
     groupby,
     groupbyB,
     seriesBreakdown: rawSeriesA.length,
+    resolvedTimeGrain,
     selectedValues: filterState.selectedValues || [],
     onContextMenu,
     onFocusedSeries,
@@ -1174,6 +1158,7 @@ export default function transformProps(
     xValueFormatter: tooltipFormatter,
     xAxis: {
       label: xAxisLabel,
+      column: xAxisColumn,
       type: xAxisType,
     },
     refs,
