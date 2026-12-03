@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [43536](https://github.com/apache/superset/pull/43536): The Settings > Info
+  profile page (`/user_info/`) is gated by `can_userinfo` on `UserInfo`
+  instead of `can_read` on `user`, so Alpha and Gamma users can open it.
+  `superset init` grants the new permission to the built-in roles, and the
+  `f3aeb46c8210` migration adds it to any custom role that held `can_read` on
+  `user`; the old permission is not removed. Role definitions managed outside
+  Superset (scripts, exported roles) should grant `can_userinfo` on `UserInfo`
+  for profile access.
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row
   limit, as unpaged charts do, instead of over the current page. Such charts
