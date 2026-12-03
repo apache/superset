@@ -22,7 +22,7 @@ import subprocess
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock
 from typing import Any, Protocol
 
 import requests
@@ -288,6 +288,13 @@ class NonPublicAddressError(OSError):
     """Resolution included an address refused by the shared destination rules."""
 
 
+def _lookup(host: str, port: int, deadline: float, abandoned: Event) -> Any:
+    """Skip work whose caller gave up its slot or whose deadline already passed."""
+    if abandoned.is_set() or time.monotonic() >= deadline:
+        raise TimeoutError
+    return socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+
+
 def _resolve_addresses(
     host: str, port: int, timeout: float, *, public_only: bool
 ) -> list[str]:
@@ -302,23 +309,29 @@ def _resolve_addresses(
     # submissions, and the slot count still bounds queued plus running lookups.
     if not slots.acquire(timeout=timeout):
         raise TimeoutError("Provider DNS capacity exhausted")
+    # Set when this call returns its slot without a completion callback, so work
+    # that submit() queued before failing never resolves outside the slot count.
+    abandoned: Event = Event()
+    lookup: Future[Any] | None = None
     try:
-        remaining: float = deadline - time.monotonic()
-        if remaining <= 0:
+        lock_wait: float = deadline - time.monotonic()
+        if lock_wait <= 0 or not _RESOLVER_LOCK.acquire(timeout=lock_wait):
             raise TimeoutError("Provider DNS capacity exhausted")
-        with _RESOLVER_LOCK:
+        try:
             if _RESOLVER is None:
                 _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
-            lookup: Future[Any] = _RESOLVER.submit(
-                socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM
-            )
+            lookup = _RESOLVER.submit(_lookup, host, port, deadline, abandoned)
+        finally:
+            _RESOLVER_LOCK.release()
+        # Never cancel timed-out submissions: cancellation leaves the work item
+        # queued. Only worker completion returns capacity, queued or running.
+        lookup.add_done_callback(lambda _: slots.release())
     except BaseException:
-        slots.release()
+        if lookup is None:
+            abandoned.set()
+            slots.release()
         raise
-    # Never cancel timed-out submissions: cancellation leaves the work item queued.
-    # Only worker completion returns capacity, including queued and running work.
-    lookup.add_done_callback(lambda _: slots.release())
-    answers: Any = lookup.result(timeout=remaining)
+    answers: Any = lookup.result(timeout=max(deadline - time.monotonic(), 0))
     addresses: list[str] = list(dict.fromkeys(str(info[4][0]) for info in answers))
     if not addresses:
         raise OSError("No destination address")

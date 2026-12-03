@@ -66,8 +66,11 @@ exhausted.
 
 DNS, connect, TLS, headers and body reads all share the deadline. A timed-out or
 truncated response is never returned as success. Resolution uses at most eight
-shared workers and at most eight outstanding submissions. At capacity, new
-lookups fail immediately with `TIMEOUT`. A caller stops waiting at its deadline,
+shared workers and at most eight outstanding submissions. At capacity, a new
+lookup waits for a free slot within its deadline; waiting and resolution share
+that one deadline, and a lookup that runs out of time fails with `TIMEOUT`. While
+the OS resolver is stalled, callers therefore wait out their budget rather than
+failing at once. A caller stops waiting at its deadline,
 but its submission retains capacity until the worker completes it. An OS resolver
 already running cannot be cancelled; this bound does not recover stalled workers. Connected sockets are interrupted by one shared,
 lazily started scheduler. Neither component starts at module import.

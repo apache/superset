@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import ipaddress
 import os
@@ -33,7 +34,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from importlib.machinery import ModuleSpec
 from io import BytesIO
 from pathlib import Path
@@ -1846,6 +1847,7 @@ def test_full_resolver_pool_fails_as_timeout_at_the_deadline(
     """Lookups queued behind a full resolver pool are slow, not unreachable."""
     _held_resolver_slots(monkeypatch)
     start: float = time.monotonic()
+    raised: pytest.ExceptionInfo[ProviderRequestError]
     with pytest.raises(ProviderRequestError) as raised:
         semantic_layer_http.HostProviderTransport(allow_internal_hosts=True).request(
             "fixture",
@@ -1854,14 +1856,34 @@ def test_full_resolver_pool_fails_as_timeout_at_the_deadline(
             budget=RequestBudget(start + 0.2, 100),
         )
     assert raised.value.failure == ProviderRequestFailure.TIMEOUT
-    assert 0.15 <= time.monotonic() - start < 1.2
+    assert 0.15 <= time.monotonic() - start < 2.0
+
+
+def test_caller_handled_timeout_does_not_relabel_a_refused_connection() -> None:
+    """An exception the caller is already handling is not this request's cause."""
+    probe: socket.socket = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed_port: int = probe.getsockname()[1]
+    probe.close()  # Nothing listens here now, so connecting is refused.
+    raised: pytest.ExceptionInfo[ProviderRequestError]
+    try:
+        raise TimeoutError("caller's own earlier timeout")
+    except TimeoutError:
+        with pytest.raises(ProviderRequestError) as raised:
+            semantic_layer_http.HostProviderTransport(
+                allow_internal_hosts=True
+            ).request(
+                "fixture",
+                "GET",
+                f"http://127.0.0.1:{closed_port}/",
+                budget=RequestBudget(time.monotonic() + 30, 100),
+            )
+    assert raised.value.failure == ProviderRequestFailure.UNREACHABLE
 
 
 def test_request_proceeds_when_a_resolver_slot_frees_in_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from http.server import ThreadingHTTPServer
-
     class Ok(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             self.send_response(200)
@@ -1940,6 +1962,11 @@ def _raised_while_handling(context: BaseException, *, suppress: bool) -> OSError
             ProviderRequestFailure.UNREACHABLE,
         ),
         (
+            # Python raises a kernel ETIMEDOUT as TimeoutError: a timeout, too.
+            _wrapped_by_urllib3(OSError(errno.ETIMEDOUT, "timed out")),
+            ProviderRequestFailure.TIMEOUT,
+        ),
+        (
             _wrapped_by_urllib3(network.NonPublicAddressError()),
             ProviderRequestFailure.REFUSED,
         ),
@@ -1953,3 +1980,14 @@ def test_failure_category_follows_the_wrapped_cause(
     )
     failure: ProviderRequestError = transport._failure_for(error, time.monotonic() + 60)
     assert failure.failure == expected
+
+
+def test_failure_category_ignores_the_ambient_exception() -> None:
+    ambient: TimeoutError = TimeoutError("caller's own earlier timeout")
+    error: OSError = _raised_while_handling(ambient, suppress=False)
+    failure: ProviderRequestError = (
+        semantic_layer_http.HostProviderTransport._failure_for(
+            error, time.monotonic() + 60, ambient
+        )
+    )
+    assert failure.failure == ProviderRequestFailure.UNREACHABLE

@@ -23,6 +23,7 @@ import heapq
 import logging
 import os
 import socket
+import sys
 import time
 from collections.abc import Callable, Mapping
 from contextvars import Token
@@ -78,6 +79,7 @@ class HostProviderTransport(ProviderTransport):
     ) -> ProviderResponse:
         # Do not coerce arbitrary objects while handling a URL-bearing failure.
         provider = provider if isinstance(provider, str) else "Provider"
+        ambient: BaseException | None = sys.exception()
         bound: _Deadline = _Deadline(budget.deadline)
         token: Token[ConnectionDeadline | None] = PROVIDER_DEADLINE.set(bound)
         try:
@@ -133,7 +135,9 @@ class HostProviderTransport(ProviderTransport):
             OSError,
             ProviderRequestError,
         ) as exc:
-            failure: ProviderRequestError = self._failure_for(exc, budget.deadline)
+            failure: ProviderRequestError = self._failure_for(
+                exc, budget.deadline, ambient
+            )
             error: ProviderRequestError = ProviderRequestError(
                 failure.failure, status=failure.status, provider=provider
             )
@@ -254,7 +258,16 @@ class HostProviderTransport(ProviderTransport):
             body.write(chunk)
 
     @staticmethod
-    def _failure_for(exc: Exception, deadline: float) -> ProviderRequestError:
+    def _failure_for(
+        exc: Exception, deadline: float, ambient: BaseException | None = None
+    ) -> ProviderRequestError:
+        """
+        Map a request failure to a category: REFUSED, then TIMEOUT, then the rest.
+
+        ``ambient`` is the exception the caller was already handling when the
+        request started; Python chains it as implicit context onto everything
+        raised inside, so it and its own chain are not part of this failure.
+        """
         if time.monotonic() >= deadline or isinstance(
             exc, (TimeoutError, requests.Timeout)
         ):
@@ -262,7 +275,7 @@ class HostProviderTransport(ProviderTransport):
         if isinstance(exc, ProviderRequestError):
             return exc
         pending: list[BaseException] = [exc]
-        seen: set[int] = set()
+        seen: set[int] = set() if ambient is None else {id(ambient)}
         timed_out: bool = False
         while pending:
             cause: BaseException = pending.pop()
