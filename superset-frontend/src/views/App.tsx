@@ -196,7 +196,9 @@ const AppContent = ({
   const { open: panelOpen, mode, chat } = useChat();
   const uiConfig = useUiConfig();
   // Same condition under which MenuWrapper renders nothing: with no navigation
-  // there is nothing for the skip link to bypass.
+  // there is nothing for the skip link to bypass. useLocation re-renders this
+  // when the URL changes in place, e.g. entering fullscreen adds standalone.
+  useLocation();
   const navHidden = !!getUrlParam(URL_PARAMS.standalone) || uiConfig.hideNav;
   const hasChatExtension = chatExtensionsEnabled && !!chat;
   const isPanelOpen = hasChatExtension && mode === 'panel' && panelOpen;
