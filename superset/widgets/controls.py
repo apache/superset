@@ -21,7 +21,7 @@ Field aliases are the camelCase names the frontend reads from ``node.props``
 (e.g. ``datasetId``); Pydantic emits JSON Schema by alias by default, so the
 served schema's property names match what widgets and ``fetchQueryData`` use.
 
-Genuinely-required controls (``datasetId``, ``metrics``, ``dataBinding``) carry
+Genuinely-required controls (``metrics``, ``dataBinding``) carry
 no default so they land in the schema's ``required`` array. That is what makes
 the MCP "minimum viable object" view meaningful: it surfaces exactly those
 mandatory leaves, leaving optional/styling fields behind a drill-in.
@@ -42,9 +42,12 @@ from pydantic import (
     Tag,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
+    WithJsonSchema,
 )
 from superset_core.widgets import MetricControl
+from superset_core.widgets.base import PARTIAL_VALUES
 
 FilterScalar = str | int | float | bool
 
@@ -86,6 +89,23 @@ def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]
             for found in javascript_functions(item, f"{path}[{index}]")
         ]
     return []
+
+
+# Optional in the model, which checks that one source is set, but served as a
+# plain type: an agent reads ``{"type": "integer"}`` more reliably than a
+# nullable union.
+SourceId = Annotated[int | None, WithJsonSchema({"type": "integer"})]
+
+
+def _no_default(schema: dict[str, Any]) -> None:
+    """The model's ``None`` marks a source unset; served with the plain type,
+    ``default: null`` would contradict it."""
+    schema.pop("default", None)
+
+
+def _dynamic_no_default(schema: dict[str, Any]) -> None:
+    _no_default(schema)
+    schema["x-dynamic"] = True
 
 
 ColumnOperator = Literal[
@@ -211,10 +231,64 @@ class SortKey(BaseModel):
     descending: bool = False
 
 
-class DataBinding(MetricControl):
+class SourceControls(BaseModel):
+    """What a binding or filter queries: a dataset or a semantic view."""
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        json_schema_extra={
+            "oneOf": [{"required": ["datasetId"]}, {"required": ["semanticViewId"]}]
+        },
+    )
+
+    dataset_id: SourceId = Field(
+        default=None,
+        alias="datasetId",
+        title="Dataset ID",
+        description="Numeric id of the dataset to query. Set this or semanticViewId.",
+        json_schema_extra=_no_default,
+    )
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view to query, from list_semantic_views. "
+            "Set this or datasetId."
+        ),
+        json_schema_extra=_no_default,
+    )
+    semantic_selection_version: Annotated[
+        str | None, WithJsonSchema({"type": "string"})
+    ] = Field(
+        default=None,
+        alias="semanticSelectionVersion",
+        title="Semantic selection version",
+        description=(
+            "For a semantic view: the selection version list_metrics returned "
+            "with the metrics and dimensions used. Required by versioned views."
+        ),
+        json_schema_extra=_no_default,
+    )
+
+    @model_validator(mode="after")
+    def _one_source(self, info: ValidationInfo) -> SourceControls:
+        # The control panel posts the values as the author fills them in, so
+        # between sources there is a moment with neither or both; the choice
+        # is checked when the widget is saved.
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
+        if (self.dataset_id is None) == (self.semantic_view_id is None):
+            raise ValueError("Set exactly one of datasetId or semanticViewId")
+        if self.semantic_selection_version is not None and self.dataset_id:
+            raise ValueError("semanticSelectionVersion only applies to a semantic view")
+        return self
+
+
+class DataBinding(SourceControls, MetricControl):
     """Query binding for a data-backed widget (mirrors the frontend
-    ``DataBindingSpec``). ``datasetId`` and ``metrics`` are mandatory; the rest
-    are optional."""
+    ``DataBindingSpec``). One source, ``datasetId`` or ``semanticViewId``, and
+    ``metrics`` are mandatory; the rest are optional."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -224,6 +298,8 @@ class DataBinding(MetricControl):
     # explicitly to match what this class served before composing MetricControl.
     field_order: ClassVar[list[str]] = [
         "datasetId",
+        "semanticViewId",
+        "semanticSelectionVersion",
         "metrics",
         "dimensions",
         "filters",
@@ -231,11 +307,6 @@ class DataBinding(MetricControl):
         "rowLimit",
     ]
 
-    dataset_id: int = Field(
-        alias="datasetId",
-        title="Dataset ID",
-        description="Numeric id of the dataset to query.",
-    )
     dimensions: list[str] = Field(
         default_factory=list,
         title="Dimensions",
@@ -649,32 +720,43 @@ class EchartsControls(BaseModel):
     )
 
 
-class FilterSelectControls(BaseModel):
+class FilterSelectControls(SourceControls):
     """Controls for the ``filter.select`` widget (a value/multi-select
     dashboard filter).
 
     Deliberately not a ``dataBinding`` — a filter has no metrics, just a
-    target column. ``datasetId``'s enum (every dataset the caller can view)
-    and ``column``'s enum (that dataset's own columns, populated once
-    ``datasetId`` is set) are both populated dynamically — see
-    ``FilterSelect.enrichers``.
+    target column on one dataset or semantic view. The source enums (every
+    dataset or semantic view the caller can view) and ``column``'s enum (the
+    source's own columns or dimensions, populated once a source is set) are
+    populated dynamically — see ``FilterSelect.enrichers``.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
-
-    dataset_id: int = Field(
+    dataset_id: SourceId = Field(
+        default=None,
         alias="datasetId",
         title="Dataset ID",
-        description="Numeric id of the dataset this filter targets.",
-        json_schema_extra={"x-dynamic": True},
+        description=(
+            "Numeric id of the dataset this filter targets. Set this or semanticViewId."
+        ),
+        json_schema_extra=_dynamic_no_default,
     )
-    # Defaulted (unlike `dataset_id`) even though a real filter needs one:
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view this filter targets, from "
+            "list_semantic_views. Set this or datasetId."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+    # Defaulted even though a real filter needs one:
     # the control panel posts control_values as the author fills fields in,
     # and until a dataset is chosen there's no `column` value to send at
     # all. Without a default, validating that partial payload would raise
     # on the *missing* field, `Widget.get_control_schema` would swallow that
     # and fall back to `parsed=None`, and the column enricher would never
-    # see the `dataset_id` it needs to populate this very field's `enum` —
+    # see the source it needs to populate this very field's `enum` —
     # i.e. picking a dataset would never turn `column` into a working
     # dropdown. `min_length=1` keeps an explicit empty value invalid at
     # commit time (`validate_control_values`), since Pydantic only checks
@@ -684,8 +766,11 @@ class FilterSelectControls(BaseModel):
         default="",
         min_length=1,
         title="Column",
-        description="The column this filter constrains.",
-        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+        description="The column (or semantic dimension) this filter constrains.",
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["datasetId", "semanticViewId"],
+        },
     )
     # Both hidden from the generated Form (see `x-hidden` in `buildUiSchema`):
     # a raw string-list "Add one at a time" control is more clutter than help

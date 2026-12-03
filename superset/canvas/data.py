@@ -18,15 +18,16 @@
 A placement's data, queried on the server from its stored ``dataBinding``.
 
 The binding always comes from the canvas (or draft) definition; a caller only
-adds runtime filters, which narrow the binding's own dataset. The canvas page,
-MCP tools and anything else reading a placement therefore run the same query.
+adds runtime filters, which narrow the binding's own source: a dataset, or a
+semantic view. The canvas page, MCP tools and anything else reading a
+placement therefore run the same query.
 This stands in for SIP-231's ``build_queries`` until widgets declare their own.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from pydantic import (
     BaseModel,
@@ -49,6 +50,39 @@ from superset.widgets.controls import (
 QUERY_OPERATOR = {"=": "=="}
 
 
+TABLE = "table"
+SEMANTIC_VIEW = "semantic_view"
+
+
+class Source(NamedTuple):
+    """A binding's or filter's source, as the chart data pipeline names it."""
+
+    type: str
+    id: int
+
+    @property
+    def noun(self) -> str:
+        return "semantic view" if self.type == SEMANTIC_VIEW else "dataset"
+
+    @property
+    def label(self) -> str:
+        return f"{self.noun} {self.id}"
+
+
+SOURCE_KEYS = {"datasetId": TABLE, "semanticViewId": SEMANTIC_VIEW}
+
+
+def source_of(value: Any) -> Source | None:
+    """The source ``value`` (a binding or a filter's props) names, if one."""
+    if not isinstance(value, dict):
+        return None
+    for key, source_type in SOURCE_KEYS.items():
+        source_id = value.get(key)
+        if type(source_id) is int and source_id > 0:
+            return Source(source_type, source_id)
+    return None
+
+
 class RuntimeFilter(BaseModel):
     """A filter value reaching the placement, as the canvas filter bus has it:
     the values a ``filter.select`` picked, or the range a ``filter.time_range``
@@ -56,7 +90,8 @@ class RuntimeFilter(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    dataset_id: int = Field(alias="datasetId")
+    dataset_id: int | None = Field(default=None, alias="datasetId")
+    semantic_view_id: int | None = Field(default=None, alias="semanticViewId")
     column: str = Field(min_length=1)
     values: list[FilterScalar] = Field(default_factory=list, max_length=10_000)
     time_range: str | None = Field(
@@ -78,6 +113,20 @@ class RuntimeFilter(BaseModel):
             raise ValueError("A filter takes either values or a timeRange, not both")
         return self
 
+    @model_validator(mode="after")
+    def _one_source(self) -> RuntimeFilter:
+        if (self.dataset_id is None) == (self.semantic_view_id is None):
+            raise ValueError(
+                "A filter takes exactly one of datasetId or semanticViewId"
+            )
+        return self
+
+    @property
+    def source(self) -> Source:
+        if self.semantic_view_id is not None:
+            return Source(SEMANTIC_VIEW, self.semantic_view_id)
+        return Source(TABLE, self.dataset_id or 0)
+
 
 class PlacementDataRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -96,12 +145,14 @@ class PlacementData:
     coltypes: dict[str, int] = field(default_factory=dict)
 
 
-def binding_dataset_id(props: dict[str, Any]) -> int | None:
-    binding = props.get("dataBinding")
-    if not isinstance(binding, dict):
-        return None
-    dataset_id = binding.get("datasetId")
-    return dataset_id if isinstance(dataset_id, int) and dataset_id > 0 else None
+def _query_filter(runtime: RuntimeFilter) -> dict[str, Any]:
+    if runtime.time_range is not None:
+        return {
+            "col": runtime.column,
+            "op": "TEMPORAL_RANGE",
+            "val": runtime.time_range,
+        }
+    return {"col": runtime.column, "op": "IN", "val": runtime.values}
 
 
 def query_context_payload(
@@ -109,7 +160,12 @@ def query_context_payload(
     runtime_filters: list[RuntimeFilter] | None = None,
 ) -> dict[str, Any]:
     """A chart data query context for ``binding``, narrowed by the runtime
-    filters on the binding's dataset."""
+    filters on the binding's own source."""
+    source = source_of(binding)
+    if source is None:
+        raise QueryObjectValidationError(
+            "The chart has no datasetId or semanticViewId to query"
+        )
     metrics = [m for m in binding.get("metrics") or [] if m not in (None, "")]
     filters: list[dict[str, Any]] = []
     where: list[str] = []
@@ -132,19 +188,11 @@ def query_context_payload(
         else:
             clauses = having if fixed_filter.clause == "HAVING" else where
             clauses.append(f"({fixed_filter.sql})")
-    for runtime in runtime_filters or []:
-        if runtime.dataset_id != binding["datasetId"]:
-            continue
-        if runtime.time_range is not None:
-            filters.append(
-                {
-                    "col": runtime.column,
-                    "op": "TEMPORAL_RANGE",
-                    "val": runtime.time_range,
-                }
-            )
-        elif runtime.values:
-            filters.append({"col": runtime.column, "op": "IN", "val": runtime.values})
+    filters.extend(
+        _query_filter(runtime)
+        for runtime in runtime_filters or []
+        if runtime.source == source and (runtime.time_range or runtime.values)
+    )
 
     def label(metric: Any) -> Any:
         return metric.get("label") if isinstance(metric, dict) else metric
@@ -156,18 +204,23 @@ def query_context_payload(
         ]
         for key in binding.get("orderBy") or []
     ]
+    extras: dict[str, str] = {
+        key: " AND ".join(clauses)
+        for key, clauses in (("where", where), ("having", having))
+        if clauses
+    }
+    if source.type == SEMANTIC_VIEW and (
+        version := binding.get("semanticSelectionVersion")
+    ):
+        extras["semantic_selection_version"] = version
     return {
-        "datasource": {"id": binding["datasetId"], "type": "table"},
+        "datasource": {"id": source.id, "type": source.type},
         "queries": [
             {
                 "columns": [d for d in binding.get("dimensions") or [] if d],
                 "metrics": metrics,
                 "filters": filters,
-                "extras": {
-                    key: " AND ".join(clauses)
-                    for key, clauses in (("where", where), ("having", having))
-                    if clauses
-                },
+                "extras": extras,
                 "orderby": orderby,
                 "row_limit": binding.get("rowLimit") or 1000,
             }
@@ -187,51 +240,69 @@ def _filter_error(ex: ValidationError) -> str:
     return f"The chart's {where} is not valid: {first['msg']}"
 
 
+def temporal_columns(datasource: Any) -> set[str]:
+    """The names of the source's temporal columns: a dataset's ``dttm_cols``,
+    or the typed dimensions of a semantic view, which has none."""
+    if (temporal := getattr(datasource, "dttm_cols", None)) is not None:
+        return {str(name) for name in temporal}
+    return {
+        str(column.column_name)
+        for column in getattr(datasource, "columns", None) or []
+        if getattr(column, "is_dttm", False)
+    }
+
+
 def run_binding(
     binding: dict[str, Any],
     runtime_filters: list[RuntimeFilter] | None = None,
 ) -> PlacementData:
     """
     Run a binding's query as the caller, through the chart data pipeline:
-    dataset access, row level security and caching apply as for any chart.
+    source access, row level security and caching apply as for any chart.
 
     Raises what ``ChartDataCommand`` raises: ``SupersetSecurityException``
-    without dataset access, ``DatasourceNotFound``, ``QueryObjectValidationError``
+    without source access, ``DatasourceNotFound``, ``QueryObjectValidationError``
     or ``ChartDataQueryFailedError``.
     """
     from superset.charts.schemas import ChartDataQueryContextSchema
     from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_context_factory import QueryContextFactory
 
     payload = query_context_payload(binding, runtime_filters)
-    query_context = ChartDataQueryContextSchema().load(payload)
+    schema = ChartDataQueryContextSchema()
+    # Refuse a semantic view before its provider is asked for metadata, as
+    # the chart data API does.
+    schema.query_context_factory = QueryContextFactory(
+        authorize_semantic_before_metadata=True
+    )
+    query_context = schema.load(payload)
     command = ChartDataCommand(query_context)
     command.validate()
+    noun = source.noun if (source := source_of(binding)) else "dataset"
     # The pipeline runs a time range on any column: on a text column it
-    # compares as text and quietly matches nothing.
-    temporal = getattr(query_context.datasource, "dttm_cols", None)
-    if temporal is not None and (
-        not_temporal := sorted(
-            {
-                str(query_filter["col"])
-                for query_filter in payload["queries"][0]["filters"]
-                if query_filter["op"] == "TEMPORAL_RANGE"
-                and query_filter["col"] not in temporal
-            }
-        )
+    # compares as text and quietly matches nothing. A semantic view's columns
+    # come from its provider, so they are read only when a range needs them.
+    ranged = {
+        str(query_filter["col"])
+        for query_filter in payload["queries"][0]["filters"]
+        if query_filter["op"] == "TEMPORAL_RANGE"
+    }
+    if ranged and (
+        not_temporal := sorted(ranged - temporal_columns(query_context.datasource))
     ):
         raise QueryObjectValidationError(
             "A time range filters on "
             + ", ".join(not_temporal)
-            + ", which is not a temporal column of the dataset"
+            + f", which is not a temporal column of the {noun}"
         )
     result = command.run()["queries"][0]
-    # The query pipeline drops a filter on a column the dataset doesn't have
+    # The query pipeline drops a filter on a column the source doesn't have
     # and reports it; the rows would otherwise pass for filtered ones.
     if rejected := [
         str(rejected["column"]) for rejected in result.get("rejected_filters") or []
     ]:
         raise QueryObjectValidationError(
-            "The dataset has no column "
+            f"The {noun} has no column "
             + ", ".join(sorted(set(rejected)))
             + ", which the chart filters on"
         )

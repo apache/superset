@@ -53,9 +53,35 @@ export type BindingFilter =
     }
   | { sql: string; clause?: 'WHERE' | 'HAVING' };
 
+/**
+ * What a binding or filter queries: a dataset, or a semantic view. Exactly
+ * one of the two ids is set.
+ */
+export interface DataSource {
+  datasetId?: number;
+  semanticViewId?: number;
+  /** For a semantic view: the version its members were selected under. */
+  semanticSelectionVersion?: string;
+}
+
+const isId = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/**
+ * The source as Superset names datasources, e.g. `13__table` or
+ * `4__semantic_view`; undefined when none is set.
+ */
+export function datasourceOf(
+  source: DataSource | undefined,
+): string | undefined {
+  const { datasetId, semanticViewId } = source ?? {};
+  if (isId(datasetId)) return `${datasetId}__table`;
+  if (isId(semanticViewId)) return `${semanticViewId}__semantic_view`;
+  return undefined;
+}
+
 /** A widget's `dataBinding` prop: the query the server runs for it. */
-export interface DataBinding {
-  datasetId: number;
+export interface DataBinding extends DataSource {
   metrics: unknown[];
   dimensions?: string[];
   filters?: BindingFilter[];
@@ -63,9 +89,13 @@ export interface DataBinding {
   orderBy?: { field: string; descending?: boolean }[];
 }
 
-/** The value a `filter.select` widget publishes to the widgets in its scope. */
+/**
+ * The value a `filter.select` widget publishes to the widgets in its scope,
+ * on its dataset (`datasetId`) or semantic view (`semanticViewId`).
+ */
 export interface SelectFilterValue {
-  datasetId: number;
+  datasetId?: number;
+  semanticViewId?: number;
   column: string;
   values: string[];
 }
@@ -81,34 +111,39 @@ export interface TimeRangeFilterValue {
 /** A filter value sent with a widget's data request. */
 export type RuntimeFilterValue = SelectFilterValue | TimeRangeFilterValue;
 
-// A filter not yet bound to a dataset column narrows nothing; sent anyway, the
+type FilterSource = { datasetId: number } | { semanticViewId: number };
+
+// A filter needs exactly one source and a column: sent without them, the
 // server refuses the whole request and every widget in its scope fails.
-const isColumnFilterValue = (
+const columnFilterSource = (
   value: unknown,
-): value is { datasetId: number; column: string } =>
-  typeof value === 'object' &&
-  value !== null &&
-  Number.isInteger((value as SelectFilterValue).datasetId) &&
-  (value as SelectFilterValue).datasetId > 0 &&
-  typeof (value as SelectFilterValue).column === 'string' &&
-  (value as SelectFilterValue).column !== '';
+): (FilterSource & { column: string }) | null => {
+  if (typeof value !== 'object' || value === null) return null;
+  const { datasetId, semanticViewId, column } = value as SelectFilterValue;
+  if (typeof column !== 'string' || column === '') return null;
+  if (isId(datasetId) === isId(semanticViewId)) return null;
+  return isId(datasetId)
+    ? { datasetId, column }
+    : { semanticViewId: semanticViewId as number, column };
+};
 
 const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
-  if (!isColumnFilterValue(value)) return null;
-  const { datasetId, column } = value;
+  const source = columnFilterSource(value);
+  if (!source) return null;
   const { values } = value as Partial<SelectFilterValue>;
   if (Array.isArray(values)) {
-    return values.length ? { datasetId, column, values } : null;
+    return values.length ? { ...source, values } : null;
   }
   const { timeRange } = value as Partial<TimeRangeFilterValue>;
-  return typeof timeRange === 'string' && timeRange
-    ? { datasetId, column, timeRange }
+  // Time range filters are on datasets only.
+  return 'datasetId' in source && typeof timeRange === 'string' && timeRange
+    ? { ...source, timeRange }
     : null;
 };
 
 /**
  * The filter values reaching a widget, sent with its data request. The
- * server applies those on the binding's own dataset.
+ * server applies those on the binding's own source.
  */
 export function runtimeFilters(
   filters: { value: unknown }[],

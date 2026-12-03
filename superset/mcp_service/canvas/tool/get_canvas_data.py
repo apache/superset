@@ -25,7 +25,7 @@ from typing import Any
 from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.canvas.data import run_binding, RuntimeFilter
+from superset.canvas.data import run_binding, RuntimeFilter, source_of
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
@@ -174,7 +174,7 @@ def _get_canvas_data_impl(
                 continue
             widget_type, props = widget.widget_type, widget.props
         binding = props.get("dataBinding")
-        if not isinstance(binding, dict) or not binding.get("datasetId"):
+        if not isinstance(binding, dict) or source_of(binding) is None:
             unread.extend(_unread(node_id, node, widget_type))
             continue
         if len(entries) >= max_widgets:
@@ -265,8 +265,9 @@ def get_canvas_data(
     With ``draft_token``, reads the draft instead of the published canvas.
     ``filters`` narrows the queries the way the canvas's filters do, one
     ``{datasetId, column, values}`` per select filter or
-    ``{datasetId, column, timeRange}`` per time range filter; filters on other
-    datasets don't apply. For one widget's rendered output, use ``preview_widget``.
+    ``{datasetId, column, timeRange}`` per time range filter (``semanticViewId``
+    for a semantic view); filters on other sources don't apply. For one
+    widget's rendered output, use ``preview_widget``.
     """
     return GetCanvasDataResponse.model_validate(
         _get_canvas_data_impl(
