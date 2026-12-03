@@ -39,7 +39,7 @@ import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import type { SupportedLanguage } from '@superset-ui/core/components/CodeSyntaxHighlighter';
 import SemanticRequestView from 'src/explore/components/controls/SemanticRequestView';
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
-import { commands, useMenu } from 'src/core';
+import { commands, useCommands, useMenu } from 'src/core';
 import { WIDGET_MENU_LOCATION } from 'src/core/canvas';
 import type { WidgetMenuContext } from 'src/core/canvas/types';
 import { CanvasWidgetChromeContext } from './widgetChrome';
@@ -76,6 +76,7 @@ interface ExtensionItem {
 /** The items extensions registered for `widgetType`, in menu order. */
 export function useExtensionItems(widgetType?: string): ExtensionItem[][] {
   const menu = useMenu(WIDGET_MENU_LOCATION);
+  const registered = useCommands();
   return useMemo(
     () =>
       widgetType === undefined
@@ -83,7 +84,7 @@ export function useExtensionItems(widgetType?: string): ExtensionItem[][] {
         : GROUPS.map(group =>
             (menu?.[group] ?? []).flatMap((item, index) => {
               if (item.view !== widgetType && item.view !== '*') return [];
-              const command = commands.getCommand(item.command);
+              const command = registered.find(({ id }) => id === item.command);
               // An item whose command isn't registered has nothing to run.
               return command
                 ? [
@@ -96,7 +97,7 @@ export function useExtensionItems(widgetType?: string): ExtensionItem[][] {
                 : [];
             }),
           ).filter(group => group.length > 0),
-    [menu, widgetType],
+    [menu, registered, widgetType],
   );
 }
 

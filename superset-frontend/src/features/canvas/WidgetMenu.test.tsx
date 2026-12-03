@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import { commands, menus, WIDGET_MENU_LOCATION } from 'src/core';
 import type { Disposable } from 'src/core/models';
 import { HostedWidgetMenu } from './WidgetMenu';
@@ -150,4 +150,25 @@ test("a semantic view's request is shown as sent, with no dataset formatting", a
   expect(await screen.findByText(/SELECT 1/)).toBeInTheDocument();
   expect(screen.queryByText('View in SQL Lab')).toBeNull();
   expect(screen.queryByText('formatted')).toBeNull();
+});
+
+test('an item whose command registers after the menu shows up then', async () => {
+  registered.push(
+    menus.registerMenuItem(
+      { view: '*', command: 'acme.late' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  );
+  renderMenu();
+  expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull();
+
+  act(() => {
+    registered.push(
+      commands.registerCommand({ id: 'acme.late', title: 'Late' }, jest.fn()),
+    );
+  });
+
+  await openMenu();
+  expect(await screen.findByText('Late')).toBeInTheDocument();
 });
