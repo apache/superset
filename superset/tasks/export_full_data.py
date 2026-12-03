@@ -141,7 +141,7 @@ def _actionable_reason(error: BaseException) -> str | None:
 def _handle_failure(  # pylint: disable=too-many-arguments
     *,
     job_id: str,
-    user: Any,
+    user_email: str | None,
     label: str,
     requested_at: datetime,
     message: str,
@@ -174,10 +174,10 @@ def _handle_failure(  # pylint: disable=too-many-arguments
         )
     except Exception:  # pylint: disable=broad-except
         logger.exception("Failed to record export failure status for %s", job_id)
-    if user and getattr(user, "email", None):
+    if user_email:
         try:
             email.send_export_email(
-                user.email,
+                user_email,
                 email.build_subject(label, success=False),
                 email.build_failure_email(label, requested_at, reason),
             )
@@ -235,7 +235,7 @@ def _resolve_user(user_id: int) -> Any:
     time_limit=DEFAULT_HARD_TIME_LIMIT,
     max_retries=0,
 )
-def export_full_data(  # pylint: disable=too-many-locals,too-many-statements
+def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-statements
     self: Any,  # pylint: disable=unused-argument
     kind: str,
     payload: dict[str, Any],
@@ -267,9 +267,49 @@ def export_full_data(  # pylint: disable=too-many-locals,too-many-statements
     rows_written = 0
     bytes_written = 0
 
+    user_email: str | None = None
+
     def progress(rows: int, written: int) -> None:
         nonlocal rows_written, bytes_written
         rows_written, bytes_written = rows, written
+
+    def settle_failure(
+        status: str, message: str, reason: str | None, error_type: str | None = None
+    ) -> None:
+        """Record the failure and tell the requester.
+
+        The acting user is established again for the audit write: these
+        handlers run after ``override_user`` has exited, and the event logger
+        reads the user from ``flask.g``, so without this every failed or
+        timed-out export is logged against nobody. The instance is re-read
+        rather than reused because the export's own session commits and closes
+        part-way through, which detaches the one resolved at the start.
+        """
+        try:
+            with override_user(_resolve_user(user_id), force=True):
+                _audit(
+                    action="full_data_export",
+                    job_id=job_id,
+                    source=source,
+                    kind=kind,
+                    duration=datetime.now() - started_at,
+                    row_count=rows_written,
+                    byte_count=bytes_written,
+                    status=status,
+                    **({"error_type": error_type} if error_type else {}),
+                )
+        except Exception:  # pylint: disable=broad-except
+            # Best effort: a failed export must still reach its requester even
+            # if the audit write or the user lookup cannot be done.
+            logger.exception("Failed to audit the failed export %s", job_id)
+        _handle_failure(
+            job_id=job_id,
+            user_email=user_email,
+            label=label,
+            requested_at=requested_at,
+            message=message,
+            reason=reason,
+        )
 
     try:
         _mark_running(job_id)
@@ -277,6 +317,10 @@ def export_full_data(  # pylint: disable=too-many-locals,too-many-statements
         # ``finally`` below must still release the lock the API acquired, and
         # the failure must still be recorded for pollers.
         user = _resolve_user(user_id)
+        # Read now, while the instance is still attached: the export's own
+        # session commits and closes part-way through, which expires and
+        # detaches it, so touching ``user.email`` afterwards raises.
+        user_email = getattr(user, "email", None)
         with override_user(user, force=False):
             if not is_full_export_available():
                 # The API only queues when this holds, so reaching it here
@@ -334,15 +378,15 @@ def export_full_data(  # pylint: disable=too-many-locals,too-many-statements
                 kind=kind,
                 duration=datetime.now() - started_at,
                 row_count=rows_written,
-                byte_count=bytes_written,
+                byte_count=os.path.getsize(tmp_path),
                 export_format=export_format.name,
                 status="success",
             )
 
-            if getattr(user, "email", None):
+            if user_email:
                 try:
                     email.send_export_email(
-                        user.email,
+                        user_email,
                         email.build_subject(label, success=True),
                         email.build_success_email(
                             label=label,
@@ -365,45 +409,15 @@ def export_full_data(  # pylint: disable=too-many-locals,too-many-statements
         logger.warning(
             "Full data export %s timed out after %s rows", job_id, rows_written
         )
-        _audit(
-            action="full_data_export",
-            job_id=job_id,
-            source=source,
-            kind=kind,
-            duration=datetime.now() - started_at,
-            row_count=rows_written,
-            byte_count=bytes_written,
-            status="timeout",
-        )
-        _handle_failure(
-            job_id=job_id,
-            user=user,
-            label=label,
-            requested_at=requested_at,
-            message=_TIMEOUT_FAILURE_MESSAGE,
-            reason=_TIMEOUT_FAILURE_MESSAGE,
-        )
+        settle_failure("timeout", _TIMEOUT_FAILURE_MESSAGE, _TIMEOUT_FAILURE_MESSAGE)
         raise
     except Exception as ex:
         logger.exception("Full data export %s failed", job_id)
-        _audit(
-            action="full_data_export",
-            job_id=job_id,
-            source=source,
-            kind=kind,
-            duration=datetime.now() - started_at,
-            row_count=rows_written,
-            byte_count=bytes_written,
-            status="error",
+        settle_failure(
+            "error",
+            _GENERIC_FAILURE_MESSAGE,
+            _actionable_reason(ex),
             error_type=type(ex).__name__,
-        )
-        _handle_failure(
-            job_id=job_id,
-            user=user,
-            label=label,
-            requested_at=requested_at,
-            message=_GENERIC_FAILURE_MESSAGE,
-            reason=_actionable_reason(ex),
         )
         raise
     finally:

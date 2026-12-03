@@ -32,6 +32,7 @@ import pytest
 from superset.commands.sql_lab.streaming_export_command import (
     FullStreamingSqlResultExportCommand,
 )
+from superset.db_engine_specs.kusto import KustoKqlEngineSpec
 from superset.db_engine_specs.oracle import OracleEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.exceptions import SupersetErrorException
@@ -113,20 +114,6 @@ def test_a_users_larger_limit_is_restored_when_the_cap_replaced_it() -> None:
     assert "LIMIT 500000" in sql
 
 
-def test_an_unparseable_authored_query_exports_uncapped() -> None:
-    """Jinja can make ``Query.sql`` unreadable. "No limit of their own" is what
-    the requester asked for anyway, so it is the safe reading."""
-    command = _command(
-        sql="SELECT a FROM {{ not_sql ( ",
-        executed_sql="SELECT a FROM t LIMIT 100001",
-        limiting_factor=LimitingFactor.DROPDOWN,
-    )
-
-    sql, _database, _catalog, _schema = command._get_sql_and_database()  # noqa: SLF001
-
-    assert "LIMIT" not in sql.upper()
-
-
 def test_a_ctas_query_reads_its_results_back_uncapped_already() -> None:
     command = _command(select_sql="SELECT * FROM tmp_table")
 
@@ -186,4 +173,98 @@ def test_the_stored_sql_is_parsed_once_for_both_the_sql_and_the_limit() -> None:
     second, *_ = command._get_sql_and_database()  # noqa: SLF001
 
     assert first == second
-    assert command._resolved_sql is not command._UNRESOLVED  # noqa: SLF001
+    assert command._resolved is not command._UNRESOLVED  # noqa: SLF001
+
+
+def test_a_ctas_querys_readback_has_its_cap_removed_too() -> None:
+    """``select_star`` builds the read-back SELECT with ``limit=query.limit``,
+    so a CTAS export stopped at the SQL Lab cap until this was handled."""
+    command = _command(
+        select_sql="SELECT * FROM tmp_table LIMIT 100000",
+        limiting_factor=LimitingFactor.DROPDOWN,
+    )
+
+    sql, _database, _catalog, _schema = command._get_sql_and_database()  # noqa: SLF001
+
+    assert "LIMIT" not in sql.upper()
+    assert command._get_row_limit() is None  # noqa: SLF001
+
+
+def test_a_ctas_querys_own_limit_is_still_kept() -> None:
+    command = _command(
+        sql="SELECT a FROM t LIMIT 10",
+        select_sql="SELECT * FROM tmp_table LIMIT 10",
+        limiting_factor=LimitingFactor.QUERY,
+    )
+
+    sql, _database, _catalog, _schema = command._get_sql_and_database()  # noqa: SLF001
+
+    assert sql == "SELECT * FROM tmp_table LIMIT 10"
+
+
+def test_a_script_the_engine_ran_statement_by_statement_is_refused() -> None:
+    """``executed_sql`` holds only the block that last ran, so the stored SQL
+    looks like one statement. What the user submitted is the giveaway: running
+    the SELECT alone would drop the search_path the first statement set."""
+    command = _command(
+        sql="SET search_path TO x; SELECT a FROM t",
+        executed_sql="SELECT a FROM t LIMIT 100001",
+    )
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._get_sql_and_database()  # noqa: SLF001
+
+    assert "multiple statements" in str(excinfo.value.error.message)
+
+
+def test_a_dialect_with_no_removal_is_refused_rather_than_crashing() -> None:
+    """Kusto KQL cannot tell a trailing ``| take n`` of Superset's from one the
+    user wrote, so it has no removal and inherits NotImplementedError."""
+    command = _command(
+        sql="StormEvents",
+        executed_sql="StormEvents | take 100001",
+        spec=KustoKqlEngineSpec,
+    )
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._get_sql_and_database()  # noqa: SLF001
+
+    assert excinfo.value.status == 400
+    assert "cannot be removed" in str(excinfo.value.error.message)
+
+
+def test_an_unreadable_authored_limit_is_refused_rather_than_unbounded() -> None:
+    """With Jinja in their SQL we cannot tell "no limit of their own" from "a
+    limit we cannot see", and guessing wrong means far more rows leaving the
+    warehouse than they asked for."""
+    command = _command(
+        sql="SELECT a FROM t LIMIT {{ rows }}",
+        executed_sql="SELECT a FROM t LIMIT 100001",
+        limiting_factor=LimitingFactor.DROPDOWN,
+    )
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._get_sql_and_database()  # noqa: SLF001
+
+    assert "cannot be read" in str(excinfo.value.error.message)
+
+
+def test_a_limit_the_dialect_will_not_carry_becomes_a_post_fetch_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``set_limit_value`` is a no-op for FETCH_MANY engines, so putting the
+    user's larger LIMIT back into the SQL silently does nothing; it has to
+    bound the fetch instead."""
+    from superset.sql.parse import SQLStatement
+
+    monkeypatch.setattr(SQLStatement, "set_limit_value", lambda *a, **k: None)
+    command = _command(
+        sql="SELECT a FROM t LIMIT 500000",
+        executed_sql="SELECT a FROM t LIMIT 100001",
+        limiting_factor=LimitingFactor.DROPDOWN,
+    )
+
+    sql, _database, _catalog, _schema = command._get_sql_and_database()  # noqa: SLF001
+
+    assert "LIMIT" not in sql.upper()
+    assert command._get_row_limit() == 500000  # noqa: SLF001

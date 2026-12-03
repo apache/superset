@@ -19,8 +19,9 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterator
-from typing import Any, cast
+from typing import Any, cast, NamedTuple
 
 from flask import current_app as app
 from flask_babel import gettext as __
@@ -40,6 +41,30 @@ from superset.sqllab.limiting_factor import (
 from superset.sqllab.utils import is_export_sql_read_only, validate_export_sql
 
 logger = logging.getLogger(__name__)
+
+
+class AuthoredLimit(NamedTuple):
+    """The row limit the user wrote in their own SQL.
+
+    ``known`` tells "they wrote none" apart from "their SQL cannot be read",
+    which are not the same answer when the difference decides how many rows
+    leave the warehouse.
+    """
+
+    known: bool
+    value: int | None = None
+
+
+_UNREADABLE_LIMIT = AuthoredLimit(known=False)
+
+# Jinja in the stored, unrendered ``Query.sql``.
+_TEMPLATE_MARKERS = re.compile(r"{{|{%")
+
+_CANNOT_REMOVE_CAP = __(
+    "A full export is not available for this query: its row limit cannot "
+    "be removed. Re-run it with a higher limit, or export it without the "
+    "full option."
+)
 
 
 class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
@@ -181,70 +206,81 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
     SQL Lab bakes its cap into the SQL it runs: ``apply_limit()`` writes
     ``min(dropdown limit, SQL_MAX_ROW)`` (plus the one extra row that detects
     truncation) into the statement before execution, and that text is what
-    ``Query.executed_sql`` holds. A full export therefore has to work from
-    ``executed_sql`` rather than re-render the user's ``Query.sql``: the
-    original ``template_params`` are not persisted on the query record, so a
-    re-render could not reproduce the SQL that actually ran -- which is also
-    the SQL ``raise_for_access`` authorizes (see ``Query.raise_for_access``).
+    ``Query.executed_sql`` holds -- or, for a CTAS query, what
+    ``Query.select_sql`` reads back out of the created table. A full export
+    therefore works from the stored SQL rather than re-rendering the user's
+    ``Query.sql``: the original ``template_params`` are not persisted on the
+    query record, so a re-render could not reproduce the SQL that actually ran
+    -- which is also the SQL ``raise_for_access`` authorizes (see
+    ``Query.raise_for_access``).
 
     A limit the *user* wrote in their own SQL is part of their query and is
     kept; only Superset's cap is removed. ``limiting_factor`` records which of
     the two was binding when the query ran.
     """
 
-    # Sentinel for "``_uncapped_sql`` has not run yet", distinct from the
-    # ``None`` it returns when the stored SQL carries no cap to remove.
+    # Sentinel for "``_resolved`` has not run yet", distinct from the ``None``
+    # SQL it holds when the stored statement carries no cap to remove.
     _UNRESOLVED = object()
-    _resolved_sql: Any = _UNRESOLVED
+    _resolved: Any = _UNRESOLVED
 
-    def _uncapped_sql(self) -> str | None:
-        """The statement to export with Superset's cap removed, or ``None``
-        when the stored SQL is already free of one.
+    def _uncapped(self) -> tuple[str | None, int | None]:
+        """``(SQL to run, rows to stop at)`` with Superset's cap removed.
+
+        The SQL is ``None`` when the stored statement needs no rewriting, and
+        the row count is ``None`` when nothing should bound the export.
 
         Resolved once: ``run()`` asks for both the SQL and the row limit, and
-        each call reparses the stored SQL (and can raise).
+        each call would otherwise reparse the stored SQL (and re-raise).
 
         :raises SupersetErrorException: when the cap cannot be removed, so the
             export fails with an explanation instead of quietly re-applying it
         """
         assert self._query is not None
-        if self._resolved_sql is self._UNRESOLVED:
-            self._resolved_sql = self._resolve_uncapped_sql()
-        return cast("str | None", self._resolved_sql)
+        if self._resolved is self._UNRESOLVED:
+            self._resolved = self._resolve_uncapped()
+        return cast("tuple[str | None, int | None]", self._resolved)
 
-    def _resolve_uncapped_sql(self) -> str | None:
+    def _resolve_uncapped(self) -> tuple[str | None, int | None]:
         assert self._query is not None
+        engine = self._query.database.db_engine_spec.engine
 
         if self._query.select_sql:
-            # A CTAS query's results are read back from the created table with
-            # a plain ``SELECT``, which never carried a cap.
-            return None
+            # A CTAS query reads its results back out of the created table,
+            # but ``select_star`` builds that SELECT with ``limit=query.limit``
+            # (see superset.sql_lab), so it carries the cap too.
+            return self._without_cap(SQLScript(self._query.select_sql, engine))
 
-        database = self._query.database
-        script = SQLScript(self._query.executed_sql, database.db_engine_spec.engine)
-        if len(script.statements) > 1:
-            # Engines that run a whole script as one block (
-            # ``run_multiple_statements_as_one``) store every statement here.
-            # Only the last one returns rows, but running it alone would drop
-            # whatever the earlier statements set up, so refuse rather than
-            # export something different from what the user ran.
-            raise SupersetErrorException(
-                SupersetError(
-                    message=__(
-                        "A full export is not available for a query with "
-                        "multiple statements. Run the statement whose results "
-                        "you want to export on its own, then export it."
-                    ),
-                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
-                    level=ErrorLevel.ERROR,
-                ),
-                status=400,
+        script = SQLScript(self._query.executed_sql, engine)
+        # ``executed_sql`` holds only the block that last ran, so a script the
+        # engine executed statement by statement looks like a single statement
+        # here. Counting what the user actually submitted is what catches it:
+        # running the row-returning statement on its own would drop whatever
+        # the earlier ones set up (a ``SET search_path``, a temp table).
+        if len(script.statements) > 1 or self._authored_statement_count() > 1:
+            raise self._refuse(
+                __(
+                    "A full export is not available for a query with multiple "
+                    "statements. Run the statement whose results you want to "
+                    "export on its own, then export it."
+                )
             )
+        return self._without_cap(script)
 
+    def _without_cap(self, script: SQLScript) -> tuple[str | None, int | None]:
+        """Take Superset's cap off ``script``'s last statement.
+
+        A limit the user wrote themselves is put back. Where the dialect will
+        not carry it (``set_limit_value`` is a no-op for ``FETCH_MANY``
+        engines), it is returned as a post-fetch bound instead, so their limit
+        holds either way rather than the export silently running unbounded.
+        """
+        assert self._query is not None
+        database = self._query.database
         statement = script.statements[-1]
-        if statement.get_limit_value() is None:
-            return None
 
+        if statement.get_limit_value() is None:
+            return None, None
         if self._query.limiting_factor in {
             LimitingFactor.QUERY,
             LimitingFactor.QUERY_AND_DROPDOWN,
@@ -252,9 +288,27 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             # The user's own ``LIMIT`` was the binding one, so the stored cap
             # is theirs (give or take the extra truncation row) and a full
             # export returns the same rows as a normal one.
-            return None
+            return None, None
 
-        statement.remove_limit_value()
+        authored = self._authored_limit()
+        if not authored.known:
+            # Superset's cap either replaced a larger ``LIMIT`` of theirs or
+            # there was none, and the stored text cannot say which. Removing
+            # it on a guess could return far more than they asked for.
+            raise self._refuse(
+                __(
+                    "A full export is not available for this query: its own "
+                    "row limit cannot be read. Re-run it with a higher limit, "
+                    "or export it without the full option."
+                )
+            )
+
+        try:
+            statement.remove_limit_value()
+        except NotImplementedError as ex:
+            # Dialects with no removal of their own, e.g. Kusto KQL, where a
+            # trailing ``| take n`` cannot be told from one the user wrote.
+            raise self._refuse(_CANNOT_REMOVE_CAP) from ex
         if (remaining := statement.get_limit_value()) is not None:
             # A cap this parser will not remove: a PERCENT/WITH TIES clause, a
             # ClickHouse ``LIMIT ... BY``, or the Oracle ``ROWNUM`` filter used
@@ -265,62 +319,93 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
                 self._query.client_id,
                 remaining,
             )
-            raise SupersetErrorException(
-                SupersetError(
-                    message=__(
-                        "A full export is not available for this query: its "
-                        "row limit cannot be removed. Re-run it with a higher "
-                        "limit, or export it without the full option."
-                    ),
-                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
-                    level=ErrorLevel.ERROR,
-                ),
-                status=400,
-            )
+            raise self._refuse(_CANNOT_REMOVE_CAP)
 
-        if (user_limit := self._user_authored_limit()) is not None:
-            # Superset's cap *replaced* a larger ``LIMIT`` of the user's own
-            # (that is the other way ``limiting_factor`` lands on DROPDOWN).
-            # Their limit still bounds their query, so put it back.
-            statement.set_limit_value(
-                user_limit, database.db_engine_spec.get_limit_method(database)
-            )
+        if (user_limit := authored.value) is None:
+            return statement.format(), None
 
-        return statement.format()
+        # Superset's cap *replaced* a larger ``LIMIT`` of the user's own (the
+        # other way ``limiting_factor`` lands on DROPDOWN). Put theirs back.
+        statement.set_limit_value(
+            user_limit, database.db_engine_spec.get_limit_method(database)
+        )
+        if statement.get_limit_value() == user_limit:
+            return statement.format(), None
+        # The dialect would not take it; bound the fetch instead.
+        return statement.format(), user_limit
 
-    def _user_authored_limit(self) -> int | None:
-        """The ``LIMIT`` the user wrote in their own SQL, if it can be read.
+    def _refuse(self, message: str) -> SupersetErrorException:
+        return SupersetErrorException(
+            SupersetError(
+                message=message,
+                error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+                level=ErrorLevel.ERROR,
+            ),
+            status=400,
+        )
 
-        Read from the unrendered ``Query.sql``, the only copy of the user's
-        text: Superset's cap overwrote the one in ``executed_sql``. Jinja can
-        make that text unparseable, and in principle even produce the limit
-        itself, so a failure to read one is treated as "no limit of their
-        own" -- which is what the requester asked for anyway.
+    def _authored_statement_count(self) -> int:
+        """How many statements the user submitted, as far as can be read.
+
+        ``Query.sql`` is unrendered, so Jinja can defeat the parse; an
+        unreadable script counts as one statement, leaving the stored SQL's
+        own count as the check.
         """
         assert self._query is not None
         try:
-            return self._query.database.db_engine_spec.get_limit_from_sql(
-                self._query.sql
+            return len(
+                SQLScript(
+                    self._query.sql, self._query.database.db_engine_spec.engine
+                ).statements
             )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not count the statements of query %s",
+                self._query.client_id,
+                exc_info=True,
+            )
+            return 1
+
+    def _authored_limit(self) -> AuthoredLimit:
+        """The ``LIMIT`` the user wrote in their own SQL.
+
+        Read from the unrendered ``Query.sql``, the only copy of their text:
+        Superset's cap overwrote the one in the stored SQL. Returns
+        ``_UNKNOWN_LIMIT`` when that text cannot be parsed -- Jinja can make it
+        unreadable, and "no limit" and "a limit we cannot see" are not the same
+        answer when the difference is how many rows leave the warehouse.
+        """
+        assert self._query is not None
+        authored = self._query.sql or ""
+        try:
+            limit = self._query.database.db_engine_spec.get_limit_from_sql(authored)
         except Exception:  # pylint: disable=broad-except
             logger.warning(
                 "Could not read the authored row limit of query %s",
                 self._query.client_id,
                 exc_info=True,
             )
-            return None
+            return _UNREADABLE_LIMIT
+        if limit is None and _TEMPLATE_MARKERS.search(authored):
+            # A template can hide a ``LIMIT``, or produce one, and the parser
+            # reports no limit either way rather than failing. "No limit" is
+            # not a safe reading of that when it decides how many rows leave
+            # the warehouse.
+            return _UNREADABLE_LIMIT
+        return AuthoredLimit(known=True, value=limit)
 
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
         sql, database, catalog, schema = super()._get_sql_and_database()
-        return self._uncapped_sql() or sql, database, catalog, schema
+        uncapped_sql, _ = self._uncapped()
+        return uncapped_sql or sql, database, catalog, schema
 
     def _get_row_limit(self) -> int | None:
         """The row count to stop fetching at.
 
-        ``None`` once the cap is out of the SQL: the point of the export is
-        that nothing bounds it. When the cap stays (the user wrote their own
-        ``LIMIT``), the inherited post-fetch bound stays with it.
+        ``None`` once the cap is out of the SQL and nothing of the user's
+        replaces it: the point of the export is that nothing bounds it.
         """
-        if self._uncapped_sql() is not None:
-            return None
+        uncapped_sql, post_fetch_limit = self._uncapped()
+        if uncapped_sql is not None:
+            return post_fetch_limit
         return super()._get_row_limit()
