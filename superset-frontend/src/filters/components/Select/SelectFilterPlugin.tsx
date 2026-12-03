@@ -609,6 +609,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     if (firstItem?.[0] !== undefined) {
       awaitingCascadeReseedRef.current = false;
       updateDataMask(firstItem);
+    } else if (data.length === 0) {
+      // The re-scoped options are empty. Settle on null so the dashboard's
+      // required-first gate sees an evaluated filter instead of a pending one.
+      awaitingCascadeReseedRef.current = false;
+      updateDataMask(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, isRefreshing]);
