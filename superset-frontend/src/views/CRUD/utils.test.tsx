@@ -20,10 +20,13 @@ import rison from 'rison';
 import { waitFor } from '@testing-library/react';
 import { getItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import { SupersetClient } from '@superset-ui/core';
-import Chart from 'src/types/Chart';
+import { Chart } from 'src/types/Chart';
+import { onDeferred } from 'src/core/deferredWrites';
+import type { Dashboard } from 'src/views/CRUD/types';
 import {
   checkUploadExtensions,
   handleChartDelete,
+  handleDashboardDelete,
   getAlreadyExists,
   getEncryptedExtraFieldsNeeded,
   getFilterValues,
@@ -807,3 +810,114 @@ test.each([true, false])(
     }
   },
 );
+
+test('treats import errors without extra metadata as terminal', () => {
+  expect(hasTerminalValidation([{ message: 'Import failed' }])).toBe(true);
+});
+
+// A write the server accepted without applying: `202` with `deferred: true`
+// and no `result`. Nothing was archived, so the row is still there.
+const heldDelete = {
+  response: { status: 202 },
+  json: {
+    deferred: true,
+    message: 'Delete saved as a draft. Nothing has been removed.',
+    id: 21,
+    count: 1,
+  },
+} as unknown as Response;
+
+test('a held chart delete says so and does not remember an archive', async () => {
+  const previousFlags = window.featureFlags;
+  // With SOFT_DELETE off, `rememberArchivedType` is a no-op and asserting
+  // that nothing was remembered would pass for the wrong reason.
+  window.featureFlags = { ...previousFlags, SOFT_DELETE: true };
+  localStorage.removeItem(LocalStorageKeys.LastArchivedType);
+  const deleteSpy = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue(heldDelete);
+  const addSuccessToast = jest.fn();
+  const refreshData = jest.fn();
+  const heard: unknown[] = [];
+  const subscription = onDeferred(write => heard.push(write));
+  try {
+    handleChartDelete(
+      { id: 1, slice_name: 'Chart' } as Chart,
+      addSuccessToast,
+      jest.fn(),
+      refreshData,
+    );
+    await waitFor(() => expect(addSuccessToast).toHaveBeenCalledTimes(1));
+
+    expect(addSuccessToast).toHaveBeenCalledWith(
+      'Delete saved as a draft. Nothing has been removed.',
+    );
+    // Remembering an archive is what sends the reader to an empty
+    // Recently Archived for something that was never removed.
+    expect(getItem(LocalStorageKeys.LastArchivedType, null)).toBeNull();
+    expect(refreshData).toHaveBeenCalled();
+    expect(heard).toHaveLength(1);
+  } finally {
+    subscription.dispose();
+    deleteSpy.mockRestore();
+    window.featureFlags = previousFlags;
+  }
+});
+
+test('a held dashboard delete says so and does not remember an archive', async () => {
+  const previousFlags = window.featureFlags;
+  // With SOFT_DELETE off, `rememberArchivedType` is a no-op and asserting
+  // that nothing was remembered would pass for the wrong reason.
+  window.featureFlags = { ...previousFlags, SOFT_DELETE: true };
+  localStorage.removeItem(LocalStorageKeys.LastArchivedType);
+  const deleteSpy = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue(heldDelete);
+  const addSuccessToast = jest.fn();
+  const heard: unknown[] = [];
+  const subscription = onDeferred(write => heard.push(write));
+  try {
+    await handleDashboardDelete(
+      { id: 1, dashboard_title: 'Dashboard' } as Dashboard,
+      jest.fn(),
+      addSuccessToast,
+      jest.fn(),
+    );
+
+    expect(addSuccessToast).toHaveBeenCalledWith(
+      'Delete saved as a draft. Nothing has been removed.',
+    );
+    expect(getItem(LocalStorageKeys.LastArchivedType, null)).toBeNull();
+    expect(heard).toHaveLength(1);
+  } finally {
+    subscription.dispose();
+    deleteSpy.mockRestore();
+    window.featureFlags = previousFlags;
+  }
+});
+
+test('an applied delete is unaffected by the deferred-write guard', async () => {
+  const previousFlags = window.featureFlags;
+  // With SOFT_DELETE off, `rememberArchivedType` is a no-op and asserting
+  // that nothing was remembered would pass for the wrong reason.
+  window.featureFlags = { ...previousFlags, SOFT_DELETE: true };
+  localStorage.removeItem(LocalStorageKeys.LastArchivedType);
+  const deleteSpy = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue(new Response());
+  const addSuccessToast = jest.fn();
+  try {
+    handleChartDelete(
+      { id: 1, slice_name: 'Chart' } as Chart,
+      addSuccessToast,
+      jest.fn(),
+      jest.fn(),
+    );
+    await waitFor(() => expect(addSuccessToast).toHaveBeenCalledTimes(1));
+    expect(addSuccessToast.mock.calls[0][0]).toContain('Chart');
+    expect(getItem(LocalStorageKeys.LastArchivedType, null)).not.toBeNull();
+  } finally {
+    deleteSpy.mockRestore();
+    window.featureFlags = previousFlags;
+  }
+});
