@@ -17,11 +17,15 @@
  * under the License.
  */
 import {
+  AnnotationData,
   AnnotationSourceType,
   AnnotationStyle,
   AnnotationType,
   CategoricalColorScale,
+  EventAnnotationLayer,
   FormulaAnnotationLayer,
+  IntervalAnnotationLayer,
+  TimeseriesAnnotationLayer,
   ChartProps,
   NumberFormatter,
   TimeGranularity,
@@ -46,7 +50,10 @@ import {
   transformNegativeLabelsPosition,
   getAutoBarLabelLayout,
   getPadding,
+  transformEventAnnotation,
   transformFormulaAnnotation,
+  transformIntervalAnnotation,
+  transformTimeseriesAnnotation,
 } from '../../src/Timeseries/transformers';
 import transformProps from '../../src/Timeseries/transformProps';
 import * as seriesUtils from '../../src/utils/series';
@@ -1509,4 +1516,96 @@ test('formula annotation lines do not get a z above the chart series (#45479)', 
   // Line series default to z 2; a higher z draws the line over the
   // markers and data labels of the chart series.
   expect(result.z ?? 2).toBeLessThanOrEqual(2);
+});
+
+test('interval annotation bands do not get a z above the chart series (#45479)', () => {
+  const layer = {
+    name: 'release-window',
+    annotationType: AnnotationType.Interval,
+    sourceType: AnnotationSourceType.Native,
+    value: 1,
+    style: AnnotationStyle.Solid,
+    show: true,
+  } as unknown as IntervalAnnotationLayer;
+  const annotationData: AnnotationData = {
+    'release-window': {
+      records: [
+        {
+          startDttm: '2025-01-01',
+          endDttm: '2025-01-05',
+          shortDescr: 'Release',
+        },
+      ],
+    },
+  };
+  const result = transformIntervalAnnotation(
+    layer,
+    [{ __timestamp: '2025-01-02', sales: 10 }],
+    annotationData,
+    mockColorScale,
+    supersetTheme,
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0].z ?? 2).toBeLessThanOrEqual(2);
+});
+
+test('event annotation lines do not get a z above the chart series (#45479)', () => {
+  const layer = {
+    name: 'deploy',
+    annotationType: AnnotationType.Event,
+    sourceType: AnnotationSourceType.Native,
+    value: 1,
+    style: AnnotationStyle.Solid,
+    show: true,
+  } as unknown as EventAnnotationLayer;
+  const annotationData: AnnotationData = {
+    deploy: {
+      records: [
+        {
+          dttm: '2025-01-02',
+          shortDescr: 'Deploy',
+        },
+      ],
+    },
+  };
+  const result = transformEventAnnotation(
+    layer,
+    [{ __timestamp: '2025-01-02', sales: 10 }],
+    annotationData,
+    mockColorScale,
+    supersetTheme,
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0].z ?? 2).toBeLessThanOrEqual(2);
+});
+
+test('timeseries annotation lines do not get a z above the chart series (#45479)', () => {
+  const layer = {
+    name: 'baseline',
+    annotationType: AnnotationType.Timeseries,
+    sourceType: AnnotationSourceType.Line,
+    value: 1,
+    style: AnnotationStyle.Solid,
+    show: true,
+  } as unknown as TimeseriesAnnotationLayer;
+  const annotationData: AnnotationData = {
+    baseline: {
+      records: [
+        { __timestamp: 1, sales: 15 },
+        { __timestamp: 2, sales: 25 },
+      ],
+    },
+  };
+  const result = transformTimeseriesAnnotation(
+    layer,
+    6,
+    [
+      { __timestamp: 1, sales: 10 },
+      { __timestamp: 2, sales: 20 },
+    ],
+    annotationData,
+    mockColorScale,
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0].z ?? 2).toBeLessThanOrEqual(2);
 });
