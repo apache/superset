@@ -59,8 +59,9 @@ separate integration tests.
 | `semantic_change_catalog` | No-argument callable changing the controlled source catalog: add a visible member on every call, without clearing provider caches. |
 | `semantic_provider_class` | `(importable_module_name, class_name)` of the layer for an isolated import and static-schema check. Dependencies must already be installed. |
 
-Required query cases are `identity`, `grain`, `null`, `not_null`, `or`, and
-`order_limit`. Use member names distinct from private IDs and display labels.
+Required query cases are `identity`, `grain`, `null`, `not_null`, `or`,
+`or_not_in`, `or_not_equals`, `or_not_like`, `or_not_ilike`, and `order_limit`.
+Use member names distinct from private IDs and display labels.
 For `grain`, use a grain-bearing dimension with data whose aggregation distinguishes the selected grain from raw values. Multiple grain variants for one name are allowed, not required. When the catalog declares no grain-bearing dimension, the case skips with an explicit reason before looking up its fixture entry; such providers may omit the `grain` entry. This reports unexercised grain coverage, not a passing grain check.
 NULL and grouped-OR fixtures must select NULL and non-NULL branches observably;
 the `or` case must use the host-normalized shape: one `OrFilter` containing
@@ -74,14 +75,42 @@ The SQLite example uses a February lower bound, with A and NULL rows on both sid
 of that bound: the correct totals are NULL=1, A=5, B=8. This distinguishes either
 ordering of the outer AND and the OR group. A February C row with amount 6 must
 be excluded; dropping the OR group incorrectly adds C=6 to the result.
+The four exclusion cases use the same grouped shape, replacing `IN` with
+`NOT IN`, `!=`, `NOT LIKE`, or `NOT ILIKE`, respectively. The `NOT IN` operand
+must contain at least two non-NULL values; pattern operands must contain a
+wildcard. Keep an outer AND comparison and group by the filtered dimension,
+with both NULL and non-NULL groups in the expected result. Seed rows on both
+sides of the outer comparison and rows excluded by the negated leaf, so dropping
+the NULL branch, the group, its parentheses or the outer predicate changes the
+answer. A plain non-empty negated leaf still excludes NULL: it is the explicit
+`IS_NULL` branch that retains NULL rows in a user exclusion.
+The SQLite example expects NULL=1 and C=6 for `NOT IN {A, B}`; NULL=1, C=6,
+B=8 for `!= A`; and NULL=1, A=5, C=6 for `NOT LIKE 'B%'` and `NOT ILIKE 'b%'`.
+These are required conformance cases, not optional advertised capabilities.
+The example also has a January C row, so a lost pair of parentheses is observable
+whether the outer AND predicate appears before or after the OR group.
+Consumers upgrading the kit must provide the four fixture entries and review
+the new case IDs in any explicit case allowlist before certifying providers.
 Seed more result rows than the limit, in an order that differs from the requested
 sort. The suite compares exact Arrow column names, types, values and row order,
 without prescribing column order or field nullability.
 Expected tables must be nonempty so a provider returning no data cannot pass.
+The empty-membership cases need no fixture entry; they are derived from
+`identity` and `or`. The `identity` result must include a NULL group: an empty
+`IN` on that member must return no grouped rows, and an empty `NOT IN` must return
+the identity result unchanged, NULL group included. Without grouping, an empty
+`IN` still returns one aggregate row: `COUNT` and `COUNT_DISTINCT` metrics are 0;
+`SUM`, `MIN`, `MAX` and `AVG` are NULL; other aggregations are not checked. Added
+to the `or` group, an empty `IN` leaf leaves the result unchanged and an empty
+`NOT IN` leaf makes the group match every row.
+Render the empty selection as a constant or an equivalent native predicate, never
+as an empty SQL list; SQLite accepts `IN ()`, so the example cannot catch a
+dialect that rejects it, and provider renderer tests should pin that instead.
 Multi-row query and capability cases must supply explicit order keys that totally
-order the expected rows, without ties. Do not rely on where NULLs sort unless the
-provider defines that behavior; the example orders nullable groups by their
-non-null, distinct metric values.
+order the expected rows, without ties. NULL placement and the order of rows tied
+on every key are provider-defined; the SDK imposes no NULLS FIRST/LAST rule.
+The example orders nullable groups by their non-null, distinct metric values.
+For host cache reuse policy, see [semantic-layer containment](extensions/extension-points/semantic-layers.md#semantic-result-containment-caching).
 
 The catalog check detects duplicate metric names, duplicate dimension name/grain
 pairs, metric/dimension name collisions, and unstable selection names across
@@ -115,8 +144,9 @@ and offset, including the ordered grain case.
 The import/schema check starts a fresh Python interpreter with the test import
 path. It rejects imports of `superset`, `flask` and `flask_appbuilder`, including
 transitive imports through SDK modules that depend on those frameworks, and calls
-both no-configuration schema forms with common file-opening, DNS and socket
-connection operations blocked. Caught attempts fail too. This is a regression
+both no-configuration schema forms with `readiness=UNRESOLVED` and an inert
+`ProviderTransport`. Transport requests and common file-opening, DNS and socket
+connection operations are blocked. Caught attempts fail too. This is a regression
 tripwire, not a sandbox or proof against every possible I/O mechanism (for example,
 a native driver). Provider lanes must also replace their own transport/credential
 entry points with failures to prove schema generation cannot call them.
