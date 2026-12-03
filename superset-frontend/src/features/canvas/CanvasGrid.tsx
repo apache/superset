@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo, useRef } from 'react';
+import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -273,6 +273,13 @@ export default function CanvasGrid({
     remove,
     removed,
   } = layout;
+  // A removed node's id can be given to the next widget with the same
+  // title, which would then start out with what the removed one last set.
+  useEffect(() => {
+    menuValues.current.forEach((_, nodeId) => {
+      if (!(nodeId in placements)) menuValues.current.delete(nodeId);
+    });
+  }, [placements]);
   /**
    * The placements with every container grown to hold what is in it.
    *
