@@ -2068,6 +2068,10 @@
             "type": "string"
           }
         },
+        "required": [
+          "datasource",
+          "queries"
+        ],
         "type": "object"
       },
       "ChartDataQueryObject": {
@@ -2176,6 +2180,11 @@
           },
           "is_timeseries": {
             "description": "Is the `query_object` a timeseries.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "is_window_totals": {
+            "description": "Return the sum of each metric over the first `row_limit` rows of the query. Used as the denominator of percentages over the row limit when the chart is paged; see the `window_row_limit` option of the `contribution` post-processing operation.",
             "nullable": true,
             "type": "boolean"
           },
@@ -13815,18 +13824,42 @@
       },
       "SupersetUserApi.get.User": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get.User1": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get_list": {
@@ -13946,18 +13979,42 @@
       },
       "SupersetUserApi.get_list.User": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get_list.User1": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.post": {
@@ -19456,6 +19513,16 @@
     "/api/v1/chart/data": {
       "post": {
         "description": "Takes a query context constructed in the client and returns payload data response for the given query.",
+        "parameters": [
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -20218,6 +20285,14 @@
             "name": "filters_dashboard_id",
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23297,6 +23372,14 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -38996,6 +39079,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -39041,6 +39132,16 @@
     },
     "/api/v1/sqllab/export_streaming/": {
       "post": {
+        "parameters": [
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
