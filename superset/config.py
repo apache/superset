@@ -2780,10 +2780,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
     # subject to.
     #
     # Named bare rather than package-qualified: `DBMS_XMLGEN.GETXML(...)`
-    # parses as an anonymous function called `GETXML`, so the package prefix
-    # never reaches the matcher. `getclobval` and `extract` are deliberately
-    # absent -- they read an XMLType the caller already has rather than
-    # building one from a query.
+    # matches on the leaf `GETXML` whatever package or schema prefixes it.
+    # `getclobval` and `extract` are deliberately absent -- they read an XMLType
+    # the caller already has rather than building one from a query.
     "oracle": {
         "getxml",
         "getxmltype",
@@ -2798,12 +2797,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "geturi",
         "xdburitype",
         "httpuritype",
-        # File and network packages. These are always called package-qualified
-        # (``UTL_HTTP.REQUEST(...)``, ``UTL_FILE.FOPEN(...)``), so the entry
-        # names the package token that the disallowed-function check now records
-        # for a ``package.function`` call. They are pure file / network / LDAP
-        # packages with no place in an analytics query, so naming the whole
-        # package (rather than one function in it) is safe and complete.
+        # File, network and LDAP packages, always called package-qualified
+        # (``UTL_HTTP.REQUEST(...)`` or, with no arguments, without
+        # parentheses); the entry names the whole package.
         "utl_http",
         "utl_tcp",
         "utl_smtp",

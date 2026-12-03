@@ -2853,17 +2853,12 @@ def test_check_functions_present_session_parameter(
     "sql, functions, expected",
     [
         # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
-        # under an `exp.Dot` carrying the package identifier. The walk now also
+        # under an `exp.Dot` carrying the package identifier. The walk also
         # records the package token, so a denylist naming the package matches.
         (
             "SELECT UTL_HTTP.REQUEST('http://x') FROM dual",
             {"utl_http"},
             {"utl_http"},
-        ),
-        (
-            "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM dual",
-            {"utl_file"},
-            {"utl_file"},
         ),
         # Case-insensitivity holds for the package token too.
         (
@@ -2892,6 +2887,69 @@ def test_check_functions_present_session_parameter(
             {"fopen"},
             {"fopen"},
         ),
+        # A database link is folded into the dot chain by the parser; the
+        # chain is cut at the `@` so the package and function still match.
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk.example.com('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT DBMS_XMLGEN.GETXML@lnk.example.com('select 1') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        (
+            "SELECT DBURITYPE@lnk.x('/HR/EMP').getclob() FROM dual",
+            {"dburitype"},
+            {"dburitype"},
+        ),
+        (
+            "SELECT getxml@lnk('x') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        # Quoted identifiers.
+        (
+            'SELECT "UTL_HTTP"."REQUEST"(\'x\') FROM dual',
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Parenthesis-less calls parse as a column; the package and dotted
+        # pair are recorded, never the bare leaf.
+        (
+            "SELECT UTL_INADDR.GET_HOST_NAME FROM dual",
+            {"utl_inaddr", "utl_inaddr.get_host_name", "get_host_name"},
+            {"utl_inaddr", "utl_inaddr.get_host_name"},
+        ),
+        (
+            "SELECT UTL_FILE.FCLOSE_ALL FROM dual",
+            {"utl_file"},
+            {"utl_file"},
+        ),
+        (
+            "SELECT SYS.UTL_INADDR.GET_HOST_NAME@lnk.example.com FROM dual",
+            {"utl_inaddr.get_host_name"},
+            {"utl_inaddr.get_host_name"},
+        ),
+        # Negative control: a column qualified by a table or alias in the
+        # statement is a column reference, not a package call.
+        (
+            "SELECT utl_file.col FROM files utl_file",
+            {"utl_file"},
+            set(),
+        ),
+        (
+            "WITH utl_http AS (SELECT 1 AS request FROM dual) "
+            "SELECT utl_http.request FROM utl_http",
+            {"utl_http", "utl_http.request"},
+            set(),
+        ),
         # Negative control: a package call whose package is not denylisted does
         # not match just because it is dotted.
         (
@@ -2906,8 +2964,6 @@ def test_check_functions_present_session_parameter(
             {"my_schema", "my_table"},
             set(),
         ),
-        # Negative control: a benign query matches nothing.
-        ("SELECT 1 FROM dual", {"utl_http"}, set()),
     ],
 )
 def test_get_disallowed_functions_package_qualified(
@@ -2922,36 +2978,53 @@ def test_get_disallowed_functions_package_qualified(
     assert SQLStatement(sql, "oracle").get_disallowed_functions(functions) == expected
 
 
-def test_get_disallowed_functions_oracle_config_default() -> None:
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("SELECT user.f(1)", "mysql"),
+        ("SELECT version.f(1)", "postgresql"),
+        ("SELECT t.version FROM t", "postgresql"),
+    ],
+)
+def test_get_disallowed_functions_qualifier_not_recorded_off_oracle(
+    sql: str, engine: str
+) -> None:
     """
-    The Oracle entry in the default ``DISALLOWED_SQL_FUNCTIONS`` catches the
-    file / network / LDAP packages, which are always called package-qualified,
-    while leaving a benign analytics query untouched.
+    Outside Oracle, a schema or table qualifier is never recorded as a package,
+    so a UDF in a schema that shares a denylisted name is not refused.
     """
-    oracle_denylist = {
-        "httpuritype",
-        "utl_http",
-        "utl_tcp",
-        "utl_smtp",
-        "utl_file",
-        "utl_inaddr",
-        "dbms_ldap",
-    }
+    assert (
+        SQLStatement(sql, engine).get_disallowed_functions({"user", "version"}) == set()
+    )
 
-    matched = SQLStatement(
-        "SELECT UTL_HTTP.REQUEST('http://x') FROM dual", "oracle"
-    ).get_disallowed_functions(oracle_denylist)
-    assert matched == {"utl_http"}
 
-    assert SQLStatement(
-        "SELECT DBMS_LDAP.INIT('host', 389) FROM dual", "oracle"
-    ).get_disallowed_functions(oracle_denylist) == {"dbms_ldap"}
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT UTL_HTTP.REQUEST('http://x') FROM dual", {"utl_http"}),
+        ("SELECT DBMS_LDAP.INIT('host', 389) FROM dual", {"dbms_ldap"}),
+        (
+            "SELECT UTL_INADDR.GET_HOST_ADDRESS FROM dual",
+            {"utl_inaddr"},
+        ),
+        ("SELECT count(*) FROM my_table", set()),
+    ],
+)
+def test_get_disallowed_functions_oracle_config_default(
+    sql: str, expected: set[str]
+) -> None:
+    """
+    The shipped Oracle ``DISALLOWED_SQL_FUNCTIONS`` entry catches the file /
+    network / LDAP packages, including the parenthesis-less form, while leaving
+    a benign analytics query untouched.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
 
     assert (
-        SQLStatement(
-            "SELECT count(*) FROM my_table", "oracle"
-        ).get_disallowed_functions(oracle_denylist)
-        == set()
+        SQLStatement(sql, "oracle").get_disallowed_functions(
+            DISALLOWED_SQL_FUNCTIONS["oracle"]
+        )
+        == expected
     )
 
 
