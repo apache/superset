@@ -530,39 +530,42 @@ export default function transformProps(
       }),
     ),
   );
-  const labelMap: { [key: string]: string[] } = Object.entries(
-    label_map,
-  ).reduce((acc, entry) => {
-    if (
-      entry[1].length > groupBy.length &&
-      Array.isArray(timeCompare) &&
-      // a sort-only metric means more than one metric is pivoted, so the
-      // offset never leads the entry; a leading offset-like part is then a
-      // hidden metric that happens to share the offset's label
-      sortOnlyMetrics.length === 0 &&
-      timeCompare.includes(entry[1][0]) &&
-      // a tooltip-only metric labelled like the offset keeps its own label:
-      // `renameOperator` never renames a comparison column to a label that
-      // collides with a metric's, so the entry is that metric's own column
-      !tooltipOnlyMetricLabels.includes(entry[1][0])
-    ) {
-      derivedComparisonSeries.add(entry[0]);
-      entry[1].shift();
-    } else if (
-      entry[1].length > groupBy.length &&
-      Array.isArray(timeCompare) &&
-      (metricOffsetLabels.has(entry[1][0]) ||
-        // without dimensions the flat `<metric>, <offset>` label is split
-        // into a tuple, so the whole label is the key
-        (groupBy.length === 0 && metricOffsetLabels.has(entry[0])))
-    ) {
-      // `renameOperator` emits `<metric>, <offset>` as the leading part when more
-      // than one metric is pivoted (including a hidden sort-only metric), so the
-      // offset trails the metric instead of leading the entry.
-      derivedComparisonSeries.add(entry[0]);
-    }
-    return { ...acc, [entry[0]]: entry[1] };
-  }, {});
+  // Each entry is copied before the offset is shifted off it: `label_map` is
+  // part of the query response, which is transformed again on every re-render,
+  // and a shifted entry would no longer be recognised as a comparison series.
+  const labelMap: { [key: string]: string[] } = Object.entries(label_map)
+    .map(([key, parts]): [string, string[]] => [key, [...parts]])
+    .reduce((acc, entry) => {
+      if (
+        entry[1].length > groupBy.length &&
+        Array.isArray(timeCompare) &&
+        // a sort-only metric means more than one metric is pivoted, so the
+        // offset never leads the entry; a leading offset-like part is then a
+        // hidden metric that happens to share the offset's label
+        sortOnlyMetrics.length === 0 &&
+        timeCompare.includes(entry[1][0]) &&
+        // a tooltip-only metric labelled like the offset keeps its own label:
+        // `renameOperator` never renames a comparison column to a label that
+        // collides with a metric's, so the entry is that metric's own column
+        !tooltipOnlyMetricLabels.includes(entry[1][0])
+      ) {
+        derivedComparisonSeries.add(entry[0]);
+        entry[1].shift();
+      } else if (
+        entry[1].length > groupBy.length &&
+        Array.isArray(timeCompare) &&
+        (metricOffsetLabels.has(entry[1][0]) ||
+          // without dimensions the flat `<metric>, <offset>` label is split
+          // into a tuple, so the whole label is the key
+          (groupBy.length === 0 && metricOffsetLabels.has(entry[0])))
+      ) {
+        // `renameOperator` emits `<metric>, <offset>` as the leading part when more
+        // than one metric is pivoted (including a hidden sort-only metric), so the
+        // offset trails the metric instead of leading the entry.
+        derivedComparisonSeries.add(entry[0]);
+      }
+      return { ...acc, [entry[0]]: entry[1] };
+    }, {});
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
   let xAxisLabel = getXAxisLabel(chartProps.rawFormData) as string;

@@ -344,6 +344,50 @@ test('matches a single plotted metric renamed to its time offset', () => {
   ]);
 });
 
+test('keeps matching time-shifted tooltip values when the same response is transformed again', () => {
+  // A chart re-renders (resize, legend change) by transforming the same
+  // query response again, so `label_map` must come through unchanged.
+  const labelMap = {
+    CA: ['CA'],
+    '1 year ago, CA': ['1 year ago', 'CA'],
+    'profit, CA': ['profit', 'CA'],
+    'profit__1 year ago, CA': ['profit__1 year ago', 'CA'],
+  };
+  const props = {
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      groupby: ['state'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+    },
+    data: [
+      {
+        ds: X,
+        CA: 10,
+        '1 year ago, CA': 8,
+        'profit, CA': 333,
+        'profit__1 year ago, CA': 222,
+      },
+    ],
+    labelMap,
+  };
+
+  transform(props);
+  const rows = tooltipRows(transform(props), [
+    { seriesName: 'CA', value: [X, 10] },
+    { seriesName: '1 year ago, CA', value: [X, 8] },
+  ]);
+
+  expect(labelMap['1 year ago, CA']).toEqual(['1 year ago', 'CA']);
+  expect(rows).toEqual([
+    ['CA', '10'],
+    ['profit', '333'],
+    ['1 year ago, CA', '8'],
+    ['profit', '222'],
+  ]);
+});
+
 test('matches several plotted metrics renamed to `<metric>, <offset>`', () => {
   const transformed = transform({
     formData: {
