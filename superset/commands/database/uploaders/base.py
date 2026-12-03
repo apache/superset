@@ -23,6 +23,7 @@ import pandas as pd
 from flask import current_app
 from flask_babel import lazy_gettext as _
 from sqlalchemy import or_
+from superset_core.extensions.file_importers import FileImportSource
 from werkzeug.datastructures import FileStorage
 
 from superset import db
@@ -69,6 +70,7 @@ class FileMetadataItem(TypedDict):
 
 class FileMetadata(TypedDict, total=False):
     items: list[FileMetadataItem]
+    sources: list[FileImportSource]
 
 
 class BaseDataReader:
