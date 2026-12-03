@@ -360,7 +360,8 @@ class FilterSelect(Widget):
     ) -> None:
         """
         Populate the semantic view picker with the views the caller can read,
-        as the dataset picker is; empty while semantic layers are disabled.
+        up to ``MAX_DATASET_CHOICES`` plus the one already chosen, as the
+        dataset picker is; empty while semantic layers are disabled.
         """
         # pylint: disable=import-outside-toplevel
         from superset.daos.semantic_layer import SemanticViewDAO
@@ -373,6 +374,15 @@ class FilterSelect(Widget):
         views = SemanticViewDAO.find_accessible_summaries(
             search=None, offset=0, limit=FilterSelect.MAX_DATASET_CHOICES
         )
+        chosen = getattr(parsed, "semantic_view_id", None)
+        if chosen and chosen not in {view.id for view in views}:
+            if view := SemanticViewDAO.find_by_id(chosen):
+                try:
+                    view.raise_for_access()
+                except SupersetSecurityException:
+                    view = None
+            if view is not None:
+                views = [*views, view]
         node["enum"] = [view.id for view in views]
         node["x-enumNames"] = [view.name for view in views]
 
