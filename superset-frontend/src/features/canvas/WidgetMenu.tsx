@@ -37,6 +37,7 @@ import type { ModalTriggerRef } from '@superset-ui/core/components/ModalTrigger'
 import { Icons } from '@superset-ui/core/components/Icons';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import type { SupportedLanguage } from '@superset-ui/core/components/CodeSyntaxHighlighter';
+import SemanticRequestView from 'src/explore/components/controls/SemanticRequestView';
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
 import { commands, useMenu } from 'src/core';
 import { WIDGET_MENU_LOCATION } from 'src/core/canvas';
@@ -47,7 +48,10 @@ import { CanvasWidgetChromeContext } from './widgetChrome';
 export interface WidgetQuery {
   query: string;
   language?: string;
-  /** The widget's dataset, `<id>__table`, for opening the query in SQL Lab. */
+  /**
+   * The widget's source: a dataset's `<id>__table`, for opening the query in
+   * SQL Lab, or a semantic view's `<id>__semantic_view`.
+   */
   datasource?: string;
 }
 
@@ -128,14 +132,20 @@ export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
           }
           modalTitle={t('View query')}
           modalBody={
-            <ViewQuery
-              sql={query.query}
-              datasource={query.datasource ?? ''}
-              language={
-                LANGUAGES.find(supported => supported === query.language) ??
-                'sql'
-              }
-            />
+            // A semantic view's provider request is shown as sent: ViewQuery
+            // reads the id as a dataset's to format the SQL in its dialect.
+            query.datasource?.endsWith('__semantic_view') ? (
+              <SemanticRequestView requestText={query.query} />
+            ) : (
+              <ViewQuery
+                sql={query.query}
+                datasource={query.datasource ?? ''}
+                language={
+                  LANGUAGES.find(supported => supported === query.language) ??
+                  'sql'
+                }
+              />
+            )
           }
           draggable
           resizable

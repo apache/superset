@@ -131,3 +131,23 @@ test("a data widget's query and the extensions' items share one menu", async () 
   expect(await screen.findByText('View query')).toBeInTheDocument();
   expect(screen.getByText('Send to chat')).toBeInTheDocument();
 });
+
+test("a semantic view's request is shown as sent, with no dataset formatting", async () => {
+  renderMenu(
+    {},
+    <WithQuery
+      query="-- sql\nSELECT 1"
+      language="sql"
+      datasource="4__semantic_view"
+    >
+      <div>chart</div>
+    </WithQuery>,
+  );
+
+  await openMenu();
+  await userEvent.click(await screen.findByText('View query'));
+
+  expect(await screen.findByText(/SELECT 1/)).toBeInTheDocument();
+  expect(screen.queryByText('View in SQL Lab')).toBeNull();
+  expect(screen.queryByText('formatted')).toBeNull();
+});
