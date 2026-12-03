@@ -352,6 +352,25 @@ def get_explore_redirect_url(form_data: dict[str, Any] | None = None) -> str | N
     return target_url
 
 
+def get_chart_data_request() -> Optional[dict[str, Any]]:
+    """Return the chart data request of the current call, if any.
+
+    It is read from the sources ``get_form_data`` reads: the JSON body of a
+    chart data API call, the JSON posted as the ``form_data`` field (exports),
+    else the request a query context exposed on ``g.form_data`` (async workers,
+    Drill to Detail samples, saved charts in a dashboard context).
+    """
+    if has_request_context():
+        if "queries" in (json_data := get_request_json_body()):
+            return json_data
+        if request_form_data := request.form.get("form_data"):
+            parsed: object = loads_request_json(request_form_data)
+            if isinstance(parsed, dict) and "queries" in parsed:
+                return parsed
+    body: object = getattr(g, "form_data", None)
+    return body if isinstance(body, dict) and "queries" in body else None
+
+
 def get_form_data(
     slice_id: Optional[int] = None,
     use_slice_data: bool = False,

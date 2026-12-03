@@ -231,6 +231,39 @@ def get_cached_form_data(form_data_key: str) -> str | None:
         return None
 
 
+# The kinds of datasource lookup failure already logged as a warning.
+_DATASOURCE_LOOKUP_FAILURES: set[str] = set()
+
+
+def resolve_datasource(datasource_id: Any, datasource_type: str) -> Any:
+    """Return the datasource, or None if it cannot be resolved.
+
+    Without it, a dashboard time range applies to every temporal filter, as
+    before; each kind of failure is logged as a warning once.
+    """
+    if not isinstance(datasource_id, (int, str)):
+        return None
+    # avoid circular import
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.daos.datasource import DatasourceDAO
+    from superset.daos.exceptions import DAOException
+    from superset.exceptions import SupersetException
+    from superset.utils.core import DatasourceType
+
+    try:
+        return DatasourceDAO.get_datasource(
+            datasource_type=DatasourceType(datasource_type),
+            database_id_or_uuid=datasource_id,
+        )
+    except (DAOException, SupersetException, SQLAlchemyError, ValueError) as ex:
+        kind: str = type(ex).__name__
+        log = logger.debug if kind in _DATASOURCE_LOOKUP_FAILURES else logger.warning
+        _DATASOURCE_LOOKUP_FAILURES.add(kind)
+        log("Could not resolve datasource %s (%s)", datasource_id, kind)
+        return None
+
+
 def resolve_datasource_engine(datasource_id: Any, datasource_type: str) -> str:
     """Return the datasource engine name, or ``"base"`` if it cannot be resolved."""
     if not isinstance(datasource_id, (int, str)):
@@ -307,7 +340,17 @@ def prepare_form_data_for_query(
     if plugin := plugin_for_viz_type(viz_type or form_data.get("viz_type")):
         plugin.prepare_query_form_data(form_data)
     convert_legacy_filters_into_adhoc(form_data)
-    merge_extra_filters(form_data)
+    # The datasource scopes a dashboard time range to the chart's time columns,
+    # as the query context factory does; only temporal filters need it.
+    merge_extra_filters(
+        form_data,
+        resolve_datasource(datasource_id, datasource_type)
+        if any(
+            isinstance(flt, dict) and flt.get("operator") == "TEMPORAL_RANGE"
+            for flt in form_data.get("adhoc_filters") or []
+        )
+        else None,
+    )
     split_adhoc_filters_into_base_filters(
         form_data,
         datasource_engine or resolve_datasource_engine(datasource_id, datasource_type),
@@ -457,13 +500,6 @@ def merge_extra_form_data_filters_into_query(
     merge_form_data_filters_into_query(query, extra_query_form_data)
     if selection_version is not None:
         query.setdefault("extras", {})["semantic_selection_version"] = selection_version
-    if extra_form_data.get("time_range"):
-        from superset.charts.data.dashboard_filter_context import (
-            mark_dashboard_time_range_filters,
-        )
-
-        # Like a dashboard range, it is extra only over unbounded saved ranges.
-        mark_dashboard_time_range_filters(query.get("filters") or [])
 
 
 def _deck_gl_spatial_cols(spatial: dict[str, Any] | None) -> list[str]:

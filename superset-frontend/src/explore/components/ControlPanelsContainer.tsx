@@ -326,6 +326,25 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const { form_data, actions } = props;
   const { setControlValue } = actions;
   const { x_axis, adhoc_filters, granularity_sqla } = form_data;
+  // The x-axis whose time filter the author declined: a dashboard time range
+  // then adds none for it, as the prompt below says.
+  const declinedXAxis = form_data.x_axis_time_filter_declined;
+  const canRecordDeclinedXAxis = Boolean(
+    props.controls.x_axis_time_filter_declined,
+  );
+  const xAxisTimeFilters =
+    adhoc_filters?.filter(
+      filter =>
+        filter.expressionType === 'SIMPLE' &&
+        filter.operator === Operators.TemporalRange &&
+        filter.subject === x_axis,
+    ) ?? [];
+  const hasXAxisTimeFilter = xAxisTimeFilters.length > 0;
+  // A dashboard's filter (a cross-filter appended as extra) is not the
+  // chart's own, so it does not answer the offer to add one.
+  const hasOwnXAxisTimeFilter = xAxisTimeFilters.some(
+    filter => !filter.isExtra,
+  );
 
   const previousXAxis = usePrevious(x_axis);
 
@@ -395,17 +414,35 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
 
   useEffect(() => {
     if (
+      canRecordDeclinedXAxis &&
+      declinedXAxis &&
+      ((previousXAxis !== undefined &&
+        x_axis !== previousXAxis &&
+        declinedXAxis !== x_axis) ||
+        (declinedXAxis === x_axis && hasOwnXAxisTimeFilter))
+    ) {
+      // A new x-axis is offered its time filter again, and a filter of the
+      // chart's own added on the declined x-axis answers the offer.
+      setControlValue('x_axis_time_filter_declined', undefined, undefined, {
+        programmatic: true,
+      });
+    }
+  }, [
+    canRecordDeclinedXAxis,
+    declinedXAxis,
+    hasOwnXAxisTimeFilter,
+    previousXAxis,
+    setControlValue,
+    x_axis,
+  ]);
+
+  useEffect(() => {
+    if (
       x_axis &&
       x_axis !== previousXAxis &&
       isTemporalColumn(x_axis, props.exploreState.datasource)
     ) {
-      const noFilter = !adhoc_filters?.find(
-        filter =>
-          filter.expressionType === 'SIMPLE' &&
-          filter.operator === Operators.TemporalRange &&
-          filter.subject === x_axis,
-      );
-      if (noFilter) {
+      if (!hasXAxisTimeFilter && declinedXAxis !== x_axis) {
         showConfirm({
           title: t('The X-axis is not on the filters list'),
           body: t(
@@ -422,7 +459,14 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
                 expressionType: 'SIMPLE',
               },
             ]);
+            if (canRecordDeclinedXAxis && declinedXAxis) {
+              setControlValue('x_axis_time_filter_declined', undefined);
+            }
           },
+          // Closing the prompt without Yes also leaves the x-axis unfiltered.
+          onCancel: canRecordDeclinedXAxis
+            ? () => setControlValue('x_axis_time_filter_declined', x_axis)
+            : undefined,
           confirmText: t('Yes'),
           cancelText: t('No'),
         });
@@ -431,6 +475,9 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   }, [
     x_axis,
     adhoc_filters,
+    canRecordDeclinedXAxis,
+    declinedXAxis,
+    hasXAxisTimeFilter,
     setControlValue,
     defaultTimeFilter,
     previousXAxis,

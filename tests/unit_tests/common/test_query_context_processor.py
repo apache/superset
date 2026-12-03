@@ -15,9 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import numpy as np
@@ -119,6 +120,9 @@ def processor(mock_query_context):
     )
     processor._qc_datasource._get_temporal_column_for_filter = (
         ExploreMixin._get_temporal_column_for_filter.__get__(processor._qc_datasource)
+    )
+    processor._qc_datasource._offset_query_object = (
+        ExploreMixin._offset_query_object.__get__(processor._qc_datasource)
     )
     processor._qc_datasource.join_offset_dfs = ExploreMixin.join_offset_dfs.__get__(
         processor._qc_datasource
@@ -3785,3 +3789,368 @@ def test_get_query_result_discards_a_result_stopped_mid_statement() -> None:
     mock_datasource.get_query_result.assert_called_once()
     assert result.status == QueryStatus.FAILED
     assert result.df.empty
+
+
+_SECONDARY_RANGE: dict[str, Any] = {
+    "col": "created_at",
+    "op": "TEMPORAL_RANGE",
+    "val": "2000-01-01 : 2001-01-01",
+}
+_X_AXIS_RANGE: dict[str, Any] = {
+    "col": "ds",
+    "op": "TEMPORAL_RANGE",
+    "val": "2024-04-01 : 2024-07-01",
+}
+
+
+def test_get_temporal_column_for_filter_keeps_the_first_filter_fallback(
+    processor: QueryContextProcessor,
+) -> None:
+    """Without a known time column, the first temporal filter is compared."""
+    query_object = MagicMock(
+        filter=[dict(_SECONDARY_RANGE), dict(_X_AXIS_RANGE)],
+        columns=["country"],
+        granularity=None,
+        time_range=None,
+    )
+    datasource: Any = processor._qc_datasource
+    assert (
+        datasource._get_temporal_column_for_filter(query_object, None) == "created_at"
+    )
+
+
+class _ComparisonQueriedError(Exception):
+    """Stops a time comparison once its query has been built."""
+
+
+def _where_conditions(sql: str) -> set[str]:
+    """Return the conditions of a query's WHERE clause, ignoring their order."""
+    import re
+
+    match = re.search(r"WHERE(.*?)(?:GROUP BY|ORDER BY|LIMIT|$)", sql, re.S)
+    return set(" ".join(match.group(1).split()).split(" AND ")) if match else set()
+
+
+def _main_and_comparison_where(
+    axis: str, offset: str, filters: list[dict[str, Any]]
+) -> tuple[set[str], set[str]]:
+    """Build a chart with a time comparison and return both WHERE clauses on SQLite.
+
+    ``order_date`` is the main datetime column; ``axis`` is the x-axis SQL, or
+    a column name for a physical x-axis.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import TableColumn
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        id=1,
+        table_name="orders",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="order_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="ship_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="delivered_at", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="value", type="INTEGER"),
+        ],
+        main_dttm_col="order_date",
+    )
+    physical: bool = axis in {"order_date", "ship_date"}
+    label: str = axis if physical else "x"
+    x_axis: dict[str, str] = {"sqlExpression": axis, "label": label}
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [{"columnType": "BASE_AXIS", **x_axis}],
+                    "metrics": [
+                        {
+                            "expressionType": "SQL",
+                            "sqlExpression": "COUNT(*)",
+                            "label": "count",
+                        }
+                    ],
+                    "time_range": "2004-01-01 : 2005-01-01",
+                    "time_offsets": [offset],
+                    "filters": [dict(flt) for flt in filters],
+                }
+            ],
+            form_data={
+                "x_axis": axis if physical else {"expressionType": "SQL", **x_axis}
+            },
+        )
+    query_object = context.queries[0]
+    main: set[str] = _where_conditions(dataset.get_query_str(query_object.to_dict()))
+    comparison: list[set[str]] = []
+
+    def fake_query(query_obj: dict[str, Any]) -> Any:
+        comparison.append(
+            _where_conditions(dataset.get_query_str(cast(Any, query_obj)))
+        )
+        raise _ComparisonQueriedError
+
+    index: pd.Series = (
+        pd.Series([1, 2])
+        if axis == "value / 10"
+        else pd.Series(pd.to_datetime(["2004-01-01", "2004-02-01"]))
+    )
+    with (
+        patch.object(dataset, "query", fake_query),
+        patch("superset.models.helpers.feature_flag_manager") as flags,
+        patch(
+            "superset.common.utils.query_cache_manager.QueryCacheManager"
+        ) as cache_manager,
+    ):
+        flags.is_feature_enabled.return_value = True
+        cache_manager.get.return_value = MagicMock(is_loaded=False)
+        with pytest.raises(_ComparisonQueriedError):
+            dataset.processing_time_offsets(
+                pd.DataFrame({label: index, "count": [1, 2]}), query_object
+            )
+    return main, comparison[0]
+
+
+def _bounds(column: str, start: str, end: str) -> set[str]:
+    return {f"{column} >= '{start} 00:00:00'", f"{column} < '{end} 00:00:00'"}
+
+
+_SAVED_ORDER_DATE: dict[str, Any] = {
+    "col": "order_date",
+    "op": "TEMPORAL_RANGE",
+    "val": "2003-01-01 : 2004-06-01",
+}
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+@pytest.mark.parametrize("saved", [[], [_SAVED_ORDER_DATE]])
+def test_comparison_on_a_custom_sql_axis_bounds_the_column_it_reads(
+    app_context: None, offset: str, saved: list[dict[str, Any]]
+) -> None:
+    """M12/M14: the axis column, and a main column filter, are compared alike."""
+    main_now: set[str] = (
+        _bounds("order_date", "2004-01-01", "2005-01-01") if saved else set()
+    )
+    main_then: set[str] = (
+        _bounds("order_date", "2003-01-01", "2004-01-01") if saved else set()
+    )
+    main, comparison = _main_and_comparison_where("DATE(ship_date)", offset, saved)
+    assert main == _bounds("ship_date", "2004-01-01", "2005-01-01") | main_now
+    assert comparison == _bounds("ship_date", "2003-01-01", "2004-01-01") | main_then
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+@pytest.mark.parametrize(
+    ("axis", "column"),
+    [
+        ("ship_date", "ship_date"),
+        ("COALESCE(ship_date, order_date)", "order_date"),
+        ("value / 10", "order_date"),
+    ],
+)
+def test_comparison_on_other_axes_is_unchanged(
+    app_context: None, offset: str, axis: str, column: str
+) -> None:
+    """Physical, multi-column and non-datetime axes compare as before."""
+    main, comparison = _main_and_comparison_where(axis, offset, [])
+    assert main == _bounds(column, "2004-01-01", "2005-01-01")
+    assert comparison == _bounds(column, "2003-01-01", "2004-01-01")
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+def test_comparison_shifts_the_main_column_and_the_axis_column(
+    app_context: None, offset: str
+) -> None:
+    """M13: the seeded main column filter and the axis column are both compared."""
+    unbounded: dict[str, Any] = {
+        "col": "order_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "No filter",
+    }
+    main, comparison = _main_and_comparison_where(
+        "DATE(ship_date)", offset, [unbounded]
+    )
+    assert main == _bounds("order_date", "2004-01-01", "2005-01-01") | _bounds(
+        "ship_date", "2004-01-01", "2005-01-01"
+    )
+    assert comparison == _bounds("order_date", "2003-01-01", "2004-01-01") | _bounds(
+        "ship_date", "2003-01-01", "2004-01-01"
+    )
+
+
+def _range(column: str, value: str) -> dict[str, Any]:
+    return {"col": column, "op": "TEMPORAL_RANGE", "val": value}
+
+
+def test_relative_comparison_keeps_a_range_listed_before_the_axis(
+    app_context: None,
+) -> None:
+    """M26: only the axis range is shifted, wherever the filter is listed."""
+    main, comparison = _main_and_comparison_where(
+        "ship_date", "1 year ago", [_range("delivered_at", "2000-01-01 : 2001-01-01")]
+    )
+    kept = _bounds("delivered_at", "2000-01-01", "2001-01-01")
+    assert main == _bounds("ship_date", "2004-01-01", "2005-01-01") | kept
+    assert comparison == _bounds("ship_date", "2003-01-01", "2004-01-01") | kept
+
+
+def test_date_range_comparison_replaces_only_the_target_ranges(
+    app_context: None,
+) -> None:
+    """M27: the date range replaces the targets; other datetime ranges stay."""
+    main, comparison = _main_and_comparison_where(
+        "order_date",
+        "2003-01-01 : 2004-01-01",
+        [
+            _range("order_date", "No filter"),
+            _range("ship_date", "2000-01-01 : 2001-01-01"),
+        ],
+    )
+    kept = _bounds("ship_date", "2000-01-01", "2001-01-01")
+    assert main == _bounds("order_date", "2004-01-01", "2005-01-01") | kept
+    assert comparison == _bounds("order_date", "2003-01-01", "2004-01-01") | kept
+
+
+@pytest.mark.parametrize("offset", ["1 year ago", "2003-01-01 : 2004-01-01"])
+def test_comparison_keeps_a_secondary_range_equal_to_the_time_range(
+    app_context: None, offset: str
+) -> None:
+    """M29: a secondary range that equals the time range is not compared."""
+    main, comparison = _main_and_comparison_where(
+        "order_date", offset, [_range("ship_date", "2004-01-01 : 2005-01-01")]
+    )
+    kept = _bounds("ship_date", "2004-01-01", "2005-01-01")
+    assert main == _bounds("order_date", "2004-01-01", "2005-01-01") | kept
+    assert comparison == _bounds("order_date", "2003-01-01", "2004-01-01") | kept
+
+
+def _factory_query(
+    x_axis: Any, filters: list[dict[str, Any]], **form_data: Any
+) -> tuple[SqlaTable, Any]:
+    """Build a chart query over ``orders`` through the query context factory."""
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import TableColumn
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        id=1,
+        table_name="orders",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="order_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="ship_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="country", type="VARCHAR"),
+        ],
+        main_dttm_col="order_date",
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [
+                        {
+                            "columnType": "BASE_AXIS",
+                            "sqlExpression": x_axis,
+                            "label": x_axis,
+                        }
+                    ],
+                    "metrics": ["count"],
+                    "time_range": "2004-01-01 : 2005-01-01",
+                    "filters": filters,
+                }
+            ],
+            form_data={
+                "x_axis": x_axis,
+                "extra_form_data": {"time_range": "2004-01-01 : 2005-01-01"},
+                **form_data,
+            },
+        )
+    return dataset, context.queries[0]
+
+
+def test_each_relative_offset_shifts_the_main_range_once(app_context: None) -> None:
+    """5a: every offset starts from the main query; none compounds another's."""
+    dataset, query_object = _factory_query(
+        "country", [_range("order_date", "No filter")]
+    )
+    main_filters = deepcopy(query_object.filter)
+    comparisons: dict[str, Any] = {
+        offset: dataset._offset_query_object(
+            query_object,
+            offset,
+            query_object.from_dttm,
+            query_object.to_dttm,
+            False,
+        )[0]
+        for offset in ("1 year ago", "2 years ago")
+    }
+    assert query_object.filter == main_filters
+    assert [flt["val"] for flt in comparisons["2 years ago"].filter] == [
+        "2002-01-01 00:00:00 : 2003-01-01 00:00:00"
+    ]
+
+
+def test_date_range_comparison_on_a_declined_axis_compares_as_before(
+    app_context: None,
+) -> None:
+    """5c: a declined x-axis filter is an unknown scope: the comparison is master's."""
+    dataset, query_object = _factory_query(
+        "ship_date", [], x_axis_time_filter_declined="ship_date"
+    )
+    assert query_object.time_range_targets is None
+    with patch("superset.models.helpers.feature_flag_manager") as flags:
+        flags.is_feature_enabled.return_value = True
+        clone, _offset = dataset._offset_query_object(
+            query_object,
+            "2003-01-01 : 2004-01-01",
+            query_object.from_dttm,
+            query_object.to_dttm,
+            True,
+        )
+    assert clone.granularity == "ship_date"
+    assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
+        ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
+    ]
+
+
+def test_comparison_without_a_known_time_column_is_masters(app_context: None) -> None:
+    """5b: with a categorical x-axis the clone's granularity is the axis label."""
+    dataset, query_object = _factory_query(
+        "country", [_range("ship_date", "No filter")]
+    )
+    clone, _offset = dataset._offset_query_object(
+        query_object, "1 year ago", query_object.from_dttm, query_object.to_dttm, False
+    )
+    assert clone.granularity == "country"
+    assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
+        ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
+    ]
+
+
+def test_date_range_comparison_of_an_mcp_chart_without_filters_is_masters(
+    app_context: None,
+) -> None:
+    """With nothing bounded by the time range, the comparison falls back to master."""
+    dataset, query_object = _factory_query(
+        "ship_date", [], _mcp_dashboard_time_filter_subject="ship_date"
+    )
+    assert query_object.time_range_targets == frozenset()
+    with patch("superset.models.helpers.feature_flag_manager") as flags:
+        flags.is_feature_enabled.return_value = True
+        clone, _offset = dataset._offset_query_object(
+            query_object,
+            "2003-01-01 : 2004-01-01",
+            query_object.from_dttm,
+            query_object.to_dttm,
+            True,
+        )
+    assert [(flt["col"], flt["val"]) for flt in clone.filter] == [
+        ("ship_date", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")
+    ]

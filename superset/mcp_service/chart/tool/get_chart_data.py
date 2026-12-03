@@ -33,6 +33,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.charts.data.dashboard_filter_context import (
+    attach_dashboard_time_range,
+)
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.chart.exceptions import (
     ChartDataQueryFailedError,
@@ -986,6 +989,11 @@ async def _get_chart_data(  # noqa: C901
                             query_context_json["datasource"]["id"],
                             query_context_json["datasource"]["type"],
                         )
+                    attach_dashboard_time_range(
+                        query_context_json,
+                        request.extra_form_data,
+                        request.extra_form_data.get("filters"),
+                    )
 
                 # Create QueryContext from the saved context using the schema
                 # This is exactly how the API does it

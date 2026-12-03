@@ -2265,3 +2265,99 @@ def test_extract_dataframe_dtypes_with_duplicate_columns() -> None:
     df = pd.DataFrame([[1, 2, 3]], columns=["a", "b", "a"])
     result = extract_dataframe_dtypes(df)
     assert len(result) == 3
+
+
+def _time_scope_dataset() -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        columns=[
+            SimpleNamespace(column_name=name, is_dttm=True)
+            for name in ("ds", "created_at", "updated_at")
+        ],
+        main_dttm_col="ds",
+        always_filter_main_dttm=False,
+    )
+
+
+def _temporal_adhoc_filter(subject: str, comparator: str) -> dict[str, Any]:
+    return {
+        "clause": "WHERE",
+        "expressionType": "SIMPLE",
+        "operator": "TEMPORAL_RANGE",
+        "subject": subject,
+        "comparator": comparator,
+    }
+
+
+def test_merge_extra_form_data_applies_the_range_to_the_time_columns() -> None:
+    """With the datasource known, other datetime filters keep their own ranges."""
+    form_data: dict[str, Any] = {
+        "x_axis": "ds",
+        "adhoc_filters": [
+            _temporal_adhoc_filter("ds", "No filter"),
+            _temporal_adhoc_filter("created_at", "2000-01-01 : 2001-01-01"),
+        ],
+        "extra_form_data": {"time_range": "Last week"},
+    }
+    merge_extra_form_data(form_data, _time_scope_dataset())
+    assert [flt["comparator"] for flt in form_data["adhoc_filters"]] == [
+        "Last week",
+        "2000-01-01 : 2001-01-01",
+    ]
+
+
+def test_merge_extra_form_data_without_a_datasource_applies_the_range_everywhere() -> (
+    None
+):
+    """Without the datasource the chart's time columns are unknown, as before."""
+    form_data: dict[str, Any] = {
+        "x_axis": "ds",
+        "adhoc_filters": [
+            _temporal_adhoc_filter("ds", "No filter"),
+            _temporal_adhoc_filter("created_at", "2000-01-01 : 2001-01-01"),
+        ],
+        "extra_form_data": {"time_range": "Last week"},
+    }
+    merge_extra_form_data(form_data)
+    assert [flt["comparator"] for flt in form_data["adhoc_filters"]] == [
+        "Last week",
+        "Last week",
+    ]
+
+
+def test_time_column_override_re_subjects_only_the_time_filters() -> None:
+    """A Time Column override moves the chart's time filter, not other ranges."""
+    form_data: dict[str, Any] = {
+        "x_axis": "ds",
+        "adhoc_filters": [
+            _temporal_adhoc_filter("ds", "No filter"),
+            _temporal_adhoc_filter("updated_at", "2000-01-01 : 2001-01-01"),
+        ],
+        "extra_form_data": {
+            "granularity_sqla": "created_at",
+            "time_range": "Last week",
+        },
+    }
+    merge_extra_form_data(form_data, _time_scope_dataset())
+    assert [
+        (flt["subject"], flt["comparator"]) for flt in form_data["adhoc_filters"]
+    ] == [("created_at", "Last week"), ("updated_at", "2000-01-01 : 2001-01-01")]
+
+
+def test_time_column_override_re_subjects_the_chart_time_filter() -> None:
+    """Without a scope column filter, the override takes the first time filter."""
+    form_data: dict[str, Any] = {
+        "viz_type": "table",
+        "adhoc_filters": [
+            _temporal_adhoc_filter("updated_at", "2000-01-01 : 2001-01-01")
+        ],
+        "extra_form_data": {
+            "granularity_sqla": "created_at",
+            "time_range": "Last week",
+        },
+    }
+    merge_extra_form_data(form_data, _time_scope_dataset())
+    assert [
+        (flt["subject"], flt["comparator"]) for flt in form_data["adhoc_filters"]
+    ] == [("created_at", "Last week")]

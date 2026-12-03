@@ -84,6 +84,27 @@ class SamplesPayloadSchema(Schema):
         metadata={"description": "Extra parameters to add to the query."},
         allow_none=True,
     )
+    x_axis = fields.Raw(
+        metadata={
+            "description": "X-axis of the chart the samples are drilled from, which "
+            "scopes a time range to the chart's time column."
+        },
+        allow_none=True,
+    )
+    x_axis_time_filter_declined = fields.String(
+        metadata={
+            "description": "The x-axis whose time filter the chart's author "
+            "declined, which then takes no time range of its own."
+        },
+        allow_none=True,
+    )
+    extra_form_data = fields.Dict(
+        metadata={
+            "description": "The dashboard time range and temporal cross-filters "
+            "of the chart the samples are drilled from, as the chart applies them."
+        },
+        allow_none=True,
+    )
     url_params = fields.Dict(
         metadata={
             "description": "URL parameters of the dashboard or Explore view the "

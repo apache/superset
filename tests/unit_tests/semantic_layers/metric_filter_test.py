@@ -39,7 +39,10 @@ from superset_core.semantic_layers.types import (
 from superset_core.semantic_layers.view import SemanticViewFeature
 from werkzeug.test import TestResponse
 
-from superset.charts.data.dashboard_filter_context import apply_dashboard_filter_context
+from superset.charts.data.dashboard_filter_context import (
+    apply_dashboard_filter_context,
+    attach_dashboard_time_range,
+)
 from superset.common.query_context_processor import QueryCacheManager
 from superset.constants import CacheRegion
 from superset.exceptions import QueryObjectValidationError
@@ -413,10 +416,12 @@ def test_dashboard_time_override_preserves_foreign_filter_provenance(
     if source == "server":
         apply_dashboard_filter_context(payload, {"time_range": time_range})
     elif source == "mcp":
-        # MCP get_chart_data merges the override into the saved query only.
+        # MCP get_chart_data merges the override into the saved query, then gives
+        # the query context factory the range to scope and mark.
         merge_extra_form_data_filters_into_query(
             payload["queries"][0], {"time_range": time_range}, 73, "semantic_view"
         )
+        attach_dashboard_time_range(payload, {"time_range": time_range})
     else:
         payload["queries"][0]["time_range"] = time_range
         if source in {"browser", "mismatched"}:

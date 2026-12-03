@@ -17,9 +17,10 @@
  * under the License.
  */
 
-import { JsonObject, VizType } from '@superset-ui/core';
+import { ensureIsArray, JsonObject, VizType } from '@superset-ui/core';
 import { getExploreFormData } from 'spec/fixtures/mockExploreFormData';
 import { getDashboardFormData } from 'spec/fixtures/mockDashboardFormData';
+import type { ExploreTimeScope } from 'src/explore/types';
 import { getFormDataWithDashboardContext } from './getFormDataWithDashboardContext';
 
 const getExpectedResultFormData = (overrides: JsonObject = {}) => ({
@@ -280,3 +281,154 @@ test.each(['legacy', 'native'])(
     ]);
   },
 );
+
+const knownScope = (
+  overrides: Partial<ExploreTimeScope> = {},
+): ExploreTimeScope => ({
+  known: true,
+  columns: ['created_at', 'ds'],
+  time_column: null,
+  axis_time_column: 'created_at',
+  ...overrides,
+});
+
+const temporalFilter = (subject: string, comparator: string) => ({
+  clause: 'WHERE' as const,
+  expressionType: 'SIMPLE' as const,
+  operator: 'TEMPORAL_RANGE' as const,
+  subject,
+  comparator,
+});
+
+const comparators = (formData: JsonObject) =>
+  ensureIsArray(formData.adhoc_filters).map(
+    (filter: { subject: string; comparator: string }) => [
+      filter.subject,
+      filter.comparator,
+    ],
+  );
+
+const withDashboardRange = (
+  adhocFilters: ReturnType<typeof temporalFilter>[],
+  timeScope: ExploreTimeScope | undefined,
+  extraFormData: JsonObject = { time_range: 'Last week' },
+) =>
+  getFormDataWithDashboardContext(
+    getExploreFormData({ adhoc_filters: adhocFilters }),
+    { extra_form_data: extraFormData },
+    undefined,
+    timeScope,
+  );
+
+test('the dashboard time range lands on the time columns only (M37)', () => {
+  const result = withDashboardRange(
+    [
+      temporalFilter('ds', 'No filter'),
+      temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+    ],
+    knownScope(),
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['updated_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});
+
+test('without the time scope every time range filter takes the range', () => {
+  const result = withDashboardRange(
+    [
+      temporalFilter('ds', 'No filter'),
+      temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+    ],
+    undefined,
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['updated_at', 'Last week'],
+  ]);
+});
+
+test('an unknown time scope applies the range to every time filter', () => {
+  // e.g. an UPPER(country) x-axis or a declined x-axis filter
+  const result = withDashboardRange(
+    [
+      temporalFilter('ds', 'No filter'),
+      temporalFilter('created_at', '2000-01-01 : 2001-01-01'),
+    ],
+    knownScope({
+      known: false,
+      columns: ['x', 'UPPER(country)', 'ds'],
+      axis_time_column: null,
+    }),
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['created_at', 'Last week'],
+  ]);
+});
+
+test('a readable Custom SQL x-axis takes the range on the column it reads', () => {
+  const result = withDashboardRange(
+    [
+      temporalFilter('ds', 'No filter'),
+      temporalFilter('created_at', '2000-01-01 : 2001-01-01'),
+      temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+    ],
+    knownScope({
+      columns: ['x', 'DATE(created_at)', 'created_at', 'ds'],
+      axis_time_column: null,
+    }),
+  );
+  expect(comparators(result)).toEqual([
+    ['ds', 'Last week'],
+    ['created_at', 'Last week'],
+    ['updated_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});
+
+test('a cross-filtered column takes the clicked bucket', () => {
+  const bucket = '2004-03-01T00:00:00 : 2004-04-01T00:00:00';
+  const result = withDashboardRange(
+    [
+      temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+      temporalFilter('created_at', 'Last year'),
+    ],
+    knownScope(),
+    {
+      time_range: bucket,
+      filters: [{ col: 'updated_at', op: 'TEMPORAL_RANGE', val: bucket }],
+    },
+  );
+  expect(comparators(result)).toEqual([
+    ['updated_at', bucket],
+    ['created_at', bucket],
+    ['updated_at', bucket],
+  ]);
+});
+
+test('a Time Column override takes the time filter it replaces', () => {
+  const result = withDashboardRange(
+    [temporalFilter('updated_at', '2000-01-01 : 2001-01-01')],
+    knownScope({ known: false, columns: ['ds'], axis_time_column: null }),
+    { time_range: 'Last week', granularity_sqla: 'created_at' },
+  );
+  expect(comparators(result)).toEqual([['updated_at', 'Last week']]);
+});
+
+test('an MCP chart time filter subject is a time column', () => {
+  const result = withDashboardRange(
+    [
+      temporalFilter('updated_at', 'No filter'),
+      temporalFilter('created_at', '2000-01-01 : 2001-01-01'),
+    ],
+    knownScope({
+      columns: ['country', 'ds'],
+      time_column: 'updated_at',
+      axis_time_column: null,
+    }),
+  );
+  expect(comparators(result)).toEqual([
+    ['updated_at', 'Last week'],
+    ['created_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});

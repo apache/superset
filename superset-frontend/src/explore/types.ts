@@ -96,9 +96,23 @@ export type Datasource = Dataset & {
   supports_drill_to_detail?: boolean;
 };
 
+/**
+ * A chart's own time scope, which the Explore endpoint computes for SQL
+ * datasets: whether its time columns are known without a dashboard Time
+ * Column, the x-axis and main datetime columns, its Time Column, and the x-axis
+ * column whose time filter a Time Column override replaces.
+ */
+export interface ExploreTimeScope {
+  known: boolean;
+  columns: string[];
+  time_column: string | null;
+  axis_time_column: string | null;
+}
+
 export interface ExplorePageInitialData {
   dataset: Dataset;
   form_data: QueryFormData;
+  time_scope?: ExploreTimeScope | null;
   slice: Slice | null;
   metadata?: {
     created_on_humanized: string;

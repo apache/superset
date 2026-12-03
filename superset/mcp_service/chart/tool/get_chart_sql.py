@@ -31,6 +31,9 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 if TYPE_CHECKING:
     from superset.models.slice import Slice
 
+from superset.charts.data.dashboard_filter_context import (
+    attach_dashboard_time_range,
+)
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.exceptions import CommandException
 from superset.commands.explore.form_data.parameters import CommandParameters
@@ -267,6 +270,9 @@ def _sql_from_saved_query_context(
                         datasource_id,
                         datasource_type,
                     )
+                attach_dashboard_time_range(
+                    qc_json, extra_form_data, extra_form_data.get("filters")
+                )
             except (AttributeError, KeyError, TypeError) as ex:
                 return ChartError(
                     error=(

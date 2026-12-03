@@ -220,6 +220,32 @@ CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
 
 
 @lru_cache(maxsize=None)
+def sql_keyword_words() -> frozenset[str]:
+    """
+    Return the casefolded words of the SQL keywords of the supported dialects.
+
+    These are the words of every keyword of sqlglot's base tokenizer and of the
+    tokenizer of each dialect in ``SQLGLOT_DIALECTS`` (``CASE``, ``END``,
+    ``NULLS FIRST``, ``ORDER BY``, ``DESC``, ``INT``, ...). Words sqlglot reads as
+    plain names, such as date parts, are not among them.
+    """
+    tokenizers: list[type[Tokenizer]] = [Tokenizer]
+    for dialect in set(SQLGLOT_DIALECTS.values()):
+        try:
+            tokenizers.append(Dialect.get_or_raise(dialect).tokenizer_class)
+        except ValueError:
+            # plugin dialect named by string (see SQLGLOT_DIALECTS) not installed
+            continue
+    return frozenset(
+        word.casefold()
+        for tokenizer in tokenizers
+        for keyword in tokenizer.KEYWORDS
+        for word in keyword.split()
+        if word.replace("_", "").isalnum()
+    )
+
+
+@lru_cache(maxsize=None)
 def folds_unquoted_object_names(engine: str) -> bool:
     """
     Return True when the engine doesn't treat unquoted catalog, schema and table

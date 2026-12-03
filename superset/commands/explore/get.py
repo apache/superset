@@ -30,6 +30,7 @@ from superset.commands.explore.form_data.parameters import (
 )
 from superset.commands.explore.parameters import CommandParameters
 from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
+from superset.common.utils.time_range_utils import get_explore_time_scope
 from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.daos.dataset import DatasetDAO
 from superset.daos.datasource import DatasourceDAO
@@ -195,7 +196,7 @@ class GetExploreCommand(BaseCommand, ABC):
 
         # On explore, merge legacy/extra filters and URL params into the form data
         utils.convert_legacy_filters_into_adhoc(form_data)
-        utils.merge_extra_filters(form_data)
+        utils.merge_extra_filters(form_data, datasource)
         utils.merge_request_params(form_data, request.args)
 
         datasource_data: ExplorableData = {
@@ -259,6 +260,11 @@ class GetExploreCommand(BaseCommand, ABC):
         }
         if permalink_chart_state:
             result["chartState"] = permalink_chart_state
+        if datasource and datasource.type == utils.DatasourceType.TABLE:
+            # Explore opened from a dashboard applies the dashboard time range
+            # to the chart's time columns, as the query does. Other datasources
+            # leave it to every time filter, as before.
+            result["time_scope"] = get_explore_time_scope(form_data, datasource)
         return result
 
     def validate(self) -> None:

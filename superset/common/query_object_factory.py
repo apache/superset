@@ -22,6 +22,7 @@ from typing import Any, TYPE_CHECKING
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import DEPRECATED_FIELDS, QueryObject
 from superset.common.utils.time_range_utils import (
+    get_column_types,
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
@@ -30,7 +31,6 @@ from superset.utils.core import (
     apply_max_row_limit,
     DatasourceDict,
     DatasourceType,
-    QueryObjectFilterClause,
 )
 
 if TYPE_CHECKING:
@@ -61,6 +61,8 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
         server_pagination: bool | None = None,
         datasource_model_instance: BaseDatasource | None = None,
         preserve_null_row_limit: bool = False,
+        x_axis: Column | None = None,
+        x_axis_time_filter_declined: str | None = None,
         **kwargs: Any,
     ) -> QueryObject:
         if datasource_model_instance is None and datasource:
@@ -101,15 +103,20 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             preserve_null_row_limit=preserve_null_row_limit,
         )
 
-        processed_time_range = self._process_time_range(
-            time_range, kwargs.get("filters"), kwargs.get("columns")
+        processed_time_range = get_time_range_from_filters(
+            time_range,
+            kwargs.get("filters"),
+            kwargs.get("columns"),
+            x_axis,
+            get_column_types(datasource_model_instance),
+            x_axis_time_filter_declined,
         )
         from_dttm, to_dttm = get_since_until_from_time_range(
             processed_time_range, time_shift, processed_extras
         )
         kwargs["from_dttm"] = from_dttm
         kwargs["to_dttm"] = to_dttm
-        return QueryObject(
+        query_object = QueryObject(
             datasource=datasource_model_instance,
             extras=extras,
             row_limit=row_limit,
@@ -117,6 +124,11 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             time_shift=time_shift,
             **kwargs,
         )
+        # The chart's x-axis and the author's answer to Explore's offer to add
+        # it to the filters list, which decide where a time range lands.
+        query_object.x_axis = x_axis
+        query_object.x_axis_time_filter_declined = x_axis_time_filter_declined
+        return query_object
 
     def _convert_to_model(self, datasource: DatasourceDict) -> BaseDatasource:
         return self._datasource_dao.get_datasource(
@@ -158,14 +170,6 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             row_limit or default_row_limit,
             server_pagination=server_pagination,
         )
-
-    @staticmethod
-    def _process_time_range(
-        time_range: str | None,
-        filters: list[QueryObjectFilterClause] | None = None,
-        columns: list[Column] | None = None,
-    ) -> str:
-        return get_time_range_from_filters(time_range, filters, columns)
 
     # light version of the view.utils.core
     # import view.utils require application context
