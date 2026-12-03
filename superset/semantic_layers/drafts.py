@@ -34,6 +34,7 @@ from superset import db, security_manager
 from superset.extensions import encrypted_field_factory
 from superset.extensions.storage.secret_model import ExtensionSecret
 from superset.models.helpers import AuditMixinNullable
+from superset.semantic_layers.resource_lock import lock_resource, reserve_sqlite_writer
 from superset.utils import json
 from superset.utils.core import get_user_id
 
@@ -55,7 +56,7 @@ class SemanticLayerDraft(AuditMixinNullable, Model):
     )
     target_uuid: Mapped[UUID | None] = Column(UUIDType(binary=True), nullable=True)
     base_generation: Mapped[UUID | None] = Column(UUIDType(binary=True), nullable=True)
-    expires_on: Mapped[datetime] = Column(DateTime, nullable=False)
+    expires_on: Mapped[datetime] = Column(DateTime, nullable=False, index=True)
 
 
 def require_manager() -> int:
@@ -75,13 +76,23 @@ def load_draft(
 ) -> SemanticLayerDraft:
     """Load only this manager's unexpired draft, with optional promotion lock."""
     user_id = require_manager()
+    try:
+        parsed_identifier = UUID(identifier)
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Invalid draft identifier") from None
+    if lock:
+        lock_resource(
+            session.connection(), SemanticLayerDraft.__table__, parsed_identifier
+        )
     statement = select(SemanticLayerDraft).where(
-        SemanticLayerDraft.uuid == UUID(identifier),
+        SemanticLayerDraft.uuid == parsed_identifier,
         SemanticLayerDraft.user_fk == user_id,
         SemanticLayerDraft.expires_on > datetime.utcnow(),
     )
     if lock:
-        statement = statement.with_for_update()
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
     draft = session.scalar(statement)
     if draft is None:
         raise ValueError("Configuration draft is unavailable or expired")
@@ -123,14 +134,20 @@ def save_draft(
     from superset.semantic_layers.registry import registry
 
     user_id = require_manager()
-    configuration = data.get("configuration")
-    if not isinstance(configuration, dict):
-        raise ValueError("Configuration must be an object")
+    from marshmallow import ValidationError
+
+    from superset.semantic_layers.schemas import SemanticLayerDraftSchema
+
+    try:
+        data = SemanticLayerDraftSchema().load(data)
+    except ValidationError:
+        raise ValueError("Invalid configuration draft") from None
+    configuration = data["configuration"]
     target_id = data.get("semantic_layer_uuid")
     target = None
     if target_id:
         target = db.session.scalar(
-            select(SemanticLayer).where(SemanticLayer.uuid == UUID(target_id))
+            select(SemanticLayer).where(SemanticLayer.uuid == target_id)
         )
         if target is None or not current_user_can_modify_object(target):
             raise ValueError("Connection is unavailable")
@@ -211,6 +228,7 @@ def promote_draft(
     else:
         from superset.semantic_layers.models import SemanticLayer
 
+        lock_resource(db.session.connection(), SemanticLayer.__table__, layer.uuid)
         current_generation = db.session.scalar(
             select(SemanticLayer.credential_generation)
             .where(SemanticLayer.uuid == layer.uuid)
@@ -232,10 +250,12 @@ def promote_draft(
                 )
             )
         entries = db.session.scalars(
-            select(ExtensionSecret).where(
+            select(ExtensionSecret)
+            .where(
                 ExtensionSecret.resource == str(draft.uuid),
                 ExtensionSecret.user_fk == draft.user_fk,
             )
+            .with_for_update()
         ).all()
         if entries and not changed:
             db.session.execute(
@@ -262,18 +282,23 @@ def promote_draft(
     db.session.delete(draft)
 
 
-def prune_drafts() -> None:
+def prune_drafts(max_rows: int = 1000) -> None:
     """Delete expired private drafts and their otherwise unreachable secrets."""
-    expired = select(SemanticLayerDraft.uuid).where(
-        SemanticLayerDraft.expires_on <= datetime.utcnow()
+    cutoff = datetime.utcnow()
+    reserve_sqlite_writer(db.session.connection(), SemanticLayerDraft.__table__)
+    expired = (
+        select(SemanticLayerDraft.uuid)
+        .where(SemanticLayerDraft.expires_on <= cutoff)
+        .order_by(SemanticLayerDraft.expires_on, SemanticLayerDraft.uuid)
+        .limit(max_rows)
+        .with_for_update()
     )
-    identifiers = [str(value) for value in db.session.scalars(expired)]
+    candidates = list(db.session.scalars(expired))
+    identifiers = [str(value) for value in candidates]
     if identifiers:
         db.session.execute(
             delete(ExtensionSecret).where(ExtensionSecret.resource.in_(identifiers))
         )
         db.session.execute(
-            delete(SemanticLayerDraft).where(
-                SemanticLayerDraft.expires_on <= datetime.utcnow()
-            )
+            delete(SemanticLayerDraft).where(SemanticLayerDraft.uuid.in_(candidates))
         )

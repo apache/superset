@@ -87,6 +87,7 @@ from superset.semantic_layers.exceptions import (
 from superset.semantic_layers.execution import (
     configured_namespace,
     metadata_namespace,
+    personal_cache_identity,
     SemanticBindingMemo,
     user_cache_partition,
 )
@@ -215,8 +216,8 @@ class SemanticLayer(AuditMixinNullable, Model):
     # migrations as the configuration schema evolves over time.
     configuration_version = Column(Integer, nullable=False, default=1)
     cache_version: Mapped[int] = Column(Integer, nullable=False, server_default="0")
-    credential_generation: Mapped[uuid.UUID] = Column(
-        UUIDType(binary=True), nullable=False, default=lambda: uuid.uuid4()
+    credential_generation: Mapped[uuid.UUID | None] = Column(
+        UUIDType(binary=True), nullable=True, default=lambda: uuid.uuid4()
     )
     cache_timeout = Column(Integer, nullable=True)
 
@@ -286,7 +287,9 @@ class SemanticLayer(AuditMixinNullable, Model):
             and not state.attrs.credential_generation.history.has_changes()
         ):
             from superset.extensions.storage.secret_model import ExtensionSecret
+            from superset.semantic_layers.resource_lock import lock_resource
 
+            lock_resource(connection, SemanticLayer.__table__, target.uuid)
             target.credential_generation = uuid.uuid4()
             connection.execute(
                 sa.delete(ExtensionSecret).where(
@@ -303,7 +306,9 @@ class SemanticLayer(AuditMixinNullable, Model):
     ) -> None:
         from superset import security_manager
         from superset.extensions.storage.secret_model import ExtensionSecret
+        from superset.semantic_layers.resource_lock import lock_resource
 
+        lock_resource(connection, SemanticLayer.__table__, target.uuid)
         connection.execute(
             sa.delete(ExtensionSecret).where(
                 ExtensionSecret.resource == str(target.uuid)
@@ -907,6 +912,8 @@ class SemanticView(AuditMixinNullable, Model):
         """
         self._capture_metadata_generation()
         assert self._metadata_generation is not None
+        if (identity := personal_cache_identity(self.semantic_layer)) is not None:
+            return f"{self._metadata_generation}:authorization:{identity}"
         return self._metadata_generation
 
     @property
