@@ -18,8 +18,10 @@
 """A set of constants and methods to manage permissions and security"""
 
 import datetime
+import functools
 import logging
 import re
+import secrets
 import time
 from collections import defaultdict
 from collections.abc import Set as AbstractSet
@@ -31,6 +33,7 @@ from typing import (
     Callable,
     cast,
     Iterator,
+    Literal,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -38,7 +41,17 @@ from typing import (
 )
 from urllib.parse import quote
 
-from flask import abort, current_app, Flask, g, has_app_context, Request, Response
+from flask import (
+    abort,
+    current_app,
+    Flask,
+    g,
+    has_app_context,
+    has_request_context,
+    Request,
+    request,
+    Response,
+)
 from flask_appbuilder import Model
 from flask_appbuilder.api import expose, permission_name, protect, safe
 from flask_appbuilder.models.filters import BaseFilter
@@ -53,6 +66,7 @@ from flask_appbuilder.security.sqla.models import (
     assoc_permissionview_role,
     assoc_user_group,
     assoc_user_role,
+    Group,
     Permission,
     PermissionView,
     Role,
@@ -88,7 +102,9 @@ from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.orm.query import Query as SqlaQuery
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Alias
+from werkzeug.local import LocalProxy
 
+from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultType
 from superset.constants import EMPTY_FILTER_SQL_EXPRESSION, RouteMethod
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -277,6 +293,28 @@ def attach_extra_editors_to_rows(data: dict[str, Any], model_cls: type[Model]) -
     for row, row_id in zip(data.get("result", []), ids, strict=False):
         if row_id in extra_editors_by_id:
             row["extra_editors"] = extra_editors_by_id[row_id]
+
+
+_VIEW_ACCESS_ANSWERS = "_view_access_answers"
+
+
+def remember_view_access(f: Callable[..., Any]) -> Callable[..., Any]:
+    """
+    Let ``can_access`` reuse its answers for the rest of the request.
+
+    Meant for the read-only requests that look up a dashboard. Their access
+    checks ask the same few questions -- ``all_datasource_access``,
+    ``all_database_access``, the database, catalog and schema permissions --
+    once per member dataset, and each answer is a query against the role
+    tables. Requests without it ask every time.
+    """
+
+    @functools.wraps(f)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        request.__dict__.setdefault(_VIEW_ACCESS_ANSWERS, {})
+        return f(*args, **kwargs)
+
+    return wrapper
 
 
 # Retired from ``PERMISSION_INSTRUCTIONS_LINK``: see
@@ -569,6 +607,13 @@ class SupersetUserApi(UserApi):
     """
 
     base_filters = [["username", ExcludeUsersFilter, lambda: []]]
+    list_columns = UserApi.list_columns + [
+        "created_by.first_name",
+        "created_by.last_name",
+        "changed_by.first_name",
+        "changed_by.last_name",
+    ]
+    show_columns = list_columns
     search_columns = [
         "id",
         "roles",
@@ -1292,9 +1337,21 @@ def _collect_sortable_identifiers(
     return allowed
 
 
+def _is_tree_mode_chart(stored_chart: "Slice") -> bool:
+    """Read the Tree capability from the stored chart, never the request."""
+    return is_tree_query_mode(
+        {
+            "viz_type": stored_chart.viz_type,
+            "query_mode": stored_chart.params_dict.get("query_mode"),
+        }
+    )
+
+
 def _collect_stored_orderby_entries(
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    is_tree_mode: bool,
 ) -> set[str]:
     """
     Frozen saved orderby entries a guest may replay exactly.
@@ -1302,6 +1359,11 @@ def _collect_stored_orderby_entries(
     allowed: set[str] = {
         freeze_value(entry) for entry in stored_chart.params_dict.get("orderby") or []
     }
+    if is_tree_mode:
+        allowed.update(
+            freeze_value(entry)
+            for entry in stored_chart.params_dict.get("tree_orderby") or []
+        )
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
             allowed.update(freeze_value(entry) for entry in query.get("orderby") or [])
@@ -1408,6 +1470,8 @@ def _orderby_modified(
     query_context: "QueryContext",
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    is_tree_mode: bool,
 ) -> bool:
     """
     Whether any order-by clause sorts by a term the stored chart does not already
@@ -1419,7 +1483,7 @@ def _orderby_modified(
     """
     visible_targets = _collect_sortable_identifiers(stored_chart, stored_query_context)
     stored_orderby_entries = _collect_stored_orderby_entries(
-        stored_chart, stored_query_context
+        stored_chart, stored_query_context, is_tree_mode=is_tree_mode
     )
     form_data = query_context.form_data or {}
     # Both ``form_data`` and each ``QueryObject`` can carry an order-by, and in
@@ -1804,6 +1868,8 @@ def _columns_metrics_modified(
     form_data: dict[str, Any],
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    is_tree_mode: bool,
 ) -> bool:
     """
     Whether the requested columns/metrics/group-by read beyond what the stored
@@ -1822,6 +1888,8 @@ def _columns_metrics_modified(
         ("groupby", _STORED_COLUMN_PARAMS, ["columns", "groupby"]),
     ]:
         is_metric = key == "metrics"
+        if is_tree_mode:
+            stored_params_keys += ("tree_metrics" if is_metric else "tree_columns",)
 
         # Requested column values additionally collapse a frontend-synthesized
         # ``BASE_AXIS`` x-axis to the column it references (see
@@ -2075,6 +2143,7 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # query_context was present is the key signal for the missing/stale case.
     # Use ``is not None`` so an empty-but-present stored context reads as present.
     stored_context_state = "present" if stored_query_context is not None else "missing"
+    is_tree_mode = _is_tree_mode_chart(stored_chart)
 
     # Each comparator guards one facet of the payload against the stored chart;
     # the first one that objects rejects the request, with its reason logged
@@ -2099,7 +2168,11 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         ),
         (
             lambda: _columns_metrics_modified(
-                query_context, form_data, stored_chart, stored_query_context
+                query_context,
+                form_data,
+                stored_chart,
+                stored_query_context,
+                is_tree_mode=is_tree_mode,
             ),
             "columns/metrics/group-by not a subset of the stored chart",
         ),
@@ -2111,7 +2184,10 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         ),
         (
             lambda: _orderby_modified(
-                query_context, stored_chart, stored_query_context
+                query_context,
+                stored_chart,
+                stored_query_context,
+                is_tree_mode=is_tree_mode,
             ),
             "order-by references a term not on the stored chart",
         ),
@@ -2391,6 +2467,44 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     guest_user_cls = GuestUser
     pyjwt_for_guest_token = _jwt_global_obj
 
+    def add_user(
+        self,
+        username: str,
+        first_name: str,
+        last_name: str,
+        email: str,
+        role: Union[list[Role], Role, None] = None,
+        password: str = "",
+        hashed_password: str = "",
+        groups: Optional[list[Group]] = None,
+        commit: bool = True,
+    ) -> Union[User, Literal[False]]:
+        """Create a user, ensuring a credential-less account is never left with
+        a usable blank password.
+
+        Flask-AppBuilder provisions accounts through this method without a
+        password on the paths it owns -- most notably ``auth_user_oauth`` --
+        which would otherwise store a hash of the empty string. That hash
+        validates against a blank password, so such an account can be signed
+        into through any reachable DB login form. Substituting a high-entropy
+        value leaves the account with no usable DB credential, while every
+        caller that supplies its own password or pre-computed hash is passed
+        through untouched.
+        """
+        if not password and not hashed_password:
+            password = secrets.token_urlsafe(48)
+        return super().add_user(
+            username,
+            first_name,
+            last_name,
+            email,
+            role,
+            password,
+            hashed_password,
+            groups,
+            commit,
+        )
+
     def create_login_manager(self, app: Flask) -> LoginManager:
         lm = super().create_login_manager(app)
         lm.request_loader(self.request_loader)
@@ -2573,6 +2687,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         Note this method adds protection from has_access failing from missing
         permission/view entries.
 
+        Within a request that ``remember_view_access`` marks -- a dashboard
+        lookup -- each answer is reused for the rest of that request, and
+        within a ``cache_permission_checks`` scope for the rest of that scope;
+        every other call asks the role tables. The request's memo hangs off the
+        request object, not ``flask.g``, which outlives a request when an app
+        context is pushed outside one, and it is keyed by the user object
+        itself, unwrapped from flask-login's ``current_user`` proxy, so no
+        answer can reach another user.
+
         :param permission_name: The FAB permission name
         :param view_name: The FAB view-menu name
         :returns: Whether the user can access the FAB permission/view
@@ -2588,11 +2711,41 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         allowed: bool = (
             self.is_item_public(permission_name, view_name)
             if user.is_anonymous
-            else self._has_view_access(user, permission_name, view_name)
+            else self._remembered_view_access(user, permission_name, view_name)
         )
         if cached is not None and cached[0] is user:
             cached[1][key] = allowed
         return allowed
+
+    def _remembered_view_access(
+        self, user: Any, permission_name: str, view_name: str
+    ) -> bool:
+        """
+        Answer for a signed-in user, reusing the answers of a marked request.
+
+        :param user: The user as bound to ``g.user``, possibly flask-login's proxy
+        :param permission_name: The FAB permission name
+        :param view_name: The FAB view-menu name
+        :returns: Whether the user can access the FAB permission/view
+        """
+        if isinstance(user, LocalProxy):
+            user = user._get_current_object()
+        memos = (
+            request.__dict__.get(_VIEW_ACCESS_ANSWERS)
+            if has_request_context()
+            else None
+        )
+        if memos is None:
+            return self._has_view_access(user, permission_name, view_name)
+
+        owner, answers = memos.get(id(user), (None, {}))
+        if owner is not user:
+            answers = {}
+            memos[id(user)] = (user, answers)
+        key = (permission_name, view_name)
+        if key not in answers:
+            answers[key] = self._has_view_access(user, permission_name, view_name)
+        return answers[key]
 
     @contextmanager
     def cache_permission_checks(self) -> Iterator[None]:
@@ -3779,6 +3932,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         logger.info("Syncing role definition")
 
+        # Read the extension record afresh before classifying anything. It is
+        # cached for the life of a process, and role sync here decides the
+        # grants for every extension on the deployment -- including one that
+        # a different process registered after this one took its copy. A
+        # stale copy would not recognise that resource and would grant its
+        # permissions to the stock roles.
+        # Imported here for the cycle `_is_extension_owned_resource` notes.
+        from superset.extensions.permissions import (  # pylint: disable=import-outside-toplevel
+            refresh_recorded_resources,
+        )
+
+        refresh_recorded_resources()
+
         self.create_custom_permissions()
 
         pvms = [
@@ -3903,6 +4069,74 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         ]
         role.permissions = role_pvms
 
+    def _host_claims_resource(self, resource: str) -> bool:
+        """Whether one of Superset's own views owns this FAB view menu.
+
+        SIP-235 allows an extension to gate on a host permission -- its own
+        example is `{classPermissionName: 'Dashboard'}` -- so an extension
+        may legitimately register an API class carrying a host resource's
+        name. Classifying that as the extension's would make the host's
+        `Dashboard` admin-only and strip every Gamma and Alpha permission on
+        it at the next `superset init`, which is worse than the leak the
+        classification exists to close.
+
+        Answered against the views actually registered with the app rather
+        than a parallel registry, because the host's own REST APIs are
+        registered with `appbuilder.add_api(...)` directly and never pass
+        through the `@api` decorator, so a registry fed from that decorator
+        would be empty in production and this guard would never fire. A view
+        registered under an extension context carries
+        `_api_metadata["is_extension"]`, which is what distinguishes the two
+        here.
+        """
+        for view in getattr(self.appbuilder, "baseviews", []):
+            if (getattr(view, "class_permission_name", None) or "") != resource:
+                continue
+            metadata = getattr(view, "_api_metadata", None) or {}
+            if metadata.get("is_extension"):
+                continue
+            # Positive evidence, not merely the absence of the extension
+            # marker. `_api_metadata` is set only by the `@api` decorator,
+            # and an extension may register with `appbuilder.add_api(...)`
+            # directly -- so "no metadata" meant "the host owns it", which
+            # classified such an extension's own resource as the host's and
+            # turned the whole classification off for it. Measured against a
+            # real extension: `superset init` then widened its administrative
+            # permission to Alpha and Gamma, the defect this exists to close.
+            #
+            # The host's own views live under `superset.`; an extension's
+            # live in its own package. Flask-AppBuilder's built-ins --
+            # `Menu`, `UserDBModelView` and the rest -- are the host's
+            # surface too, and live under `flask_appbuilder.`; without them
+            # an extension reusing one of those names would read as the
+            # owner and strip the built-in's permissions from Gamma and
+            # Alpha.
+            if type(view).__module__.split(".", 1)[0] in {
+                "superset",
+                "flask_appbuilder",
+            }:
+                return True
+        return False
+
+    def _is_extension_owned_resource(self, resource: str) -> bool:
+        """Whether an extension owns this FAB view menu and the host does not.
+
+        The two questions are always asked together -- an extension claimed
+        the name, and the host did not also claim it -- so they are asked in
+        one place. SIP-235 lets an extension gate on a host permission, and
+        a host resource must keep its stock grants.
+        """
+        # Imported here, not at module scope: `superset.extensions` pulls the
+        # app's own extension objects and importing it from here at import
+        # time closes a cycle. The same reason as `event_logger` elsewhere.
+        from superset.extensions.permissions import (  # pylint: disable=import-outside-toplevel
+            is_extension_resource,
+        )
+
+        return is_extension_resource(resource) and not self._host_claims_resource(
+            resource
+        )
+
     def _is_admin_only(self, pvm: PermissionView) -> bool:
         """
         Return True if the FAB permission/view is accessible to only Admin users,
@@ -3919,6 +4153,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             pvm.view_menu.name in self.READ_ONLY_MODEL_VIEWS
             and pvm.permission.name not in self.READ_ONLY_PERMISSION
         ):
+            return True
+        if self._is_extension_owned_resource(pvm.view_menu.name):
+            # A resource an extension registered. `_is_gamma_pvm` is a
+            # denylist, so without this the next `superset init` hands every
+            # permission on it to stock Gamma and Alpha -- and a page gated
+            # on one quietly stops being gated. Recorded as the extension's
+            # API class is registered rather than listed here, because
+            # `ADMIN_ONLY_VIEW_MENUS` is a literal set an extension's
+            # resource can never be added to.
+            #
+            # Admin alone until an operator grants it to a role of their own.
+            # Role sync only rebuilds the built-in roles, so a grant to a
+            # custom role survives.
             return True
         return (
             pvm.view_menu.name in self.ADMIN_ONLY_VIEW_MENUS
@@ -3955,7 +4202,23 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         :returns: Whether the FAB object is accessible to all users
         """
 
-        return pvm.permission.name in self.ACCESSIBLE_PERMS
+        if pvm.permission.name not in self.ACCESSIBLE_PERMS:
+            return False
+        # An extension's resource is never accessible to all, whatever the
+        # permission is called. Both `_is_alpha_pvm` and `_is_gamma_pvm` read
+        # `not (... or self._is_admin_only(pvm) ...) or
+        # self._is_accessible_to_all(pvm)`, so this is a trailing disjunct:
+        # a permission it admits reaches Alpha and Gamma no matter what the
+        # admin-only classification decided. `ACCESSIBLE_PERMS` names
+        # permissions the host puts on its own user-facing views, so an
+        # extension whose API class carries a method of the same name --
+        # `can_userinfo`, `can_recent_activity` -- otherwise had that
+        # permission on *its own* resource granted to every signed-in user,
+        # which is the leak the classification exists to close.
+        #
+        # Host resources are unaffected: the question is only asked of
+        # resources an extension registered and the host does not claim.
+        return not self._is_extension_owned_resource(pvm.view_menu.name)
 
     def _is_admin_pvm(self, pvm: PermissionView) -> bool:
         """
@@ -5832,18 +6095,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         if sql and database:
             query = Query(
-                database=database,
                 sql=sql,
                 schema=schema,
                 catalog=catalog,
                 client_id=shortid()[:10],
                 user_id=get_user_id(),
             )
-            # This ephemeral Query must never be persisted; with
-            # cascade_backrefs=False it is not added to the session in the
-            # first place, so only expunge if something else added it.
-            if query in self.session:
-                self.session.expunge(query)
+            # Avoid backref events: a read-only access check must not dirty the
+            # database and evict its cached engines on the next session flush.
+            set_committed_value(query, "database", database)
 
         # When only ``database`` is provided, enforce database-level access
         # here so the call is not a no-op.
@@ -6180,6 +6440,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     catalog=effective_catalog,
                 )
                 for datasource_ in datasources:
+                    # Under strict scoping the statement names a physical table
+                    # directly, so only a physical dataset describes the same
+                    # object. A virtual (SQL-backed) dataset merely shares the
+                    # name while wrapping its own stored query, so it is skipped
+                    # here, keeping this loop consistent with the physical-only
+                    # write-target lookup (``physical_datasets``).
+                    if force_dataset_match and datasource_.is_virtual:
+                        continue
                     # ``datasource_access`` on a registered dataset is always
                     # sufficient. Editorship of the dataset is accepted only on
                     # the non-strict path (chart-data, ``/table_metadata/``,
