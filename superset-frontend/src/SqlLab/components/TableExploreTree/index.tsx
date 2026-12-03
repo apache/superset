@@ -30,7 +30,6 @@ import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import type { SqlLabRootState } from 'src/SqlLab/types';
 import useQueryEditor from 'src/SqlLab/hooks/useQueryEditor';
 import { addTable, removeTables } from 'src/SqlLab/actions/sqlLab';
-import { ViewLocations } from 'src/SqlLab/contributions';
 import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
@@ -51,6 +50,7 @@ import {
   LocalStorageKeys,
 } from 'src/utils/localStorageHelpers';
 import PanelToolbar from 'src/components/PanelToolbar';
+import { ViewLocations } from 'src/core/viewLocations';
 import TreeNodeRenderer from './TreeNodeRenderer';
 import useTreeData, { EMPTY_NODE_ID_PREFIX } from './useTreeData';
 import { type TreeNodeData, type TableReference, getTableKey } from './types';
