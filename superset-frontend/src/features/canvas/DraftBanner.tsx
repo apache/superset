@@ -308,9 +308,14 @@ export default function DraftBanner({
         title={t('Before you save')}
         primaryButtonName={t('Save')}
         onHide={() => setReview(undefined)}
-        onHandledPrimaryAction={() => {
+        // The banner's guards again: undo still works behind the dialog, so
+        // a Save that skipped them would commit the revision the dialog
+        // opened on and be rejected.
+        disablePrimaryButton={saving || busy || settling || nothingToSave}
+        primaryButtonLoading={actions.busy}
+        onHandledPrimaryAction={async () => {
+          await actions.publish();
           setReview(undefined);
-          actions.publish();
         }}
         name="canvas-save-notes"
       >
