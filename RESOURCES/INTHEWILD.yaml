@@ -127,6 +127,10 @@ categories:
       url: https://popoko.live
 
   E-Commerce:
+    - name: Affenhand
+      url: https://www.affenhand.de
+      contributors: ["@p-w"]
+
     - name: AiHello
       url: https://www.aihello.com
       contributors: ["@ganeshkrishnan1"]
