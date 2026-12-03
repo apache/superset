@@ -55,6 +55,7 @@ from superset.tasks.thumbnails import cache_chart_thumbnail
 from superset.tasks.utils import get_current_user
 from superset.thumbnails.digest import get_chart_digest
 from superset.utils import core as utils, json
+from superset.utils.i18n import translate
 from superset.utils.schema import is_query_context_metadata_complete
 
 if TYPE_CHECKING:
@@ -358,6 +359,21 @@ class Slice(  # pylint: disable=too-many-public-methods
                 resolved if resolved is not None and hasattr(resolved, "perm") else None
             )
 
+    @property
+    def localized_name(self) -> str | None:
+        """``slice_name`` resolved for the viewer's locale.
+
+        Returns the canonical ``slice_name`` unchanged unless asset-metadata
+        translation is enabled and a translation exists; see
+        ``superset.utils.i18n``. This is a read-only display value -- editing
+        flows continue to use ``slice_name``.
+        """
+        return translate(
+            self.slice_name,
+            model_name="Slice",
+            field_name="slice_name",
+        )
+
     def clone(self) -> Slice:
         return Slice(
             slice_name=self.slice_name,
@@ -423,7 +439,11 @@ class Slice(  # pylint: disable=too-many-public-methods
             "extra_editors": get_extra_editor_subject_ids(self),
             "viewers": [s.id for s in self.viewers],
             "slice_id": self.id,
+            # ``slice_name`` stays canonical: the dashboard layout seeds
+            # ``meta.sliceName`` from it and persists it on save. The localized
+            # value is exposed separately for display only.
             "slice_name": self.slice_name,
+            "localized_name": self.localized_name,
             "slice_url": self.slice_url,
             "certified_by": self.certified_by,
             "certification_details": self.certification_details,
@@ -480,7 +500,15 @@ class Slice(  # pylint: disable=too-many-public-methods
         update_time_range(form_data)
         return form_data
 
-    def get_query_context(self) -> QueryContext | None:
+    def get_query_context(
+        self, time_range_override: str | None = None
+    ) -> QueryContext | None:
+        """
+        Build the chart's QueryContext from its saved query context.
+
+        :param time_range_override: A dashboard's native Time Range default,
+            applied before the factory derives each query's time bounds
+        """
         if self.query_context:
             try:
                 query_context_payload = json.loads(self.query_context)
@@ -500,6 +528,16 @@ class Slice(  # pylint: disable=too-many-public-methods
                     self.id,
                 )
                 return None
+            if time_range_override:
+                # pylint: disable=import-outside-toplevel
+                # Deferred to avoid a circular import:
+                # superset.charts.data.dashboard_filter_context imports
+                # superset.models.dashboard, which imports this module.
+                from superset.charts.data.dashboard_filter_context import (
+                    apply_time_range_override,
+                )
+
+                apply_time_range_override(query_context_payload, time_range_override)
             return self.get_query_context_factory().create(
                 **{**query_context_payload, "current_slice": self}
             )

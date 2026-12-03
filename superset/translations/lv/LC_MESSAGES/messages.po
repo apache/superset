@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-02 06:18+0000\n"
+"POT-Creation-Date: 2026-11-20 13:18+0300\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -220,11 +220,7 @@ msgstr "% no rindas kopsummas"
 msgid "% of total"
 msgstr "% no kopsummas"
 
-#, python-format
-msgid "%(alertType)s \"%(alertName)s\" triggered successfully"
-msgstr "%(alertType)s \"%(alertName)s\" veiksmīgi aktivizēts"
-
-#, python-format
+#, fuzzy, python-format
 msgid ""
 "%(column)s is an array column, which cannot be compared against the "
 "single value a transform returns. Mirrored filters on this mapping would "
@@ -262,6 +258,10 @@ msgid ""
 msgstr ""
 "%(firstSuggestions)s vai %(lastSuggestion)s vietā "
 "\"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(file)s (database \"%(name)s\")"
+msgstr ""
 
 #, python-format
 msgid "%(label)s file"
@@ -345,6 +345,12 @@ msgstr ""
 
 #, python-format
 msgid ""
+"%(reason)s Ask the asset owner or an administrator for the required "
+"access, then retry."
+msgstr ""
+
+#, python-format
+msgid ""
 "%(report_type)s schedule frequency exceeding limit. Please configure a "
 "schedule with a minimum interval of %(minimum_interval)d minutes per "
 "execution."
@@ -377,6 +383,10 @@ msgid "%s %s"
 msgstr "%s %s"
 
 #, python-format
+msgid "%s (Draft)"
+msgstr ""
+
+#, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (kopija no %s)"
 
@@ -470,6 +480,10 @@ msgid "%s aggregates(s)"
 msgstr "%s agregāts(-i)"
 
 #, python-format
+msgid "%s change(s)"
+msgstr "%s izmaiņa(s)"
+
+#, fuzzy, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] "%s diagramma"
@@ -818,7 +832,10 @@ msgstr ""
 "notīrīsiet sīkdatnes vai nomainīsiet pārlūkprogrammu.\n"
 "\n"
 
-#, python-format
+msgid "-----BEGIN PRIVATE KEY-----"
+msgstr ""
+
+#, fuzzy, python-format
 msgid "... and %d more"
 msgstr "... un vēl %d"
 
@@ -1195,6 +1212,12 @@ msgstr ""
 "saglabātās vērtības. Ja tā attiecas uz citu semantisko skatu, noņemiet šo"
 " diagrammu no tā tvēruma."
 
+msgid ""
+"A database operation failed. Test the destination database connection and"
+" check its credentials and permissions. If it still fails, contact an "
+"administrator with the reference below."
+msgstr ""
+
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "Datubāzes ports ir nepieciešams, veidojot savienojumu caur SSH tuneli."
 
@@ -1393,6 +1416,12 @@ msgstr "Lasāms URL Jūsu infopanelim"
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "Atsauce uz [Laiks] konfigurāciju, ņemot vērā granularitāti"
 
+msgid ""
+"A referenced database, schema, or table is unavailable. Check that it "
+"exists in the destination connection and that the database account can "
+"access it, then retry."
+msgstr ""
+
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
 msgstr "Atskaite ar nosaukumu \"%(name)s\" jau eksistē"
@@ -1403,6 +1432,10 @@ msgstr "Ar Jūsu diagrammu tiks saglabāta atkārtoti lietojama datu kopa."
 msgid "A rule with this name already exists."
 msgstr "Noteikums ar šādu nosaukumu jau pastāv."
 
+msgid "A saved query with this name already exists"
+msgstr "Saglabāts vaicājums ar šādu nosaukumu jau pastāv"
+
+#, fuzzy
 msgid ""
 "A semantic query filter is invalid. Check its operator and values, then "
 "try again."
@@ -1513,6 +1546,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "A-Z"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "UN"
 
@@ -1543,6 +1582,22 @@ msgstr "AQE"
 msgid "AUG"
 msgstr "AUG"
 
+msgid "AWS Access Key ID"
+msgstr "AWS piekļuves atslēgas ID"
+
+msgid "AWS Secret Access Key"
+msgstr "AWS slepenā piekļuves atslēga"
+
+msgid "AWS access key ID"
+msgstr "AWS piekļuves atslēgas ID"
+
+msgid "AWS region, e.g. us-east-1"
+msgstr "AWS reģions, piem., us-east-1"
+
+msgid "AWS secret access key"
+msgstr "AWS slepenā piekļuves atslēga"
+
+#, fuzzy
 msgid "Aborted"
 msgstr "Pārtraukts"
 
@@ -1578,6 +1633,12 @@ msgstr "Darbības"
 
 msgid "Active"
 msgstr "Aktīvs"
+
+msgid ""
+"Active alerts and reports may stop delivering if their execution account "
+"is not an Admin or dashboard editor. Check the accounts running those "
+"schedules before unpublishing."
+msgstr ""
 
 msgid "Actual Values"
 msgstr "Faktiskās vērtības"
@@ -1652,6 +1713,9 @@ msgstr "Pievienot spraudni"
 
 msgid "Add a dataset"
 msgstr "Pievienot datu kopu"
+
+msgid "Add a datasource"
+msgstr ""
 
 msgid "Add a new tab"
 msgstr "Pievienot jaunu cilni"
@@ -1768,6 +1832,9 @@ msgstr "Pievienot mapi"
 msgid "Add group"
 msgstr "Pievienot grupu"
 
+msgid "Add interval bounds above to configure colors here."
+msgstr ""
+
 msgid "Add item"
 msgstr "Pievienot vienumu"
 
@@ -1794,6 +1861,9 @@ msgstr "Pievienot vai rediģēt attēlošanas vadīklas"
 
 msgid "Add or edit filters and controls"
 msgstr "Pievienot vai rediģēt filtrus un vadīklas"
+
+msgid "Add ranges above to configure their colors here."
+msgstr ""
 
 msgid "Add report"
 msgstr "Pievienot atskaiti"
@@ -1842,6 +1912,13 @@ msgid "Added %s '%s'"
 msgstr "Pievienots %s '%s'"
 
 #, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] "Pievienots %s logrīks"
+msgstr[1] "Pievienoti %s logrīki"
+msgstr[2] "Pievienots %s logrīku"
+
+#, fuzzy, python-format
 msgid "Added '%s' dimension"
 msgstr "Pievienota dimensija '%s'"
 
@@ -2017,6 +2094,10 @@ msgstr ""
 
 msgid "Alert"
 msgstr "Brīdinājums"
+
+#, python-format
+msgid "Alert \"%(alertName)s\" triggered successfully"
+msgstr ""
 
 msgid "Alert Triggered, In Grace Period"
 msgstr "Brīdinājums aktivizēts, nogaidīšanas periodā"
@@ -2442,6 +2523,10 @@ msgid "An error occurred while fetching function names."
 msgstr "Radās kļūda, ielādējot funkciju nosaukumus."
 
 #, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr "Ielādējot izmaiņu veicējus, radās kļūda: %s"
+
+#, fuzzy, python-format
 msgid "An error occurred while fetching row level security subject values: %s"
 msgstr "Radās kļūda, ielādējot rindu līmeņa drošības subjekta vērtības: %s"
 
@@ -2592,6 +2677,11 @@ msgstr "Šī infopaneļa eksports jau notiek."
 
 msgid "An unexpected error occurred"
 msgstr "Radās neparedzēta kļūda"
+
+msgid ""
+"An unexpected error occurred. Contact an administrator with this "
+"reference and the time of the import."
+msgstr ""
 
 msgid "Anchor to"
 msgstr "Piesaistīt pie"
@@ -2896,6 +2986,9 @@ msgstr "Vai tiešām vēlaties dzēst atlasītos vienumus (%s)?"
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "Vai tiešām vēlaties dzēst atlasītās anotācijas?"
 
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
+
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "Vai tiešām vēlaties dzēst atlasītās diagrammas?"
 
@@ -2996,6 +3089,9 @@ msgstr ""
 msgid "Arrow"
 msgstr "Bulta"
 
+msgid "Ask the chat to add widgets to it."
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr "Piešķirt parametru kopu kā"
 
@@ -3008,11 +3104,17 @@ msgstr "Saistītie brīdinājumi un atskaites"
 msgid "Asynchronous query execution"
 msgstr "Asinhrona vaicājuma izpilde"
 
+msgid "Athena work group to run queries against"
+msgstr ""
+
 msgid "Attribution"
 msgstr "Avota norāde"
 
 msgid "August"
 msgstr "Augusts"
+
+msgid "Authentication method"
+msgstr ""
 
 msgid "Authorization Request URI"
 msgstr "Autorizācijas pieprasījuma URI"
@@ -3124,6 +3226,10 @@ msgstr "Atpakaļ"
 msgid "Back to all"
 msgstr "Atpakaļ uz sarakstu"
 
+msgid "Back to current"
+msgstr "Atpakaļ uz pašreizējo"
+
+#, fuzzy
 msgid "Back to sign in"
 msgstr "Atpakaļ uz pieteikšanos"
 
@@ -3155,6 +3261,9 @@ msgstr "Joslu orientācija"
 
 msgid "Base"
 msgstr "Bāzes"
+
+msgid "Base background"
+msgstr ""
 
 msgid "Base exponent"
 msgstr "Bāzes eksponents"
@@ -3224,6 +3333,9 @@ msgstr "Tukšās vērtības"
 #, python-format
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "Bloks %(block_num)s no %(block_count)s"
+
+msgid "Border"
+msgstr ""
 
 msgid "Border color"
 msgstr "Apmales krāsa"
@@ -3324,6 +3436,9 @@ msgstr ""
 
 msgid "Box Plot"
 msgstr "Kastīšu diagramma"
+
+msgid "Break"
+msgstr ""
 
 msgid "Breakdowns"
 msgstr "Sadalījumi"
@@ -3596,6 +3711,9 @@ msgstr ""
 "<token>}. Datu kopu atjaunošana (POST /api/v1/dataset/<uuid>/restore) "
 "saglabā datu kopas, taču datubāzi joprojām nevar dzēst."
 
+msgid "Cannot delete semantic views"
+msgstr ""
+
 msgid "Cannot delete system themes"
 msgstr "Sistēmas motīvus nevar dzēst"
 
@@ -3628,6 +3746,24 @@ msgstr "Nevar ievietot mapes noklusējuma mapēs"
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Nevar parsēt laika virkni [%(human_readable)s]"
+
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
 
 msgid "Captcha"
 msgstr "Captcha"
@@ -3773,13 +3909,23 @@ msgstr "Mainīja"
 msgid "Changed color palette"
 msgstr "Mainīta krāsu palete"
 
-#, python-format
+msgid "Changed details"
+msgstr "Mainīta informācija"
+
+#, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "Mainīts filtrs kolonnai '%s'"
+
+msgid "Changed filter scopes"
+msgstr ""
 
 msgid "Changed on"
 msgstr "Mainīts"
 
+msgid "Changed settings"
+msgstr "Mainīti iestatījumi"
+
+#, fuzzy
 msgid "Changed the time range"
 msgstr "Mainīts laika diapazons"
 
@@ -3812,6 +3958,9 @@ msgstr ""
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "Šī infopaneļa maiņa ir aizliegta"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "Šīs diagrammas maiņa ir aizliegta"
@@ -3851,6 +4000,9 @@ msgstr "Šī uzdevuma maiņa ir aizliegta"
 
 msgid "Changing this theme is forbidden"
 msgstr "Šī motīva maiņa ir aizliegta"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 msgid "Character to interpret as decimal point"
 msgstr "Simbols, ko interpretēt kā decimālpunktu"
@@ -4040,6 +4192,16 @@ msgstr "Apskatiet šo diagrammu: "
 msgid "Check out this dashboard: "
 msgstr "Apskatiet šo infopaneli: "
 
+msgid ""
+"Check the import file and destination connection settings. If the problem"
+" continues, contact an administrator with the error and time of the "
+"import."
+msgstr ""
+"Pārbaudiet importa failu un mērķa savienojuma iestatījumus. Ja problēma"
+" atkārtojas, sazinieties ar administratoru, norādot kļūdu un importa "
+"laiku."
+
+#, fuzzy
 msgid "Check the value transform →"
 msgstr "Pārbaudīt vērtības transformāciju →"
 
@@ -4055,6 +4217,11 @@ msgstr "Notiek to diagrammu un infopaneļu pārbaude, kas izmanto šo datu kopu�
 msgid "Checking for affected charts and dashboards…"
 msgstr "Notiek skarto diagrammu un infopaneļu pārbaude…"
 
+msgid "Checking which charts will be removed…"
+msgstr "Pārbauda, kuras diagrammas tiks noņemtas…"
+
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
+#, fuzzy
 msgid ""
 "Checks up to 50 rows per selected partition. Sampling cannot verify every"
 " row or future ingestion."
@@ -4474,6 +4641,20 @@ msgstr "Joslu krāsa diagrammas labajā pusē"
 msgid "Color for breakpoint"
 msgstr "Robežpunkta krāsa"
 
+msgid "Color for decrease"
+msgstr ""
+
+msgid "Color for increase"
+msgstr ""
+
+#, python-format
+msgid "Color for interval up to %s"
+msgstr ""
+
+#, python-format
+msgid "Color for range up to %s"
+msgstr ""
+
 msgid "Color metric"
 msgstr "Krāsas metrika"
 
@@ -4489,6 +4670,16 @@ msgstr "Krāsu shēma"
 #, python-format
 msgid "Color scheme: %s"
 msgstr "Krāsu shēma: %s"
+
+msgid ""
+"Color used for the arrow and symbols when the metric decreased from the "
+"comparison value. Defaults to red."
+msgstr ""
+
+msgid ""
+"Color used for the arrow and symbols when the metric increased from the "
+"comparison value. Defaults to green."
+msgstr ""
 
 msgid ""
 "Color used when the close value is greater than or equal to the open "
@@ -4621,6 +4812,10 @@ msgid "Columns folder can only contain column items"
 msgstr "Kolonnu mapē var būt tikai kolonnu vienumi"
 
 #, python-format
+msgid "Columns mapped to the same target: %(columns)s"
+msgstr ""
+
+#, python-format
 msgid "Columns missing in dataset: %(invalid_columns)s"
 msgstr "Datu kopā trūkst kolonnu: %(invalid_columns)s"
 
@@ -4659,15 +4854,6 @@ msgstr "Kolonnas, pēc kurām skatītāji var grupēt diagrammas."
 
 msgid "Combine metrics"
 msgstr "Apvienot metrikas"
-
-msgid ""
-"Comma-separated color picks for the intervals, e.g. 1,2,4. Integers "
-"denote colors from the chosen color scheme and are 1-indexed. Length must"
-" be matching that of interval bounds."
-msgstr ""
-"Ar komatu atdalītas krāsu izvēles intervāliem, piem., 1,2,4. Veseli "
-"skaitļi apzīmē krāsas no izvēlētās krāsu shēmas un ir 1-indeksēti. "
-"Garumam jāatbilst intervālu robežu garumam."
 
 msgid ""
 "Comma-separated interval bounds, e.g. 2,4,5 for intervals 0-2, 2-4 and "
@@ -4828,6 +5014,9 @@ msgstr "Konfigurēt šo infopaneli, lai to iegultu ārējā tīmekļa lietojumpr
 msgid "Configure your how you overlay is displayed here."
 msgstr "Konfigurējiet, kā pārklājums tiek attēlots."
 
+msgid "Configured"
+msgstr ""
+
 msgid "Confirm"
 msgstr "Apstiprināt"
 
@@ -4890,6 +5079,9 @@ msgstr "Savienojums šķiet kārtībā!"
 
 msgid "Contact the report owner for error details."
 msgstr "Sazinieties ar atskaites īpašnieku, lai uzzinātu kļūdas detaļas."
+
+msgid "Container background"
+msgstr ""
 
 msgid "Contains"
 msgstr "Satur"
@@ -5065,13 +5257,21 @@ msgstr ""
 "atlasītajiem vienumiem (%s). To dzēšana var sabojāt diagrammas un "
 "infopaneļus."
 
+msgid ""
+"Could not check which charts will be removed. Restoring may remove charts"
+" added after this version."
+msgstr ""
+
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "Nevarēja savienoties ar datubāzi: \"%(database)s\""
 
-#, python-format
-msgid "Could not delete semantic views %s: %s"
-msgstr "Neizdevās izdzēst semantiskos skatus %s: %s"
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
+"Neizdevās papildināt šī logrīka vadīklas; tiek rādīta noklusējuma forma. "
+"Sīkāku informāciju skatiet servera žurnālos."
 
 msgid "Could not fetch all saved charts"
 msgstr "Nevarēja iegūt visas saglabātās diagrammas"
@@ -5080,6 +5280,11 @@ msgstr "Nevarēja iegūt visas saglabātās diagrammas"
 msgid "Could not find %s"
 msgstr "Nevarēja atrast %s"
 
+#, python-format
+msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
+msgstr "Neizdevās importēt: %(asset)s. %(recovery)s Atsauce: %(reference)s"
+
+#, fuzzy
 msgid "Could not load SQL Lab"
 msgstr "Nevarēja ielādēt SQL laboratoriju"
 
@@ -5097,6 +5302,11 @@ msgstr ""
 "Nevarēja ielādēt šīs konfigurācijas metadatus; tiek rādīta noklusējuma "
 "veidlapa. Sīkāku informāciju skatiet servera žurnālos."
 
+#, python-format
+msgid "Could not load the stored secrets: %s"
+msgstr "Neizdevās ielādēt saglabātos noslēpumus: %s"
+
+#, fuzzy
 msgid ""
 "Could not parse the CSS to convert @import rules. Check for syntax errors"
 " and try again."
@@ -5123,6 +5333,9 @@ msgstr ""
 "Neizdevās noteikt lietotāju, par kuru uzdoties datubāzes savienojumā. "
 "Vaicājums netika izpildīts, jo tas būtu pieslēdzies kā nepareizs "
 "lietotājs."
+
+msgid "Could not save this schedule"
+msgstr ""
 
 msgid "Could not validate the user in the current session."
 msgstr "Nevarēja validēt lietotāju pašreizējā sesijā."
@@ -5523,6 +5736,10 @@ msgstr "Infopanelis"
 #, python-format
 msgid "Dashboard %(dashboard_id)s not found"
 msgstr "Infopanelis %(dashboard_id)s nav atrasts"
+
+#, python-format
+msgid "Dashboard %(id)s not found"
+msgstr ""
 
 msgid "Dashboard Filter"
 msgstr "Infopaneļa filtrs"
@@ -6041,6 +6258,9 @@ msgstr ""
 "Noklusējuma minimālais kolonnas platums pikseļos, faktiskais platums "
 "joprojām var būt lielāks, ja citām kolonnām nav nepieciešams daudz vietas"
 
+msgid "Default schema (database) to connect to"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr ""
 "Noklusējuma vērtība jānorāda, kad atzīmēts \"Filtram ir noklusējuma "
@@ -6235,6 +6455,13 @@ msgstr "Dzēst visus talonus"
 msgid "Delete annotation"
 msgstr "Dzēst anotāciju"
 
+msgid "Delete canvas"
+msgstr "Dzēst kanvu"
+
+msgid "Delete canvas?"
+msgstr "Vai dzēst kanvu?"
+
+#, fuzzy
 msgid "Delete component"
 msgstr "Dzēst komponentu"
 
@@ -6277,6 +6504,16 @@ msgstr "Dzēst atlasītos"
 msgid "Delete template"
 msgstr "Dzēst veidni"
 
+#, python-format
+msgid "Delete the other semantic view, %s? This cannot be undone."
+msgid_plural "Delete the other semantic views, %s? This cannot be undone."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Delete the other semantic views?"
+msgstr ""
+
 msgid "Delete theme"
 msgstr "Dzēst motīvu"
 
@@ -6308,6 +6545,13 @@ msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "Dzēsts %(num)d anotāciju slānis"
 msgstr[1] "Dzēsti %(num)d anotāciju slāņi"
 msgstr[2] "Dzēsts %(num)d anotāciju slāņu"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6379,6 +6623,13 @@ msgstr "Dzēsts %s"
 #, python-format
 msgid "Deleted %s item(s)"
 msgstr "Dzēsto vienumu skaits: %s"
+
+#, python-format
+msgid "Deleted %s semantic view"
+msgid_plural "Deleted %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "Deleted group: %s"
@@ -6822,7 +7073,19 @@ msgstr ""
 msgid "Draft"
 msgstr "Melnraksts"
 
-#, python-format
+msgid "Draft dashboard access"
+msgstr "Piekļuve informācijas paneļu melnrakstiem"
+
+msgid "Draft discarded"
+msgstr "Melnraksts atmests"
+
+msgid "Draft published"
+msgstr "Melnraksts publicēts"
+
+msgid "Draft. Only you can see these changes."
+msgstr "Melnraksts. Šīs izmaiņas redzat tikai jūs."
+
+#, fuzzy, python-format
 msgid "Drag %s folder"
 msgstr "Vilkt mapi %s"
 
@@ -6923,6 +7186,9 @@ msgstr[2] "Nometiet kolonnas/metrikas šeit vai noklikšķiniet"
 
 msgid "Drop a temporal column here or click"
 msgstr "Nometiet laika kolonnu šeit vai noklikšķiniet"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "Nometiet kolonnas/metrikas šeit vai noklikšķiniet"
@@ -7027,7 +7293,9 @@ msgstr "Dinamiskās sadaļas apzīmējums"
 msgid "Dynamic group by"
 msgstr "Dinamisks grupējums pēc"
 
-msgid "Dynamic group by is not supported on semantic views. Remove this display control to stop storing it."
+msgid ""
+"Dynamic group by is not supported on semantic views. Remove this display "
+"control to stop storing it."
 msgstr ""
 "Semantiskajos skatos dinamisks grupējums netiek atbalstīts. Noņemiet šo "
 "attēlošanas vadīklu, lai tā vairs netiktu glabāta."
@@ -7127,6 +7395,9 @@ msgstr "Rediģēt anotāciju slāni"
 msgid "Edit annotation layer properties"
 msgstr "Rediģēt anotāciju slāņa īpašības"
 
+msgid "Edit canvas"
+msgstr ""
+
 msgid "Edit chart"
 msgstr "Rediģēt diagrammu"
 
@@ -7187,6 +7458,16 @@ msgstr "Rediģējams"
 msgid "Edited"
 msgstr "Rediģēts"
 
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Edited widget content"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "Tiek rediģēts 1 filtrs:"
 
@@ -7212,14 +7493,6 @@ msgstr "Datubāzes nosaukums ir kļūdains vai datubāze neeksistē."
 #, python-format
 msgid "Either the username \"%(username)s\" or the password is incorrect."
 msgstr "Lietotājvārds \"%(username)s\" vai parole ir nepareiza."
-
-#, python-format
-msgid ""
-"Either the username \"%(username)s\", password, or database name "
-"\"%(database)s\" is incorrect."
-msgstr ""
-"Lietotājvārds \"%(username)s\", parole vai datubāzes nosaukums "
-"\"%(database)s\" nav pareizs."
 
 msgid "Either the username or the password is wrong."
 msgstr "Lietotājvārds vai parole ir nepareiza."
@@ -7268,6 +7541,26 @@ msgstr ""
 
 msgid "Embedded dashboard could not be deleted."
 msgstr "Iegulto infopaneli nevarēja dzēst."
+
+msgid "Embedded guest credentials"
+msgstr ""
+
+msgid ""
+"Embedded guest credentials are invalid or incomplete. Provide all "
+"required fields or clear them to leave embedded viewers unconfigured."
+msgstr ""
+
+msgid ""
+"Embedded guest credentials can't be added or changed while the embedded "
+"credential fallback is turned off. Leave the stored credentials unchanged"
+" or clear them."
+msgstr ""
+
+msgid ""
+"Embedded guest credentials only apply to connections that use OAuth2 with"
+" \"Impersonate logged in user\" turned on. Configure OAuth2 client "
+"information and turn on impersonation, or clear the embedded credentials."
+msgstr ""
 
 msgid "Embedding deactivated."
 msgstr "Iegulšana deaktivizēta."
@@ -7397,6 +7690,10 @@ msgid "Ends With"
 msgstr "Beidzas ar"
 
 #, python-format
+msgid "Ends with %s."
+msgstr "Beidzas ar %s."
+
+#, fuzzy, python-format
 msgid "Ends with (ILIKE %x)"
 msgstr "Beidzas ar (ILIKE %x)"
 
@@ -7475,6 +7772,12 @@ msgstr "Ievadiet grupas nosaukumu"
 #, python-format
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "Ievadiet nepieciešamos %(dbModelName)s akreditācijas datus"
+
+msgid ""
+"Enter the scopes allowed by your Snowflake integration, for example "
+"session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
+"the user's default role."
+msgstr ""
 
 msgid "Enter the unique project id for your database."
 msgstr "Ievadiet unikālo projekta ID savai datubāzei."
@@ -7800,6 +8103,15 @@ msgstr "Eksperimentāls"
 msgid "Expired"
 msgstr "Beidzies derīguma termiņš"
 
+#, python-format
+msgid "Expired %s"
+msgstr "Derīgums beidzās %s"
+
+#, python-format
+msgid "Expires %s"
+msgstr "Derīgums beidzas %s"
+
+#, fuzzy
 msgid "Expires on"
 msgstr "Derīgs līdz"
 
@@ -8160,9 +8472,6 @@ msgstr "Neizdevās iegūt papildu tipu"
 msgid "Failed to revoke API key"
 msgstr "Neizdevās atsaukt API atslēgu"
 
-msgid "Failed to save chart customization"
-msgstr "Neizdevās saglabāt diagrammas pielāgojumus"
-
 msgid "Failed to save cross-filter scoping"
 msgstr "Neizdevās saglabāt krusteniskā filtra tvērumu"
 
@@ -8193,8 +8502,12 @@ msgid "Failed to tag items"
 msgstr "Neizdevās pievienot birkas vienumiem"
 
 #, python-format
-msgid "Failed to trigger %(alertType)s \"%(alertName)s\": %(error)s"
-msgstr "Neizdevās palaist %(alertType)s \"%(alertName)s\": %(error)s"
+msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
+msgstr "Neizdevās palaist brīdinājumu \"%(alertName)s\": %(error)s"
+
+#, python-format
+msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
+msgstr "Neizdevās palaist atskaiti \"%(alertName)s\": %(error)s"
 
 msgid "Failed to update report"
 msgstr "Neizdevās atjaunināt atskaiti"
@@ -8511,6 +8824,11 @@ msgid "Fix the Extra JSON to edit certification"
 msgstr "Izlabojiet Extra JSON, lai rediģētu sertifikāciju"
 
 msgid ""
+"Fix the JSON errors below to edit colors here; your changes sync "
+"automatically once the JSON is valid again."
+msgstr ""
+
+msgid ""
 "Fix the trend line to the full time range specified in case filtered "
 "results do not include the start or end dates"
 msgstr ""
@@ -8554,11 +8872,11 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonta lielums mazākajai vērtībai sarakstā"
 
 msgid ""
-"For Bigquery, Presto and Postgres, shows a button to compute cost before "
-"running a query."
+"For Bigquery, Presto, Postgres and Oracle, shows a button to compute "
+"cost before running a query."
 msgstr ""
-"Bigquery, Presto un Postgres datubāzēm rāda pogu izmaksu aprēķināšanai "
-"pirms vaicājuma izpildes."
+"Bigquery, Presto un Postgres un Oracle datubāzēm rāda pogu izmaksu "
+"aprēķināšanai pirms vaicājuma izpildes."
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -8824,6 +9142,10 @@ msgstr ""
 "objektus vai tos neatgriezeniski izdzēstu, vai lūdziet palīdzību "
 "administratoram."
 
+msgid "Go to Secure extra"
+msgstr "Doties uz lauku “Secure extra”"
+
+#, fuzzy
 msgid "Go to Welcome Page"
 msgstr "Doties uz sākuma lapu"
 
@@ -8905,6 +9227,16 @@ msgstr "Grupas nosaukums"
 msgid "Group remaining as \"Others\""
 msgstr "Grupēt atlikušos kā \"Others\""
 
+msgid ""
+"Group remaining as \"Others\" cannot be calculated for this metric on a "
+"semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
+"metric."
+msgstr ""
+"Opciju “Grupēt pārējos kā \"Citi\"” šai metrikai semantiskajā skatā nevar "
+"aprēķināt. Izslēdziet to vai izvēlieties summas, skaita, minimuma vai "
+"maksimuma metriku."
+
+#, fuzzy
 msgid "Groupable columns"
 msgstr "Grupējamās kolonnas"
 
@@ -9059,6 +9391,12 @@ msgstr "Stundu nobīde"
 msgid "How do you want to enter service account credentials?"
 msgstr "Kā vēlaties ievadīt servisa konta akreditācijas datus?"
 
+msgid ""
+"How labels wider than the max width are shortened. \"Truncate\" cuts the "
+"label and adds an ellipsis. \"Break\" wraps the label onto additional "
+"lines."
+msgstr ""
+
 msgid "How many buckets should the data be grouped in."
 msgstr "Cik intervālos grupēt datus."
 
@@ -9112,8 +9450,9 @@ msgid ""
 "hive.server2.proxy.user property. If Databricks, uses OAuth2 to "
 "authenticate as the currently logged on user. If Snowflake or Google "
 "Sheets, and OAuth authentication is configured for the database, will run"
-" the queries as the currently logged on user via their own OAuth "
-"credentials."
+" the queries as the currently logged on user via their own OAuth2 "
+"credentials. Snowflake OAuth2 connections also require it for embedded "
+"guest credentials."
 msgstr ""
 "Ja Presto vai Trino, visi SQL laboratorijas vaicājumi tiks izpildīti kā "
 "pašreizējais lietotājs, kuram jābūt atļaujai tos izpildīt. Ja Hive un ir "
@@ -9122,8 +9461,9 @@ msgstr ""
 "hive.server2.proxy.user. Ja Databricks, OAuth2 tiek izmantots "
 "autentifikācijai pašreizējā lietotāja vārdā. Ja Snowflake vai Google "
 "Sheets un datubāzei ir konfigurēta OAuth autentifikācija, vaicājumi tiks "
-"izpildīti kā pašreizējais lietotājs ar viņa paša OAuth akreditācijas "
-"datiem."
+"izpildīti kā pašreizējais lietotājs ar viņa paša OAuth2 akreditācijas "
+"datiem. Snowflake OAuth2 savienojumiem tas ir nepieciešams arī iegulto "
+"viesu akreditācijas datiem."
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "Ja norādīta metrika, kārtošana tiks veikta pēc metrikas vērtības"
@@ -9493,6 +9833,10 @@ msgstr "Nederīgs kumulatīvais operators: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Nederīgs valūtas kods saglabātajās metrikās"
 
+#, python-format
+msgid "Invalid dashboard id: %(id)s"
+msgstr ""
+
 msgid "Invalid date/timestamp format"
 msgstr "Nederīgs datuma/laikspiedola formāts"
 
@@ -9588,14 +9932,20 @@ msgstr "Nederīga laika filtra vērtība kolonnai %(column)s"
 msgid "Invalid time range boundary for resample: %(value)s"
 msgstr "Nederīga laika diapazona robeža pārdiskretizēšanai: %(value)s"
 
+#, python-format
+msgid "Invalid time range for %(column)s: %(message)s"
+msgstr "Nederīgs laika diapazons kolonnai %(column)s: %(message)s"
+
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy
 msgid "Inverse"
-msgstr "Apgriezt"
+msgstr "Invertēt"
 
 msgid "Inverse selection"
-msgstr "Apgrieztā atlase"
+msgstr "Invertēta atlase"
 
 msgid "Invert current page"
-msgstr "Apgriezt pašreizējo lapu"
+msgstr "Invertēt atlasi pašreizējā lapā"
 
 msgid "Is Active?"
 msgstr "Ir aktīvs?"
@@ -9653,6 +10003,9 @@ msgstr "Problēma 1000 — Datu kopa ir pārāk liela vaicāšanai."
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Problēma 1001 — Datubāze ir neparasti noslogota."
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -9745,6 +10098,9 @@ msgstr "Atslēga"
 msgid "Key Prefix"
 msgstr "Atslēgas prefikss"
 
+msgid "Key pair"
+msgstr ""
+
 msgid "Keyboard shortcuts"
 msgstr "Tastatūras saīsnes"
 
@@ -9768,6 +10124,13 @@ msgstr "Apzīmējuma saturs"
 msgid "Label Line"
 msgstr "Apzīmējuma līnija"
 
+msgid "Label Max Width"
+msgstr "Apzīmējuma maksimālais platums"
+
+msgid "Label Overflow"
+msgstr "Apzīmējuma pārpilde"
+
+#, fuzzy
 msgid "Label Position"
 msgstr "Apzīmējuma pozīcija"
 
@@ -10181,6 +10544,10 @@ msgstr "Līniju kolonna"
 msgid "Lines encoding"
 msgstr "Līniju kodējums"
 
+msgid "Link"
+msgstr "Saite"
+
+#, fuzzy
 msgid "Link Copied!"
 msgstr "Saite nokopēta!"
 
@@ -10218,6 +10585,15 @@ msgstr "Saraksts atjaunināts"
 msgid "List view"
 msgstr "Saraksta skats"
 
+msgid "Literal filters require scalar values"
+msgstr ""
+
+msgid "Literal membership filters require a non-empty list of scalar values"
+msgstr ""
+
+msgid "Literal substring filters require a string column and value"
+msgstr ""
+
 msgid "Live render"
 msgstr "Renderēt reāllaikā"
 
@@ -10254,6 +10630,9 @@ msgstr "Ielādē semantisko slāņu veidus…"
 
 msgid "Loading semantic layers…"
 msgstr "Ielādē semantiskos slāņus…"
+
+msgid "Loading the view shared with you…"
+msgstr ""
 
 msgid "Loading timezones..."
 msgstr "Ielādē laika zonas..."
@@ -10380,6 +10759,9 @@ msgstr "Galvenais"
 msgid "Main navigation"
 msgstr "Galvenā navigācija"
 
+msgid "Make draft"
+msgstr ""
+
 msgid ""
 "Make sure that the controls are configured properly and the datasource "
 "contains data for the selected time range"
@@ -10389,6 +10771,9 @@ msgstr ""
 
 msgid "Make the x-axis categorical"
 msgstr "Padarīt X asi kategoriālu"
+
+msgid "Make this dashboard a draft?"
+msgstr ""
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -10512,6 +10897,17 @@ msgstr ""
 "Atzīmē diagrammas, kas izveidotas, izmantojot MCP ģeogrāfisko līgumu, lai"
 " sadaļa \"Izpēte\" saglabātu to validācijas pārbaudes."
 
+msgid ""
+"Marks the column as a time column for time range filters and time grains."
+" If the column type in the database is not a date or timestamp, set a "
+"Datetime format below: for strings it sets how time range filter values "
+"are written, and for epoch numbers (epoch_s, epoch_ms, epoch_us) it "
+"converts them to timestamps. A Datetime format does not convert a string "
+"column, so on some databases a time grain on it can fail or return wrong "
+"results; a calculated column that casts the value to a timestamp avoids "
+"this."
+msgstr ""
+
 msgid "Markup type"
 msgstr "Marķējuma tips"
 
@@ -10595,6 +10991,14 @@ msgstr "Maksimālā vērtība"
 msgid "Maximum value on the gauge axis"
 msgstr "Maksimālā vērtība uz mērinstrumenta ass"
 
+msgid ""
+"Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
+"limit."
+msgstr ""
+"Katras sektora apzīmējuma rindas maksimālais platums (pikseļos). Iestatiet"
+" 0, lai ierobežojuma nebūtu."
+
+#, fuzzy
 msgid "Maximum width size of the path, in pixels or meters."
 msgstr "Ceļa maksimālais platums pikseļos vai metros."
 
@@ -11009,7 +11413,13 @@ msgstr "Pārvietot kartējumu uz šo kolonnu →"
 msgid "Move only"
 msgstr "Tikai pārvietot"
 
-#, python-format
+msgid "Move widget"
+msgstr "Pārvietot logrīku"
+
+msgid "Moved"
+msgstr "Pārvietots"
+
+#, fuzzy, python-format
 msgid "Moved %s '%s'"
 msgstr "Pārvietots: %s '%s'"
 
@@ -11151,6 +11561,11 @@ msgid "Name your folder and to edit it later, click on the folder name"
 msgstr ""
 "Nosauciet savu mapi un, lai to vēlāk rediģētu, noklikšķiniet uz mapes "
 "nosaukuma"
+
+msgid ""
+"Named instances can't be entered as the host. Enter only the host and the"
+" port the instance listens on, or connect with a SQLAlchemy URI instead."
+msgstr ""
 
 msgid "Native filter column is required"
 msgstr "Nepieciešama iebūvētā filtra kolonna"
@@ -11331,6 +11746,9 @@ msgstr "Neviena datubāze neatbilst Jūsu meklējumam"
 msgid "No description available."
 msgstr "Apraksts nav pieejams."
 
+msgid "No ending is available for this secret."
+msgstr ""
+
 msgid "No entities have this tag currently assigned"
 msgstr "Nevienai entītijai pašlaik nav piešķirta šī birka"
 
@@ -11400,6 +11818,10 @@ msgstr "Šai izpildei nav pieejams nodrošinātāja vaicājums."
 
 msgid "No records found"
 msgstr "Ieraksti nav atrasti"
+
+#, python-format
+msgid "No renderer for widget type \"%s\""
+msgstr ""
 
 msgid "No results"
 msgstr "Nav rezultātu"
@@ -11471,6 +11893,11 @@ msgstr ""
 "Jums nav pieejamu semantisko slāņu. Lūdziet administratoram iestatīt "
 "semantisko slāni vai piešķirt Jums piekļuvi kādam esošam slānim."
 
+#, python-format
+msgid "No semantic views were deleted because other assets depend on %s."
+msgstr "Neviens semantiskais skats netika dzēsts, jo no šiem ir atkarīgi citi objekti: %s."
+
+#, fuzzy
 msgid "No sort (original order)"
 msgstr "Bez kārtošanas (sākotnējā secība)"
 
@@ -11609,6 +12036,10 @@ msgstr "Nav aizpildīti visi obligātie lauki. Lūdzu, norādiet šādu informā
 msgid "Not available"
 msgstr "Nav pieejams"
 
+msgid "Not available while editing. Save or discard your changes to export."
+msgstr "Rediģēšanas laikā nav pieejams. Lai eksportētu, saglabājiet vai atmetiet izmaiņas."
+
+#, fuzzy
 msgid "Not currently mapped to the partition column."
 msgstr "Pašlaik nav kartēts uz nodalījuma kolonnu."
 
@@ -11645,6 +12076,9 @@ msgstr "Nav aktuāls"
 
 msgid "Nothing here yet"
 msgstr "Šeit pagaidām nekas nav"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "Nekas nav aktivizēts"
@@ -11918,6 +12352,10 @@ msgid "Only the default catalog is supported for this connection"
 msgstr "Šim savienojumam tiek atbalstīts tikai noklusējuma katalogs"
 
 #, python-format
+msgid "Only the ending of secrets with at least %s characters is shown."
+msgstr "Beigas tiek rādītas tikai noslēpumiem, kuros rakstzīmju skaits ir vismaz %s."
+
+#, fuzzy, python-format
 msgid "Only the first %s values are listed."
 msgstr "Tiek uzskaitītas tikai pirmās %s vērtības."
 
@@ -12022,6 +12460,11 @@ msgstr ""
 "Neobligāts CA_BUNDLE saturs HTTPS pieprasījumu validācijai. Pieejams "
 "tikai noteiktiem datubāzes dzinējiem."
 
+msgid ""
+"Optional custom color for each range band, e.g. to match a brand palette."
+" Bands left unset use the default shading."
+msgstr ""
+
 msgid "Optional d3 date format string"
 msgstr "Neobligāta d3 datuma formāta virkne"
 
@@ -12033,6 +12476,10 @@ msgid ""
 "series."
 msgstr "Neobligāta dimensija, kas sadala diagrammu vairākās sveču sērijās."
 
+msgid "Optional if your workgroup sets a result location."
+msgstr "Nav obligāti, ja jūsu darba grupai ir iestatīta rezultātu atrašanās vieta."
+
+#, fuzzy
 msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
@@ -12248,6 +12695,9 @@ msgstr "Lapas garums"
 msgid "Page navigation"
 msgstr "Lapu navigācija"
 
+msgid "Page not found"
+msgstr ""
+
 msgid "Paired t-test Table"
 msgstr "Pāru t-testa tabula"
 
@@ -12348,6 +12798,9 @@ msgstr "Ielīmēt"
 
 msgid "Paste Private Key here"
 msgstr "Ielīmējiet privāto atslēgu šeit"
+
+msgid "Paste a new token into Secure extra and click Finish."
+msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "Ielīmējiet servisa akreditācijas JSON faila saturu šeit"
@@ -12459,6 +12912,12 @@ msgstr "Fizisks"
 msgid "Physical (table or view)"
 msgstr "Fizisks (tabula vai skats)"
 
+msgid ""
+"Pick a color for each interval band defined above by its upper bound. "
+"Charts saved with the legacy 1-indexed \"Interval colors\" text field "
+"keep following the chosen color scheme until an interval color is edited."
+msgstr ""
+
 msgid "Pick a dimension from which categorical colors are defined"
 msgstr "Izvēlieties dimensiju, no kuras tiek noteiktas kategoriālās krāsas"
 
@@ -12517,6 +12976,22 @@ msgstr "Rakursa režīms"
 msgid "Pivot Table"
 msgstr "Rakurstabula"
 
+msgid ""
+"Pivot Table has too many rollup levels for a semantic view. Remove row or"
+" column dimensions and try again."
+msgstr ""
+
+msgid ""
+"Pivot Table level reached the row limit on a semantic view; it may be "
+"complete or truncated. Add filters or remove row or column dimensions and"
+" try again."
+msgstr ""
+
+msgid ""
+"Pivot Table pagination is not supported on semantic views. Clear the row "
+"offset and try again."
+msgstr ""
+
 msgid "Pivot operation must include at least one aggregate"
 msgstr "Rakursa operācijai jāietver vismaz viens agregāts"
 
@@ -12539,6 +13014,9 @@ msgstr "Katras sērijas augstums pikseļos"
 
 msgid "Pixels"
 msgstr "Pikseļi"
+
+msgid "Placements you edited were changed since your revision."
+msgstr ""
 
 msgid "Plain"
 msgstr "Vienkāršs"
@@ -12630,9 +13108,6 @@ msgstr "Lūdzu, norādiet abas laika robežas (No un Līdz)"
 
 msgid "Please re-enter the password."
 msgstr "Lūdzu, atkārtoti ievadiet paroli."
-
-msgid "Please re-export your file and try importing again"
-msgstr "Lūdzu, atkārtoti eksportējiet failu un mēģiniet importēt vēlreiz"
 
 msgid "Please reach out to the Chart Editor for assistance."
 msgid_plural "Please reach out to the Chart Editors for assistance."
@@ -12874,6 +13349,12 @@ msgstr "Privātā atslēga un parole"
 msgid "Private Key Password"
 msgstr "Privātās atslēgas parole"
 
+msgid "Private key (PEM)"
+msgstr ""
+
+msgid "Private key passphrase (optional)"
+msgstr ""
+
 msgid "Proceed"
 msgstr "Turpināt"
 
@@ -13030,6 +13511,9 @@ msgstr "Diapazona ievades"
 msgid "Range Type"
 msgstr "Diapazona tips"
 
+msgid "Range colors"
+msgstr ""
+
 msgid "Range filter"
 msgstr "Diapazona filtrs"
 
@@ -13064,15 +13548,34 @@ msgstr ""
 msgid "Raw records"
 msgstr "Neapstrādāti ieraksti"
 
+msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid ""
+"Re-export the assets from a compatible Superset version, then retry with "
+"the new file."
+msgstr ""
+"Eksportējiet objektus atkārtoti no saderīgas Superset versijas un pēc tam "
+"mēģiniet vēlreiz ar jauno failu."
+
+#, fuzzy
 msgid "Re-pick fields"
 msgstr "Atkārtoti izvēlēties laukus"
 
 msgid "Re-pick fields for this chart"
 msgstr "Atkārtoti izvēlēties laukus šai diagrammai"
 
+msgid "Read from the token's exp claim."
+msgstr "Nolasīts no pilnvaras exp prasības."
+
+#, fuzzy
 msgid "Rearranged layout"
 msgstr "Pārkārtots izkārtojums"
 
+msgid "Rearranged the layout"
+msgstr "Pārkārtots izkārtojums"
+
+#, fuzzy
 msgid ""
 "Rebase each series to its percent change from a baseline point, like the "
 "legacy Time-series Percent Change chart. Drag the vertical baseline on "
@@ -13111,6 +13614,9 @@ msgstr "Taisnstūris"
 
 msgid "Recurring (every)"
 msgstr "Atkārtots (katru)"
+
+msgid "Redo"
+msgstr ""
 
 msgid "Redo the action"
 msgstr "Atkārtot darbību"
@@ -13168,6 +13674,10 @@ msgstr "Atsvaidzina diagrammas"
 msgid "Refreshing columns"
 msgstr "Atsvaidzina kolonnas"
 
+msgid "Region"
+msgstr "Reģions"
+
+#, fuzzy
 msgid "Region name"
 msgstr "Reģiona nosaukums"
 
@@ -13249,6 +13759,10 @@ msgstr "Noņemt pielāgojumu"
 msgid "Remove dependency"
 msgstr "Noņemt atkarību"
 
+msgid "Remove embedded guest credentials"
+msgstr "Noņemt iegulto viesu autentifikācijas datus"
+
+#, fuzzy
 msgid "Remove filter"
 msgstr "Noņemt filtru"
 
@@ -13276,11 +13790,24 @@ msgstr "Noņemt vaicājumu no žurnāla"
 msgid "Remove sheet"
 msgstr "Noņemt lapu"
 
-#, python-format
+msgid "Remove widget"
+msgstr "Noņemt logrīku"
+
+msgid "Removed"
+msgstr "Noņemts"
+
+#, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "Noņemts: %s '%s'"
 
 #, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] "Noņemts %s logrīks"
+msgstr[1] "Noņemti %s logrīki"
+msgstr[2] "Noņemts %s logrīku"
+
+#, fuzzy, python-format
 msgid "Removed '%s' dimension"
 msgstr "Noņemta dimensija '%s'"
 
@@ -13318,6 +13845,10 @@ msgstr "Pārdēvēt cilni"
 msgid "Renamed chart"
 msgstr "Diagramma pārdēvēta"
 
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
+
 msgid "Render HTML"
 msgstr "Attēlot HTML"
 
@@ -13346,6 +13877,10 @@ msgid "Report"
 msgstr "Atskaite"
 
 #, python-format
+msgid "Report \"%(alertName)s\" triggered successfully"
+msgstr "Atskaite \"%(alertName)s\" veiksmīgi palaista"
+
+#, fuzzy, python-format
 msgid "Report Failed - All Retries Exhausted: %(name)s"
 msgstr "Atskaite neizdevās - visi atkārtotie mēģinājumi izsmelti: %(name)s"
 
@@ -13540,6 +14075,11 @@ msgstr "Nepieciešams, ja Jūsu kontam jau ir parole"
 msgid "Required to mirror range filters, including the time range."
 msgstr "Nepieciešams, lai spoguļotu diapazona filtrus, tostarp laika diapazonu."
 
+msgid ""
+"Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
+" (Advanced → Security)."
+msgstr ""
+
 msgid "Resample"
 msgstr "Pārdiskretizēšana"
 
@@ -13594,6 +14134,13 @@ msgstr "%(app_name)s paroles atiestatīšana"
 msgid "Resize"
 msgstr "Mainīt izmēru"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 msgid "Resource already has an attached report."
 msgstr "Resursam jau ir pievienota atskaite."
 
@@ -13613,6 +14160,31 @@ msgid "Restore this version?"
 msgstr "Atjaunot šo versiju?"
 
 #, python-format
+msgid "Restored %s"
+msgstr "Atjaunots: %s"
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+"Atjaunots: %s; %s logrīks vairs nepastāv vai jūs to vairs nedrīkstat "
+"izvietot, tāpēc tas netika iekļauts."
+msgstr[1] ""
+"Atjaunots: %s; %s logrīki vairs nepastāv vai jūs tos vairs nedrīkstat "
+"izvietot, tāpēc tie netika iekļauti."
+msgstr[2] ""
+"Atjaunots: %s; %s logrīku vairs nepastāv vai jūs tos vairs nedrīkstat "
+"izvietot, tāpēc tie netika iekļauti."
+
+msgid "Restored an earlier version"
+msgstr "Atjaunota agrāka versija"
+
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy, python-format
 msgid "Restored to '%s' version"
 msgstr "Atjaunota versija '%s'"
 
@@ -13624,6 +14196,10 @@ msgid "Restored version"
 msgstr "Atjaunotā versija"
 
 #, python-format
+msgid "Restored version %s"
+msgstr "Atjaunota versija %s"
+
+#, fuzzy, python-format
 msgid "Restored version · %s"
 msgstr "Atjaunota versija · %s"
 
@@ -13631,6 +14207,27 @@ msgid ""
 "Restoring creates a new version. Your existing version history will not "
 "be lost."
 msgstr "Atjaunošana izveido jaunu versiju. Esošā versiju vēsture netiks zaudēta."
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
+
+#, python-format
+msgid ""
+"Restoring will remove %s chart added after this version from this "
+"dashboard. The chart itself will not be deleted."
+msgid_plural ""
+"Restoring will remove %s charts added after this version from this "
+"dashboard. The charts themselves will not be deleted."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid ""
+"Result aggregation is not supported for Pivot Tables on semantic views. "
+"Set Aggregation function to \"Use metric definition\"."
+msgstr ""
 
 msgid "Results"
 msgstr "Rezultāti"
@@ -13906,6 +14503,15 @@ msgstr "Darbojas"
 #, python-format
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "Darbojas bloks %(block_num)s no %(block_count)s"
+
+msgid ""
+"S3 location where Athena query results are stored, e.g. s3://my-bucket"
+"/athena-results/. Can be left empty when the work group defines a query "
+"result location or uses managed query results."
+msgstr ""
+
+msgid "S3 query results location"
+msgstr ""
 
 msgid "SAT"
 msgstr "SE"
@@ -14188,6 +14794,9 @@ msgstr ""
 " API pieprasījumiem atlasiet pašreizējos dalībnieku ID un norādiet "
 "semantic_selection_version no datu avota metadatiem vai MCP list_metrics."
 
+msgid "Saving your changes…"
+msgstr ""
+
 msgid "Saving..."
 msgstr "Saglabā..."
 
@@ -14369,6 +14978,9 @@ msgstr "Sekundārā metrika"
 
 msgid "Secondary currency format"
 msgstr "Sekundārais valūtas formāts"
+
+msgid "Secondary text"
+msgstr ""
 
 msgid "Secondary y-axis Bounds"
 msgstr "Sekundārās Y ass robežas"
@@ -14880,7 +15492,10 @@ msgstr "Semantiskie skati"
 msgid "Semantic cache"
 msgstr "Semantiskā kešatmiņa"
 
-#, python-format
+msgid "Semantic colors"
+msgstr "Semantiskās krāsas"
+
+#, fuzzy, python-format
 msgid ""
 "Semantic dimension '%(name)s' has ambiguous variants for grain "
 "'%(grain)s'. Use one dimension per name and grain."
@@ -15419,6 +16034,9 @@ msgstr "Rādīt galvenās atzīmes uz asīm."
 msgid "Show the numbers along the value axis."
 msgstr "Rādīt skaitļus gar vērtību asi."
 
+msgid "Show the published canvas"
+msgstr ""
+
 msgid "Show total"
 msgstr "Rādīt kopsummu"
 
@@ -15659,6 +16277,10 @@ msgstr ""
 "tika atcelta. Nokopējiet savus labojumus, aizveriet šo dialogu un "
 "atkārtoti atveriet datu kopu, lai tos piemērotu vēlreiz."
 
+msgid "Something went wrong"
+msgstr "Radās kļūda"
+
+#, fuzzy
 msgid ""
 "Something went wrong loading the dashboard. Check the dev console for "
 "details."
@@ -16024,6 +16646,10 @@ msgstr ""
 "Krātuves atslēga pārsniedz maksimālo atļauto garumu — %(max_length)d "
 "rakstzīmes."
 
+#, python-format
+msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
+msgstr ""
+
 msgid "Stream"
 msgstr "Straume"
 
@@ -16163,6 +16789,11 @@ msgstr "Superset iegultā SDK dokumentācija."
 
 msgid "Superset chart"
 msgstr "Superset diagramma"
+
+msgid ""
+"Superset could not reach the database. Check the host, port, network "
+"access, and database availability, then retry the import."
+msgstr ""
 
 msgid "Superset docs link"
 msgstr "Superset dokumentācijas saite"
@@ -16501,15 +17132,28 @@ msgstr "Teksta līdzināšana"
 msgid "Text embedded in email"
 msgstr "E-pastā iegults teksts"
 
-#, python-format
+msgid "That change could not be saved."
+msgstr "Šo izmaiņu neizdevās saglabāt."
+
+msgid "That change could not be undone."
+msgstr "Šo izmaiņu neizdevās atsaukt."
+
+msgid "That draft could not be started."
+msgstr "Šo melnrakstu neizdevās sākt."
+
+#, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "Agregāts %(aggregate)s šajā datubāzē netiek atbalstīts"
 
 #, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
-"%(key)s vērtībai metadata_cache_timeout jābūt nenegatīvam veselam "
-"skaitlim."
+"Atslēgas %(key)s vērtībai iestatījumā metadata_cache_timeout jābūt "
+"nenegatīvam veselam skaitlim, bet saņemts %(value)s. Sadaļā Papildu > "
+"Veiktspēja ievadiet veselu sekunžu skaitu (0 vai lielāku)."
 
 #, python-format
 msgid "The %(op)s operator is only supported for multi-value (array) columns."
@@ -16623,6 +17267,12 @@ msgstr ""
 "attēlojumu par\n"
 "          vērtību sadali un transformāciju."
 
+msgid ""
+"The Snowflake connection could not be established. Check the account "
+"identifier, connection address, network access, and authentication "
+"settings, then retry the import."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL trūkst dataset_id vai slice_id parametru."
 
@@ -16641,6 +17291,19 @@ msgstr ""
 msgid "The `%(field)s` field must be a string."
 msgstr "Laukam `%(field)s` jābūt virknei."
 
+#, python-format
+msgid "The `%(operation)s` post-processing operation failed: %(message)s"
+msgstr "Pēcapstrādes darbība `%(operation)s` neizdevās: %(message)s"
+
+#, python-format
+msgid ""
+"The `%(operation)s` post-processing operation references a column or "
+"level that is not in the query result: %(name)s"
+msgstr ""
+"Pēcapstrādes darbība `%(operation)s` atsaucas uz kolonnu vai līmeni, kura"
+" nav vaicājuma rezultātā: %(name)s"
+
+#, fuzzy
 msgid ""
 "The affected charts or dashboards changed. Review the updated impact and "
 "type DELETE again to continue."
@@ -16657,8 +17320,31 @@ msgstr "Anotācija ir saglabāta"
 msgid "The annotation has been updated"
 msgstr "Anotācija ir atjaunināta"
 
+msgid ""
+"The asset configuration is invalid. Review this file's fields and "
+"references. Re-export the assets from a compatible Superset version, then"
+" retry with the new file."
+msgstr ""
+
 msgid "The background color of the charts."
 msgstr "Diagrammu fona krāsa."
+
+#, python-format
+msgid ""
+"The bundle is missing a %(asset_type)s required by an imported asset. Re-"
+"export the dashboard with its dependencies from a compatible Superset "
+"version, then retry."
+msgstr ""
+
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
@@ -16786,6 +17472,13 @@ msgid ""
 "unavailable."
 msgstr "Pašreizējo versiju nevarēja noteikt. Atjaunošana īslaicīgi nav pieejama."
 
+#, python-format
+msgid ""
+"The custom SQL expression %(expression)s could not be run against this "
+"dataset's database: %(error)s. Check that it only uses columns and "
+"functions this database supports."
+msgstr ""
+
 msgid "The dashboard has been saved"
 msgstr "Infopanelis ir saglabāts"
 
@@ -16810,11 +17503,32 @@ msgstr ""
 "Dati, uz kuriem balstīta šī versija, vairs nav pieejami, tāpēc to nevar "
 "priekšskatīt"
 
+msgid ""
+"The database TLS connection failed. Ask an administrator to check the "
+"certificate and connection security settings, then retry."
+msgstr ""
+
+msgid ""
+"The database account does not have the required permissions. Ask a "
+"database administrator to grant access to the required database, schema, "
+"and tables, then retry."
+msgstr ""
+
 msgid "The database columns that contains lines information"
 msgstr "Datubāzes kolonnas, kas satur līniju informāciju"
 
+msgid ""
+"The database connection timed out. Check database availability and "
+"network access, then retry the import."
+msgstr ""
+
 msgid "The database could not be found"
 msgstr "Datubāze netika atrasta"
+
+msgid ""
+"The database driver could not be loaded. Ask an administrator to install "
+"the required driver, then retry the import."
+msgstr ""
 
 msgid "The database is currently running too many queries."
 msgstr "Datubāze pašlaik apstrādā pārāk daudz vaicājumu."
@@ -16828,6 +17542,17 @@ msgid ""
 msgstr ""
 "Šajā vaicājumā norādītā datubāze nav atrasta. Lūdzu, sazinieties ar "
 "administratoru papildu palīdzībai vai mēģiniet vēlreiz."
+
+msgid ""
+"The database rejected the connection credentials or required connection "
+"details are missing. Check the database authentication settings and test "
+"the connection, then retry the import."
+msgstr ""
+
+msgid ""
+"The database requires authorization. Open the database connection, sign "
+"in with its authentication provider, then retry the import."
+msgstr ""
 
 msgid "The database returned an unexpected error."
 msgstr "Datubāze atgrieza neparedzētu kļūdu."
@@ -16878,12 +17603,22 @@ msgid "The dataset has been saved"
 msgstr "Datu kopa ir saglabāta"
 
 msgid ""
+"The dataset uses a catalog that this connection does not allow. Use the "
+"connection's default catalog, or ask an administrator to enable access to"
+" the required catalog."
+msgstr ""
+"Datu kopa izmanto katalogu, ko šis savienojums neatļauj. Izmantojiet "
+"savienojuma noklusējuma katalogu vai lūdziet administratoram iespējot "
+"piekļuvi vajadzīgajam katalogam."
+
+#, fuzzy
+msgid ""
 "The dataset was changed by another user or browser tab after you opened "
 "it. Reopen it to pick up the latest version, then reapply your changes."
 msgstr ""
-"Datu kopu pēc tās atvēršanas ir mainījis cits lietotājs vai pārlūka "
-"cilne. Atveriet to vēlreiz, lai ielādētu jaunāko versiju, un pēc tam "
-"atkārtoti veiciet savas izmaiņas."
+"Pēc tam, kad atvērāt datu kopu, to ir mainījis cits lietotājs vai tā ir "
+"mainīta citā pārlūka cilnē. Atveriet to vēlreiz, lai ielādētu jaunāko "
+"versiju, un pēc tam atkārtoti veiciet savas izmaiņas."
 
 msgid "The datasource couldn't be loaded"
 msgstr "Datu avotu nevarēja ielādēt"
@@ -16917,6 +17652,9 @@ msgstr "Jūsu infopaneļa attēlojamais nosaukums"
 msgid "The distance between cells, in pixels"
 msgstr "Attālums starp šūnām pikseļos"
 
+msgid "The draft changed since your revision; reload it."
+msgstr ""
+
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
 "-1 to bypass the cache."
@@ -16924,8 +17662,17 @@ msgstr ""
 "Laika ilgums sekundēs pirms kešatmiņas anulēšanas. Iestatiet -1, lai "
 "apietu kešatmiņu."
 
+msgid ""
+"The embedded guest private key could not be read. Provide a PEM private "
+"key and its correct passphrase (leave the passphrase empty for an "
+"unencrypted key)."
+msgstr ""
+
 msgid "The encoding format of the lines"
 msgstr "Līniju kodēšanas formāts"
+
+msgid "The ending is hidden because the secret is too short."
+msgstr ""
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -16951,6 +17698,20 @@ msgstr ""
 msgid "The feature property to use for point labels"
 msgstr "Objekta īpašība, ko izmantot punktu apzīmējumiem"
 
+msgid ""
+"The filters from the link you opened could not be loaded, so this link "
+"shares the default view."
+msgstr ""
+"Filtrus no jūsu atvērtās saites neizdevās ielādēt, tāpēc šajā saitē tiek "
+"kopīgots noklusējuma skats."
+
+msgid ""
+"The filters from this link have expired, so you’re seeing the default "
+"view."
+msgstr ""
+"Šīs saites filtru derīgums ir beidzies, tāpēc redzat noklusējuma skatu."
+
+#, fuzzy
 msgid "The following charts could not be exported:"
 msgstr "Šīs diagrammas nevarēja eksportēt:"
 
@@ -17204,6 +17965,13 @@ msgstr[2] "Šādi parametri Jūsu vaicājumā nav definēti: %(parameters)s."
 
 #, python-format
 msgid ""
+"The partition column cannot be a calculated column whose expression uses "
+"Jinja templating. %(name)s is templated, so the predicate mirrored onto "
+"it could not be rendered."
+msgstr ""
+
+#, python-format
+msgid ""
 "The partition column cannot be mapped onto itself. %(name)s is both the "
 "partition column and the mapped column."
 msgstr ""
@@ -17228,51 +17996,47 @@ msgstr "Paroles atiestatīšana bija veiksmīga"
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the charts. Please note that the \"Secure Extra\" and "
-"\"Certificate\" sections of the database configuration are not present in"
-" export files, and should be added manually after the import if they are "
-"needed."
+"together with the charts. Please note that the \"Certificate\" section of"
+" the database configuration is not present in export files, and should be"
+" added manually after the import if it is needed."
 msgstr ""
 "Tālāk norādīto datubāzu paroles ir nepieciešamas, lai tās importētu kopā "
-"ar diagrammām. Ņemiet vērā, ka datubāzes konfigurācijas sadaļas \"Papildu"
-" drošības iestatījumi\" un \"Sertifikāts\" nav iekļautas eksporta failos "
-"un pēc importa tās jāpievieno manuāli, ja nepieciešams."
+"ar diagrammām. Ņemiet vērā, ka datubāzes konfigurācijas sadaļa "
+"\"Sertifikāts\" nav iekļauta eksporta failos un pēc importa tā jāpievieno "
+"manuāli, ja nepieciešams."
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the dashboards. Please note that the \"Secure Extra\" and "
-"\"Certificate\" sections of the database configuration are not present in"
-" export files, and should be added manually after the import if they are "
-"needed."
+"together with the dashboards. Please note that the \"Certificate\" "
+"section of the database configuration is not present in export files, and"
+" should be added manually after the import if it is needed."
 msgstr ""
 "Tālāk norādīto datubāzu paroles ir nepieciešamas, lai tās importētu kopā "
-"ar infopaneļiem. Ņemiet vērā, ka datubāzes konfigurācijas sadaļas "
-"\"Papildu drošības iestatījumi\" un \"Sertifikāts\" nav iekļautas "
-"eksporta failos un pēc importa tās jāpievieno manuāli, ja nepieciešams."
+"ar infopaneļiem. Ņemiet vērā, ka datubāzes konfigurācijas sadaļa "
+"\"Sertifikāts\" nav iekļauta eksporta failos un pēc importa tā jāpievieno "
+"manuāli, ja nepieciešams."
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the datasets. Please note that the \"Secure Extra\" and "
-"\"Certificate\" sections of the database configuration are not present in"
-" export files, and should be added manually after the import if they are "
-"needed."
+"together with the datasets. Please note that the \"Certificate\" section "
+"of the database configuration is not present in export files, and should "
+"be added manually after the import if it is needed."
 msgstr ""
 "Tālāk norādīto datubāzu paroles ir nepieciešamas, lai tās importētu kopā "
-"ar datu kopām. Ņemiet vērā, ka datubāzes konfigurācijas sadaļas \"Papildu"
-" drošības iestatījumi\" un \"Sertifikāts\" nav iekļautas eksporta failos "
-"un pēc importa tās jāpievieno manuāli, ja nepieciešams."
+"ar datu kopām. Ņemiet vērā, ka datubāzes konfigurācijas sadaļa "
+"\"Sertifikāts\" nav iekļauta eksporta failos un pēc importa tā jāpievieno "
+"manuāli, ja nepieciešams."
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the saved queries. Please note that the \"Secure Extra\" "
-"and \"Certificate\" sections of the database configuration are not "
-"present in export files, and should be added manually after the import if"
-" they are needed."
+"together with the saved queries. Please note that the \"Certificate\" "
+"section of the database configuration is not present in export files, and"
+" should be added manually after the import if it is needed."
 msgstr ""
 "Tālāk norādīto datubāzu paroles ir nepieciešamas, lai tās importētu kopā "
 "ar saglabātajiem vaicājumiem. Ņemiet vērā, ka datubāzes konfigurācijas "
-"sadaļas \"Papildu drošības iestatījumi\" un \"Sertifikāts\" nav iekļautas"
-" eksporta failos un pēc importa tās jāpievieno manuāli, ja nepieciešams."
+"sadaļa \"Sertifikāts\" nav iekļauta eksporta failos un pēc importa tā "
+"jāpievieno manuāli, ja nepieciešams."
 
 msgid "The passwords for the databases below are needed in order to import them."
 msgstr "Lai importētu tālāk norādītās datubāzes, ir nepieciešamas to paroles."
@@ -17548,13 +18312,10 @@ msgstr "Ekrānuzņēmums tiek ģenerēts. Lūdzu, neaizejiet no lapas."
 
 #, python-format
 msgid ""
-"The selected %(type)s are linked to %(charts)s on %(dashboards)s. "
+"The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
 msgstr ""
-"Atlasītie objekti (%(type)s) ir saistīti ar %(charts)s infopaneļos "
-"%(dashboards)s. To arhivēšana padarīs atkarīgās diagrammas nepieejamas, "
-"līdz objekti tiks atjaunoti."
 
 #, python-format
 msgid ""
@@ -17566,11 +18327,9 @@ msgstr ""
 
 #, python-format
 msgid ""
-"The selected %s are linked to %s on %s. Deleting them will break those "
+"The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
 msgstr ""
-"Atlasītie %s ir saistīti ar %s infopanelī %s. To dzēšana sabojās šos "
-"objektus."
 
 msgid ""
 "The semantic layer could not verify that this query result is complete. "
@@ -17615,6 +18374,21 @@ msgstr "Kvadrātveida šūnas izmērs pikseļos"
 
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr "Slīpums, no kura aprēķina visus izmērus. Tikai \"LINEAR\""
+
+#, python-format
+msgid "The stored %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The stored %s expires in %s day (%s)."
+msgid_plural "The stored %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "The stored %s expires today at %s."
+msgstr ""
 
 msgid "The submitted payload failed validation."
 msgstr "Iesniegtais datu bloks neizturēja validāciju."
@@ -17712,6 +18486,15 @@ msgstr ""
 msgid "The time unit used for the grouping of blocks"
 msgstr "Laika vienība, kas izmantota bloku grupēšanai"
 
+#, python-format
+msgid "The token expired on %s."
+msgstr "Talona derīgums beidzās %s."
+
+#, python-format
+msgid "The token expires on %s."
+msgstr "Talona derīgums beidzas %s."
+
+#, fuzzy
 msgid ""
 "The transform answered with a value the driver and the database do not "
 "agree on how to write into a query, so the mirrored predicate would ask "
@@ -17922,6 +18705,15 @@ msgstr "Slāņa redzamais virsraksts"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Veids, kā atzīmes ir izvietotas uz X ass"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 msgid "The width of the Isoline in pixels"
 msgstr "Izolīnijas platums pikseļos"
 
@@ -17952,6 +18744,9 @@ msgstr "Motīvu nevarēja izveidot."
 
 msgid "Theme could not be updated."
 msgstr "Motīvu nevarēja atjaunināt."
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "Motīvs importēts"
@@ -18121,6 +18916,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "Radās problēma, atceļot uzdevumu: %s"
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr "Dzēšot %s, radās problēma"
 
@@ -18147,6 +18946,10 @@ msgstr "Dzēšot atlasītos vienumus (%s), radās problēma: %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "Dzēšot atlasītās anotācijas, radās problēma: %s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -18284,12 +19087,12 @@ msgstr ""
 
 #, python-format
 msgid ""
-"This %(type)s is linked to %(charts)s on %(dashboards)s. Archiving it "
+"This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
 msgstr ""
-"Šis objekts (%(type)s) ir saistīts ar diagrammām (%(charts)s), kas "
-"atrodas infopaneļos (%(dashboards)s). Tā arhivēšana padarīs atkarīgās "
-"diagrammas nepieejamas, līdz objekts tiks atjaunots."
+"Šis objekts (%(type)s) ir saistīts ar citiem objektiem: %(charts)s un "
+"%(dashboards)s. Tā arhivēšana padarīs atkarīgās diagrammas nepieejamas, "
+"līdz tas tiks atjaunots."
 
 #, python-format
 msgid ""
@@ -18396,10 +19199,31 @@ msgstr ""
 "Tā var būt IP adrese (piem., 127.0.0.1) vai domēna nosaukums (piem., "
 "mydatabase.com)."
 
+msgid ""
+"This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
+"mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
+"host here and the port the instance listens on below, or connect with a "
+"SQLAlchemy URI instead."
+msgstr ""
+"Tā var būt IP adrese (piem., 127.0.0.1) vai domēna nosaukums (piem., "
+"mydatabase.com). Nosauktai instancei (host\\INSTANCE) šeit ievadiet tikai "
+"resursdatoru un zemāk portu, kurā instance klausās, vai tā vietā "
+"izveidojiet savienojumu ar SQLAlchemy URI."
+
+#, fuzzy
 msgid "This cannot be undone."
 msgstr "Šo darbību nevar atsaukt."
 
-#, python-format
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr "Kamēr rediģējāt, šī kanva tika mainīta, tāpēc jūsu izmaiņa tika atsaukta."
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr "Šī kanva nepastāv, vai arī jums nav tai piekļuves"
+
+msgid "This canvas is empty"
+msgstr "Šī kanva ir tukša"
+
+#, fuzzy, python-format
 msgid ""
 "This change discards the value transform on %s. Once you save, filters on"
 " %s will no longer be applied to the partition column, so charts on this "
@@ -18418,9 +19242,29 @@ msgstr ""
 "Šī diagramma piemēro krusteniskos filtrus diagrammām, kuru datu kopas "
 "satur kolonnas ar vienādu nosaukumu."
 
+msgid ""
+"This chart can't be shown here because its database connection isn't set "
+"up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
+msgstr ""
+
 msgid "This chart has been moved to a different filter scope."
 msgstr "Šī diagramma ir pārvietota uz citu filtru tvērumu."
 
+msgid "This chart is archived or unavailable."
+msgstr "Šī diagramma ir arhivēta vai nav pieejama."
+
+msgid ""
+"This chart is archived or unavailable. An editor can restore archived "
+"charts from Recently Archived."
+msgstr ""
+"Šī diagramma ir arhivēta vai nav pieejama. Lietotājs ar rediģēšanas "
+"tiesībām var atjaunot arhivētās diagrammas sadaļā “Nesen arhivētie”."
+
+#, fuzzy
 msgid "This chart is managed externally and can't be overwritten in Superset."
 msgstr "Šī diagramma tiek pārvaldīta ārēji, un to nevar pārrakstīt Superset."
 
@@ -18440,6 +19284,15 @@ msgstr "Šī diagramma vairs nepastāv."
 msgid "This chart only"
 msgstr "Tikai šī diagramma"
 
+msgid ""
+"This chart uses legacy color positions past the end of the selected color"
+" scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+"Šī diagramma izmanto mantotas krāsu pozīcijas, kas atrodas aiz izvēlētās "
+"krāsu shēmas beigām, tāpēc tās joslu krāsas šeit nevar priekšskatīt vai "
+"rediģēt."
+
+#, fuzzy
 msgid ""
 "This chart version can't be restored because the dataset it used has been"
 " permanently deleted. Restore a version that uses an existing dataset, or"
@@ -18490,6 +19343,15 @@ msgstr "Šī kolonna var būt nesaderīga ar pašreizējo datu kopu"
 msgid "This column must contain date/time information."
 msgstr "Šai kolonnai jāsatur datuma/laika informācija."
 
+msgid "This comparison time range is empty."
+msgstr ""
+
+msgid ""
+"This connection stores embedded guest credentials, which only apply with "
+"\"Impersonate logged in user\" turned on. Clear the embedded credentials "
+"before turning impersonation off."
+msgstr ""
+
 msgid ""
 "This control filters the whole chart based on the selected time range. "
 "All relative times, e.g. \"Last month\", \"Last 7 days\", \"now\", etc. "
@@ -18535,6 +19397,27 @@ msgstr ""
 "Šajā infopanelī ir pārāk daudz datu, lai tos lejupielādētu tieši. Lūdziet"
 " administratoram iespējot fona eksportus vai samaziniet tā diagrammu "
 "rindu ierobežojumus."
+
+msgid ""
+"This dashboard is a draft. The execution account must be an Admin or "
+"dashboard editor. Publish the dashboard when it is ready to share, or ask"
+" an administrator to add the execution account as a dashboard editor. If "
+"Run as is available, select an authorized account."
+msgstr ""
+
+msgid ""
+"This dashboard is a draft. The execution account must be an Admin or "
+"dashboard editor. Publish the dashboard when it is ready to share, or ask"
+" an administrator to identify the execution account and add it as a "
+"dashboard editor."
+msgstr ""
+
+#, python-format
+msgid ""
+"This dashboard is a draft. The schedule runs as \"%s\". Publish the "
+"dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
+" Draft dashboards require an Admin or dashboard editor."
+msgstr ""
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr "Šis infopanelis tiek pārvaldīts ārēji un nav rediģējams Superset"
@@ -18636,12 +19519,18 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "Tas definē elementu, kas tiks attēlots diagrammā"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr "Kanva tiks dzēsta visiem lietotājiem. Tajā esošie logrīki netiks dzēsti."
+
 msgid ""
 "This dimension is not compatible with the current selections. Select a "
 "compatible dimension."
 msgstr ""
 "Šī dimensija nav saderīga ar pašreizējām atlasēm. Atlasiet saderīgu "
 "dimensiju."
+
+msgid "This draft is no longer available"
+msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -18681,6 +19570,11 @@ msgid ""
 msgstr ""
 "Šis lauks tiek izmantots kā unikāls identifikators, lai pievienotu "
 "metriku diagrammām. Tas tiek izmantots arī kā aizstājvārds SQL vaicājumā."
+
+msgid ""
+"This file is not a supported dashboard export. Re-export the dashboard "
+"from a compatible Superset version, then retry with the new ZIP file."
+msgstr ""
 
 msgid "This filter already exist on the report"
 msgstr "Šis filtrs jau ir iekļauts atskaitē"
@@ -18853,15 +19747,15 @@ msgstr ""
 "Lūdzu, pārbaudiet tās, pēc tam apstipriniet šo paziņojumu vai saglabājiet"
 " diagrammu."
 
+msgid "This placement has no data binding."
+msgstr "Šim izvietojumam nav datu saistījuma."
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
-" a %(kind)s that user can access, or a different user to run the report "
-"as."
+" a %(kind)s that user can access, or ask an administrator to update the "
+"execution account's access."
 msgstr ""
-"Šī atskaite tiek izpildīta kā lietotājs %(username)s, kuram nav piekļuves"
-" šim objektam (%(kind)s). Izvēlieties objektu (%(kind)s), kuram šis "
-"lietotājs var piekļūt, vai citu lietotāju, kura vārdā izpildīt atskaiti."
 
 msgid ""
 "This saved filter state predates the member-ID format. Reset it and "
@@ -18869,6 +19763,16 @@ msgid ""
 msgstr ""
 "Šis saglabātais filtra stāvoklis ir vecāks par elementu ID formātu. "
 "Atiestatiet to un vēlreiz skaidri izvēlieties tā vērtības."
+
+msgid ""
+"This schedule runs with your permissions. You must be an Admin or an "
+"editor of this draft dashboard. Publish the dashboard when it is ready to"
+" share, or ask an administrator to give you dashboard editor access."
+msgstr ""
+"Šis grafiks darbojas ar jūsu atļaujām. Jums jābūt administratoram (Admin) "
+"vai šī infopaneļa melnraksta redaktoram. Publicējiet infopaneli, kad tas "
+"ir gatavs kopīgošanai, vai lūdziet administratoram piešķirt jums "
+"infopaneļa redaktora piekļuvi."
 
 msgid ""
 "This schedule will use your permissions. You need access to its content "
@@ -18965,6 +19869,9 @@ msgstr ""
 "Šis motīvs izmanto gaišo algoritmu. Tā vietā tas tiks renderēts ar tumšo "
 "algoritmu, tāpēc tā krāsas var neizskatīties kā paredzēts."
 
+msgid "This time range is empty. Choose an end time later than the start time."
+msgstr "Šis laika diapazons ir tukšs. Izvēlieties beigu laiku, kas ir vēlāks par sākuma laiku."
+
 msgid ""
 "This update would change the connection's effective destination "
 "(host/port, engine parameters, SSH tunnel endpoint, or OAuth2 endpoint "
@@ -19009,9 +19916,12 @@ msgstr[0] "To izraisīja:"
 msgstr[1] "To var izraisīt:"
 msgstr[2] "To var izraisīt:"
 
-#, python-format
+msgid "This widget is unavailable"
+msgstr "Šis logrīks nav pieejams"
+
+#, fuzzy, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
-msgstr "Tas pārtrauks (apturēs) uzdevumu visiem %s abonentiem."
+msgstr "Uzdevums tiks pārtraukts (apturēts) visiem abonentiem (%s)."
 
 #, python-format
 msgid ""
@@ -19131,6 +20041,11 @@ msgstr "Laika kolonna, kurai piemērot laika diapazonu"
 
 msgid "Time comparison"
 msgstr "Laika salīdzinājums"
+
+msgid ""
+"Time comparison is not yet supported on semantic views. Remove the time "
+"shift and try again."
+msgstr ""
 
 msgid ""
 "Time delta in natural language\n"
@@ -19325,6 +20240,12 @@ msgstr ""
 "Pārāk daudz skatu vienā pieprasījumā: norādīti %(count)s, atļauti ne "
 "vairāk kā %(limit)s."
 
+msgid "Too short"
+msgstr ""
+
+msgid "Too short to show safely"
+msgstr ""
+
 msgid "Tool Panel"
 msgstr "Rīku panelis"
 
@@ -19446,6 +20367,9 @@ msgstr "Palaist tagad"
 
 msgid "True"
 msgstr "Patiess"
+
+msgid "Truncate"
+msgstr "Saīsināt"
 
 msgid "Truncate Axis"
 msgstr "Saīsināt asi"
@@ -19672,6 +20596,10 @@ msgstr "Nevar iegūt semantiskā skata struktūru."
 
 msgid "Unable to fetch semantic views. Check the layer configuration."
 msgstr "Nevar ielādēt semantiskos skatus. Pārbaudiet slāņa konfigurāciju."
+
+#, python-format
+msgid "Unable to find such a country: [%(country)s]"
+msgstr ""
 
 #, python-format
 msgid "Unable to find such a holiday: [%(holiday)s]"
@@ -19939,6 +20867,9 @@ msgstr "Datu kopa bez nosaukuma"
 msgid "Untitled Query"
 msgstr "Vaicājums bez nosaukuma"
 
+msgid "Untitled canvas"
+msgstr "Kanva bez nosaukuma"
+
 msgid "Untitled chart"
 msgstr "Diagramma bez nosaukuma"
 
@@ -19951,8 +20882,15 @@ msgstr "Datu kopa bez nosaukuma"
 msgid "Untitled query"
 msgstr "Vaicājums bez nosaukuma"
 
+msgid "Untitled tab"
+msgstr ""
+
 msgid "Unverified"
 msgstr "Nepārbaudīts"
+
+#, python-format
+msgid "Up to %s"
+msgstr ""
 
 msgid "Update"
 msgstr "Atjaunināt"
@@ -20074,6 +21012,11 @@ msgstr "Izmantot pašreizējo apjomu"
 msgid "Use date formatting even when metric value is not a timestamp"
 msgstr "Izmantot datuma formatēšanu pat tad, kad metrikas vērtība nav laikspiedols"
 
+msgid "Use default"
+msgstr "Izmantot noklusējumu"
+
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy
 msgid ""
 "Use each metric’s own definition for cells and summaries (the default "
 "since SIP-216), or aggregate a second time over the metric’s own grouped "
@@ -20106,6 +21049,9 @@ msgstr "Izmantot metriku kā augstākā līmeņa grupu kolonnām vai rindām"
 msgid "Use only a single value."
 msgstr "Izmantojiet tikai vienu vērtību."
 
+msgid "Use scheme colors"
+msgstr ""
+
 msgid "Use the Advanced Analytics options below"
 msgstr "Izmantojiet tālāk norādītās papildu analītikas opcijas"
 
@@ -20124,6 +21070,14 @@ msgid ""
 msgstr ""
 "Izmantots iekšēji spraudņa identificēšanai. Jāiestata uz pakotnes "
 "nosaukumu no spraudņa package.json"
+
+msgid ""
+"Used only when a dashboard is viewed through an embedded guest token. "
+"Every embedded viewer of this connection queries as this one user, so it "
+"should be a dedicated account with the narrowest access those dashboards "
+"need. Logged-in users are unaffected and continue to authenticate "
+"individually via OAuth2."
+msgstr ""
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -20354,6 +21308,10 @@ msgstr ""
 msgid "Version"
 msgstr "Versija"
 
+#, python-format
+msgid "Version %s"
+msgstr "Versija %s"
+
 msgid "Version history"
 msgstr "Versiju vēsture"
 
@@ -20416,6 +21374,9 @@ msgstr "Skatītājs"
 msgid "Viewers"
 msgstr "Skatītāji"
 
+msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
 msgid ""
 "Viewers is a list of subjects who can view the dashboard. If no viewers "
 "are defined, the dashboard is accessible to all users with appropriate "
@@ -20424,6 +21385,10 @@ msgstr ""
 "Skatītāji ir subjektu saraksts, kuri var skatīt infopaneli. Ja skatītāji "
 "nav definēti, infopanelis ir pieejams visiem lietotājiem ar atbilstošām "
 "datu avota atļaujām."
+
+#, python-format
+msgid "Viewing %s"
+msgstr ""
 
 msgid "Viewport"
 msgstr "Skatījuma lauks"
@@ -20629,6 +21594,11 @@ msgstr ""
 #, python-format
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr "Neizdodas atrast kolonnu \"%(column_name)s\"."
+
+msgid ""
+"We couldn’t load the filters from this link, so you’re seeing the default"
+" view."
+msgstr ""
 
 #, python-format
 msgid "We have the following keys: %s"
@@ -21039,6 +22009,21 @@ msgstr "Ūsu/noviržu opcijas"
 msgid "Why do I need to create a database?"
 msgstr "Kāpēc man jāizveido datubāze?"
 
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
 msgid "Width"
 msgstr "Platums"
 
@@ -21066,6 +22051,9 @@ msgstr "Vārdu mākonis"
 
 msgid "Word Rotation"
 msgstr "Vārdu rotācija"
+
+msgid "Work Group"
+msgstr ""
 
 msgid "Working"
 msgstr "Darbojas"
@@ -21213,6 +22201,9 @@ msgstr "Jā, atcelt"
 msgid "Yes, overwrite changes"
 msgstr "Jā, pārrakstīt izmaiņas"
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "Jūs pievienojat birkas %s vienumiem (%s)"
@@ -21310,6 +22301,9 @@ msgstr ""
 "Jūs varat arī vienkārši noklikšķināt uz diagrammas, lai piemērotu "
 "krustenisko filtru."
 
+msgid "You can also select an authorized account in Run as."
+msgstr ""
+
 msgid ""
 "You can choose to display all charts that you have access to or only the "
 "ones you own.\n"
@@ -21375,6 +22369,9 @@ msgstr "Jums nav piekļuves šādām tabulām: %s."
 msgid "You do not have permission to access this datasource"
 msgstr "Jums nav atļaujas piekļūt šim datu avotam"
 
+msgid "You do not have permission to change this layout."
+msgstr ""
+
 #, python-format
 msgid "You do not have permission to edit this %s"
 msgstr "Jums nav atļaujas rediģēt šo %s"
@@ -21385,6 +22382,14 @@ msgstr "Jums nav atļaujas rediģēt šo diagrammu"
 msgid "You do not have permission to edit this dashboard"
 msgstr "Jums nav atļaujas rediģēt šo infopaneli"
 
+msgid ""
+"You do not have permission to import this asset. Ask its owner or an "
+"administrator for the required access, then retry."
+msgstr ""
+"Jums nav atļaujas importēt šo objektu. Lūdziet tā īpašniekam vai "
+"administratoram vajadzīgo piekļuvi un pēc tam mēģiniet vēlreiz."
+
+#, fuzzy
 msgid "You do not have permission to perform this operation"
 msgstr "Jums nav atļaujas veikt šo darbību"
 
@@ -21621,6 +22626,9 @@ msgstr ""
 "Jūsu konts ir aktivizēts. Varat pieteikties ar saviem akreditācijas "
 "datiem."
 
+msgid "Your account is activated. You can sign in with your credentials."
+msgstr "Jūsu konts ir aktivizēts. Jūs varat pieslēgties ar jūsu rekvizītiem."
+
 msgid "Your changes will be lost if you leave without saving."
 msgstr "Jūsu izmaiņas tiks zaudētas, ja aiziesiet, tās nesaglabājot."
 
@@ -21653,6 +22661,10 @@ msgstr ""
 "izmēru (piemēram, sadaliet to vairākos infopaneļos) vai palieliniet "
 "konfigurācijas iestatījumu SUPERSET_DASHBOARD_POSITION_DATA_LIMIT."
 
+#, python-format
+msgid "Your display control changes were not saved: %s"
+msgstr "Jūsu attēlošanas vadīklu izmaiņas netika saglabātas: %s"
+
 msgid ""
 "Your export is being generated and will download automatically when "
 "ready. We'll also email you a download link."
@@ -21677,8 +22689,12 @@ msgstr "Jūsu eksportu \"%(title)s\" nevarēja pabeigt."
 msgid "Your export of \"%(title)s\" is ready."
 msgstr "Jūsu eksports \"%(title)s\" ir gatavs."
 
+#, python-format
+msgid "Your filter changes were not saved: %s"
+msgstr "Jūsu filtru izmaiņas netika saglabātas: %s"
+
 msgid "Your password could not be reset. Please try again later."
-msgstr "Jūsu paroli nevarēja atiestatīt. Lūdzu, mēģiniet vēlreiz vēlāk."
+msgstr "Jūsu paroli neizdevās atiestatīt. Lūdzu, mēģiniet vēlreiz vēlāk."
 
 msgid "Your password has been reset"
 msgstr "Jūsu parole ir atiestatīta"
@@ -21921,6 +22937,12 @@ msgstr "loģiskā veida ikona"
 msgid "bottom"
 msgstr "apakšā"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "pogu (cmd + z), kamēr saglabāsiet izmaiņas."
 
@@ -21937,6 +22959,10 @@ msgstr[2] "— dzēšana nav iespējama, jo joprojām ir pievienots %s datu kopu
 msgid "cannot be empty"
 msgstr "nevar būt tukšs"
 
+msgid "canvases"
+msgstr "kanvas"
+
+#, fuzzy
 msgid "cell bar"
 msgstr "šūnas josla"
 
@@ -21967,9 +22993,6 @@ msgstr "kods ISO 3166-1 alfa-3 (cca3)"
 msgid "code International Olympic Committee (cioc)"
 msgstr "Starptautiskās Olimpiskās komitejas kods (cioc)"
 
-msgid "color scheme for comparison"
-msgstr "krāsu shēma salīdzinājumam"
-
 msgid "color type"
 msgstr "krāsas veids"
 
@@ -21994,6 +23017,9 @@ msgstr "izveidot"
 
 msgid "create a new chart"
 msgstr "izveidot jaunu diagrammu"
+
+msgid "create a semantic view"
+msgstr ""
 
 msgid "create dataset from SQL query"
 msgstr "izveidojiet datu kopu no SQL vaicājuma"
@@ -22025,6 +23051,10 @@ msgstr "datu savienojumi"
 
 msgid "database"
 msgstr "datubāze"
+
+#, python-format
+msgid "database \"%(name)s\" (%(file)s)"
+msgstr "datubāze \"%(name)s\" (%(file)s)"
 
 msgid "databases"
 msgstr "datubāzes"
@@ -22127,8 +23157,14 @@ msgstr "piem. ********"
 msgid "e.g. 127.0.0.1"
 msgstr "piem. 127.0.0.1"
 
+msgid "e.g. 1433"
+msgstr ""
+
 msgid "e.g. 5432"
 msgstr "piem. 5432"
+
+msgid "e.g. AKIAIOSFODNN7EXAMPLE"
+msgstr ""
 
 msgid "e.g. AccountAdmin"
 msgstr "piem. AccountAdmin"
@@ -22142,14 +23178,26 @@ msgstr "piem. compute_wh"
 msgid "e.g. default"
 msgstr "piem. default"
 
+msgid "e.g. embedded_viewer"
+msgstr ""
+
 msgid "e.g. hive_metastore"
 msgstr "piem. hive_metastore"
 
 msgid "e.g. param1=value1&param2=value2"
 msgstr "piem. param1=value1&param2=value2"
 
+msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. s3://my-bucket/athena-results/"
+msgstr ""
+
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "piem. sql/protocolv1/o/12345"
+
+msgid "e.g. us-east-1"
+msgstr ""
 
 msgid "e.g. world_population"
 msgstr "piem. world_population"
@@ -22301,6 +23349,12 @@ msgstr "ir nepatiess"
 
 #, python-format
 msgid ""
+"is linked to %s charts and %s dashboards. Are you sure you want to "
+"continue? Deleting the dataset will break those objects."
+msgstr ""
+
+#, python-format
+msgid ""
 "is linked to %s charts that appear on %s dashboards and users have %s SQL"
 " Lab tabs using this database open. Are you sure you want to continue? "
 "Deleting the database will break those objects."
@@ -22309,14 +23363,6 @@ msgstr ""
 "lietotājiem ir atvērtas %s SQL laboratorijas cilnes, kas izmanto šo "
 "datubāzi. Vai tiešām vēlaties turpināt? Datubāzes dzēšana sabojās šos "
 "objektus."
-
-#, python-format
-msgid ""
-"is linked to %s charts that appear on %s dashboards. Are you sure you "
-"want to continue? Deleting the dataset will break those objects."
-msgstr ""
-"— ar to ir saistītas %s diagrammas, kas parādās %s infopaneļos. Vai "
-"tiešām vēlaties turpināt? Datu kopas dzēšana sabojās šos objektus."
 
 msgid "is not"
 msgstr "nav"
@@ -22710,6 +23756,10 @@ msgstr "Handlebars diagrammas dokumentāciju"
 msgid "theme"
 msgstr "motīvs"
 
+msgid "this dashboard is unavailable or you no longer have access."
+msgstr "šis infopanelis nav pieejams vai jums vairs nav piekļuves."
+
+#, fuzzy
 msgid "timestamp"
 msgstr "laikspiedols"
 
@@ -22718,6 +23768,12 @@ msgstr "līdz"
 
 msgid "top"
 msgstr "augšā"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 msgid "undo"
 msgstr "atsaukt"
@@ -22800,6 +23856,9 @@ msgstr "y: vērtības ir normalizētas katrā rindā"
 
 msgid "year"
 msgstr "gads"
+
+msgid "you do not have permission to edit this dashboard."
+msgstr ""
 
 #. do-not-translate
 msgid "your-project-1234-a1"

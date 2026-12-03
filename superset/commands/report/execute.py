@@ -108,7 +108,10 @@ from superset.reports.notifications.slack_transport import (
     get_slack_send_retry_deadline,
 )
 from superset.reports.utils import get_dynamic_executor, get_email_addresses
-from superset.semantic_layers.chart_types import UNSUPPORTED_SEMANTIC_CHART_TYPES
+from superset.semantic_layers.chart_types import (
+    pin_saved_chart_type,
+    semantic_chart_refusal,
+)
 from superset.subjects.types import SubjectType
 from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.utils import get_executor
@@ -131,6 +134,7 @@ from superset.utils.decorators import (
     logs_context,
     transaction,
 )
+from superset.utils.download_reason import is_download_reason_required
 from superset.utils.file import sanitize_title
 from superset.utils.filters import is_excluded_by_extra_access
 from superset.utils.pdf import build_pdf_from_screenshots
@@ -213,6 +217,42 @@ def _get_embedded_row_limit(row_limit: int | str) -> int:
     except (TypeError, ValueError, OverflowError):
         parsed_limit = 0
     return apply_max_row_limit(parsed_limit)
+
+
+def _unpaged_data_query(query: dict[str, Any], row_limit: int | str) -> dict[str, Any]:
+    """Rewrite a paged chart's page query to hold its whole result."""
+    unpaged = {**query, "row_limit": row_limit, "row_offset": 0}
+    if unpaged.get("post_processing"):
+        # A single query holds every row: its percentages divide by its own
+        # rows, as they did before paged charts declared a window.
+        unpaged["post_processing"] = _without_window_row_limit(
+            unpaged["post_processing"]
+        )
+    return unpaged
+
+
+def _without_window_row_limit(post_processing: Any) -> Any:
+    """Drop the paged row-limit window a saved ``contribution`` rule declares."""
+    if not isinstance(post_processing, list):
+        return post_processing
+    rules: list[Any] = []
+    for rule in post_processing:
+        options = rule.get("options") if isinstance(rule, dict) else None
+        if (
+            isinstance(options, dict)
+            and rule.get("operation") == "contribution"
+            and "window_row_limit" in options
+        ):
+            rule = {
+                **rule,
+                "options": {
+                    key: value
+                    for key, value in options.items()
+                    if key != "window_row_limit"
+                },
+            }
+        rules.append(rule)
+    return rules
 
 
 def alerts_attach_reports_enabled() -> bool:
@@ -716,6 +756,23 @@ class BaseReportState:
                 "during execution"
             ) from ex
 
+    def _download_reason_params(self) -> dict[str, Any]:
+        """Extra URL params for scheduled CSV/XLSX exports.
+
+        Reports fetch chart data through the same export endpoints as users, so
+        when ``REQUIRE_DOWNLOAD_REASON`` is on they must supply a reason too;
+        this also makes report-driven downloads identifiable in the Action Log.
+        Empty when the setting is off so the generated URLs are unchanged.
+        """
+        if not is_download_reason_required():
+            return {}
+        return {
+            "download_reason": (
+                f"Scheduled report: {self._report_schedule.name} "
+                f"(id={self._report_schedule.id})"
+            )
+        }
+
     def _get_force_param(self) -> str:
         """
         Serialize ``force_screenshot`` for use as a ``force`` URL query
@@ -782,13 +839,15 @@ class BaseReportState:
                 ChartDataResultFormat.JSON,
                 ChartDataResultFormat.XLSX,
             }:
-                return get_url_path(
-                    "ChartDataRestApi.get_data",
-                    pk=self._report_schedule.chart_id,
-                    format=result_format.value,
-                    type=ChartDataResultType.POST_PROCESSED.value,
-                    force=force,
-                )
+                url_kwargs: dict[str, Any] = {
+                    "pk": self._report_schedule.chart_id,
+                    "format": result_format.value,
+                    "type": ChartDataResultType.POST_PROCESSED.value,
+                    "force": force,
+                }
+                if result_format in ChartDataResultFormat.table_like():
+                    url_kwargs.update(self._download_reason_params())
+                return get_url_path("ChartDataRestApi.get_data", **url_kwargs)
             return get_url_path(
                 "ExploreView.root",
                 user_friendly=user_friendly,
@@ -1432,16 +1491,27 @@ class BaseReportState:
 
         return pdf
 
+    def _raise_for_semantic_chart_refusal(
+        self, failed_error: type[CommandException]
+    ) -> None:
+        """Refuse an unsupported semantic chart before requesting its data.
+
+        The chart data API redacts its 400 message for report requests, so
+        checking here is what lets the owner see why the report failed.
+        """
+        if refusal := semantic_chart_refusal(
+            self._report_schedule.chart.datasource_type,
+            self._report_schedule.chart.viz_type,
+        ):
+            raise failed_error(refusal)
+
     def _include_semantic_chart_type(self, query_context: dict[str, Any]) -> None:
         """Identify refused charts without activating supported export processors."""
-        if (
-            self._report_schedule.chart.datasource_type == "semantic_view"
-            and self._report_schedule.chart.viz_type in UNSUPPORTED_SEMANTIC_CHART_TYPES
-        ):
-            query_context["form_data"] = dict(
-                query_context.get("form_data") or {},
-                viz_type=self._report_schedule.chart.viz_type,
-            )
+        pin_saved_chart_type(
+            query_context,
+            self._report_schedule.chart.datasource_type,
+            self._report_schedule.chart.viz_type,
+        )
 
     def _get_chart_data_request_payload(
         self,
@@ -1499,24 +1569,23 @@ class BaseReportState:
                     data_query_updated = False
                     download_queries = []
                     for query in queries:
-                        if isinstance(query, dict) and query.get("is_rowcount"):
+                        if isinstance(query, dict) and (
+                            query.get("is_rowcount") or query.get("is_window_totals")
+                        ):
                             continue
                         if isinstance(query, dict) and not data_query_updated:
-                            query = {
-                                **query,
-                                "row_limit": row_limit,
-                                "row_offset": 0,
-                            }
+                            query = _unpaged_data_query(query, row_limit)
                             data_query_updated = True
                         download_queries.append(query)
                     query_context["queries"] = download_queries
 
         return query_context
 
-    def _get_chart_data_url(self) -> str:
+    def _get_chart_data_url(self, **extra_params: Any) -> str:
         return get_url_path(
             "ChartDataRestApi.data",
             form_data=json.dumps({"slice_id": self._report_schedule.chart_id}),
+            **extra_params,
         )
 
     @staticmethod
@@ -1593,6 +1662,8 @@ class BaseReportState:
                 ReportScheduleCsvFailedError,
             )
 
+        self._raise_for_semantic_chart_refusal(failed_error)
+
         start_time: datetime = naive_utcnow()
         user, username = resolve_executor_user(self._report_schedule)
         auth_cookies = machine_auth_provider_factory.instance.get_auth_cookies(user)
@@ -1626,7 +1697,7 @@ class BaseReportState:
                     )
             else:
                 request_payload = self._get_chart_data_request_payload(result_format)
-                url = self._get_chart_data_url()
+                url = self._get_chart_data_url(**self._download_reason_params())
                 endpoint = "/api/v1/chart/data"
 
                 def fetch(timeout: float | None) -> bytes | None:
@@ -1688,6 +1759,8 @@ class BaseReportState:
         """
         Return data as a Pandas dataframe, to embed in notifications as a table.
         """
+        self._raise_for_semantic_chart_refusal(ReportScheduleDataFrameFailedError)
+
         start_time: datetime = naive_utcnow()
 
         url: str
@@ -1927,6 +2000,13 @@ class BaseReportState:
     ) -> None:
         """Send one notification, upgrading Slack v1 recipients when required."""
         self._assert_rendered_delivery_allowed(notification_content)
+        if self._report_execution_context is not None:
+            context = self._report_execution_context
+            notification_content.delivery_deadline = (
+                context.deadline.started_at
+                + context.deadline.total_seconds
+                - context.cleanup_reserve_seconds
+            )
         notification = create_notification(recipient, notification_content)
         if app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
             logger.info(

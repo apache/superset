@@ -6683,9 +6683,8 @@ class UpdateChartRequest(
         """Keep full-config replacement and additive table updates unambiguous."""
         if self.config is not None and self.add_columns is not None:
             raise ValueError(
-                "Use either 'config' for a full visualization replacement or "
-                "'add_columns' to append table columns while preserving the existing "
-                "configuration, not both."
+                "Use either 'config' to change the visualization or 'add_columns' "
+                "to append table columns, not both."
             )
         if self.add_columns == []:
             raise ValueError("'add_columns' must contain at least one column")
@@ -7178,6 +7177,9 @@ class ChartPreview(BaseModel):
     """Enhanced chart preview with discriminated union content."""
 
     chart_id: int
+    form_data_key: str | None = Field(
+        None, description="Cached chart state used to render this preview"
+    )
     chart_name: str
     chart_type: str = Field(description="Type of chart visualization")
     explore_url: str = Field(description="URL to open chart in Superset for editing")
