@@ -550,7 +550,9 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             {...pickerView.labelProps}
             label={pickerView.openEndedLabel ?? placeholder ?? actualTimeRange}
             isActive={show}
-            isPlaceholder={!!placeholder || (!limitsOn && actualTimeRange === NO_TIME_RANGE)}
+            isPlaceholder={
+              !!placeholder || (!limitsOn && actualTimeRange === NO_TIME_RANGE)
+            }
             triggerRef={limitsOn ? triggerRef : undefined}
             ref={labelRef}
           />
