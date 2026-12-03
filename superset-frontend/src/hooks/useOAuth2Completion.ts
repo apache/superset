@@ -29,14 +29,16 @@ export default function useOAuth2Completion(
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
   const retryCompletionRef = useRef<() => void>();
+  const completedAttemptsRef = useRef(new Set<string>());
 
   useEffect(() => {
     if (!tabId) return undefined;
     let pending = false;
-    let handled = false;
+    let handled = completedAttemptsRef.current.has(tabId);
     const retryCompletion = () => {
       if (pending && !handled && onCompleteRef.current() !== false) {
         handled = true;
+        completedAttemptsRef.current.add(tabId);
         pending = false;
       }
     };

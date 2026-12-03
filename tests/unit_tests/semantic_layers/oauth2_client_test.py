@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import os
+
 # ruff: noqa: S105, S106
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +34,7 @@ from uuid import UUID, uuid4
 import pytest
 from flask import Flask
 from pydantic import BaseModel, SecretStr
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import Column, create_engine, Integer, MetaData, select, Table, update
 from sqlalchemy.orm import Session
 from superset_core.semantic_layers.oauth2 import OAuth2Config
 from superset_core.semantic_layers.transport import ProviderResponse
@@ -86,14 +88,23 @@ class Provider:
 @pytest.fixture
 def flow(app: Flask, tmp_path: Path, mocker: Any) -> Iterator[SimpleNamespace]:
     """Real scoped tables with only the authenticated host and HTTP boundary mocked."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'oauth.db'}")
+    engine = create_engine(
+        os.environ.get(
+            "SL_OAUTH_TEST_DATABASE_URI", f"sqlite:///{tmp_path / 'oauth.db'}"
+        )
+    )
+    metadata = MetaData()
+    users = Table("ab_user", metadata, Column("id", Integer, primary_key=True))
     for table in [
         SemanticLayer.__table__,
         SemanticLayerDraft.__table__,
         ExtensionSecret.__table__,
         OAuth2Attempt.__table__,
     ]:
-        table.create(engine)
+        table.to_metadata(metadata)
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(users.insert(), [{"id": 42}, {"id": 43}])
     session = Session(engine)
     store = SimpleNamespace(session=session)
     mocker.patch("superset.extensions.storage.secrets.db", store)
@@ -130,6 +141,7 @@ def flow(app: Flask, tmp_path: Path, mocker: Any) -> Iterator[SimpleNamespace]:
         session.add(draft)
         session.commit()
         identifier = str(draft.uuid)
+        session.rollback()
     with app.test_request_context(), use_context(create_context()):
         set_user(42)
         token = semantic_secret_resource.set(identifier)
@@ -146,7 +158,347 @@ def flow(app: Flask, tmp_path: Path, mocker: Any) -> Iterator[SimpleNamespace]:
         finally:
             semantic_secret_resource.reset(token)
             session.close()
+            metadata.drop_all(engine)
             engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        "configuration",
+        1,
+        {"configuration": []},
+        {"configuration": {}, "type": []},
+        {"configuration": {}, "semantic_layer_uuid": 42},
+        {"configuration": {}, "semantic_layer_uuid": "bad"},
+    ],
+)
+def test_malformed_drafts_fail_validation(flow: SimpleNamespace, body: Any) -> None:
+    """Malformed JSON shapes fail with a controlled validation error."""
+    from superset.semantic_layers.drafts import save_draft
+
+    with pytest.raises(ValueError, match="Invalid configuration draft"):
+        save_draft(body)
+
+
+def test_cleanup_uses_one_cutoff_and_exact_bounded_candidates(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Crossing an expiry boundary cannot delete a draft without its secrets."""
+    from superset.semantic_layers.drafts import prune_drafts
+
+    now = datetime.utcnow()
+    SecretsState.set("token", "expired")
+    flow.draft.expires_on = now - timedelta(seconds=1)
+    future_uuid = uuid4()
+    flow.session.add(
+        SemanticLayerDraft(
+            uuid=future_uuid,
+            user_fk=42,
+            type="test",
+            configuration="{}",
+            generation=uuid4(),
+            expires_on=now + timedelta(seconds=1),
+        )
+    )
+    flow.session.commit()
+    token = semantic_secret_resource.set(str(future_uuid))
+    try:
+        SecretsState.set("token", "future")
+    finally:
+        semantic_secret_resource.reset(token)
+    clock = mocker.patch("superset.semantic_layers.drafts.datetime")
+    clock.utcnow.side_effect = [now, now + timedelta(seconds=2)]
+    prune_drafts(max_rows=1)
+    flow.session.commit()
+    clock.utcnow.assert_called_once()
+    assert flow.session.get(SemanticLayerDraft, UUID(flow.identifier)) is None
+    assert flow.session.get(SemanticLayerDraft, future_uuid) is not None
+    assert [
+        entry.resource for entry in flow.session.scalars(select(ExtensionSecret))
+    ] == [str(future_uuid)]
+
+
+def test_old_writer_generation_is_initialized_before_credentials(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """A rolling-deploy insert with NULL generation acquires its own namespace."""
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    layer = SemanticLayer(
+        uuid=uuid4(), name="legacy", type="test", configuration=json.dumps(flow.config)
+    )
+    flow.session.add(layer)
+    flow.session.commit()
+    identifier = layer.uuid
+    flow.session.execute(
+        update(SemanticLayer)
+        .where(SemanticLayer.uuid == identifier)
+        .values(credential_generation=None)
+    )
+    flow.session.commit()
+    token = semantic_secret_resource.set(str(identifier))
+    try:
+        SecretsState.set("token", "private")
+        assert SecretsState.get("token") == "private"
+    finally:
+        semantic_secret_resource.reset(token)
+    flow.session.expire_all()
+    assert flow.session.get(SemanticLayer, identifier).credential_generation is not None
+
+
+def test_concurrent_cleanup_workers_delete_disjoint_batches(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Two cleaners serialize bounded claims without leaving private rows behind."""
+    from threading import Barrier
+
+    from sqlalchemy.orm import scoped_session, sessionmaker
+
+    from superset.semantic_layers import drafts
+
+    SecretsState.set("token", "one")
+    other = uuid4()
+    flow.session.add(
+        SemanticLayerDraft(
+            uuid=other,
+            user_fk=42,
+            type="test",
+            configuration="{}",
+            generation=uuid4(),
+            expires_on=datetime.utcnow() + timedelta(hours=1),
+        )
+    )
+    flow.session.commit()
+    token = semantic_secret_resource.set(str(other))
+    try:
+        SecretsState.set("token", "two")
+    finally:
+        semantic_secret_resource.reset(token)
+    flow.session.execute(
+        update(SemanticLayerDraft).values(
+            expires_on=datetime.utcnow() - timedelta(seconds=1)
+        )
+    )
+    flow.session.commit()
+    flow.session.close()
+    sessions = scoped_session(sessionmaker(bind=flow.engine))
+    mocker.patch.object(drafts, "db", SimpleNamespace(session=sessions))
+    barrier = Barrier(2)
+
+    def cleanup() -> None:
+        """Start each bounded batch on its own connection."""
+        with flow.app.app_context():
+            try:
+                barrier.wait(timeout=10)
+                drafts.prune_drafts(max_rows=1)
+                sessions.commit()
+            finally:
+                sessions.remove()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: cleanup(), range(2)))
+    with Session(flow.engine) as session:
+        assert session.scalar(select(SemanticLayerDraft)) is None
+        assert session.scalar(select(ExtensionSecret)) is None
+
+
+def test_first_authorization_and_delete_leave_no_orphan(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Deletion waits on the resource even before its first secret is committed."""
+    from threading import Event
+
+    from sqlalchemy import event
+    from sqlalchemy.orm import scoped_session, sessionmaker
+
+    from superset.extensions.storage.secrets import encode_secret, locked_secret
+
+    for hook in [
+        "semantic_layer_after_insert",
+        "semantic_layer_before_delete",
+        "semantic_layer_after_delete",
+    ]:
+        mocker.patch(f"superset.security_manager.{hook}")
+    layer = SemanticLayer(
+        uuid=uuid4(),
+        name="delete-me",
+        type="test",
+        configuration=json.dumps(flow.config),
+    )
+    flow.session.add(layer)
+    flow.session.commit()
+    identifier = layer.uuid
+    flow.session.close()
+    sessions = scoped_session(sessionmaker(bind=flow.engine))
+    store = SimpleNamespace(session=sessions)
+    mocker.patch("superset.extensions.storage.secrets.db", store)
+    writing, deleting, attempted, release = Event(), Event(), Event(), Event()
+
+    def before_sql(
+        connection: Any,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        context: Any,
+        many: bool,
+    ) -> None:
+        """Observe the deletion's blocking lock without depending on thread timing."""
+        if not deleting.is_set():
+            return
+        if "semantic_layers" in statement and "FOR UPDATE" in statement:
+            attempted.set()
+        if connection.dialect.name == "sqlite" and statement.startswith(
+            "UPDATE semantic_layers"
+        ):
+            attempted.set()
+
+    def after_sql(
+        connection: Any,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        context: Any,
+        many: bool,
+    ) -> None:
+        """The old implementation would reach this purge before locking the layer."""
+        if deleting.is_set() and statement.startswith("DELETE FROM extension_secrets"):
+            attempted.set()
+
+    event.listen(flow.engine, "before_cursor_execute", before_sql)
+    event.listen(flow.engine, "after_cursor_execute", after_sql)
+
+    def authorize() -> None:
+        """Hold the first authorization's resource and secret until deletion starts."""
+        with flow.app.app_context(), use_context(create_context()):
+            set_user(42)
+            resource = semantic_secret_resource.set(str(identifier))
+            try:
+                with locked_secret(TOKEN_KEY) as (session, entry, scope):
+                    entry.value = encode_secret(
+                        {"access_token": "first"}, scope, session
+                    )
+                    writing.set()
+                    assert release.wait(10)
+            finally:
+                semantic_secret_resource.reset(resource)
+                sessions.remove()
+
+    def delete_layer() -> None:
+        """Use the actual ORM deletion hook in an independent transaction."""
+        with flow.app.app_context(), Session(flow.engine) as session:
+            target = session.get(SemanticLayer, identifier)
+            deleting.set()
+            session.delete(target)
+            session.commit()
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writer = pool.submit(authorize)
+            assert writing.wait(10)
+            deletion = pool.submit(delete_layer)
+            assert deleting.wait(10)
+            assert attempted.wait(10)
+            release.set()
+            writer.result(timeout=15)
+            deletion.result(timeout=15)
+        with Session(flow.engine) as session:
+            assert session.get(SemanticLayer, identifier) is None
+            assert (
+                session.scalar(
+                    select(ExtensionSecret).where(
+                        ExtensionSecret.resource == str(identifier)
+                    )
+                )
+                is None
+            )
+    finally:
+        release.set()
+        sessions.remove()
+        event.remove(flow.engine, "before_cursor_execute", before_sql)
+        event.remove(flow.engine, "after_cursor_execute", after_sql)
+
+
+def test_cleanup_waits_for_promotion_and_preserves_saved_credentials(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Cleanup cannot act on a draft claimed by a save before its expiry."""
+    from threading import Event
+
+    from sqlalchemy.orm import scoped_session, sessionmaker
+
+    from superset.semantic_layers import drafts
+
+    now = datetime.utcnow()
+    flow.draft.expires_on = now + timedelta(seconds=1)
+    flow.session.commit()
+    SecretsState.set("token", "saved")
+    flow.session.close()
+    sessions = scoped_session(sessionmaker(bind=flow.engine))
+    mocker.patch.object(drafts, "db", SimpleNamespace(session=sessions))
+    clock = mocker.patch.object(drafts, "datetime")
+    clock.utcnow.return_value = now
+    claimed, cleaning, release = Event(), Event(), Event()
+    original_load = drafts.load_draft
+
+    def claim(*args: Any, **kwargs: Any) -> SemanticLayerDraft:
+        """Pause after the promotion has acquired and validated its draft."""
+        draft = original_load(*args, **kwargs)
+        claimed.set()
+        assert release.wait(10)
+        return draft
+
+    mocker.patch.object(drafts, "load_draft", side_effect=claim)
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+
+    def promote() -> None:
+        """Complete a save which began while the draft was still valid."""
+        with flow.app.app_context():
+            try:
+                layer = SemanticLayer(
+                    type="test", name="promoted", configuration=json.dumps(flow.config)
+                )
+                drafts.promote_draft(flow.identifier, layer, flow.config, creating=True)
+                sessions.add(layer)
+                sessions.commit()
+            finally:
+                sessions.remove()
+
+    def cleanup() -> None:
+        """Try cleanup after expiry while the earlier promotion owns the row."""
+        with flow.app.app_context():
+            try:
+                cleaning.set()
+                drafts.prune_drafts()
+                sessions.commit()
+            finally:
+                sessions.remove()
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            promotion = pool.submit(promote)
+            assert claimed.wait(10)
+            clock.utcnow.return_value = now + timedelta(seconds=2)
+            cleanup_future = pool.submit(cleanup)
+            assert cleaning.wait(10)
+            release.set()
+            promotion.result(timeout=15)
+            cleanup_future.result(timeout=15)
+        with Session(flow.engine) as session:
+            assert session.get(SemanticLayer, UUID(flow.identifier)) is not None
+            assert session.get(SemanticLayerDraft, UUID(flow.identifier)) is None
+            assert (
+                session.scalar(
+                    select(ExtensionSecret).where(
+                        ExtensionSecret.resource == flow.identifier
+                    )
+                )
+                is not None
+            )
+    finally:
+        release.set()
+        sessions.remove()
 
 
 def response(access: str, refresh: str | None = "rotated") -> ProviderResponse:
@@ -157,6 +509,134 @@ def response(access: str, refresh: str | None = "rotated") -> ProviderResponse:
     return ProviderResponse(
         200, {}, json.dumps(payload).encode(), "https://auth.example/token"
     )
+
+
+def test_reconnect_rotates_all_cache_identities_but_refresh_does_not(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Warm A entries cannot be reused after the same user authorizes account B."""
+    from superset_core.semantic_layers.context import ExecutionMethod
+    from superset_core.semantic_layers.layer import (
+        SemanticCacheCapabilities,
+        SemanticCacheIdentityMaterial,
+        SemanticCacheResponsibility,
+        SemanticCacheScope,
+    )
+
+    from superset.datasource.api import _column_values_cache_key
+    from superset.semantic_layers.cache_host import build_cache_configuration
+    from superset.semantic_layers.execution import (
+        personal_authorization_epoch,
+        SemanticBindingMemo,
+    )
+    from superset.semantic_layers.models import SemanticView
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context",
+        return_value=make_execution_context(principal_id="42", is_guest=False),
+    )
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    mocker.patch("superset.security_manager.get_rls_cache_key", return_value=[])
+    mocker.patch(
+        "superset.semantic_layers.cache_host._execution_context",
+        return_value=SimpleNamespace(host_identity="alice"),
+    )
+    mocker.patch(
+        "superset.semantic_layers.execution.db", SimpleNamespace(session=flow.session)
+    )
+    mocker.patch.object(
+        Provider,
+        "supported_execution_methods",
+        frozenset({ExecutionMethod.PERSONAL_OAUTH2}),
+        create=True,
+    )
+    mocker.patch.object(Provider, "result_cache_version", None, create=True)
+    bound = mocker.Mock()
+    bound.semantic_cache_responsibility = SemanticCacheResponsibility.SUPERSET
+    bound.semantic_cache_scope = SemanticCacheScope.GLOBAL
+    bound.semantic_cache_capabilities = SemanticCacheCapabilities()
+    bound.get_semantic_cache_provider_identity.return_value = (
+        SemanticCacheIdentityMaterial({"provider": "test"})
+    )
+    construct = mocker.patch.object(
+        Provider, "from_configuration", return_value=bound, create=True
+    )
+    mocker.patch.object(
+        SemanticView, "uid", new_callable=mocker.PropertyMock, return_value="view"
+    )
+    layer = SemanticLayer(
+        uuid=UUID(flow.identifier),
+        name="cache",
+        type="test",
+        configuration=json.dumps(flow.config),
+        credential_generation=flow.draft.generation,
+    )
+    flow.session.add(layer)
+    flow.session.delete(flow.draft)
+    flow.session.commit()
+    flow.app.config["SEMANTIC_LAYER_CACHE_NAMESPACE"] = "oauth-cache-test"
+    view = SemanticView(uuid=uuid4(), semantic_layer=layer)
+
+    def connect(account: str) -> None:
+        """Perform the actual host authorization completion for this account."""
+        url = start_authorization(Provider, flow.config, str(uuid4()))
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        payload = consume_attempt(state)
+        flow.transport.request.return_value = response(account)
+        finish_authorization(Provider, flow.config, payload, account)
+
+    def identities() -> tuple[Any, ...]:
+        """Represent a new request while preserving the warmed cache entries."""
+        flow.session.rollback()
+        flow.session.info.pop("semantic_authorization_epochs", None)
+        result = tuple(view.get_extra_cache_keys({}))
+        filters = _column_values_cache_key(view, {"col": "region"})
+        containment = build_cache_configuration(view)
+        assert containment is not None
+        SemanticBindingMemo.for_layer(layer).bind(layer)
+        provider_metadata = construct.call_args.kwargs["cache_token"]
+        return result, filters, containment[0], provider_metadata
+
+    connect("account-a")
+    account_a = identities()
+    alice_epoch = personal_authorization_epoch(layer)
+    # A fresh read of the same grant reuses every identity without HTTP refresh.
+    flow.transport.request.reset_mock()
+    assert identities() == account_a
+    flow.transport.request.assert_not_called()
+    connect("account-b")
+    account_b = identities()
+    assert all(
+        before != after for before, after in zip(account_a, account_b, strict=True)
+    )
+    assert personal_authorization_epoch(layer) != alice_epoch
+    epoch_b = personal_authorization_epoch(layer)
+    with Session(flow.engine) as session:
+        entry = session.scalar(
+            select(ExtensionSecret).where(ExtensionSecret.key == TOKEN_KEY)
+        )
+        from superset.extensions.storage.secrets import (
+            decode_secret,
+            encode_secret,
+            SecretScope,
+        )
+
+        scope = SecretScope(
+            entry.extension_id, entry.user_fk, entry.resource, entry.generation
+        )
+        tokens = decode_secret(entry, scope, session)
+        tokens["expires_at"] = time.time() - 1
+        entry.value = encode_secret(tokens, scope, session)
+        session.commit()
+    flow.transport.request.return_value = response("refreshed-b")
+    resolve_credentials(Provider, flow.config, expected_epoch=epoch_b)
+    assert identities() == account_b
+    # An operation pinned before reconnect must not run using a different grant.
+    from superset.exceptions import QueryObjectValidationError
+
+    with pytest.raises(QueryObjectValidationError, match="Authorization changed"):
+        resolve_credentials(Provider, flow.config, expected_epoch=alice_epoch)
 
 
 def test_pkce_state_and_host_callback(flow: SimpleNamespace) -> None:

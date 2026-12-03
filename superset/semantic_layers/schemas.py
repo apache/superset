@@ -17,6 +17,14 @@
 from marshmallow import fields, Schema
 
 
+class SemanticLayerDraftSchema(Schema):
+    """Validate private draft input before provider or database work."""
+
+    type = fields.String()
+    configuration = fields.Dict(required=True)
+    semantic_layer_uuid = fields.UUID()
+
+
 class SemanticViewPutSchema(Schema):
     description = fields.String(allow_none=True)
     cache_timeout = fields.Integer(allow_none=True)

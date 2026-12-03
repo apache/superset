@@ -17,6 +17,7 @@
 
 """The OAuth migration adds private tables without changing browser storage."""
 
+import os
 from importlib import import_module
 from uuid import uuid4
 
@@ -26,13 +27,13 @@ from alembic.operations import Operations
 from sqlalchemy_utils import UUIDType
 
 migration = import_module(
-    "superset.migrations.versions.2026-11-30_00-00_4c8f2a1d9b73_add_extension_secrets"
+    "superset.migrations.versions.2026-12-03_00-00_4c8f2a1d9b73_add_extension_secrets"
 )
 
 
 def test_private_storage_migration_round_trip() -> None:
     """Upgrade seeds unique generations; downgrade preserves persistent rows."""
-    engine = sa.create_engine("sqlite://")
+    engine = sa.create_engine(os.environ.get("SL_OAUTH_TEST_DATABASE_URI", "sqlite://"))
     metadata = sa.MetaData()
     sa.Table("ab_user", metadata, sa.Column("id", sa.Integer, primary_key=True))
     layers = sa.Table(
@@ -63,6 +64,25 @@ def test_private_storage_migration_round_trip() -> None:
             )
             assert len(set(generations)) == 2
             assert None not in generations
+            # An older application omits the newly added column entirely.
+            legacy_uuid = uuid4()
+            connection.execute(layers.insert().values(uuid=legacy_uuid))
+            assert (
+                connection.scalar(
+                    sa.select(upgraded.c.credential_generation).where(
+                        upgraded.c.uuid == legacy_uuid
+                    )
+                )
+                is None
+            )
+            for table, index in [
+                ("extension_secrets", "ix_extension_secrets_resource"),
+                ("semantic_layer_drafts", "ix_semantic_layer_drafts_expires_on"),
+                ("semantic_oauth2_attempts", "ix_semantic_oauth2_attempts_expires_on"),
+            ]:
+                assert index in {
+                    item["name"] for item in sa.inspect(connection).get_indexes(table)
+                }
             assert "extension_secrets" in sa.inspect(connection).get_table_names()
             assert "store" not in {
                 col["name"]
@@ -71,4 +91,5 @@ def test_private_storage_migration_round_trip() -> None:
             migration.downgrade()
             assert connection.scalar(sa.select(storage.c.value)) == b"unchanged"
             assert "extension_secrets" not in sa.inspect(connection).get_table_names()
+    metadata.drop_all(engine)
     engine.dispose()

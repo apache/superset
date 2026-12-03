@@ -25,10 +25,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Iterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from flask import current_app
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from superset_core.extensions.storage.secrets import SecretsState as CoreSecretsState
@@ -108,9 +108,11 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
         raise ValueError("Save or create a private draft before accessing credentials")
     from superset.semantic_layers.drafts import load_draft
     from superset.semantic_layers.models import SemanticLayer
+    from superset.semantic_layers.resource_lock import lock_resource
 
     statement = select(SemanticLayer).where(SemanticLayer.uuid == UUID(resource))
     if lock:
+        lock_resource(session.connection(), SemanticLayer.__table__, UUID(resource))
         statement = statement.with_for_update()
     if (layer := session.scalar(statement)) is not None:
         from superset.semantic_layers.registry import _extension_manifests
@@ -118,6 +120,18 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
         manifest = _extension_manifests.get(layer.type)
         if manifest is None or manifest.id != extension_id:
             raise ValueError("Credential resource does not belong to this extension")
+        if layer.credential_generation is None:
+            # Older application writers omit this additive, nullable column.
+            lock_resource(session.connection(), SemanticLayer.__table__, UUID(resource))
+            session.execute(
+                update(SemanticLayer)
+                .where(
+                    SemanticLayer.uuid == UUID(resource),
+                    SemanticLayer.credential_generation.is_(None),
+                )
+                .values(credential_generation=uuid4())
+            )
+            session.refresh(layer, ["credential_generation"])
         return SecretScope(
             extension_id, user_id, resource, str(layer.credential_generation)
         )

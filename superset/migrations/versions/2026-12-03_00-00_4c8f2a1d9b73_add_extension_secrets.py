@@ -18,8 +18,8 @@
 """Create private OAuth credentials and configuration drafts.
 
 Revision ID: 4c8f2a1d9b73
-Revises: c4a7e9d21f08
-Create Date: 2026-11-30 00:00:00.000000
+Revises: d8b11b8e1abb
+Create Date: 2026-12-03 00:00:00.000000
 """
 
 from uuid import uuid4
@@ -33,7 +33,7 @@ from superset.extensions import encrypted_field_factory
 from superset.migrations.shared.utils import create_table, drop_table
 
 revision = "4c8f2a1d9b73"
-down_revision = "c4a7e9d21f08"
+down_revision = "d8b11b8e1abb"
 
 
 def _audit_columns() -> list[sa.Column]:
@@ -62,6 +62,7 @@ def upgrade() -> None:
         sa.Column("generation", sa.String(36), nullable=False),
         sa.Column("key", sa.String(255), nullable=False),
         sa.Column("value", sa.LargeBinary, nullable=False),
+        sa.Column("authorization_epoch", UUIDType(binary=True), nullable=False),
         sa.Column("is_encrypted", sa.Boolean, server_default=sa.true(), nullable=False),
         *_audit_columns(),
         sa.UniqueConstraint(
@@ -73,6 +74,7 @@ def upgrade() -> None:
             name="uq_extension_secret_scope",
         ),
     )
+    op.create_index("ix_extension_secrets_resource", "extension_secrets", ["resource"])
     create_table(
         "semantic_layer_drafts",
         sa.Column("uuid", UUIDType(binary=True), primary_key=True),
@@ -106,6 +108,14 @@ def upgrade() -> None:
         sa.Column("expires_on", sa.DateTime, nullable=False),
         *_audit_columns(),
     )
+    op.create_index(
+        "ix_semantic_layer_drafts_expires_on", "semantic_layer_drafts", ["expires_on"]
+    )
+    op.create_index(
+        "ix_semantic_oauth2_attempts_expires_on",
+        "semantic_oauth2_attempts",
+        ["expires_on"],
+    )
     with op.batch_alter_table("semantic_layers") as batch:
         batch.add_column(
             sa.Column("credential_generation", UUIDType(binary=True), nullable=True)
@@ -122,10 +132,8 @@ def upgrade() -> None:
             .where(table.c.uuid == identifier)
             .values(credential_generation=uuid4())
         )
-    with op.batch_alter_table("semantic_layers") as batch:
-        batch.alter_column(
-            "credential_generation", existing_type=UUIDType(binary=True), nullable=False
-        )
+    # Older application writers omit this column during rolling deployments.
+    # The host initializes their NULL generation under the resource lock.
 
 
 def downgrade() -> None:

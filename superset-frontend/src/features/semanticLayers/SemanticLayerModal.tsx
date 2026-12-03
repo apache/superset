@@ -565,9 +565,9 @@ export default function SemanticLayerModal({
         });
         // The server created the layer even if this dialog was closed. Only
         // the parent may refresh the picker; stale dialog UI remains ignored.
-        draftRef.current = undefined;
         onCreatedRef.current?.();
         if (request !== saveRequestRef.current) return;
+        draftRef.current = undefined;
         addSuccessToast(t('Semantic layer created'));
       }
       onHide();

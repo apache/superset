@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from flask import Flask
+from pytest_mock import MockerFixture
 from superset_core.semantic_layers.layer import SemanticLayerAuthenticationRequiredError
 
 from superset.exceptions import OAuth2RedirectError
@@ -43,7 +44,7 @@ from tests.unit_tests.extensions.storage.conftest import create_manifest
 
 
 @pytest.fixture(autouse=True)
-def signed_in_oauth_caller(mocker):
+def signed_in_oauth_caller(mocker: MockerFixture) -> None:
     """Existing redirect-contract tests represent an authenticated principal."""
     mocker.patch("superset.utils.core.get_user_id", return_value=42)
     mocker.patch("superset.security_manager.is_guest_user", return_value=False)

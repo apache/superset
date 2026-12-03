@@ -830,6 +830,100 @@ test('a successful create after Cancel refreshes with the latest list filter', a
   expect(props.addSuccessToast).not.toHaveBeenCalled();
 });
 
+test('an obsolete Create completion preserves a newly connected draft', async () => {
+  mockJsonFormsChangeTriggered = true;
+  let finishCreate!: (value: { json: object }) => void;
+  let creates = 0;
+  mockedGet.mockReset().mockResolvedValue({
+    json: { result: [{ id: 'example', name: 'Example' }] },
+  });
+  mockedPost.mockReset().mockImplementation(({ endpoint }) => {
+    if (endpoint === '/api/v1/semantic_layer/') {
+      creates += 1;
+      return creates === 1
+        ? new Promise(resolve => {
+            finishCreate = resolve;
+          })
+        : Promise.resolve({ json: {} });
+    }
+    if (endpoint === '/api/v1/semantic_layer/drafts') {
+      return Promise.resolve({ json: { result: { uuid: 'draft-b' } } });
+    }
+    if (endpoint.endsWith('/actions/oauth2')) {
+      return Promise.resolve({
+        json: {
+          result: {
+            redirect_url: 'https://auth.example/authorize',
+            tab_id: 'attempt-b',
+          },
+        },
+      });
+    }
+    return Promise.resolve({
+      json: {
+        result: { type: 'object', properties: {} },
+        actions: [
+          {
+            id: 'oauth2',
+            label: 'Connect account',
+            status: 'required',
+            required: false,
+          },
+        ],
+      },
+    });
+  });
+  jest
+    .mocked(SupersetClient.put)
+    .mockResolvedValue({ json: { result: { uuid: 'draft-b' } } } as never);
+  jest.spyOn(SupersetClient, 'delete').mockResolvedValue({ json: {} } as never);
+  const popup = {
+    close: jest.fn(),
+    location: { replace: jest.fn() },
+  } as unknown as Window;
+  const open = jest.spyOn(window, 'open').mockReturnValue(popup);
+  const modalProps = {
+    ...props,
+    semanticLayerUuid: undefined,
+    onCreated: jest.fn(),
+  };
+  const { rerender } = render(<SemanticLayerModal {...modalProps} />);
+
+  const chooseType = async () => {
+    fireEvent.mouseDown(
+      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    );
+    fireEvent.click(await screen.findByText('Example'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await screen.findByRole('button', { name: 'Create' });
+    await act(async () => {
+      capturedOnChange!({ data: {}, errors: [] });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled(),
+    );
+  };
+  await chooseType();
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() => expect(creates).toBe(1));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  rerender(<SemanticLayerModal {...modalProps} show={false} />);
+  rerender(<SemanticLayerModal {...modalProps} />);
+  await chooseType();
+  fireEvent.click(screen.getByRole('button', { name: 'Connect account' }));
+  await waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+  await act(async () => finishCreate({ json: {} }));
+  expect(modalProps.onCreated).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() =>
+    expect(mockedPost).toHaveBeenCalledWith({
+      endpoint: '/api/v1/semantic_layer/',
+      jsonPayload: expect.objectContaining({ draft_uuid: 'draft-b' }),
+    }),
+  );
+  open.mockRestore();
+});
+
 test('a failed create after Cancel does not show a stale danger toast', async () => {
   let failCreate!: (error: Error) => void;
   mockedPost

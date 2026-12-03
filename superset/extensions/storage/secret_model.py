@@ -46,10 +46,13 @@ class ExtensionSecret(AuditMixinNullable, Model):
     user_fk: Mapped[int] = Column(
         Integer, ForeignKey("ab_user.id", ondelete="CASCADE"), nullable=False
     )
-    resource: Mapped[str] = Column(String(36), nullable=False)
+    resource: Mapped[str] = Column(String(36), nullable=False, index=True)
     generation: Mapped[str] = Column(String(36), nullable=False)
     key: Mapped[str] = Column(String(255), nullable=False)
     value: Mapped[bytes] = Column(LargeBinary, nullable=False)
+    authorization_epoch: Mapped[UUID] = Column(
+        UUIDType(binary=True), nullable=False, default=uuid4
+    )
     is_encrypted: Mapped[bool] = Column(
         Boolean, nullable=False, default=True, server_default="1"
     )

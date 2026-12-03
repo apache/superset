@@ -1330,13 +1330,38 @@ Migration `4c8f2a1d9b73` creates dedicated encrypted secrets, private configurat
 drafts and short-lived OAuth attempts. It leaves the browser persistent-storage
 schema unchanged. Connect before Save uses a private draft; Save promotes it
 atomically. Configuration changes invalidate saved grants and pending callbacks.
-Drafts expire after 24 hours and attempts after five minutes; the `prune_key_value`
-maintenance task removes expired private records.
+Drafts expire after 24 hours and attempts after five minutes. Reads refuse expired
+records immediately. Physical removal requires explicitly scheduling the
+`prune_key_value` maintenance task in your Celery beat configuration; the example
+in the default configuration is commented out. For example, add this entry to
+your existing `CELERY_CONFIG.beat_schedule`:
+
+```python
+"prune_key_value": {
+    "task": "prune_key_value",
+    "schedule": crontab(minute="*/10"),
+    "kwargs": {"max_rows_per_run": 1000},
+},
+```
+
+Import `crontab` from `celery.schedules`. Private cleanup processes bounded
+batches per run; schedule it frequently enough to keep up with draft creation.
+
+Semantic-view result and filter caches are partitioned by Superset user,
+including layers using shared credentials. Deployment starts with cold caches;
+different dashboard viewers and cache warm-up users no longer share entries.
+Personal OAuth reconnects also rotate a per-user authorization cache identity,
+so switching provider accounts cannot reuse the previous account's entries.
+Routine token refresh preserves that identity.
+
+The additive credential-generation column remains nullable for older writers
+during rolling deployments and application rollbacks. The new host initializes
+a missing generation under a resource lock before storing credentials. New
+personal OAuth functionality requires the new application code. Keep the
+additive database migration in place when rolling application code back.
 
 Downgrading past this migration permanently drops these private tables. Back up
 the metastore before downgrading. Users must reconnect after upgrading again.
-Tokens stored by an earlier development version of this PR are not migrated;
-reconnect personal accounts after upgrading.
 
 ### Version history retention setting
 
