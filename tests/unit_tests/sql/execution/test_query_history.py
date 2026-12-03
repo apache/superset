@@ -29,6 +29,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine, ExecutionContext
 from sqlalchemy.orm import Session
 from superset_core.queries.types import (
+    QueryOptions,
     QueryResult,
     QueryStatus,
     StatementResult,
@@ -127,8 +128,13 @@ def test_worker_deadline_finishes_history(
 @pytest.mark.parametrize(
     "outcome", ["success", "failure", "oauth", "timeout", "deadline"]
 )
+@pytest.mark.parametrize("read_only", [False, True])
 def test_concurrent_stop_wins(
-    mocker: MockerFixture, session: Session, database: Database, outcome: str
+    mocker: MockerFixture,
+    session: Session,
+    database: Database,
+    outcome: str,
+    read_only: bool,
 ) -> None:
     """A committed Stop beats both successful execution and a warehouse error."""
     execute_statements = SQLExecutor._execute_statements
@@ -140,10 +146,18 @@ def test_concurrent_stop_wins(
         catalog: str | None,
         schema: str | None,
         query: Query,
+        *,
+        read_only: bool,
     ) -> list[StatementResult]:
         """Stop after warehouse execution but before publishing the outcome."""
         results = execute_statements(
-            executor, original_script, transformed_script, catalog, schema, query
+            executor,
+            original_script,
+            transformed_script,
+            catalog,
+            schema,
+            query,
+            read_only=read_only,
         )
         with Session(session.get_bind()) as other:
             with (
@@ -168,11 +182,12 @@ def test_concurrent_stop_wins(
         return results
 
     mocker.patch.object(SQLExecutor, "_execute_statements", stop)
+    options = QueryOptions(read_only=read_only)
     if outcome == "deadline":
         with pytest.raises(WorkerDeadlineExceeded):
-            database.execute("SELECT 1 AS one")
+            database.execute("SELECT 1 AS one", options)
     else:
-        result = database.execute("SELECT 1 AS one")
+        result = database.execute("SELECT 1 AS one", options)
         assert result.status == QueryStatus.STOPPED
         assert result.error_message is None
         assert result.statements == []
@@ -758,7 +773,7 @@ def test_failure_preserves_recorded_end_time(
 ) -> None:
     """Recording a failure must keep the end time already stored for the run."""
 
-    def fail_after_recording_end_time(*_args: Any) -> None:
+    def fail_after_recording_end_time(*_args: Any, **_kwargs: Any) -> None:
         query = session.query(Query).one()
         query.end_time = query.start_running_time
         session.commit()
@@ -788,7 +803,7 @@ def test_history_commit_failure_preserves_execution_error(
     if rollback_fails:
         rollback.side_effect = RuntimeError("history rollback failed")
 
-    def fail_execution(*_args: Any) -> None:
+    def fail_execution(*_args: Any, **_kwargs: Any) -> None:
         mocker.patch.object(
             session, "commit", side_effect=RuntimeError("history commit failed")
         )
