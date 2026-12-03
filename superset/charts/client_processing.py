@@ -1414,7 +1414,9 @@ def apply_unformatted_numeric_fallback(
 
     A report only sees the values the intermediate CSV kept: an integer column
     holding a null is read back as floats, so it writes ``5.0`` where the
-    download writes ``5``.
+    download writes ``5``, and a ``Decimal`` column is read back as floats, so
+    it writes ``12.5`` (rounded past float precision) where the download
+    writes ``12.50``.
     """
     for col_pos in range(df.shape[1]):
         series = df.iloc[:, col_pos]
@@ -1472,13 +1474,14 @@ def _lookup_setting(
     source_name: Optional[str],
     label: Any,
 ) -> Any:
-    """Resolve a per-column setting by source name first, then by label.
+    """Resolve a per-column setting by source name, or by label without one.
 
     The source name is unique per position even when two metrics share a
-    verbose label, so it is what keeps their formats apart.
+    verbose label, so it is what keeps their formats apart; a label lookup
+    there could hand one metric its sibling's setting.
     """
-    if source_name is not None and source_name in by_name:
-        return by_name[source_name]
+    if source_name is not None:
+        return by_name.get(source_name)
     return by_label.get(label)
 
 
@@ -1730,13 +1733,18 @@ def pivot_table_v2(
     apply_number_format: bool = True,
     detected_currency: Optional[str] = None,
     formatted_positions: Optional[set[int]] = None,
+    keep_unformatted_numeric: bool = False,
 ) -> pd.DataFrame:
     """
     Pivot table v2.
 
     Every cell of the pivoted body is a metric value, so with number formatting
     on, every column position is added to ``formatted_positions`` when a set is
-    passed.
+    passed. A position kept numeric holds no text, so the writers treat it the
+    same either way.
+
+    ``keep_unformatted_numeric`` keeps a metric with nothing configured as
+    numbers instead of the ``SMART_NUMBER`` default, as ``table()`` does.
     """
     verbose_map = datasource.data["verbose_map"] if datasource else None
     metrics = get_metric_names(form_data["metrics"], verbose_map)
@@ -1805,6 +1813,7 @@ def pivot_table_v2(
             detected_currency,
             datasource,
             currency_context,
+            keep_unformatted_numeric=keep_unformatted_numeric,
         )
     return pivoted
 
@@ -1816,6 +1825,7 @@ def apply_pivot_number_formats(
     datasource: Optional[Union["BaseDatasource", "Query"]] = None,
     currency_context: Optional[pd.DataFrame] = None,
     force_number_format: Optional[str] = None,
+    keep_unformatted_numeric: bool = False,
 ) -> pd.DataFrame:
     """
     Apply `valueFormat`/`columnFormats` and currency config to pivot values.
@@ -1826,6 +1836,9 @@ def apply_pivot_number_formats(
 
     `force_number_format` applies one d3 format to every metric and drops the
     currency config, for values whose configured format no longer applies.
+
+    `keep_unformatted_numeric` leaves a metric with no value format and no
+    currency as numbers instead of applying the ``SMART_NUMBER`` default.
     """
     value_format = form_data.get("valueFormat")
     column_formats = merge_column_formats(form_data, datasource)
@@ -1855,6 +1868,8 @@ def apply_pivot_number_formats(
         column_number_format = column_formats.get(metric) or value_format
         column_currency = currency_formats.get(metric) or currency_format
         if not column_number_format and not column_currency.get("symbol"):
+            if keep_unformatted_numeric:
+                continue
             # The frontend Pivot Table formatter falls back to SMART_NUMBER when
             # neither a value format nor a currency is configured
             # (``getNumberFormatter``'s default key), so unconfigured metric
@@ -2591,6 +2606,9 @@ def apply_client_processing(  # noqa: C901
             # the metric columns of an empty frame and then fails to select them).
             continue
 
+        # The query's own column names, before the JSON rename below.
+        query_columns = [str(column) for column in df.columns]
+
         # Serialized exports already carry labels from QueryContextProcessor.get_data.
         # Remapping those labels can mistake them for another column's raw name.
         if datasource and query["result_format"] == ChartDataResultFormat.JSON:
@@ -2610,16 +2628,19 @@ def apply_client_processing(  # noqa: C901
         # text, so the CSV and XLSX writers below leave their formatted
         # negatives (``-1,234.50``) unquoted, as ``get_data`` does.
         formatted_positions: set[int] = set()
-        # A serialized export carries verbose labels, which two metrics can
-        # share; the query's own column names tell them apart for ``table()``.
+        # Verbose labels, which two metrics can share, are what the frame
+        # carries; the query's own column names tell them apart for ``table()``.
+        # A serialized export has lost them, so they come from ``colnames``.
         source_kwargs: dict[str, Any] = {}
-        if post_processor is table and query["result_format"] != (
-            ChartDataResultFormat.JSON
-        ):
-            if query.get("colnames"):
+        is_serialized = query["result_format"] != ChartDataResultFormat.JSON
+        if post_processor is table:
+            if not is_serialized:
+                source_kwargs["source_columns"] = query_columns
+            elif query.get("colnames"):
                 source_kwargs["source_columns"] = [
                     str(name) for name in query["colnames"]
                 ]
+        if is_serialized:
             # As on the download, a metric with nothing configured stays a
             # number in XLSX, and in CSV when ``to_csv`` applies ``float_format``.
             source_kwargs["keep_unformatted_numeric"] = (

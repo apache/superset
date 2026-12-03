@@ -1095,3 +1095,94 @@ def test_report_fallback_negative_with_comma_decimal_is_not_formula_quoted(
     report_cells = pd.read_csv(io.StringIO(report), sep=";", dtype=str)
     assert download_cells["ratio"].tolist() == ["-19,75"]
     assert report_cells["ratio"].tolist() == ["-19,75"]
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_metric_without_format_does_not_borrow_its_label_siblings(
+    app_context: None,
+) -> None:
+    # Only revenue has a saved format; share shares its verbose label but must
+    # not take revenue's ``,.2f`` (0.13) through that label.
+    processor = _make_processor(
+        ChartDataResultFormat.CSV,
+        {},
+        datasource_data={
+            "verbose_map": {"revenue": "Total", "share": "Total"},
+            "column_formats": {"revenue": ",.2f"},
+        },
+    )
+    df = pd.DataFrame({"revenue": [1234.5], "share": [0.125]})
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC, GenericDataType.NUMERIC])
+
+    assert _csv_text(result).splitlines()[1] == '"1,234.50",0.125'
+
+
+@with_feature_flags(EXPORT_FORMATTED_NUMBERS=True)
+def test_xlsx_report_keeps_unconfigured_pivot_metric_numeric(
+    app_context: None,
+) -> None:
+    # As for the Table chart, an unconfigured pivot metric stays a number in
+    # XLSX rather than the text 1.23M, so Excel can still sum it.
+    from openpyxl import load_workbook
+
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "metrics": ["amount"],
+        "groupbyRows": ["country"],
+        "groupbyColumns": [],
+    }
+
+    report = _report_data(
+        ChartDataResultFormat.XLSX,
+        form_data,
+        pd.DataFrame({"country": ["FR"], "amount": [1234567.5]}),
+        [GenericDataType.STRING, GenericDataType.NUMERIC],
+    )
+
+    cells = [
+        (cell.value, cell.data_type)
+        for row in load_workbook(io.BytesIO(report)).active.iter_rows()
+        for cell in row
+    ]
+    assert (1234567.5, "n") in cells
+    assert not any(value == "1.23M" for value, _ in cells)
+
+
+def test_json_table_report_keeps_formats_of_metrics_sharing_a_label(
+    app_context: None,
+) -> None:
+    # With the flag off, a JSON report still formats the table. Two metrics
+    # renamed to one verbose label each keep their own saved format.
+    import warnings
+    from types import SimpleNamespace
+
+    from superset.charts.client_processing import apply_client_processing
+
+    form_data = {"viz_type": "table", "metrics": ["revenue", "share"]}
+    datasource = SimpleNamespace(
+        data={
+            "verbose_map": {"revenue": "Total", "share": "Total"},
+            "column_formats": {"revenue": ",.2f", "share": ".1%"},
+        },
+        columns=[],
+        metrics=[],
+    )
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": [{"revenue": 1234.5, "share": 0.125}],
+                "colnames": ["revenue", "share"],
+            }
+        ]
+    }
+
+    with warnings.catch_warnings():
+        # ``to_dict`` keeps only the last of two columns with one label.
+        warnings.simplefilter("ignore", UserWarning)
+        data = apply_client_processing(result, form_data, datasource)["queries"][0][
+            "data"
+        ]
+
+    assert data["Total"][0] == "12.5%"
