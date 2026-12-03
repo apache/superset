@@ -5,6 +5,7 @@ on:
     types: [labeled, unlabeled, opened, reopened, synchronize]
 
 permissions:
+  actions: read # to spot a wiki labeler run that GitHub refused to start
   checks: read
   pull-requests: read
 
@@ -34,9 +35,16 @@ jobs:
           // this check passes before a `hold:audit-*` label lands and is
           // never re-evaluated. A labeler run that failed (say, it could
           // not read its rules) decided nothing, so that blocks too.
+          //
+          // The one exception is a labeler run GitHub refused to start
+          // (`startup_failure`), such as when an Actions policy blocks
+          // `pull_request_target`. That run never creates a check, so
+          // waiting cannot succeed and every PR would be blocked. In that
+          // case this warns and falls back to the labels already on the PR.
           if (['opened', 'reopened', 'synchronize'].includes(context.payload.action)) {
             const deadline = Date.now() + 5 * 60 * 1000;
             let run;
+            let notStarted = false;
             while (Date.now() < deadline) {
               await new Promise(resolve => setTimeout(resolve, 10000));
               const { data: { check_runs: runs } } = await github.rest.checks.listForRef({
@@ -48,12 +56,26 @@ jobs:
               });
               run = runs[0];
               if (run?.status === 'completed') break;
+              if (!run) {
+                const { data: { workflow_runs: workflowRuns } } = await github.rest.actions.listWorkflowRuns({
+                  owner,
+                  repo,
+                  workflow_id: 'wiki-labeler.yml',
+                  head_sha: pr.head.sha,
+                  per_page: 1,
+                });
+                if (workflowRuns[0]?.conclusion === 'startup_failure') {
+                  notStarted = true;
+                  break;
+                }
+              }
             }
-            if (run?.status !== 'completed') {
+            if (notStarted) {
+              core.warning('GitHub did not start the wiki labeler (startup_failure), so wiki path holds were not evaluated; checking the labels already on the PR.');
+            } else if (run?.status !== 'completed') {
               core.setFailed('Timed out waiting for the wiki labeler; re-run this job.');
               return;
-            }
-            if (run.conclusion !== 'success') {
+            } else if (run.conclusion !== 'success') {
               core.setFailed(`The wiki labeler ended as "${run.conclusion}", so hold labels were not evaluated; re-run it, then this job.`);
               return;
             }
