@@ -37,6 +37,11 @@ import {
 import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+  withDownloadReason,
+} from 'src/utils/downloadReason';
 import getBootstrapData from 'src/utils/getBootstrapData';
 
 export const POLL_INTERVAL_MS = 5000;
@@ -233,10 +238,22 @@ export const useFullDataExport = () => {
 
   const requestExport = useCallback(
     async ({ endpoint, jsonPayload }: FullDataExportRequest) => {
+      // An uncapped export is a data export like any other, so it asks for a
+      // reason where the deployment requires one. The reason rides the query
+      // string: the backend reads it from args/form, not from the JSON body.
+      let url = endpoint;
+      if (isDownloadReasonRequired()) {
+        const reason = await requestDownloadReason();
+        if (reason === null) {
+          return; // the user dismissed the prompt
+        }
+        url = withDownloadReason(endpoint, reason);
+      }
+
       setIsExporting(true);
       try {
         const response = await SupersetClient.post({
-          endpoint,
+          endpoint: url,
           jsonPayload: jsonPayload ?? {},
           // A retry would hit the first request's in-flight lock and be
           // refused, losing the job id of the export that is already running.

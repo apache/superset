@@ -450,6 +450,9 @@ class SqlLabRestApi(BaseSupersetApi):
                 return self.response_403()
         elif not security_manager.can_access("can_export_csv", "SQLLab"):
             return self.response_403()
+        # An uncapped export is a data export like any other, so it answers to
+        # REQUIRE_DOWNLOAD_REASON too, the same as /export/ beside it.
+        check_download_reason()  # 400 via the SupersetErrorException handler
 
         try:
             # Tolerate an empty body: the format has a default.
