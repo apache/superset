@@ -493,13 +493,16 @@ def test_redirect_checks_prepared_destination(
         return response
 
     monkeypatch.setattr(network.PinnedHTTPAdapter, "send", send)
+    # The adapter is mocked, so the budget only has to outlast a loaded CI
+    # runner; nothing here tests the deadline (CI once took 2.09 s against 2 s).
+    budget: float = 30
     if followed:
         assert (
             provider_request(
                 "fixture",
                 "GET",
                 "https://provider.example/start",
-                timeout=2,
+                timeout=budget,
                 headers={"Authorization": "Bearer private", "X-API-Key": "private"},
             ).status
             == 200
@@ -510,7 +513,7 @@ def test_redirect_checks_prepared_destination(
                 "fixture",
                 "GET",
                 "https://provider.example/start",
-                timeout=2,
+                timeout=budget,
                 headers={"Authorization": "Bearer private", "X-API-Key": "private"},
             )
     assert len(sent) == (2 if followed else 1)
@@ -1417,13 +1420,16 @@ def test_ten_concurrent_deadlines_release_descriptors() -> None:
         def log_message(self, *args: Any) -> None:
             pass
 
-    # The first served request in a process can open one descriptor the OS
-    # keeps for the process lifetime (seen on macOS; a second burst adds none).
-    # Serve one request first so the baseline counts only per-request sockets.
-    # The warm-up server is single-threaded, so shutdown returns only after its
-    # connection is closed and the baseline cannot include it.
+    # Building the first HTTPServer in a process does a reverse lookup
+    # (server_bind -> socket.getfqdn) that on macOS keeps one unix socket open
+    # for the process lifetime; later servers add none. Build and use one first
+    # so the baseline counts only per-request sockets. The warm-up server is
+    # single-threaded, so shutdown returns only after its connection is closed
+    # and the baseline cannot include it.
     warm: HTTPServer = HTTPServer(("127.0.0.1", 0), Answer)
-    warm_worker: Thread = Thread(target=warm.serve_forever, daemon=True)
+    warm_worker: Thread = Thread(
+        target=lambda: warm.serve_forever(poll_interval=0.02), daemon=True
+    )
     warm_worker.start()
     try:
         semantic_layer_http.HostProviderTransport(allow_internal_hosts=True).request(
