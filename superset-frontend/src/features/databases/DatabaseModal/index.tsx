@@ -38,6 +38,7 @@ import { setItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
   Button,
+  Checkbox,
   Icons,
   LabeledErrorBoundInput as ValidatedInput,
   Modal,
@@ -51,7 +52,7 @@ import {
   FormLabel,
 } from '@superset-ui/core/components';
 import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
-import withToasts from 'src/components/MessageToasts/withToasts';
+import withToasts, { useToasts } from 'src/components/MessageToasts/withToasts';
 import isPrivateKeyField from 'src/components/ImportModal/isPrivateKeyField';
 import {
   testDatabaseConnection,
@@ -808,6 +809,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const [sshTunnelPrivateKeyPasswords, setSSHTunnelPrivateKeyPasswords] =
     useState<Record<string, string>>({});
   const [confirmedOverwrite, setConfirmedOverwrite] = useState<boolean>(false);
+  const [ignoreUnknownFields, setIgnoreUnknownFields] =
+    useState<boolean>(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [importingModal, setImportingModal] = useState<boolean>(false);
   const [importingErrorMessage, setImportingErrorMessage] = useState<string>();
@@ -1051,6 +1054,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([]);
     setEncryptedExtraSecrets({});
     setConfirmedOverwrite(false);
+    setIgnoreUnknownFields(false);
     setUseSSHTunneling(undefined);
     // A request to open Secure extra belongs to this session only.
     setSecureExtraFocusPending(false);
@@ -1070,6 +1074,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       sshPrivateKeyNeeded,
       sshPrivateKeyPasswordNeeded,
       encryptedExtraFieldsNeeded,
+      unknownFields,
+      importWarnings,
       loading: importLoading,
       failed: importErrored,
     },
@@ -1291,6 +1297,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         sshTunnelPrivateKeyPasswords,
         encryptedExtraSecrets,
         confirmedOverwrite,
+        false,
+        ignoreUnknownFields,
       );
       if (dbId) {
         if (onDatabaseAdd) onDatabaseAdd();
@@ -1520,6 +1528,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       importLoading ||
       (alreadyExists.length && !confirmedOverwrite) ||
+      (unknownFields.length && !ignoreUnknownFields) ||
       (passwordsNeeded.length && JSON.stringify(passwords) === '{}') ||
       (sshPasswordNeeded.length &&
         JSON.stringify(sshTunnelPasswords) === '{}') ||
@@ -1643,6 +1652,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       !importLoading &&
       !alreadyExists.length &&
+      !unknownFields.length &&
       !passwordsNeeded.length &&
       !sshPasswordNeeded.length &&
       !sshPrivateKeyNeeded.length &&
@@ -1656,6 +1666,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   }, [
     alreadyExists,
+    unknownFields,
     passwordsNeeded,
     importLoading,
     importErrored,
@@ -1740,6 +1751,19 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([...encryptedExtraFieldsNeeded]);
   }, [encryptedExtraFieldsNeeded]);
 
+  const { addWarningToast } = useToasts();
+  // Each import resets the warnings, so every non-empty list is a new result.
+  useEffect(() => {
+    if (importWarnings.length > 0) {
+      addWarningToast(
+        t(
+          'Imported, but skipped fields not recognized by this version of Superset: %s',
+          importWarnings.join(', '),
+        ),
+      );
+    }
+  }, [importWarnings, addWarningToast]);
+
   useEffect(() => {
     if (db?.parameters?.ssh !== undefined) {
       setUseSSHTunneling(db.parameters.ssh);
@@ -1758,6 +1782,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setSSHTunnelPrivateKeys({});
     setSSHTunnelPrivateKeyPasswords({});
     setEncryptedExtraSecrets({});
+    setIgnoreUnknownFields(false);
     setImportingModal(true);
     setFileList([
       {
@@ -1948,6 +1973,40 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const confirmOverwrite = (event: ChangeEvent<HTMLInputElement>) => {
     const targetValue = (event.currentTarget?.value as string) ?? '';
     setConfirmedOverwrite(targetValue.toUpperCase() === t('OVERWRITE'));
+  };
+
+  const unknownFieldsField = () => {
+    if (!unknownFields.length) return null;
+
+    return (
+      <StyledAlertMargin>
+        <Alert
+          closable={false}
+          css={(theme: SupersetTheme) => antdWarningAlertStyles(theme)}
+          type="warning"
+          showIcon
+          message={t(
+            'This file contains fields this version of Superset does not recognize',
+          )}
+          description={
+            <ul data-test="unknown-fields-list">
+              {unknownFields.map(field => (
+                <li key={field}>{field}</li>
+              ))}
+            </ul>
+          }
+        />
+        <Checkbox
+          data-test="ignore-unknown-fields-checkbox"
+          checked={ignoreUnknownFields}
+          onChange={(e: CheckboxChangeEvent) =>
+            setIgnoreUnknownFields(e.target.checked)
+          }
+        >
+          {t('Ignore unrecognized fields and import the rest')}
+        </Checkbox>
+      </StyledAlertMargin>
+    );
   };
 
   const confirmOverwriteField = () => {
@@ -2222,6 +2281,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   if (
     fileList.length > 0 &&
     (alreadyExists.length ||
+      unknownFields.length ||
       passwordFields.length ||
       sshTunnelPasswordFields.length ||
       sshTunnelPrivateKeyFields.length ||
@@ -2262,6 +2322,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           isLoading={isLoading}
           useSqlAlchemyForm={useSqlAlchemyForm}
         />
+        {unknownFieldsField()}
         {confirmOverwriteField()}
         {importingErrorAlert()}
         {passwordNeededField()}

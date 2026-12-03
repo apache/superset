@@ -21,6 +21,8 @@ import thunk from 'redux-thunk';
 import createMockStore from 'redux-mock-store';
 import { fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import { ADD_TOAST } from 'src/components/MessageToasts/actions';
+import { ToastType } from 'src/components/MessageToasts/types';
 import {
   FileEncryptedExtraFields,
   ImportResourceName,
@@ -57,6 +59,7 @@ afterEach(() => {
     { result: 'OK' },
     { name: 'database-import-default' },
   );
+  store.clearActions();
   jest.clearAllMocks();
 });
 
@@ -430,3 +433,217 @@ test.each(['database', 'dataset', 'saved_query'] as ImportResourceName[])(
     );
   },
 );
+
+const DASHBOARD_IMPORT_URL = 'glob:*/api/v1/dashboard/import/';
+const UNKNOWN_FIELD_ERRORS = {
+  errors: [
+    {
+      message: 'Error importing dashboard',
+      error_type: 'GENERIC_COMMAND_ERROR',
+      extra: {
+        'databases/examples.yaml': {
+          cluster: ['Unknown field.'],
+          python_date_format_by_column_name: ['Unknown field.'],
+        },
+        'dashboards/example.yaml':
+          'Dashboard already exists and `overwrite=true` was not passed',
+        issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+      },
+    },
+  ],
+};
+
+const importDashboard = async () => {
+  const utils = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+  });
+  fireEvent.change(utils.getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], 'dashboard.zip')] },
+  });
+  await waitFor(() =>
+    expect(utils.getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(utils.getByRole('button', { name: 'Import' }));
+  return utils;
+};
+
+test('shows unknown fields, the ignore checkbox and the overwrite prompt together', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const { findByTestId, getByTestId, getByText, queryByText } =
+    await importDashboard();
+
+  const list = await findByTestId('unknown-fields-list');
+  expect(list).toHaveTextContent('databases/examples.yaml: cluster');
+  expect(list).toHaveTextContent(
+    'databases/examples.yaml: python_date_format_by_column_name',
+  );
+  expect(
+    getByText(
+      'This file contains fields this version of Superset does not recognize',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    getByText('Ignore unrecognized fields and import the rest'),
+  ).toBeInTheDocument();
+  expect(getByTestId('overwrite-modal-input')).toBeInTheDocument();
+  expect(
+    queryByText(/An error occurred while importing/),
+  ).not.toBeInTheDocument();
+});
+
+test('keeps the button disabled until unknown fields are ignored and OVERWRITE is typed, then resubmits with both flags', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const { findByTestId, getByTestId, getByRole } = await importDashboard();
+  await findByTestId('unknown-fields-list');
+  const overwriteButton = () => getByRole('button', { name: 'Overwrite' });
+  expect(overwriteButton()).toBeDisabled();
+
+  fireEvent.change(getByTestId('overwrite-modal-input'), {
+    target: { value: 'OVERWRITE' },
+  });
+  expect(overwriteButton()).toBeDisabled();
+
+  fireEvent.click(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  );
+  expect(overwriteButton()).toBeEnabled();
+
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings: [] });
+  fireEvent.click(overwriteButton());
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBe('true');
+  expect(body.get('overwrite')).toBe('true');
+});
+
+test('does not send ignore_unknown_fields unless the user opts in', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK' });
+  await importDashboard();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(1),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBeNull();
+});
+
+test('shows a warning toast listing the skipped fields after a successful import', async () => {
+  const onModelImport = jest.fn();
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    message: 'OK',
+    warnings: [
+      'databases/examples.yaml: cluster',
+      'databases/examples.yaml: python_date_format_by_column_name',
+    ],
+  });
+  const { getByTestId, getByRole } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+  });
+  fireEvent.change(getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], 'dashboard.zip')] },
+  });
+  await waitFor(() =>
+    expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+
+  const toasts = store
+    .getActions()
+    .filter(action => action.type === ADD_TOAST)
+    .map(action => action.payload);
+  expect(toasts).toHaveLength(1);
+  expect(toasts[0].toastType).toBe(ToastType.Warning);
+  expect(toasts[0].text).toBe(
+    'Imported, but skipped fields not recognized by this version of Superset: databases/examples.yaml: cluster, databases/examples.yaml: python_date_format_by_column_name',
+  );
+});
+
+test('shows no warning toast when nothing was skipped', async () => {
+  const onModelImport = jest.fn();
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings: [] });
+  const { getByTestId, getByRole } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+  });
+  fireEvent.change(getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], 'dashboard.zip')] },
+  });
+  await waitFor(() =>
+    expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  expect(
+    store.getActions().filter(action => action.type === ADD_TOAST),
+  ).toHaveLength(0);
+});
+
+test('treats an unknown field mixed with a real error in the same file as fatal', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'databases/examples.yaml': {
+              cluster: ['Unknown field.'],
+              uuid: ['Not a valid UUID.'],
+            },
+          },
+        },
+      ],
+    },
+  });
+  const { findByText, queryByTestId, queryByRole } = await importDashboard();
+  expect(
+    await findByText(/An error occurred while importing dashboard/),
+  ).toBeInTheDocument();
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+  expect(
+    queryByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).not.toBeInTheDocument();
+});
+
+test('clears the ignore checkbox when a different file is selected', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const { findByTestId, getByTestId, getByRole, queryByTestId } =
+    await importDashboard();
+  await findByTestId('unknown-fields-list');
+  fireEvent.click(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  );
+
+  fireEvent.change(getByTestId('model-file-input'), {
+    target: { files: [new File(['other'], 'other.zip')] },
+  });
+  await waitFor(() =>
+    expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument(),
+  );
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK' });
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBeNull();
+});
