@@ -39,6 +39,7 @@ from superset.commands.report.exceptions import (
     ReportScheduleClientErrorsException,
     ReportScheduleCsvFailedError,
     ReportScheduleExecuteUnexpectedError,
+    ReportScheduleExecutorAccessDeniedError,
     ReportScheduleExecutorNotFoundError,
     ReportSchedulePreviousWorkingError,
     ReportScheduleScreenshotFailedError,
@@ -51,6 +52,7 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
+    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -2188,6 +2190,72 @@ def test_get_chart_data_request_payload_prepares_server_paginated_export(
         payload["form_data"]["result_type"] == ChartDataResultType.POST_PROCESSED.value
     )
     assert payload["form_data"]["force"] is True
+
+
+def test_report_replay_strips_the_window_only_from_contribution() -> None:
+    """Only ``contribution`` declares a row-limit window; an operator-registered
+    operation with an option of the same name keeps it."""
+    custom = {"operation": "custom_op", "options": {"window_row_limit": 5}}
+    page = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "window_row_limit": 1000},
+    }
+
+    assert _without_window_row_limit([custom, page]) == [
+        custom,
+        {"operation": "contribution", "options": {"columns": ["count"]}},
+    ]
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.CSV, ChartDataResultFormat.JSON]
+)
+def test_server_paginated_report_drops_the_window_totals(
+    mocker: MockerFixture, result_format: ChartDataResultFormat
+) -> None:
+    """A report replays a paged chart as one query over the whole window, so the
+    page's declared window and its totals query go: the export is the same single
+    query, with the same percentages, it was before paged charts sent them."""
+    report_state: BaseReportState = BaseReportState(
+        create_report_schedule(mocker),
+        "January 1, 2021",
+        "execution_id_example",
+    )
+    contribution: dict[str, Any] = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "rename_columns": ["%count"]},
+    }
+    page_contribution: dict[str, Any] = {
+        **contribution,
+        "options": {**contribution["options"], "window_row_limit": 1000},
+    }
+    report_state._report_schedule.chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "row_limit": 25,
+                    "row_offset": 25,
+                    "post_processing": [page_contribution],
+                },
+                {"is_rowcount": True, "row_limit": 1000, "row_offset": 0},
+                {"is_window_totals": True, "row_limit": 1000, "row_offset": 0},
+            ],
+            "form_data": {
+                "server_pagination": True,
+                "server_page_length": 25,
+                "row_limit": 1000,
+            },
+            "result_format": "json",
+            "result_type": "full",
+        }
+    )
+
+    payload: dict[str, Any] = report_state._get_chart_data_request_payload(
+        result_format
+    )
+
+    assert len(payload["queries"]) == 1
+    assert payload["queries"][0]["post_processing"] == [contribution]
 
 
 def test_get_chart_data_request_payload_preserves_non_paginated_queries(
@@ -6371,6 +6439,105 @@ def test_embedded_data_keeps_get_fallback_without_saved_context(
     post.assert_not_called()
 
 
+REALISTIC_NATIVE_FILTERS: list[dict[str, Any]] = [
+    {
+        "nativeFilterId": "NATIVE_FILTER-text",
+        "filterType": "filter_select",
+        "columnName": "region",
+        "filterValues": ["North America", "Smith, Jones & Co", 'O\'Brien "Ltd"'],
+    },
+    {
+        "nativeFilterId": "NATIVE_FILTER-range",
+        "filterType": "filter_range",
+        "columnName": "revenue",
+        "filterValues": [100, 2500],
+    },
+    {
+        "nativeFilterId": "NATIVE_FILTER-time",
+        "filterType": "filter_time",
+        "columnName": "",
+        "filterValues": ["2024-01-01 : 2024-06-30"],
+    },
+]
+
+
+def _dashboard_cta_state(
+    mocker: MockerFixture,
+    dashboard_extra: dict[str, Any] | None,
+    report_type: ReportScheduleType = ReportScheduleType.REPORT,
+) -> BaseReportState:
+    """Build a state around a real ReportSchedule so native filters are real."""
+    schedule = ReportSchedule()
+    schedule.type = report_type
+    schedule.name = "CTA report"
+    schedule.chart = None
+    schedule.chart_id = None
+    schedule.dashboard_id = 123
+    schedule.dashboard = mocker.MagicMock()
+    schedule.dashboard.id = 123
+    schedule.dashboard.uuid = UUID("11111111-1111-1111-1111-111111111111")
+    schedule.force_screenshot = False
+    schedule.report_format = ReportDataFormat.PNG
+    schedule.include_cta = True
+    schedule.extra = (
+        {"dashboard": dashboard_extra} if dashboard_extra else {}  # type: ignore[typeddict-item]
+    )
+    return BaseReportState(schedule, datetime(2021, 1, 1), uuid4())
+
+
+def _expected_native_filters(state: BaseReportState) -> str:
+    params, _ = state._report_schedule.get_native_filters_params()
+    return params
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_includes_native_filters(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker,
+        {"anchor": "TAB-1", "nativeFilters": REALISTIC_NATIVE_FILTERS},
+    )
+
+    url = state._get_url(user_friendly=True)
+
+    assert "dashboard/p/key1/" in url
+    permalink_state = mock_permalink_cls.call_args.kwargs["state"]
+    assert permalink_state["anchor"] == "TAB-1"
+    assert permalink_state["urlParams"] == [
+        ["native_filters", _expected_native_filters(state)]
+    ]
+    assert permalink_state["urlParams"][0][1] != "()"
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_json_list_anchor_uses_first_tab(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.side_effect = ["key1", "key2"]
+    state = _dashboard_cta_state(
+        mocker,
+        {
+            "anchor": json.dumps(["TAB-1", "TAB-2"]),
+            "nativeFilters": REALISTIC_NATIVE_FILTERS,
+        },
+    )
+
+    url = state._get_url(user_friendly=True)
+
+    assert "dashboard/p/key1/" in url
+    first_state = mock_permalink_cls.call_args_list[0].kwargs["state"]
+    assert first_state["anchor"] == "TAB-1"
+    assert first_state["urlParams"] == [
+        ["native_filters", _expected_native_filters(state)]
+    ]
+
+
 @pytest.fixture(name="resolvable_executor")
 def _resolvable_executor(mocker: MockerFixture) -> None:
     """Resolve a valid executor so permalink-building tests need no user context."""
@@ -6410,6 +6577,121 @@ def _make_tabbed_filter_schedule(mocker: MockerFixture) -> Any:
         [],
     )
     return schedule
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_bare_anchor(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker,
+        {"anchor": "TAB-9", "nativeFilters": REALISTIC_NATIVE_FILTERS},
+    )
+
+    state._get_url(user_friendly=True)
+
+    permalink_state = mock_permalink_cls.call_args.kwargs["state"]
+    assert permalink_state["anchor"] == "TAB-9"
+    assert permalink_state["urlParams"][-1][0] == "native_filters"
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_filters_without_anchor(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker, {"anchor": "", "nativeFilters": REALISTIC_NATIVE_FILTERS}
+    )
+
+    url = state._get_url(user_friendly=True)
+
+    assert "dashboard/p/key1/" in url
+    permalink_state = mock_permalink_cls.call_args.kwargs["state"]
+    assert permalink_state["urlParams"] == [
+        ["native_filters", _expected_native_filters(state)]
+    ]
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_preserves_url_params(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker,
+        {
+            "anchor": "TAB-1",
+            "urlParams": [["standalone", "true"]],
+            "nativeFilters": REALISTIC_NATIVE_FILTERS,
+        },
+    )
+
+    state._get_url(user_friendly=True)
+
+    permalink_state = mock_permalink_cls.call_args.kwargs["state"]
+    assert permalink_state["urlParams"] == [
+        ["standalone", "true"],
+        ["native_filters", _expected_native_filters(state)],
+    ]
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=False)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_flag_off_includes_native_filters(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker, {"anchor": "TAB-1", "nativeFilters": REALISTIC_NATIVE_FILTERS}
+    )
+
+    url = state._get_url(user_friendly=True)
+
+    assert "dashboard/p/key1/" in url
+    permalink_state = mock_permalink_cls.call_args.kwargs["state"]
+    assert permalink_state["urlParams"] == [
+        ["native_filters", _expected_native_filters(state)]
+    ]
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+def test_get_url_user_friendly_empty_state_returns_plain_url(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    state = _dashboard_cta_state(mocker, None)
+
+    url = state._get_url(user_friendly=True)
+
+    assert "/dashboard/11111111-1111-1111-1111-111111111111" in url
+    mock_permalink_cls.assert_not_called()
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+def test_get_url_attachment_free_alert_keeps_bare_dashboard_link(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    state = _dashboard_cta_state(
+        mocker,
+        {"anchor": "TAB-1", "nativeFilters": REALISTIC_NATIVE_FILTERS},
+        report_type=ReportScheduleType.ALERT,
+    )
+    state._report_schedule.report_format = ReportDataFormat.NONE
+
+    url = state._get_url(user_friendly=True)
+
+    assert "/dashboard/11111111-1111-1111-1111-111111111111" in url
+    mock_permalink_cls.assert_not_called()
 
 
 @patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
@@ -6472,6 +6754,138 @@ def test_get_failure_notification_url_missing_executor_falls_back_to_plain(
     with override_user(None):
         assert state._get_failure_notification_url() == "http://plain/dashboard/1/"
     plain.assert_called_once_with(user_friendly=True)
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_notification_content_url_is_filtered_permalink(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker, {"anchor": "TAB-1", "nativeFilters": REALISTIC_NATIVE_FILTERS}
+    )
+    state._report_schedule.report_format = ReportDataFormat.TEXT
+    state._report_schedule.type = ReportScheduleType.REPORT
+    mocker.patch.object(state, "_attachments_enabled", return_value=False)
+    mocker.patch.object(state, "_get_log_data", return_value={})
+    mocker.patch.object(state, "_get_screenshots", return_value=[])
+
+    content = state._get_notification_content()
+
+    assert content.url is not None
+    assert "dashboard/p/key1/" in content.url
+    permalink_state = mock_permalink_cls.call_args.kwargs["state"]
+    assert permalink_state["urlParams"] == [
+        ["native_filters", _expected_native_filters(state)]
+    ]
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_and_get_dashboard_urls_do_not_duplicate_warnings(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    state = _dashboard_cta_state(
+        mocker,
+        {
+            "anchor": "TAB-1",
+            "nativeFilters": [
+                *REALISTIC_NATIVE_FILTERS,
+                {"nativeFilterId": "NATIVE_FILTER-bad"},
+            ],
+        },
+    )
+
+    state._get_url(user_friendly=True)
+    state.get_dashboard_urls()
+
+    assert len(state._execution_warnings) == 1
+    assert "NATIVE_FILTER-bad" in state._execution_warnings[0]
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+def test_failure_notification_url_falls_back_when_dashboard_inaccessible(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    state = _dashboard_cta_state(mocker, None)
+    state._report_schedule.report_format = ReportDataFormat.PNG
+    mocker.patch.object(
+        state,
+        "_raise_for_executor_dashboard_access",
+        side_effect=ReportScheduleExecutorAccessDeniedError(
+            "dashboard", "someone", "denied"
+        ),
+    )
+
+    url = state._get_failure_notification_url()
+
+    assert "/dashboard/11111111-1111-1111-1111-111111111111" in url
+    mock_permalink_cls.assert_not_called()
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+def test_get_url_user_friendly_empty_anchor_list_falls_back_to_plain_url(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    state = _dashboard_cta_state(
+        mocker,
+        {"anchor": "[]", "nativeFilters": REALISTIC_NATIVE_FILTERS},
+    )
+
+    url = state._get_url(user_friendly=True)
+    failure_url = state._get_failure_notification_url()
+
+    assert "/dashboard/11111111-1111-1111-1111-111111111111" in url
+    assert "/dashboard/11111111-1111-1111-1111-111111111111" in failure_url
+    mock_permalink_cls.assert_not_called()
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=True)
+@pytest.mark.usefixtures("resolvable_executor")
+def test_get_url_user_friendly_permalink_uses_user_friendly_host(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    mock_permalink_cls.return_value.run.return_value = "key1"
+    mocker.patch.dict(
+        app.config,
+        {
+            "WEBDRIVER_BASEURL": "http://internal:8088/",
+            "WEBDRIVER_BASEURL_USER_FRIENDLY": "https://superset.example.com/",
+        },
+    )
+    state = _dashboard_cta_state(
+        mocker, {"anchor": "TAB-1", "nativeFilters": REALISTIC_NATIVE_FILTERS}
+    )
+
+    assert state._get_url(user_friendly=True).startswith(
+        "https://superset.example.com/dashboard/p/key1/"
+    )
+
+
+@patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
+@with_feature_flags(ALERT_REPORT_TABS=False)
+def test_failure_notification_url_falls_back_when_permalink_fails(
+    mock_permalink_cls, mocker: MockerFixture, app
+) -> None:
+    from superset.dashboards.permalink.exceptions import (
+        DashboardPermalinkCreateFailedError,
+    )
+
+    mock_permalink_cls.return_value.run.side_effect = (
+        DashboardPermalinkCreateFailedError()
+    )
+    state = _dashboard_cta_state(mocker, {"nativeFilters": REALISTIC_NATIVE_FILTERS})
+
+    url = state._get_failure_notification_url()
+
+    assert "/dashboard/11111111-1111-1111-1111-111111111111" in url
 
 
 @patch("superset.commands.report.execute.CreateDashboardPermalinkCommand")
