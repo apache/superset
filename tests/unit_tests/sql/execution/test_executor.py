@@ -353,7 +353,10 @@ def test_build_statement_blocks_tolerates_unparseable_mutator_output(
     )
     parsed_script = SQLScript("SELECT 1 AS n", engine=database.db_engine_spec.engine)
 
-    mocker.patch.dict(current_app.config, {"MUTATE_AFTER_SPLIT": True})
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": True, "SQL_QUERY_MUTATOR": lambda sql, **_: sql},
+    )
     mocker.patch.object(database.db_engine_spec, "run_multiple_statements_as_one", True)
     mocker.patch.object(
         executor,
@@ -365,6 +368,37 @@ def test_build_statement_blocks_tolerates_unparseable_mutator_output(
         parsed_script, database.db_engine_spec, database
     )
     assert blocks
+
+
+def test_build_statement_blocks_rejects_unparseable_joined_block_without_mutator(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """With no mutator, a joined block is our own text and must re-parse."""
+    from superset.exceptions import SupersetParseError
+    from superset.sql.execution import executor
+
+    database = Database(
+        database_name="pg_no_dml_joined_no_mutator",
+        sqlalchemy_uri="postgresql://localhost/test",
+        allow_dml=False,
+    )
+    parsed_script = SQLScript("SELECT 1 AS n", engine=database.db_engine_spec.engine)
+
+    mocker.patch.dict(
+        current_app.config, {"MUTATE_AFTER_SPLIT": True, "SQL_QUERY_MUTATOR": None}
+    )
+    mocker.patch.object(database.db_engine_spec, "run_multiple_statements_as_one", True)
+    mocker.patch.object(
+        executor,
+        "SQLScript",
+        side_effect=SupersetParseError("SELECT 1 AS n"),
+    )
+
+    with pytest.raises(SupersetParseError):
+        executor.build_statement_blocks(
+            parsed_script, database.db_engine_spec, database
+        )
 
 
 def test_build_statement_blocks_allows_benign_regenerated_sql(

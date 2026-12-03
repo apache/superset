@@ -28,7 +28,7 @@ assists people when migrating to a new version.
   regenerated statement text that is actually sent to the engine against the
   statement-type policy, in addition to the up-front check on the parsed query.
   As a result, a `SQL_QUERY_MUTATOR` that introduces a data-modifying statement
-  will cause those queries to be rejected on such databases. With
+  can cause those queries to be rejected on such databases. With
   `MUTATE_AFTER_SPLIT=False` the mutator sees the whole query, so a mutator that
   adds a data-modifying statement there will cause every query on a DML-disabled
   database to be rejected. This is operator configuration; adjust the mutator if
