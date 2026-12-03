@@ -1023,6 +1023,44 @@ def test_warm_up_time_grain_omits_dormant_semantic_table_grain(
     assert temporal["extras"] == {"time_grain_sqla": "P1M"}
 
 
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_warm_up_time_grain_omits_dormant_grain_without_columns_or_lookup(
+    viz_type: str,
+) -> None:
+    """``[].every(...)`` is true, so a query without columns loses a dormant grain
+    even when the chart has no temporal columns lookup. A query with columns
+    keeps it, as no column is known to be non-temporal."""
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "semantic_view"},
+        "form_data": {"viz_type": viz_type, "query_mode": "aggregate"},
+        "queries": [{"columns": []}, {"columns": ["gender"]}],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", viz_type=viz_type)
+
+    empty, with_columns = query_context["queries"]
+    assert empty.get("extras", {}) == {}
+    assert with_columns["extras"] == {"time_grain_sqla": "P1M"}
+
+
+def test_warm_up_time_grain_keeps_tree_table_grain_on_semantic_views() -> None:
+    """A Table V2 in tree mode uses ``TreeTable/buildQuery``, which never runs
+    ``omitDormantTimeGrain``, so it keeps the dashboard grain."""
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "semantic_view"},
+        "form_data": {
+            "viz_type": "ag-grid-table",
+            "query_mode": "tree",
+            "temporal_columns_lookup": {"gender": False},
+        },
+        "queries": [{"columns": ["gender"]}],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", viz_type="ag-grid-table")
+
+    assert query_context["queries"][0]["extras"] == {"time_grain_sqla": "P1M"}
+
+
 def test_warm_up_time_grain_keeps_table_grain_outside_semantic_views() -> None:
     """``omitDormantTimeGrain`` only runs on semantic views."""
     query_context: dict[str, Any] = {

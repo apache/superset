@@ -517,6 +517,7 @@ def _omits_dormant_time_grain(
     datasource = query_context.get("datasource")
     if (
         viz_type not in DORMANT_GRAIN_TABLE_VIZ_TYPES
+        or _is_tree_table(form_data, viz_type)
         or not isinstance(datasource, Mapping)
         or datasource.get("type") != "semantic_view"
         or _table_query_mode(form_data) != "aggregate"
@@ -525,15 +526,15 @@ def _omits_dormant_time_grain(
         or query.get("is_timeseries")
     ):
         return False
+    # A missing lookup is treated as empty: no column is known to be
+    # non-temporal, but a query without columns still loses the grain, as
+    # ``[].every(...)`` does in ``omitDormantTimeGrain``.
     lookup = form_data.get("temporal_columns_lookup")
+    if not isinstance(lookup, Mapping):
+        lookup = {}
     columns = query.get("columns")
-    return (
-        isinstance(columns, list)
-        and isinstance(lookup, Mapping)
-        and all(
-            isinstance(column, str) and lookup.get(column) is False
-            for column in columns
-        )
+    return isinstance(columns, list) and all(
+        isinstance(column, str) and lookup.get(column) is False for column in columns
     )
 
 
