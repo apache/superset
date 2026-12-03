@@ -21,7 +21,10 @@ import {
   DatasourceType,
   ensureIsArray,
   getMetricLabel,
+  isPhysicalColumn,
+  QueryFormColumn,
   QueryFormMetric,
+  QueryMode,
 } from '@superset-ui/core';
 
 /**
@@ -55,21 +58,30 @@ type FormDataLike = Record<string, unknown> | null | undefined;
 
 /**
  * Config for a Sort by control whose chart keeps its metrics in `controlNames`.
- * The same names rebuild the control when one of them changes.
+ * The same names, plus the Table charts' query mode (which decides whether the
+ * sort is shown), rebuild the control when one of them changes.
  */
 export const sortBySelectedMetrics = (controlNames: string[]) => ({
   selectedMetricControls: controlNames,
-  validationDependencies: controlNames,
+  validationDependencies: [...controlNames, 'query_mode'],
 });
 
 export const isSemanticViewDatasource = (
   datasource: { type?: string } | null | undefined,
 ) => datasource?.type === DatasourceType.SemanticView;
 
-const metricLabels = (value: unknown) =>
-  ensureIsArray(value as QueryFormMetric | QueryFormMetric[] | null)
-    .filter(metric => metric != null && metric !== '')
-    .map(metric => getMetricLabel(metric));
+// Saved metrics are names; anything else must carry a usable label.
+const metricLabels = (value: unknown): string[] =>
+  ensureIsArray(value as QueryFormMetric | QueryFormMetric[] | null).flatMap(
+    metric => {
+      if (typeof metric === 'string') return metric ? [metric] : [];
+      try {
+        return metric ? [getMetricLabel(metric)] : [];
+      } catch {
+        return [];
+      }
+    },
+  );
 
 /** Labels of the metrics the chart queries, read from `controlNames`. */
 export function getSelectedMetricLabels(
@@ -96,8 +108,12 @@ export function getSemanticSortMetricErrors(
   formData: FormDataLike,
   controlNames: string[] = DEFAULT_SELECTED_METRIC_CONTROLS,
 ): string[] {
-  const queryMode = formData?.query_mode;
-  if (queryMode && queryMode !== 'aggregate') return [];
+  // Same inference as the Table charts: no explicit mode plus raw columns
+  // means raw records.
+  const queryMode =
+    formData?.query_mode ??
+    (ensureIsArray(formData?.all_columns).length > 0 ? QueryMode.Raw : null);
+  if (queryMode && queryMode !== QueryMode.Aggregate) return [];
   const label = sortMetricLabel(value);
   return label === undefined ||
     getSelectedMetricLabels(formData, controlNames).includes(label)
@@ -129,18 +145,21 @@ export function getSortControlsToClear({
   nextFormData: FormDataLike;
 }): string[] {
   if (!isSemanticViewDatasource(datasource)) return [];
+  const dependants = Object.entries(controls).filter(
+    ([name, control]) =>
+      name !== changedControl &&
+      control?.selectedMetricControls?.includes(changedControl),
+  );
+  if (dependants.length === 0) return [];
   const stillSelected = new Set(metricLabels(nextFormData?.[changedControl]));
   const removed = metricLabels(previousFormData?.[changedControl]).filter(
     label => !stillSelected.has(label),
   );
   if (removed.length === 0) return [];
 
-  return Object.entries(controls)
-    .filter(([name, control]) => {
-      const sources = control?.selectedMetricControls;
-      if (name === changedControl || !sources?.includes(changedControl)) {
-        return false;
-      }
+  return dependants
+    .filter(([, control]) => {
+      const sources = control?.selectedMetricControls ?? [];
       const label = sortMetricLabel(control?.value);
       return (
         label !== undefined &&
@@ -149,4 +168,25 @@ export function getSortControlsToClear({
       );
     })
     .map(([name]) => name);
+}
+
+/**
+ * Raw-records "Ordering" choices on a semantic view: ascending and descending
+ * for each selected column, since a provider can only order by columns in the
+ * query. Pair it with `rerender: ['order_by_cols']` on the columns control.
+ */
+export function semanticViewOrderByChoices(
+  allColumns: unknown,
+): [string, string][] {
+  const selectedColumns = [
+    ...new Set(
+      ensureIsArray(allColumns as QueryFormColumn[] | null | undefined).filter(
+        isPhysicalColumn,
+      ),
+    ),
+  ];
+  return selectedColumns.flatMap(column => [
+    [JSON.stringify([column, true]), `${column} ${t('[asc]')}`],
+    [JSON.stringify([column, false]), `${column} ${t('[desc]')}`],
+  ]);
 }

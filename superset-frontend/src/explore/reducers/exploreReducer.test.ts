@@ -810,7 +810,7 @@ function sortByState(
   } as ExploreState;
 }
 
-const removeMetric = (state: ExploreState, metrics: string[]) =>
+const setChartMetrics = (state: ExploreState, metrics: string[]) =>
   exploreReducer(
     state,
     setControlValue('metrics', metrics) as Parameters<typeof exploreReducer>[1],
@@ -822,7 +822,7 @@ test('removing the sorted metric from a semantic-view chart clears Sort by', () 
     timeseries_limit_metric: 'orders',
   });
 
-  const after = removeMetric(state, ['large_orders']);
+  const after = setChartMetrics(state, ['large_orders']);
 
   expect(after.form_data.timeseries_limit_metric).toBeNull();
   expect(after.controls.timeseries_limit_metric.value).toBeNull();
@@ -843,7 +843,7 @@ test('Sort by stays when the removed metric is still on the chart elsewhere', ()
     timeseries_limit_metric: 'orders',
   });
 
-  const after = removeMetric(state, ['large_orders']);
+  const after = setChartMetrics(state, ['large_orders']);
 
   expect(after.form_data.timeseries_limit_metric).toBe('orders');
   expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
@@ -855,7 +855,7 @@ test('Sort by stays when a different metric is removed', () => {
     timeseries_limit_metric: 'orders',
   });
 
-  const after = removeMetric(state, ['orders']);
+  const after = setChartMetrics(state, ['orders']);
 
   expect(after.form_data.timeseries_limit_metric).toBe('orders');
 });
@@ -872,7 +872,7 @@ test('a saved semantic-view sort by a metric not on the chart is flagged and kep
   ]);
 
   // Editing an unrelated metric does not rewrite the stale sort either.
-  const after = removeMetric(state, ['large_orders']);
+  const after = setChartMetrics(state, ['large_orders']);
   expect(after.form_data.timeseries_limit_metric).toBe('orders');
   expect(after.controls.timeseries_limit_metric.validationErrors).toHaveLength(
     1,
@@ -885,9 +885,42 @@ test('removing the sorted metric on a dataset keeps Sort by', () => {
     timeseries_limit_metric: 'orders',
   });
 
-  const after = removeMetric(state, ['large_orders']);
+  const after = setChartMetrics(state, ['large_orders']);
 
   expect(after.form_data.timeseries_limit_metric).toBe('orders');
   expect(after.controls.timeseries_limit_metric.value).toBe('orders');
   expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});
+
+test('changing a simple filter on a semantic-view chart leaves Sort by alone', () => {
+  // A simple ad hoc filter is not a metric: reading it as one used to throw.
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['orders'],
+    timeseries_limit_metric: 'orders',
+    adhoc_filters: [
+      {
+        expressionType: 'SIMPLE',
+        subject: 'customer',
+        operator: '==',
+        comparator: 'a',
+        clause: 'WHERE',
+      },
+    ],
+  });
+
+  const after = exploreReducer(
+    state,
+    setControlValue('adhoc_filters', []) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(after.form_data.adhoc_filters).toEqual([]);
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+});
+
+test('a Sort by error appears when a table switches back to aggregate mode', () => {
+  expect(
+    sharedControls.timeseries_limit_metric.validationDependencies,
+  ).toContain('query_mode');
 });

@@ -289,11 +289,16 @@ export class StandardizedFormData {
       };
     }
 
-    // refresh validator message
+    // refresh validator message against the target chart's form data, so a
+    // control that reads other controls' values sees the new chart's values
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rv.controlsState = getControlsState(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      { ...exploreState, controls: rv.controlsState } as any,
+      {
+        ...exploreState,
+        controls: rv.controlsState,
+        form_data: rv.formData,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rv.formData as any,
     );

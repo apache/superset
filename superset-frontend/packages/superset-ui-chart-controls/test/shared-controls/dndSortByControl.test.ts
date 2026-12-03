@@ -119,7 +119,12 @@ test('a chart can name the controls that hold its metrics', () => {
   );
 
   expect(savedMetricNames(props)).toEqual(['orders', 'revenue']);
-  expect(bubbleSort.validationDependencies).toEqual(['x', 'y', 'size']);
+  expect(bubbleSort.validationDependencies).toEqual([
+    'x',
+    'y',
+    'size',
+    'query_mode',
+  ]);
 });
 
 test('the default sort control is rebuilt when the chart metrics change', () => {
@@ -127,6 +132,7 @@ test('the default sort control is rebuilt when the chart metrics change', () => 
     'metrics',
     'metric',
     'percent_metrics',
+    'query_mode',
   ]);
 });
 
@@ -170,6 +176,16 @@ test('a raw-records table ignores the hidden aggregate sort', () => {
   const props = mapState(
     semanticView,
     { query_mode: 'raw', metrics: ['large_orders'] },
+    'orders',
+  );
+
+  expect(props.externalValidationErrors).toEqual([]);
+});
+
+test('a table with raw columns and no query mode counts as raw records', () => {
+  const props = mapState(
+    semanticView,
+    { all_columns: ['customer'], metrics: ['large_orders'] },
     'orders',
   );
 

@@ -48,6 +48,7 @@ import {
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
+  semanticViewOrderByChoices,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -457,29 +458,11 @@ const config: ControlPanelConfig = {
               multi: true,
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
-                // A semantic view can only order by columns in the query, so
-                // offer the selected columns (as the Table chart does).
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  const selectedColumns = [
-                    ...new Set(
-                      ensureIsArray(
-                        controls?.all_columns?.value as
-                          | QueryFormColumn[]
-                          | undefined,
-                      ).filter(isPhysicalColumn),
-                    ),
-                  ];
                   return {
-                    choices: selectedColumns.flatMap(column => [
-                      [
-                        JSON.stringify([column, true]),
-                        `${column} ${t('[asc]')}`,
-                      ],
-                      [
-                        JSON.stringify([column, false]),
-                        `${column} ${t('[desc]')}`,
-                      ],
-                    ]),
+                    choices: semanticViewOrderByChoices(
+                      controls?.all_columns?.value,
+                    ),
                   };
                 }
                 return {

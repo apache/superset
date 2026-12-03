@@ -27,6 +27,7 @@ import { DatasourceType } from '@superset-ui/core';
 import { findControlItem } from './getControlConfig';
 // Reached through the plugins' source, as in `exploreReducer.test.ts`.
 import agGridControlPanel from '../../../plugins/plugin-chart-ag-grid-table/src/controlPanel';
+import handlebarsControlPanel from '../../../plugins/plugin-chart-handlebars/src/plugin/controlPanel';
 import bubbleControlPanel from '../../../plugins/plugin-chart-echarts/src/Bubble/controlPanel';
 import butterflyControlPanel from '../../../plugins/plugin-chart-echarts/src/Butterfly/controlPanel';
 import mixedControlPanel from '../../../plugins/plugin-chart-echarts/src/MixedTimeseries/controlPanel';
@@ -121,6 +122,13 @@ test.each([
     expected: ['m1', 'm2'],
   },
   {
+    chart: 'Handlebars',
+    panel: handlebarsControlPanel,
+    control: 'timeseries_limit_metric',
+    formData: { metrics: ['m1'], percent_metrics: ['m2'] },
+    expected: ['m1'],
+  },
+  {
     chart: 'AG Grid Table',
     panel: agGridControlPanel,
     control: 'timeseries_limit_metric',
@@ -144,19 +152,25 @@ test.each([
   },
 );
 
-test('AG Grid raw Ordering offers only the selected columns on a semantic view', () => {
-  const config = controlConfig(agGridControlPanel, 'order_by_cols');
-  const controls = { all_columns: { value: ['customer', 'region'] } };
+test.each([
+  ['AG Grid Table', agGridControlPanel],
+  ['Handlebars', handlebarsControlPanel],
+])(
+  '%s raw Ordering offers only the selected columns on a semantic view',
+  (_, panel) => {
+    const config = controlConfig(panel, 'order_by_cols');
+    const controls = { all_columns: { value: ['customer', 'region'] } };
 
-  expect(
-    mapState(config, DatasourceType.SemanticView, {}, controls).choices,
-  ).toEqual([
-    ['["customer",true]', 'customer [asc]'],
-    ['["customer",false]', 'customer [desc]'],
-    ['["region",true]', 'region [asc]'],
-    ['["region",false]', 'region [desc]'],
-  ]);
-});
+    expect(
+      mapState(config, DatasourceType.SemanticView, {}, controls).choices,
+    ).toEqual([
+      ['["customer",true]', 'customer [asc]'],
+      ['["customer",false]', 'customer [desc]'],
+      ['["region",true]', 'region [asc]'],
+      ['["region",false]', 'region [desc]'],
+    ]);
+  },
+);
 
 test('AG Grid raw Ordering on a dataset still offers every column', () => {
   const config = controlConfig(agGridControlPanel, 'order_by_cols');
@@ -167,8 +181,11 @@ test('AG Grid raw Ordering on a dataset still offers every column', () => {
   );
 });
 
-test('AG Grid columns refresh the raw Ordering choices', () => {
-  expect(controlConfig(agGridControlPanel, 'all_columns').rerender).toContain(
+test.each([
+  ['AG Grid Table', agGridControlPanel],
+  ['Handlebars', handlebarsControlPanel],
+])('%s columns refresh the raw Ordering choices', (_, panel) => {
+  expect(controlConfig(panel, 'all_columns').rerender).toContain(
     'order_by_cols',
   );
 });
