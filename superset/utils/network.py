@@ -19,6 +19,7 @@ import os
 import platform
 import socket
 import subprocess
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from threading import BoundedSemaphore, Lock
@@ -294,23 +295,30 @@ def _resolve_addresses(
     global _RESOLVER  # pylint: disable=global-statement
     if timeout <= 0:
         raise TimeoutError
-    with _RESOLVER_LOCK:
-        slots: BoundedSemaphore = _RESOLVER_SLOTS
-        if not slots.acquire(blocking=False):
+    deadline: float = time.monotonic() + timeout
+    slots: BoundedSemaphore = _RESOLVER_SLOTS
+    # A full pool means slow, not unreachable: wait for a slot, but only for the
+    # caller's own time. Waiting happens outside the lock so waiters never block
+    # submissions, and the slot count still bounds queued plus running lookups.
+    if not slots.acquire(timeout=timeout):
+        raise TimeoutError("Provider DNS capacity exhausted")
+    try:
+        remaining: float = deadline - time.monotonic()
+        if remaining <= 0:
             raise TimeoutError("Provider DNS capacity exhausted")
-        try:
+        with _RESOLVER_LOCK:
             if _RESOLVER is None:
                 _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
             lookup: Future[Any] = _RESOLVER.submit(
                 socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM
             )
-        except BaseException:
-            slots.release()
-            raise
+    except BaseException:
+        slots.release()
+        raise
     # Never cancel timed-out submissions: cancellation leaves the work item queued.
     # Only worker completion returns capacity, including queued and running work.
     lookup.add_done_callback(lambda _: slots.release())
-    answers: Any = lookup.result(timeout=timeout)
+    answers: Any = lookup.result(timeout=remaining)
     addresses: list[str] = list(dict.fromkeys(str(info[4][0]) for info in answers))
     if not addresses:
         raise OSError("No destination address")

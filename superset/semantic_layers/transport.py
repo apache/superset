@@ -263,6 +263,7 @@ class HostProviderTransport(ProviderTransport):
             return exc
         pending: list[BaseException] = [exc]
         seen: set[int] = set()
+        timed_out: bool = False
         while pending:
             cause: BaseException = pending.pop()
             if id(cause) in seen:
@@ -270,15 +271,21 @@ class HostProviderTransport(ProviderTransport):
             seen.add(id(cause))
             if isinstance(cause, NonPublicAddressError):
                 return ProviderRequestError(Failure.REFUSED)
+            # urllib3 and Requests wrap errors raised while connecting, e.g. a
+            # resolver that ran out of time, so look through the wrappers.
+            timed_out = timed_out or isinstance(cause, TimeoutError)
             pending.extend(
                 item
                 for item in (
                     *cause.args,
                     cause.__cause__,
+                    None if cause.__suppress_context__ else cause.__context__,
                     getattr(cause, "reason", None),
                 )
                 if isinstance(item, BaseException)
             )
+        if timed_out:
+            return ProviderRequestError(Failure.TIMEOUT)
         return ProviderRequestError(
             Failure.INVALID_URL if isinstance(exc, ValueError) else Failure.UNREACHABLE
         )
