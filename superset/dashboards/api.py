@@ -750,6 +750,37 @@ class DashboardRestApi(
             current_app.config["VERSION_SHA"],
         )
 
+    @staticmethod
+    def _dump_dashboard_retrying(
+        schema: DashboardGetResponseSchema, dash: Dashboard
+    ) -> dict[str, Any]:
+        """
+        Dump a dashboard through its response schema, retrying once on a
+        transient SQLAlchemy race.
+
+        Dumping the schema lazily loads several relationships (owners,
+        roles, slices, tables, ...). That lazy loading dispatches through
+        SQLAlchemy's class-level event-listener collections, which are plain
+        ``deque`` objects. If another thread concurrently registers or
+        removes a mapper/event listener (e.g. a different request doing its
+        own first-time lazy import/setup) while this thread iterates one of
+        those deques, SQLAlchemy raises ``RuntimeError: deque mutated during
+        iteration``. This is a known transient race inherent to SQLAlchemy's
+        event dispatch under a threaded app server, not a data issue, so a
+        single retry is safe and clears it.
+        """
+        try:
+            return schema.dump(dash)
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "DashboardRestApi.get: retrying schema.dump after a transient "
+                "'deque mutated during iteration' race",
+                exc_info=True,
+            )
+            return schema.dump(dash)
+
     @expose("/<id_or_slug>", methods=("GET",))
     @protect()
     @safe
@@ -817,7 +848,7 @@ class DashboardRestApi(
         else:
             schema = self.dashboard_get_response_schema
 
-        result = schema.dump(dash)
+        result = self._dump_dashboard_retrying(schema, dash)
         if json_metadata := result.get("json_metadata"):
             # The stored scope caches (``chartsInScope``, ``tabsInScope``,
             # ``chart_configuration``) go stale as soon as the layout changes;
