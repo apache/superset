@@ -156,6 +156,50 @@ test('opening a parent shows a loading area, then its detail and children from o
   gridErrors.mockRestore();
 });
 
+test('a batch with no children for any parent warns about the link column; a parent beside one with children does not', async () => {
+  fetchMock.post(
+    CHART_DATA_ENDPOINT,
+    async ({ options }) => {
+      const body = JSON.parse(options.body as string) as ChildBody;
+      return {
+        result: body.queries.map(() => ({
+          data: [],
+          colnames: [],
+          coltypes: [],
+        })),
+      };
+    },
+    { name: CHART_DATA_ENDPOINT },
+  );
+  const warning =
+    'None of the Sessions on this page has Steps. Check the "Linked to Session by" column of the Steps level.';
+  const sessions = { ...level, name_plural: 'Sessions' };
+  const view = render(
+    <TreeTableChart {...twoLevels({ levels: [sessions, stepLevel] })} />,
+  );
+  const [first] = await screen.findAllByRole('button', {
+    name: /^Expand (?!all\b)/,
+  });
+  await userEvent.click(first);
+  expect((await screen.findAllByText('No Steps')).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(warning)).toHaveLength(
+    screen.getAllByText('No Steps').length,
+  );
+  view.unmount();
+  fetchMock.removeRoutes({ names: [CHART_DATA_ENDPOINT] });
+  routeChildren();
+  const { container } = render(
+    <TreeTableChart {...twoLevels({ levels: [sessions, stepLevel] })} />,
+  );
+  await userEvent.click(
+    (await screen.findAllByRole('button', { name: /^Expand (?!all\b)/ }))[0],
+  );
+  await screen.findAllByText('Greeting');
+  await userEvent.click(parentButton(container, 1));
+  expect(await screen.findByText('No Steps')).toBeInTheDocument();
+  expect(screen.queryByText(warning)).not.toBeInTheDocument();
+});
+
 test('an open area takes its measured height and the next row starts under it', async () => {
   routeChildren();
   setObservedHeight(260);

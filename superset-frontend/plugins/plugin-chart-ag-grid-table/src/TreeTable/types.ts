@@ -111,6 +111,8 @@ export interface ChildrenEntry {
   colnames: string[];
   coltypes: GenericDataType[];
   more?: 'loading' | 'error';
+  /** No parent in the batch had a child, which suggests a wrong link column. */
+  noChildrenInBatch?: boolean;
 }
 
 export type ChildSort = [string, boolean] | undefined;

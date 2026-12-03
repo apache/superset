@@ -204,6 +204,33 @@ test('empty shows No {children}, with the name when no plural is set', () => {
   expect(screen.queryByRole('grid')).not.toBeInTheDocument();
 });
 
+test('empty in a batch where no parent has children warns about the link column', () => {
+  renderRow(
+    contextValue({
+      levels: [{ ...session, name_plural: 'Sessions' }, step],
+      entries: new Map([
+        ['["S1"]', { ...loaded, status: 'empty', noChildrenInBatch: true }],
+      ]),
+    }),
+  );
+  expect(screen.getByText('No Steps')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'None of the Sessions on this page has Steps. Check the "Linked to Session by" column of the Steps level.',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('a plain empty entry shows no link warning', () => {
+  renderRow(
+    contextValue({
+      entries: new Map([['["S1"]', { ...loaded, status: 'empty' }]]),
+    }),
+  );
+  expect(screen.getByText('No Steps')).toBeInTheDocument();
+  expect(screen.queryByText(/Linked to/)).not.toBeInTheDocument();
+});
+
 test('error shows the message and a Retry for that row', async () => {
   const retry = jest.fn();
   renderRow(

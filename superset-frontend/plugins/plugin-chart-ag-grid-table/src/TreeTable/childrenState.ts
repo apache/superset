@@ -78,6 +78,11 @@ export function toEntries(
     if (key !== undefined) totals.set(key, Number(row[label] ?? 0));
   });
   const countsCut = countRows.length >= countsRowLimit(levels, request);
+  const noChildrenInBatch =
+    request.paths.length > 1 &&
+    countRows.length === 0 &&
+    groups.size === 0 &&
+    !countsCut;
   const ambiguous: string[][] = [];
   const colnames = rowsResult?.colnames ?? [];
   const coltypes = rowsResult?.coltypes ?? [];
@@ -108,6 +113,7 @@ export function toEntries(
       total,
       colnames,
       coltypes,
+      ...(noChildrenInBatch && { noChildrenInBatch }),
     });
   });
   return Object.assign(entries, { ambiguous });

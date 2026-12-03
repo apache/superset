@@ -229,6 +229,18 @@ function ExpandedArea({
       entry.inRange
         ? t('No %s in the selected range', childrenName)
         : t('No %s', childrenName),
+      '',
+      '',
+      entry.noChildrenInBatch
+        ? t(
+            'None of the %(parents)s on this page has %(children)s. Check the "Linked to %(parent)s by" column of the %(children)s level.',
+            {
+              parents: level?.name_plural || level?.name || '',
+              children: childrenName,
+              parent: level?.name || '',
+            },
+          )
+        : '',
     ];
   else if (entry.status === 'error') text = ['', errorLine];
   else
@@ -289,7 +301,7 @@ function ExpandedArea({
     (live === 'live' || (live === 'landed' && landedText.current === textKey))
       ? 'polite'
       : 'off';
-  const [stateText, errorText, pendingText] = ready ? text : [];
+  const [stateText, errorText, pendingText, warningText] = ready ? text : [];
   let action = null;
   if (entry?.status === 'error' || retrying) {
     action = (
@@ -401,6 +413,11 @@ function ExpandedArea({
                   {pendingText ? (
                     <Typography.Text type="secondary">
                       {pendingText}
+                    </Typography.Text>
+                  ) : null}
+                  {warningText ? (
+                    <Typography.Text type="warning">
+                      {warningText}
                     </Typography.Text>
                   ) : null}
                 </Flex>

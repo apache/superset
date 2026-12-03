@@ -397,6 +397,40 @@ test('a single path with no children is empty: an empty answer is no cut', () =>
   expect(entries.get(JSON.stringify([SALES, PRIYA]))?.status).toBe('empty');
 });
 
+test('a batch where no parent has a child flags every empty entry', () => {
+  const entries = toEntries(
+    answer([], []),
+    { level: 1, paths: [['S1'], ['S2'], ['S3']] },
+    levelsWith(100),
+  );
+  ['S1', 'S2', 'S3'].forEach(id =>
+    expect(entries.get(one(id))).toMatchObject({
+      status: 'empty',
+      noChildrenInBatch: true,
+    }),
+  );
+});
+
+test('an empty parent beside one with children is a normal empty entry', () => {
+  const entries = toEntries(
+    answer(rowsOf('S1', 2), [['S1', 2]]),
+    { level: 1, paths: [['S1'], ['S2']] },
+    levelsWith(100),
+  );
+  expect(entries.get(one('S2'))?.status).toBe('empty');
+  expect(entries.get(one('S2'))).not.toHaveProperty('noChildrenInBatch');
+});
+
+test('a single empty parent is not flagged: one parent proves nothing', () => {
+  const entries = toEntries(
+    answer([], []),
+    { level: 1, paths: [['S1']] },
+    levelsWith(100),
+  );
+  expect(entries.get(one('S1'))?.status).toBe('empty');
+  expect(entries.get(one('S1'))).not.toHaveProperty('noChildrenInBatch');
+});
+
 test('short rows across many paths need repair, never a false empty', () => {
   const paths = Array.from({ length: 1097 }, (_, index) => [
     ['Voice', 'Chat', 'Email'][index % 3],
