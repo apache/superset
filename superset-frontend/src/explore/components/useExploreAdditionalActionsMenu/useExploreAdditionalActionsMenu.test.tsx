@@ -103,7 +103,11 @@ const defaultProps = {
   setCurrentReportDeleting: jest.fn(),
 };
 
-type TestComponentProps = typeof defaultProps;
+type TestComponentProps = Omit<typeof defaultProps, 'latestQueryFormData'> & {
+  latestQueryFormData: typeof defaultProps.latestQueryFormData & {
+    query_mode?: string;
+  };
+};
 type HookParams = Parameters<typeof useExploreAdditionalActionsMenu>;
 
 const TestComponent = (props: TestComponentProps) => {
@@ -121,6 +125,32 @@ const TestComponent = (props: TestComponentProps) => {
 
   return <div>{menu}</div>;
 };
+
+test.each(['aggregate', 'raw', 'tree'])(
+  'Table V2 %s Export Current View availability',
+  async queryMode => {
+    render(
+      <TestComponent
+        {...defaultProps}
+        latestQueryFormData={{
+          datasource: '1__table',
+          viz_type: 'ag-grid-table',
+          query_mode: queryMode,
+        }}
+      />,
+      { useRedux: true },
+    );
+    expect(await screen.findByText('Data Export Options')).toBeInTheDocument();
+    await userEvent.hover(screen.getByText('Data Export Options'));
+    await screen.findByText('Export All Data');
+    if (queryMode === 'tree')
+      expect(screen.queryByText('Export Current View')).not.toBeInTheDocument();
+    else
+      expect(
+        await screen.findByText('Export Current View'),
+      ).toBeInTheDocument();
+  },
+);
 
 test('View query uses the saved Explore chart when form data omits slice_id', async () => {
   const request = '-- SQL\nSELECT saved_explore_chart';
@@ -519,4 +549,78 @@ test('Export All Data JPEG screenshot passes addWarningToast to downloadAsImage'
     undefined,
     mockAddWarningToast,
   );
+});
+
+test('A Big Number chart keeps only the image exports in Data Export Options', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'big_number_total',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: { explore: { can_export_image: true } },
+    },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export All Data'));
+  expect(
+    await screen.findByText('Export screenshot (jpeg)'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Export screenshot (png)')).toBeInTheDocument();
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to .JSON')).not.toBeInTheDocument();
+});
+
+test('A Big Number chart keeps only the image exports in Export Current View', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'big_number_total',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: { explore: { can_export_image: true } },
+    },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  expect(
+    await screen.findByText('Export screenshot (jpeg)'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Export screenshot (png)')).toBeInTheDocument();
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to .JSON')).not.toBeInTheDocument();
+});
+
+test('A Big Number with Trendline chart keeps its data exports', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'big_number',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: { explore: { can_export_image: true } },
+    },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export All Data'));
+  expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
 });

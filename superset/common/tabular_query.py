@@ -259,13 +259,26 @@ def validate_query_names(
             ),
         )
     )
+    filter_columns: list[str] = [
+        clause["col"]
+        for clause in (filters or [])
+        if isinstance(clause.get("col"), str)
+    ]
+    # A metric is a known name, so "unknown" would mislead: say why it can't
+    # be a filter column instead.
+    metric_filters: list[str] = [
+        name
+        for name in filter_columns
+        if name not in valid_dimensions and name in valid_metrics
+    ]
+    errors.extend(
+        f"Filter column '{name}' is a metric; filters apply only to columns and "
+        "dimensions. Select a column or dimension, or remove the filter."
+        for name in metric_filters
+    )
     errors.extend(
         validate_names(
-            [
-                clause["col"]
-                for clause in (filters or [])
-                if isinstance(clause.get("col"), str)
-            ],
+            [name for name in filter_columns if name not in metric_filters],
             valid_dimensions,
             "filter column",
         )
@@ -288,9 +301,9 @@ def _time_range_filters(
 
     Semantic views need a one-sided range rewritten as an explicit comparison:
     ``_apply_granularity`` removes the granularity column's ``TEMPORAL_RANGE``
-    filter (retaining non-range predicates on that column), and the mapper's
-    ``_get_time_filter`` emits nothing unless both bounds resolve, so the range
-    would vanish and the query would scan the whole view.
+    filter (but keeps non-range predicates when the time column is unchanged),
+    and the mapper's ``_get_time_filter`` emits nothing unless both bounds
+    resolve, so the range would vanish and the query would scan the whole view.
 
     Datasets must keep ``TEMPORAL_RANGE``. ``SqlaTable.get_time_filter`` accepts
     either bound alone and is the only path that applies the dataset's timezone,

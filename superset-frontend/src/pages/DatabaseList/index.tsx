@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Alert } from '@apache-superset/core/components';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   getExtensionsRegistry,
@@ -52,6 +51,7 @@ import {
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   ListViewFilters,
   type ListViewFetchDataConfig,
@@ -68,12 +68,16 @@ import { ExtensionConfigs } from 'src/features/home/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import type { MenuObjectProps } from 'src/types/bootstrapTypes';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
+import OAuth2TokensModal from 'src/features/databases/OAuth2TokensModal';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
 import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
 import { DatabaseObject } from 'src/features/databases/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
+import SemanticDeleteBlockers, {
+  SemanticDeleteError,
+} from 'src/features/semanticLayers/SemanticDeleteBlockers';
 import type User from 'src/types/User';
 import {
   databaseLabel,
@@ -278,6 +282,9 @@ function DatabaseList({
   user,
 }: DatabaseListProps) {
   const theme = useTheme();
+  const [tokensDatabase, setTokensDatabase] = useState<DatabaseObject | null>(
+    null,
+  );
   const showSemanticLayers = isFeatureEnabled(SEMANTIC_LAYERS_FLAG);
 
   const fullUser = useSelector<
@@ -286,6 +293,11 @@ function DatabaseList({
   >(state => state.user);
   const canReadDatabase = findPermission(
     'can_read',
+    'Database',
+    fullUser.roles,
+  );
+  const canManageOAuth2Tokens = findPermission(
+    'can_manage_oauth2_tokens',
     'Database',
     fullUser.roles,
   );
@@ -424,11 +436,8 @@ function DatabaseList({
   const [slCurrentlyEditing, setSlCurrentlyEditing] = useState<string | null>(
     null,
   );
-  const [slDeleteError, setSLDeleteError] = useState<{
-    error: string;
-    total?: number;
-    archived_count?: number;
-  } | null>(null);
+  const [slDeleteError, setSLDeleteError] =
+    useState<SemanticDeleteError | null>(null);
   const [slDeleting, setSLDeleting] = useState(false);
   const slDeleteRequest = useRef(0);
   const [slDeletePreview, setSlDeletePreview] =
@@ -828,12 +837,12 @@ function DatabaseList({
     }
   }
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<DatabaseObject>[]>(
     () => [
       {
         accessor: 'database_name',
         Header: t('Name'),
-        size: 'xxl',
+        layout: 'title',
         id: 'database_name',
       },
       {
@@ -841,7 +850,7 @@ function DatabaseList({
         // i18n: the kind of system behind a connection: a database engine
         // (PostgreSQL, MySQL) or a semantic layer; not a server tier or a driver
         Header: t('Backend'),
-        size: 'xl',
+        layout: 'identifier',
         disableSortBy: true,
         id: 'backend',
       },
@@ -862,7 +871,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.allow_run_async)} />
           ),
-        size: 'sm',
+        layout: 'flag',
         id: 'allow_run_async',
       },
       {
@@ -882,7 +891,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.allow_dml)} />
           ),
-        size: 'sm',
+        layout: 'flag',
         id: 'allow_dml',
       },
       {
@@ -894,7 +903,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.allow_file_upload)} />
           ),
-        size: 'md',
+        layout: 'flag',
         id: 'allow_file_upload',
       },
       {
@@ -906,7 +915,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.expose_in_sqllab)} />
           ),
-        size: 'md',
+        layout: 'flag',
         id: 'expose_in_sqllab',
       },
       {
@@ -922,7 +931,7 @@ function DatabaseList({
         ),
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -970,7 +979,7 @@ function DatabaseList({
           const handleDelete = () => openDatabaseDeleteModal(original);
           const handleExport = () => handleDatabaseExport(original);
           const handleSync = () => handleDatabasePermSync(original);
-          if (!canEdit && !canDelete && !canExport) {
+          if (!canEdit && !canDelete && !canExport && !canManageOAuth2Tokens) {
             return null;
           }
           return (
@@ -1007,6 +1016,17 @@ function DatabaseList({
                   onClick={handleSync}
                 />
               )}
+              {canManageOAuth2Tokens &&
+                original.engine_information?.oauth2_enabled && (
+                  <ActionButton
+                    label={t('Manage OAuth2 tokens')}
+                    tooltip={t('Manage OAuth2 tokens')}
+                    placement="bottom"
+                    icon={<Icons.KeyOutlined iconSize="l" />}
+                    dataTest="database-oauth2-tokens"
+                    onClick={() => setTokensDatabase(original)}
+                  />
+                )}
               {canDelete && (
                 <ActionButton
                   label={t('Delete %s', databaseLabelLower())}
@@ -1022,7 +1042,13 @@ function DatabaseList({
         },
         Header: t('Actions'),
         id: 'actions',
-        hidden: !canEdit && !canDelete && !canExport && !canWriteLayer,
+        layout: 'actionsWide',
+        hidden:
+          !canEdit &&
+          !canDelete &&
+          !canExport &&
+          !canWriteLayer &&
+          !canManageOAuth2Tokens,
         disableSortBy: true,
       },
       {
@@ -1041,6 +1067,7 @@ function DatabaseList({
       canDelete,
       canEdit,
       canExport,
+      canManageOAuth2Tokens,
       handleDatabaseEditModal,
       handleDatabaseExport,
       handleDatabasePermSync,
@@ -1146,6 +1173,15 @@ function DatabaseList({
   return (
     <>
       <SubMenu {...menuData} />
+      {tokensDatabase && (
+        <OAuth2TokensModal
+          key={tokensDatabase.id}
+          database={tokensDatabase}
+          onHide={() => setTokensDatabase(null)}
+          addDangerToast={addDangerToast}
+          addSuccessToast={addSuccessToast}
+        />
+      )}
       <DatabaseModal
         databaseId={currentDatabase?.id}
         show={databaseModalOpen}
@@ -1186,6 +1222,7 @@ function DatabaseList({
       />
       <SemanticLayerModal
         show={semanticLayerModalOpen}
+        onCreated={refreshData}
         onHide={() => {
           setSemanticLayerModalOpen(false);
           refreshData();
@@ -1195,6 +1232,7 @@ function DatabaseList({
       />
       <SemanticLayerModal
         show={!!slCurrentlyEditing}
+        onUpdated={refreshData}
         onHide={() => {
           setSlCurrentlyEditing(null);
           refreshData();
@@ -1215,25 +1253,7 @@ function DatabaseList({
               </p>
               <SemanticLayerCascadeWarning preview={slDeletePreview} />
               {slDeleteError && (
-                <Alert
-                  type="error"
-                  showIcon
-                  message={
-                    <>
-                      {typeof slDeleteError.total === 'number' &&
-                      typeof slDeleteError.archived_count === 'number'
-                        ? t(
-                            'Deletion is blocked by %s dependent assets (%s archived). Remove or repoint them before deleting.',
-                            slDeleteError.total,
-                            slDeleteError.archived_count,
-                          )
-                        : slDeleteError.error}{' '}
-                      <a href={ensureAppRoot('/archived/')}>
-                        {t('Recently Archived')}
-                      </a>
-                    </>
-                  }
-                />
+                <SemanticDeleteBlockers error={slDeleteError} />
               )}
             </>
           }
@@ -1273,7 +1293,7 @@ function DatabaseList({
                     databaseCurrentlyDeleting.datasets.count,
                   )}{' '}
                   {t(
-                    'Delete or move active datasets. To remove archived datasets, open Recently archived and select Delete permanently.',
+                    'Delete or move active datasets. To remove archived datasets, open Recently Archived and select Delete permanently.',
                   )}
                 </p>
               ) : (
