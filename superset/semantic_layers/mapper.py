@@ -1890,3 +1890,18 @@ def _validate_orderby(
         raise SemanticQueryInputError(
             "All order by elements must be defined in the Semantic View."
         )
+
+    # A provider can sort only by metrics the query selects, and one that
+    # ignores an unselected sort key would return an arbitrary top N. Refuse
+    # here so every provider gives the same answer. A name that is also a
+    # dimension orders by the dimension (see ``_get_order_from_query_object``).
+    # Box Plot's series limit ranks by any metric through
+    # ``series_limit_metric`` (the group limit), not through ``orderby``.
+    selected_metrics: set[str] = set(query_object.metrics or [])
+    if (elements & metric_names) - dimension_names - selected_metrics:
+        raise SemanticQueryInputError(
+            _(
+                "Sort by must be one of the chart's metrics on this semantic "
+                "view. Choose one or clear it."
+            )
+        )

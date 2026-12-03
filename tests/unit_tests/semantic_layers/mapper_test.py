@@ -3700,6 +3700,100 @@ def test_validate_query_object_orderby_undefined_element_error(
         validate_query_object(query_object)
 
 
+SORT_BY_OFF_CHART_MESSAGE = (
+    "Sort by must be one of the chart's metrics on this semantic view. "
+    "Choose one or clear it."
+)
+
+
+@pytest.mark.parametrize("metrics", [["total_sales"], [], None])
+def test_validate_query_object_refuses_sort_by_metric_off_chart(
+    mock_datasource: MagicMock,
+    metrics: list[str] | None,
+) -> None:
+    """A saved metric can order the rows only when the query selects it."""
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=metrics,
+        columns=["category"],
+        orderby=[("order_count", False)],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        validate_query_object(query_object)
+    assert str(excinfo.value) == SORT_BY_OFF_CHART_MESSAGE
+
+
+def test_get_results_refuses_sort_by_metric_off_chart_before_dispatch(
+    mock_datasource: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The host refuses for every provider; the provider is never asked."""
+    mock_datasource.implementation.get_table = mocker.Mock()
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=[("total_sales", False), ("order_count", True)],
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="Sort by must be one of"):
+        get_results(query_object)
+    mock_datasource.implementation.get_table.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "orderby",
+    [
+        [("total_sales", False)],
+        [("category", True)],
+        # A dimension orders the rows whether or not it is grouped by.
+        [("region", True), ("total_sales", False)],
+    ],
+)
+def test_validate_query_object_accepts_sort_by_selected_member(
+    mock_datasource: MagicMock,
+    orderby: list[tuple[str, bool]],
+) -> None:
+    """Selected metrics and view dimensions remain valid order keys."""
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        orderby=orderby,
+    )
+
+    assert validate_query_object(query_object)
+
+
+def test_validate_query_object_series_limit_metric_may_be_off_chart(
+    mock_datasource: MagicMock,
+) -> None:
+    """Box Plot's series limit ranks groups by any metric; it is not a sort.
+
+    The ranking metric travels as ``series_limit_metric`` and becomes the
+    group limit's metric, never an order key, so the Sort by guard does not
+    apply to it.
+    """
+    query_object = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["order_date", "category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric="order_count",
+        orderby=[],
+    )
+
+    assert validate_query_object(query_object)
+    [query] = map_query_object(query_object)
+    assert query.group_limit is not None
+    assert query.group_limit.metric is not None
+    assert query.group_limit.metric.name == "order_count"
+    assert [metric.name for metric in query.metrics] == ["total_sales"]
+    assert not query.order
+
+
 def test_get_results_with_is_rowcount(
     mock_datasource: MagicMock,
     mocker: MockerFixture,

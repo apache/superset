@@ -14464,6 +14464,9 @@ msgstr ""
 msgid "Sort by metric"
 msgstr ""
 
+msgid "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it."
+msgstr ""
+
 msgid "Sort by original table order"
 msgstr ""
 
