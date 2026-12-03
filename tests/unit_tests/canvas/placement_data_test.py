@@ -449,6 +449,29 @@ def semantic_view_run(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     return load, command
 
 
+def test_a_query_without_a_time_range_reads_no_semantic_view_dimensions(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    """Checking a range's column means asking the provider for the view's
+    dimensions; a query with no range skips that call."""
+    from superset.canvas.data import run_binding
+
+    load, _ = semantic_view_run
+    datasource = load.return_value.datasource
+    load.return_value = SimpleNamespace(
+        datasource=mocker.MagicMock(
+            spec=["type", "query_language", "columns"],
+            type=datasource.type,
+            query_language=None,
+        )
+    )
+    type(load.return_value.datasource).columns = mocker.PropertyMock(
+        side_effect=AssertionError("dimensions were discovered")
+    )
+
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+
 def test_a_time_range_on_a_non_temporal_semantic_view_dimension_is_an_error(
     semantic_view_run: tuple[MagicMock, MagicMock],
 ) -> None:

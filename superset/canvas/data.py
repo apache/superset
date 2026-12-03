@@ -280,14 +280,15 @@ def run_binding(
     command.validate()
     noun = source.noun if (source := source_of(binding)) else "dataset"
     # The pipeline runs a time range on any column: on a text column it
-    # compares as text and quietly matches nothing.
-    if not_temporal := sorted(
-        {
-            str(query_filter["col"])
-            for query_filter in payload["queries"][0]["filters"]
-            if query_filter["op"] == "TEMPORAL_RANGE"
-        }
-        - temporal_columns(query_context.datasource)
+    # compares as text and quietly matches nothing. A semantic view's columns
+    # come from its provider, so they are read only when a range needs them.
+    ranged = {
+        str(query_filter["col"])
+        for query_filter in payload["queries"][0]["filters"]
+        if query_filter["op"] == "TEMPORAL_RANGE"
+    }
+    if ranged and (
+        not_temporal := sorted(ranged - temporal_columns(query_context.datasource))
     ):
         raise QueryObjectValidationError(
             "A time range filters on "
