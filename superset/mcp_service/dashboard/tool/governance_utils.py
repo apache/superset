@@ -130,6 +130,21 @@ def managed_dashboard_refusal(dashboard: "Dashboard") -> str | None:
     return None
 
 
+def refresh_policy_refusal(dashboard: "Dashboard") -> str | None:
+    """Return the refresh-policy refusal for a save that leaves
+    ``json_metadata`` unchanged, as ``UpdateDashboardCommand`` would raise it.
+    """
+    from superset.dashboards.refresh_policy import (
+        check_refresh_policy_on_save,
+        stored_metadata,
+    )
+
+    stored = stored_metadata(dashboard.json_metadata)
+    if errors := check_refresh_policy_on_save(stored.copy(), stored):
+        return "; ".join(error.message for error in errors)
+    return None
+
+
 def save_error_reason(error: Exception) -> str:
     """Return the refresh-policy refusal text, else ``str(error)``.
 
