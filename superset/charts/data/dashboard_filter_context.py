@@ -362,6 +362,30 @@ def mark_dashboard_time_range_filters(
             filter_["isExtra"] = True
 
 
+def apply_time_range_override(
+    query_context: dict[str, Any],
+    time_range: str,
+) -> None:
+    """
+    Apply a dashboard's native Time Range default to a raw query context.
+
+    Runs before ``QueryContextFactory``, which derives each query's bounds and
+    rewrites each ``TEMPORAL_RANGE`` value from the query's ``time_range``. Saved
+    unbounded ``TEMPORAL_RANGE`` predicates are marked as dashboard-supplied, as
+    the query factory does for a dashboard request, so both build the same key.
+
+    :param query_context: The chart's raw query context (mutated in place)
+    :param time_range: The dashboard's in-scope native Time Range default
+    """
+    for query in query_context.get("queries") or []:
+        if not isinstance(query, dict):
+            continue  # Malformed saved queries are left to the query factory.
+        # Marking reads the saved values, so it must run before the query
+        # factory rewrites them.
+        mark_dashboard_time_range_filters(query.get("filters") or [])
+        query["time_range"] = time_range
+
+
 def apply_dashboard_filter_context(  # noqa: C901
     query_context: dict[str, Any],
     extra_form_data: dict[str, Any],
