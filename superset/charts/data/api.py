@@ -628,15 +628,35 @@ class ChartDataRestApi(ChartRestApi):
             ),
             "slice_id": slice_.id if slice_ is not None else None,
         }
-        if len(query_context.queries) > 1:
-            # Only the chart's primary result set is exported: the others are
-            # the secondary queries a chart runs alongside it (totals, a time
-            # comparison), and there is one file.
-            payload["partial_note"] = _(
-                "This chart runs more than one query; the file holds its main "
-                "result set only."
-            )
+        if note := self._partial_note(query_context):
+            payload["partial_note"] = note
         return payload
+
+    @staticmethod
+    def _partial_note(query_context: QueryContext) -> str | None:
+        """What the file will not contain, for the email to say.
+
+        The export streams the query's own rows straight from the warehouse,
+        so anything the chart computes afterwards is absent. ``result_type``
+        does not catch this: a forecast, a rolling window or a time comparison
+        is still a FULL result, it just has work queued behind the query.
+        """
+        query = query_context.queries[0]
+        omitted = []
+        if len(query_context.queries) > 1:
+            # The others are the secondary queries a chart runs alongside its
+            # main one (totals, a time comparison), and there is one file.
+            omitted.append(_("its secondary queries"))
+        if getattr(query, "post_processing", None):
+            omitted.append(_("post-processing such as forecasts or rolling windows"))
+        if getattr(query, "time_offsets", None):
+            omitted.append(_("time-comparison series"))
+        if not omitted:
+            return None
+        return _(
+            "This file holds the rows the chart's query returns, without %(omitted)s.",
+            omitted=_(" or ").join(str(item) for item in omitted),
+        )
 
     @staticmethod
     def _uncapped_query_payload(query_context: QueryContext) -> dict[str, Any]:

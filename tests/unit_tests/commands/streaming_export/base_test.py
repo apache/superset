@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from flask import current_app as app
 
 from superset.commands.streaming_export.base import (
     BaseStreamingCSVExportCommand,
@@ -208,7 +209,10 @@ def test_the_row_stream_yields_the_header_then_the_rows() -> None:
     streamed = _rows_from(command, 5)
 
     assert streamed[0] == ["n", "s"]
-    assert streamed[1:] == [[index, f"n{index}"] for index in range(5)]
+    # The cursor's own rows, unrendered: a spreadsheet writer needs cells.
+    assert [tuple(row) for row in streamed[1:]] == [
+        (index, f"n{index}") for index in range(5)
+    ]
 
 
 def test_the_row_stream_reports_its_row_count() -> None:
@@ -248,7 +252,8 @@ def test_the_row_stream_honours_a_row_limit() -> None:
             )
         )
 
-    assert streamed == [["n"], [0], [1], [2]]
+    assert streamed[0] == ["n"]
+    assert [tuple(row) for row in streamed[1:]] == [(0,), (1,), (2,)]
 
 
 def test_a_row_stream_failure_propagates() -> None:
@@ -270,3 +275,29 @@ def test_a_row_stream_failure_propagates() -> None:
         stream = command.run_rows()
         with pytest.raises(RuntimeError, match="the warehouse said no"):
             list(stream())
+
+
+def test_the_row_stream_leaves_values_as_the_cursor_gave_them() -> None:
+    """Rendering a Decimal as text and rewriting a decimal separator is right
+    for CSV and wrong for a spreadsheet cell, so the shared iteration does
+    neither and each consumer applies its own."""
+    from decimal import Decimal
+
+    command = _Command(chunk_size=10)
+    proxy = _FakeResultProxy([(Decimal("-12.50"), 1.5)], ["amount", "ratio"])
+    database = MagicMock()
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    with (
+        patch.dict(app.config, {"CSV_EXPORT": {"sep": ";", "decimal": ","}}),
+        patch("superset.commands.streaming_export.base.db"),
+    ):
+        streamed = list(
+            command._execute_query_and_stream_rows(  # noqa: SLF001
+                "SELECT amount, ratio FROM t", database, None
+            )
+        )
+
+    assert tuple(streamed[1]) == (Decimal("-12.50"), 1.5)

@@ -451,3 +451,15 @@ def test_add_sheet_still_truncates(tmp_path: Path, small_sheets: int) -> None:
     sheets = _read_workbook(path)
     assert list(sheets) == ["Data"]
     assert sheets["Data"][-1] == ["[Truncated: only first 2 rows exported]"]
+
+
+def test_the_workbook_allows_zip64(tmp_path: Path) -> None:
+    """A full sheet of a few dozen columns puts its XML past the 2 GiB a plain
+    zip entry holds, and xlsxwriter fails at close() -- after the export has
+    already done all of its work."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    try:
+        assert writer._workbook.allow_zip64 is True  # noqa: SLF001
+    finally:
+        writer.close()

@@ -280,8 +280,8 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         row_count = 0
         flush_threshold = 65536  # 64KB
 
-        for formatted_row in self._iterate_rows(result_proxy, limit, decimal_separator):
-            csv_writer.writerow(formatted_row)
+        for row in self._iterate_rows(result_proxy, limit):
+            csv_writer.writerow(self._format_row_values(row, decimal_separator))
             row_count += 1
 
             # Check buffer size and flush if needed
@@ -302,18 +302,19 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         self,
         result_proxy: Any,
         limit: int | None,
-        decimal_separator: str | None = None,
-    ) -> Generator[list[Any], None, None]:
+    ) -> Generator[tuple[Any, ...], None, None]:
         """
-        Fetch rows in batches from the cursor and yield them formatted.
+        Fetch rows in batches from the cursor and yield them as they came.
 
-        The one place rows are read, so the CSV and spreadsheet paths cannot
-        disagree about batching, value formatting or where a row cap applies.
+        The one place rows are read, so no consumer can disagree about
+        batching or where a row cap applies. Values are deliberately left
+        alone: turning a ``Decimal`` into text and rewriting a decimal
+        separator is right for CSV and wrong for a spreadsheet cell, so each
+        consumer applies its own rendering.
 
         Args:
             result_proxy: SQLAlchemy result proxy
             limit: Maximum number of rows to yield, or None for unlimited
-            decimal_separator: Custom decimal separator (e.g., ",") or None
         """
         row_count = 0
         while rows := result_proxy.fetchmany(self._chunk_size):
@@ -321,7 +322,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 # Apply limit if specified
                 if limit is not None and row_count >= limit:
                     return
-                yield self._format_row_values(row, decimal_separator)
+                yield row
                 row_count += 1
 
     def _execute_query_and_stream(
@@ -455,12 +456,12 @@ class BaseStreamingCSVExportCommand(BaseCommand):
     ) -> Generator[Sequence[Any], None, None]:
         """Execute the query and yield the header, then one list per data row.
 
-        The same rows the CSV path writes, before they are turned into text, so
-        a consumer that needs cells rather than characters (a spreadsheet
-        writer) is not left parsing CSV back apart.
+        The cursor's own values, before the CSV path renders them as text: a
+        spreadsheet writer needs cells rather than characters, and a
+        ``Decimal`` written as "-12.50" or a float rewritten with a comma
+        decimal separator lands in the workbook as text rather than a number.
         """
         start_time = time.time()
-        decimal_separator = app.config["CSV_EXPORT"].get("decimal", ".")
 
         with self._open_result(sql, database, catalog, schema) as (
             columns,
@@ -468,7 +469,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         ):
             yield columns
             row_count = 0
-            for row in self._iterate_rows(result_proxy, limit, decimal_separator):
+            for row in self._iterate_rows(result_proxy, limit):
                 yield row
                 row_count += 1
                 if self._progress_callback:

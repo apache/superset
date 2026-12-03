@@ -233,3 +233,24 @@ def test_the_format_table_covers_every_offered_name(app_context: None) -> None:
         assert export_format.extension
         assert export_format.mimetype
         assert callable(export_format.write)
+
+
+def test_an_excel_export_keeps_numbers_numeric(
+    app_context: None, tmp_path: Path
+) -> None:
+    """The reason the row stream hands over the cursor's own values: a Decimal
+    rendered as text for CSV, or a float rewritten with a comma separator,
+    lands in the workbook as a string and no longer sums."""
+    from decimal import Decimal
+
+    command = _FakeCommand(
+        ["amount", "ratio"], [[Decimal("-12.50"), 1.5], [Decimal("3.25"), 2.5]]
+    )
+    path = str(tmp_path / "out.xlsx")
+
+    with patch.dict(current_app.config, {"CSV_EXPORT": {"sep": ";", "decimal": ","}}):
+        resolve_format(FORMAT_XLSX).write(_source(command), path)
+
+    cells = _read_workbook(path)["Sales by region"][1:]
+    assert cells == [[-12.5, 1.5], [3.25, 2.5]]
+    assert all(isinstance(value, float) for row in cells for value in row)

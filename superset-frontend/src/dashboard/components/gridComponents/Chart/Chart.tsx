@@ -780,13 +780,32 @@ const Chart = (props: ChartProps) => {
           : LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART,
         { slice_id: sliceSliceId, is_cached: isCached },
       );
+      // The same own state the other exports build, not the raw data mask:
+      // a stateful chart (sorting, column selection) otherwise exports rows
+      // or an ordering that is not what is on screen.
+      const baseOwnState =
+        (dataMask[props.id]?.ownState as Record<string, unknown>) || {};
+      const state = getChartStateWithFallback(
+        chartState as { state?: JsonObject } | undefined,
+        formData,
+        sliceVizType,
+      );
+      const exportOwnState = state
+        ? {
+            ...baseOwnState,
+            ...convertChartStateToOwnState(sliceVizType, state, {
+              forExport: true,
+            }),
+          }
+        : baseOwnState;
+
       const queryContext = await buildV1ChartDataPayload({
         formData:
           formData as unknown as import('@superset-ui/core').QueryFormData,
         force: false,
         resultFormat: 'csv',
         resultType: 'full',
-        ownState: dataMaskOwnState,
+        ownState: exportOwnState,
       });
       await requestFullDataExport({
         endpoint: '/api/v1/chart/data/full_export/',
@@ -795,11 +814,14 @@ const Chart = (props: ChartProps) => {
     },
     [
       boundActionCreators.logEvent,
-      dataMaskOwnState,
+      chartState,
+      dataMask,
       formData,
       isCached,
+      props.id,
       requestFullDataExport,
       sliceSliceId,
+      sliceVizType,
     ],
   );
 

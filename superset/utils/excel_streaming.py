@@ -182,7 +182,17 @@ class StreamingXlsxWriter:
     """
 
     def __init__(self, path: str) -> None:
-        self._workbook = xlsxwriter.Workbook(path, {"constant_memory": True})
+        self._workbook = xlsxwriter.Workbook(
+            path,
+            {
+                "constant_memory": True,
+                # A full sheet of a few dozen columns puts the sheet's XML past
+                # the 2 GiB a plain zip entry can hold, and xlsxwriter raises
+                # FileSizeError at close() -- after the whole export has run.
+                # Zip64 costs nothing on smaller files.
+                "use_zip64": True,
+            },
+        )
         # Reset document properties so the file carries no identifying details.
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
         self._used_sheet_names: set[str] = set()
