@@ -223,6 +223,13 @@ assists people when migrating to a new version.
   `navigation.getApplicationRoot()` reports the prefix for callers that need
   it, such as a `fetch` built by hand.
 
+- The `lean` Docker image, and the `py311`/`py312` variants built from the same
+  stage, no longer ship the `libpq-dev`, `libsasl2-dev` and `libldap2-dev`
+  header packages; only the runtime libraries remain. Images built on top of
+  them that compile native drivers (for example `python-ldap`, or `psycopg2`
+  from source) must install the headers they need themselves, for instance with
+  `apt-get install`.
+
 - Semantic-view user exclusions (`!=`, non-empty `NOT IN` without NULL, `NOT LIKE`, and `NOT ILIKE`) reach providers as an OR group with `IS_NULL`; upgrade leaf-only adapters before deploying the host, even if they accepted those operators before. See the [provider filter contract](docs/developer_docs/extensions/extension-points/semantic-layers.md#filter-expressions).
 
 - Semantic views reject Histogram, Calendar Heatmap, Time-series Table, Time-series
@@ -861,6 +868,21 @@ reattached to a reachable container by layout repair.
   owner and role changes. Update the dashboard in its external source of truth
   instead; the response sets `managed_externally: true`. Read-only tools and
   certification inspection are unaffected.
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL sequence functions `setval`
+  and `nextval`, and the ClickHouse table functions that read outside the
+  configured database (`remote`, `remoteSecure`, `s3`, `s3Cluster`, `gcs`,
+  `oss`, `urlCluster`, `file`, `fileCluster`, `hdfs`, `hdfsCluster`, `mysql`,
+  `postgresql`, `mongodb`, `jdbc`, `odbc`). `DISALLOWED_SQL_TABLES` adds
+  `mysql.global_priv`. The `mysql` entries of both dicts also apply to MariaDB
+  through a new `mariadb` key, and the `clickhouse` functions apply to the
+  clickhouse-connect driver through a new `clickhousedb` key. clickhouse-connect
+  had no defaults before, so saved charts and virtual datasets on it that call
+  functions such as `currentDatabase()`, `version()` or `s3()` start failing.
+  Queries that use these are refused in SQL Lab and Charts. To keep them,
+  override the lists in `superset_config.py`; deployments that replace the
+  dicts wholesale should set the `mariadb` and `clickhousedb` keys explicitly.
+  The ClickHouse list is not exhaustive; restrict external reads with
+  ClickHouse's `SOURCES` grants.
 
 - `DISALLOWED_SQL_FUNCTIONS` now names the whole PostgreSQL XML family, plus the
   two full-text search functions that share its blind spot. Seven shapes were
