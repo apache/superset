@@ -750,10 +750,11 @@ its policy and default refresh frequency are checked like a new dashboard's
 against the current interval list and minimum, including bounds and a default the
 source keeps from an earlier list. When only those limits are broken, **Save as**
 opens **Adjust refresh settings?**, which says why and lists each change that fits
-the copy within them, for example “Longest interval: 6 hours → 1 hour”. A shortest
-interval moves up and a longest interval moves down to the nearest allowed
-interval, and a default inside the dashboard's own bounds moves to the nearest
-allowed interval within the new bounds, the longer one first. **Adjust and copy**
+the copy within them, for example “Longest interval: 6 hours → 1 hour”. A bound
+moves to the nearest allowed interval: up for a shortest interval and down for a
+longest one when such an interval exists, otherwise to the closest one. A default
+inside the dashboard's own bounds moves to the nearest allowed interval within the
+new bounds, the longer one first. **Adjust and copy**
 saves the copy with these changes; **Cancel** copies nothing. The source dashboard
 is not changed, and a copy that already fits saves without the question. A copy
 refused for another reason, for example a positive default under a policy that
@@ -781,7 +782,9 @@ and an additional `errors` list containing `field`, `code`, and translated
 `no_standard_interval`,
 `invalid_refresh_frequency`, `auto_refresh_prohibited`, `custom_not_allowed`,
 `below_minimum`, and `above_maximum`. Imports retain their existing bundle-specific
-error envelope; invalid assets imports retain the existing error-status behavior.
+error envelope. With the flag on, refresh policy errors in an assets import return
+422 with the field messages; other invalid assets imports keep the existing error
+status.
 Rejected writes do not persist metadata or successful policy-history changes.
 
 With `AUTO_REFRESH_POLICY` disabled, the editor, timers and selectors retain their
@@ -792,7 +795,7 @@ checked against the standard intervals or each other, and `refresh_frequency` is
 against it. A stored policy is retained, and saves, copies and restores that leave
 it unchanged aren't checked; a boolean sent as a number counts as a change.
 Turning the flag back on reapplies the stored policy and validates it on the next
-save that changes the refresh settings, or on a copy. A dashboard whose stored policy
+save that changes the refresh settings, or on a copy. With the flag back on, a dashboard whose stored policy
 prohibits auto-refresh or is malformed while its default refresh frequency isn't 0
 can't be saved at all until the default is set to “Don't refresh”. No database migration is
 required.
