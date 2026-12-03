@@ -22,6 +22,7 @@ import {
   JsonResponse,
   SupersetClient,
   getChartMetadataRegistry,
+  getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
 import { waitFor } from 'spec/helpers/testing-library';
@@ -43,7 +44,10 @@ import {
   addSliceToDashboard,
   SET_UNSAVED_CHANGES,
   SAVE_DASHBOARD_FINISHED,
+  SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  ensureSyncedLabelsColorMap,
 } from 'src/dashboard/actions/dashboardState';
+import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
@@ -1641,4 +1645,71 @@ test('a held publish toggle does not move the dashboard to a state the server re
     ),
   ).toBe(false);
   expect(heard).toHaveLength(1);
+});
+
+function setupLabelsColorSync(metadata: Record<string, unknown>) {
+  const state = {
+    ...mockState,
+    dashboardInfo: { id: 1, metadata },
+    dashboardState: { labelsColorMapMustSync: false },
+  };
+  const getState = jest.fn(() => state) as unknown as () => any;
+  const dispatch: jest.Mock = jest.fn(action =>
+    typeof action === 'function' ? action(dispatch, getState) : action,
+  );
+  return { getState, dispatch };
+}
+
+function storedLabelColors(dispatch: jest.Mock) {
+  const updates = dispatch.mock.calls
+    .map(([action]) => action)
+    .filter(action => action?.type === DASHBOARD_INFO_UPDATED);
+  return updates.at(-1)?.newInfo.metadata.map_label_colors;
+}
+
+test('ensureSyncedLabelsColorMap pins rendered labels when the stored map is empty', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Beta', '#222222', 2);
+  const metadata = { map_label_colors: {}, label_colors: {} };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({
+    Alpha: '#111111',
+    Beta: '#222222',
+  });
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap keeps stored labels of charts that have not rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Beta', '#222222', 1);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111', Gamma: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({
+    Alpha: '#111111',
+    Beta: '#222222',
+    Gamma: '#333333',
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
 });

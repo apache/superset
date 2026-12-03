@@ -1483,9 +1483,13 @@ export const ensureSyncedLabelsColorMap =
       );
 
       if (!isMapSynced) {
+        // keep stored labels of charts that have not rendered yet (e.g. other tabs)
         dispatch(
           setDashboardMetadata({
-            map_label_colors: freshColorMapEntries,
+            map_label_colors: {
+              ...fullLabelsColors,
+              ...freshColorMapEntries,
+            },
           }),
         );
       }
