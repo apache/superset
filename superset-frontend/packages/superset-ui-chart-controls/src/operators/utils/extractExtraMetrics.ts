@@ -40,7 +40,7 @@ export function extractExtraMetrics(
   // it cannot sort by an unselected metric. A limit metric the chart already
   // queries as its dot size adds nothing, so it stays a sort target.
   if (
-    formData.datasource &&
+    typeof formData.datasource === 'string' &&
     new DatasourceKey(formData.datasource).type ===
       DatasourceType.SemanticView &&
     !(

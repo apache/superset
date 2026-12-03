@@ -129,3 +129,12 @@ test('still appends the sort metric on a dataset', () => {
   expect(result.metrics).toEqual(['sum__num', 'count']);
   expect(result.orderby).toEqual([['count', true]]);
 });
+
+test('treats a non-string datasource as a dataset', () => {
+  const result = buildSortMetricOrderby({
+    metrics: ['sum__num'],
+    timeseriesLimitMetric: 'count',
+    datasource: { id: 7, type: 'table' } as unknown as string,
+  });
+  expect(result.metrics).toEqual(['sum__num', 'count']);
+});

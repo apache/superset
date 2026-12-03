@@ -90,7 +90,7 @@ export function buildSortMetricOrderby({
 
   const sortByLabel = getMetricLabel(sortByMetric);
   const isSemanticView =
-    !!datasource &&
+    typeof datasource === 'string' &&
     new DatasourceKey(datasource).type === DatasourceType.SemanticView;
   const nextMetrics =
     isSemanticView ||

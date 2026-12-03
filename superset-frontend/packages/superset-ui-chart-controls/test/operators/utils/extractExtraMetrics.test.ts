@@ -215,3 +215,14 @@ test('still returns the sort-only metric on a dataset', () => {
     }),
   ).toEqual(['foo']);
 });
+
+test('treats a non-string datasource as a dataset', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: 7 as unknown as string,
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+    }),
+  ).toEqual(['foo']);
+});
