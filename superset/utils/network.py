@@ -22,7 +22,7 @@ import subprocess
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
-from threading import BoundedSemaphore, Event, Lock
+from threading import BoundedSemaphore, Lock
 from typing import Any, Protocol
 
 import requests
@@ -288,11 +288,43 @@ class NonPublicAddressError(OSError):
     """Resolution included an address refused by the shared destination rules."""
 
 
-def _lookup(host: str, port: int, deadline: float, abandoned: Event) -> Any:
-    """Skip work whose caller gave up its slot or whose deadline already passed."""
-    if abandoned.is_set() or time.monotonic() >= deadline:
-        raise TimeoutError
-    return socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+class _SlotClaim:
+    """
+    One admission slot that exactly one side returns.
+
+    The worker claims it on starting the lookup and returns it on finishing,
+    so queued and running lookups both count. A caller that fails or is
+    interrupted around submission takes it back only if no worker has claimed
+    it yet; a work item it leaves queued then finds the claim gone and skips.
+    """
+
+    def __init__(self, slots: BoundedSemaphore) -> None:
+        self._slots: BoundedSemaphore = slots
+        self._lock: Lock = Lock()
+        self._claimed: bool = False
+
+    def _claim(self) -> bool:
+        with self._lock:
+            if self._claimed:
+                return False
+            self._claimed = True
+            return True
+
+    def reclaim(self) -> None:
+        """Caller side: return the slot unless a worker already owns it."""
+        if self._claim():
+            self._slots.release()
+
+    def lookup(self, host: str, port: int, deadline: float) -> Any:
+        """Worker side: resolve only with the slot, and always return it."""
+        if not self._claim():
+            raise TimeoutError
+        try:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            return socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        finally:
+            self._slots.release()
 
 
 def _resolve_addresses(
@@ -309,10 +341,7 @@ def _resolve_addresses(
     # submissions, and the slot count still bounds queued plus running lookups.
     if not slots.acquire(timeout=timeout):
         raise TimeoutError("Provider DNS capacity exhausted")
-    # Set when this call returns its slot without a completion callback, so work
-    # that submit() queued before failing never resolves outside the slot count.
-    abandoned: Event = Event()
-    lookup: Future[Any] | None = None
+    claim: _SlotClaim = _SlotClaim(slots)
     try:
         lock_wait: float = deadline - time.monotonic()
         if lock_wait <= 0 or not _RESOLVER_LOCK.acquire(timeout=lock_wait):
@@ -320,16 +349,13 @@ def _resolve_addresses(
         try:
             if _RESOLVER is None:
                 _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
-            lookup = _RESOLVER.submit(_lookup, host, port, deadline, abandoned)
+            # Never cancel timed-out submissions: cancellation leaves the work
+            # item queued. The worker returns the slot when it finishes.
+            lookup: Future[Any] = _RESOLVER.submit(claim.lookup, host, port, deadline)
         finally:
             _RESOLVER_LOCK.release()
-        # Never cancel timed-out submissions: cancellation leaves the work item
-        # queued. Only worker completion returns capacity, queued or running.
-        lookup.add_done_callback(lambda _: slots.release())
     except BaseException:
-        if lookup is None:
-            abandoned.set()
-            slots.release()
+        claim.reclaim()
         raise
     answers: Any = lookup.result(timeout=max(deadline - time.monotonic(), 0))
     addresses: list[str] = list(dict.fromkeys(str(info[4][0]) for info in answers))

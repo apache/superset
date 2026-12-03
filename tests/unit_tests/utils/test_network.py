@@ -712,3 +712,53 @@ def test_work_queued_by_a_failed_submission_never_resolves(
     assert resolve.call_count == 1
     assert slots.acquire(blocking=False)
     slots.release()
+
+
+def test_failed_submission_leaves_a_running_lookup_its_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If an idle worker starts the lookup before submit() fails, it keeps the slot."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore, Event
+
+    from superset.utils import network
+
+    running: Event = Event()
+    finish: Event = Event()
+
+    def resolve(*args: object) -> object:
+        running.set()
+        assert finish.wait(5)
+        return _PUBLIC_ANSWER
+
+    class FailsAfterWorkerStarts(ThreadPoolExecutor):
+        failing: bool = False
+
+        def _adjust_thread_count(self) -> None:
+            if self.failing:
+                assert running.wait(5)  # The existing idle worker took the item.
+                raise RuntimeError("can't start new thread")
+            super()._adjust_thread_count()
+
+    slots: BoundedSemaphore = BoundedSemaphore(2)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    executor: FailsAfterWorkerStarts
+    with FailsAfterWorkerStarts(2) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        monkeypatch.setattr(network.socket, "getaddrinfo", lambda *a: _PUBLIC_ANSWER)
+        # Start one idle worker; the pool may then add a second on next submit.
+        assert network.resolve_public_addresses("fixture.test", 443, timeout=5)
+        monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
+        executor.failing = True
+        with pytest.raises(RuntimeError, match="new thread"):
+            network.resolve_public_addresses("fixture.test", 443, timeout=5)
+        # The running lookup still holds its slot: only one is free.
+        assert slots.acquire(blocking=False)
+        assert not slots.acquire(blocking=False)
+        slots.release()
+        finish.set()
+    # Once it finished, both slots are back and none was returned twice.
+    assert slots.acquire(blocking=False)
+    assert slots.acquire(blocking=False)
+    slots.release()
+    slots.release()

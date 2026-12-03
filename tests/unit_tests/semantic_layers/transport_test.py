@@ -1859,12 +1859,15 @@ def test_full_resolver_pool_fails_as_timeout_at_the_deadline(
     assert 0.15 <= time.monotonic() - start < 2.0
 
 
-def test_caller_handled_timeout_does_not_relabel_a_refused_connection() -> None:
+def test_caller_handled_timeout_does_not_relabel_a_refused_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """An exception the caller is already handling is not this request's cause."""
-    probe: socket.socket = socket.socket()
-    probe.bind(("127.0.0.1", 0))
-    closed_port: int = probe.getsockname()[1]
-    probe.close()  # Nothing listens here now, so connecting is refused.
+
+    def refuse(*args: Any) -> socket.socket:
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+
+    monkeypatch.setattr(network, "_connect_address", refuse)
     raised: pytest.ExceptionInfo[ProviderRequestError]
     try:
         raise TimeoutError("caller's own earlier timeout")
@@ -1875,7 +1878,7 @@ def test_caller_handled_timeout_does_not_relabel_a_refused_connection() -> None:
             ).request(
                 "fixture",
                 "GET",
-                f"http://127.0.0.1:{closed_port}/",
+                "http://127.0.0.1:9/",
                 budget=RequestBudget(time.monotonic() + 30, 100),
             )
     assert raised.value.failure == ProviderRequestFailure.UNREACHABLE
