@@ -441,12 +441,12 @@ const UNKNOWN_FIELD_ERRORS = {
       message: 'Error importing dashboard',
       error_type: 'GENERIC_COMMAND_ERROR',
       extra: {
-        'databases/examples.yaml': {
-          cluster: ['Unknown field.'],
-          python_date_format_by_column_name: ['Unknown field.'],
-        },
         'dashboards/example.yaml':
           'Dashboard already exists and `overwrite=true` was not passed',
+        unknown_fields: [
+          'databases/examples.yaml: cluster',
+          'databases/examples.yaml: python_date_format_by_column_name',
+        ],
         issue_codes: [{ code: 1010, message: 'Issue 1010' }],
       },
     },
@@ -490,6 +490,54 @@ test('shows unknown fields, the ignore checkbox and the overwrite prompt togethe
     getByText('Ignore unrecognized fields and import the rest'),
   ).toBeInTheDocument();
   expect(getByTestId('overwrite-modal-input')).toBeInTheDocument();
+  expect(
+    queryByText(/An error occurred while importing/),
+  ).not.toBeInTheDocument();
+});
+
+test('shows the ignore checkbox, the overwrite prompt and password fields from one response', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'dashboards/example.yaml':
+              'Dashboard already exists and `overwrite=true` was not passed',
+            'databases/examples.yaml': {
+              _schema: ['Must provide a password for the database'],
+            },
+            unknown_fields: ['databases/examples.yaml: cluster'],
+            issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+          },
+        },
+      ],
+    },
+  });
+  // Password fields live in the parent's state, so render the stateful wrapper.
+  const { findByTestId, getByTestId, getByRole, getByText, queryByText } =
+    render(<StatefulImportModal />, { store });
+  fireEvent.change(getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], 'dashboard.zip')] },
+  });
+  await waitFor(() =>
+    expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+
+  expect(await findByTestId('unknown-fields-list')).toHaveTextContent(
+    'databases/examples.yaml: cluster',
+  );
+  expect(getByText('Database passwords')).toBeInTheDocument();
+  expect(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).toBeInTheDocument();
+  expect(getByTestId('overwrite-modal-input')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="password-databases/examples.yaml"]'),
+  ).toBeInTheDocument();
   expect(
     queryByText(/An error occurred while importing/),
   ).not.toBeInTheDocument();
@@ -592,7 +640,7 @@ test('shows no warning toast when nothing was skipped', async () => {
   ).toHaveLength(0);
 });
 
-test('treats an unknown field mixed with a real error in the same file as fatal', async () => {
+test('treats unknown fields alongside a real error in a file as fatal', async () => {
   fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
     status: 422,
     body: {
@@ -601,10 +649,8 @@ test('treats an unknown field mixed with a real error in the same file as fatal'
           message: 'Error importing dashboard',
           error_type: 'GENERIC_COMMAND_ERROR',
           extra: {
-            'databases/examples.yaml': {
-              cluster: ['Unknown field.'],
-              uuid: ['Not a valid UUID.'],
-            },
+            'databases/examples.yaml': { uuid: ['Not a valid UUID.'] },
+            unknown_fields: ['databases/examples.yaml: cluster'],
           },
         },
       ],

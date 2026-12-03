@@ -13,6 +13,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import logging
 import lzma
 import zlib
@@ -59,6 +60,13 @@ logger = logging.getLogger(__name__)
 UNKNOWN_FIELD_MESSAGE: str = Schema().error_messages["unknown"]
 
 ErrorPath = tuple[Union[str, int], ...]
+
+# Key of the import validation error that lists every unknown field in the
+# bundle (``<file>: <field path>``) when ``ignore_unknown_fields`` is not set.
+# Per-file errors are keyed by bundle paths, which always contain a ``/``
+# (``databases/x.yaml``) or are ``metadata.yaml``, so this key cannot collide
+# with a file name.
+UNKNOWN_FIELDS_KEY = "unknown_fields"
 
 
 def split_unknown_field_errors(
@@ -150,6 +158,7 @@ def _load_config_with_schema(  # pylint: disable=too-many-arguments
     *,
     ignore_unknown_fields: bool,
     warnings: list[str] | None,
+    unknown_fields: list[str] | None = None,
 ) -> None:
     """
     Validate ``config`` against ``schema`` and store it in ``configs``.
@@ -161,10 +170,14 @@ def _load_config_with_schema(  # pylint: disable=too-many-arguments
     - with ``ignore_unknown_fields``, they are removed from ``config`` in place
       and listed in ``warnings``; only the remaining real errors, if any, are
       raised.
-    - without it, a config whose only errors are unknown fields is still
-      stored in ``configs`` before the error is raised, so the caller's
-      "already exists" check can report on it in the same response. The
-      caller refuses to import anything while any error was collected.
+    - without it, they are listed in ``unknown_fields`` and never raised as
+      this file's error. A copy of the config without them is validated
+      instead, so that its real errors, including the schema-level ones (e.g.
+      a missing password) marshmallow skips while any field error exists, are
+      reported in the same response. When the copy is valid, the original
+      config is stored in ``configs`` so the caller's "already exists" check
+      can still report on it; the caller must refuse to import while
+      ``unknown_fields`` is not empty.
 
     Error paths are used instead of comparing raw keys with the schema because
     ``@pre_load`` hooks can rename legacy keys; marshmallow reports unknown
@@ -178,17 +191,25 @@ def _load_config_with_schema(  # pylint: disable=too-many-arguments
         unknown_paths, real_errors = split_unknown_field_errors(ex.messages)
         if not unknown_paths:
             raise
+        formatted = [format_unknown_field(file_name, path) for path in unknown_paths]
 
         if not ignore_unknown_fields:
-            if real_errors is None:
-                configs[file_name] = config
-            raise
+            if unknown_fields is None:
+                # The caller cannot report unknown fields separately, so they
+                # stay part of this file's error.
+                raise
+            unknown_fields.extend(formatted)
+            cleaned = copy.deepcopy(config)
+            remove_paths(cleaned, unknown_paths)
+            schema.load(cleaned)
+            if real_errors is not None:
+                raise ValidationError(real_errors) from ex
+            configs[file_name] = config
+            return
 
         remove_paths(config, unknown_paths)
         if warnings is not None:
-            warnings.extend(
-                format_unknown_field(file_name, path) for path in unknown_paths
-            )
+            warnings.extend(formatted)
         if real_errors is not None:
             raise ValidationError(real_errors) from ex
         schema.load(config)
@@ -315,9 +336,13 @@ def load_configs(
     Per-file validation failures are appended to ``exceptions`` rather than
     raised. When ``ignore_unknown_fields`` is set, keys the schemas do not
     declare are removed from the returned configs and described in
-    ``warnings`` instead of failing the file (see ``_load_config_with_schema``).
+    ``warnings`` instead of failing the file. Otherwise they are collected
+    across all files into one ``ValidationError`` keyed by
+    ``UNKNOWN_FIELDS_KEY``, kept apart from each file's own errors so that
+    neither hides the other (see ``_load_config_with_schema``).
     """
     configs: dict[str, Any] = {}
+    unknown_fields: list[str] = []
 
     # load existing databases so we can apply the password validation
     db_passwords: dict[str, str] = {
@@ -493,6 +518,7 @@ def load_configs(
                     configs,
                     ignore_unknown_fields=ignore_unknown_fields,
                     warnings=warnings,
+                    unknown_fields=unknown_fields,
                 )
             except ValidationError as exc:
                 logger.warning(
@@ -552,6 +578,9 @@ def load_configs(
                         {file_name: {field: ["Missing data for required field."]}}
                     )
                 )
+
+    if unknown_fields:
+        exceptions.append(ValidationError({UNKNOWN_FIELDS_KEY: unknown_fields}))
 
     return configs
 

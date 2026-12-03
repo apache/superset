@@ -2503,6 +2503,96 @@ test('keeps the newlines of a private key asked for by an import', async () => {
   });
 });
 
+const unknownFieldsImportError = (extra: Record<string, unknown>) => ({
+  status: 422,
+  body: {
+    errors: [
+      {
+        message: 'Error importing database',
+        error_type: 'GENERIC_COMMAND_ERROR',
+        level: 'warning',
+        extra: { ...extra, issue_codes: [] },
+      },
+    ],
+  },
+});
+
+const uploadDatabaseExport = async () => {
+  // jsdom does not implement scrollIntoView, which the modal calls
+  // once the importing filename renders
+  Element.prototype.scrollIntoView = jest.fn();
+  setup();
+  await screen.findByTestId('import-database-btn');
+  fireEvent.change(
+    document.querySelector('input[type="file"]') as HTMLInputElement,
+    {
+      target: { files: [new File([new ArrayBuffer(1)], 'db_export.zip')] },
+    },
+  );
+};
+
+test('shows the unknown fields checkbox with the overwrite and password prompts from one import response', async () => {
+  fetchMock.post(
+    IMPORT_DB_ENDPOINT,
+    unknownFieldsImportError({
+      'databases/examples.yaml': {
+        _schema: ['Must provide a password for the database'],
+      },
+      'databases/existing.yaml':
+        'Database already exists and `overwrite=true` was not passed',
+      unknown_fields: ['databases/examples.yaml: cluster'],
+    }),
+  );
+
+  await uploadDatabaseExport();
+
+  expect(await screen.findByTestId('unknown-fields-list')).toHaveTextContent(
+    'databases/examples.yaml: cluster',
+  );
+  expect(
+    screen.getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).not.toBeChecked();
+  expect(screen.getByText('Type "OVERWRITE" to confirm')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="confirm_overwrite"]'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Database passwords')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="password_needed"]'),
+  ).toBeInTheDocument();
+});
+
+test('enables Connect only after unknown fields are ignored, then resends with ignore_unknown_fields', async () => {
+  fetchMock.post(
+    IMPORT_DB_ENDPOINT,
+    unknownFieldsImportError({
+      unknown_fields: ['databases/examples.yaml: cluster'],
+    }),
+  );
+
+  await uploadDatabaseExport();
+
+  const checkbox = await screen.findByRole('checkbox', {
+    name: /Ignore unrecognized fields/,
+  });
+  const connect = screen.getByRole('button', { name: 'Connect' });
+  expect(connect).toBeDisabled();
+  const firstBody = fetchMock.callHistory.lastCall(IMPORT_DB_ENDPOINT)?.options
+    .body as FormData;
+  expect(firstBody.get('ignore_unknown_fields')).toBeNull();
+
+  await userEvent.click(checkbox);
+  expect(connect).toBeEnabled();
+
+  await userEvent.click(connect);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(IMPORT_DB_ENDPOINT)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(IMPORT_DB_ENDPOINT)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBe('true');
+});
+
 test('resets the upload entry after an invalid file error', async () => {
   fetchMock.post(IMPORT_DB_ENDPOINT, {
     status: 422,

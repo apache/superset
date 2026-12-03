@@ -1157,8 +1157,9 @@ DB_YAML = (
 def test_load_configs_unknown_fields_flag_off_keeps_error_and_config(
     session: Session,
 ) -> None:
-    """Without the flag the file still fails, but its config is kept so the
-    caller's "already exists" check can report on it in the same response."""
+    """Without the flag the unknown field is reported under ``unknown_fields``,
+    not as the file's error, and the original config is kept so the caller's
+    "already exists" check can report on it in the same response."""
     from superset.models.core import Database
 
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
@@ -1168,16 +1169,18 @@ def test_load_configs_unknown_fields_flag_off_keeps_error_and_config(
         DB_YAML + "cluster: x\n", ignore_unknown_fields=False, warnings=warnings
     )
 
-    assert len(exceptions) == 1
-    assert exceptions[0].messages == {"databases/db.yaml": {"cluster": UNKNOWN}}
+    assert [ex.messages for ex in exceptions] == [
+        {"unknown_fields": ["databases/db.yaml: cluster"]}
+    ]
     assert configs["databases/db.yaml"]["cluster"] == "x"
     assert warnings == []
 
 
-def test_load_configs_unknown_and_real_errors_flag_off_unchanged(
+def test_load_configs_unknown_and_real_errors_flag_off_reported_apart(
     session: Session,
 ) -> None:
-    """A mixed failure keeps today's behaviour: no config, full error."""
+    """A mixed failure keeps the real error in the file's slot and reports the
+    unknown field under ``unknown_fields``; no config is kept."""
     from superset.models.core import Database
 
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
@@ -1188,9 +1191,75 @@ def test_load_configs_unknown_and_real_errors_flag_off_unchanged(
     )
 
     assert configs == {}
-    assert exceptions[0].messages == {
-        "databases/db.yaml": {"cluster": UNKNOWN, "uuid": ["Not a valid UUID."]}
-    }
+    assert [ex.messages for ex in exceptions] == [
+        {"databases/db.yaml": {"uuid": ["Not a valid UUID."]}},
+        {"unknown_fields": ["databases/db.yaml: cluster"]},
+    ]
+
+
+def test_load_configs_flag_off_runs_schema_validators(
+    session: Session,
+) -> None:
+    """Schema-level validators are skipped while any field error exists, so
+    without the flag they must still run on a copy without the unknown fields;
+    the original config is left untouched."""
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    configs, exceptions = _load_db_configs(
+        DB_YAML.replace("sqlite://", "postgresql://u:XXXXXXXXXX@host/db")
+        + "cluster: x\n",
+        ignore_unknown_fields=False,
+    )
+
+    assert configs == {}
+    assert [ex.messages for ex in exceptions] == [
+        {
+            "databases/db.yaml": {
+                "_schema": ["Must provide a password for the database"]
+            }
+        },
+        {"unknown_fields": ["databases/db.yaml: cluster"]},
+    ]
+
+
+def test_load_configs_flag_off_collects_unknown_fields_across_files(
+    session: Session,
+) -> None:
+    """Unknown fields of every file land in a single ``unknown_fields`` error."""
+    from superset.commands.importers.v1.utils import load_configs
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    other_uuid = "7ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c"
+    exceptions: list[ValidationError] = []
+    configs = load_configs(
+        {
+            "databases/a.yaml": DB_YAML + "cluster: x\n",
+            "databases/b.yaml": DB_YAML.replace(DB_UUID, other_uuid)
+            + "extra:\n  region: y\n",
+        },
+        {"databases/": ImportV1DatabaseSchema()},
+        {},
+        exceptions,
+        {},
+        {},
+        {},
+        {},
+    )
+
+    assert set(configs) == {"databases/a.yaml", "databases/b.yaml"}
+    assert [ex.messages for ex in exceptions] == [
+        {
+            "unknown_fields": [
+                "databases/a.yaml: cluster",
+                "databases/b.yaml: extra.region",
+            ]
+        }
+    ]
 
 
 def test_load_configs_ignore_unknown_fields_strips_nested_keys(

@@ -4942,7 +4942,8 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
             assert rv.status_code == 422
             extra = response["errors"][0]["extra"]
-            assert extra[database_file] == {"cluster": ["Unknown field."]}
+            assert extra["unknown_fields"] == [f"{database_file}: cluster"]
+            assert database_file not in extra
             assert "already exists" in str(extra["dashboards/dashboard_1.yaml"])
 
             buf = self.create_import_v1_zip_file(

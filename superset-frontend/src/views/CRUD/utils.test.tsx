@@ -43,7 +43,6 @@ import {
   isNeedsSSHPassword,
   isNeedsSSHPrivateKey,
   isNeedsSSHPrivateKeyPassword,
-  isUnknownField,
 } from 'src/views/CRUD/utils';
 import { User } from 'src/types/bootstrapTypes';
 import { WelcomeTable } from 'src/features/home/types';
@@ -817,79 +816,57 @@ test('treats import errors without extra metadata as terminal', () => {
   expect(hasTerminalValidation([{ message: 'Import failed' }])).toBe(true);
 });
 
-const UNKNOWN = ['Unknown field.'];
 const ALREADY_EXISTS =
   'Dashboard already exists and `overwrite=true` was not passed';
+const ISSUE_CODES = [{ code: 1010, message: 'Issue 1010' }];
 
-test('isUnknownField identifies top-level unknown fields', () => {
-  expect(isUnknownField({ cluster: UNKNOWN })).toBe(true);
-  expect(isUnknownField({ cluster: UNKNOWN, region: UNKNOWN })).toBe(true);
-});
-
-test('isUnknownField identifies nested unknown fields', () => {
-  expect(isUnknownField({ extra: { cluster: UNKNOWN } })).toBe(true);
-});
-
-test('isUnknownField identifies unknown fields under list indexes', () => {
-  expect(
-    isUnknownField({
-      columns: { 0: { foo: UNKNOWN }, 3: { bar: UNKNOWN } },
-      metrics: { 1: { baz: UNKNOWN } },
-    }),
-  ).toBe(true);
-});
-
-test('isUnknownField rejects payloads mixing unknown fields with real errors', () => {
-  expect(isUnknownField({ cluster: UNKNOWN, version: ['Missing data.'] })).toBe(
-    false,
-  );
-  expect(
-    isUnknownField({ extra: { cluster: UNKNOWN, type: ['Not a string.'] } }),
-  ).toBe(false);
-  expect(isUnknownField({ cluster: ['Unknown field.', 'Not valid.'] })).toBe(
-    false,
-  );
-  expect(
-    isUnknownField({
-      cluster: UNKNOWN,
-      _schema: ['Must provide a password for the database'],
-    }),
-  ).toBe(false);
-});
-
-test('isUnknownField rejects empty and non-object payloads', () => {
-  expect(isUnknownField({})).toBe(false);
-  expect(isUnknownField({ extra: {} })).toBe(false);
-  expect(isUnknownField({ cluster: [] })).toBe(false);
-  expect(isUnknownField(UNKNOWN)).toBe(false);
-  expect(isUnknownField('Unknown field.')).toBe(false);
-  expect(isUnknownField(null)).toBe(false);
-  expect(isUnknownField(undefined)).toBe(false);
-});
-
-test('getUnknownFields formats fields like the backend warnings', () => {
+test('getUnknownFields reads the top-level unknown_fields list', () => {
   expect(
     getUnknownFields([
       {
         message: 'Error importing dashboard',
         extra: {
-          'databases/x.yaml': { extra: { cluster: UNKNOWN } },
-          'datasets/y.yaml': {
-            columns: { 2: { foo: UNKNOWN } },
-            owner: UNKNOWN,
-          },
           'dashboards/z.yaml': ALREADY_EXISTS,
-          'charts/c.yaml': { foo: UNKNOWN, version: ['Missing data.'] },
-          issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+          unknown_fields: [
+            'databases/x.yaml: extra.cluster',
+            'datasets/y.yaml: columns.2.foo',
+          ],
+          issue_codes: ISSUE_CODES,
         },
       },
     ]),
   ).toEqual([
     'databases/x.yaml: extra.cluster',
     'datasets/y.yaml: columns.2.foo',
-    'datasets/y.yaml: owner',
   ]);
+});
+
+test('getUnknownFields ignores per-file payloads and malformed values', () => {
+  expect(
+    getUnknownFields([
+      {
+        message: 'Error importing database',
+        extra: { 'databases/x.yaml': { cluster: ['Unknown field.'] } },
+      },
+    ]),
+  ).toEqual([]);
+  expect(
+    getUnknownFields([
+      { message: 'Error importing database', extra: { unknown_fields: 'x' } },
+    ]),
+  ).toEqual([]);
+  expect(
+    getUnknownFields([
+      {
+        message: 'Error importing database',
+        extra: { unknown_fields: ['databases/x.yaml: cluster', 3] },
+      },
+    ]),
+  ).toEqual(['databases/x.yaml: cluster']);
   expect(getUnknownFields([{ message: 'Import failed' }])).toEqual([]);
+  expect(getUnknownFields([{ message: 'Import failed', extra: null }])).toEqual(
+    [],
+  );
 });
 
 test('unknown fields alone are not terminal', () => {
@@ -898,38 +875,42 @@ test('unknown fields alone are not terminal', () => {
       {
         message: 'Error importing database',
         extra: {
-          'databases/x.yaml': { extra: { cluster: UNKNOWN } },
-          issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+          unknown_fields: ['databases/x.yaml: extra.cluster'],
+          issue_codes: ISSUE_CODES,
         },
       },
     ]),
   ).toBe(false);
 });
 
-test('unknown fields together with already-exists errors are not terminal', () => {
+test('unknown fields together with already-exists and password errors are not terminal', () => {
   expect(
     hasTerminalValidation([
       {
         message: 'Error importing dashboard',
         extra: {
-          'databases/x.yaml': { cluster: UNKNOWN },
           'dashboards/z.yaml': ALREADY_EXISTS,
+          'databases/x.yaml': {
+            _schema: ['Must provide a password for the database'],
+          },
+          unknown_fields: ['databases/x.yaml: cluster'],
+          issue_codes: ISSUE_CODES,
         },
       },
     ]),
   ).toBe(false);
 });
 
-test('unknown fields with a real error in the same file are terminal', () => {
+test('unknown fields with a real error in a file are terminal', () => {
   expect(
     hasTerminalValidation([
       {
         message: 'Error importing database',
         extra: {
           'databases/x.yaml': {
-            cluster: UNKNOWN,
             database_name: ['Missing data for required field.'],
           },
+          unknown_fields: ['databases/x.yaml: cluster'],
         },
       },
     ]),

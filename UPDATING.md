@@ -103,7 +103,11 @@ assists people when migrating to a new version.
   `warnings` list naming each skipped field as `<file>: <field path>`; the list is
   empty when nothing was skipped. The `import_dashboards`, `import_datasources` and
   `import_directory` CLI commands take a matching `--ignore-unknown-fields` flag.
-  Default behaviour is unchanged.
+  Without the flag the import still fails with a 422, but unrecognised fields are
+  no longer reported under each file's key in `errors[].extra`: they are listed
+  together under a top-level `unknown_fields` key (as `<file>: <field path>`), and
+  each file's key holds only its other errors (for example "already exists" or a
+  missing password), which are now reported in the same response.
 
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now

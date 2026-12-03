@@ -1374,9 +1374,12 @@ const unknownFieldsResponse = () =>
           error_type: 'GENERIC_COMMAND_ERROR',
           level: 'warning',
           extra: {
-            'databases/x.yaml': { extra: { cluster: ['Unknown field.'] } },
             'dashboards/z.yaml':
               'Dashboard already exists and `overwrite=true` was not passed',
+            'databases/x.yaml': {
+              _schema: ['Must provide a password for the database'],
+            },
+            unknown_fields: ['databases/x.yaml: extra.cluster'],
             issue_codes: [{ code: 1010, message: 'Issue 1010' }],
           },
         },
@@ -1416,7 +1419,7 @@ test('useImportResource: appends ignore_unknown_fields only when requested', asy
   expect(body.get('overwrite')).toBe('true');
 });
 
-test('useImportResource: populates unknownFields and alreadyExists from a 422', async () => {
+test('useImportResource: populates unknownFields, alreadyExists and passwordsNeeded from one 422', async () => {
   jest.spyOn(SupersetClient, 'post').mockRejectedValue(unknownFieldsResponse());
   const handleErrorMsg = jest.fn();
   const { result } = renderHook(() =>
@@ -1434,6 +1437,7 @@ test('useImportResource: populates unknownFields and alreadyExists from a 422', 
     'databases/x.yaml: extra.cluster',
   ]);
   expect(result.current.state.alreadyExists).toEqual(['dashboards/z.yaml']);
+  expect(result.current.state.passwordsNeeded).toEqual(['databases/x.yaml']);
   expect(result.current.state.failed).toBe(true);
 });
 

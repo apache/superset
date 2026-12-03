@@ -19,8 +19,10 @@ Import commands and keys the schemas do not declare (apache/superset#38779).
 
 An export from another Superset version can carry keys this version does not
 know (e.g. ``cluster`` in a database YAML). By default they still fail the
-import; with ``ignore_unknown_fields`` they are dropped and reported as
-warnings, while real validation errors keep failing.
+import and are listed under the top-level ``unknown_fields`` key of the 422,
+apart from each file's own errors, so neither hides the other. With
+``ignore_unknown_fields`` they are dropped and reported as warnings, while
+real validation errors keep failing.
 """
 
 import copy
@@ -40,6 +42,7 @@ from tests.integration_tests.fixtures.importexport import (
 
 DATABASE_FILE = "databases/imported_database.yaml"
 DATASET_FILE = "datasets/imported_dataset.yaml"
+ALREADY_EXISTS = "Database already exists and `overwrite=true` was not passed"
 
 
 def _database_contents(**extra_keys: Any) -> dict[str, str]:
@@ -69,16 +72,81 @@ def test_unknown_field_fails_by_default(database_tables: Session) -> None:
 
     assert excinfo.value.status == 422
     assert excinfo.value.normalized_messages() == {
-        DATABASE_FILE: {"cluster": ["Unknown field."]}
+        "unknown_fields": [f"{DATABASE_FILE}: cluster"]
     }
     assert "cluster" in excinfo.value.message
+    assert command.warnings == []
+
+
+def test_existing_database_reports_unknown_field_and_already_exists(
+    mocker: MockerFixture, database_tables: Session
+) -> None:
+    """(a) An existing database whose own file has an unknown field gets one 422
+    with both the file's "already exists" error and ``unknown_fields``; the
+    first must not replace the second."""
+    from superset import db, security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    ImportDatabasesCommand(_database_contents()).run()
+    db.session.commit()
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatabasesCommand(_database_contents(cluster="x")).validate()
+
+    assert excinfo.value.normalized_messages() == {
+        DATABASE_FILE: ALREADY_EXISTS,
+        "unknown_fields": [f"{DATABASE_FILE}: cluster"],
+    }
+
+
+def test_new_database_reports_missing_password_and_unknown_field(
+    database_tables: Session,
+) -> None:
+    """(b) Schema-level errors are not hidden by unknown fields: a new database
+    with a masked password gets the password prompt in the same 422."""
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    command = ImportDatabasesCommand(
+        _database_contents(
+            cluster="x", sqlalchemy_uri="postgresql://user:XXXXXXXXXX@host1"
+        )
+    )
+    with pytest.raises(CommandInvalidError) as excinfo:
+        command.validate()
+
+    assert excinfo.value.normalized_messages() == {
+        DATABASE_FILE: {"_schema": ["Must provide a password for the database"]},
+        "unknown_fields": [f"{DATABASE_FILE}: cluster"],
+    }
+    assert DATABASE_FILE not in command._configs
+
+
+def test_unknown_field_with_invalid_known_field_reported_apart(
+    database_tables: Session,
+) -> None:
+    """(c) Without the flag, a real error stays in the file's slot and the
+    unknown field is reported only under ``unknown_fields``."""
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    command = ImportDatabasesCommand(_database_contents(cluster="x", uuid="not-a-uuid"))
+    with pytest.raises(CommandInvalidError) as excinfo:
+        command.validate()
+
+    assert excinfo.value.normalized_messages() == {
+        DATABASE_FILE: {"uuid": ["Not a valid UUID."]},
+        "unknown_fields": [f"{DATABASE_FILE}: cluster"],
+    }
     assert command.warnings == []
 
 
 def test_unknown_field_ignored_when_flag_set(
     mocker: MockerFixture, database_tables: Session
 ) -> None:
-    """(b) With the flag the import succeeds and the dropped key is a warning."""
+    """(d) With the flag the import succeeds and the dropped key is a warning."""
     from superset import db, security_manager
     from superset.commands.database.importers.v1 import ImportDatabasesCommand
     from superset.models.core import Database
@@ -99,7 +167,7 @@ def test_unknown_field_ignored_when_flag_set(
 def test_unknown_field_with_real_error_fails_only_on_real_error(
     database_tables: Session,
 ) -> None:
-    """(c) Dropping unknown fields never hides a real error."""
+    """With the flag, dropping unknown fields never hides a real error."""
     from superset.commands.database.importers.v1 import ImportDatabasesCommand
     from superset.commands.exceptions import CommandInvalidError
 
@@ -120,7 +188,7 @@ def test_unknown_field_with_real_error_fails_only_on_real_error(
 def test_unknown_field_in_dataset_column_is_stripped(
     database_tables: Session,
 ) -> None:
-    """(d) Unknown keys inside a list of nested schemas are removed by index."""
+    """Unknown keys inside a list of nested schemas are removed by index."""
     from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 
     config = copy.deepcopy(dataset_config)
@@ -154,7 +222,7 @@ def test_unknown_field_in_dataset_column_is_stripped(
 def test_existing_dashboard_reports_unknown_field_and_overwrite_together(
     mocker: MockerFixture, session: Session, unknown_in: str
 ) -> None:
-    """(e) Without the flag, the same 422 lists the unknown field *and* the
+    """Without the flag, the same 422 lists the unknown field *and* the
     "already exists" error, so the user can resolve both at once."""
     from superset import db, security_manager
     from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
@@ -194,21 +262,12 @@ def test_existing_dashboard_reports_unknown_field_and_overwrite_together(
     with pytest.raises(CommandInvalidError) as excinfo:
         ImportDashboardsCommand(contents).validate()
 
-    unknown_errors = [
-        ex.messages[unknown_file]
-        for ex in excinfo.value._exceptions
-        if ex.messages.get(unknown_file) == {"cluster": ["Unknown field."]}
-    ]
-    overwrite_errors = [
-        ex.messages[dashboard_file]
-        for ex in excinfo.value._exceptions
-        if "overwrite=true" in str(ex.messages.get(dashboard_file, ""))
-    ]
-    assert len(unknown_errors) == 1
-    assert overwrite_errors == [
+    messages = excinfo.value.normalized_messages()
+    assert messages["unknown_fields"] == [f"{unknown_file}: cluster"]
+    assert messages[dashboard_file] == (
         "Dashboard already exists and `overwrite=true` was not passed"
-    ]
-    assert "Unknown field." in excinfo.value.message
+    )
+    assert "cluster" in excinfo.value.message
     assert "overwrite=true" in excinfo.value.message
 
 
@@ -234,7 +293,7 @@ def test_assets_command_threads_ignore_unknown_fields(
         with pytest.raises(CommandInvalidError) as excinfo:
             command.validate()
         assert excinfo.value.normalized_messages() == {
-            DATABASE_FILE: {"cluster": ["Unknown field."]}
+            "unknown_fields": [f"{DATABASE_FILE}: cluster"]
         }
         assert command.warnings == []
 

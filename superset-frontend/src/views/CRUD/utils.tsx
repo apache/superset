@@ -614,83 +614,47 @@ export const getEncryptedExtraFieldsNeeded = (
       })),
   );
 
-// The message marshmallow reports for a key the import schema does not declare,
-// typically a field from an export made by a different Superset version.
-const UNKNOWN_FIELD_MESSAGE = 'Unknown field.';
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /**
- * Collects the path of every "Unknown field." leaf in a marshmallow error
- * payload. Nested schemas report errors as nested objects, and lists of nested
- * schemas are keyed by item index (e.g. `{ columns: { 3: { foo: [...] } } }`).
- *
- * Returns `null` when the payload contains any other kind of error, including
- * schema-level `_schema` errors, which are never unknown fields.
+ * Top-level key of a failed import's `extra` that lists every field the server
+ * does not recognise, as `<file>: <field path>`. It sits beside the per-file
+ * keys (which are bundle paths such as `databases/x.yaml`) and `issue_codes`,
+ * so the file's own errors (e.g. "already exists", a missing password) are
+ * reported in the same response.
  */
-const collectUnknownFieldPaths = (
-  payload: Record<string, unknown>,
-  path: string[] = [],
-): string[][] | null => {
-  const paths: string[][] = [];
-  for (const [key, value] of Object.entries(payload)) {
-    if (key === '_schema') return null;
-    const keyPath = [...path, key];
-    if (isPlainObject(value)) {
-      const nested = collectUnknownFieldPaths(value, keyPath);
-      if (nested === null || nested.length === 0) return null;
-      paths.push(...nested);
-    } else if (
-      Array.isArray(value) &&
-      value.length > 0 &&
-      value.every(message => message === UNKNOWN_FIELD_MESSAGE)
-    ) {
-      paths.push(keyPath);
-    } else {
-      return null;
-    }
-  }
-  return paths;
-};
+export const UNKNOWN_FIELDS_KEY = 'unknown_fields';
 
 /**
- * True when a file's error payload consists only of "Unknown field." errors,
- * which the user can resolve by retrying with `ignore_unknown_fields=true`.
+ * Keys of an import error's `extra` that are not bundle file names.
  */
-export const isUnknownField = (payload: unknown): boolean => {
-  if (!isPlainObject(payload)) return false;
-  const paths = collectUnknownFieldPaths(payload);
-  return paths !== null && paths.length > 0;
-};
+const NON_FILE_EXTRA_KEYS = new Set(['issue_codes', UNKNOWN_FIELDS_KEY]);
 
 /**
- * Lists the unknown fields of every file whose errors are only unknown fields,
- * formatted like the backend's import warnings: `databases/x.yaml: extra.cluster`.
+ * Lists the fields the server does not recognise, formatted like the
+ * backend's import warnings: `databases/x.yaml: extra.cluster`. The user can
+ * skip them by retrying with `ignore_unknown_fields=true`.
  */
 export const getUnknownFields = (errors: ImportError[]): string[] =>
-  errors.flatMap(error =>
-    Object.entries(error.extra || {}).flatMap(([fileName, payload]) => {
-      if (!isPlainObject(payload)) return [];
-      const paths = collectUnknownFieldPaths(payload);
-      if (paths === null) return [];
-      return paths.map(path => `${fileName}: ${path.join('.')}`);
-    }),
-  );
+  errors.flatMap(error => {
+    const fields = error.extra?.[UNKNOWN_FIELDS_KEY];
+    return Array.isArray(fields)
+      ? fields.filter((field): field is string => typeof field === 'string')
+      : [];
+  });
 
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {
-    const noIssuesCodes = Object.entries(error.extra || {}).filter(
-      ([key]) => key !== 'issue_codes',
+    const extra = error.extra || {};
+    const fileErrors = Object.entries(extra).filter(
+      ([key]) => !NON_FILE_EXTRA_KEYS.has(key),
     );
 
-    if (noIssuesCodes.length === 0) return true;
+    // Unknown fields alone are fixable: the user can choose to skip them.
+    if (fileErrors.length === 0) return !(UNKNOWN_FIELDS_KEY in extra);
 
-    return !noIssuesCodes.every(
+    return !fileErrors.every(
       ([, payload]) =>
         isNeedsPassword(payload) ||
         isAlreadyExists(payload) ||
-        isUnknownField(payload) ||
         isNeedsSSHPassword(payload) ||
         isNeedsSSHPrivateKey(payload) ||
         isNeedsSSHPrivateKeyPassword(payload) ||

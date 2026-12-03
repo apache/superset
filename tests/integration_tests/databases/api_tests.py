@@ -3169,6 +3169,69 @@ class TestDatabaseApi(SupersetTestCase):
         db.session.commit()
 
     @mock.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_database_existing_with_unknown_field(self, mock_add_permissions):
+        """
+        Database API: re-importing an existing database whose own file has an
+        unknown field reports both "already exists" and the unknown field in a
+        single 422, then imports with overwrite + ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/database/import/"
+        # the zip helper names custom configs "<asset_type>_<n>.yaml"
+        database_file = "databases/database_1.yaml"
+
+        buf = self.create_import_v1_zip_file("database")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "database_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        databases = [{**database_config, "cluster": "test"}]
+        try:
+            buf = self.create_import_v1_zip_file("database", databases=databases)
+            rv = self.client.post(
+                uri,
+                data={"formData": (buf, "database_export.zip")},
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 422
+            extra = response["errors"][0]["extra"]
+            assert extra[database_file] == (
+                "Database already exists and `overwrite=true` was not passed"
+            )
+            assert extra["unknown_fields"] == [f"{database_file}: cluster"]
+            assert extra["issue_codes"][0]["code"] == 1010
+
+            buf = self.create_import_v1_zip_file("database", databases=databases)
+            rv = self.client.post(
+                uri,
+                data={
+                    "formData": (buf, "database_export.zip"),
+                    "overwrite": "true",
+                    "ignore_unknown_fields": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 200
+            assert response == {
+                "message": "OK",
+                "warnings": [f"{database_file}: cluster"],
+            }
+        finally:
+            db.session.rollback()
+            database = (
+                db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+            )
+            db.session.delete(database)
+            db.session.commit()
+
+    @mock.patch("superset.commands.database.importers.v1.utils.add_permissions")
     def test_import_database_invalid(self, mock_add_permissions):
         """
         Database API: Test import invalid database

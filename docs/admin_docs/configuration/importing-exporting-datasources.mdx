@@ -117,8 +117,25 @@ importing the assets without an owner.
 ## Importing from a Different Superset Version
 
 An export made by a different Superset version can contain fields this version does not
-recognise. By default the import fails and lists each one as `Unknown field.`, together with
-any other problems (for example, assets that already exist and need **overwrite**).
+recognise. By default the import fails with a 422 that lists them under the `unknown_fields`
+key of `errors[].extra`, together with any other problems in the same response (for example,
+assets that already exist and need **overwrite**, or database passwords to provide):
+
+```json
+{
+  "errors": [
+    {
+      "message": "Error importing database: ...",
+      "error_type": "GENERIC_COMMAND_ERROR",
+      "extra": {
+        "databases/examples.yaml": "Database already exists and `overwrite=true` was not passed",
+        "unknown_fields": ["databases/examples.yaml: cluster"],
+        "issue_codes": [...]
+      }
+    }
+  ]
+}
+```
 
 Through the REST API, send the form field `ignore_unknown_fields=true` to any
 `/api/v1/*/import/` endpoint. Skipped fields are returned in the `warnings` array of the 200
