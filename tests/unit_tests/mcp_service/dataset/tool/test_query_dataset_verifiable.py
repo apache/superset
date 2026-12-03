@@ -383,8 +383,11 @@ def _real_sql_builder(
         metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
     )
     if template_consumes_column:
+        # The template column is controlled by these tests, not external input.
         dataset.sql = (
-            "{% set ignored = filter_values('order_date', remove_filter=True) %}"
+            "{% set ignored = filter_values('"  # noqa: S608
+            + str(main_dttm_col)
+            + "', remove_filter=True) %}"
             "SELECT region, order_date, ship_date, ship_label FROM orders"
         )
     compiled: list[str] = []
@@ -517,6 +520,64 @@ async def test_real_sql_builder_reports_fallback_time_column(strict: bool) -> No
         "ship_label" in w and "order_date" in w and "instead" in w
         for w in payload["warnings"]
     )
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize("time_column", ["ship_label", "region", None])
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("template_consumes_column", [False, True])
+@pytest.mark.asyncio
+async def test_real_sql_builder_reports_non_datetime_main_time_column(
+    time_column: str | None, strict: bool, template_consumes_column: bool
+) -> None:
+    """The engine uses its configured main column even without is_dttm."""
+    with _real_sql_builder(
+        main_dttm_col="ship_label",
+        template_consumes_column=template_consumes_column,
+    ) as compiled:
+        payload, _ = await _call(
+            {
+                "columns": ["region"],
+                "time_column": time_column,
+                "time_range": "2026-01-01 : 2026-02-01",
+                "strict_filters": strict,
+                "filters": (
+                    [{"col": "ship_label", "op": ">=", "val": "2026-01-01"}]
+                    if template_consumes_column
+                    else []
+                ),
+            }
+        )
+    if template_consumes_column:
+        assert "ship_label >=" not in compiled[0]
+        if strict:
+            assert payload.get("error_type") == "FilterNotApplied", payload
+            assert "Filter ship_label TEMPORAL_RANGE was unresolved" in payload["error"]
+            assert "data" not in payload
+            return
+        assert payload["filter_status"][-1]["col"] == "ship_label"
+        assert payload["filter_status"][-1]["status"] == "unresolved"
+        assert "template" in payload["filter_status"][-1]["reason"]
+    else:
+        assert "ship_label >= '2026-01-01 00:00:00'" in compiled[0]
+        assert "ship_label < '2026-02-01 00:00:00'" in compiled[0]
+        assert payload.get("error_type") is None, payload
+        assert payload["filter_status"] == [
+            {
+                "col": "ship_label",
+                "op": "TEMPORAL_RANGE",
+                "status": "applied",
+                "reason": None,
+            }
+        ]
+    assert not any("no main datetime column" in w for w in payload["warnings"])
+    if time_column == "region":
+        assert any(
+            "region" in w and "ship_label" in w and "instead" in w
+            for w in payload["warnings"]
+        )
 
 
 @pytest.mark.asyncio

@@ -100,7 +100,7 @@ def _string_list(value: Any) -> list[str]:
 
 
 def _time_range_status(
-    column: str, dttm_cols: set[str], query_result: dict[str, Any]
+    column: str | None, query_result: dict[str, Any]
 ) -> tuple[str, str | None]:
     """Status of the TEMPORAL_RANGE filter on the query's time column.
 
@@ -109,11 +109,12 @@ def _time_range_status(
     filter report. The engine also swaps a time column that is not a datetime
     column for the dataset's main datetime column (``get_sqla_query``); the
     tool normalizes that fallback before building the query and its statuses.
+    The configured main column need not itself be marked as datetime.
     """
-    if column not in dttm_cols:
+    if column is None:
         return FILTER_REJECTED, (
-            f"'{column}' is not a datetime column on this dataset, so the "
-            "engine does not apply the time range to it"
+            "No effective time column is configured, so the engine does not "
+            "apply the time range"
         )
     if column in _string_list(query_result.get("applied_template_filters")):
         return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
@@ -127,7 +128,7 @@ def _filter_status(
     query_result: dict[str, Any],
     *,
     time_column: str | None,
-    dttm_cols: set[str],
+    effective_time_column: str | None,
 ) -> list[QueryDatasetFilterStatus]:
     """Classify each requested filter from the engine's own filter report.
 
@@ -155,7 +156,7 @@ def _filter_status(
     for filter_ in filters:
         status, reason = FILTER_APPLIED, None
         if filter_.op == "TEMPORAL_RANGE" and filter_.col == time_column:
-            status, reason = _time_range_status(filter_.col, dttm_cols, query_result)
+            status, reason = _time_range_status(effective_time_column, query_result)
         elif filter_.col in rejected:
             status, reason = FILTER_REJECTED, rejected[filter_.col]
         elif filter_.col in template:
@@ -178,10 +179,14 @@ def _dttm_cols(dataset: Any) -> set[str]:
     dttm_cols = getattr(dataset, "dttm_cols", None)
     if isinstance(dttm_cols, (list, tuple, set)):
         return set(dttm_cols)
-    names = {c.column_name for c in dataset.columns if c.is_dttm}
-    if main_dttm_col := getattr(dataset, "main_dttm_col", None):
-        names.add(main_dttm_col)
-    return names
+    return {c.column_name for c in dataset.columns if c.is_dttm}
+
+
+def _effective_time_column(column: str | None, dataset: Any) -> str | None:
+    """Mirror get_sqla_query's fallback, even for an unmarked main column."""
+    if column is not None and column not in _dttm_cols(dataset):
+        return getattr(dataset, "main_dttm_col", None)
+    return column
 
 
 def _describe_unapplied(statuses: list[QueryDatasetFilterStatus]) -> list[str]:
@@ -412,8 +417,8 @@ async def _query_dataset(  # noqa: C901
             # Warn if the chosen temporal column isn't marked as datetime
             dttm_cols = _dttm_cols(dataset)
             if temporal_col not in dttm_cols:
-                main_dttm_col = getattr(dataset, "main_dttm_col", None)
-                if main_dttm_col in dttm_cols:
+                main_dttm_col = _effective_time_column(temporal_col, dataset)
+                if main_dttm_col is not None:
                     warnings.append(
                         f"Column '{temporal_col}' is not marked as a datetime "
                         f"column. The engine uses the main datetime column "
@@ -540,7 +545,7 @@ async def _query_dataset(  # noqa: C901
             effective_filters,
             query_result,
             time_column=granularity,
-            dttm_cols=_dttm_cols(dataset),
+            effective_time_column=_effective_time_column(granularity, dataset),
         )
         main_dttm_col = getattr(dataset, "main_dttm_col", None)
         if (
