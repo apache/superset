@@ -16,13 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps } from '@superset-ui/core';
+import { ChartProps, SqlaFormData } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
+import { BarSeriesOption } from 'echarts/charts';
+import { OpacityEnum } from '../../src/constants';
+import { getWaterfallCrossFilterKey } from '../../src/Waterfall/crossFilter';
 import {
   EchartsWaterfallChartProps,
   WaterfallChartTransformedProps,
 } from '../../src/Waterfall/types';
 import transformProps from '../../src/Waterfall/transformProps';
+import { LEGEND } from '../../src/Waterfall/constants';
 
 const extractSeries = (props: WaterfallChartTransformedProps) => {
   const { echartOptions } = props;
@@ -104,6 +108,37 @@ test('should tranform chart props for viz when breakdown exist', () => {
   ]);
 });
 
+test('resolves a hex increase/decrease/total color carried over from another chart type', () => {
+  // `normalizeRgbaColor` tolerates a hex string left over from switching
+  // viz types (e.g. Big Number with Time Period Comparison, which stores
+  // these controls as hex rather than {r,g,b,a}) -- this exercises that
+  // through the actual Waterfall transform, not `normalizeRgbaColor` alone.
+  const chartProps = new ChartProps({
+    formData: {
+      ...formData,
+      increaseColor: '#336699',
+      decreaseColor: '#996633',
+      totalColor: '#669933',
+    },
+    width: 800,
+    height: 600,
+    queriesData: [{ data }],
+    theme: supersetTheme,
+  });
+  const transformedProps = transformProps(
+    chartProps as unknown as EchartsWaterfallChartProps,
+  );
+  const { series } = transformedProps.echartOptions as unknown as {
+    series: { name: string; itemStyle?: { color: string } }[];
+  };
+  const colorByName = Object.fromEntries(
+    series.map(item => [item.name, item.itemStyle?.color]),
+  );
+  expect(colorByName[LEGEND.INCREASE]).toBe('#336699');
+  expect(colorByName[LEGEND.DECREASE]).toBe('#996633');
+  expect(colorByName[LEGEND.TOTAL]).toBe('#669933');
+});
+
 test('renaming series names, checking legend and X axis labels', () => {
   const chartProps = new ChartProps({
     formData: {
@@ -165,4 +200,143 @@ test('hide totals', () => {
     ['-', 5],
     ['-', '-'],
   ]);
+});
+
+const buildAxes = (extraFormData: Record<string, unknown>) => {
+  const chartProps = new ChartProps({
+    formData: { ...formData, ...extraFormData },
+    width: 800,
+    height: 600,
+    queriesData: [{ data }],
+    theme: supersetTheme,
+  });
+  const transformedProps = transformProps(
+    chartProps as unknown as EchartsWaterfallChartProps,
+  );
+  return {
+    xAxis: transformedProps.echartOptions.xAxis as any,
+    yAxis: transformedProps.echartOptions.yAxis as any,
+    grid: transformedProps.echartOptions.grid as any,
+  };
+};
+
+test('shows both axes by default', () => {
+  const { xAxis, yAxis } = buildAxes({});
+  expect(xAxis.show).not.toBe(false);
+  expect(yAxis.show).not.toBe(false);
+});
+
+test('hides the whole X axis when showXAxis is false', () => {
+  const { xAxis } = buildAxes({ showXAxis: false });
+  // echarts hides the axis line, ticks, labels, name, and gridlines when
+  // `show` is false — a single flag rather than a set of sub-flags.
+  expect(xAxis.show).toBe(false);
+});
+
+test('hides the whole Y axis when showYAxis is false', () => {
+  const { yAxis } = buildAxes({ showYAxis: false });
+  expect(yAxis.show).toBe(false);
+});
+
+test('reclaims the bottom grid margin when the X axis is hidden', () => {
+  const { grid: shown } = buildAxes({ showXAxis: true });
+  const { grid: hidden } = buildAxes({ showXAxis: false });
+  // The bottom margin reserves room for the X-axis labels and name; with the
+  // axis hidden that space should be reclaimed for a clean, axis-free layout.
+  expect(hidden.bottom).toBeLessThan(shown.bottom);
+  // Hiding the X axis must not shrink the Y-axis (left) margin.
+  expect(hidden.left).toBe(shown.left);
+});
+
+test('reclaims the left grid margin when the Y axis is hidden', () => {
+  const { grid: shown } = buildAxes({ showYAxis: true });
+  const { grid: hidden } = buildAxes({ showYAxis: false });
+  expect(hidden.left).toBeLessThan(shown.left);
+  expect(hidden.bottom).toBe(shown.bottom);
+});
+
+test('renders an empty chart when the query result is missing', () => {
+  expect(() =>
+    transformProps(
+      new ChartProps({
+        formData: formData as unknown as SqlaFormData,
+        width: 800,
+        height: 600,
+        queriesData: [],
+        theme: supersetTheme,
+      }) as unknown as EchartsWaterfallChartProps,
+    ),
+  ).not.toThrow();
+});
+
+test('dims bars outside the selected period and uses a pointer cursor', () => {
+  const transformedProps = transformProps(
+    new ChartProps({
+      formData: formData as unknown as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [{ data }],
+      filterState: { selectedValues: [JSON.stringify(['2019'])] },
+      emitCrossFilters: true,
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+  const series = transformedProps.echartOptions.series as BarSeriesOption[];
+  expect(series[0]?.cursor).toBe('default');
+  expect(series[1]?.cursor).toBe('pointer');
+  const increase = series[1]?.data as Array<{
+    value: number | string;
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(transformedProps.categories[0]).toBeDefined();
+  expect(getWaterfallCrossFilterKey(transformedProps.categories[0]!)).toBe(
+    JSON.stringify(['2019']),
+  );
+  expect(increase[0]?.itemStyle?.opacity).toBeUndefined();
+  const decrease = series[2]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(decrease[1]?.itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
+  const total = series[3]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(total[2]?.itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
+});
+
+test('uses the default cursor when cross-filtering is off', () => {
+  const transformedProps = transformProps(
+    new ChartProps({
+      formData: formData as unknown as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [{ data }],
+      emitCrossFilters: false,
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+  const series = transformedProps.echartOptions.series as BarSeriesOption[];
+  expect(series[0]?.cursor).toBe('default');
+});
+
+test('dims bars outside the selection when cross-filtering is off', () => {
+  const transformedProps = transformProps(
+    new ChartProps({
+      formData: formData as unknown as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [{ data }],
+      filterState: { selectedValues: [JSON.stringify(['2019'])] },
+      emitCrossFilters: false,
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+  const series = transformedProps.echartOptions.series as BarSeriesOption[];
+  const increase = series[1]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  const decrease = series[2]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(increase[0]?.itemStyle?.opacity).toBeUndefined();
+  expect(decrease[1]?.itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
 });

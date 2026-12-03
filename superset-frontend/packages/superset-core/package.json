@@ -23,6 +23,14 @@
       "types": "./lib/authentication/index.d.ts",
       "default": "./lib/authentication/index.js"
     },
+    "./canvas": {
+      "types": "./lib/canvas/index.d.ts",
+      "default": "./lib/canvas/index.js"
+    },
+    "./charts": {
+      "types": "./lib/charts/index.d.ts",
+      "default": "./lib/charts/index.js"
+    },
     "./chat": {
       "types": "./lib/chat/index.d.ts",
       "default": "./lib/chat/index.js"
@@ -34,6 +42,10 @@
     "./commands": {
       "types": "./lib/commands/index.d.ts",
       "default": "./lib/commands/index.js"
+    },
+    "./deferredWrites": {
+      "types": "./lib/deferredWrites/index.d.ts",
+      "default": "./lib/deferredWrites/index.js"
     },
     "./editors": {
       "types": "./lib/editors/index.d.ts",
@@ -97,20 +109,19 @@
   },
   "devDependencies": {
     "@babel/cli": "^7.29.7",
-    "@babel/core": "^7.29.7",
-    "@babel/preset-env": "^7.29.7",
+    "@babel/core": "^7.29.13",
+    "@babel/preset-env": "^7.29.14",
     "@babel/preset-react": "^7.29.7",
     "@babel/preset-typescript": "^7.29.7",
     "@emotion/styled": "^11.14.1",
-    "@testing-library/dom": "^10.4.1",
+    "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "*",
-    "@testing-library/react": "^15.0.0",
+    "@testing-library/react": "*",
     "@testing-library/user-event": "*",
-    "@types/lodash": "^4.17.25",
+    "@types/lodash": "^4.17.27",
     "@types/react": "*",
-    "@types/react-loadable": "*",
     "@types/tinycolor2": "*",
-    "typescript": "^5.0.0"
+    "typescript": "7.0.2"
   },
   "peerDependencies": {
     "@emotion/cache": "^11.4.0",
@@ -124,7 +135,6 @@
     "nanoid": "*",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
-    "react-loadable": "^5.5.0",
     "tinycolor2": "*"
   }
 }

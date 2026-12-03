@@ -23,6 +23,8 @@ import { useHistory, useLocation } from 'react-router-dom';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import { t } from '@apache-superset/core/translation';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import { isEmpty } from 'lodash-es';
 import { URL_PARAMS } from 'src/constants';
 import { useShareMenuItems } from 'src/dashboard/components/menu/ShareMenuItems';
@@ -34,6 +36,7 @@ import { SAVE_TYPE_NEWDASHBOARD } from 'src/dashboard/util/constants';
 import FilterScopeModal from 'src/dashboard/components/filterscope/FilterScopeModal';
 import getDashboardUrl from 'src/dashboard/util/getDashboardUrl';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
+import { isEmbedded as isInIframe } from 'src/dashboard/util/isEmbedded';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { MenuKeys, RootState } from 'src/dashboard/types';
 import { HeaderDropdownProps } from 'src/dashboard/components/Header/types';
@@ -201,6 +204,7 @@ export const useHeaderActionsMenu = ({
     logEvent,
     userCanExport,
     canExportImage,
+    editMode,
   });
 
   const reportMenuItem = useHeaderReportMenuItems({
@@ -219,6 +223,9 @@ export const useHeaderActionsMenu = ({
     key,
     label: modalComponent,
   });
+
+  // Subscribed, not read in the memo: an extension may register later.
+  const contributedItems = useViews(ViewLocations.dashboard.headerActions);
 
   const menu = useMemo(() => {
     const isEmbedded = !dashboardInfo?.userId;
@@ -290,8 +297,13 @@ export const useHeaderActionsMenu = ({
       });
     }
 
-    // Toggle fullscreen (hide on mobile)
-    if (!editMode && !isEmbedded && !isMobile) {
+    // Toggle fullscreen (hide on mobile). Hidden entirely inside an iframe: there,
+    // "Exit fullscreen" reloads without the standalone param and brings back the full
+    // Superset nav, breaking the embed. Note `isEmbedded` above is
+    // `!dashboardInfo.userId` (anonymous guest via the embedded SDK), which does not
+    // cover an authenticated user whose dashboard is iframed, hence the separate check.
+    // Top-level users keep both directions so fullscreen is not a one-way door.
+    if (!editMode && !isEmbedded && !isMobile && !isInIframe()) {
       menuItems.push({
         key: MenuKeys.ToggleFullscreen,
         label: getUrlParam(URL_PARAMS.standalone)
@@ -394,6 +406,18 @@ export const useHeaderActionsMenu = ({
       });
     }
 
+    // The contributed component is the item's label, so it owns its own
+    // click handling without this menu knowing what it does.
+    if (contributedItems?.length) {
+      menuItems.push({ type: 'divider' });
+      contributedItems.forEach(view => {
+        menuItems.push({
+          key: view.id,
+          label: resolveView(view.id, { assetId: dashboardId }),
+        });
+      });
+    }
+
     return (
       <Menu
         selectable={false}
@@ -403,6 +427,7 @@ export const useHeaderActionsMenu = ({
       />
     );
   }, [
+    contributedItems,
     addDangerToast,
     addSuccessToast,
     colorNamespace,

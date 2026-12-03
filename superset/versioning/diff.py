@@ -43,9 +43,10 @@ an app context or DB.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 from superset.utils import json as _json
 
@@ -122,6 +123,48 @@ def _strip_opaque_fields(item: Any) -> Any:
     if not isinstance(item, dict):
         return item
     return {k: v for k, v in item.items() if k not in _CHILD_ITEM_OPAQUE_FIELDS}
+
+
+def _normalized_child_extra(extra: Any) -> Any:
+    """Return a dataset column/metric ``extra`` in a comparable form.
+
+    The dataset editor re-sends every column and metric with ``extra``
+    serialized by the browser (``"{}"`` when nothing is set), while rows
+    created by the backend store NULL or differently spaced JSON. NULL,
+    ``""`` and a JSON object that is empty once null-valued keys are dropped
+    (at any depth) all mean unset (``None``); any other JSON compares as
+    canonical text, so
+    spacing and key order don't matter but values and types do. Unparseable
+    strings compare as stored.
+    """
+    if extra is None or extra == "":
+        return None
+    if not isinstance(extra, str):
+        return extra
+    try:
+        parsed = _json.loads(extra)
+    except (TypeError, ValueError):
+        return extra
+    parsed = _without_null_values(parsed)
+    if parsed == {}:
+        return None
+    return _json.dumps(parsed, sort_keys=True)
+
+
+def _without_null_values(value: Any) -> Any:
+    """Return *value* with null-valued object keys dropped at every depth."""
+    if isinstance(value, list):
+        return [_without_null_values(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    return {k: _without_null_values(v) for k, v in value.items() if v is not None}
+
+
+def _comparable_dataset_child(item: Any) -> Any:
+    """Return a stripped dataset column/metric with ``extra`` normalized."""
+    if not isinstance(item, dict) or "extra" not in item:
+        return item
+    return {**item, "extra": _normalized_child_extra(item["extra"])}
 
 
 # Chart ``params`` sub-keys that are promoted to first-class kinds.
@@ -405,10 +448,13 @@ def _diff_list_by_natural_key(
     from_list: list[Any] | None,
     to_list: list[Any] | None,
     key_fn: Callable[[Any], Key | None],
+    comparable: Callable[[Any], Any] | None = None,
 ) -> list[ChangeRecord]:
     """Diff two lists, matching elements by natural key.
 
-    Emits one record per add / remove / modify. When ``key_fn`` returns
+    Emits one record per add / remove / modify. ``comparable``, when
+    given, maps a stripped item to the form used to decide whether it
+    changed; records still carry the stripped items. When ``key_fn`` returns
     ``None`` for an item (natural key missing or empty), the item falls
     back to its position as a synthetic key — so insertions in the
     middle of a keyless list still produce sensible records, at the
@@ -454,7 +500,12 @@ def _diff_list_by_natural_key(
             )
             continue
         stripped_to = _strip_opaque_fields(to_item)
-        if stripped_from != stripped_to:
+        same = (
+            comparable(stripped_from) == comparable(stripped_to)
+            if comparable
+            else stripped_from == stripped_to
+        )
+        if not same:
             records.append(
                 ChangeRecord(
                     kind=kind,
@@ -647,6 +698,7 @@ def diff_json_field(
     to_value: Any,
     *,
     exclude_keys: frozenset[str] = frozenset(),
+    absent_defaults: Mapping[str, Any] = MappingProxyType({}),
     max_depth: int = _JSON_METADATA_DIFF_DEPTH,
 ) -> list[ChangeRecord]:
     """Diff a TEXT column that stores a JSON dict, emitting one record
@@ -663,6 +715,10 @@ def diff_json_field(
     rationale as the ``audit`` parameter on
     :func:`scalar_fields_for` for the parent-column level.
 
+    *absent_defaults* maps sub-keys to the value the save path writes when
+    the key is missing. A key going from absent to exactly that value is not
+    a user change and emits no record; any other transition still does.
+
     Path is ``[field_name, key, ...]`` for leaf records, mirroring
     :func:`diff_slice_params`'s ``["params", key, ...]`` shape so
     renderers can use a single addressing scheme across the chart
@@ -673,6 +729,8 @@ def diff_json_field(
     records: list[ChangeRecord] = []
     for key in sorted(set(from_p) | set(to_p)):
         if key in exclude_keys:
+            continue
+        if _is_absent_to_default(key, from_p, to_p, absent_defaults):
             continue
         records.extend(
             _recursive_leaf_diff(
@@ -723,6 +781,61 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
         "color_namespace",
     }
 )
+
+
+# json_metadata sub-keys the dashboard save path fills with a default when
+# they are missing, mapped to that default. A dashboard created elsewhere
+# (e.g. from Explore's Save modal) lacks them until its first full save, which
+# would otherwise record every one as "Set '<key>'". Sources:
+#   ``saveDashboardRequest`` in superset-frontend/src/dashboard/actions/
+#     dashboardState.ts: ``cleanedData.metadata`` (color_scheme_domain,
+#     expanded_slices, expand_all_slices, label_colors, refresh_frequency,
+#     timed_refresh_immune_slices, cross_filters_enabled) and
+#     ``default_filters`` serialized from an empty filter set;
+#   the ``HYDRATE_DASHBOARD`` case in superset-frontend/src/dashboard/
+#     reducers/dashboardInfo.ts: ``preserveScopes`` seeds
+#     native_filter_configuration and chart_customization_config as [],
+#     which the save payload spreads back;
+#   ``DashboardDAO.set_dash_metadata`` in superset/daos/dashboard.py (the
+#     same server defaults).
+# ``color_scheme`` is not listed: its "" default already matches an absent
+# value in :func:`_values_equivalent`.
+DASHBOARD_JSON_METADATA_SAVE_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
+    {
+        "chart_customization_config": [],
+        "color_scheme_domain": [],
+        "cross_filters_enabled": True,
+        "default_filters": "{}",
+        "expand_all_slices": False,
+        "expanded_slices": {},
+        "label_colors": {},
+        "native_filter_configuration": [],
+        "refresh_frequency": 0,
+        "timed_refresh_immune_slices": [],
+    }
+)
+
+
+def _is_absent_to_default(
+    key: str,
+    from_p: Mapping[str, Any],
+    to_p: Mapping[str, Any],
+    absent_defaults: Mapping[str, Any],
+) -> bool:
+    """True when *key* is missing before the save and set to exactly its
+    save-path default after it. A stored ``null`` is not missing: the
+    frontend reads a null ``cross_filters_enabled`` as disabled, so turning
+    it on is a real change. Type-strict, so ``1`` is not the default
+    ``True``."""
+    if key not in absent_defaults:
+        return False
+    was_missing: bool = key not in from_p
+    now_set: bool = key in to_p
+    if not (was_missing and now_set):
+        return False
+    default: Any = absent_defaults[key]
+    value: Any = to_p[key]
+    return type(value) is type(default) and value == default
 
 
 # Layout component types and how they map to record ``kind`` strings.
@@ -950,6 +1063,7 @@ def diff_dashboard(
             pre.get("json_metadata"),
             post.get("json_metadata"),
             exclude_keys=DASHBOARD_JSON_METADATA_AUDIT_KEYS,
+            absent_defaults=DASHBOARD_JSON_METADATA_SAVE_DEFAULTS,
         )
     )
     records.extend(
@@ -1060,6 +1174,7 @@ def diff_dataset_columns(
         from_list=from_columns,
         to_list=to_columns,
         key_fn=lambda c: c.get("column_name") if isinstance(c, dict) else None,
+        comparable=_comparable_dataset_child,
     )
 
 
@@ -1074,6 +1189,7 @@ def diff_dataset_metrics(
         from_list=from_metrics,
         to_list=to_metrics,
         key_fn=lambda m: m.get("metric_name") if isinstance(m, dict) else None,
+        comparable=_comparable_dataset_child,
     )
 
 
@@ -1110,4 +1226,190 @@ def diff_dashboard_slices(
                 to_value=uuid_,
             )
         )
+    return records
+
+
+# Depth to which canvas props, settings and interactions are walked before a
+# sub-tree is recorded as one value.
+_CANVAS_DIFF_DEPTH = 3
+
+
+def _canvas_parents(definition: Mapping[str, Any]) -> dict[str, tuple[str, int]]:
+    """Each node's ``(parent id, index among its siblings)``; root is ``""``."""
+    parents: dict[str, tuple[str, int]] = {}
+    root = definition.get("root")
+    containers: list[tuple[str, Any]] = [
+        ("", root if isinstance(root, Mapping) else {})
+    ]
+    nodes = definition.get("nodes")
+    if isinstance(nodes, Mapping):
+        containers.extend(nodes.items())
+    for parent_id, container in containers:
+        children = container.get("children") if isinstance(container, Mapping) else []
+        for index, child in enumerate(children or []):
+            parents[child] = (parent_id, index)
+    return parents
+
+
+def _canvas_node_summary(node: Mapping[str, Any], parent: str | None) -> dict[str, Any]:
+    """What a history entry needs to name a node, not its full content."""
+    summary: dict[str, Any] = {"parent": parent or None}
+    if widget_id := node.get("widgetId"):
+        summary["widgetId"] = widget_id
+    if widget_type := node.get("widgetType"):
+        summary["widgetType"] = widget_type
+    props = node.get("props")
+    if isinstance(props, Mapping) and isinstance(props.get("title"), str):
+        summary["title"] = props["title"]
+    return summary
+
+
+def _reordered(before: list[str], after: list[str]) -> set[str]:
+    """
+    The fewest siblings that moved to turn one order into the other: those
+    outside the longest run kept in the same relative order on both sides.
+    """
+    position = {child: index for index, child in enumerate(after)}
+    kept = [child for child in before if child in position]
+    # Longest increasing subsequence of the kept siblings' new positions.
+    best: list[int] = [1] * len(kept)
+    previous: list[int] = [-1] * len(kept)
+    for i, child in enumerate(kept):
+        for j in range(i):
+            if position[kept[j]] < position[child] and best[j] + 1 > best[i]:
+                best[i], previous[i] = best[j] + 1, j
+    stayed: set[str] = set()
+    index = max(range(len(kept)), key=best.__getitem__, default=-1)
+    while index != -1:
+        stayed.add(kept[index])
+        index = previous[index]
+    return set(kept) - stayed
+
+
+def diff_canvas_definition(from_value: Any, to_value: Any) -> list[ChangeRecord]:
+    """
+    Diff two canvas definitions node by node.
+
+    Node records are keyed ``[node_id, ...]`` so the record-count cap applies
+    per node: ``kind="widget"`` for adding, removing, moving or editing a
+    node's widget or inline props, ``kind="layout"`` for its placement. The
+    root layout, ``interactions`` and ``settings`` are walked under their own
+    keys with kinds ``layout``, ``interaction`` and ``setting``.
+    """
+    pre = _coerce_params(from_value)
+    post = _coerce_params(to_value)
+    pre_nodes: Mapping[str, Any] = pre.get("nodes") or {}
+    post_nodes: Mapping[str, Any] = post.get("nodes") or {}
+    pre_parents = _canvas_parents(pre)
+    post_parents = _canvas_parents(post)
+
+    def children(definition: Mapping[str, Any], parent_id: str) -> list[str]:
+        container = (
+            definition.get("root")
+            if parent_id == ""
+            else (definition.get("nodes") or {}).get(parent_id)
+        )
+        return list((container or {}).get("children") or [])
+
+    reordered: set[str] = set()
+    for parent_id in {""} | (set(pre_nodes) & set(post_nodes)):
+        reordered |= _reordered(children(pre, parent_id), children(post, parent_id))
+
+    records: list[ChangeRecord] = []
+    for node_id in sorted(set(pre_nodes) | set(post_nodes)):
+        before, after = pre_nodes.get(node_id), post_nodes.get(node_id)
+        old_parent = pre_parents.get(node_id, ("", 0))[0]
+        new_parent = post_parents.get(node_id, ("", 0))[0]
+        if before is None or after is None:
+            records.append(
+                ChangeRecord(
+                    kind="widget",
+                    operation="add" if before is None else "remove",
+                    path=[node_id],
+                    from_value=None
+                    if before is None
+                    else _canvas_node_summary(before, old_parent),
+                    to_value=None
+                    if after is None
+                    else _canvas_node_summary(after, new_parent),
+                )
+            )
+            continue
+        if old_parent != new_parent or node_id in reordered:
+            records.append(
+                ChangeRecord(
+                    kind="widget",
+                    operation="move",
+                    path=[node_id],
+                    from_value=_canvas_node_summary(before, old_parent),
+                    to_value=_canvas_node_summary(after, new_parent),
+                )
+            )
+        if (before.get("widgetId"), before.get("widgetType")) != (
+            after.get("widgetId"),
+            after.get("widgetType"),
+        ):
+            records.append(
+                ChangeRecord(
+                    kind="widget",
+                    operation="edit",
+                    path=[node_id],
+                    from_value=_canvas_node_summary(before, old_parent),
+                    to_value=_canvas_node_summary(after, new_parent),
+                )
+            )
+        elif before.get("props") != after.get("props"):
+            records.extend(
+                _recursive_leaf_diff(
+                    kind="widget",
+                    path_prefix=[node_id, "props"],
+                    pre=before.get("props"),
+                    post=after.get("props"),
+                    max_depth=_CANVAS_DIFF_DEPTH,
+                )
+            )
+        if not _values_equivalent(before.get("layout"), after.get("layout")):
+            records.append(
+                ChangeRecord(
+                    kind="layout",
+                    operation="edit",
+                    path=[node_id, "layout"],
+                    from_value=before.get("layout"),
+                    to_value=after.get("layout"),
+                )
+            )
+
+    records.extend(
+        _recursive_leaf_diff(
+            kind="layout",
+            path_prefix=["root", "layout"],
+            pre=(pre.get("root") or {}).get("layout"),
+            post=(post.get("root") or {}).get("layout"),
+            max_depth=_CANVAS_DIFF_DEPTH,
+        )
+    )
+    for key, kind in (("interactions", "interaction"), ("settings", "setting")):
+        records.extend(
+            _recursive_leaf_diff(
+                kind=kind,
+                path_prefix=[key],
+                pre=pre.get(key),
+                post=post.get(key),
+                max_depth=_CANVAS_DIFF_DEPTH,
+            )
+        )
+    return records
+
+
+def diff_canvas(
+    pre: dict[str, Any],
+    post: dict[str, Any],
+    *,
+    fields: Iterable[str],
+) -> list[ChangeRecord]:
+    """Canvas diff: scalar fields plus :func:`diff_canvas_definition`."""
+    records = diff_scalar_fields(pre, post, fields=fields)
+    records.extend(
+        diff_canvas_definition(pre.get("definition"), post.get("definition"))
+    )
     return records
