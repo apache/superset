@@ -36,6 +36,38 @@ const PDF_DOWNLOAD_FAILED_MESSAGE = t(
 const A4_WIDTH_PT = 595.28;
 const A4_HEIGHT_PT = 841.89;
 
+const UNEXPORTABLE_CANVAS_CLASS = 'pdf-export-unexportable-canvas';
+
+/**
+ * check whether a canvas can be read back, which fails with a SecurityError
+ * once cross-origin content (e.g. external map tiles) has been drawn into it
+ *
+ * @param canvas canvas element to check
+ */
+const isCanvasExportable = (canvas: HTMLCanvasElement) => {
+  try {
+    canvas.toDataURL();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * mark tainted canvases so the PDF capture leaves them out instead of failing
+ * the whole export when it reads them
+ *
+ * @param element element that is about to be printed
+ * @returns the canvases that were marked
+ */
+const markUnexportableCanvases = (element: Element) => {
+  const canvases = Array.from(element.querySelectorAll('canvas')).filter(
+    canvas => !isCanvasExportable(canvas),
+  );
+  canvases.forEach(canvas => canvas.classList.add(UNEXPORTABLE_CANVAS_CLASS));
+  return canvases;
+};
+
 /**
  * generate a consistent file stem from a description and date
  *
@@ -55,7 +87,10 @@ export const pdfFilterElement = (node: Node) => {
     if (tagName === 'BUTTON' || tagName === 'INPUT' || tagName === 'SELECT') {
       return false;
     }
-    if (el.classList?.contains('header-controls')) {
+    if (
+      el.classList?.contains('header-controls') ||
+      el.classList?.contains(UNEXPORTABLE_CANVAS_CLASS)
+    ) {
       return false;
     }
   }
@@ -306,6 +341,7 @@ export default function downloadAsPdf(
       addInfoToast,
     );
 
+    const unexportableCanvases = markUnexportableCanvases(elementToPrint);
     const filename = `${generateFileStem(description)}.pdf`;
 
     return renderElementToPdf(
@@ -318,6 +354,9 @@ export default function downloadAsPdf(
         addWarningToast?.(PDF_DOWNLOAD_FAILED_MESSAGE);
       })
       .finally(() => {
+        unexportableCanvases.forEach(canvas =>
+          canvas.classList.remove(UNEXPORTABLE_CANVAS_CLASS),
+        );
         if (didForceLoad) {
           restoreVirtualization();
         }

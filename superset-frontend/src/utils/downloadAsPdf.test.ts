@@ -140,6 +140,70 @@ test('warns the user via the bound toast callback when PDF generation fails', as
   );
 });
 
+const createCanvases = () => {
+  const element = document.createElement('div');
+  const taintedCanvas = document.createElement('canvas');
+  const cleanCanvas = document.createElement('canvas');
+  // Assign instance-level mocks: `HTMLCanvasElement.prototype.toDataURL` is
+  // already spied on in `beforeAll`, so `jest.spyOn` on an instance would hand
+  // back (and reconfigure) that shared prototype mock.
+  taintedCanvas.toDataURL = jest.fn(() => {
+    throw new DOMException('Tainted canvases may not be exported.');
+  });
+  cleanCanvas.toDataURL = jest.fn(() => 'data:,');
+  element.append(taintedCanvas, cleanCanvas);
+  return { element, taintedCanvas, cleanCanvas };
+};
+
+test('excludes tainted canvases from the PDF instead of failing the export', async () => {
+  const { element, taintedCanvas, cleanCanvas } = createCanvases();
+  jest.spyOn(document, 'querySelector').mockReturnValue(element);
+  let classesDuringExport: { tainted: string; clean: string } | undefined;
+  let filteredDuringExport: { tainted: boolean; clean: boolean } | undefined;
+  mockToCanvas.mockImplementation(
+    (clone: HTMLElement, options: { filter: (node: Node) => boolean }) => {
+      classesDuringExport = {
+        tainted: taintedCanvas.className,
+        clean: cleanCanvas.className,
+      };
+      const [clonedTainted, clonedClean] = Array.from(
+        clone.querySelectorAll('canvas'),
+      );
+      filteredDuringExport = {
+        tainted: options.filter(clonedTainted),
+        clean: options.filter(clonedClean),
+      };
+      return Promise.resolve({ width: 600, height: 800 });
+    },
+  );
+
+  await downloadAsPdf(
+    '.some-selector',
+    'test-file',
+    true,
+  )({} as SyntheticEvent);
+
+  expect(classesDuringExport?.tainted).not.toBe('');
+  expect(classesDuringExport?.clean).toBe('');
+  expect(filteredDuringExport).toEqual({ tainted: false, clean: true });
+  expect(mockSave).toHaveBeenCalled();
+});
+
+test('removes the tainted canvas marker once the export settles', async () => {
+  const { element, taintedCanvas } = createCanvases();
+  jest.spyOn(document, 'querySelector').mockReturnValue(element);
+  mockToCanvas.mockRejectedValue(new Error('boom'));
+
+  await downloadAsPdf(
+    '.some-selector',
+    'test-file',
+    true,
+  )({} as SyntheticEvent);
+
+  expect(mockToCanvas).toHaveBeenCalled();
+  expect(taintedCanvas.className).toBe('');
+});
+
 test('forwards both bound toast callbacks to forceLoadAllCharts', async () => {
   const element = document.createElement('div');
   jest.spyOn(document, 'querySelector').mockReturnValue(element);
