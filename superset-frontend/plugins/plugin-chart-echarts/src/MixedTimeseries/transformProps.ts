@@ -159,11 +159,6 @@ export default function transformProps(
     legendIndex,
   } = chartProps;
 
-  const xAxisForceCategoricalProvided = Object.prototype.hasOwnProperty.call(
-    formData as Record<string, unknown>,
-    'xAxisForceCategorical',
-  );
-
   let focusedSeries: string | null = null;
 
   const {
@@ -247,6 +242,7 @@ export default function transformProps(
     groupbyB,
     xAxis: xAxisOrig,
     xAxisForceCategorical,
+    xAxisContinuousNumeric,
     xAxisTitle,
     yAxisTitle,
     xAxisTitleMargin,
@@ -332,22 +328,18 @@ export default function transformProps(
     !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
       ? GenericDataType.Temporal
       : rawXAxisDataType;
-  const hasBarSeries =
-    seriesType === EchartsTimeseriesSeriesType.Bar ||
-    seriesTypeB === EchartsTimeseriesSeriesType.Bar;
-  let effectiveXAxisForceCategorical = xAxisForceCategorical;
-  if (
-    !xAxisForceCategoricalProvided &&
-    hasBarSeries &&
-    xAxisDataType === GenericDataType.Numeric &&
-    !stack
-  ) {
-    effectiveXAxisForceCategorical = true;
-  }
   const xAxisType = getAxisType(
     stack,
-    effectiveXAxisForceCategorical,
+    xAxisForceCategorical,
     xAxisDataType,
+    // Bar series in either query put a numeric x-axis on categories by
+    // default; the `xAxisContinuousNumeric` opt-out keeps the Value axis.
+    xAxisContinuousNumeric
+      ? undefined
+      : seriesType === EchartsTimeseriesSeriesType.Bar ||
+          seriesTypeB === EchartsTimeseriesSeriesType.Bar
+        ? EchartsTimeseriesSeriesType.Bar
+        : seriesType,
   );
 
   const [rawSeriesA, sortedTotalValuesA] = extractSeries(rebasedDataA, {

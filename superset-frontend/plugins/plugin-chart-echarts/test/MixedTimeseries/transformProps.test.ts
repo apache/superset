@@ -1218,6 +1218,72 @@ test('xAxisForceCategorical runtime fallback enables Category axis for unstacked
   expect(xAxis.type).toBe(AxisType.Category);
 });
 
+const numericBarAxisType = (
+  formDataOverrides: Partial<EchartsMixedTimeseriesFormData>,
+) => {
+  const rows = [
+    { year: 2001, metric: 10 },
+    { year: 2003, metric: 20 },
+  ];
+  const queryData = createTestQueryData(rows, {
+    colnames: ['year', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { year: ['year'], metric: ['metric'] },
+  });
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryData, queryData],
+    formData: {
+      ...formData,
+      x_axis: 'year',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+      stack: false,
+      stackB: false,
+      ...formDataOverrides,
+    },
+    queriesData: [queryData, queryData],
+  });
+  return (transformProps(chartProps).echartOptions.xAxis as { type: string })
+    .type;
+};
+
+test('mixed chart created as Line/Line follows a switch of Query B to Bar', () => {
+  // Explore serializes the stored `false` a Line/Line chart starts with, so
+  // the category default has to come from the current series types, not
+  // from whether the flag is present.
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Bar,
+      xAxisForceCategorical: false,
+    }),
+  ).toBe(AxisType.Category);
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      xAxisForceCategorical: false,
+    }),
+  ).toBe(AxisType.Value);
+});
+
+test('explicit numeric x-axis opt-out renders mixed bars on a Value axis', () => {
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      xAxisForceCategorical: false,
+      xAxisContinuousNumeric: true,
+    }),
+  ).toBe(AxisType.Value);
+});
+
 test('temporal x coltype wires the time formatter and Time axis', () => {
   // Regression guard: the happy path for mixed-timeseries charts. Ensures
   // Temporal coltype still routes through the TimeFormatter so the time axis

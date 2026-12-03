@@ -35,11 +35,9 @@ import {
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
+  isCustomControlItem,
   sections,
   sharedControls,
-  xAxisForceCategoricalControl,
-  xAxisSortAscControl,
-  xAxisSortControl,
 } from '@superset-ui/chart-controls';
 import {
   legendSection,
@@ -58,6 +56,7 @@ import {
   yAxisMinInterval,
   forceMaxInterval,
   colorByPrimaryAxisSection,
+  createXAxisContinuousNumericControl,
 } from '../../../controls';
 
 import { OrientationType } from '../../types';
@@ -70,27 +69,23 @@ import { StackControlsValue } from '../../../constants';
 const { logAxis, minorSplitLine, truncateYAxis, yAxisBounds, orientation } =
   DEFAULT_FORM_DATA;
 
-const barXAxisForceCategoricalControl = {
-  ...xAxisForceCategoricalControl,
-  config: {
-    ...xAxisForceCategoricalControl.config,
-    default: true,
-    description: t(
-      'Treat values as categorical. Enabled by default for bar charts to prevent bar overflow and intermediate tick labels. Disable to use a continuous numeric x-axis that preserves spacing for missing values.',
-    ),
-  },
-};
+// Every series of this chart is a bar, so the opt-out only depends on the
+// x-axis type.
+const xAxisContinuousNumericControl = createXAxisContinuousNumericControl(
+  () => true,
+);
 
-const barChartQuerySection: ControlPanelSectionConfig = {
+const barQuerySection: ControlPanelSectionConfig = {
   ...sections.echartsTimeSeriesQueryWithXAxisSort,
-  controlSetRows: [
-    ['x_axis'],
-    ['time_grain_sqla'],
-    [barXAxisForceCategoricalControl],
-    [xAxisSortControl],
-    [xAxisSortAscControl],
-    ...sections.echartsTimeSeriesQueryWithXAxisSort.controlSetRows!.slice(5),
-  ],
+  controlSetRows:
+    sections.echartsTimeSeriesQueryWithXAxisSort.controlSetRows.flatMap(row =>
+      row.some(
+        item =>
+          isCustomControlItem(item) && item.name === 'xAxisForceCategorical',
+      )
+        ? [row, [xAxisContinuousNumericControl]]
+        : [row],
+    ),
 };
 
 function createAxisTitleControl(axis: 'x' | 'y'): ControlSetRow[] {
@@ -372,7 +367,7 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
-    barChartQuerySection,
+    barQuerySection,
     sections.advancedAnalyticsControls,
     sections.annotationsAndLayersControls,
     sections.forecastIntervalControls,

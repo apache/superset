@@ -17,10 +17,7 @@
  * under the License.
  */
 import { GenericDataType } from '@apache-superset/core/common';
-import {
-  ControlPanelState,
-  isCustomControlItem,
-} from '@superset-ui/chart-controls';
+import { isCustomControlItem } from '@superset-ui/chart-controls';
 import { ControlPanelsContainerProps } from '@superset-ui/chart-controls/types';
 import controlPanel from '../../src/MixedTimeseries/controlPanel';
 import { EchartsTimeseriesSeriesType } from '../../src/Timeseries/types';
@@ -115,123 +112,56 @@ test('should have correct visibility for label_positionB', () => {
   ).toBe(false);
 });
 
-const numericXAxisState = {
-  controls: {
-    x_axis: { value: 'year' },
-    datasource: {
+const mixedXAxisState = (
+  typeGeneric: GenericDataType,
+  seriesType: EchartsTimeseriesSeriesType,
+  seriesTypeB: EchartsTimeseriesSeriesType,
+) =>
+  ({
+    controls: {
+      x_axis: { value: 'year' },
       datasource: {
-        columns: [
-          { column_name: 'year', type_generic: GenericDataType.Numeric },
-        ],
+        datasource: {
+          columns: [{ column_name: 'year', type_generic: typeGeneric }],
+        },
       },
+      seriesType: { value: seriesType },
+      seriesTypeB: { value: seriesTypeB },
     },
-    seriesType: { value: EchartsTimeseriesSeriesType.Line },
-    seriesTypeB: { value: EchartsTimeseriesSeriesType.Line },
-  },
-} as unknown as ControlPanelState;
+  }) as unknown as ControlPanelsContainerProps;
 
-const nonNumericXAxisState = {
-  controls: {
-    x_axis: { value: 'year' },
-    datasource: {
-      datasource: {
-        columns: [
-          { column_name: 'year', type_generic: GenericDataType.String },
-        ],
-      },
-    },
-    seriesType: { value: EchartsTimeseriesSeriesType.Bar },
-    seriesTypeB: { value: EchartsTimeseriesSeriesType.Bar },
-  },
-} as unknown as ControlPanelState;
-
-test('xAxisForceCategorical is exposed in shared query fields', () => {
-  expect(getControl('xAxisForceCategorical')).not.toBeNull();
-});
-
-test('xAxisForceCategorical defaults to true when any query uses bar series', () => {
-  const control = getControl('xAxisForceCategorical');
-  const initialValue = isCustomControlItem(control)
-    ? control.config.initialValue
+test('numeric x-axis opt-out follows a series type change between Line and Bar', () => {
+  const control = getControl('xAxisContinuousNumeric');
+  const visibility = isCustomControlItem(control)
+    ? control.config.visibility
     : undefined;
+  expect(visibility).toBeDefined();
 
+  const { Bar, Line } = EchartsTimeseriesSeriesType;
+  // A new mixed chart starts as Line/Line: nothing to opt out of.
   expect(
-    initialValue?.(undefined, {
-      ...numericXAxisState,
-      controls: {
-        ...numericXAxisState.controls,
-        seriesType: { value: EchartsTimeseriesSeriesType.Bar },
-        seriesTypeB: { value: EchartsTimeseriesSeriesType.Line },
-      },
-    } as unknown as ControlPanelState),
+    visibility!(mixedXAxisState(GenericDataType.Numeric, Line, Line), {}),
+  ).toBe(false);
+  // Switching either query to Bar puts the numeric axis on categories by
+  // default, so the opt-out appears without any stored default to refresh.
+  expect(
+    visibility!(mixedXAxisState(GenericDataType.Numeric, Line, Bar), {}),
   ).toBe(true);
-
   expect(
-    initialValue?.(undefined, {
-      ...numericXAxisState,
-      controls: {
-        ...numericXAxisState.controls,
-        seriesType: { value: EchartsTimeseriesSeriesType.Line },
-        seriesTypeB: { value: EchartsTimeseriesSeriesType.Bar },
-      },
-    } as unknown as ControlPanelState),
+    visibility!(mixedXAxisState(GenericDataType.Numeric, Bar, Line), {}),
   ).toBe(true);
-});
-
-test('xAxisForceCategorical defaults to false for line-only mixed charts', () => {
-  const control = getControl('xAxisForceCategorical');
-  const initialValue = isCustomControlItem(control)
-    ? control.config.initialValue
-    : undefined;
-
-  expect(initialValue?.(undefined, numericXAxisState)).toBe(false);
-});
-
-test('xAxisForceCategorical preserves explicit user value', () => {
-  const control = getControl('xAxisForceCategorical');
-  const initialValue = isCustomControlItem(control)
-    ? control.config.initialValue
-    : undefined;
-
+  // Temporal axes keep their Time scale, so there is nothing to opt out of.
   expect(
-    initialValue?.({ value: false }, {
-      ...numericXAxisState,
-      controls: {
-        ...numericXAxisState.controls,
-        seriesType: { value: EchartsTimeseriesSeriesType.Bar },
-      },
-    } as unknown as ControlPanelState),
+    visibility!(mixedXAxisState(GenericDataType.Temporal, Bar, Bar), {}),
   ).toBe(false);
 });
 
-test('xAxisForceCategorical uses control value when x-axis is not numeric', () => {
-  const control = getControl('xAxisForceCategorical');
-  const initialValue = isCustomControlItem(control)
-    ? control.config.initialValue
-    : undefined;
-
-  // Even if the series are "bar", non-numeric x-axis must not be forced
-  // categorical based on x_axis_sort (mixedXAxisForceCategoricalControl
-  // short-circuits to control.value).
-  expect(initialValue?.({ value: false }, nonNumericXAxisState)).toBe(false);
+test('mixed chart does not expose x-axis sort controls it cannot apply', () => {
+  // Neither MixedTimeseries buildQuery nor transformProps read x_axis_sort /
+  // x_axis_sort_asc, so offering them would be a no-op for users.
+  expect(getControl('x_axis_sort')).toBeNull();
+  expect(getControl('x_axis_sort_asc')).toBeNull();
 });
-
-test('xAxisForceCategorical returns true for numeric x-axis when x_axis_sort exists', () => {
-  const control = getControl('xAxisForceCategorical');
-  const initialValue = isCustomControlItem(control)
-    ? control.config.initialValue
-    : undefined;
-
-  // line-only state would normally return false, but mixedXAxisForceCategoricalControl
-  // forces true when form_data.x_axis_sort is defined.
-  expect(
-    initialValue?.(undefined, {
-      ...numericXAxisState,
-      form_data: { x_axis_sort: 'year' },
-    } as unknown as ControlPanelState),
-  ).toBe(true);
-});
-
 
 test('should show only_totalB based on the Query B value and stack controls', () => {
   const onlyTotalBCtrl = getControl(

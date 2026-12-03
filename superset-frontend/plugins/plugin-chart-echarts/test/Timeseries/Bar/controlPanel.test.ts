@@ -335,13 +335,48 @@ test('x_axis_time_format should be hidden for numeric columns', () => {
   );
 });
 
-test('xAxisForceCategorical defaults to true for bar charts', () => {
+test('xAxisForceCategorical keeps a false default so temporal bars stay on a Time axis', () => {
   const control = getControl('xAxisForceCategorical');
   const defaultValue = isCustomControlItem(control)
     ? control.config.default
     : undefined;
 
-  expect(defaultValue).toBe(true);
+  // The control is also offered for temporal x-axes, where `true` would move
+  // a regular time-series bar chart onto a Category axis.
+  expect(defaultValue).toBe(false);
+});
+
+test('numeric x-axis opt-out is offered only for numeric, non-forced axes', () => {
+  const control = getControl('xAxisContinuousNumeric');
+  const visibility = isCustomControlItem(control)
+    ? control.config.visibility
+    : undefined;
+  const defaultValue = isCustomControlItem(control)
+    ? control.config.default
+    : undefined;
+  expect(visibility).toBeDefined();
+  expect(defaultValue).toBe(false);
+
+  const numeric = mockBarControls('year', GenericDataType.Numeric);
+  expect(visibility!(numeric, {})).toBe(true);
+  expect(
+    visibility!(mockBarControls('date', GenericDataType.Temporal), {}),
+  ).toBe(false);
+  expect(visibility!(mockBarControls('name', GenericDataType.String), {})).toBe(
+    false,
+  );
+  expect(
+    visibility!(
+      {
+        ...numeric,
+        controls: {
+          ...numeric.controls,
+          xAxisForceCategorical: { value: true },
+        },
+      } as unknown as ControlPanelsContainerProps,
+      {},
+    ),
+  ).toBe(false);
 });
 
 const logControls = config.controlPanelSections
