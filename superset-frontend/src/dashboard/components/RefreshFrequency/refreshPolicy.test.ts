@@ -1093,6 +1093,51 @@ test('getRefreshPolicyErrors: unchanged settings report only a prohibited positi
   ).toEqual({});
 });
 
+test.each([
+  ['a switch stored as text', { auto_refresh_allowed: 'false' }, 60],
+  [
+    'a shortest interval stored as text',
+    { minimum_refresh_interval: '300', maximum_refresh_interval: 3600 },
+    1800,
+  ],
+  [
+    'prohibited with an unknown field',
+    { auto_refresh_allowed: false, other: 1 },
+    30,
+  ],
+  [
+    'prohibited with a non-whole default',
+    { auto_refresh_allowed: false },
+    30.5,
+  ],
+])(
+  'getRefreshPolicyErrors: unchanged settings with %s refuse like the server',
+  (_, policy, frequency) => {
+    expect(
+      getRefreshPolicyErrors(
+        { refresh_frequency: frequency, auto_refresh_policy: policy },
+        policy,
+        DEFAULT_LIST,
+        frequency,
+      ),
+    ).toEqual({
+      refresh_frequency: {
+        code: 'auto_refresh_prohibited',
+        message:
+          'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
+      },
+    });
+    expect(
+      getRefreshPolicyErrors(
+        { refresh_frequency: 0, auto_refresh_policy: policy },
+        policy,
+        DEFAULT_LIST,
+        frequency,
+      ),
+    ).toEqual({});
+  },
+);
+
 test('getRefreshPolicyErrors: "Don\'t refresh" under the saved policy always passes, even with inverted saved bounds', () => {
   const inverted = {
     auto_refresh_allowed: false,

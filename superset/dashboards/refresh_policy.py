@@ -321,6 +321,40 @@ def _bound_seconds(bound: Any) -> int | None:
     return int(bound)
 
 
+def is_malformed_policy(policy: Any) -> bool:
+    """
+    Whether a policy has a shape ``check_refresh_policy`` always refuses: not an
+    object, an unknown field, a switch that isn't a boolean, or a bound that
+    isn't ``null`` or positive whole seconds. Values are never coerced, so
+    ``"300"`` and ``"false"`` are malformed. ``None`` means no policy.
+    """
+    if policy is None:
+        return False
+    if not isinstance(policy, dict):
+        return True
+    for key, value in policy.items():
+        if key in SWITCH_KEYS:
+            if not isinstance(value, bool):
+                return True
+        elif key in BOUND_KEYS:
+            if value is not None and _bound_seconds(value) is None:
+                return True
+        else:
+            return True
+    return False
+
+
+def _prohibited_error() -> RefreshPolicyError:
+    return RefreshPolicyError(
+        "refresh_frequency",
+        "auto_refresh_prohibited",
+        __(
+            "Auto-refresh isn't allowed on this dashboard. Set refresh "
+            'frequency to "Don\'t refresh".'
+        ),
+    )
+
+
 def check_refresh_policy(  # noqa: C901
     metadata: dict[str, Any],
     stored_policy: Any = None,
@@ -458,14 +492,8 @@ def check_refresh_policy(  # noqa: C901
         )
     elif not allowed:
         if frequency != 0:
-            add(
-                field,
-                "auto_refresh_prohibited",
-                __(
-                    "Auto-refresh isn't allowed on this dashboard. Set refresh "
-                    'frequency to "Don\'t refresh".'
-                ),
-            )
+            prohibited = _prohibited_error()
+            add(field, prohibited.code, prohibited.message)
     elif frequency > 0:
         if frequency not in standard:
             add(
@@ -506,22 +534,19 @@ def check_refresh_policy_on_save(
     refresh settings get the full check, except that "Don't refresh" under the
     stored policy always saves, so it stays a way out of any stored policy.
     Unchanged ones only fail when, with the feature flag on, the policy
-    prohibits auto-refresh and the dashboard keeps a positive refresh
-    frequency; other stale settings keep saving.
+    prohibits auto-refresh or is malformed (viewers get no auto-refresh either
+    way) and the default refresh frequency is anything but 0; other stale
+    settings keep saving.
     """
     frequency = metadata.get("refresh_frequency", 0)
-    if (
-        _is_number(frequency)
-        and frequency == 0
-        and same_stored_policy(metadata.get(POLICY_KEY), stored.get(POLICY_KEY))
-    ):
+    no_refresh = _is_number(frequency) and frequency == 0
+    policy = metadata.get(POLICY_KEY)
+    if no_refresh and same_stored_policy(policy, stored.get(POLICY_KEY)):
         return []
     if refresh_settings_changed(metadata, stored):
         return check_refresh_policy(metadata, stored.get(POLICY_KEY))
-    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+    if not is_feature_enabled("AUTO_REFRESH_POLICY") or policy is None or no_refresh:
         return []
-    return [
-        error
-        for error in check_refresh_policy(metadata, stored.get(POLICY_KEY))
-        if error.code == "auto_refresh_prohibited"
-    ]
+    if is_malformed_policy(policy) or policy.get("auto_refresh_allowed") is False:
+        return [_prohibited_error()]
+    return []

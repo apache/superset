@@ -25,6 +25,7 @@ from pytest_mock import MockerFixture
 from superset.dashboards.refresh_policy import (
     check_refresh_policy,
     get_standard_refresh_intervals,
+    is_malformed_policy,
     RefreshPolicyError,
 )
 
@@ -799,3 +800,31 @@ def test_integral_float_policy_values_are_accepted() -> None:
         )
         == []
     )
+
+
+MALFORMED_CASES: list[tuple[Any, bool]] = [
+    (None, False),
+    ({}, False),
+    ({"auto_refresh_allowed": False, "minimum_refresh_interval": None}, False),
+    ({"minimum_refresh_interval": 3600, "maximum_refresh_interval": 60}, False),
+    ({"minimum_refresh_interval": 45}, False),
+    ("allowed", True),
+    ([], True),
+    ({"auto_refresh_allowed": "false"}, True),
+    ({"auto_refresh_allowed": 1}, True),
+    ({"minimum_refresh_interval": "300"}, True),
+    ({"minimum_refresh_interval": 0}, True),
+    ({"maximum_refresh_interval": 30.5}, True),
+    ({"unknown": True}, True),
+]
+
+
+@pytest.mark.parametrize("policy, expected", MALFORMED_CASES)
+def test_is_malformed_policy_matches_the_shape_errors(
+    policy: Any, expected: bool
+) -> None:
+    """A malformed policy is exactly one the full check refuses for its shape."""
+    assert is_malformed_policy(policy) is expected
+    shape_codes = {"invalid_policy", "invalid_boundary"}
+    errors = check_refresh_policy({POLICY: policy}, policy)
+    assert any(error.code in shape_codes for error in errors) is expected

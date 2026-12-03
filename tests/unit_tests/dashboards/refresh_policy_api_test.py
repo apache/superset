@@ -660,6 +660,86 @@ def test_put_with_zero_frequency_is_a_way_out_of_stored_inverted_bounds(
     assert dashboard.dashboard_title == "renamed"
 
 
+REFUSED_ODD_STORED = [
+    pytest.param({"auto_refresh_allowed": "false"}, 60, id="switch-as-text"),
+    pytest.param(
+        {
+            "auto_refresh_allowed": True,
+            "minimum_refresh_interval": "300",
+            "maximum_refresh_interval": 3600,
+        },
+        1800,
+        id="bound-as-text",
+    ),
+    pytest.param({"auto_refresh_allowed": False, "other": 1}, 30, id="unknown-key"),
+    pytest.param({"auto_refresh_allowed": False}, 30.5, id="non-whole-frequency"),
+    pytest.param("off", 60, id="not-an-object"),
+]
+
+
+@pytest.mark.parametrize("policy, frequency", REFUSED_ODD_STORED)
+def test_unrelated_save_refuses_a_malformed_or_prohibited_stored_policy(
+    policy: Any,
+    frequency: Any,
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """Odd stored shapes can't keep a default that viewers never run."""
+    metadata = {"auto_refresh_policy": policy, "refresh_frequency": frequency}
+    dashboard = make_dashboard(metadata)
+
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 422
+    assert response.json["errors"] == [
+        {
+            "field": FREQ,
+            "code": "auto_refresh_prohibited",
+            "message": PROHIBITED_MESSAGE,
+        }
+    ]
+    assert dashboard.dashboard_title == "my dashboard"
+
+    response = put(client, dashboard, {"refresh_frequency": 0}, dashboard_title="ok")
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == policy
+    assert stored(dashboard)["refresh_frequency"] == 0
+
+
+@pytest.mark.parametrize("policy, frequency", REFUSED_ODD_STORED)
+def test_unrelated_save_keeps_a_malformed_stored_policy_with_the_flag_off(
+    policy: Any,
+    frequency: Any,
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    disable_policy: None,
+) -> None:
+    """With the flag off odd stored shapes don't block unrelated saves."""
+    dashboard = make_dashboard(
+        {"auto_refresh_policy": policy, "refresh_frequency": frequency}
+    )
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 200
+
+
+def test_unrelated_save_keeps_a_malformed_stored_policy_without_a_default(
+    make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """A malformed policy with "Don't refresh" doesn't block unrelated saves."""
+    dashboard = make_dashboard(
+        {"auto_refresh_policy": {"auto_refresh_allowed": "false"}}
+    )
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 200
+
+
 def test_put_without_metadata_keeps_a_stored_prohibited_policy_with_the_flag_off(
     make_dashboard: Callable[..., Any],
     client: Any,

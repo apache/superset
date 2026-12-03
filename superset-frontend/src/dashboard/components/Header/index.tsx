@@ -56,6 +56,7 @@ import RefreshIntervalModal from 'src/dashboard/components/RefreshIntervalModal'
 import {
   getAllowedRefreshOptions,
   getEffectiveRefreshFrequency,
+  isMalformedRefreshPolicy,
 } from 'src/dashboard/components/RefreshFrequency';
 import {
   UNDO_LIMIT,
@@ -378,6 +379,12 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
     dashboardInfo.metadata?.auto_refresh_policy !== undefined &&
     dashboardInfo.metadata?.auto_refresh_policy !== null;
+  const refreshPolicyMalformed =
+    hasRefreshPolicy &&
+    isMalformedRefreshPolicy(dashboardInfo.metadata?.auto_refresh_policy);
+  const malformedRefreshPolicyNote = t(
+    'The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties.',
+  );
   const {
     forceRefresh,
     handlePauseToggle,
@@ -753,6 +760,20 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           onTogglePause={handlePauseToggle}
         />
       ),
+      !editMode && userCanEdit && refreshPolicyMalformed && (
+        <Tooltip
+          key="refresh-policy-malformed"
+          title={malformedRefreshPolicyNote}
+          placement="bottom"
+        >
+          <Icons.WarningOutlined
+            iconSize="m"
+            iconColor={theme.colorWarning}
+            aria-label={malformedRefreshPolicyNote}
+            data-test="refresh-policy-malformed-note"
+          />
+        </Tooltip>
+      ),
       !editMode && !isMobile && (
         <PublishedStatus
           key="published-status"
@@ -771,6 +792,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     ],
     [
       autoRefreshAllowed,
+      refreshPolicyMalformed,
+      malformedRefreshPolicyNote,
+      theme.colorWarning,
       boundActionCreators.savePublished,
       dashboardInfo.id,
       editMode,

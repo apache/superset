@@ -32,6 +32,7 @@ import {
   getEffectiveRefreshFrequency,
   getRefreshFrequencyOptions,
   getRefreshWarningMessage,
+  isMalformedRefreshPolicy,
   isPresetValue,
   RefreshFrequencySelect,
   REFRESH_FREQUENCY_OPTIONS,
@@ -519,13 +520,51 @@ test.each([
     [0, 60],
   ],
   [
-    'old-shape bound is ignored',
+    'old-shape bound turns auto-refresh off',
     {
       auto_refresh_allowed: true,
       minimum_refresh_interval: { value: 5, unit: 'minutes' },
     },
     ADMIN_LIST,
-    [0, 10, 30, 60, 300, 1800, 3600, 21600, 43200, 86400],
+    [],
+  ],
+  [
+    'shortest interval stored as text turns auto-refresh off',
+    {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: '300',
+      maximum_refresh_interval: 3600,
+    },
+    ADMIN_LIST,
+    [],
+  ],
+  [
+    'switch stored as text turns auto-refresh off',
+    { auto_refresh_allowed: 'false' },
+    ADMIN_LIST,
+    [],
+  ],
+  [
+    'unknown field turns auto-refresh off',
+    { auto_refresh_allowed: true, refresh_interval: 60 },
+    ADMIN_LIST,
+    [],
+  ],
+  [
+    'non-whole bound turns auto-refresh off',
+    { minimum_refresh_interval: 30.5 },
+    ADMIN_LIST,
+    [],
+  ],
+  [
+    'null bounds mean no limit',
+    {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: null,
+      maximum_refresh_interval: 300,
+    },
+    ADMIN_LIST,
+    [0, 10, 30, 60, 300],
   ],
   [
     'minimum greater than maximum leaves only "Don\'t refresh"',
@@ -583,6 +622,37 @@ test.each([
 ])('getBoundSeconds reads %s like the server', (_, bound, expected) => {
   expect(getBoundSeconds(bound)).toBe(expected);
 });
+
+test('getEffectiveRefreshFrequency runs no stored interval under a malformed policy', () => {
+  const malformed = getAllowedRefreshOptions(
+    { auto_refresh_allowed: 'false' },
+    ADMIN_LIST,
+  );
+
+  expect(getEffectiveRefreshFrequency(60, malformed)).toBe(0);
+});
+
+test.each([
+  [undefined, false],
+  [null, false],
+  [{}, false],
+  [{ auto_refresh_allowed: false, minimum_refresh_interval: null }, false],
+  [{ minimum_refresh_interval: 3600, maximum_refresh_interval: 60 }, false],
+  [{ minimum_refresh_interval: 45 }, false],
+  ['allowed', true],
+  [[], true],
+  [{ auto_refresh_allowed: 'false' }, true],
+  [{ auto_refresh_allowed: 1 }, true],
+  [{ minimum_refresh_interval: '300' }, true],
+  [{ minimum_refresh_interval: 0 }, true],
+  [{ maximum_refresh_interval: 30.5 }, true],
+  [{ unknown: true }, true],
+])(
+  'isMalformedRefreshPolicy(%j) matches the server shape check: %s',
+  (policy, expected) => {
+    expect(isMalformedRefreshPolicy(policy)).toBe(expected);
+  },
+);
 
 test('getEffectiveRefreshFrequency keeps any value without a policy', () => {
   const noPolicy = getAllowedRefreshOptions(undefined, ADMIN_LIST);

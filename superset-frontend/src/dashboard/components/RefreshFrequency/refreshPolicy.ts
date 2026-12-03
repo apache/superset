@@ -21,6 +21,7 @@ import { t, tn } from '@apache-superset/core/translation';
 import {
   getBoundSeconds,
   getRefreshFrequencyOptions,
+  isMalformedRefreshPolicy,
 } from './RefreshFrequencySelect';
 
 export type RefreshPolicyError = { code: string; message: string };
@@ -85,6 +86,13 @@ export const getStandardSeconds = (adminList?: unknown): number[] =>
     .map(({ value }) => value)
     .filter(value => value > 0 && Number.isInteger(value));
 
+const getProhibitedError = (): RefreshPolicyError => ({
+  code: 'auto_refresh_prohibited',
+  message: t(
+    'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
+  ),
+});
+
 /** Validate policy fields and their effective default frequency. */
 export const getRefreshPolicyErrors = (
   metadata: Record<string, unknown>,
@@ -99,18 +107,17 @@ export const getRefreshPolicyErrors = (
   ) {
     return {};
   }
+  const policy = metadata[POLICY_KEY];
   if (
     readFrequency !== undefined &&
-    isEqual(metadata[POLICY_KEY], readPolicy) &&
+    isEqual(policy, readPolicy) &&
     isEqual(metadata.refresh_frequency ?? 0, readFrequency)
   ) {
-    return Object.fromEntries(
-      Object.entries(
-        getRefreshPolicyErrors(metadata, readPolicy, adminList),
-      ).filter(([, { code }]) => code === 'auto_refresh_prohibited'),
-    );
+    const refused =
+      isMalformedRefreshPolicy(policy) ||
+      (isPlainObject(policy) && policy[ALLOWED_KEY] === false);
+    return refused ? { refresh_frequency: getProhibitedError() } : {};
   }
-  const policy = metadata[POLICY_KEY];
   if (policy === undefined || policy === null) {
     return {};
   }
@@ -230,13 +237,8 @@ export const getRefreshPolicyErrors = (
     );
   } else if (!allowed) {
     if (frequency !== 0) {
-      add(
-        field,
-        'auto_refresh_prohibited',
-        t(
-          'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
-        ),
-      );
+      const { code, message } = getProhibitedError();
+      add(field, code, message);
     }
   } else if (frequency > 0) {
     if (!standard.includes(frequency)) {

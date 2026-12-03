@@ -25,6 +25,7 @@ export {
   getBoundSeconds,
   getAllowedRefreshOptions,
   getEffectiveRefreshFrequency,
+  isMalformedRefreshPolicy,
   validateRefreshFrequency,
   normalizeRefreshLimitSeconds,
   getRefreshWarningMessage,

@@ -1554,6 +1554,81 @@ test('prohibited policy runs no auto-refresh timer', async () => {
   }
 });
 
+const MALFORMED_NOTE =
+  'The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties.';
+
+test.each([
+  [
+    'a shortest interval stored as text',
+    {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: '300',
+      maximum_refresh_interval: 3600,
+    },
+  ],
+  ['a switch stored as text', { auto_refresh_allowed: 'false' }],
+])(
+  'malformed policy (%s) turns auto-refresh off and runs no timer',
+  async (_, policy) => {
+    realTimeDashboard();
+    jest.useFakeTimers();
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => {
+      callback(0);
+      return 0;
+    };
+
+    try {
+      setup(viewStateWithPolicy(policy));
+
+      jest.advanceTimersByTime(30000);
+      await Promise.resolve();
+
+      expect(onRefresh).not.toHaveBeenCalled();
+      expect(startAutoRefresh).not.toHaveBeenCalled();
+      expect(
+        screen.queryByTestId('auto-refresh-toggle'),
+      ).not.toBeInTheDocument();
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      jest.useRealTimers();
+    }
+    await openActionsDropdown();
+    expect(screen.queryByText('Update auto-refresh')).not.toBeInTheDocument();
+    expect(screen.queryByText('Set auto-refresh')).not.toBeInTheDocument();
+  },
+);
+
+test('malformed policy shows editors a note to fix it, and viewers nothing', () => {
+  const policy = { auto_refresh_allowed: 'false' };
+  const viewer = setup(viewStateWithPolicy(policy));
+  expect(
+    screen.queryByTestId('refresh-policy-malformed-note'),
+  ).not.toBeInTheDocument();
+  viewer.unmount();
+
+  const state = viewStateWithPolicy(policy);
+  setup({
+    ...state,
+    dashboardInfo: { ...state.dashboardInfo, dash_edit_perm: true },
+  });
+  expect(screen.getByRole('img', { name: MALFORMED_NOTE })).toBeInTheDocument();
+});
+
+test('a valid or missing policy shows editors no note', () => {
+  [OPEN_POLICY, PROHIBITED_POLICY, undefined].forEach(policy => {
+    const state = viewStateWithPolicy(policy);
+    const { unmount } = setup({
+      ...state,
+      dashboardInfo: { ...state.dashboardInfo, dash_edit_perm: true },
+    });
+    expect(
+      screen.queryByTestId('refresh-policy-malformed-note'),
+    ).not.toBeInTheDocument();
+    unmount();
+  });
+});
+
 test('prohibited policy keeps "Refresh dashboard" working', async () => {
   realTimeDashboard();
   setup(viewStateWithPolicy(PROHIBITED_POLICY));

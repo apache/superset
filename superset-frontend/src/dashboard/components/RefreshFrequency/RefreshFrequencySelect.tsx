@@ -147,7 +147,41 @@ export const getBoundSeconds = (bound: unknown): number | null =>
     ? bound
     : null;
 
-/** Filter standard runtime choices by the saved dashboard policy. */
+const POLICY_SWITCH_KEYS = ['auto_refresh_allowed'];
+const POLICY_BOUND_KEYS = [
+  'minimum_refresh_interval',
+  'maximum_refresh_interval',
+];
+
+/**
+ * Whether a stored policy has a shape the server refuses with 422: not an
+ * object, an unknown field, a switch that isn't a boolean or a bound that
+ * isn't null or positive whole seconds. Values are never coerced.
+ */
+export const isMalformedRefreshPolicy = (policy: unknown): boolean => {
+  if (policy === null || policy === undefined) {
+    return false;
+  }
+  if (typeof policy !== 'object' || Array.isArray(policy)) {
+    return true;
+  }
+  return Object.entries(policy as Record<string, unknown>).some(
+    ([key, value]) => {
+      if (POLICY_SWITCH_KEYS.includes(key)) {
+        return typeof value !== 'boolean';
+      }
+      if (POLICY_BOUND_KEYS.includes(key)) {
+        return value !== null && getBoundSeconds(value) === null;
+      }
+      return true;
+    },
+  );
+};
+
+/**
+ * Filter standard runtime choices by the saved dashboard policy. A malformed
+ * policy turns auto-refresh off.
+ */
 export const getAllowedRefreshOptions = (
   policy: unknown,
   configuredIntervals?: unknown,
@@ -156,7 +190,7 @@ export const getAllowedRefreshOptions = (
   if (policy === null || policy === undefined) {
     return options;
   }
-  if (typeof policy !== 'object' || Array.isArray(policy)) {
+  if (isMalformedRefreshPolicy(policy)) {
     return [];
   }
   const {

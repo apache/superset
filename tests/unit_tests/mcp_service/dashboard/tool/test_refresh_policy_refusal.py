@@ -163,6 +163,14 @@ async def test_certification_saves_on_prohibited_dashboard_with_flag_off() -> No
             None,
         ),
         (True, {"refresh_frequency": 30}, None),
+        (
+            True,
+            {
+                "refresh_frequency": 60,
+                "auto_refresh_policy": {"auto_refresh_allowed": "false"},
+            },
+            PROHIBITED,
+        ),
     ],
 )
 def test_refresh_policy_refusal(
