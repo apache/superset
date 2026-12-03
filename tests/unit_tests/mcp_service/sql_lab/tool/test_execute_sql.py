@@ -150,6 +150,7 @@ async def test_execute_sql_limit_schema_is_a_safety_cap(mcp_server: FastMCP) -> 
         tools = await client.list_tools()
     tool = next(tool for tool in tools if tool.name == "execute_sql")
     request_schema = tool.inputSchema["properties"]["request"]
+    assert "read_only" not in request_schema["properties"]
     limit_schema = request_schema["properties"]["limit"]
     assert limit_schema["default"] is None
     description = limit_schema["description"]
@@ -165,11 +166,14 @@ class TestExecuteSql:
 
     @patch("superset.security_manager")
     @patch("superset.db")
+    @pytest.mark.parametrize("read_only", [False, True])
     @pytest.mark.asyncio
     async def test_execute_sql_basic_select(
-        self, mock_db, mock_security_manager, mcp_server
+        self, mock_db, mock_security_manager, mcp_server, app, monkeypatch, read_only
     ):
         """Test basic SELECT query execution."""
+        if read_only:
+            monkeypatch.setitem(app.config, "MCP_SQL_READ_ONLY", True)
         mock_database = _mock_database()
         mock_database.execute.return_value = _create_select_result(
             rows=[{"id": 1, "name": "test_name"}],
@@ -183,6 +187,7 @@ class TestExecuteSql:
             "database_id": 1,
             "sql": "SELECT id, name FROM users LIMIT 10",
             "limit": 10,
+            "read_only": not read_only,  # An extra client field cannot set policy.
         }
 
         async with Client(mcp_server) as client:
@@ -207,6 +212,7 @@ class TestExecuteSql:
             call_args = mock_database.execute.call_args
             assert call_args[0][0] == request["sql"]
             options = call_args[0][1]
+            assert options.read_only is read_only
             assert options.limit == 10
             # Caching is enabled by default (force_refresh=False means cache=None)
             assert options.cache is None

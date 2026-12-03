@@ -27,6 +27,7 @@ from typing import Any
 
 import pandas as pd
 from fastmcp import Context
+from flask import current_app
 from jinja2.exceptions import TemplateError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset_core.queries.types import (
@@ -229,6 +230,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             template_params=template_params,
             dry_run=request.dry_run,
             cache=cache_opts,
+            read_only=current_app.config.get("MCP_SQL_READ_ONLY", False),
         )
 
         # 4. Execute query

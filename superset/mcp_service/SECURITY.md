@@ -301,6 +301,22 @@ def list_dashboards(filters: List[Filter]) -> DashboardList:
 | `datasource_access` | Access dataset | Query dataset in chart |
 | `database_access` | Access database | Execute SQL in SQL Lab |
 
+### Read-only SQL execution
+
+Set `MCP_SQL_READ_ONLY = True` in `superset_config.py` to restrict the
+`execute_sql` tool on connections that allow DML. The server sets this option
+for every tool call. It defaults to `False`. SQL Lab keeps its existing
+database permissions.
+
+With `read_only=True`, the executor requires exactly one read-only statement per
+request and rejects multi-statement scripts even when every statement is a
+`SELECT`.
+
+The executor accepts modeled relational queries, including read-only CTEs and
+set operations. It rejects writes, unrecognized syntax and opaque function
+calls. Use a read-only warehouse role to enforce privileges on the objects
+behind a query, including views.
+
 ### Row-Level Security (RLS)
 
 RLS rules filter query results based on user attributes:

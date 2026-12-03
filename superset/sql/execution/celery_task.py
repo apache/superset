@@ -423,6 +423,8 @@ def execute_sql_task(
     rendered_query: str,
     username: str | None = None,
     start_time: float | None = None,
+    *,
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
     """
     Execute SQL query asynchronously via Celery.
@@ -460,6 +462,7 @@ def execute_sql_task(
                         rendered_query,
                         start_time=start_time,
                         on_results_key=track_results_key,
+                        read_only=read_only,
                     ),
                     can_retry=lambda: not query.progress,
                 )
@@ -590,6 +593,8 @@ def _execute_sql_statements(
     rendered_query: str,
     start_time: float | None,
     on_results_key: Callable[[str], None] | None = None,
+    *,
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
     """
     Execute SQL statements and store results.
@@ -653,6 +658,7 @@ def _execute_sql_statements(
                 # `blocks` is a single un-split block when the engine runs multiple
                 # statements as one; otherwise each block is an individual statement.
                 is_split=not db_engine_spec.run_multiple_statements_as_one,
+                read_only=read_only,
             )
         except SoftTimeLimitExceeded as ex:
             query.status = QueryStatus.TIMED_OUT
