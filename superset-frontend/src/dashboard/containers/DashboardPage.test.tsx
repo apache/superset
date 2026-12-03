@@ -72,7 +72,7 @@ import {
   openVersionHistoryPanel,
   setVersionPreview,
 } from 'src/features/versionHistory/reducer';
-import DashboardPage from './DashboardPage';
+import { DashboardPage } from './DashboardPage';
 
 const mockTheme = {
   id: 42,
