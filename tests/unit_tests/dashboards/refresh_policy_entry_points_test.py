@@ -695,3 +695,51 @@ def test_restore_over_odd_stored_metadata_behaves_as_before(
     target.revert.assert_called_once()
     assert dashboard.json_metadata == restored
     add.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_mcp_update_allow_only_policy_restores_and_rechecks_the_kept_limits(
+    mocker: MockerFixture, enabled: bool
+) -> None:
+    """An MCP "allow" without limits keeps the stored limits with the flag on."""
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _apply_field_updates,
+        _validate_update_request,
+    )
+
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    mocker.patch("superset.extensions.db.session.add")
+    kept = {
+        "auto_refresh_allowed": False,
+        "minimum_refresh_interval": 3600,
+        "maximum_refresh_interval": 60,
+    }
+    request = UpdateDashboardRequest(
+        identifier=1,
+        json_metadata_overrides={"auto_refresh_policy": {"auto_refresh_allowed": True}},
+    )
+    dashboard = Dashboard(id=1, json_metadata=json.dumps({"auto_refresh_policy": kept}))
+    error = _validate_update_request(dashboard, request)
+    if enabled:
+        assert error is not None
+        assert error.error == (
+            "auto_refresh_policy.minimum_refresh_interval: Shortest interval must "
+            "be shorter than or equal to the longest interval.; "
+            "auto_refresh_policy.maximum_refresh_interval: Shortest interval must "
+            "be shorter than or equal to the longest interval."
+        )
+    else:
+        assert error is None
+
+    kept.update(minimum_refresh_interval=60, maximum_refresh_interval=3600)
+    dashboard = Dashboard(id=1, json_metadata=json.dumps({"auto_refresh_policy": kept}))
+    assert _validate_update_request(dashboard, request) is None
+    _apply_field_updates(dashboard, request)
+    assert dashboard.params_dict["auto_refresh_policy"] == (
+        {**kept, "auto_refresh_allowed": True}
+        if enabled
+        else {"auto_refresh_allowed": True}
+    )

@@ -30,6 +30,7 @@ from superset.commands.chart.importers.v1.utils import import_charts
 from superset.commands.dashboard.importers.v1.utils import (
     find_chart_uuids,
     import_dashboard,
+    merge_imported_refresh_policies,
     update_id_refs,
 )
 from superset.commands.database.importers.v1.utils import import_database
@@ -421,6 +422,8 @@ class ImportAssetsCommand(BaseCommand):
             self.encrypted_extra_secrets,
         )
         self._prevent_overwrite_existing_assets(exceptions)
+        if not exceptions:
+            merge_imported_refresh_policies(self._configs, self.overwrite, exceptions)
 
         if exceptions:
             raise CommandInvalidError(

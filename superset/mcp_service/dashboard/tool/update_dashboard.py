@@ -126,7 +126,8 @@ def _find_and_authorize_dashboard(
 
 
 def _merge_json_metadata(dashboard: Any, overrides: dict[str, Any]) -> str:
-    """Shallow-merge ``overrides`` onto the dashboard's existing metadata.
+    """Shallow-merge ``overrides`` onto the dashboard's existing metadata;
+    an ``auto_refresh_policy`` override keeps the stored fields it leaves out.
 
     Parses defensively: a row may carry malformed JSON or a non-object
     payload (e.g. ``"[]"``) from an older migration or manual edit. Either
@@ -140,6 +141,10 @@ def _merge_json_metadata(dashboard: Any, overrides: dict[str, Any]) -> str:
                 existing = parsed
         except (ValueError, TypeError):
             pass
+    from superset.dashboards.refresh_policy import merge_stored_policy, POLICY_KEY
+
+    overrides = dict(overrides)
+    merge_stored_policy(overrides, existing.get(POLICY_KEY))
     existing.update(overrides)
     return json.dumps(existing)
 

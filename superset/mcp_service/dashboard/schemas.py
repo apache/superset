@@ -1272,7 +1272,9 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "want to change (e.g. label_colors, color_scheme, "
             "cross_filters_enabled). "
             "Use positive whole seconds or null for the minimum_refresh_interval "
-            "and maximum_refresh_interval bounds in auto_refresh_policy."
+            "and maximum_refresh_interval bounds in auto_refresh_policy. "
+            "Bounds left out of auto_refresh_policy keep their stored values; "
+            "send null to clear one."
         ),
     )
     css: str | None = Field(

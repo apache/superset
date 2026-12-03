@@ -40,6 +40,29 @@ export const isPlainObject = (
 ): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/**
+ * Fill the bounds a written policy leaves out from the stored policy, as the
+ * server does; only a bound set to null clears it.
+ */
+export const mergeStoredPolicy = (
+  policy: unknown,
+  storedPolicy: unknown,
+): unknown => {
+  if (!isPlainObject(policy) || !isPlainObject(storedPolicy)) {
+    return policy;
+  }
+  const missing = BOUND_KEYS.filter(
+    key => Object.hasOwn(storedPolicy, key) && !Object.hasOwn(policy, key),
+  );
+  if (!missing.length) {
+    return policy;
+  }
+  return {
+    ...policy,
+    ...Object.fromEntries(missing.map(key => [key, storedPolicy[key]])),
+  };
+};
+
 /** Format seconds in the largest exact unit for policy messages. */
 export const formatBound = (seconds: number): string => {
   if (seconds % 3600 === 0) {

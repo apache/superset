@@ -20,8 +20,27 @@ import {
   formatBound,
   getRefreshPolicyErrors,
   getStandardSeconds,
+  mergeStoredPolicy,
   RefreshPolicyError,
 } from '.';
+
+test('mergeStoredPolicy fills only the bounds left out, as the server', () => {
+  const stored = {
+    auto_refresh_allowed: false,
+    minimum_refresh_interval: 60,
+    maximum_refresh_interval: 3600,
+  };
+  expect(mergeStoredPolicy({ auto_refresh_allowed: true }, stored)).toEqual({
+    ...stored,
+    auto_refresh_allowed: true,
+  });
+  expect(mergeStoredPolicy({ minimum_refresh_interval: null }, stored)).toEqual(
+    { minimum_refresh_interval: null, maximum_refresh_interval: 3600 },
+  );
+  expect(mergeStoredPolicy(null, stored)).toBeNull();
+  expect(mergeStoredPolicy({}, undefined)).toEqual({});
+  expect(mergeStoredPolicy({ other: 1 }, { other: 2 })).toEqual({ other: 1 });
+});
 
 type ParityCase = {
   name: string;

@@ -29,6 +29,7 @@ import {
   getRefreshPolicyErrors,
   isPlainObject,
   MAXIMUM_KEY,
+  mergeStoredPolicy,
   MINIMUM_KEY,
   POLICY_KEY,
   RefreshBoundKey,
@@ -230,7 +231,9 @@ export function useRefreshPolicy({
       return { policy, refreshFrequency };
     }
     const next: Record<string, unknown> = { ...policy };
-    if (seconds === null) {
+    if (seconds === null && isPlainObject(readPolicy) && key in readPolicy) {
+      next[key] = null;
+    } else if (seconds === null) {
       delete next[key];
     } else {
       next[key] = seconds;
@@ -256,7 +259,7 @@ export function useRefreshPolicy({
       Object.hasOwn(parsed, POLICY_KEY) &&
       !isEqual(next.policy, last.policy)
     ) {
-      nextPolicy = next.policy;
+      nextPolicy = mergeStoredPolicy(next.policy, readPolicy);
       setPolicy(nextPolicy);
       changed = true;
     }

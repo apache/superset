@@ -165,7 +165,7 @@ def test_api_enforces_administrator_minimum(
     mocker.patch.dict(
         feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
     )
-    policy = {"maximum_refresh_interval": bound}
+    policy = {"minimum_refresh_interval": None, "maximum_refresh_interval": bound}
     metadata = {"auto_refresh_policy": policy}
     if method == "post":
         response = post(client, metadata)
@@ -505,6 +505,80 @@ def test_put_merges_the_stored_policy(
     assert put(client, dashboard, {"refresh_frequency": 45}).status_code == 200
 
 
+KEPT_INVERTED = {
+    "auto_refresh_allowed": False,
+    "minimum_refresh_interval": 3600,
+    "maximum_refresh_interval": 60,
+}
+KEPT_VALID = {
+    "auto_refresh_allowed": False,
+    "minimum_refresh_interval": 60,
+    "maximum_refresh_interval": 3600,
+}
+ALLOW_ONLY = {"auto_refresh_allowed": True}
+
+
+@pytest.mark.parametrize("method", ["put", "copy"])
+def test_allow_only_policy_restores_and_rechecks_the_kept_limits(
+    method: str, make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """An "allow" without limits keeps the stored limits and checks them again."""
+    write = put if method == "put" else copy
+    dashboard = make_dashboard({"auto_refresh_policy": KEPT_INVERTED})
+
+    response = write(client, dashboard, {"auto_refresh_policy": ALLOW_ONLY})
+    assert response.status_code == 422
+    assert error_codes(response) == [
+        (MIN, "minimum_greater_than_maximum"),
+        (MAX, "minimum_greater_than_maximum"),
+    ]
+    assert stored(dashboard)["auto_refresh_policy"] == KEPT_INVERTED
+    assert history() == []
+
+    dashboard.json_metadata = json.dumps({"auto_refresh_policy": KEPT_VALID})
+    db.session.commit()
+    response = write(client, dashboard, {"auto_refresh_policy": ALLOW_ONLY})
+    assert response.status_code in (200, 201)
+    target = (
+        dashboard
+        if method == "put"
+        else db.session.get(type(dashboard), response.json["result"]["id"])
+    )
+    assert stored(target)["auto_refresh_policy"] == {
+        **KEPT_VALID,
+        "auto_refresh_allowed": True,
+    }
+
+
+def test_null_limits_clear_the_kept_limits(
+    make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """Only a limit sent as null clears it."""
+    dashboard = make_dashboard({"auto_refresh_policy": KEPT_INVERTED})
+    cleared = {**ALLOW_ONLY, "minimum_refresh_interval": None}
+
+    response = put(client, dashboard, {"auto_refresh_policy": cleared})
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == {
+        **cleared,
+        "maximum_refresh_interval": 60,
+    }
+
+
+def test_allow_only_policy_replaces_the_kept_limits_with_the_flag_off(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    disable_policy: None,
+) -> None:
+    """With the flag off a written policy replaces the stored one as before."""
+    dashboard = make_dashboard({"auto_refresh_policy": KEPT_INVERTED})
+    assert (
+        put(client, dashboard, {"auto_refresh_policy": ALLOW_ONLY}).status_code == 200
+    )
+    assert stored(dashboard)["auto_refresh_policy"] == ALLOW_ONLY
+
+
 STORED_PROHIBITED = {"auto_refresh_policy": PROHIBITED, "refresh_frequency": 60}
 PROHIBITED_MESSAGE = (
     "Auto-refresh isn't allowed on this dashboard. Set refresh frequency to \"Don't "
@@ -738,7 +812,10 @@ def test_unchanged_policy_skips_the_list_check(
         client,
         dashboard,
         {
-            "auto_refresh_policy": {"maximum_refresh_interval": 3600},
+            "auto_refresh_policy": {
+                "minimum_refresh_interval": None,
+                "maximum_refresh_interval": 3600,
+            },
             "refresh_frequency": 60,
         },
     )

@@ -31,6 +31,7 @@ from superset.dashboards.refresh_policy import (
     check_refresh_policy,
     keep_stored_policy,
     log_refresh_policy_change,
+    merge_stored_policy,
     POLICY_KEY,
     stored_metadata,
 )
@@ -85,9 +86,11 @@ class CopyDashboardCommand(BaseCommand):
         stored_policy = source_metadata.get(POLICY_KEY)
         stored_frequency = source_metadata.get("refresh_frequency", 0)
         submitted = json.loads(self._properties["json_metadata"])
-        metadata = {} if self._properties.get("replace_metadata") else source_metadata
+        replace = bool(self._properties.get("replace_metadata"))
+        merged = not replace and merge_stored_policy(submitted, stored_policy)
+        metadata = {} if replace else source_metadata
         metadata.update(submitted)
         if errors := check_refresh_policy(metadata, stored_policy, stored_frequency):
             raise DashboardRefreshPolicyInvalidError([], errors)
-        if keep_stored_policy(submitted, stored_policy):
+        if keep_stored_policy(submitted, stored_policy) or merged:
             self._properties["json_metadata"] = json.dumps(submitted)

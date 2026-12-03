@@ -26,6 +26,7 @@ from superset import db, security_manager
 from superset.commands.dashboard.importers.v0 import ImportDashboardsCommand
 from superset.commands.exceptions import CommandInvalidError
 from superset.connectors.sqla.models import SqlaTable
+from superset.exceptions import DashboardImportException
 from superset.models.core import Log
 from superset.models.dashboard import Dashboard
 from superset.utils import json
@@ -257,3 +258,36 @@ def test_v0_malformed_dashboard_is_a_validation_error(
         FILE: {"json_metadata": {"json_metadata": ["Invalid dashboard metadata."]}}
     }
     assert db.session.query(Dashboard).count() == 0
+
+
+def test_v0_allow_only_policy_restores_and_rechecks_the_kept_limits(
+    schema: Session,
+) -> None:
+    """A re-imported "allow" without limits keeps the overwritten dashboard's."""
+    ImportDashboardsCommand({FILE: export({})}).run()
+    dashboard = db.session.query(Dashboard).one()
+    kept = {
+        "auto_refresh_allowed": False,
+        "minimum_refresh_interval": 3600,
+        "maximum_refresh_interval": 60,
+    }
+    dashboard.json_metadata = json.dumps({"remote_id": 1, "auto_refresh_policy": kept})
+    db.session.commit()
+
+    with pytest.raises(DashboardImportException) as excinfo:
+        ImportDashboardsCommand({FILE: export({"auto_refresh_allowed": True})}).run()
+    assert "Shortest interval must be shorter than or equal to the longest" in str(
+        excinfo.value
+    )
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == kept
+
+    kept.update(minimum_refresh_interval=60, maximum_refresh_interval=3600)
+    dashboard.json_metadata = json.dumps({"remote_id": 1, "auto_refresh_policy": kept})
+    db.session.commit()
+    ImportDashboardsCommand({FILE: export({"auto_refresh_allowed": True})}).run()
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == {
+        **kept,
+        "auto_refresh_allowed": True,
+    }

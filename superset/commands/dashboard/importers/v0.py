@@ -32,6 +32,7 @@ from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.dashboards.refresh_policy import (
     check_refresh_policy,
     log_refresh_policy_change,
+    merge_stored_policy,
     POLICY_KEY,
 )
 from superset.exceptions import DashboardImportException
@@ -266,6 +267,13 @@ def import_dashboard(  # noqa: C901
         existing_dashboard.params_dict.get(POLICY_KEY) if existing_dashboard else None
     )
     if existing_dashboard:
+        metadata = dashboard_to_import.params_dict
+        if merge_stored_policy(metadata, old_policy):
+            if errors := check_refresh_policy(metadata):
+                raise DashboardImportException(
+                    "; ".join(f"{error.field}: {error.message}" for error in errors)
+                )
+            dashboard_to_import.json_metadata = json.dumps(metadata)
         existing_dashboard.override(dashboard_to_import)
     else:
         db.session.add(dashboard_to_import)

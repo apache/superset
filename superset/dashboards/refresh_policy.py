@@ -240,6 +240,32 @@ def keep_stored_policy(metadata: dict[str, Any], stored_policy: Any) -> bool:
     return False
 
 
+def merge_stored_policy(metadata: dict[str, Any], stored_policy: Any) -> bool:
+    """
+    With the feature flag on, fill the bounds a written policy leaves out from
+    the stored policy, so a write that omits the limits keeps them and they are
+    checked again. Only a bound sent as ``null`` clears it. The switch keeps
+    its documented default, so ``{}`` still means allowed. Returns whether
+    bounds were filled in.
+    """
+    policy = metadata.get(POLICY_KEY)
+    if (
+        not is_feature_enabled("AUTO_REFRESH_POLICY")
+        or not isinstance(policy, dict)
+        or not isinstance(stored_policy, dict)
+    ):
+        return False
+    missing = {
+        key: stored_policy[key]
+        for key in BOUND_KEYS
+        if key in stored_policy and key not in policy
+    }
+    if not missing:
+        return False
+    metadata[POLICY_KEY] = {**policy, **missing}
+    return True
+
+
 def refresh_settings_changed(
     metadata: dict[str, Any], stored_metadata: dict[str, Any]
 ) -> bool:

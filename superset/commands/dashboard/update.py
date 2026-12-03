@@ -53,6 +53,7 @@ from superset.dashboards.refresh_policy import (
     check_refresh_policy_on_save,
     keep_stored_policy,
     log_refresh_policy_change,
+    merge_stored_policy,
     POLICY_KEY,
     stored_metadata,
 )
@@ -236,6 +237,10 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         metadata = stored.copy()
         if incoming := self._properties.get("json_metadata"):
             submitted = json.loads(incoming)
+            if isinstance(submitted, dict) and merge_stored_policy(
+                submitted, stored.get(POLICY_KEY)
+            ):
+                self._properties["json_metadata"] = json.dumps(submitted)
             metadata.update(submitted)
         if errors := check_refresh_policy_on_save(metadata, stored):
             raise DashboardRefreshPolicyInvalidError(exceptions, errors)

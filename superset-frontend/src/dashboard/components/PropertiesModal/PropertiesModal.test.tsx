@@ -1883,7 +1883,7 @@ test('a Default change clears a server refresh_frequency error and enables Save'
   );
 });
 
-test('"No limit" removes the bound key from the saved policy', async () => {
+test('"No limit" sends null for a saved bound, so the server clears it', async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   await renderRefreshModal({
     refresh_frequency: 0,
@@ -1894,9 +1894,31 @@ test('"No limit" removes the bound key from the saved policy', async () => {
   await pickOption('Shortest interval', 'No limit');
   const body = await save(put);
 
-  expect(body.auto_refresh_policy).not.toHaveProperty(
-    'minimum_refresh_interval',
-  );
+  expect(body.auto_refresh_policy).toEqual({
+    ...ALLOWED,
+    minimum_refresh_interval: null,
+  });
+});
+
+test('a bound left out of the Advanced JSON policy keeps its saved value', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const saved = {
+    auto_refresh_allowed: false,
+    minimum_refresh_interval: 60,
+    maximum_refresh_interval: 3600,
+  };
+  await renderRefreshModal({
+    refresh_frequency: 0,
+    auto_refresh_policy: saved,
+  });
+
+  await typeJson({ refresh_frequency: 0, auto_refresh_policy: ALLOWED });
+  await openRefresh();
+
+  expect(selectValue('Shortest interval')).toBe('1 minute');
+  expect(selectValue('Longest interval')).toBe('1 hour');
+  const body = await save(put);
+  expect(body.auto_refresh_policy).toEqual({ ...saved, ...ALLOWED });
 });
 
 test('a server refresh_frequency error while prohibited shows on Default and focuses it', async () => {

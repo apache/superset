@@ -36,6 +36,7 @@ export {
   MAXIMUM_KEY,
   ALLOWED_KEY,
   isPlainObject,
+  mergeStoredPolicy,
   formatBound,
   getStandardSeconds,
   getRefreshPolicyErrors,

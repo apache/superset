@@ -17,6 +17,7 @@
 import copy
 from io import BytesIO
 from typing import Any
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import pytest
@@ -473,3 +474,91 @@ def test_import_over_odd_stored_metadata_behaves_as_before(
         if enabled
         else []
     )
+
+
+KEPT_INVERTED = {
+    "auto_refresh_allowed": False,
+    "minimum_refresh_interval": 3600,
+    "maximum_refresh_interval": 60,
+}
+KEPT_VALID = {
+    "auto_refresh_allowed": False,
+    "minimum_refresh_interval": 60,
+    "maximum_refresh_interval": 3600,
+}
+ALLOW_ONLY = {"auto_refresh_allowed": True}
+
+
+def post_import(client: Any, kind: str, dashboard: dict[str, Any]) -> Any:
+    """Post a one-dashboard bundle with overwrite."""
+    with (
+        patch.object(security_manager, "can_access_dashboard", return_value=True),
+        patch.object(security_manager, "is_editor", return_value=True),
+    ):
+        return _post_import(client, kind, dashboard)
+
+
+def _post_import(client: Any, kind: str, dashboard: dict[str, Any]) -> Any:
+    if kind == "assets":
+        return client.post(
+            "/api/v1/assets/import/",
+            data={"bundle": (bundle("assets", dashboard), "export.zip")},
+            content_type="multipart/form-data",
+        )
+    return client.post(
+        "/api/v1/dashboard/import/",
+        data={
+            "formData": (bundle("Dashboard", dashboard), "export.zip"),
+            "overwrite": "true",
+        },
+        content_type="multipart/form-data",
+    )
+
+
+@pytest.mark.parametrize("kind", ["dashboard", "assets"])
+def test_import_allow_only_policy_restores_and_rechecks_the_kept_limits(
+    kind: str, schema: Session, client: Any, full_api_access: None
+) -> None:
+    """An imported "allow" without limits keeps the overwritten dashboard's ones."""
+    dashboard = import_dashboard(config(KEPT_INVERTED), ignore_permissions=True)
+    db.session.commit()
+
+    response = post_import(client, kind, config(ALLOW_ONLY))
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"][FILE]["metadata"] == {
+        f"auto_refresh_policy.{key}": [
+            "Shortest interval must be shorter than or equal to the longest interval."
+        ]
+        for key in ("minimum_refresh_interval", "maximum_refresh_interval")
+    }
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == KEPT_INVERTED
+
+    dashboard.json_metadata = json.dumps({"auto_refresh_policy": KEPT_VALID})
+    db.session.commit()
+    assert post_import(client, kind, config(ALLOW_ONLY)).status_code == 200
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == {
+        **KEPT_VALID,
+        "auto_refresh_allowed": True,
+    }
+
+    cleared = {**ALLOW_ONLY, "minimum_refresh_interval": None}
+    assert post_import(client, kind, config(cleared)).status_code == 200
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == {
+        **cleared,
+        "maximum_refresh_interval": 3600,
+    }
+
+
+def test_import_allow_only_policy_replaces_the_kept_limits_with_the_flag_off(
+    schema: Session, client: Any, full_api_access: None, disable_policy: None
+) -> None:
+    """With the flag off an imported policy replaces the stored one as before."""
+    dashboard = import_dashboard(config(KEPT_INVERTED), ignore_permissions=True)
+    db.session.commit()
+
+    assert post_import(client, "dashboard", config(ALLOW_ONLY)).status_code == 200
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == ALLOW_ONLY
