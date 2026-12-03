@@ -2476,6 +2476,23 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                         pass
             else:
                 present.add(function.name.upper())
+                # Package-qualified calls (e.g. Oracle's `UTL_HTTP.REQUEST(...)`
+                # or `SYS.UTL_HTTP.REQUEST(...)`) parse as an `exp.Anonymous`
+                # whose parent is an `exp.Dot` carrying the package identifier
+                # on its left side. Recording only the leaf name above cannot
+                # distinguish such a call from an unrelated same-named function,
+                # so also record the package token (`UTL_HTTP`) and the dotted
+                # `package.function` form, letting a denylist name either the
+                # whole package or one function in it. Ordinary (non-dotted)
+                # calls are unaffected; a dotted non-call access like a
+                # `schema.table` reference has no `exp.Anonymous` node and so is
+                # never reached here.
+                parent = function.parent
+                if isinstance(parent, exp.Dot) and parent.expression is function:
+                    package = parent.this.name
+                    if package:
+                        present.add(package.upper())
+                        present.add(f"{package}.{function.name}".upper())
 
         # MySQL `@@<name>` syntax (also Oracle/SQL-Server `@@name`) parses as
         # `exp.SessionParameter`, which is *not* a subclass of `exp.Func`, so

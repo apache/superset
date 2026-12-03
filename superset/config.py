@@ -2798,6 +2798,18 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "geturi",
         "xdburitype",
         "httpuritype",
+        # File and network packages. These are always called package-qualified
+        # (``UTL_HTTP.REQUEST(...)``, ``UTL_FILE.FOPEN(...)``), so the entry
+        # names the package token that the disallowed-function check now records
+        # for a ``package.function`` call. They are pure file / network / LDAP
+        # packages with no place in an analytics query, so naming the whole
+        # package (rather than one function in it) is safe and complete.
+        "utl_http",
+        "utl_tcp",
+        "utl_smtp",
+        "utl_file",
+        "utl_inaddr",
+        "dbms_ldap",
     },
 }
 

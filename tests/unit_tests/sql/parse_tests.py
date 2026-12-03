@@ -2850,6 +2850,112 @@ def test_check_functions_present_session_parameter(
 
 
 @pytest.mark.parametrize(
+    "sql, functions, expected",
+    [
+        # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
+        # under an `exp.Dot` carrying the package identifier. The walk now also
+        # records the package token, so a denylist naming the package matches.
+        (
+            "SELECT UTL_HTTP.REQUEST('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        (
+            "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM dual",
+            {"utl_file"},
+            {"utl_file"},
+        ),
+        # Case-insensitivity holds for the package token too.
+        (
+            "SELECT utl_http.request('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # A schema-qualified package call (`SYS.UTL_HTTP.REQUEST`) still records
+        # the immediate package token.
+        (
+            "SELECT SYS.UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # The dotted `package.function` form is recorded as well, so a denylist
+        # may target a single function in the package rather than all of it.
+        (
+            "SELECT UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http.request"},
+            {"utl_http.request"},
+        ),
+        # The leaf name is still recorded alongside the package token, so a
+        # denylist naming the bare function keeps matching (existing behavior).
+        (
+            "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM dual",
+            {"fopen"},
+            {"fopen"},
+        ),
+        # Negative control: a package call whose package is not denylisted does
+        # not match just because it is dotted.
+        (
+            "SELECT my_app.helper('x') FROM dual",
+            {"utl_http", "utl_file"},
+            set(),
+        ),
+        # Negative control: a dotted non-call reference (schema.table.column)
+        # has no `exp.Anonymous` node and is never flagged.
+        (
+            "SELECT my_schema.my_table.col FROM my_schema.my_table",
+            {"my_schema", "my_table"},
+            set(),
+        ),
+        # Negative control: a benign query matches nothing.
+        ("SELECT 1 FROM dual", {"utl_http"}, set()),
+    ],
+)
+def test_get_disallowed_functions_package_qualified(
+    sql: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    `get_disallowed_functions` recognises Oracle-style package-qualified calls
+    (`UTL_HTTP.REQUEST(...)`) by recording the package token and the dotted
+    `package.function` form in addition to the bare leaf name, without
+    affecting ordinary non-dotted calls or dotted non-call references.
+    """
+    assert SQLStatement(sql, "oracle").get_disallowed_functions(functions) == expected
+
+
+def test_get_disallowed_functions_oracle_config_default() -> None:
+    """
+    The Oracle entry in the default ``DISALLOWED_SQL_FUNCTIONS`` catches the
+    file / network / LDAP packages, which are always called package-qualified,
+    while leaving a benign analytics query untouched.
+    """
+    oracle_denylist = {
+        "httpuritype",
+        "utl_http",
+        "utl_tcp",
+        "utl_smtp",
+        "utl_file",
+        "utl_inaddr",
+        "dbms_ldap",
+    }
+
+    matched = SQLStatement(
+        "SELECT UTL_HTTP.REQUEST('http://x') FROM dual", "oracle"
+    ).get_disallowed_functions(oracle_denylist)
+    assert matched == {"utl_http"}
+
+    assert SQLStatement(
+        "SELECT DBMS_LDAP.INIT('host', 389) FROM dual", "oracle"
+    ).get_disallowed_functions(oracle_denylist) == {"dbms_ldap"}
+
+    assert (
+        SQLStatement(
+            "SELECT count(*) FROM my_table", "oracle"
+        ).get_disallowed_functions(oracle_denylist)
+        == set()
+    )
+
+
+@pytest.mark.parametrize(
     "sql, expected",
     [
         ("SELECT 1", False),
