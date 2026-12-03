@@ -7185,6 +7185,117 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     self.get_datasource_access_error_object(resolved)
                 )
 
+    def _issuer_effective_regular_rls_clauses(
+        self, table: "BaseDatasource | Explorable"
+    ) -> list[str]:
+        """
+        Return the minting principal's own effective REGULAR row-level rule
+        clauses for ``table``, combined with the same AND/OR semantics the
+        query builder uses (clauses sharing a ``group_key`` are OR-ed into one
+        unit; separate units are AND-ed). Only REGULAR rules the principal is a
+        subject of are returned; BASE rules are left untouched because they
+        already apply to the embedded guest at query time regardless of the
+        token's contents.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.connectors.sqla.models import (
+            RLSFilterSubjects,
+            RLSFilterTables,
+            RowLevelSecurityFilter,
+        )
+        from superset.subjects.utils import get_current_user_subject_ids
+
+        user_subject_ids = get_current_user_subject_ids()
+        if not user_subject_ids:
+            return []
+
+        regular_filter_subjects = (
+            self.session.query(RLSFilterSubjects.c.rls_filter_id)
+            .join(RowLevelSecurityFilter)
+            .filter(
+                RowLevelSecurityFilter.filter_type == RowLevelSecurityFilterType.REGULAR
+            )
+            .filter(RLSFilterSubjects.c.subject_id.in_(user_subject_ids))
+        )
+        filter_tables = self.session.query(RLSFilterTables.c.rls_filter_id).filter(
+            RLSFilterTables.c.table_id == table.id
+        )
+        rows = (
+            self.session.query(
+                RowLevelSecurityFilter.group_key,
+                RowLevelSecurityFilter.clause,
+            )
+            .filter(RowLevelSecurityFilter.id.in_(filter_tables))
+            .filter(
+                RowLevelSecurityFilter.filter_type == RowLevelSecurityFilterType.REGULAR
+            )
+            .filter(RowLevelSecurityFilter.id.in_(regular_filter_subjects))
+            .all()
+        )
+
+        groups: dict[str, list[str]] = defaultdict(list)
+        standalone: list[str] = []
+        for group_key, clause in rows:
+            if group_key:
+                groups[group_key].append(clause)
+            else:
+                standalone.append(clause)
+
+        # Each returned unit becomes one guest rule and is AND-ed with the
+        # others at query time (the query builder wraps every rule clause in
+        # parentheses). A standalone rule is carried verbatim; rules sharing a
+        # group_key are OR-ed into one unit, preserving the issuer's own
+        # intra-group semantics rather than narrowing them by AND.
+        units = list(standalone)
+        for clauses in groups.values():
+            units.append(" OR ".join(f"({clause})" for clause in clauses))
+        return units
+
+    def _issuer_rls_rules_for_resources(
+        self,
+        resources: GuestTokenResources,
+        datasets: Optional[list[int]],
+    ) -> list[GuestTokenRlsRule]:
+        """
+        Compute the dataset-scoped row-level rules a guest token must inherit
+        from the principal minting it, so a delegated guest can never resolve
+        rows the issuer itself cannot. This extends to the row level the same
+        delegation principle already enforced at the object level by
+        ``_raise_for_guest_token_datasource_access``: the issuer may only
+        delegate what it is itself entitled to. When the issuer has no REGULAR
+        row-level rules on a dataset (the common unrestricted embedding
+        backend), nothing is inherited and the token is unchanged.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.daos.dashboard import EmbeddedDashboardDAO
+        from superset.models.dashboard import Dashboard
+
+        rules: list[GuestTokenRlsRule] = []
+        seen_tables: set[Any] = set()
+        for resource in resources:
+            if resource["type"] != GuestTokenResourceType.DASHBOARD.value:
+                continue
+            dashboard: Optional["Dashboard"] = Dashboard.get(str(resource["id"]))
+            if not dashboard:
+                embedded = EmbeddedDashboardDAO.find_by_id(str(resource["id"]))
+                dashboard = embedded.dashboard if embedded else None
+            if not dashboard:
+                continue
+            for slc in dashboard.slices:
+                resolved = slc.resolved_datasource
+                if resolved is None or resolved.type != DatasourceType.TABLE:
+                    continue
+                if datasets is not None and resolved.id not in datasets:
+                    continue
+                if resolved.id in seen_tables:
+                    continue
+                seen_tables.add(resolved.id)
+                for clause in self._issuer_effective_regular_rls_clauses(resolved):
+                    rules.append(
+                        GuestTokenRlsRule(dataset=str(resolved.id), clause=clause)
+                    )
+        return rules
+
     def create_guest_access_token(
         self,
         user: GuestTokenUser,
@@ -7193,6 +7304,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         datasets: Optional[list[int]] = None,
     ) -> bytes:
         enforce_guest_token_identity(user, resources)
+        # Bound the delegated guest's row scope by the issuer's own effective
+        # REGULAR row-level rules, in addition to the requested ``rls``. These
+        # are AND-ed with the requested rules at query time, so the guest can
+        # never exceed the issuer's row scope while a narrower per-tenant
+        # ``rls`` the caller sets still applies.
+        rls = list(rls) + self._issuer_rls_rules_for_resources(resources, datasets)
         secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
         algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
         exp_seconds = get_conf()["GUEST_TOKEN_JWT_EXP_SECONDS"]
