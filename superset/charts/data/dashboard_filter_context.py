@@ -526,8 +526,8 @@ def _omits_dormant_time_grain(
         or query.get("is_timeseries")
     ):
         return False
-    # A missing lookup is treated as empty: no column is known to be
-    # non-temporal, but a query without columns still loses the grain, as
+    # A missing or malformed lookup is treated as empty: no column is known
+    # to be non-temporal, but a query without columns still loses the grain, as
     # ``[].every(...)`` does in ``omitDormantTimeGrain``.
     lookup = form_data.get("temporal_columns_lookup")
     if not isinstance(lookup, Mapping):

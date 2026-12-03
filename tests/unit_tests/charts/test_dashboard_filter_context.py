@@ -1023,23 +1023,31 @@ def test_warm_up_time_grain_omits_dormant_semantic_table_grain(
     assert temporal["extras"] == {"time_grain_sqla": "P1M"}
 
 
+_MISSING = object()
+
+
+@pytest.mark.parametrize("lookup", [_MISSING, None, "malformed", ["gender"]])
 @pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
 def test_warm_up_time_grain_omits_dormant_grain_without_columns_or_lookup(
     viz_type: str,
+    lookup: Any,
 ) -> None:
     """``[].every(...)`` is true, so a query without columns loses a dormant grain
-    even when the chart has no temporal columns lookup. A query with columns
-    keeps it, as no column is known to be non-temporal."""
+    even when the chart's temporal columns lookup is missing or malformed. A
+    query with columns keeps it, as no column is known to be non-temporal."""
+    form_data: dict[str, Any] = {"viz_type": viz_type, "query_mode": "aggregate"}
+    if lookup is not _MISSING:
+        form_data["temporal_columns_lookup"] = lookup
     query_context: dict[str, Any] = {
         "datasource": {"id": 1, "type": "semantic_view"},
-        "form_data": {"viz_type": viz_type, "query_mode": "aggregate"},
+        "form_data": form_data,
         "queries": [{"columns": []}, {"columns": ["gender"]}],
     }
 
     apply_warm_up_time_grain(query_context, "P1M", viz_type=viz_type)
 
     empty, with_columns = query_context["queries"]
-    assert empty.get("extras", {}) == {}
+    assert "time_grain_sqla" not in empty.get("extras", {})
     assert with_columns["extras"] == {"time_grain_sqla": "P1M"}
 
 
@@ -1059,6 +1067,25 @@ def test_warm_up_time_grain_keeps_tree_table_grain_on_semantic_views() -> None:
     apply_warm_up_time_grain(query_context, "P1M", viz_type="ag-grid-table")
 
     assert query_context["queries"][0]["extras"] == {"time_grain_sqla": "P1M"}
+
+
+def test_warm_up_time_grain_omits_legacy_table_grain_in_tree_mode() -> None:
+    """Only Table V2 routes ``query_mode: "tree"`` to ``TreeTable/buildQuery``.
+    The legacy table's ``getQueryMode`` treats an unknown mode as aggregate, so
+    a dormant grain is still dropped."""
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "semantic_view"},
+        "form_data": {
+            "viz_type": "table",
+            "query_mode": "tree",
+            "temporal_columns_lookup": {"gender": False},
+        },
+        "queries": [{"columns": ["gender"]}],
+    }
+
+    apply_warm_up_time_grain(query_context, "P1M", viz_type="table")
+
+    assert "time_grain_sqla" not in query_context["queries"][0].get("extras", {})
 
 
 def test_warm_up_time_grain_keeps_table_grain_outside_semantic_views() -> None:
