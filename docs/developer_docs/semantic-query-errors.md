@@ -83,7 +83,9 @@ or unexpected failures into it. Unknown codes are logged at warning level before
 normalize, so adapter typos stay visible. Existing providers remain import-compatible, but
 must adopt the new core contract to receive actionable validation messages.
 Deploy compatible core/host versions before adapters that import the new exception.
-Discovery and compatibility methods are outside this execution contract.
+Discovery methods are outside this execution contract. `get_compatible_dimensions`
+is inside it: the host calls it while mapping each chart query and refuses fields
+missing from its answer, dashboard filters included.
 
 The host mapper converts invalid query selections and filter values rejected during
 its validation and translation steps into `QueryObjectValidationError`, so

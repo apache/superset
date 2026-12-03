@@ -41,6 +41,12 @@ assists people when migrating to a new version.
   with no field list keep working. Semantic result caches rebuild on first use
   with no action. Range filters, such as dashboard time ranges, compare raw
   values even on a field that offers only grains.
+- Semantic-view charts now refuse (HTTP 400) a dashboard filter or bounded
+  dashboard time range on a view dimension that the chart's metrics cannot be
+  combined with, as reported by the provider's `get_compatible_dimensions`,
+  instead of passing it to the provider. This supersedes the earlier note that
+  dashboard filters on incompatible columns are skipped: only filters on fields
+  absent from the view are still skipped and reported as rejected.
 
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row

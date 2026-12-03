@@ -137,6 +137,13 @@ names (`allows_default_grain`, `GrainDefault.NATIVE`, `ungrained_filter`) are
 unchanged. Compatibility results remain catalog dimensions with support
 narrowed to the selected metrics and configured restrictions.
 
+A provider whose saved view configuration names per-grain fields recovers through
+re-selection. On read (`get_semantic_view`), raise `SemanticViewConfigurationError`
+for a stored format it no longer accepts; the host shows fixed guidance to re-open
+the view and re-select its fields. On write, `SemanticLayer.prepare_view_configuration`
+normalizes the new submission before validation and persistence; stored-view reads
+and import/export do not call it.
+
 | Field | Governs | Allowed values |
 |---|---|---|
 | `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
@@ -184,6 +191,14 @@ Providers bind every operand with `catalog_selection(selection, dimensions)`:
 - range filter operands (`>`, `>=`, `<`, `<=`), which compare raw values,
   against the full catalog, so a time range stays valid on a dimension whose
   grains the metrics narrow.
+
+The host calls `get_compatible_dimensions` while mapping a chart query, so the
+hook is part of the execution path: its refusals and backend errors are
+translated like `get_table` errors. The host refuses a chart query that groups,
+orders or filters on a catalog dimension missing from that answer, including
+dashboard filters and a bounded dashboard time range, so a predicate never
+silently disappears. Dashboard filters on fields absent from the catalog are
+still skipped and reported as rejected.
 
 Caller-supplied capability metadata cannot grant support. `catalog_selection`
 refuses unknown or ambiguous members, unsupported grains and native operands
@@ -426,7 +441,7 @@ deployment. Annotation cache context also includes this marker for every
 datasource, so ordinary dataset charts with annotation layers rebuild their
 cached results too. Keep this marker alongside metadata-generation cache keys.
 
-Containment-cache identities use format `v5`, separating grouped predicates from
+Containment-cache identities use format `v6`, separating grouped predicates from
 older leaf-only entries during rolling upgrades. OR groups require identical
 canonical group sets for reuse; they are not flattened or used in subset proofs
 or leftover row filtering. Queries with grouped predicates do not use rollup reuse.
