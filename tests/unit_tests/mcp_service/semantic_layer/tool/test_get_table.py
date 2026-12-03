@@ -3518,11 +3518,21 @@ async def test_assembled_table_rejects_conflicting_or_unsupported_grains(
 
 @pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
-@pytest.mark.parametrize("op", [">", ">=", "<", "<="])
+@pytest.mark.parametrize(
+    ("op", "val"),
+    [
+        (">", "2026-03-01"),
+        (">=", "2026-03-01"),
+        ("<", "2026-03-01"),
+        ("<=", "2026-03-01"),
+        ("TEMPORAL_RANGE", "2026-03-01 : 2026-04-01"),
+    ],
+)
 async def test_assembled_table_refuses_grain_on_range_operator(
     temporal_view: MagicMock,
     mcp_server: FastMCP,
     op: str,
+    val: str,
 ) -> None:
     """A grain on a range filter is ambiguous (bucket or instant) and is refused."""
     execute: MagicMock
@@ -3540,7 +3550,7 @@ async def test_assembled_table_refuses_grain_on_range_operator(
                             {
                                 "col": "metric_time",
                                 "op": op,
-                                "val": "2026-03-01",
+                                "val": val,
                                 "grain": "P1M",
                             }
                         ],
@@ -3573,10 +3583,7 @@ def test_range_filter_without_a_grain_is_not_refused(
                 filters=[item],
             )
         )
-        assert not (
-            isinstance(result, SemanticLayerError)
-            and result.error_type == "QueryValidationError"
-        ), result
+        assert isinstance(result, get_table_module._ResolvedDatasource), result
 
 
 @pytest.mark.parametrize(
