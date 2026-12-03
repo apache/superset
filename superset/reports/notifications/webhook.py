@@ -177,17 +177,13 @@ class WebhookNotification(BaseNotification):
         # persistently-failing target can stall a worker for minutes per bad
         # URL, starving sequential report dispatch.
         #
-        # backoff (see backoff._sync.retry_exception) samples elapsed at the
-        # start of each attempt and checks it against max_time only after that
-        # attempt fails -- so the giveup decision uses the time measured before
-        # the attempt ran, ignoring the attempt's own duration. With each
-        # request carrying the ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s), a
-        # third attempt can begin past the 120s mark (its start gated by the
-        # prior check, which still saw ~60-70s) and then run its full request
-        # timeout before the check trips. The loop therefore makes 3 attempts:
-        # total wall-clock can exceed 120s by up to one request timeout plus
-        # jitter sleeps (<=10s then <=20s). factor is kept at 10 so
-        # legitimately-transient 5xx targets are not abandoned early.
+        # backoff measures elapsed after each failed attempt and gives up once
+        # it reaches max_time; the sleep before the next attempt is capped to
+        # the time remaining. An attempt can still begin just under the 120s
+        # mark and run its full ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s), so
+        # total wall-clock can exceed 120s by up to one request timeout.
+        # factor is kept at 10 so legitimately-transient 5xx targets are not
+        # abandoned early.
         max_time=120,
     )
     @statsd_gauge("reports.webhook.send")
