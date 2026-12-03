@@ -66,6 +66,7 @@ from superset.charts.filters import (
     ChartTagIdFilter,
     ChartTagNameFilter,
 )
+from superset.charts.matrixify import get_matrixify_dimension_columns
 from superset.charts.schemas import (
     chart_get_list_schema,
     CHART_SCHEMAS,
@@ -117,9 +118,13 @@ from superset.constants import (
     SKIP_VISIBILITY_FILTER_CLASSES,
 )
 from superset.daos.chart import ChartDAO
+from superset.daos.datasource import DatasourceDAO
+from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
 from superset.dashboards.filters import DashboardAccessFilter
+from superset.datasource.api import column_values_response
 from superset.exceptions import (
     ScreenshotImageNotAvailableException,
+    SupersetSecurityException,
 )
 from superset.extensions import db, event_logger, security_manager
 from superset.models.dashboard import Dashboard, dashboard_slices
@@ -140,7 +145,7 @@ from superset.subjects.filters import (
 from superset.tasks.thumbnails import cache_chart_thumbnail
 from superset.tasks.utils import get_current_user
 from superset.utils import json
-from superset.utils.core import send_export_zip, write_zip_entry
+from superset.utils.core import DatasourceType, send_export_zip, write_zip_entry
 from superset.utils.screenshots import (
     ChartScreenshot,
     DEFAULT_CHART_WINDOW_SIZE,
@@ -268,6 +273,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "purge",
         "viz_types",
         "deck_layers",
+        "matrixify_values",
         "favorite_status",
         "add_favorite",
         "remove_favorite",
@@ -298,6 +304,9 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # single chart's metadata can resolve a Multiple Layers container's
         # declared layers too.
         "deck_layers": "read",
+        # Likewise: a viewer who can render the chart may learn which of its
+        # Matrixify axis values their own row-level security lets through.
+        "matrixify_values": "read",
     }
 
     list_columns = [
@@ -823,6 +832,151 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             if slice_id in layers_by_id
         ]
         return self.response(200, result=result)
+
+    @expose("/<pk>/matrixify_values/<column_name>/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.matrixify_values"
+        ),
+        log_to_statsd=False,
+    )
+    def matrixify_values(self, pk: int, column_name: str) -> Response:
+        """Gets the values of a Matrixify axis column the current viewer may see
+        ---
+        get:
+          summary: >-
+            Get the values of a chart's Matrixify axis column the current
+            viewer may see
+          description: >-
+            A Matrixify (subplot grid) chart stores the values of its row and
+            column axes in its params at design time, so they reflect the
+            author's row-level security, not the viewer's. This endpoint
+            returns the distinct values of one axis column under the
+            requesting viewer's row-level security, so the client can drop
+            stored values the viewer is not entitled to before it builds the
+            grid. It gates on access to the chart itself (directly, through
+            an embedded guest token, or through `dashboard_id` for a listed
+            viewer of a published dashboard), and only serves columns the
+            chart's own Matrixify axes name.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The id of the Matrixify chart
+          - in: path
+            schema:
+              type: string
+            name: column_name
+            description: A column one of the chart's Matrixify axes splits on
+          - in: query
+            schema:
+              type: integer
+            name: dashboard_id
+            description: >-
+              The dashboard the chart is rendered on, for viewers whose access
+              to the chart comes from the dashboard rather than its dataset
+          - in: query
+            schema:
+              type: boolean
+            name: force
+            description: Bypass the column-values cache
+          responses:
+            200:
+              description: The axis values the viewer may see
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          oneOf:
+                            - type: string
+                            - type: integer
+                            - type: number
+                            - type: boolean
+                            - type: object
+                      limit:
+                        type: integer
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        chart = db.session.query(Slice).filter(Slice.id == pk).one_or_none()
+        if chart is None or not self._can_read_matrixify_values(
+            chart, request.args.get("dashboard_id", type=int)
+        ):
+            return self.response_404()
+
+        try:
+            params = json.loads(chart.params or "{}")
+        except (TypeError, ValueError):
+            params = {}
+        if column_name not in get_matrixify_dimension_columns(params):
+            return self.response_400(
+                message=f"Column {column_name} is not a Matrixify axis of this chart"
+            )
+
+        try:
+            datasource = DatasourceDAO.get_datasource(
+                DatasourceType(chart.datasource_type), chart.datasource_id
+            )
+        except (
+            ValueError,
+            DatasourceNotFound,
+            DatasourceTypeNotSupportedError,
+            SemanticLayersDisabledError,
+        ):
+            return self.response_404()
+
+        try:
+            security_manager.raise_for_unsupported_guest_rls(datasource)
+            return column_values_response(
+                self, datasource, chart.datasource_type, column_name
+            )
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message, errors=[ex.to_dict()])
+
+    @staticmethod
+    def _can_read_matrixify_values(chart: Slice, dashboard_id: Optional[int]) -> bool:
+        """
+        Whether the current principal may read the chart's Matrixify values.
+
+        Mirrors what entitles a principal to the chart's data: regular chart
+        access (ownership, listed viewers, dataset access, or an embedded
+        guest token naming one of its dashboards), or, when the request is
+        bound to a dashboard the chart is on, the dashboard's own grant to
+        its listed viewers.
+        """
+        try:
+            security_manager.raise_for_access(chart=chart)
+            return True
+        except SupersetSecurityException:
+            pass
+        if dashboard_id is None:
+            return False
+        dashboard = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.id == dashboard_id)
+            .one_or_none()
+        )
+        return bool(
+            dashboard
+            and chart in dashboard.slices
+            and security_manager.has_promiscuous_dashboard_access(dashboard)
+        )
 
     @expose("/", methods=("POST",))
     @protect()

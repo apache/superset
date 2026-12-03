@@ -98,7 +98,7 @@ test('fails closed when the values endpoint errors', async () => {
   expect(result.current.allowedByColumn).toEqual({});
 });
 
-test('fails closed when datasource is missing', async () => {
+test('fails closed when neither a datasource nor a saved chart is known', async () => {
   const { result } = renderHook(() =>
     useMatrixifyAllowedValues({
       matrixify_enable: true,
@@ -109,6 +109,100 @@ test('fails closed when datasource is missing', async () => {
 
   await waitFor(() => expect(result.current.status).toBe('error'));
   expect(mockGet).not.toHaveBeenCalled();
+});
+
+test('resolves a saved chart through its own endpoint, bound to the dashboard', async () => {
+  mockGet.mockResolvedValue({ json: { result: ['US'] } });
+
+  const { result } = renderHook(() =>
+    useMatrixifyAllowedValues({
+      ...rowDimensionFormData('region'),
+      slice_id: 42,
+      dashboardId: 7,
+    }),
+  );
+
+  await waitFor(() => expect(result.current.status).toBe('success'));
+  expect(mockGet).toHaveBeenCalledTimes(1);
+  expect(mockGet).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/chart/42/matrixify_values/region/?dashboard_id=7',
+    }),
+  );
+  expect(result.current.allowedByColumn).toEqual({ region: new Set(['US']) });
+});
+
+test('falls back to the datasource endpoint when the chart endpoint refuses', async () => {
+  mockGet.mockImplementation(({ endpoint }: { endpoint: string }) =>
+    endpoint.startsWith('/api/v1/chart/')
+      ? Promise.reject(new Error('not a matrixify axis of this chart'))
+      : Promise.resolve({ json: { result: ['US', 'CA'] } }),
+  );
+
+  const { result } = renderHook(() =>
+    useMatrixifyAllowedValues({
+      ...rowDimensionFormData('region'),
+      slice_id: 42,
+    }),
+  );
+
+  await waitFor(() => expect(result.current.status).toBe('success'));
+  expect(mockGet).toHaveBeenCalledTimes(2);
+  expect(mockGet).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/datasource/table/7/column/region/values/',
+    }),
+  );
+  expect(result.current.allowedByColumn).toEqual({
+    region: new Set(['US', 'CA']),
+  });
+});
+
+test('fails closed when the chart endpoint refuses and no datasource is known', async () => {
+  mockGet.mockRejectedValue(new Error('forbidden'));
+
+  const { result } = renderHook(() =>
+    useMatrixifyAllowedValues({
+      matrixify_enable: true,
+      matrixify_mode_rows: 'dimensions',
+      matrixify_dimension_rows: { dimension: 'region', values: ['US'] },
+      slice_id: 42,
+    }),
+  );
+
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  expect(mockGet).toHaveBeenCalledTimes(1);
+});
+
+test('does not reuse a stale allow-list after a detour through metrics-only', async () => {
+  mockGet.mockResolvedValue({ json: { result: ['US'] } });
+
+  const { result, rerender } = renderHook(
+    (formData: MatrixifyAllowedValuesFormData) =>
+      useMatrixifyAllowedValues(formData),
+    { initialProps: rowDimensionFormData('region') },
+  );
+
+  await waitFor(() => expect(result.current.status).toBe('success'));
+  expect(mockGet).toHaveBeenCalledTimes(1);
+
+  rerender({
+    datasource: '7__table',
+    matrixify_enable: true,
+    matrixify_mode_rows: 'metrics',
+  });
+  expect(result.current.status).toBe('success');
+  expect(result.current.allowedByColumn).toEqual({});
+
+  rerender(rowDimensionFormData('region'));
+
+  // Same key as before the detour, but that resolution is void: a fresh
+  // fetch is in flight and the grid must wait for it.
+  expect(result.current.status).toBe('loading');
+  expect(result.current.allowedByColumn).toEqual({});
+
+  await waitFor(() => expect(result.current.status).toBe('success'));
+  expect(mockGet).toHaveBeenCalledTimes(2);
 });
 
 test('reports loading again as soon as the dimension column changes', async () => {

@@ -33,8 +33,18 @@ export interface MatrixifyAllowedValuesState {
 }
 
 export interface MatrixifyAllowedValuesFormData extends MatrixifyFormData {
-  /** ``${id}__${type}`` identifier the column-values endpoint is keyed by */
+  /** ``${id}__${type}`` identifier the datasource column-values endpoint is keyed by */
   datasource?: string;
+  /** Saved chart id; lets viewers without a dataset grant resolve through the chart */
+  slice_id?: number;
+  /** Dashboard the chart renders on; extends chart access to its listed viewers */
+  dashboardId?: number;
+}
+
+interface AllowedValuesSource {
+  datasource?: string;
+  sliceId?: number;
+  dashboardId?: number;
 }
 
 /**
@@ -65,22 +75,55 @@ function getDimensionColumns(formData: MatrixifyFormData): string[] {
   return Array.from(columns);
 }
 
+async function getValues(
+  endpoint: string,
+  signal: AbortSignal,
+): Promise<unknown[]> {
+  const { json } = await SupersetClient.get({ endpoint, signal });
+  return json?.result || [];
+}
+
 /**
- * Fetch the distinct values a viewer is permitted to see for a column. This
- * reuses the datasource ``/column/<col>/values/`` endpoint, which applies the
- * requesting user's row-level security filters server-side.
+ * Fetch the distinct values the viewer is permitted to see for a column, with
+ * the viewer's row-level security applied server-side.
+ *
+ * A saved chart resolves through its own ``matrixify_values`` endpoint, which
+ * gates on access to the chart (so dashboard viewers and embedded guests, who
+ * hold no dataset grant of their own, get an answer). The datasource
+ * ``column/<col>/values/`` endpoint is the fallback for unsaved charts and for
+ * an axis changed in explore but not yet saved, where the chart endpoint
+ * refuses the column; it requires the datasource-level permission the chart
+ * author holds.
  */
 async function fetchAllowedValues(
-  datasource: string,
+  { datasource, sliceId, dashboardId }: AllowedValuesSource,
   column: string,
   signal: AbortSignal,
 ): Promise<unknown[]> {
+  const encodedColumn = encodeURIComponent(column);
+  if (sliceId) {
+    const query = dashboardId ? `?dashboard_id=${dashboardId}` : '';
+    try {
+      return await getValues(
+        `/api/v1/chart/${sliceId}/matrixify_values/${encodedColumn}/${query}`,
+        signal,
+      );
+    } catch (error) {
+      if (!datasource || signal.aborted) {
+        throw error;
+      }
+    }
+  }
+  if (!datasource) {
+    throw new Error(
+      'Matrixify allow-list has no datasource or chart to resolve',
+    );
+  }
   const [id, type] = String(datasource).split('__');
-  const endpoint = `/api/v1/datasource/${type}/${id}/column/${encodeURIComponent(
-    column,
-  )}/values/`;
-  const { json } = await SupersetClient.get({ endpoint, signal });
-  return json?.result || [];
+  return getValues(
+    `/api/v1/datasource/${type}/${id}/column/${encodedColumn}/values/`,
+    signal,
+  );
 }
 
 /**
@@ -97,7 +140,7 @@ async function fetchAllowedValues(
 export function useMatrixifyAllowedValues(
   formData: MatrixifyAllowedValuesFormData,
 ): MatrixifyAllowedValuesState {
-  const { datasource } = formData;
+  const { datasource, slice_id: sliceId, dashboardId } = formData;
   // Serialize the dimension columns to a primitive key. ``formData`` is a fresh
   // object on most renders, so the effect must depend on this stable string
   // rather than the (always-new) array, otherwise it would refetch in a loop.
@@ -106,35 +149,40 @@ export function useMatrixifyAllowedValues(
     [formData],
   );
   // Identifies the resolution this render requires; state tagged with any other
-  // key describes a datasource/axis the viewer is no longer looking at.
-  const fetchKey = `${datasource ?? ''}|${columnsKey}`;
+  // key describes a datasource/chart/axis the viewer is no longer looking at.
+  const fetchKey = `${datasource ?? ''}|${sliceId ?? ''}|${dashboardId ?? ''}|${columnsKey}`;
 
   const [resolved, setResolved] = useState<ResolvedAllowedValues | null>(null);
 
   useEffect(() => {
     const dimensionColumns: string[] = JSON.parse(columnsKey);
+    // Whatever this effect resolves is void once its inputs change, including
+    // a detour through metrics-only and back to the same axis, which would
+    // otherwise find a stale resolution under a matching key.
+    const invalidate = () => setResolved(null);
 
     // Metrics-only matrixify has no dimension axes: nothing to resolve.
     if (dimensionColumns.length === 0) {
-      return undefined;
+      return invalidate;
     }
 
-    if (!datasource) {
+    if (!datasource && !sliceId) {
       setResolved({
         key: fetchKey,
         status: 'error',
         allowedByColumn: NO_ALLOWED_VALUES,
       });
-      return undefined;
+      return invalidate;
     }
 
     const controller = new AbortController();
+    const source: AllowedValuesSource = { datasource, sliceId, dashboardId };
 
     (async () => {
       try {
         const results = await Promise.all(
           dimensionColumns.map(column =>
-            fetchAllowedValues(datasource, column, controller.signal).then(
+            fetchAllowedValues(source, column, controller.signal).then(
               values => [column, values] as const,
             ),
           ),
@@ -160,8 +208,9 @@ export function useMatrixifyAllowedValues(
 
     return () => {
       controller.abort();
+      invalidate();
     };
-  }, [datasource, columnsKey, fetchKey]);
+  }, [datasource, sliceId, dashboardId, columnsKey, fetchKey]);
 
   return useMemo<MatrixifyAllowedValuesState>(() => {
     if (columnsKey === NO_DIMENSIONS_KEY) {
