@@ -17883,6 +17883,9 @@ msgstr "Покушај поново"
 msgid "Retry fetching results"
 msgstr "Покушај поново преузимање резултата"
 
+msgid "Retry filter"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""

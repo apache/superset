@@ -15083,6 +15083,9 @@ msgstr "Creador "
 msgid "Retry fetching results"
 msgstr "Volver a intentar obtener resultados"
 
+msgid "Retry filter"
+msgstr ""
+
 msgid ""
 "Retry generation failures before delivery starts. Alerts re-check their "
 "condition on each attempt. Delivery failures are not replayed."

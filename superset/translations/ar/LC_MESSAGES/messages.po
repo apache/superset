@@ -16372,6 +16372,9 @@ msgstr "خالق"
 msgid "Retry fetching results"
 msgstr "نتائج إعادة البحث"
 
+msgid "Retry filter"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""

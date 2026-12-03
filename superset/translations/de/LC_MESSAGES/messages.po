@@ -14563,6 +14563,9 @@ msgstr "Erneut versuchen"
 msgid "Retry fetching results"
 msgstr "Ergebnisse erneut anfordern"
 
+msgid "Retry filter"
+msgstr ""
+
 msgid ""
 "Retry generation failures before delivery starts. Alerts re-check their "
 "condition on each attempt. Delivery failures are not replayed."
