@@ -24,6 +24,8 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The default Superset Docker image now uses Python 3.12.
+
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row
   limit, as unpaged charts do, instead of over the current page. Such charts
