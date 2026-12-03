@@ -62,7 +62,7 @@ const mockedQueryResults: ReadonlyArray<
         'testing_count, boy, FL': 60,
         'testing_count, girl, CA': 73,
         'testing_count, girl, FL': 67,
-      } as any,
+      },
       {
         ds: -126230400000,
         'sum__num, boy, CA': 106402,
@@ -73,12 +73,12 @@ const mockedQueryResults: ReadonlyArray<
         'testing_count, boy, FL': 62,
         'testing_count, girl, CA': 75,
         'testing_count, girl, FL': 67,
-      } as any,
-    ],
+      },
+    ] as unknown as QueryResultInterface['data'],
   },
 ];
 
-test('transformTableData should format query result successfully', async () => {
+test('transformTableData should format query result successfully', () => {
   const result = transformTableData(mockedQueryResults);
 
   expect(result[0].colnames).toEqual([

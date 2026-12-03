@@ -404,8 +404,6 @@ export default function transformProps(
     detected_currency: backendDetectedCurrency,
   } = queryData as TimeseriesChartDataResponseResult;
 
-  const verboseMap = addLabelMapToVerboseMap(label_map, originalVerboseMap);
-
   const dataTypes = getColtypesMapping(queryData);
   const annotationData = getAnnotationData(chartProps);
 
@@ -486,6 +484,15 @@ export default function transformProps(
 
   const refs: Refs = {};
   const groupBy = ensureIsArray(groupby);
+  // Without dimensions, derived columns such as `<metric>, <offset>` keep the
+  // raw metric label, so their display names are resolved through
+  // `label_map` to show the metric's verbose name. With dimensions the
+  // pivoted columns keep their raw names, which the axis sort and sort-only
+  // metric lookups below depend on.
+  const verboseMap =
+    groupBy.length === 0
+      ? addLabelMapToVerboseMap(label_map, originalVerboseMap)
+      : originalVerboseMap;
   // Series whose `label_map` entry led with a time offset, recorded before the shift
   // below drops it. That leading column is the only structural marker distinguishing a
   // derived comparison row from a base row whose dimension value happens to read like

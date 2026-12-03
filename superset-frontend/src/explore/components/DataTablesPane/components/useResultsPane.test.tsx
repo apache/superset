@@ -16,19 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { renderHook } from '@testing-library/react-hooks';
 import { useResultsPane } from './useResultsPane';
 import { TimeGranularity } from '@superset-ui/core';
 import { ResultsPaneProps } from '../types';
 import * as chartAction from 'src/components/Chart/chartAction';
-import { screen, waitFor } from '@testing-library/dom';
-import { render } from '@testing-library/react';
-import { ThemeProvider, supersetTheme } from '@apache-superset/core/ui';
-import { Provider } from 'react-redux';
-import { createStore } from 'redux';
-
-// Mock the Redux store
-const mockStore = createStore(() => ({}));
+import { render, screen, waitFor } from 'spec/helpers/testing-library';
 
 const args: ResultsPaneProps = {
   queryFormData: {
@@ -136,37 +128,31 @@ test('useResultsPane should format table columns and props successfully', async 
   getChartDataRequestSpy.mockClear();
 
   getChartDataRequestSpy.mockResolvedValue({
-    response: {} as any,
+    response: {} as Response,
     json: mockedGetChartDataResponse,
   });
 
-  const hookResult = renderHook(() => useResultsPane(args));
+  const ResultsPane = () => <>{useResultsPane(args)}</>;
+  render(<ResultsPane />, { useRedux: true });
 
   await waitFor(() => {
     expect(getChartDataRequestSpy).toHaveBeenCalledWith({
       force: false,
-      formData: args.queryFormData,
+      formData: { ...args.queryFormData, row_limit: 1000 },
       ownState: undefined,
       resultFormat: 'json',
       resultType: 'full',
     });
   });
 
-  render(
-    <Provider store={mockStore}>
-      <ThemeProvider theme={supersetTheme}>
-        {hookResult.result.current}
-      </ThemeProvider>
-    </Provider>,
-  );
-
-  expect(await screen.findAllByText('ds')).toHaveLength(2);
-  expect(screen.getAllByText('sum__num, boy, CA')).toHaveLength(2);
-  expect(screen.getAllByText('sum__num, boy, FL')).toHaveLength(2);
-  expect(screen.getAllByText('sum__num, girl, CA')).toHaveLength(2);
-  expect(screen.getAllByText('sum__num, girl, FL')).toHaveLength(2);
-  expect(screen.getAllByText('Testing count, boy, CA')).toHaveLength(2);
-  expect(screen.getAllByText('Testing count, boy, FL')).toHaveLength(2);
-  expect(screen.getAllByText('Testing count, girl, CA')).toHaveLength(2);
-  expect(screen.getAllByText('Testing count, girl, FL')).toHaveLength(2);
+  expect(await screen.findByText('ds')).toBeInTheDocument();
+  expect(screen.getByText('sum__num, boy, CA')).toBeInTheDocument();
+  expect(screen.getByText('sum__num, boy, FL')).toBeInTheDocument();
+  expect(screen.getByText('sum__num, girl, CA')).toBeInTheDocument();
+  expect(screen.getByText('sum__num, girl, FL')).toBeInTheDocument();
+  expect(screen.getByText('Testing count, boy, CA')).toBeInTheDocument();
+  expect(screen.getByText('Testing count, boy, FL')).toBeInTheDocument();
+  expect(screen.getByText('Testing count, girl, CA')).toBeInTheDocument();
+  expect(screen.getByText('Testing count, girl, FL')).toBeInTheDocument();
+  expect(screen.queryByText('testing_count, boy, CA')).not.toBeInTheDocument();
 });
