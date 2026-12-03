@@ -42,10 +42,12 @@ from pydantic import (
     Tag,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
     WithJsonSchema,
 )
 from superset_core.widgets import MetricControl
+from superset_core.widgets.base import PARTIAL_VALUES
 
 FilterScalar = str | int | float | bool
 
@@ -93,6 +95,18 @@ def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]
 # plain type: an agent reads ``{"type": "integer"}`` more reliably than a
 # nullable union.
 SourceId = Annotated[int | None, WithJsonSchema({"type": "integer"})]
+
+
+def _no_default(schema: dict[str, Any]) -> None:
+    """The model's ``None`` marks a source unset; served with the plain type,
+    ``default: null`` would contradict it."""
+    schema.pop("default", None)
+
+
+def _dynamic_no_default(schema: dict[str, Any]) -> None:
+    _no_default(schema)
+    schema["x-dynamic"] = True
+
 
 ColumnOperator = Literal[
     "=",
@@ -232,6 +246,7 @@ class SourceControls(BaseModel):
         alias="datasetId",
         title="Dataset ID",
         description="Numeric id of the dataset to query. Set this or semanticViewId.",
+        json_schema_extra=_no_default,
     )
     semantic_view_id: SourceId = Field(
         default=None,
@@ -241,6 +256,7 @@ class SourceControls(BaseModel):
             "Numeric id of the semantic view to query, from list_semantic_views. "
             "Set this or datasetId."
         ),
+        json_schema_extra=_no_default,
     )
     semantic_selection_version: Annotated[
         str | None, WithJsonSchema({"type": "string"})
@@ -252,10 +268,16 @@ class SourceControls(BaseModel):
             "For a semantic view: the selection version list_metrics returned "
             "with the metrics and dimensions used. Required by versioned views."
         ),
+        json_schema_extra=_no_default,
     )
 
     @model_validator(mode="after")
-    def _one_source(self) -> SourceControls:
+    def _one_source(self, info: ValidationInfo) -> SourceControls:
+        # The control panel posts the values as the author fills them in, so
+        # between sources there is a moment with neither or both; the choice
+        # is checked when the widget is saved.
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
         if (self.dataset_id is None) == (self.semantic_view_id is None):
             raise ValueError("Set exactly one of datasetId or semanticViewId")
         if self.semantic_selection_version is not None and self.dataset_id:
@@ -716,7 +738,7 @@ class FilterSelectControls(SourceControls):
         description=(
             "Numeric id of the dataset this filter targets. Set this or semanticViewId."
         ),
-        json_schema_extra={"x-dynamic": True},
+        json_schema_extra=_dynamic_no_default,
     )
     semantic_view_id: SourceId = Field(
         default=None,
@@ -726,7 +748,7 @@ class FilterSelectControls(SourceControls):
             "Numeric id of the semantic view this filter targets, from "
             "list_semantic_views. Set this or datasetId."
         ),
-        json_schema_extra={"x-dynamic": True},
+        json_schema_extra=_dynamic_no_default,
     )
     # Defaulted even though a real filter needs one:
     # the control panel posts control_values as the author fills fields in,

@@ -262,7 +262,6 @@ def test_data_binding_schema_is_unchanged_after_metric_control_extraction() -> N
         "x-language": "json",
     }
     assert data_binding["properties"]["datasetId"] == {
-        "default": None,
         "description": (
             "Numeric id of the dataset to query. Set this or semanticViewId."
         ),
