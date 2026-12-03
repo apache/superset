@@ -237,19 +237,38 @@ def test_api_enforces_administrator_minimum_for_default_frequency(
             assert stored(dashboard)["refresh_frequency"] == frequency
 
 
+ADMIN_MINIMUM_ERROR = {
+    "field": "json_metadata.refresh_frequency",
+    "code": "below_minimum",
+    "message": "The interval must be at least the administrator's minimum of "
+    "5 minutes.",
+}
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        pytest.param(
+            {"auto_refresh_policy": {"auto_refresh_allowed": True}}, id="allowed"
+        ),
+        pytest.param({"auto_refresh_policy": {}}, id="empty-policy"),
+    ],
+)
 @pytest.mark.parametrize("method", ["put", "copy"])
-def test_api_keeps_a_stored_default_below_administrator_minimum(
+def test_api_refuses_a_stored_default_below_administrator_minimum(
     make_dashboard: Callable[..., Any],
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
     method: str,
+    saved: dict[str, Any],
 ) -> None:
-    """Saves that leave a stored low default alone still succeed; a copy is
+    """Under a policy, a stored default below the administrator's minimum fails
+    every save until it is "Don't refresh" or at least the minimum; a copy is
     a new dashboard and is refused with the default it could use instead."""
     from superset.extensions import feature_flag_manager
 
-    saved = {"auto_refresh_policy": {}, "refresh_frequency": 60}
+    saved = {**saved, "refresh_frequency": 60}
     dashboard = make_dashboard(saved)
     mocker.patch.dict(
         current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
@@ -262,11 +281,19 @@ def test_api_keeps_a_stored_default_below_administrator_minimum(
         assert response.status_code == 422
         assert error_codes(response) == [(FREQ, "below_minimum")]
         assert response.json["adjusted_refresh_settings"] == {
-            "auto_refresh_policy": {},
+            **saved,
             "refresh_frequency": 300,
         }
     else:
-        assert put(client, dashboard, saved).status_code == 200
+        response = put(client, dashboard, saved)
+        assert response.status_code == 422
+        assert response.json["errors"] == [ADMIN_MINIMUM_ERROR]
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 422
+    assert response.json["errors"] == [ADMIN_MINIMUM_ERROR]
+    assert dashboard.dashboard_title == "my dashboard"
     response = put(
         client,
         dashboard,
@@ -274,6 +301,74 @@ def test_api_keeps_a_stored_default_below_administrator_minimum(
     )
     assert response.status_code == 422
     assert error_codes(response) == [(FREQ, "below_minimum")]
+    assert {key: stored(dashboard)[key] for key in saved} == saved
+
+
+@pytest.mark.parametrize("frequency", [0, 300])
+def test_api_way_out_of_a_stored_default_below_administrator_minimum(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    frequency: int,
+) -> None:
+    """ "Don't refresh" or a default at the minimum saves."""
+    from superset.extensions import feature_flag_manager
+
+    dashboard = make_dashboard(
+        {"auto_refresh_policy": {"auto_refresh_allowed": True}, "refresh_frequency": 60}
+    )
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
+    )
+    response = put(
+        client, dashboard, {"refresh_frequency": frequency}, dashboard_title="ok"
+    )
+    assert response.status_code == 200
+    assert stored(dashboard)["refresh_frequency"] == frequency
+    assert dashboard.dashboard_title == "ok"
+
+
+@pytest.mark.parametrize(
+    "enabled, saved",
+    [
+        pytest.param(True, {"refresh_frequency": 60}, id="no-policy"),
+        pytest.param(
+            False,
+            {
+                "auto_refresh_policy": {"auto_refresh_allowed": True},
+                "refresh_frequency": 60,
+            },
+            id="flag-off",
+        ),
+    ],
+)
+def test_unrelated_save_keeps_a_low_default_without_policy_or_flag(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    enabled: bool,
+    saved: dict[str, Any],
+) -> None:
+    """Without a policy, or with the flag off, a low stored default doesn't
+    block unrelated saves."""
+    from superset.extensions import feature_flag_manager
+
+    dashboard = make_dashboard(saved)
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 200
     assert {key: stored(dashboard)[key] for key in saved} == saved
 
 

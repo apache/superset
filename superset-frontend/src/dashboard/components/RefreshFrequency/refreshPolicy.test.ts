@@ -1138,6 +1138,71 @@ test.each([
   },
 );
 
+test.each([
+  ['an allowing policy', { auto_refresh_allowed: true }],
+  ['an empty policy', {}],
+])(
+  'getRefreshPolicyErrors: unchanged settings under %s refuse a default below the administrator minimum like the server',
+  (_, policy) => {
+    const unchanged = (frequency: number, limit?: number) =>
+      getRefreshPolicyErrors(
+        { refresh_frequency: frequency, auto_refresh_policy: policy },
+        policy,
+        DEFAULT_LIST,
+        frequency,
+        limit,
+      );
+    expect(unchanged(60, 300)).toEqual({
+      refresh_frequency: {
+        code: 'below_minimum',
+        message:
+          "The interval must be at least the administrator's minimum of 5 minutes.",
+      },
+    });
+    expect(unchanged(60, 300000)).toEqual(unchanged(60, 300));
+    expect(unchanged(300, 300)).toEqual({});
+    expect(unchanged(0, 300)).toEqual({});
+    expect(unchanged(60)).toEqual({});
+    expect(
+      getRefreshPolicyErrors(
+        { refresh_frequency: 60 },
+        undefined,
+        DEFAULT_LIST,
+        60,
+        300,
+      ),
+    ).toEqual({});
+  },
+);
+
+test.each([
+  ['a switch stored as text', { auto_refresh_allowed: 'false' }, 60],
+  [
+    'a shortest interval stored as text',
+    { minimum_refresh_interval: '300', maximum_refresh_interval: 3600 },
+    1800,
+  ],
+])(
+  'getRefreshPolicyErrors: unchanged malformed settings with %s refuse as prohibited whatever the administrator minimum',
+  (_, policy, frequency) => {
+    expect(
+      getRefreshPolicyErrors(
+        { refresh_frequency: frequency, auto_refresh_policy: policy },
+        policy,
+        DEFAULT_LIST,
+        frequency,
+        3600,
+      ),
+    ).toEqual({
+      refresh_frequency: {
+        code: 'auto_refresh_prohibited',
+        message:
+          'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
+      },
+    });
+  },
+);
+
 test('getRefreshPolicyErrors: "Don\'t refresh" under the saved policy always passes, even with inverted saved bounds', () => {
   const inverted = {
     auto_refresh_allowed: false,

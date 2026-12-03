@@ -52,11 +52,17 @@ const HeadlessAutoRefresh = (): null => {
     (state: RootState) =>
       state.dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
   );
+  const refreshLimit = useSelector(
+    (state: RootState) =>
+      state.dashboardInfo.common?.conf
+        ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
+  );
   const effectiveFrequency = getEffectiveRefreshFrequency(
     refreshFrequency,
     getAllowedRefreshOptions(
       isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) ? policy : undefined,
       intervals,
+      refreshLimit,
     ),
   );
   const immuneSlices = useSelector(

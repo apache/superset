@@ -540,6 +540,7 @@ const hydratedRefreshFrequency = (
     [300, '5 minutes'],
   ],
   enabled = true,
+  refreshLimit?: number,
 ) => {
   window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
   const dispatch = jest.fn(action => action);
@@ -548,6 +549,7 @@ const hydratedRefreshFrequency = (
     common: {
       conf: {
         DASHBOARD_AUTO_REFRESH_INTERVALS: intervals,
+        SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: refreshLimit,
       },
     },
     dashboardState: {},
@@ -614,6 +616,26 @@ test('an old-shape bound turns auto-refresh off when hydrating', () => {
       },
     }),
   ).toBe(0);
+});
+
+test('a saved frequency below the administrator minimum falls back to 0 under a policy', () => {
+  const metadata = {
+    refresh_frequency: 60,
+    auto_refresh_policy: { auto_refresh_allowed: true },
+  };
+  expect(hydratedRefreshFrequency(metadata, undefined, true, 300)).toBe(0);
+  expect(
+    hydratedRefreshFrequency(
+      { ...metadata, refresh_frequency: 300 },
+      undefined,
+      true,
+      300,
+    ),
+  ).toBe(300);
+  expect(hydratedRefreshFrequency(metadata, undefined, false, 300)).toBe(60);
+  expect(
+    hydratedRefreshFrequency({ refresh_frequency: 60 }, undefined, true, 300),
+  ).toBe(60);
 });
 
 test('without a policy the saved frequency is kept, Custom values included', () => {

@@ -178,3 +178,43 @@ def test_refresh_policy_refusal(
 ) -> None:
     with patch(FLAG, return_value=flag):
         assert refresh_policy_refusal(_dashboard(metadata)) == expected
+
+
+@pytest.mark.parametrize(
+    ("flag", "metadata", "expected"),
+    [
+        (
+            True,
+            {
+                "refresh_frequency": 60,
+                "auto_refresh_policy": {"auto_refresh_allowed": True},
+            },
+            "The interval must be at least the administrator's minimum of 5 minutes.",
+        ),
+        (
+            False,
+            {
+                "refresh_frequency": 60,
+                "auto_refresh_policy": {"auto_refresh_allowed": True},
+            },
+            None,
+        ),
+        (True, {"refresh_frequency": 60}, None),
+        (
+            True,
+            {
+                "refresh_frequency": 300,
+                "auto_refresh_policy": {"auto_refresh_allowed": True},
+            },
+            None,
+        ),
+    ],
+)
+def test_refresh_policy_refusal_below_administrator_minimum(
+    app: Any, flag: bool, metadata: dict[str, Any], expected: str | None
+) -> None:
+    with (
+        patch.dict(app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}),
+        patch(FLAG, return_value=flag),
+    ):
+        assert refresh_policy_refusal(_dashboard(metadata)) == expected

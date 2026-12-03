@@ -70,6 +70,7 @@ import {
   isPlainObject,
 } from '../RefreshFrequency';
 import {
+  FREQUENCY_FIELD,
   getRefreshSectionFields,
   isPolicyOn,
   parseJsonObject,
@@ -757,13 +758,17 @@ const PropertiesModal = ({
           const refreshLimit =
             dashboardInfo?.common?.conf
               ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT;
+          const policyOn =
+            refreshPolicyEnabled && isPolicyOn(refreshPolicy.policy);
+          if (policyOn && refreshPolicy.errors[FREQUENCY_FIELD]) {
+            return refreshSectionErrors;
+          }
           // A refresh_frequency edited directly in the Advanced JSON editor
           // takes precedence over the dropdown when saving (see onFinish),
           // so validate that effective value rather than the dropdown state.
-          const effectiveRefreshFrequency =
-            refreshPolicyEnabled && isPolicyOn(refreshPolicy.policy)
-              ? refreshFrequency
-              : (getJsonMetadata()?.refresh_frequency ?? refreshFrequency);
+          const effectiveRefreshFrequency = policyOn
+            ? refreshFrequency
+            : (getJsonMetadata()?.refresh_frequency ?? refreshFrequency);
           return [
             ...validateRefreshFrequency(
               effectiveRefreshFrequency,

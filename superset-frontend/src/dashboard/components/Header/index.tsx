@@ -369,10 +369,12 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           ? dashboardInfo.metadata?.auto_refresh_policy
           : undefined,
         dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+        dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
       ),
     [
       dashboardInfo.metadata?.auto_refresh_policy,
       dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+      dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
     ],
   );
   const autoRefreshAllowed = allowedRefreshOptions.length > 0;
@@ -650,6 +652,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           ? applied.auto_refresh_policy
           : undefined,
         dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+        dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
       );
       const changed =
         (applied.refresh_frequency ?? 0) !==

@@ -426,6 +426,7 @@ export const hydrateDashboard =
                 ? metadata?.auto_refresh_policy
                 : undefined,
               common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+              common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
             ),
           ),
           // dashboard viewers can set refresh frequency for the current visit,

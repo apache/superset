@@ -623,6 +623,40 @@ test.each([
   expect(getBoundSeconds(bound)).toBe(expected);
 });
 
+test('getEffectiveRefreshFrequency runs no stored default below the administrator minimum under a policy', () => {
+  const allowed = { auto_refresh_allowed: true };
+  expect(
+    getEffectiveRefreshFrequency(
+      60,
+      getAllowedRefreshOptions(allowed, ADMIN_LIST, 300),
+    ),
+  ).toBe(0);
+  expect(
+    getEffectiveRefreshFrequency(
+      300,
+      getAllowedRefreshOptions(allowed, ADMIN_LIST, 300),
+    ),
+  ).toBe(300);
+  expect(
+    getEffectiveRefreshFrequency(
+      60,
+      getAllowedRefreshOptions(allowed, ADMIN_LIST, 300000),
+    ),
+  ).toBe(0);
+  expect(
+    getEffectiveRefreshFrequency(
+      60,
+      getAllowedRefreshOptions(undefined, ADMIN_LIST, 300),
+    ),
+  ).toBe(60);
+});
+
+test('getAllowedRefreshOptions drops intervals below the administrator minimum under a policy', () => {
+  expect(
+    getAllowedRefreshOptions({}, ADMIN_LIST, 300).map(({ value }) => value),
+  ).toEqual([0, 300, 1800, 3600, 21600, 43200, 86400]);
+});
+
 test('getEffectiveRefreshFrequency runs no stored interval under a malformed policy', () => {
   const malformed = getAllowedRefreshOptions(
     { auto_refresh_allowed: 'false' },

@@ -22,6 +22,7 @@ import {
   getBoundSeconds,
   getRefreshFrequencyOptions,
   isMalformedRefreshPolicy,
+  normalizeRefreshLimitSeconds,
 } from './RefreshFrequencySelect';
 
 export type RefreshPolicyError = { code: string; message: string };
@@ -93,12 +94,22 @@ const getProhibitedError = (): RefreshPolicyError => ({
   ),
 });
 
+/** Refuse a default under the administrator's minimum, as the server does. */
+const getAdminMinimumError = (refreshLimit: number): RefreshPolicyError => ({
+  code: 'below_minimum',
+  message: t(
+    "The interval must be at least the administrator's minimum of %(interval)s.",
+    { interval: formatBound(Math.ceil(refreshLimit)) },
+  ),
+});
+
 /** Validate policy fields and their effective default frequency. */
 export const getRefreshPolicyErrors = (
   metadata: Record<string, unknown>,
   readPolicy: unknown,
   adminList?: unknown,
   readFrequency?: unknown,
+  refreshLimit?: number,
 ): Record<string, RefreshPolicyError> => {
   if (
     readFrequency !== undefined &&
@@ -116,7 +127,18 @@ export const getRefreshPolicyErrors = (
     const refused =
       isMalformedRefreshPolicy(policy) ||
       (isPlainObject(policy) && policy[ALLOWED_KEY] === false);
-    return refused ? { refresh_frequency: getProhibitedError() } : {};
+    if (refused) {
+      return { refresh_frequency: getProhibitedError() };
+    }
+    const frequency = metadata.refresh_frequency ?? 0;
+    const adminMinimum = normalizeRefreshLimitSeconds(refreshLimit);
+    return isPlainObject(policy) &&
+      adminMinimum !== undefined &&
+      typeof frequency === 'number' &&
+      frequency > 0 &&
+      frequency < adminMinimum
+      ? { refresh_frequency: getAdminMinimumError(adminMinimum) }
+      : {};
   }
   if (policy === undefined || policy === null) {
     return {};

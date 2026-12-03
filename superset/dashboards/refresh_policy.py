@@ -355,6 +355,17 @@ def _prohibited_error() -> RefreshPolicyError:
     )
 
 
+def _admin_minimum() -> tuple[float, str]:
+    """The administrator's minimum refresh interval and the message refusing it."""
+    refresh_limit = _normalize_refresh_limit_seconds(
+        current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
+    )
+    return refresh_limit, __(
+        "The interval must be at least the administrator's minimum of %(interval)s.",
+        interval=_format_bound(math.ceil(refresh_limit)),
+    )
+
+
 def check_refresh_policy(  # noqa: C901
     metadata: dict[str, Any],
     stored_policy: Any = None,
@@ -409,13 +420,7 @@ def check_refresh_policy(  # noqa: C901
         policy, stored_policy
     )
     check_list = changed_policy and allowed
-    refresh_limit = _normalize_refresh_limit_seconds(
-        current_app.config.get("SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT")
-    )
-    limit_message = __(
-        "The interval must be at least the administrator's minimum of %(interval)s.",
-        interval=_format_bound(math.ceil(refresh_limit)),
-    )
+    refresh_limit, limit_message = _admin_minimum()
 
     valid: dict[str, int] = {}
     set_bounds = [key for key in BOUND_KEYS if policy.get(key) is not None]
@@ -535,8 +540,9 @@ def check_refresh_policy_on_save(
     stored policy always saves, so it stays a way out of any stored policy.
     Unchanged ones only fail when, with the feature flag on, the policy
     prohibits auto-refresh or is malformed (viewers get no auto-refresh either
-    way) and the default refresh frequency is anything but 0; other stale
-    settings keep saving.
+    way) and the default refresh frequency is anything but 0, or the policy
+    allows auto-refresh and the default is under the administrator's minimum;
+    other stale settings keep saving.
     """
     frequency = metadata.get("refresh_frequency", 0)
     no_refresh = _is_number(frequency) and frequency == 0
@@ -549,6 +555,9 @@ def check_refresh_policy_on_save(
         return []
     if is_malformed_policy(policy) or policy.get("auto_refresh_allowed") is False:
         return [_prohibited_error()]
+    refresh_limit, limit_message = _admin_minimum()
+    if _is_number(frequency) and 0 < frequency < refresh_limit:
+        return [RefreshPolicyError("refresh_frequency", "below_minimum", limit_message)]
     return []
 
 

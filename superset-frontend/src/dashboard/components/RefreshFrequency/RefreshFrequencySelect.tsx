@@ -141,6 +141,20 @@ export const getRefreshFrequencyOptions = (
     : REFRESH_FREQUENCY_OPTIONS;
 };
 
+export const normalizeRefreshLimitSeconds = (
+  refreshLimit?: number,
+): number | undefined => {
+  if (!refreshLimit || refreshLimit <= 0) {
+    return undefined;
+  }
+
+  if (refreshLimit >= 1000 && refreshLimit % 1000 === 0) {
+    return refreshLimit / 1000;
+  }
+
+  return refreshLimit;
+};
+
 /** Parse a policy bound as positive whole seconds. */
 export const getBoundSeconds = (bound: unknown): number | null =>
   typeof bound === 'number' && Number.isInteger(bound) && bound > 0
@@ -179,12 +193,14 @@ export const isMalformedRefreshPolicy = (policy: unknown): boolean => {
 };
 
 /**
- * Filter standard runtime choices by the saved dashboard policy. A malformed
- * policy turns auto-refresh off.
+ * Filter standard runtime choices by the saved dashboard policy and, under a
+ * policy, the administrator's minimum. A malformed policy turns auto-refresh
+ * off.
  */
 export const getAllowedRefreshOptions = (
   policy: unknown,
   configuredIntervals?: unknown,
+  refreshLimit?: number,
 ): RefreshFrequencyOption[] => {
   const options = getRefreshFrequencyOptions(configuredIntervals);
   if (policy === null || policy === undefined) {
@@ -203,6 +219,7 @@ export const getAllowedRefreshOptions = (
   }
   const minimum = getBoundSeconds(minimumBound);
   const maximum = getBoundSeconds(maximumBound);
+  const adminMinimum = normalizeRefreshLimitSeconds(refreshLimit) ?? 0;
   const dontRefresh = options.find(option => option.value === 0) ?? {
     value: 0,
     label: t("Don't refresh"),
@@ -216,6 +233,7 @@ export const getAllowedRefreshOptions = (
       ({ value }) =>
         value > 0 &&
         Number.isInteger(value) &&
+        value >= adminMinimum &&
         (minimum === null || value >= minimum) &&
         (maximum === null || value <= maximum),
     ),
@@ -243,20 +261,6 @@ export const getCustomValue = (
   !isPresetValue(frequency, options) && frequency > 0
     ? frequency.toString()
     : '';
-
-export const normalizeRefreshLimitSeconds = (
-  refreshLimit?: number,
-): number | undefined => {
-  if (!refreshLimit || refreshLimit <= 0) {
-    return undefined;
-  }
-
-  if (refreshLimit >= 1000 && refreshLimit % 1000 === 0) {
-    return refreshLimit / 1000;
-  }
-
-  return refreshLimit;
-};
 
 export interface RefreshFrequencySelectProps extends Pick<
   AriaAttributes,

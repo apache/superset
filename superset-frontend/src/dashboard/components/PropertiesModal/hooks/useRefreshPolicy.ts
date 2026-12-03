@@ -71,6 +71,17 @@ export const selectAdminRefreshIntervals = (state: RootState) =>
   state.dashboardInfo?.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS ??
   state.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS;
 
+/** Read the administrator's minimum refresh interval. */
+export const selectAdminRefreshLimit = (
+  state: RootState,
+): number | undefined => {
+  const limit =
+    state.dashboardInfo?.common?.conf
+      ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT ??
+    state.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT;
+  return typeof limit === 'number' ? limit : undefined;
+};
+
 /** Parse Advanced metadata without replacing incomplete edits. */
 export const parseJsonObject = (
   text: string,
@@ -141,6 +152,7 @@ export function useRefreshPolicy({
   setRefreshFrequency,
 }: UseRefreshPolicyProps) {
   const adminList = useSelector(selectAdminRefreshIntervals);
+  const refreshLimit = useSelector(selectAdminRefreshLimit);
   const [policy, setPolicy] = useState<unknown>(undefined);
   const [readFrequency, setReadFrequency] = useState<unknown>(undefined);
   const [readPolicy, setReadPolicy] = useState<unknown>(undefined);
@@ -289,10 +301,16 @@ export function useRefreshPolicy({
         readPolicy,
         adminList,
         readFrequency,
+        refreshLimit,
       ),
     ).forEach(([field, { code, message }]) => {
+      const belowAdminMinimum =
+        code === 'below_minimum' &&
+        isEqual(policy, readPolicy) &&
+        refreshFrequency === readFrequency;
       result[field] =
         (field === FREQUENCY_FIELD &&
+          !belowAdminMinimum &&
           getDefaultFrequencyMessage(code, refreshFrequency, adminList)) ||
         message;
     });
@@ -300,6 +318,7 @@ export function useRefreshPolicy({
   }, [
     enabled,
     adminList,
+    refreshLimit,
     policy,
     readPolicy,
     readFrequency,

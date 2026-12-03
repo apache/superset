@@ -886,26 +886,30 @@ const renderRefreshModal = async (
     onlyApply = false,
     enabled = true,
     intervals = REFRESH_INTERVALS,
+    refreshLimit,
   }: {
     onlyApply?: boolean;
     enabled?: boolean;
     intervals?: (string | number)[][];
+    refreshLimit?: number;
   } = {},
 ) => {
   mockedIsFeatureEnabled.mockImplementation(
     flag => enabled && flag === FeatureFlag.AutoRefreshPolicy,
   );
-  const store = createStore(
-    {
-      common: { conf: { DASHBOARD_AUTO_REFRESH_INTERVALS: intervals } },
-    },
-    reducerIndex,
-  );
+  const conf = {
+    DASHBOARD_AUTO_REFRESH_INTERVALS: intervals,
+    ...(refreshLimit !== undefined && {
+      SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: refreshLimit,
+    }),
+  };
+  const store = createStore({ common: { conf } }, reducerIndex);
   const props = {
     ...createProps(),
     onlyApply,
     dashboardInfo: {
       ...dashboardInfo,
+      ...(refreshLimit !== undefined && { common: { conf } }),
       metadata: { color_scheme: 'supersetColors', ...metadata },
     },
   };
@@ -1430,6 +1434,42 @@ test("Allow off with a positive default focuses the default on Save until Don't 
     auto_refresh_allowed: false,
     ...bounds,
   });
+});
+
+test("a saved default below the administrator minimum shows the minimum on the default and focuses it on Save until Don't refresh is picked", async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const error =
+    "The interval must be at least the administrator's minimum of 5 minutes.";
+  await renderRefreshModal(
+    { refresh_frequency: 60, auto_refresh_policy: ALLOWED },
+    { refreshLimit: 300 },
+  );
+  await openRefresh();
+
+  expect(await screen.findByText(error)).toBeInTheDocument();
+  expect(
+    screen.queryByText(/Refresh frequency must be at least/),
+  ).not.toBeInTheDocument();
+  await saveFocusesInvalidField(put, defaultGroup);
+
+  await userEvent.click(screen.getByRole('radio', { name: "Don't refresh" }));
+  await waitFor(() =>
+    expect(screen.queryByText(error)).not.toBeInTheDocument(),
+  );
+  const body = await save(put);
+  expect(body.refresh_frequency).toBe(0);
+  expect(body.auto_refresh_policy).toEqual(ALLOWED);
+});
+
+test('a saved default below the administrator minimum without a policy shows no policy error', async () => {
+  await renderRefreshModal({ refresh_frequency: 60 }, { refreshLimit: 300 });
+  await openRefresh();
+
+  expect(
+    screen.queryByText(
+      "The interval must be at least the administrator's minimum of 5 minutes.",
+    ),
+  ).not.toBeInTheDocument();
 });
 
 test('Allow off and on again keeps the frequency and checks it against each state', async () => {

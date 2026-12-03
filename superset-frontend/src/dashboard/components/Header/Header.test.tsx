@@ -1554,6 +1554,51 @@ test('prohibited policy runs no auto-refresh timer', async () => {
   }
 });
 
+test.each([
+  [300, false],
+  [5, true],
+])(
+  'policy with an administrator minimum of %s seconds runs a 10 second default: %s',
+  async (limit, runs) => {
+    realTimeDashboard();
+    jest.useFakeTimers();
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => {
+      callback(0);
+      return 0;
+    };
+
+    try {
+      const state = viewStateWithPolicy({ auto_refresh_allowed: true });
+      setup({
+        ...state,
+        dashboardInfo: {
+          ...state.dashboardInfo,
+          common: {
+            conf: {
+              ...initialState.dashboardInfo.common.conf,
+              SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: limit,
+            },
+          },
+        },
+      });
+
+      jest.advanceTimersByTime(10000);
+      await Promise.resolve();
+
+      if (runs) {
+        await waitFor(() => expect(startAutoRefresh).toHaveBeenCalled());
+      } else {
+        expect(onRefresh).not.toHaveBeenCalled();
+        expect(startAutoRefresh).not.toHaveBeenCalled();
+      }
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      jest.useRealTimers();
+    }
+  },
+);
+
 const MALFORMED_NOTE =
   'The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties.';
 
