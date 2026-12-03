@@ -92,7 +92,7 @@ dependencies = [
     "bottleneck", # recommended performance dependency for pandas, see https://pandas.pydata.org/docs/getting_started/install.html#performance-dependencies-recommended
     # --------------------------
     "parsedatetime",
-    "paramiko>=3.4.0, <4.0", # 4.0 removed DSSKey, still referenced by sshtunnel
+    "paramiko>=5.1.0, <6.0",
     "Pillow>=13.0.0, <14", # raise floor to match resolved pin
     "pydantic>=2.14.2",
     "pyparsing>=3.3.3, <4",
@@ -162,6 +162,13 @@ crate = ["sqlalchemy-cratedb>=0.43.1, <1"]
 # engine spec lives in superset/db_engine_specs/d1.py, and sqlalchemy-d1
 # gets its DBAPI from sqlalchemy-cloudflare-d1.
 d1 = ["sqlalchemy-d1>=0.2.2, <1"]
+# Materialize supports only some tables in Postgres' pg_catalog, and
+# this dialect enables those functionalities by querying supported
+# tables in mz_catalog (Materialize's pg_catalog)
+materialize = [
+    "sqlalchemy-materialize>=0.1.6, <1",
+    "psycopg2-binary==2.9.13",
+]
 databend = ["databend-sqlalchemy>=0.5.5, <1.0"]
 databricks = [
     "databricks-sql-connector>=4.9.0, <4.10.0",
@@ -636,7 +643,7 @@ numpy = "2"
 # --------------------------------------------------------------
 
 # TODO REMOVE THESE DEPS FROM CODEBASE
-paramiko = "3"  # GPL
+paramiko = "5"  # GPL
 pyxlsb = "1"  # GPL
 
 [tool.uv.sources]
