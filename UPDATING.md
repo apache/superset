@@ -127,6 +127,25 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
+- Permissions on a resource an extension registers with `@api` are now
+  classified admin-only during role sync. `_is_gamma_pvm` is a denylist, so
+  until now every such permission was granted to the stock Gamma and Alpha
+  roles on the next `superset init` -- which meant a screen gated on an
+  extension permission stopped being gated at the next role sync. A fresh
+  `@api` permission now goes to Admin alone until an operator grants it to a
+  role of their own.
+
+  **Deployments where Gamma or Alpha already hold an extension permission
+  lose it on the next `superset init`.** Re-grant it to a custom role, which
+  role sync does not rebuild, or to Admin. Custom roles are unaffected.
+
+  The classification is recorded in the metadata database as the extension's
+  API registers, so it survives a `superset init` run where no extension
+  loaded -- a feature flag turned off, discovery failing, an entrypoint
+  raising, or an extension uninstalled while its permissions remain. Such a
+  run keeps the permissions admin-only rather than handing them back to the
+  stock roles.
+
 - Provider tests inheriting `SemanticProviderConformance` must supply four
   additional `semantic_query_cases`: `or_not_in`, `or_not_equals`, `or_not_like`,
   and `or_not_ilike`. These check the existing normalized exclusion-filter
@@ -1377,6 +1396,7 @@ on working-timeout recovery. Error-notification delivery and its database marker
 are not atomic: a send followed by a marker-write failure can result in a duplicate
 error notice. This does not authorize replay of data-bearing notifications.
 
+- [44499](https://github.com/apache/superset/pull/44499): New opt-in config setting `REQUIRE_DOWNLOAD_REASON` in `superset_config.py` (default `False`; a regular config key, not a feature flag, because it is a long-lived deployment policy). When enabled, users are asked why they are downloading data before CSV/XLSX exports (chart data, SQL Lab, dashboard Excel export) and the answer is sent as the new `download_reason` query parameter, which the event logger records in `logs.json` (Security → Action Log). With the setting on, `GET/POST /api/v1/chart/data`, `GET /api/v1/sqllab/export/<client_id>/`, `POST /api/v1/sqllab/export_streaming/` and `POST /api/v1/dashboard/<pk>/export_xlsx/` return `400` when the parameter is missing; API clients must pass it. Scheduled reports supply their own reason automatically. Nothing changes while the setting is off.
 - With `SEMANTIC_LAYERS` enabled, combined connection discovery honors `Database.can_read` and `SemanticLayer.can_read` independently. Each permitted source retains its normal row filters, including dynamic database filters for Admin. A source filter never includes rows or counts from a denied source; callers with neither read permission are denied. Feature-off database browsing is unchanged.
 - The combined datasource list (`GET /api/v1/datasource/`) accepts Dataset read without an additional Datasource read grant, regardless of `SEMANTIC_LAYERS`. With the flag enabled, SemanticView read independently permits semantic-view discovery. Existing row-level dataset/chart access remains enforced.
 - The `presto` extra requires PyHive 0.7.0 or later. PyHive 0.6.5 cannot load
@@ -3228,6 +3248,13 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   returns HTTP 422 (`A saved query with this name already exists`) instead of
   succeeding. Existing duplicate rows are not modified. Updates that leave both
   the name and database unchanged remain allowed.
+
+### `paramiko` upgraded to v5
+
+`paramiko` has been upgraded to v5 with several breaking changes in terms of security hardening. Please upgrade your system(s) to support following SSH-related items:
+- Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
+- SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
+- SHA2-based signature with RSA keys.
 
 ## 6.1.0
 
