@@ -303,10 +303,10 @@ def test_selected_month_reaches_aggregation_with_independent_raw_bound(
     }
 
 
-def test_example_refuses_bucket_filter_it_cannot_render(
+def test_example_grained_range_compares_raw_and_refuses_what_it_cannot_render(
     semantic_layer_registration: None,
 ) -> None:
-    """An explicit bucket predicate must never run as a raw bound."""
+    """A month-grained >= Feb 5 keeps Feb 5-7 rows, not the whole of February."""
     from conformance_provider import Backend, QueryView
 
     view: QueryView = QueryView(Backend())
@@ -316,14 +316,26 @@ def test_example_refuses_bucket_filter_it_cannot_render(
     month: types.DimensionSelection = types.DimensionSelection(
         occurred, types.Grains.MONTH
     )
+    total: types.Metric = next(m for m in view.get_metrics() if m.name == "total")
     bound: types.Filter = types.Filter(
         types.PredicateType.WHERE,
         month,
         types.Operator.GREATER_THAN_OR_EQUAL,
         date(2026, 2, 5),
     )
+    result: types.SemanticResult = view.get_table(
+        types.SemanticQuery([total], [month], filters={bound})
+    )
+    # Source rows on or after Feb 5: 5 + 1 + 6; the whole month would be 20.
+    assert result.results.to_pydict() == {
+        "occurred": [date(2026, 2, 1)],
+        "total": [12],
+    }
+    pattern: types.Filter = types.Filter(
+        types.PredicateType.WHERE, month, types.Operator.LIKE, "2026-02%"
+    )
     with pytest.raises(SemanticQueryRejectedError):
-        view.get_table(types.SemanticQuery([], [month], filters={bound}))
+        view.get_table(types.SemanticQuery([total], [month], filters={pattern}))
 
 
 def test_catalog_membership_uses_identity_and_checks_provider_support() -> None:

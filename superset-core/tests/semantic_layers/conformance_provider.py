@@ -212,19 +212,49 @@ def _predicate(expression: FilterExpression, parameters: list[object]) -> str:
         )
     if (
         isinstance(expression.column, DimensionSelection)
+        and expression.column.name == "occurred"
+    ):
+        return _occurred_predicate(expression, expression.column, parameters)
+    if (
+        isinstance(expression.column, DimensionSelection)
         and expression.column.grain is not None
     ):
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
-    if expression.column is not None and expression.column.name == "occurred":
-        if expression.operator == Operator.GREATER_THAN_OR_EQUAL and isinstance(
-            expression.value, date
-        ):
-            parameters.append(expression.value.isoformat())
-            return "occurred >= ?"
-        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
     if expression.column is None or expression.column.name != "category":
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
     return _category_predicate(expression, parameters)
+
+
+_RANGES: dict[Operator, str] = {
+    Operator.GREATER_THAN: ">",
+    Operator.GREATER_THAN_OR_EQUAL: ">=",
+    Operator.LESS_THAN: "<",
+    Operator.LESS_THAN_OR_EQUAL: "<=",
+}
+
+
+def _occurred_predicate(
+    expression: Filter, selection: DimensionSelection, parameters: list[object]
+) -> str:
+    """Compare ranges on the raw day whatever the grain; grained equality by month."""
+    if expression.operator in _RANGES and isinstance(expression.value, date):
+        parameters.append(expression.value.isoformat())
+        return f"occurred {_RANGES[expression.operator]} ?"
+    if selection.grain == Grains.MONTH and expression.operator in {
+        Operator.EQUALS,
+        Operator.IN,
+    }:
+        values: list[object] = (
+            [expression.value]
+            if expression.operator == Operator.EQUALS
+            else sorted(expression.value)  # type: ignore[arg-type]
+        )
+        if not values or not all(isinstance(value, date) for value in values):
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+        parameters.extend(value.isoformat() for value in values)  # type: ignore[attr-defined]
+        placeholders: str = ", ".join("?" for _ in values)
+        return f"substr(occurred, 1, 7) || '-01' IN ({placeholders})"
+    raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
 
 
 def _category_predicate(expression: Filter, parameters: list[object]) -> str:

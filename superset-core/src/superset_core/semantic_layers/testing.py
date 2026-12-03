@@ -24,6 +24,7 @@ provider SDK itself does not require pytest.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import timedelta
 from itertools import count
 from typing import NoReturn, TypeAlias, TypeVar
 from unittest.mock import create_autospec, MagicMock
@@ -327,6 +328,146 @@ class SemanticProviderConformance:
             semantic_view.get_table(forged_query)
         with pytest.raises(SemanticQueryRejectedError):
             semantic_view.get_row_count(forged_query)
+
+    @pytest.mark.parametrize("semantics", ["range_raw", "equals_bucket", "in_bucket"])
+    def test_grained_filter_semantics(
+        self,
+        semantics: str,
+        semantic_view: SemanticView,
+        semantic_query_cases: Mapping[str, tuple[SemanticQuery, pa.Table]],
+    ) -> None:
+        """Grained ranges compare raw values; grained equality compares buckets.
+
+        Derived from the ``grain`` case, filtering its grained temporal member at
+        the grouping grain. ``range_raw`` adds ``>=`` one instant (one day for
+        DATE members) before the second bucket starts: later buckets must be
+        unchanged and the first bucket must lose the rows before the bound.
+        ``equals_bucket`` and ``in_bucket`` filter on bucket starts and must keep
+        exactly those buckets. The grain fixture's first bucket must hold rows
+        after its start and before its last instant, or the cases cannot tell
+        raw from bucket comparison. A provider that cannot render a leaf with
+        these semantics may refuse it with ``UNSUPPORTED_QUERY``.
+        """
+        if "grain" not in semantic_query_cases:
+            pytest.skip("grain: no grain fixture")
+        query: SemanticQuery
+        expected: pa.Table
+        query, expected = semantic_query_cases["grain"]
+        target: DimensionSelection | None = next(
+            (
+                selection
+                for selection in query.dimensions
+                if selection.grain
+                and (
+                    pa.types.is_date(selection.type)
+                    or pa.types.is_timestamp(selection.type)
+                )
+            ),
+            None,
+        )
+        if target is None:
+            pytest.skip("grain: fixture selects no grained temporal dimension")
+        assert query.limit is None, "grained filter cases need an unlimited fixture"
+        assert query.offset is None, "grained filter cases need an unpaged fixture"
+        assert query.group_limit is None, (
+            "grained filter cases need a grain fixture without a group limit"
+        )
+        buckets: list[object] = expected.column(target.name).to_pylist()
+        starts: list[object] = sorted({value for value in buckets if value is not None})
+        if len(starts) < 2:
+            pytest.skip("grained filter: grain fixture has fewer than two buckets")
+        first: object = starts[0]
+        leaf: Filter
+        keep: set[object]
+        if semantics == "range_raw":
+            epsilon: timedelta = (
+                timedelta(days=1)
+                if pa.types.is_date(target.type)
+                else timedelta(microseconds=1)
+            )
+            bound: object = starts[1] - epsilon  # type: ignore[operator]
+            if bound == first:
+                pytest.skip("grained filter: the grain is the member's precision")
+            leaf = Filter(
+                PredicateType.WHERE, target, Operator.GREATER_THAN_OR_EQUAL, bound
+            )
+            keep = set(starts[1:])
+        elif semantics == "equals_bucket":
+            leaf = Filter(PredicateType.WHERE, target, Operator.EQUALS, first)
+            keep = {first}
+        else:
+            leaf = Filter(
+                PredicateType.WHERE, target, Operator.IN, frozenset(starts[:2])
+            )
+            keep = set(starts[:2])
+        filtered: SemanticQuery = replace(
+            query, filters={*(query.filters or set()), leaf}
+        )
+        try:
+            actual: pa.Table = semantic_view.get_table(filtered).results
+        except SemanticQueryRejectedError as error:
+            code: SemanticQueryErrorCode = error.code
+            assert code == SemanticQueryErrorCode.UNSUPPORTED_QUERY, (
+                f"{semantics}: a valid grained filter may only be refused as "
+                f"UNSUPPORTED_QUERY, got {code}"
+            )
+            return
+        mask: list[bool] = [value in keep for value in buckets]
+        if semantics != "range_raw":
+            _assert_result_equal(actual, expected.filter(pa.array(mask)))
+            return
+        later: list[bool] = [
+            value != first for value in actual.column(target.name).to_pylist()
+        ]
+        _assert_result_equal(
+            actual.filter(pa.array(later)), expected.filter(pa.array(mask))
+        )
+        partial: pa.Table = actual.filter(pa.array([not flag for flag in later]))
+        whole: pa.Table = expected.filter(
+            pa.array([value == first for value in buckets])
+        )
+        assert partial.num_rows == 0 or any(
+            partial.column(name).to_pylist() != whole.column(name).to_pylist()
+            for name in expected.column_names
+        ), (
+            "range_raw: the first bucket came back whole, so the range leaf "
+            "compared bucket starts instead of raw values"
+        )
+
+    def test_grain_defaults_consistent(
+        self,
+        semantic_view: SemanticView,
+        semantic_query_cases: Mapping[str, tuple[SemanticQuery, pa.Table]],
+    ) -> None:
+        """Declared defaults stay inside each member's grains, also when narrowed.
+
+        Metric-narrowed dimensions may drop grains or native selection but never
+        add them, and their defaults must still be selectable.
+        """
+        catalog: dict[str, Dimension] = {
+            dimension.name: dimension for dimension in semantic_view.get_dimensions()
+        }
+        dimension: Dimension
+        for dimension in catalog.values():
+            try:
+                replace(dimension)  # re-runs the declared-envelope validation
+            except ValueError as error:
+                raise AssertionError(f"{dimension.name}: {error}") from None
+        case: str = "grain" if "grain" in semantic_query_cases else "identity"
+        metrics: set[Metric] = set(semantic_query_cases[case][0].metrics)
+        for dimension in semantic_view.get_compatible_dimensions(metrics, set()):
+            declared: Dimension | None = catalog.get(dimension.name)
+            assert declared is not None, f"{dimension.name} is not a catalog member"
+            assert dimension.grains <= declared.grains, (
+                f"{dimension.name}: narrowed grains widen the catalog"
+            )
+            assert declared.allows_default_grain or not (
+                dimension.allows_default_grain
+            ), f"{dimension.name}: narrowed dimension widens native selection"
+            try:
+                replace(dimension)
+            except ValueError as error:
+                raise AssertionError(f"{dimension.name} (narrowed): {error}") from None
 
     @pytest.mark.parametrize("operator", [Operator.IN, Operator.NOT_IN])
     def test_empty_membership(
