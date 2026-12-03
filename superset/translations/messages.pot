@@ -5582,9 +5582,6 @@ msgstr ""
 msgid "Database Creation Error"
 msgstr ""
 
-msgid "Database authentication is required. Authenticate and retry."
-msgstr ""
-
 msgid "Database connected"
 msgstr ""
 
@@ -12855,6 +12852,9 @@ msgstr ""
 msgid "Read ranges as percentages of each row's target, e.g. 50,90,120, so the bands scale with each row. Requires Target from metric."
 msgstr ""
 
+msgid "Ready to create"
+msgstr ""
+
 msgid "Rearranged layout"
 msgstr ""
 
@@ -14362,6 +14362,9 @@ msgid "Select all data"
 msgstr ""
 
 msgid "Select all items"
+msgstr ""
+
+msgid "Select all tables in the loaded schemas that match your search, up to %s tables."
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -22224,4 +22227,3 @@ msgstr[1] ""
 
 msgid "№"
 msgstr ""
-

@@ -135,6 +135,13 @@ export default function AddDataset() {
     setHasColumns(false);
   }, [dataset?.db?.id, dataset?.catalog]);
 
+  const previewDatasets = datasets.filter(
+    item =>
+      dataset?.db?.supports_schemas === false ||
+      (item.schema ?? '') === (activePreview?.schema ?? ''),
+  );
+  const previewDatasetNames = previewDatasets.map(item => item.table_name);
+
   const HeaderComponent = () => (
     <Header setDataset={setDataset} title={dataset?.table_name} />
   );
@@ -157,12 +164,6 @@ export default function AddDataset() {
       .map(item => JSON.stringify([item.schema ?? '', item.table_name])),
   );
 
-  const previewDatasets = datasets.filter(
-    item =>
-      dataset?.db?.supports_schemas === false ||
-      (item.schema ?? '') === (activePreview?.schema ?? ''),
-  );
-  const previewDatasetNames = previewDatasets.map(item => item.table_name);
   const allSelectedExist =
     isMultiSelect &&
     (dataset?.selected_tables ?? []).every(table =>
