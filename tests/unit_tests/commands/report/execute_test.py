@@ -52,6 +52,7 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
+    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -2191,6 +2192,72 @@ def test_get_chart_data_request_payload_prepares_server_paginated_export(
     assert payload["form_data"]["force"] is True
 
 
+def test_report_replay_strips_the_window_only_from_contribution() -> None:
+    """Only ``contribution`` declares a row-limit window; an operator-registered
+    operation with an option of the same name keeps it."""
+    custom = {"operation": "custom_op", "options": {"window_row_limit": 5}}
+    page = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "window_row_limit": 1000},
+    }
+
+    assert _without_window_row_limit([custom, page]) == [
+        custom,
+        {"operation": "contribution", "options": {"columns": ["count"]}},
+    ]
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.CSV, ChartDataResultFormat.JSON]
+)
+def test_server_paginated_report_drops_the_window_totals(
+    mocker: MockerFixture, result_format: ChartDataResultFormat
+) -> None:
+    """A report replays a paged chart as one query over the whole window, so the
+    page's declared window and its totals query go: the export is the same single
+    query, with the same percentages, it was before paged charts sent them."""
+    report_state: BaseReportState = BaseReportState(
+        create_report_schedule(mocker),
+        "January 1, 2021",
+        "execution_id_example",
+    )
+    contribution: dict[str, Any] = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "rename_columns": ["%count"]},
+    }
+    page_contribution: dict[str, Any] = {
+        **contribution,
+        "options": {**contribution["options"], "window_row_limit": 1000},
+    }
+    report_state._report_schedule.chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "row_limit": 25,
+                    "row_offset": 25,
+                    "post_processing": [page_contribution],
+                },
+                {"is_rowcount": True, "row_limit": 1000, "row_offset": 0},
+                {"is_window_totals": True, "row_limit": 1000, "row_offset": 0},
+            ],
+            "form_data": {
+                "server_pagination": True,
+                "server_page_length": 25,
+                "row_limit": 1000,
+            },
+            "result_format": "json",
+            "result_type": "full",
+        }
+    )
+
+    payload: dict[str, Any] = report_state._get_chart_data_request_payload(
+        result_format
+    )
+
+    assert len(payload["queries"]) == 1
+    assert payload["queries"][0]["post_processing"] == [contribution]
+
+
 def test_get_chart_data_request_payload_preserves_non_paginated_queries(
     mocker: MockerFixture,
 ) -> None:
@@ -2431,6 +2498,36 @@ def test_get_url_for_xlsx_report(mocker: MockerFixture) -> None:
         format=ChartDataResultFormat.XLSX.value,
         type=ChartDataResultType.POST_PROCESSED.value,
         force="false",
+    )
+
+
+def test_get_url_for_xlsx_report_sends_download_reason(
+    app: SupersetApp,
+    mocker: MockerFixture,
+) -> None:
+    """With REQUIRE_DOWNLOAD_REASON on, scheduled exports carry a reason."""
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": True})
+    report_schedule = create_report_schedule(mocker)
+    report_schedule.chart_id = 1
+    report_schedule.id = 7
+    report_schedule.force_screenshot = False
+    report_state = BaseReportState(
+        report_schedule, "January 1, 2021", "execution_id_example"
+    )
+    get_url_path = mocker.patch(
+        "superset.commands.report.execute.get_url_path",
+        return_value="/api/v1/chart/1/data/xlsx",
+    )
+
+    report_state._get_url(result_format=ChartDataResultFormat.XLSX)
+
+    get_url_path.assert_called_once_with(
+        "ChartDataRestApi.get_data",
+        pk=1,
+        format=ChartDataResultFormat.XLSX.value,
+        type=ChartDataResultType.POST_PROCESSED.value,
+        force="false",
+        download_reason="Scheduled report: Test Report (id=7)",
     )
 
 
