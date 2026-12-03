@@ -2237,16 +2237,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
         # scripts written by `EXPORT DATABASE`, writing those tables into the
-        # current database. sqlglot models it as an `exp.Pragma` wrapping an
-        # `import_database` function call rather than a structured write node,
-        # so it is matched by name here. Read-only pragmas parse their body as
-        # an `exp.Column`, not `exp.Anonymous`, so they are left untouched.
+        # current database. `PRAGMA copy_database(src, dst)` likewise copies the
+        # tables and data of one attached database into another. sqlglot models
+        # both as an `exp.Pragma` wrapping a function-call body (`exp.Anonymous`)
+        # rather than a structured write node, so they are matched by name here.
+        # The name is what matters, not the node type: argument-taking read-only
+        # pragmas such as `table_info('t')` parse to the same `exp.Anonymous`
+        # shape and must be left untouched, while bare read-only pragmas such as
+        # `database_list` parse their body as an `exp.Column` instead.
         if isinstance(self._parsed, exp.Pragma):
             pragma_body = self._parsed.this
-            if (
-                isinstance(pragma_body, exp.Anonymous)
-                and pragma_body.name.upper() == "IMPORT_DATABASE"
-            ):
+            if isinstance(pragma_body, exp.Anonymous) and pragma_body.name.upper() in {
+                "IMPORT_DATABASE",
+                "COPY_DATABASE",
+            }:
                 return True
 
         # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an

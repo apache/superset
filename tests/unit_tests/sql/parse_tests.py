@@ -2445,6 +2445,26 @@ def test_import_database_pragma_is_mutating() -> None:
     assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
 
 
+def test_copy_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA copy_database(src, dst)` copies the tables and data of one
+    attached database into another, so it is classified as a table-writing
+    statement alongside `import_database`.
+    """
+    assert SQLStatement("PRAGMA copy_database(src_db, dst_db)", "duckdb").is_mutating()
+
+
+def test_read_only_pragmas_stay_read() -> None:
+    """
+    The pragma name is what classifies it, not the node type. A bare read-only
+    pragma (`database_list`) and an argument-taking read-only pragma
+    (`table_info('t')`, which parses to the same `exp.Anonymous` body as the
+    write pragmas) both keep their read classification.
+    """
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
+
+
 def test_plain_select_stays_read_and_table_correct() -> None:
     """
     A plain `SELECT` keeps its read classification and single-table extraction
