@@ -438,7 +438,10 @@ const colorScaleChartProps = (conditionalFormatting: unknown[]) =>
       ...formData,
       combineMetric: false,
       transposePivot: false,
-      metricsLayout: MetricsLayoutEnum.ROWS,
+      // Metrics on columns with row dimensions, so the leaf and subtotal cells
+      // are drawn as colored body cells and the grand total lands in the
+      // uncolored Total row.
+      metricsLayout: MetricsLayoutEnum.COLUMNS,
       groupbyRows: ['region', 'city'],
       groupbyColumns: [],
       rowSubTotals: true,
@@ -485,13 +488,14 @@ test('color scale covers subtotal cell values, not just leaf rows (#43084)', () 
     ]),
   );
   const { getColorFromValue } = result.metricColorFormatters[0];
-  // Rendered cells: leaves 3/5/10, region subtotal A = 15, grand total 18.
-  const alphas = [3, 5, 10, 15, 18].map(value =>
-    alphaOf(getColorFromValue(value)),
-  );
+  // Colored cells: leaves 3/5/10 and region subtotals A = 15, B = 3.
+  const alphas = [3, 5, 10, 15].map(value => alphaOf(getColorFromValue(value)));
   expect(alphas).toEqual([...alphas].sort((a, b) => a - b));
   // The subtotal is the darkest cell in the column, not an uncolored one.
   expect(alphas[3]).toBeGreaterThan(alphas[2]);
+  // The grand total (18) is drawn in the uncolored Total row, so it stays out
+  // of the scale rather than stretching it.
+  expect(getColorFromValue(18)).toBeUndefined();
 });
 
 test('bounded color scale gradient spans the rendered cell values (#43084)', () => {
@@ -501,9 +505,7 @@ test('bounded color scale gradient spans the rendered cell values (#43084)', () 
     ]),
   );
   const { getColorFromValue } = result.metricColorFormatters[0];
-  const alphas = [3, 5, 10, 15, 18].map(value =>
-    alphaOf(getColorFromValue(value)),
-  );
+  const alphas = [3, 5, 10, 15].map(value => alphaOf(getColorFromValue(value)));
   // Strictly increasing: no cell saturates early because the gradient's
   // extreme is the largest rendered value rather than the largest leaf row.
   alphas.forEach((alpha, i) => {
