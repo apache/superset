@@ -422,3 +422,35 @@ def test_get_dashboard_extra_filters_and_time_range_ignores_invalid_json_metadat
 
     assert result == ([], None)
     mock_get_filter_context.assert_not_called()
+
+
+_SQLLAB_FILTERS = [{"col": "region", "op": "IN", "val": ["North"]}]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Running a query
+        {"templateParams": json.dumps({"_filters": _SQLLAB_FILTERS})},
+        # Formatting a query
+        {"template_params": json.dumps({"_filters": _SQLLAB_FILTERS})},
+        # Estimating its cost
+        {"template_params": {"_filters": _SQLLAB_FILTERS}},
+    ],
+    ids=["execute", "format_sql", "estimate"],
+)
+def test_get_form_data_reads_sqllab_filters(body: dict[str, Any]) -> None:
+    """The ``_filters`` template parameter of each SQL Lab request shape is
+    read into ``filters``, so ``filter_values`` sees them when rendering."""
+    with current_app.test_request_context(json=body):
+        form_data, _ = get_form_data()
+
+    assert form_data["filters"] == _SQLLAB_FILTERS
+
+
+def test_get_form_data_ignores_invalid_sqllab_template_params() -> None:
+    """Template params that are not a JSON object add no filters."""
+    with current_app.test_request_context(json={"template_params": "not json"}):
+        form_data, _ = get_form_data()
+
+    assert "filters" not in form_data
