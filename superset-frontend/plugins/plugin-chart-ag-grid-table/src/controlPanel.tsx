@@ -41,6 +41,7 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
+  isTimeComparison,
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
@@ -50,12 +51,15 @@ import {
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
+  ComparisonType,
   ensureIsArray,
   isAdhocColumn,
   isPhysicalColumn,
   validateInteger,
   QueryFormColumn,
+  QueryFormData,
   QueryMode,
+  QueryObject,
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
@@ -202,6 +206,50 @@ const allColumnsControl: typeof sharedControls.groupby = {
   resetOnHide: false,
 };
 
+/**
+ * "Row limit" percentages on a server-paginated chart are shares of every row
+ * within the row limit. The backend refuses the combinations it can't compute;
+ * Explore can only see time comparison, so the other cases (some data sources
+ * and databases) get a general note.
+ */
+function getPercentMetricsWarning(
+  controls: ControlStateMapping,
+  formData: QueryFormData,
+): string | undefined {
+  if (
+    !controls?.server_pagination?.value ||
+    (controls.percent_metric_calculation?.value || 'row_limit') !==
+      'row_limit' ||
+    ensureIsArray(controls.percent_metrics?.value).length === 0
+  ) {
+    return undefined;
+  }
+  // As buildQuery decides: only regular metrics are compared, so without any
+  // the request carries no time offsets and the backend does not refuse it.
+  if (
+    isTimeComparison(
+      {
+        // form_data only satisfies the type; the controls below decide.
+        ...formData,
+        comparison_type: controls.comparison_type?.value as
+          | ComparisonType
+          | undefined,
+        time_compare: controls.time_compare?.value as
+          | QueryFormData['time_compare']
+          | undefined,
+      },
+      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+    )
+  ) {
+    return t(
+      'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
+    );
+  }
+  return t(
+    "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error.",
+  );
+}
+
 const percentMetricsControl: typeof sharedControls.metrics = {
   ...sharedControls.metrics,
   label: t('Percentage metrics'),
@@ -212,7 +260,10 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   ),
   visibility: isAggMode,
   resetOnHide: false,
-  mapStateToProps: ({ datasource, controls }, controlState) => ({
+  // The warning reads other controls, so recompute at render from the current
+  // controls rather than track each one as a dependency.
+  shouldMapStateToProps: () => true,
+  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -223,6 +274,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
+    warning: getPercentMetricsWarning(controls, form_data),
   }),
   rerender: ['groupby', 'metrics'],
   default: [],
