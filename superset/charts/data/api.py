@@ -655,7 +655,10 @@ class ChartDataRestApi(ChartRestApi):
             return None
         return _(
             "This file holds the rows the chart's query returns, without %(omitted)s.",
-            omitted=_(" or ").join(str(item) for item in omitted),
+            # Joined with a plain comma rather than a translated conjunction:
+            # assembling a sentence out of translated fragments is what
+            # translators cannot work with.
+            omitted=", ".join(str(item) for item in omitted),
         )
 
     @staticmethod

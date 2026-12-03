@@ -16740,9 +16740,6 @@ msgstr ""
 msgid "This chart only"
 msgstr ""
 
-msgid "This chart runs more than one query; the file holds its main result set only."
-msgstr ""
-
 msgid "This chart uses legacy color positions past the end of the selected color scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
 
@@ -16902,6 +16899,10 @@ msgid "This field is used as a unique identifier to attach the calculated dimens
 msgstr ""
 
 msgid "This field is used as a unique identifier to attach the metric to charts. It is also used as the alias in the SQL query."
+msgstr ""
+
+#, python-format
+msgid "This file holds the rows the chart's query returns, without %(omitted)s."
 msgstr ""
 
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
@@ -20053,6 +20054,9 @@ msgstr ""
 msgid "is true"
 msgstr ""
 
+msgid "its secondary queries"
+msgstr ""
+
 msgid "key a-z"
 msgstr ""
 
@@ -20233,6 +20237,9 @@ msgid "pivoted_xlsx"
 msgstr ""
 
 msgid "pixels"
+msgstr ""
+
+msgid "post-processing such as forecasts or rolling windows"
 msgstr ""
 
 msgid "previous calendar month"
@@ -20424,6 +20431,9 @@ msgid "theme"
 msgstr ""
 
 msgid "this dashboard is unavailable or you no longer have access."
+msgstr ""
+
+msgid "time-comparison series"
 msgstr ""
 
 msgid "timestamp"
