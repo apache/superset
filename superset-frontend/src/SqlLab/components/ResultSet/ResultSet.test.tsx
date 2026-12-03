@@ -24,7 +24,7 @@ import {
   fireEvent,
   within,
 } from 'spec/helpers/testing-library';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import { Store } from 'redux';
 import thunk from 'redux-thunk';
 import fetchMock from 'fetch-mock';
@@ -42,7 +42,7 @@ import {
   failedQueryWithFrontendTimeoutErrors,
 } from 'src/SqlLab/fixtures';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   registerToolbarAction,
   cleanupExtensions,
@@ -166,7 +166,7 @@ beforeEach(() => {
 });
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 const setup = (props?: any, store?: Store) =>
   render(<ResultSet {...props} />, {
     useRedux: true,

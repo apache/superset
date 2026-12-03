@@ -33,6 +33,7 @@ import { t } from '@apache-superset/core/translation';
 import { Global } from '@emotion/react';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { bindActionCreators } from 'redux';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from 'src/logger/LogUtils';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -102,8 +103,11 @@ import { useChartIds } from '../../util/charts/useChartIds';
 import { useDashboardMetadataBar } from './useDashboardMetadataBar';
 import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
-import AutoRefreshIndicator from '../AutoRefreshIndicator';
+import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
 import { RefreshButton } from '../RefreshButton';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { registerDashboardSaveHandle } from 'src/core/dashboard';
 
 type DashboardPropertiesUpdate = {
   slug?: string;
@@ -517,6 +521,15 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     dashboardInfo.description,
   ]);
 
+  // Lends this header's own Save to the `dashboard` namespace, so an
+  // extension can commit the author's edits before acting on them. Scoped to
+  // edit mode, where `dashboard.save()` means what pressing Save means.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const registration = registerDashboardSaveHandle(overwriteDashboard);
+    return () => registration.dispose();
+  }, [editMode, overwriteDashboard]);
+
   const {
     showModal: showUnsavedChangesModal,
     setShowModal: setShowUnsavedChangesModal,
@@ -695,6 +708,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
+      <ViewListExtension
+        key="dashboard-header-extension"
+        viewId={ViewLocations.dashboard.header}
+      />,
     ],
     [
       boundActionCreators.savePublished,
@@ -788,6 +805,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                   <Icons.SaveOutlined iconSize="m" />
                   {t('Save')}
                 </Button>
+                <ViewListExtension
+                  viewId={ViewLocations.dashboard.editActions}
+                />
               </div>
             )}
           </div>
@@ -881,6 +901,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       data-test-id={dashboardInfo.id}
       className="dashboard-header-container"
     >
+      <VisuallyHidden as="h1">
+        {editableTitleProps.title || t('Dashboard')}
+      </VisuallyHidden>
       <PageHeaderWithActions
         editableTitleProps={editableTitleProps}
         certificatiedBadgeProps={certifiedBadgeProps}

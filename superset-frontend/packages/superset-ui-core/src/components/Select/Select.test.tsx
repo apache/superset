@@ -1860,6 +1860,180 @@ test('does not fire onChange if the same value is selected in single mode', asyn
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
+test('does not fire onChange when pasting unmatched text in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementByClassName('.ant-select-content-has-value')).toBeNull();
+});
+
+test('does not fire onChange when pasting unmatched text with an existing selection in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={OPTIONS[0]} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting the already-selected value in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={OPTIONS[0]} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting unmatched text in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} mode="multiple" onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentA,NonExistentB',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementsByClassName('.ant-select-selection-item')).toHaveLength(0);
+});
+
+test('does not fire onChange when pasting only already-selected values in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      mode="multiple"
+      value={[OPTIONS[0]]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('fires onChange when pasting an option with numeric value 0 in single mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[
+        { label: 'Zero', value: 0 },
+        { label: 'One', value: 1 },
+      ]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'Zero',
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    0,
+    expect.objectContaining({ value: 0 }),
+  );
+});
+
+test('fires onChange when pasting the null option into an empty single select', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      options={[OPTIONS[0], NULL_OPTION]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => NULL_OPTION.label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ label: NULL_OPTION.label, value: null }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting an option into a null-valued single select', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={null} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ value: OPTIONS[0].value }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting values in multiple mode with labelInValue false', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      mode="multiple"
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => `${OPTIONS[0].label},${OPTIONS[1].label}`,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    [OPTIONS[0].value, OPTIONS[1].value],
+    expect.anything(),
+  );
+});
+
 // Reference for the bug this tests: https://github.com/apache/superset/pull/33043#issuecomment-2809419640
 test('typing and deleting the last character for a new option displays correctly', async () => {
   jest.useFakeTimers({ advanceTimers: true });
