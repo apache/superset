@@ -296,7 +296,21 @@ export class StandardizedFormData {
       {
         ...exploreState,
         controls: rv.controlsState,
-        form_data: rv.formData,
+        // keep the dashboard colour context, which is not a control
+        form_data: {
+          ...Object.fromEntries(
+            Object.entries(exploreState.form_data ?? {}).filter(([key]) =>
+              [
+                'dashboard_color_scheme',
+                'label_colors',
+                'shared_label_colors',
+                'map_label_colors',
+                'color_namespace',
+              ].includes(key),
+            ),
+          ),
+          ...rv.formData,
+        },
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

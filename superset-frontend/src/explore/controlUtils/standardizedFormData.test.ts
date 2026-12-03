@@ -732,3 +732,40 @@ test('a viz switch checks the carried-over Sort by against the new chart metrics
   getChartControlPanelRegistry().remove('sort_source');
   getChartControlPanelRegistry().remove('sort_target');
 });
+
+test('a viz switch keeps the dashboard colour context for colour controls', () => {
+  getChartControlPanelRegistry().registerValue('colour_source', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['color_scheme']] },
+    ],
+  });
+  getChartControlPanelRegistry().registerValue('colour_target', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['color_scheme']] },
+    ],
+  });
+  const formData = {
+    datasource: '3__table',
+    viz_type: 'colour_source',
+    metrics: ['a'],
+    dashboardId: 9,
+    dashboard_color_scheme: 'supersetColors',
+    label_colors: { a: '#fff' },
+    shared_label_colors: ['a'],
+  } as unknown as QueryFormData;
+
+  const { controlsState } = new StandardizedFormData(formData).transform(
+    'colour_target',
+    {
+      form_data: formData,
+      controls: {},
+      datasource: { id: 3, type: 'table', columns: [], metrics: [] },
+    },
+  );
+
+  expect(controlsState.color_scheme.hasDashboardColorScheme).toBe(true);
+  expect(controlsState.color_scheme.hasCustomLabelsColor).toBe(true);
+  expect(controlsState.color_scheme.sharedLabelsColors).toEqual(['a']);
+  getChartControlPanelRegistry().remove('colour_source');
+  getChartControlPanelRegistry().remove('colour_target');
+});
