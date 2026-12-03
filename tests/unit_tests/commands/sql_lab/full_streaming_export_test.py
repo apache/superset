@@ -28,6 +28,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from superset.commands.sql_lab.streaming_export_command import (
     FullStreamingSqlResultExportCommand,
@@ -268,3 +269,73 @@ def test_a_limit_the_dialect_will_not_carry_becomes_a_post_fetch_bound(
 
     assert "LIMIT" not in sql.upper()
     assert command._get_row_limit() == 500000  # noqa: SLF001
+
+
+MODULE = "superset.commands.sql_lab.streaming_export_command"
+
+
+def test_rls_is_not_touched_when_the_flag_is_off(mocker: MockerFixture) -> None:
+    """RLS_IN_SQLLAB off means SQL Lab never injected predicates in the first
+    place, so there is nothing to refresh and no reason to connect."""
+    schemas = mocker.patch(f"{MODULE}.get_unqualified_table_schemas")
+    mocker.patch(f"{MODULE}.is_feature_enabled", return_value=False)
+    command = _command()
+
+    sql, *_ = command._get_sql_and_database()  # noqa: SLF001
+
+    assert "LIMIT" not in sql.upper()
+    schemas.assert_not_called()
+
+
+def test_todays_rls_is_applied_before_the_export_runs(
+    mocker: MockerFixture,
+) -> None:
+    """SQL Lab writes a user's predicates into the SQL it runs and stores that
+    text, so re-running it would reproduce the rules in force back then. An
+    uncapped export makes that window matter."""
+    mocker.patch(f"{MODULE}.is_feature_enabled", return_value=True)
+    mocker.patch(f"{MODULE}.get_unqualified_table_schemas", return_value={})
+    apply = mocker.patch(f"{MODULE}.apply_rls", return_value=True)
+    command = _command()
+
+    command._get_sql_and_database()  # noqa: SLF001
+
+    apply.assert_called_once()
+    # The statement handed over is the one the export is about to run, after
+    # the cap came off -- not the stored text.
+    statement = apply.call_args.args[3]
+    assert statement.get_limit_value() is None
+
+
+def test_sql_is_left_alone_when_no_rule_applies(mocker: MockerFixture) -> None:
+    """Nothing to add means nothing to rewrite: reformatting SQL through the
+    parser for no reason is a change with only risk attached."""
+    mocker.patch(f"{MODULE}.is_feature_enabled", return_value=True)
+    mocker.patch(f"{MODULE}.get_unqualified_table_schemas", return_value={})
+    mocker.patch(f"{MODULE}.apply_rls", return_value=False)
+    command = _command(
+        executed_sql="SELECT a FROM t", limiting_factor=LimitingFactor.NOT_LIMITED
+    )
+
+    sql, *_ = command._get_sql_and_database()  # noqa: SLF001
+
+    assert sql == "SELECT a FROM t"
+
+
+def test_rls_is_refreshed_even_when_no_cap_was_removed(
+    mocker: MockerFixture,
+) -> None:
+    """A query bounded by the user's own LIMIT needs no cap removal, but its
+    stored predicates are just as old as any other query's."""
+    mocker.patch(f"{MODULE}.is_feature_enabled", return_value=True)
+    mocker.patch(f"{MODULE}.get_unqualified_table_schemas", return_value={})
+    apply = mocker.patch(f"{MODULE}.apply_rls", return_value=True)
+    command = _command(
+        sql="SELECT a FROM t LIMIT 10",
+        executed_sql="SELECT a FROM t LIMIT 11",
+        limiting_factor=LimitingFactor.QUERY,
+    )
+
+    command._get_sql_and_database()  # noqa: SLF001
+
+    apply.assert_called_once()

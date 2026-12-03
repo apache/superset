@@ -27,7 +27,7 @@ from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
-from superset import db
+from superset import db, is_feature_enabled
 from superset.commands.sql_lab.export import SqlResultExportCommand
 from superset.commands.streaming_export.base import BaseStreamingCSVExportCommand
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -39,6 +39,7 @@ from superset.sqllab.limiting_factor import (
     LimitingFactor,
 )
 from superset.sqllab.utils import is_export_sql_read_only, validate_export_sql
+from superset.utils.rls import apply_rls, get_unqualified_table_schemas
 
 logger = logging.getLogger(__name__)
 
@@ -397,7 +398,44 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
         sql, database, catalog, schema = super()._get_sql_and_database()
         uncapped_sql, _ = self._uncapped()
-        return uncapped_sql or sql, database, catalog, schema
+        sql = self._with_current_rls(uncapped_sql or sql, database, catalog, schema)
+        return sql, database, catalog, schema
+
+    def _with_current_rls(
+        self, sql: str, database: Any, catalog: str | None, schema: str | None
+    ) -> str:
+        """Re-apply today's row-level security to the SQL about to be exported.
+
+        SQL Lab writes a user's RLS predicates *into* the SQL before running it
+        (``apply_rls`` in ``superset.sql_lab``), and that edited text is what
+        ``executed_sql`` stores. Re-running it later would therefore reproduce
+        the rules that were in force when the query ran, not the ones in force
+        now -- and an uncapped export makes that window matter far more than
+        the capped one does.
+
+        The stored predicates stay where they are, because nothing marks which
+        ``WHERE`` clauses were injected. The current ones are added alongside,
+        so the two ``AND`` together: the export can only ever return *less*
+        than today's rules allow, never more. Where a rule was relaxed since
+        the query ran, the old, narrower predicate still bounds the file; the
+        remedy there is to re-run the query.
+        """
+        if not is_feature_enabled("RLS_IN_SQLLAB"):
+            return sql
+        script = SQLScript(sql, database.db_engine_spec.engine)
+        rls_schema = get_unqualified_table_schemas(
+            database, catalog, schema, script.statements
+        )
+        applied = False
+        for statement in script.statements:
+            applied |= apply_rls(database, catalog, rls_schema, statement)
+        if not applied:
+            return sql
+        logger.info(
+            "Re-applied row-level security to the export of query %s",
+            self._query.client_id if self._query else "?",
+        )
+        return script.format()
 
     def _get_row_limit(self) -> int | None:
         """The row count to stop fetching at.
