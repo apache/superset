@@ -26,6 +26,7 @@ export { default as isEqualArray } from './isEqualArray';
 export { default as makeSingleton } from './makeSingleton';
 export { default as promiseTimeout } from './promiseTimeout';
 export { default as removeDuplicates } from './removeDuplicates';
+export { default as stringifyWithBigInt } from './stringifyWithBigInt';
 export { default as withLabel } from './withLabel';
 export { handleKeyboardActivation } from './handleKeyboardActivation';
 export { lruCache } from './lruCache';
