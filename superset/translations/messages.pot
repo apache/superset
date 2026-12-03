@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-01 20:58-0800\n"
+"POT-Creation-Date: 2026-12-02 22:05-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -538,6 +538,18 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "%s of %s charts exported successfully to %s"
+msgstr ""
+
+#, python-format
+msgid "%s of %s charts exported successfully. %s charts failed."
+msgstr ""
+
+#, python-format
+msgid "%s of %s charts selected"
+msgstr ""
 
 #, python-format
 msgid "%s of the selected items is a semantic view, which cannot be archived: it will be deleted permanently and cannot be recovered."
@@ -1839,6 +1851,14 @@ msgid "All"
 msgstr ""
 
 #, python-format
+msgid "All %s charts exported successfully to %s"
+msgstr ""
+
+#, python-format
+msgid "All %s charts exported successfully!"
+msgstr ""
+
+#, python-format
 msgid "All %s hidden columns"
 msgstr ""
 
@@ -1846,6 +1866,9 @@ msgid "All Text"
 msgstr ""
 
 msgid "All changes"
+msgstr ""
+
+msgid "All chart exports failed. Please check chart permissions and try again."
 msgstr ""
 
 msgid "All charts"
@@ -3144,9 +3167,11 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr ""
 
+#, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
 msgstr ""
 
+#, python-format
 msgid "Cannot compute percentages over the row limit: the result has no %(columns)s column."
 msgstr ""
 
@@ -4277,6 +4302,9 @@ msgstr ""
 msgid "Comparison suffix"
 msgstr ""
 
+msgid "Completed"
+msgstr ""
+
 msgid "Compose multiple layers together to form complex visuals."
 msgstr ""
 
@@ -4575,6 +4603,7 @@ msgstr ""
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
 msgstr ""
 
+#, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
 
@@ -7085,10 +7114,17 @@ msgstr ""
 msgid "Export"
 msgstr ""
 
+#, python-format
+msgid "Export %s charts"
+msgstr ""
+
 msgid "Export All Data"
 msgstr ""
 
 msgid "Export Current View"
+msgstr ""
+
+msgid "Export Dashboard Data"
 msgstr ""
 
 msgid "Export Data to Excel"
@@ -7168,7 +7204,14 @@ msgstr ""
 msgid "Export to pivoted .CSV"
 msgstr ""
 
+#, python-format
+msgid "Exporting chart %s of %s"
+msgstr ""
+
 msgid "Exporting images to Excel requires background exports. Ask an administrator to enable them, or export the dashboard's data instead."
+msgstr ""
+
+msgid "Exporting more than 20 charts may take a while and could impact browser performance"
 msgstr ""
 
 #, python-format
@@ -7176,6 +7219,9 @@ msgid "Exporting semantic views is not supported yet — %s semantic-view row(s)
 msgstr ""
 
 msgid "Exporting semantic views is not supported yet. Deselect the semantic-view rows and try again."
+msgstr ""
+
+msgid "Exporting..."
 msgstr ""
 
 msgid "Expose database in SQL Lab"
@@ -7316,6 +7362,10 @@ msgid "Failed to export chart data. Please try again or contact your administrat
 msgstr ""
 
 msgid "Failed to fetch API keys"
+msgstr ""
+
+#, python-format
+msgid "Failed to generate Excel file: %s"
 msgstr ""
 
 msgid "Failed to generate chart edit URL"
@@ -11347,12 +11397,14 @@ msgstr ""
 msgid "Percentages over the row limit do not support rollups."
 msgstr ""
 
+#, python-format
 msgid "Percentages over the row limit need the totals of the first %(row_limit)s rows, and none were computed."
 msgstr ""
 
 msgid "Percentages over the row limit of a paged table are not supported on this database."
 msgstr ""
 
+#, python-format
 msgid "Percentages over the row limit of a paged table can be computed for at most %(max_rows)s rows on this datasource. Lower the row limit, or compute percentages over all records."
 msgstr ""
 
@@ -11575,6 +11627,9 @@ msgstr ""
 msgid "Please save your dashboard first, then try creating a new email report."
 msgstr ""
 
+msgid "Please select at least one chart to export"
+msgstr ""
+
 msgid "Please select at least one role or group"
 msgstr ""
 
@@ -11584,6 +11639,9 @@ msgstr ""
 
 #, python-format
 msgid "Please specify the Dataset ID for the ``%(name)s`` metric in the Jinja macro."
+msgstr ""
+
+msgid "Please wait while we export your dashboard data"
 msgstr ""
 
 msgid "Plot each time-shifted series across its full time range instead of truncating it to the main series. Useful for comparing a partial current period (e.g. today so far) against complete prior periods (e.g. all of yesterday)."
@@ -13618,6 +13676,9 @@ msgid "Select the charts to which you want to apply cross-filters in this dashbo
 msgstr ""
 
 msgid "Select the charts to which you want to apply cross-filters when interacting with this chart. You can select \"All charts\" to apply filters to all charts that use the same dataset or contain the same column name in the dashboard."
+msgstr ""
+
+msgid "Select the charts you want to export. Each chart will be exported as a separate sheet in an Excel workbook."
 msgstr ""
 
 msgid "Select the color used for values that indicate an increase in the chart"
@@ -17777,6 +17838,9 @@ msgstr ""
 msgid "Untitled"
 msgstr ""
 
+msgid "Untitled Chart"
+msgstr ""
+
 msgid "Untitled Dataset"
 msgstr ""
 
@@ -19076,6 +19140,10 @@ msgid "You have been removed from task: %s"
 msgstr ""
 
 msgid "You have removed this filter."
+msgstr ""
+
+#, python-format
+msgid "You have selected %s charts. Exporting many charts may take a while and could impact browser performance."
 msgstr ""
 
 msgid "You have unsaved changes"
