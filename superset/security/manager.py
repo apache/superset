@@ -6779,7 +6779,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             if self.is_admin() or self.is_editor(chart):
                 return
 
-            if self.can_view_all_charts():
+            if self.can_view_all_charts() and not self.is_guest_user():
                 return
 
             if chart.viewers:
