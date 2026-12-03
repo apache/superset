@@ -88,7 +88,7 @@ test.each([
   [
     'fractional end just above a month boundary includes that month',
     utc(2026, 9, 1),
-    utc(2026, 11, 1) + 0.5,
+    utc(2026, 11, 1) + 0.25,
     3,
   ],
   [
@@ -131,7 +131,7 @@ test.each([
   [
     'fractional end just above a week start includes that week',
     utc(2026, 9, 19),
-    utc(2026, 9, 28) + 0.5,
+    utc(2026, 9, 28) + 0.25,
     3,
   ],
   [
@@ -165,10 +165,12 @@ test.each([
   [
     'fractional end just above a year boundary includes that year',
     utc(2025, 1, 1),
-    utc(2026, 1, 1) + 0.5,
+    utc(2026, 1, 1) + 0.25,
     2,
   ],
   ['equal bounds', utc(2025, 6, 1), utc(2025, 6, 1), 1],
+  ['equal bounds on a year boundary', utc(2025, 1, 1), utc(2025, 1, 1), 1],
+  ['end before start', utc(2024, 1, 4), utc(2024, 1, 1), 1],
 ])('year domain counts calendar years touched: %s', (_name, from, to, n) => {
   const { range } = transformData([], ['m'], from, to, 'year', 'day');
   expect(range).toEqual(n);
@@ -190,7 +192,7 @@ test.each([
   [
     'fractional end just above a day boundary includes that day',
     utc(2024, 1, 1),
-    utc(2024, 1, 8) + 0.5,
+    utc(2024, 1, 8) + 0.25,
     8,
   ],
   [
@@ -200,6 +202,8 @@ test.each([
     7,
   ],
   ['equal bounds', utc(2024, 1, 1, 9), utc(2024, 1, 1, 9), 1],
+  ['equal bounds on a day boundary', utc(2024, 1, 1), utc(2024, 1, 1), 1],
+  ['end before start', utc(2024, 1, 4), utc(2024, 1, 1), 1],
 ])('day domain counts calendar days touched: %s', (_name, from, to, n) => {
   const { range } = transformData([], ['m'], from, to, 'day', 'day');
   expect(range).toEqual(n);
@@ -221,7 +225,7 @@ test.each([
   [
     'fractional end just above an hour boundary includes that hour',
     utc(2024, 1, 1),
-    utc(2024, 1, 1, 6) + 0.5,
+    utc(2024, 1, 1, 6) + 0.25,
     7,
   ],
   [
@@ -231,6 +235,8 @@ test.each([
     6,
   ],
   ['equal bounds', utc(2024, 1, 1, 9, 30), utc(2024, 1, 1, 9, 30), 1],
+  ['equal bounds on an hour boundary', utc(2024, 1, 1), utc(2024, 1, 1), 1],
+  ['end before start', utc(2024, 1, 4), utc(2024, 1, 1), 1],
 ])('hour domain counts clock hours touched: %s', (_name, from, to, n) => {
   const { range } = transformData([], ['m'], from, to, 'hour', 'day');
   expect(range).toEqual(n);
