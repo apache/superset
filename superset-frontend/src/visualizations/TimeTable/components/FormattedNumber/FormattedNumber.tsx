@@ -17,6 +17,7 @@
  * under the License.
  */
 import { formatNumber } from '@superset-ui/core';
+import { Constants } from '@superset-ui/core/components';
 import { parseToNumber } from '../../utils';
 
 interface FormattedNumberProps {
@@ -24,16 +25,16 @@ interface FormattedNumberProps {
   format?: string;
 }
 
-const FormattedNumber = ({ num = 0, format }: FormattedNumberProps) => {
-  const displayNum = num ?? 0;
+const FormattedNumber = ({ num, format }: FormattedNumberProps) => {
   const numericValue = parseToNumber(num);
 
-  if (format)
-    return (
-      <span title={`${displayNum}`}>{formatNumber(format, numericValue)}</span>
-    );
+  // Missing or unparseable values are shown as such rather than as 0.
+  if (numericValue === null) return <span>{Constants.NULL_DISPLAY}</span>;
 
-  return <span>{displayNum}</span>;
+  if (format)
+    return <span title={`${num}`}>{formatNumber(format, numericValue)}</span>;
+
+  return <span>{num}</span>;
 };
 
 export default FormattedNumber;
