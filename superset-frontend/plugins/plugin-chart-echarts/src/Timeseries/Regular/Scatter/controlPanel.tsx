@@ -32,6 +32,7 @@ import {
   getStandardizedControls,
   sections,
   sharedControls,
+  sortBySelectedMetrics,
 } from '@superset-ui/chart-controls';
 
 import { OrientationType } from '../../types';
@@ -349,9 +350,18 @@ const sizeMetricRow: ControlSetRow = [
   },
 ];
 
-const queryRows: ControlSetRow[] = [
-  ...sections.echartsTimeSeriesQueryWithXAxisSort.controlSetRows,
-];
+// The dot-size metric is queried too, so Sort by may name it.
+const queryRows: ControlSetRow[] =
+  sections.echartsTimeSeriesQueryWithXAxisSort.controlSetRows.map(row =>
+    row.length === 1 && row[0] === 'timeseries_limit_metric'
+      ? [
+          {
+            name: 'timeseries_limit_metric',
+            override: sortBySelectedMetrics(['metrics', 'size']),
+          },
+        ]
+      : row,
+  );
 const groupbyRowIndex = queryRows.findIndex(
   row => row.length === 1 && row[0] === 'groupby',
 );
