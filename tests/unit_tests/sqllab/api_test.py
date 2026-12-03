@@ -25,6 +25,7 @@ import pytest
 from flask import Flask
 from pytest_mock import MockerFixture
 
+from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 
@@ -133,6 +134,77 @@ def test_format_sql_checks_access_before_rendering(
     get_template_processor.assert_not_called()
 
 
+REASON_REQUIRED = "A reason is required to download data."
+
+
+def _export_result() -> dict[str, Any]:
+    query = MagicMock()
+    query.name = "my query"
+    return {"query": query, "data": "a,b\n1,2\n", "count": 1}
+
+
+def test_export_csv_requires_download_reason(
+    app: SupersetApp,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """With the setting on the GET export is refused (400) until a reason is sent."""
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": True})
+    command_cls = mocker.patch("superset.sqllab.api.SqlResultExportCommand")
+    command_cls.return_value.run.return_value = _export_result()
+
+    response = client.get("/api/v1/sqllab/export/abc/")
+    assert response.status_code == 400
+    assert response.json["errors"][0]["message"] == REASON_REQUIRED
+    command_cls.assert_not_called()
+
+    response = client.get("/api/v1/sqllab/export/abc/?download_reason=WP-1")
+    assert response.status_code == 200
+    command_cls.assert_called_once_with(client_id="abc")
+
+
+def test_export_csv_without_reason_when_setting_off(
+    app: SupersetApp,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": False})
+    command_cls = mocker.patch("superset.sqllab.api.SqlResultExportCommand")
+    command_cls.return_value.run.return_value = _export_result()
+
+    response = client.get("/api/v1/sqllab/export/abc/")
+    assert response.status_code == 200
+    command_cls.assert_called_once_with(client_id="abc")
+
+
+def test_export_streaming_requires_download_reason(
+    app: SupersetApp,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """The POST streaming export accepts the reason as a form field."""
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": True})
+    command_cls = mocker.patch("superset.sqllab.api.StreamingSqlResultExportCommand")
+    command_cls.return_value.run.return_value = lambda: iter(["a,b\n"])
+
+    response = client.post(
+        "/api/v1/sqllab/export_streaming/", data={"client_id": "abc"}
+    )
+    assert response.status_code == 400
+    assert response.json["errors"][0]["message"] == REASON_REQUIRED
+    command_cls.assert_not_called()
+
+    response = client.post(
+        "/api/v1/sqllab/export_streaming/",
+        data={"client_id": "abc", "download_reason": "WP-1"},
+    )
+    assert response.status_code == 200
+    command_cls.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "template_params",
     [
@@ -175,3 +247,44 @@ def test_format_sql_non_dict_template_params(
     assert response.status_code == 200
     raise_for_access.assert_not_called()
     get_template_processor.assert_not_called()
+
+
+def test_format_sql_reports_a_render_time_template_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An expression the template cannot evaluate is reported, not crashed on.
+
+    ``{{ ('abc'|int(default=none)) + 1 }}`` is how the docs say to coerce a
+    parameter, and the ``None`` arrives whenever that parameter is absent.
+    Before ``process_template``'s render step answered such a failure with a
+    template error, the raw ``TypeError`` left this route as a 500. It gets
+    the 422 a failing macro gets here.
+    """
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.models.core import Database
+
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    mocker.patch(
+        "superset.sqllab.api.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
+    mocker.patch(
+        "superset.sqllab.api.get_template_processor",
+        return_value=JinjaTemplateProcessor(database=database),
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/",
+        json={
+            "sql": "SELECT {{ ('abc'|int(default=none)) + 1 }}",
+            "database_id": 1,
+            "template_params": '{"foo": "bar"}',
+        },
+    )
+
+    assert response.status_code == 422
+    assert "Jinja2 template error (TypeError)" in response.json["errors"][0]["message"]

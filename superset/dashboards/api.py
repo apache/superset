@@ -188,6 +188,7 @@ from superset.security.guest_token import GuestToken
 from superset.security.manager import (
     attach_extra_editors,
     attach_extra_editors_to_rows,
+    remember_view_access,
 )
 from superset.semantic_layers.access import (
     is_semantic_image_unavailable,
@@ -217,6 +218,10 @@ from superset.utils.core import (
     parse_boolean_string,
     send_export_zip,
     write_zip_entry,
+)
+from superset.utils.download_reason import (
+    check_download_reason,
+    DownloadReasonRequiredError,
 )
 from superset.utils.file import get_filename
 from superset.utils.i18n import (
@@ -253,6 +258,7 @@ from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    json_error_response,
 )
 from superset.views.filters import (
     BaseFilterRelatedUsers,
@@ -748,6 +754,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @with_dashboard
     @event_logger.log_this_with_extra_payload
     # pylint: disable=arguments-differ,arguments-renamed
@@ -842,6 +849,7 @@ class DashboardRestApi(
     @protect()
     @handle_api_exception
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_datasets",
         log_to_statsd=False,
@@ -943,6 +951,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_tabs",
         log_to_statsd=False,
@@ -1005,6 +1014,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
@@ -1929,6 +1939,14 @@ class DashboardRestApi(
               type: integer
             name: pk
             description: The dashboard id
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             content:
               application/json:
@@ -1970,6 +1988,14 @@ class DashboardRestApi(
             )
         except ValidationError as error:
             return self.response_400(message=error.messages)
+
+        # Dashboard-wide Excel export is a data download like any other.
+        # ``@safe`` would turn the 400 SupersetErrorException into a generic 500,
+        # so render the SIP-40 envelope directly (same as ``requires_json``).
+        try:
+            check_download_reason()
+        except DownloadReasonRequiredError as ex:
+            return json_error_response([ex.error], status=ex.status)
 
         # Image exports require the screenshot feature flags; data exports do not.
         if payload.get("mode") == "images" and not (
