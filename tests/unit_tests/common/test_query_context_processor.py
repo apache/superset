@@ -36,7 +36,7 @@ from superset.common.query_context_processor import (
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import json as superset_json
-from superset.utils.core import GenericDataType
+from superset.utils.core import DatasourceType, GenericDataType
 from superset.utils.date_parser import get_past_or_future
 
 
@@ -3521,14 +3521,28 @@ def test_semantic_annotation_null_protocol_versions_parent_cache(
     }
 
 
-def test_get_df_payload_keeps_dataset_validation_type() -> None:
-    """A SQL dataset's run-time validation failure keeps its type in the payload."""
+@pytest.mark.parametrize(
+    "datasource_type, expected",
+    [
+        ("table", "Columns missing in dataset: ['missing']"),
+        (
+            DatasourceType.SEMANTIC_VIEW,
+            "Fields missing in semantic view: ['missing']. Reselect them from the "
+            "semantic view; they may have been renamed or removed.",
+        ),
+    ],
+)
+def test_get_df_payload_keeps_dataset_validation_type(
+    datasource_type: str, expected: str
+) -> None:
+    """A run-time validation failure keeps its type and names the source kind."""
     from superset.common.query_object import QueryObject
     from superset.exceptions import QueryObjectValidationMessage
 
     mock_query_context = MagicMock()
     mock_query_context.force = False
     mock_datasource = MagicMock()
+    mock_datasource.type = datasource_type
     mock_datasource.column_names = ["col1"]
     processor = QueryContextProcessor(mock_query_context)
     processor._qc_datasource = mock_datasource
@@ -3552,7 +3566,7 @@ def test_get_df_payload_keeps_dataset_validation_type() -> None:
         payload = processor.get_df_payload(query_obj)
 
     assert isinstance(payload["error"], QueryObjectValidationMessage)
-    assert payload["error"] == "Columns missing in dataset: ['missing']"
+    assert payload["error"] == expected
     cache.set_query_result.assert_not_called()
 
 

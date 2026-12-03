@@ -165,6 +165,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   const defaultTimeFilter = useDefaultTimeFilter();
 
   const value = props.value ?? defaultTimeFilter;
+  const placeholder = props.value == null ? props.placeholder : undefined;
   const [actualTimeRange, setActualTimeRange] = useState<string>(value);
 
   const [show, setShow] = useState<boolean>(false);
@@ -547,9 +548,9 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             aria-labelledby={`filter-name-${props.name}`}
             aria-describedby={`date-label-${props.name}`}
             {...pickerView.labelProps}
-            label={pickerView.openEndedLabel ?? actualTimeRange}
+            label={pickerView.openEndedLabel ?? placeholder ?? actualTimeRange}
             isActive={show}
-            isPlaceholder={!limitsOn && actualTimeRange === NO_TIME_RANGE}
+            isPlaceholder={!!placeholder || (!limitsOn && actualTimeRange === NO_TIME_RANGE)}
             triggerRef={limitsOn ? triggerRef : undefined}
             ref={labelRef}
           />

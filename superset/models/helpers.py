@@ -756,6 +756,7 @@ SQLA_QUERY_KEYS = {
     "inner_to_dttm",
     "is_rowcount",
     "is_timeseries",
+    "is_window_totals",
     "metrics",
     "orderby",
     "order_desc",
@@ -6966,6 +6967,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         inner_to_dttm: Optional[datetime] = None,
         is_rowcount: bool = False,
         is_timeseries: bool = True,
+        is_window_totals: bool = False,
         metrics: Optional[list[Metric]] = None,
         orderby: Optional[list[OrderBy]] = None,
         order_desc: bool = True,
@@ -8517,6 +8519,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             col = self.make_sqla_column_compatible(literal_column("COUNT(*)"), label)
             qry = sa.select(col).select_from(qry.alias("rowcount_qry"))
             labels_expected = [label]
+        elif is_window_totals:
+            # The denominators of "Row limit" percentages on a paged chart: each
+            # metric summed over the same ordered, limited rows the pages are
+            # cut from. SUM skips NULLs, as the unpaged sum treats them as 0.
+            # The SUM keeps the engine's result type: on SQL Server an INT total
+            # above 2**31 - 1 raises an overflow error rather than a wrong value.
+            if not db_engine_spec.allows_subqueries:
+                raise QueryObjectValidationError(
+                    _("Database does not support subqueries")
+                )
+            if not db_engine_spec.get_allows_alias_in_select(self.database):
+                # The outer SUMs reference the inner metrics by their alias.
+                raise QueryObjectValidationError(
+                    _(
+                        "Percentages over the row limit of a paged table are "
+                        "not supported on this database."
+                    )
+                )
+            # Reference the inner metrics by their (engine-adjusted) alias, not
+            # through the derived table's column collection: engines that add
+            # ORDER BY expressions to SELECT can select a dimension twice under
+            # one name, which that collection refuses to build. A column bound
+            # to the derived table is quoted and escaped once by the compiler.
+            window = qry.alias("window_qry")
+            sums = [
+                self.make_sqla_column_compatible(
+                    sa.func.sum(sa.column(metric.name, _selectable=window)),
+                    metric.key,
+                )
+                for metric in metrics_exprs
+            ]
+            qry = sa.select(*sums).select_from(window)
+            labels_expected = [metric.key for metric in metrics_exprs]
 
         filter_columns = [flt.get("col") for flt in filter] if filter else []
         rejected_filter_columns = [

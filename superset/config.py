@@ -773,10 +773,10 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # keep using the ALERT_REPORTS_EXECUTORS resolution.
     # @lifecycle: development
     "ALERT_REPORT_DYNAMIC_EXECUTOR": False,
-    # Enables translation of user-authored asset metadata (chart names,
-    # dashboard titles, axis/metric labels) via the configurable
-    # ``TRANSLATION_HOOK``. Only takes effect when more than one language is
-    # configured in ``LANGUAGES``. See SIP-161.
+    # Enables translation of user-authored asset metadata (chart names and
+    # dashboard titles, plus SQL-templated strings wrapped in ``{{ i18n() }}``)
+    # via the configurable ``TRANSLATION_HOOK``. Only takes effect when more
+    # than one language is configured in ``LANGUAGES``. See SIP-161.
     # @lifecycle: development
     "ENABLE_I18N_ASSET_TRANSLATIONS": False,
     # Enables experimental tabs UI for Alerts and Reports
@@ -1983,6 +1983,14 @@ DISPLAY_MAX_ROW = 10000
 # Default row limit for SQL Lab queries. Is overridden by setting a new limit in
 # the SQL Lab UI
 DEFAULT_SQLLAB_LIMIT = 1000
+
+# Ask users for a reason before downloading data: chart CSV/XLSX exports
+# (Explore, dashboards, drill-by), SQL Lab CSV exports and the dashboard-wide
+# Excel export. Those endpoints reject requests without a ``download_reason``;
+# the event logger records it in ``logs.json`` (Security → Action Log).
+# Client-side exports of already-loaded data (Explore "current view") ask
+# for the reason too and record it through the frontend event log.
+REQUIRE_DOWNLOAD_REASON = False
 
 # Dataset datetime format detection settings
 # Auto-detect datetime formats on dataset creation/refresh

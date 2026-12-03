@@ -3176,3 +3176,28 @@ def test_a_jinja_transform_is_rejected_on_an_unsupported_engine_too(
     command._validate_partition_mapping(exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+
+
+@pytest.mark.parametrize(
+    "stored, requested, field_names",
+    [
+        (None, "Last week", []),
+        (None, "Last dya", ["extra"]),
+        ("Last week", "Last dya", ["extra"]),
+        # An unchanged value is not checked again.
+        ("Last dya", "Last dya", []),
+    ],
+)
+def test_update_dataset_validates_a_new_default_time_filter(
+    stored: str | None, requested: str, field_names: list[str]
+) -> None:
+    """Only a new or changed default time filter is validated."""
+    command = UpdateDatasetCommand(
+        1, {"extra": json.dumps({"default_time_filter": requested})}
+    )
+    command._model = MagicMock(extra=json.dumps({"default_time_filter": stored}))
+
+    exceptions: list[ValidationError] = []
+    command._validate_default_time_filter(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == field_names

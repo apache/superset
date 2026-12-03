@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-24 01:38+0000\n"
+"POT-Creation-Date: 2026-12-01 20:58-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -456,7 +456,15 @@ msgid "%s %s"
 msgstr ""
 
 #, python-format
+msgid "%s (Bot installation required)"
+msgstr ""
+
+#, python-format
 msgid "%s (Draft)"
+msgstr ""
+
+#, python-format
+msgid "%s (Unavailable)"
 msgstr ""
 
 #, python-format
@@ -1185,6 +1193,9 @@ msgstr ""
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr ""
 
+msgid "A configured Teams destination key is required"
+msgstr ""
+
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
 msgstr ""
 
@@ -1205,6 +1216,9 @@ msgstr ""
 
 #, python-brace-format
 msgid "A dictionary with column names and their data types if you need to change the defaults. Example: {\"user_id\":\"int\"}. Check Python's Pandas library for supported data types."
+msgstr ""
+
+msgid "A download reason is required"
 msgstr ""
 
 msgid "A filter value carrying a UTC offset is not mirrored: a transform is evaluated in the database's own time frame, so the mirrored predicate could ask for a partition the matching rows are not in. Write the bound without an offset to mirror this filter."
@@ -1301,6 +1315,9 @@ msgid "A polar coordinate chart where the circle is broken into wedges of equal 
 msgstr ""
 
 msgid "A readable URL for your dashboard"
+msgstr ""
+
+msgid "A reason is required to download data."
 msgstr ""
 
 msgid "A reference to the [Time] configuration, taking granularity into account"
@@ -2665,10 +2682,7 @@ msgstr ""
 msgid "Archived by"
 msgstr ""
 
-msgid ""
-"Archived charts and dashboards may still depend on this dataset, including "
-"assets you cannot view. Archiving or permanently deleting this dataset can "
-"prevent those assets from working after they are recovered."
+msgid "Archived charts and dashboards may still depend on this dataset, including assets you cannot view. Archiving or permanently deleting this dataset can prevent those assets from working after they are recovered."
 msgstr ""
 
 msgid "Archived items must be recovered before they can be opened."
@@ -2801,6 +2815,9 @@ msgid "Athena work group to run queries against"
 msgstr ""
 
 msgid "Attribution"
+msgstr ""
+
+msgid "Audit info"
 msgstr ""
 
 msgid "August"
@@ -3319,6 +3336,12 @@ msgid "Candlestick draws a filled body between open and close. OHLC draws ticks 
 msgstr ""
 
 msgid "Cannot access the query"
+msgstr ""
+
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+msgid "Cannot compute percentages over the row limit: the result has no %(columns)s column."
 msgstr ""
 
 msgid "Cannot delete a database that has datasets attached"
@@ -4762,6 +4785,9 @@ msgstr ""
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
 msgstr ""
 
+msgid "Could not compute percentages over the row limit: %(error)s"
+msgstr ""
+
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr ""
@@ -4858,6 +4884,9 @@ msgid "Country Field Type"
 msgstr ""
 
 msgid "Country Map"
+msgstr ""
+
+msgid "Coverage"
 msgstr ""
 
 msgid "Create"
@@ -5719,6 +5748,9 @@ msgstr ""
 msgid "Default sort"
 msgstr ""
 
+msgid "Default time filter"
+msgstr ""
+
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr ""
 
@@ -6337,6 +6369,9 @@ msgstr ""
 msgid "Download is on the way"
 msgstr ""
 
+msgid "Download reason"
+msgstr ""
+
 msgid "Download to CSV"
 msgstr ""
 
@@ -6737,6 +6772,9 @@ msgid "Elapsed"
 msgstr ""
 
 msgid "Elevation"
+msgstr ""
+
+msgid "Elevation Scale"
 msgstr ""
 
 msgid "Email"
@@ -7506,6 +7544,9 @@ msgstr ""
 msgid "Extruded"
 msgstr ""
 
+msgid "Extruded (3D)"
+msgstr ""
+
 msgid "FEB"
 msgstr ""
 
@@ -7758,6 +7799,10 @@ msgid "Field cannot be empty."
 msgstr ""
 
 msgid "Field is required"
+msgstr ""
+
+#, python-format
+msgid "Fields missing in semantic view: %(invalid_columns)s. Reselect them from the semantic view; they may have been renamed or removed."
 msgstr ""
 
 msgid "File extension is not allowed."
@@ -8345,6 +8390,12 @@ msgstr ""
 msgid "Guest user cannot modify chart payload"
 msgstr ""
 
+msgid "H3"
+msgstr ""
+
+msgid "H3 Column"
+msgstr ""
+
 msgid "HTTP Path"
 msgstr ""
 
@@ -8383,6 +8434,12 @@ msgid "Height of each row in pixels"
 msgstr ""
 
 msgid "Height of the sparkline"
+msgstr ""
+
+msgid "Hexagon"
+msgstr ""
+
+msgid "Hexagon size multiplier (0-1)"
 msgstr ""
 
 msgid "Hidden"
@@ -8761,6 +8818,9 @@ msgstr ""
 msgid "Inside top right"
 msgstr ""
 
+msgid "Install the notification bot in the approved team before delivery. You can save this alert, but delivery requires an active installation."
+msgstr ""
+
 msgid "Intensity"
 msgstr ""
 
@@ -8816,6 +8876,12 @@ msgstr ""
 msgid "Invalid SQL: %(error)s"
 msgstr ""
 
+msgid "Invalid Teams deployment configuration"
+msgstr ""
+
+msgid "Invalid Teams recipient configuration"
+msgstr ""
+
 msgid "Invalid Tree export parent ID column"
 msgstr ""
 
@@ -8862,6 +8928,10 @@ msgid "Invalid dashboard id: %(id)s"
 msgstr ""
 
 msgid "Invalid date/timestamp format"
+msgstr ""
+
+#, python-format
+msgid "Invalid default time filter: %(range)s"
 msgstr ""
 
 #, python-format
@@ -10095,6 +10165,9 @@ msgstr ""
 msgid "Metric factor change from `since` to `until`"
 msgstr ""
 
+msgid "Metric for hexagon elevation/color"
+msgstr ""
+
 msgid "Metric for node values"
 msgstr ""
 
@@ -10401,6 +10474,9 @@ msgstr ""
 msgid "Multiplier"
 msgstr ""
 
+msgid "Multiplier for hexagon elevation"
+msgstr ""
+
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -10622,6 +10698,9 @@ msgid "No annotation yet"
 msgstr ""
 
 msgid "No applied filters"
+msgstr ""
+
+msgid "No approved Teams destinations are configured. Contact your administrator."
 msgstr ""
 
 msgid "No archived items"
@@ -11280,10 +11359,10 @@ msgstr ""
 msgid "Open in SQL Lab"
 msgstr ""
 
-msgid "Open in Superset"
+msgid "Open in SQL lab"
 msgstr ""
 
-msgid "Open in SQL lab"
+msgid "Open in Superset"
 msgstr ""
 
 msgid "Open page"
@@ -11659,6 +11738,21 @@ msgid "Percentage threshold"
 msgstr ""
 
 msgid "Percentages"
+msgstr ""
+
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+msgid "Percentages over the row limit need the totals of the first %(row_limit)s rows, and none were computed."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table are not supported on this database."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table can be computed for at most %(max_rows)s rows on this datasource. Lower the row limit, or compute percentages over all records."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
 msgstr ""
 
 msgid "Performance"
@@ -13558,13 +13652,22 @@ msgstr ""
 msgid "Search editors"
 msgstr ""
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr ""
 
 msgid "Search metrics by key or label"
 msgstr ""
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
+msgstr ""
+
+msgid "Search users"
 msgstr ""
 
 msgid "Search viewers"
@@ -13574,6 +13677,18 @@ msgid "Search..."
 msgstr ""
 
 msgid "Searches all text fields: Name, Description, Database & Schema"
+msgstr ""
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
@@ -13759,6 +13874,9 @@ msgid "Select all data"
 msgstr ""
 
 msgid "Select all items"
+msgstr ""
+
+msgid "Select an approved Teams channel"
 msgstr ""
 
 msgid "Select catalog or type to search catalogs"
@@ -14828,6 +14946,9 @@ msgstr ""
 msgid "Spatial"
 msgstr ""
 
+msgid "Spatial Index"
+msgstr ""
+
 msgid "Specific Date/Time"
 msgstr ""
 
@@ -15385,6 +15506,30 @@ msgstr ""
 msgid "Tasks will appear here as background operations are executed."
 msgstr ""
 
+msgid "Teams delivery is unavailable. Contact your administrator to check the integration configuration and optional Teams dependency."
+msgstr ""
+
+msgid "Teams delivery requires an alert with attachments disabled."
+msgstr ""
+
+msgid "Teams deployment is not configured"
+msgstr ""
+
+msgid "Teams destination"
+msgstr ""
+
+msgid "Teams destination is not approved"
+msgstr ""
+
+msgid "Teams destination keys must be unique within a schedule"
+msgstr ""
+
+msgid "Teams recipients require an alert schedule"
+msgstr ""
+
+msgid "Teams recipients require disabled attachments (NONE format)"
+msgstr ""
+
 msgid "Template"
 msgstr ""
 
@@ -15573,6 +15718,9 @@ msgstr ""
 msgid "The changes needed changed since you reviewed them. Review the new list."
 msgstr ""
 
+msgid "The chart could not be loaded."
+msgstr ""
+
 msgid "The chart data is too large to download. Please try reducing the date range, limiting rows, or using fewer columns."
 msgstr ""
 
@@ -15624,6 +15772,9 @@ msgstr ""
 
 #, python-format
 msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
+msgid "The column containing H3 hexagon indices"
 msgstr ""
 
 msgid "The column header label"
@@ -16219,9 +16370,6 @@ msgstr ""
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr ""
 
-msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
-msgstr ""
-
 #, python-format
 msgid "The selected %(type)s are linked to %(charts)s and %(dashboards)s. Archiving them will make dependent charts unavailable until they are recovered."
 msgstr ""
@@ -16232,6 +16380,9 @@ msgstr ""
 
 #, python-format
 msgid "The selected %s are linked to %s and %s. Deleting them will break those objects."
+msgstr ""
+
+msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
 msgstr ""
 
 msgid "The semantic layer could not verify that this query result is complete. Retry the query; if it continues, ask an administrator to check the semantic-layer connection."
@@ -16547,6 +16698,9 @@ msgid "There is currently no information to display."
 msgstr ""
 
 msgid "There is no chart definition associated with this component, could it have been deleted?"
+msgstr ""
+
+msgid "There is no chart to draw: the form data does not name a chart type."
 msgstr ""
 
 msgid "There is not enough space for this component. Try decreasing its width, or increasing the destination width."
@@ -17122,6 +17276,9 @@ msgstr ""
 msgid "This filter already exist on the report"
 msgstr ""
 
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
+
 msgid "This filter is also applied to a partition column for faster queries. See \"View query\" for the generated SQL."
 msgstr ""
 
@@ -17222,6 +17379,12 @@ msgstr ""
 msgid "This metric might be incompatible with current %s"
 msgstr ""
 
+msgid "This metric needs its date in the chart. Add the date to the chart, for example by month, then try again."
+msgstr ""
+
+msgid "This metric requires a time range. Choose a time range with a start and end date, then try again."
+msgstr ""
+
 msgid "This name is already taken. Please choose another one."
 msgstr ""
 
@@ -17248,6 +17411,9 @@ msgstr ""
 
 #, python-format
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
+msgstr ""
+
+msgid "This saved Teams destination is unavailable. Ask your administrator to restore it or choose another destination."
 msgstr ""
 
 msgid "This saved filter state predates the member-ID format. Reset it and explicitly choose its values again."
@@ -17544,6 +17710,9 @@ msgid "Time range limits could not be verified. Retry the request."
 msgstr ""
 
 msgid "Time range not allowed"
+msgstr ""
+
+msgid "Time range of the time filters Explore adds for this dataset, such as on new charts."
 msgstr ""
 
 msgid "Time ratio"
@@ -18002,6 +18171,9 @@ msgstr ""
 msgid "Unable to interpret the time offset: %(offset)s. Use a relative time such as \"1 month ago\"."
 msgstr ""
 
+msgid "Unable to load Teams destinations. Try reopening this dialog."
+msgstr ""
+
 msgid "Unable to load columns for the selected table."
 msgstr ""
 
@@ -18352,6 +18524,9 @@ msgstr ""
 msgid "Use gradient"
 msgstr ""
 
+msgid "Use instance default"
+msgstr ""
+
 #, python-format
 msgid "Use last %(limit)s"
 msgstr ""
@@ -18663,6 +18838,9 @@ msgstr ""
 msgid "Virtual dataset template error: %(msg)s"
 msgstr ""
 
+msgid "Visual"
+msgstr ""
+
 msgid "Visual Tweaks"
 msgstr ""
 
@@ -18679,6 +18857,9 @@ msgid "Visualize a related metric across pairs of groups. Heatmaps excel at show
 msgstr ""
 
 msgid "Visualize geospatial data like 3D buildings, landscapes, or objects in grid view."
+msgstr ""
+
+msgid "Visualize geospatial data using H3 hexagonal indexing system with optional elevation"
 msgstr ""
 
 msgid "Visualize multiple levels of hierarchy using a familiar tree-like structure."
@@ -19011,6 +19192,9 @@ msgstr ""
 msgid "Whether to enable node dragging in force layout mode."
 msgstr ""
 
+msgid "Whether to extrude hexagons in 3D"
+msgstr ""
+
 msgid "Whether to fill the objects"
 msgstr ""
 
@@ -19074,6 +19258,9 @@ msgstr ""
 msgid "Whisker/outlier options"
 msgstr ""
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 msgid "Why do I need to create a database?"
 msgstr ""
 
@@ -19112,6 +19299,19 @@ msgid "Window must not exceed %(max)s"
 msgstr ""
 
 msgid "With a subheader"
+msgstr ""
+
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
 msgstr ""
 
 msgid "Word Cloud"
@@ -20028,6 +20228,9 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr ""
 
+msgid "deck.gl H3 Hexagon"
+msgstr ""
+
 msgid "deck.gl Heatmap"
 msgstr ""
 
@@ -20815,66 +21018,4 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#, python-format
-msgid "%s (Bot installation required)"
-msgstr ""
-
-#, python-format
-msgid "%s (Unavailable)"
-msgstr ""
-
-msgid ""
-"Install the notification bot in the approved team before delivery. You "
-"can save this alert, but delivery requires an active installation."
-msgstr ""
-
-msgid "No approved Teams destinations are configured. Contact your administrator."
-msgstr ""
-
-msgid "Select an approved Teams channel"
-msgstr ""
-
-msgid ""
-"Teams delivery is unavailable. Contact your administrator to check the "
-"integration configuration and optional Teams dependency."
-msgstr ""
-
-msgid "Teams delivery requires an alert with attachments disabled."
-msgstr ""
-
-msgid "Teams destination"
-msgstr ""
-
-msgid ""
-"This saved Teams destination is unavailable. Ask your administrator to "
-"restore it or choose another destination."
-msgstr ""
-
-msgid "Unable to load Teams destinations. Try reopening this dialog."
-msgstr ""
-
-msgid "A configured Teams destination key is required"
-msgstr ""
-
-msgid "Invalid Teams deployment configuration"
-msgstr ""
-
-msgid "Invalid Teams recipient configuration"
-msgstr ""
-
-msgid "Teams deployment is not configured"
-msgstr ""
-
-msgid "Teams destination is not approved"
-msgstr ""
-
-msgid "Teams destination keys must be unique within a schedule"
-msgstr ""
-
-msgid "Teams recipients require an alert schedule"
-msgstr ""
-
-msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
