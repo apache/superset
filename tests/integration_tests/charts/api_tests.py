@@ -682,15 +682,12 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
         assert response == {"message": {"datasource_id": ["Datasource does not exist"]}}
 
-    def test_create_chart_from_saved_query_rejected_cleanly(self):
+    def test_create_chart_from_saved_query(self):
         """
         Chart API: creating a chart with datasource_type="saved_query" must
-        fail with a clean validation error, not the unhandled 500 "Fatal
-        error" reported in apache/superset#29697. Slice.datasource only
-        ever resolves the "table" relationship, so even a chart that
-        "created" successfully with this datasource_type could never
-        actually render -- "saved_query" is a real, existing row here
-        (not a bad ID), reproducing the original report exactly rather
+        succeed instead of raising the unhandled 500 "Fatal error" reported
+        in apache/superset#29697. "saved_query" is a real, existing row
+        here (not a bad ID), reproducing the original report exactly rather
         than a not-found case.
         """
         self.login(ADMIN_USERNAME)
@@ -711,15 +708,19 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             "datasource_type": "saved_query",
             "viz_type": "table",
         }
+        chart_id = None
         try:
             rv = self.post_assert_metric("/api/v1/chart/", chart_data, "post")
 
-            assert rv.status_code == 422
+            assert rv.status_code == 201
             response = json.loads(rv.data.decode("utf-8"))
-            assert response == {
-                "message": {"datasource_type": ["Datasource type is invalid"]}
-            }
+            chart_id = response["id"]
+            chart = db.session.query(Slice).get(chart_id)
+            assert chart.datasource_type == "saved_query"
+            assert chart.datasource_id == saved_query_id
         finally:
+            if chart_id is not None:
+                db.session.delete(db.session.query(Slice).get(chart_id))
             db.session.delete(db.session.query(SavedQuery).get(saved_query_id))
             db.session.commit()
 
@@ -1261,6 +1262,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             "viewers": [],
             "params": None,
             "slice_name": "title",
+            "localized_name": "title",
             "viz_type": None,
             "query_context": None,
             "is_managed_externally": False,
@@ -2971,16 +2973,32 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             {"chart_id": slc.id, "viz_error": None, "viz_status": "success"}
         ]
 
+    @parameterized.expand(
+        [
+            (None,),  # chart saved without a time range
+            ("2000-01-01 : 2005-01-01",),  # chart saved with a bounded range
+            ("No filter",),  # chart saved with an unbounded range
+        ]
+    )
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
-    def test_warm_up_cache_native_defaults_hit_browser_query_cache(self) -> None:
+    def test_warm_up_cache_native_defaults_hit_browser_query_cache(
+        self, chart_time_range: str | None
+    ) -> None:
         self.login(ADMIN_USERNAME)
         chart = self.get_slice("Pivot Table v2")
         dashboard = self.get_dash_by_slug("births")
 
         saved_query_context = json.loads(chart.query_context)
         chart_filter = {"col": "name", "op": "!=", "val": "__missing_name__"}
+        chart_filters = [chart_filter]
+        if chart_time_range is not None:
+            chart_filters.append(
+                {"col": "ds", "op": "TEMPORAL_RANGE", "val": chart_time_range}
+            )
         for query in saved_query_context["queries"]:
-            query["filters"] = [*(query.get("filters") or []), chart_filter]
+            query["filters"] = [*(query.get("filters") or []), *chart_filters]
+            if chart_time_range is not None:
+                query["time_range"] = chart_time_range
         chart.query_context = json.dumps(saved_query_context)
 
         metadata = json.loads(dashboard.json_metadata or "{}")
@@ -3022,19 +3040,128 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
         ]
 
+        # The dashboard marks its filter clauses as isExtra
+        dashboard_clauses = [
+            {"col": "name", "op": "in", "val": ["Alice"], "isExtra": True},
+            {"col": "gender", "op": "IN", "val": ["girl"], "isExtra": True},
+        ]
         browser_query_context = json.loads(chart.query_context)
         browser_query_context["force"] = False
         for query in browser_query_context["queries"]:
-            query["filters"] = [
-                legacy_filter,
-                native_filter,
-                *(query.get("filters") or []),
-            ]
+            query["filters"] = [*dashboard_clauses, *(query.get("filters") or [])]
 
         assert browser_query_context["queries"][0]["filters"] == [
-            legacy_filter,
-            native_filter,
-            chart_filter,
+            *dashboard_clauses,
+            *chart_filters,
+        ]
+
+        chart_data_response = self.client.post(
+            "/api/v1/chart/data",
+            json=browser_query_context,
+        )
+        assert chart_data_response.status_code == 200
+        assert chart_data_response.json["result"][0]["is_cached"] is True
+
+    @parameterized.expand(
+        [
+            (None,),  # chart saved without a time range
+            ("2000-01-01 : 2005-01-01",),  # chart saved with a bounded range
+            ("No filter",),  # chart saved with an unbounded range
+        ]
+    )
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_warm_up_cache_native_time_range_default_hits_browser_query_cache(
+        self, chart_time_range: str | None
+    ) -> None:
+        self.login(ADMIN_USERNAME)
+        chart = self.get_slice("Pivot Table v2")
+        dashboard = self.get_dash_by_slug("births")
+        dashboard_time_range = "2005-01-01 : 2010-01-01"
+
+        saved_query_context = json.loads(chart.query_context)
+        chart_filter = {"col": "name", "op": "!=", "val": "__missing_name__"}
+        chart_filters = [chart_filter]
+        if chart_time_range is not None:
+            chart_filters.append(
+                {"col": "ds", "op": "TEMPORAL_RANGE", "val": chart_time_range}
+            )
+        for query in saved_query_context["queries"]:
+            query["filters"] = [*(query.get("filters") or []), *chart_filters]
+            if chart_time_range is not None:
+                query["time_range"] = chart_time_range
+        chart.query_context = json.dumps(saved_query_context)
+
+        metadata = json.loads(dashboard.json_metadata or "{}")
+        legacy_filter = {"col": "name", "op": "in", "val": ["Alice"]}
+        metadata["default_filters"] = json.dumps(
+            {"-1": {legacy_filter["col"]: legacy_filter["val"]}}
+        )
+        metadata["filter_scopes"] = {}
+        native_filter = {"col": "gender", "op": "IN", "val": ["girl"]}
+        metadata["native_filter_configuration"] = [
+            {
+                "id": "NATIVE_FILTER-gender",
+                "name": "Gender",
+                "type": "NATIVE_FILTER",
+                "filterType": "filter_select",
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "targets": [
+                    {
+                        "datasetId": chart.datasource_id,
+                        "column": {"name": "gender"},
+                    }
+                ],
+                "defaultDataMask": {
+                    "extraFormData": {"filters": [native_filter]},
+                    "filterState": {"value": ["girl"]},
+                },
+                "controlValues": {},
+            },
+            {
+                "id": "NATIVE_FILTER-time",
+                "name": "Time range",
+                "type": "NATIVE_FILTER",
+                "filterType": "filter_time",
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "targets": [{}],
+                "defaultDataMask": {
+                    "extraFormData": {"time_range": dashboard_time_range},
+                    "filterState": {"value": dashboard_time_range},
+                },
+                "controlValues": {},
+            },
+        ]
+        dashboard.json_metadata = json.dumps(metadata)
+        db.session.commit()
+
+        warm_up_response = self.client.put(
+            "/api/v1/chart/warm_up_cache",
+            json={"chart_id": chart.id, "dashboard_id": dashboard.id},
+        )
+        assert warm_up_response.status_code == 200
+        assert warm_up_response.json["result"] == [
+            {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
+        ]
+
+        # The dashboard's initial load sends its Time Range default per query,
+        # and the default in extra_form_data, ahead of the chart's saved filters.
+        # It marks its filter clauses as isExtra
+        dashboard_clauses = [
+            {"col": "name", "op": "in", "val": ["Alice"], "isExtra": True},
+            {"col": "gender", "op": "IN", "val": ["girl"], "isExtra": True},
+        ]
+        browser_query_context = json.loads(chart.query_context)
+        browser_query_context["force"] = False
+        browser_query_context["form_data"] = {
+            "extra_form_data": {"time_range": dashboard_time_range}
+        }
+        for query in browser_query_context["queries"]:
+            query["time_range"] = dashboard_time_range
+            query["filters"] = [*dashboard_clauses, *(query.get("filters") or [])]
+
+        assert browser_query_context["queries"][0]["filters"] == [
+            *dashboard_clauses,
+            *chart_filters,
         ]
 
         chart_data_response = self.client.post(

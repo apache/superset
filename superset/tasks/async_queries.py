@@ -43,6 +43,7 @@ from superset.exceptions import (
 from superset.extensions import (
     security_manager,
 )
+from superset.semantic_layers.chart_types import validate_query_context_chart_type
 from superset.tasks.ambient_context import get_context
 from superset.tasks.decorators import task
 from superset.tasks.query_cancel import (
@@ -57,7 +58,11 @@ from superset.tasks.utils import (
     floored_status_cursor,
     SUBSCRIPTION_PRIVATE_NAMESPACE,
 )
-from superset.utils.core import override_user
+from superset.utils.core import (
+    get_query_log_context,
+    override_query_log_context,
+    override_user,
+)
 
 if TYPE_CHECKING:
     from superset_core.tasks.models import Task as CoreTask
@@ -179,6 +184,26 @@ def _resolve_user(user_id: int | None, guest_token: "GuestToken | None") -> User
     return security_manager.get_anonymous_user()
 
 
+def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
+    """Whether ``df`` has the shape only a window-totals query produces.
+
+    One row of sums whose every column is one of the page's metrics -- so no
+    grouping column of any kind (ad hoc, temporal) -- holding every column the
+    page's ``contribution`` rules divide.
+    """
+    divided = {
+        column
+        for rule in page.post_processing or []
+        if rule.get("operation") == "contribution"
+        for column in (rule.get("options") or {}).get("columns") or []
+    }
+    return (
+        len(df.index) == 1
+        and set(df.columns) <= set(page.metric_names)
+        and divided <= set(df.columns)
+    )
+
+
 def _inject_contribution_totals(
     query_obj: "QueryObject", totals_cache_key: str
 ) -> None:
@@ -193,7 +218,7 @@ def _inject_contribution_totals(
     populated instead of re-running the totals query. ``contribution_totals`` is
     stripped from the cache key, so this affects only the result, not the key.
     """
-    from superset.common.query_context_processor import is_summable
+    from superset.common.query_context_processor import declares_window, is_summable
     from superset.common.utils.query_cache_manager import QueryCacheManager
 
     cache = QueryCacheManager.get(key=totals_cache_key, region=CacheRegion.DATA)
@@ -208,6 +233,14 @@ def _inject_contribution_totals(
             f"Contribution totals not found in cache under {totals_cache_key}"
         )
     df = cache.df
+    if declares_window(query_obj) and not _is_window_totals_frame(df, query_obj):
+        # The prerequisite did not compute window totals -- e.g. a worker from
+        # before this protocol ran the window query as an ordinary grouped read,
+        # which may also be truncated. Fail rather than cache page shares of a
+        # wrong denominator under the page's window-declaring key.
+        raise SupersetException(
+            f"Window totals expected but not found under {totals_cache_key}"
+        )
     totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
     for post_processing in query_obj.post_processing or []:
         if post_processing.get("operation") == "contribution":
@@ -437,6 +470,7 @@ def execute_chart_query(
     guest_token: "GuestToken | None" = None,
     requires_totals: bool = False,
     is_totals_prerequisite: bool = False,
+    query_log_context: dict[str, Any] | None = None,
 ) -> None:
     """Execute a single chart-data query and cache it under its query_cache_key.
 
@@ -450,8 +484,12 @@ def execute_chart_query(
     """
     from superset.charts.data.form_data import set_query_context_form_data
 
-    with override_user(_resolve_user(user_id, guest_token), force=False):
+    with (
+        override_user(_resolve_user(user_id, guest_token), force=False),
+        override_query_log_context(query_log_context),
+    ):
         query_context = load_serialized_query(serialized_query)
+        validate_query_context_chart_type(query_context)
         # Re-establish ``g.form_data`` from the serialized payload. There is no
         # request context in the worker, and Jinja helpers (``filter_values``,
         # ``url_param``, ``get_filters``) resolve form data from ``g`` via
@@ -569,6 +607,11 @@ def submit_chart_data_query_tasks(
     # helper so it can't sit after a same-second change under the metastore's
     # ``changed_on`` precision (see floored_status_cursor).
     poll_cursor = floored_status_cursor()
+    query_log_context = (
+        get_query_log_context()
+        if current_app.config["QUERY_LOG_COMMENT_FUNC"]
+        else None
+    )
 
     queries = query_context.queries
     # Contribution queries normalize against a shared totals row. Identify the coupling
@@ -623,6 +666,7 @@ def submit_chart_data_query_tasks(
             guest_token,
             _needs_prerequisite_totals(index),
             **({"is_totals_prerequisite": True} if is_totals_prerequisite else {}),
+            **({"query_log_context": query_log_context} if query_log_context else {}),
             options=TaskOptions(
                 task_key=task_key,
                 task_name=_task_name(index),
