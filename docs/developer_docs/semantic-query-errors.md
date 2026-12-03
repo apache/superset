@@ -85,8 +85,8 @@ must adopt the new core contract to receive actionable validation messages.
 Deploy compatible core/host versions before adapters that import the new exception.
 Discovery methods are outside this execution contract. `get_compatible_dimensions`
 is inside it: the host calls it while mapping each chart query and refuses the
-chart's own use of fields missing from its answer. Dashboard filters on those
-fields are skipped and reported as rejected instead.
+chart's own use of fields missing from its answer. Dashboard filters and time
+ranges on those fields are skipped and reported as rejected instead.
 
 The host mapper converts invalid query selections and filter values rejected during
 its validation and translation steps into `QueryObjectValidationError`, so

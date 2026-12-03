@@ -46,9 +46,9 @@ assists people when migrating to a new version.
   chart that groups, orders or filters on a view dimension missing from that
   answer is refused (HTTP 400) instead of being passed to the provider; edit the
   chart. Dashboard filters and dashboard time ranges on such a dimension are
-  skipped for that chart and reported as rejected, so the chart renders with an
-  **Incompatible** filter indicator, as for dashboard filters on fields absent
-  from the view.
+  skipped for that chart and reported as rejected filters. Dashboard filters on
+  a dimension show an **Incompatible** indicator, as for dashboard filters on
+  fields absent from the view.
 
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row

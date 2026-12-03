@@ -199,7 +199,7 @@ orders or filters on a catalog dimension missing from that answer, so the
 chart's own predicates never silently disappear. Dashboard filters and a
 dashboard time range on such a dimension are skipped for that chart and
 reported as rejected, as are dashboard filters on fields absent from the
-catalog; the dashboard shows them as incompatible.
+catalog.
 
 Caller-supplied capability metadata cannot grant support. `catalog_selection`
 refuses unknown or ambiguous members, unsupported grains and native operands

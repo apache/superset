@@ -686,16 +686,20 @@ def _map_query_object(
                 "is not supported in this query."
             )
     all_dimensions = contextual_dimensions
-    # Bounds from a skipped dashboard time range are skipped with it; any
-    # other bounds on an excluded time column are the chart's own.
+    # Bounds resolved from a skipped dashboard time range are skipped with it;
+    # any other bounds on an excluded time column are the chart's own.
     if (
         filter_time_axis
         and filter_time_axis not in all_dimensions
-        and not any(
-            filter_.get("isExtra")
-            and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
-            and filter_["col"] == filter_time_axis
-            for filter_ in query_object.filter
+        and not (
+            filter_time_axis in skipped_filter_columns
+            and any(
+                filter_.get("isExtra")
+                and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
+                and filter_["col"] == filter_time_axis
+                and filter_.get("val") == query_object.time_range
+                for filter_ in query_object.filter
+            )
         )
         and any(
             bound is not None

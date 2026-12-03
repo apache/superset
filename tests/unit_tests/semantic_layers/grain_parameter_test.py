@@ -303,6 +303,24 @@ def test_models_publish_one_catalog_field_and_use_implicit_value_default() -> No
         # A skipped dashboard value filter on the time column does not make the
         # chart's own bounds dashboard-owned.
         [{"col": "event_time", "op": "IN", "val": [1], "isExtra": True}],
+        # A "No filter" dashboard range is not skipped, so it cannot own bounds.
+        [
+            {
+                "col": "event_time",
+                "op": "TEMPORAL_RANGE",
+                "val": "No filter",
+                "isExtra": True,
+            }
+        ],
+        # A dashboard range other than the one the bounds were resolved from.
+        [
+            {
+                "col": "event_time",
+                "op": "TEMPORAL_RANGE",
+                "val": "2025-01-01 : 2025-02-01",
+                "isExtra": True,
+            }
+        ],
     ],
 )
 def test_context_cannot_silently_drop_chart_time_bounds(
@@ -319,6 +337,7 @@ def test_context_cannot_silently_drop_chart_time_bounds(
                 columns=["category"],
                 metrics=[],
                 granularity="event_time",
+                time_range="2026-01-15 : 2026-02-01",
                 from_dttm=datetime(2026, 1, 15),
                 to_dttm=datetime(2026, 2, 1),
                 filters=filters,
@@ -340,6 +359,7 @@ def test_context_skips_dashboard_time_bounds() -> None:
             columns=["category"],
             metrics=[],
             granularity="event_time",
+            time_range="2026-01-15 : 2026-02-01",
             from_dttm=datetime(2026, 1, 15),
             to_dttm=datetime(2026, 2, 1),
             filters=[
