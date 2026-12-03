@@ -30,7 +30,7 @@ from sqlalchemy_utils import UUIDType
 from sqlalchemy_utils.types.json import JSONType
 
 from superset.extensions import encrypted_field_factory
-from superset.migrations.shared.utils import create_table, drop_table
+from superset.migrations.shared.utils import create_index, create_table, drop_table
 
 revision = "4c8f2a1d9b73"
 down_revision = "d8b11b8e1abb"
@@ -74,7 +74,7 @@ def upgrade() -> None:
             name="uq_extension_secret_scope",
         ),
     )
-    op.create_index("ix_extension_secrets_resource", "extension_secrets", ["resource"])
+    create_index("extension_secrets", "ix_extension_secrets_resource", ["resource"])
     create_table(
         "semantic_layer_drafts",
         sa.Column("uuid", UUIDType(binary=True), primary_key=True),
@@ -108,12 +108,12 @@ def upgrade() -> None:
         sa.Column("expires_on", sa.DateTime, nullable=False),
         *_audit_columns(),
     )
-    op.create_index(
-        "ix_semantic_layer_drafts_expires_on", "semantic_layer_drafts", ["expires_on"]
+    create_index(
+        "semantic_layer_drafts", "ix_semantic_layer_drafts_expires_on", ["expires_on"]
     )
-    op.create_index(
-        "ix_semantic_oauth2_attempts_expires_on",
+    create_index(
         "semantic_oauth2_attempts",
+        "ix_semantic_oauth2_attempts_expires_on",
         ["expires_on"],
     )
     with op.batch_alter_table("semantic_layers") as batch:
