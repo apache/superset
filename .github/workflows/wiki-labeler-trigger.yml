@@ -1,0 +1,37 @@
+name: "Wiki Labeler Trigger"
+
+# Starts wiki-labeler.yml for a pull request. GitHub blocks
+# `pull_request_target` on public repositories by default, and on
+# `pull_request` a fork's token is read-only, so the labeling itself runs in
+# wiki-labeler.yml through `workflow_run`, from the base branch with a
+# writable token.
+#
+# On `pull_request` GitHub runs the PR's own copy of this file, so nothing
+# here is trusted: the run only carries the event in its name, and
+# wiki-labeler.yml checks the PR number against the commit it ran for.
+# Renaming or deleting this file in a PR only means the PR never gets the
+# `check-hold-label` status, so it cannot merge.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+# wiki-labeler.yml reads the action and PR number back out of this name.
+run-name: "Wiki Labeler Trigger: ${{ github.event.action }} #${{ github.event.pull_request.number }}"
+
+# A cancelled run hands nothing on, and the newer one covers the PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  record-event:
+    runs-on: ubuntu-slim
+    steps:
+    - name: Hand the event to wiki-labeler.yml
+      env:
+        EVENT_ACTION: ${{ github.event.action }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: echo "wiki-labeler.yml picks up the ${EVENT_ACTION} event for PR ${PR_NUMBER}"
