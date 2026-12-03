@@ -24,7 +24,7 @@ provider SDK itself does not require pytest.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from itertools import count
 from typing import NoReturn, TypeAlias, TypeVar
 from unittest.mock import create_autospec, MagicMock
@@ -268,6 +268,7 @@ class SemanticProviderConformance:
         )
         if target is None:
             pytest.skip("grain: fixture selects no grained dimension")
+        assert target is not None  # pytest.skip raises; narrows for type checkers
         catalog: Dimension | None = next(
             (
                 dimension
@@ -367,25 +368,27 @@ class SemanticProviderConformance:
         )
         if target is None:
             pytest.skip("grain: fixture selects no grained temporal dimension")
+        assert target is not None  # pytest.skip raises; narrows for type checkers
         assert query.limit is None, "grained filter cases need an unlimited fixture"
         assert query.offset is None, "grained filter cases need an unpaged fixture"
         assert query.group_limit is None, (
             "grained filter cases need a grain fixture without a group limit"
         )
-        buckets: list[object] = expected.column(target.name).to_pylist()
-        starts: list[object] = sorted({value for value in buckets if value is not None})
+        # DATE and TIMESTAMP columns read back as date and datetime values.
+        buckets: list[date | None] = expected.column(target.name).to_pylist()
+        starts: list[date] = sorted({value for value in buckets if value is not None})
         if len(starts) < 2:
             pytest.skip("grained filter: grain fixture has fewer than two buckets")
-        first: object = starts[0]
+        first: date = starts[0]
         leaf: Filter
-        keep: set[object]
+        keep: set[date]
         if semantics == "range_raw":
             epsilon: timedelta = (
                 timedelta(days=1)
                 if pa.types.is_date(target.type)
                 else timedelta(microseconds=1)
             )
-            bound: object = starts[1] - epsilon  # type: ignore[operator]
+            bound: date = starts[1] - epsilon
             if bound == first:
                 pytest.skip("grained filter: the grain is the member's precision")
             leaf = Filter(

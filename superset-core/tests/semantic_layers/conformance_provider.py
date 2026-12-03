@@ -244,14 +244,15 @@ def _occurred_predicate(
         Operator.EQUALS,
         Operator.IN,
     }:
-        values: list[object] = (
+        raw: list[object] = (
             [expression.value]
             if expression.operator == Operator.EQUALS
-            else sorted(expression.value)  # type: ignore[arg-type]
+            else list(expression.value)  # type: ignore[arg-type]
         )
-        if not values or not all(isinstance(value, date) for value in values):
+        values: list[date] = sorted(value for value in raw if isinstance(value, date))
+        if not values or len(values) != len(raw):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
-        parameters.extend(value.isoformat() for value in values)  # type: ignore[attr-defined]
+        parameters.extend(value.isoformat() for value in values)
         placeholders: str = ", ".join("?" for _ in values)
         return f"substr(occurred, 1, 7) || '-01' IN ({placeholders})"
     raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
