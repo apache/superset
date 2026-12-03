@@ -17,7 +17,11 @@
 
 from typing import Optional
 
-from superset.connectors.sqla.models import RowLevelSecurityFilter
+from superset.connectors.sqla.models import (
+    RLSFilterTables,
+    RowLevelSecurityFilter,
+    SqlaTable,
+)
 from superset.daos.base import BaseDAO
 from superset.extensions import db
 
@@ -39,3 +43,31 @@ class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
         if rule_id is not None:
             query = query.filter(RowLevelSecurityFilter.id != rule_id)
         return not db.session.query(query.exists()).scalar()
+
+    @staticmethod
+    def get_tables(rule: RowLevelSecurityFilter) -> list[SqlaTable]:
+        """
+        Return every dataset bound to the RLS rule, including archived ones.
+
+        ``RowLevelSecurityFilter.tables`` is loaded through the soft-delete
+        visibility filter, so it omits archived datasets that are still bound
+        to the rule. Access checks on the rule must cover those datasets too,
+        since the rule applies to them again once they are restored.
+
+        :param rule: the RLS rule
+        :return: the datasets bound to the rule, archived or not
+        """
+        # avoid app-init regression: a module-top import of
+        # ``superset.models.helpers`` eagerly loads model classes that raise
+        # "App not initialized yet" outside an app context (PR #40573).
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
+
+        with skip_visibility_filter(db.session, SqlaTable):
+            return (
+                db.session.query(SqlaTable)
+                .join(RLSFilterTables, RLSFilterTables.c.table_id == SqlaTable.id)
+                .filter(RLSFilterTables.c.rls_filter_id == rule.id)
+                .all()
+            )

@@ -49,4 +49,4 @@ class DeleteRLSRuleCommand(BaseCommand):
         # Apply the same datasource access check as create/update: a caller may
         # only delete a rule if they can access every datasource it references.
         for rule in self._models:
-            raise_for_datasource_access(rule.tables)
+            raise_for_datasource_access(RLSDAO.get_tables(rule))
