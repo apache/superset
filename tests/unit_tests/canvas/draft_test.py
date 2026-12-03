@@ -1047,6 +1047,8 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
     def notes(cls: type[Widget], props: dict[str, Any], *, widget_id: str) -> list[str]:
         if props["metric"] == "broken":
             raise RuntimeError("boom")
+        if props["metric"] == "silent":
+            return None  # type: ignore[return-value]
         return [
             f"  Loads {props['metric']} in {widget_id}  ",
             "",
@@ -1059,7 +1061,8 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
     )
     definition = empty_definition()
     definition["nodes"] = {
-        name: {"widgetId": f"{name}-1"} for name in ("app", "plain", "broken", "gone")
+        name: {"widgetId": f"{name}-1"}
+        for name in ("app", "plain", "broken", "silent", "gone")
     }
     draft = drafts.CanvasDraft(
         token="t",  # noqa: S106
@@ -1072,6 +1075,9 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
             "app-1": StoredWidget("noted", 1, "App", {"metric": "cdn.example.org"}),
             "plain-1": StoredWidget("chart", 1, "Plain", {"metric": "avg"}),
             "broken-1": StoredWidget("noted", 1, "Broken", {"metric": "broken"}),
+            # A type that answers with something other than a list loses only
+            # its own notes.
+            "silent-1": StoredWidget("noted", 1, "Silent", {"metric": "silent"}),
             "gone-1": StoredWidget("missing", 1, "Gone", {}),
             # New and not placed any more, so the commit won't save it.
             "dropped-1": StoredWidget("noted", 1, "Dropped", {"metric": "a"}),

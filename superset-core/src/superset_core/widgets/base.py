@@ -269,7 +269,7 @@ class Widget:
         ``schema_version``: what
         the widget asks of the people who view it, such as loading code or
         data from another site. The host shows them read-only and caps their
-        number and length; they never block a save. None by default.
+        number and length; they never block a save. No notes by default.
         """
         return []
 

@@ -430,6 +430,8 @@ def save_notes(draft: CanvasDraft) -> list[dict[str, Any]]:
         try:
             props = current_props(widget, stored.props, stored.schema_version)
             notes = widget.save_notes(props, widget_id=widget_id)
+            if not isinstance(notes, (list, tuple)):
+                raise TypeError(f"save_notes gave {type(notes).__name__}, not a list")
         except Exception:  # pylint: disable=broad-except
             logger.exception("Widget type %s gave no save notes", stored.widget_type)
             continue
