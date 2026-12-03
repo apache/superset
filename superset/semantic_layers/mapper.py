@@ -278,7 +278,9 @@ def get_results(query_object: QueryObject) -> QueryResult:
     # Step 1: Translate the main query followed by any time-offset queries.
     try:
         _validate_query_object(query_object, metadata)
-        queries: list[SemanticQuery] = _map_query_object(query_object, metadata)
+        queries: list[SemanticQuery]
+        skipped_filter_columns: frozenset[str]
+        queries, skipped_filter_columns = _map_query_object(query_object, metadata)
     except SemanticQueryInputError as ex:
         raise QueryObjectValidationError(str(ex)) from ex
 
@@ -328,6 +330,7 @@ def get_results(query_object: QueryObject) -> QueryResult:
             duration,
             metadata,
             semantic_cache_status=SemanticCacheStatus.from_hits(cache_hits),
+            skipped_filter_columns=skipped_filter_columns,
         )
 
     # Get metric names from the main query
@@ -433,6 +436,7 @@ def get_results(query_object: QueryObject) -> QueryResult:
         duration,
         metadata,
         semantic_cache_status=SemanticCacheStatus.from_hits(cache_hits),
+        skipped_filter_columns=skipped_filter_columns,
     )
 
 
@@ -495,6 +499,7 @@ def map_semantic_result_to_query_result(
     metadata: _ViewMetadata | None = None,
     *,
     semantic_cache_status: SemanticCacheStatus = SemanticCacheStatus.MISS,
+    skipped_filter_columns: Collection[str] = (),
 ) -> QueryResult:
     """
     Convert a SemanticResult to a QueryResult.
@@ -503,6 +508,8 @@ def map_semantic_result_to_query_result(
     :param query_object: Original QueryObject (for passthrough attributes)
     :param duration: Time taken to execute the query
     :param metadata: Member snapshot used to validate and execute this query
+    :param skipped_filter_columns: Dashboard filter columns that the query's
+        metrics and dimensions cannot combine with, so they were not applied
     :return: QueryResult compatible with Superset's query interface
     """
     # Get the query string from requests (typically one or more SQL queries)
@@ -513,7 +520,7 @@ def map_semantic_result_to_query_result(
             f"-- {req.type}\n{req.definition}" for req in semantic_result.requests
         )
 
-    dimension_names: set[str] = {
+    applied_names: set[str] = {
         dimension.name
         for dimension in (
             metadata.dimensions
@@ -523,7 +530,7 @@ def map_semantic_result_to_query_result(
                 DiscoveryTarget.of(query_object.datasource),
             )
         )
-    }
+    } - set(skipped_filter_columns)
     filter_columns: list[Column] = [filter_["col"] for filter_ in query_object.filter]
 
     return QueryResult(
@@ -536,17 +543,18 @@ def map_semantic_result_to_query_result(
         # Template filters - not applicable to semantic layers
         # (semantic layers don't use Jinja templates)
         applied_template_filters=None,
-        # Dashboard (isExtra) filters on columns the view lacks are reported
-        # as rejected; chart-defined ones were refused during validation.
+        # Dashboard (isExtra) filters on columns the view lacks, or that the
+        # query's metrics cannot combine with, are reported as rejected;
+        # chart-defined ones were refused during validation and mapping.
         applied_filter_columns=[
             column
             for column in filter_columns
-            if isinstance(column, str) and column in dimension_names
+            if isinstance(column, str) and column in applied_names
         ],
         rejected_filter_columns=[
             column
             for column in filter_columns
-            if not isinstance(column, str) or column not in dimension_names
+            if not isinstance(column, str) or column not in applied_names
         ],
         # Status - always success if we got here
         # (errors would raise exceptions before reaching this point)
@@ -590,13 +598,17 @@ def map_query_object(query_object: ValidatedQueryObject) -> list[SemanticQuery]:
         query_object.datasource.implementation,
         DiscoveryTarget.of(query_object.datasource),
     )
-    return _map_query_object(query_object, metadata)
+    return _map_query_object(query_object, metadata)[0]
 
 
 def _map_query_object(
     query_object: ValidatedQueryObject, metadata: _ViewMetadata
-) -> list[SemanticQuery]:
-    """Use the same members for the main query and every time comparison."""
+) -> tuple[list[SemanticQuery], frozenset[str]]:
+    """Use the same members for the main query and every time comparison.
+
+    Also return the dashboard filter columns skipped because the provider says
+    the query's metrics and dimensions cannot combine with them.
+    """
     view_metrics: tuple[Metric, ...] = metadata.metrics
     view_dimensions: tuple[Dimension, ...] = metadata.dimensions
 
@@ -656,6 +668,9 @@ def _map_query_object(
             )
         )
     contextual_dimensions: dict[str, Dimension] = dimensions_by_name(view_dimensions)
+    # Dashboard (isExtra) filters the context excludes are skipped and reported,
+    # as for fields the view lacks; the chart's own predicates fail closed.
+    skipped_filter_columns: set[str] = set()
     filter_: ValidatedQueryObjectFilterClause
     for filter_ in query_object.filter:
         if (
@@ -663,14 +678,25 @@ def _map_query_object(
             and filter_["col"] not in contextual_dimensions
             and not _is_sent_no_op_time_range(filter_)
         ):
+            if filter_.get("isExtra"):
+                skipped_filter_columns.add(filter_["col"])
+                continue
             raise SemanticQueryInputError(
                 f"The filter dimension '{filter_['col']}' "
                 "is not supported in this query."
             )
     all_dimensions = contextual_dimensions
+    # Bounds from a skipped dashboard time range are skipped with it; any
+    # other bounds on an excluded time column are the chart's own.
     if (
         filter_time_axis
         and filter_time_axis not in all_dimensions
+        and not any(
+            filter_.get("isExtra")
+            and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
+            and filter_["col"] == filter_time_axis
+            for filter_ in query_object.filter
+        )
         and any(
             bound is not None
             for bound in (
@@ -748,7 +774,7 @@ def _map_query_object(
             )
         )
 
-    return queries
+    return queries, frozenset(skipped_filter_columns)
 
 
 def _get_filters_from_query_object(
@@ -1755,8 +1781,9 @@ def validate_filter_columns(
     """Refuse chart-defined predicates on metrics or on columns the view lacks.
 
     Dashboard (``isExtra``) filters on fields absent from the view are skipped
-    and reported. Catalog fields excluded by the current metric/dimension
-    context are refused later, so their predicates cannot silently disappear. A
+    and reported. Chart-defined filters on catalog fields excluded by the
+    current metric/dimension context are refused later, so their predicates
+    cannot silently disappear; dashboard ones are skipped and reported. A
     "No filter" time range constrains nothing, so missing columns are allowed;
     chart-defined metric filters remain unsupported.
     """

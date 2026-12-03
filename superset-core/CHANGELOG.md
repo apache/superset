@@ -70,9 +70,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   host and every provider together; per-grain catalog variants are not
   supported. The host now calls `get_compatible_dimensions` while mapping
   chart queries and refuses one that groups, orders or filters on a dimension
-  missing from the answer, dashboard filters included, so the hook is part of
-  the execution contract. Providers must require the first
-  `apache-superset-core` release after 0.2.0 (expected 0.3.0); until it is published, pin a git SHA instead.
+  missing from the answer, so the hook is part of the execution contract.
+  Dashboard filters and time ranges on such a dimension are skipped and
+  reported as rejected. Providers must require the first
+  `apache-superset-core` release after 0.2.0 (expected 0.3.0); until it is
+  published, pin a git SHA instead.
 - Range filter operators compare a member's raw value whatever grain the leaf
   carries, so a dashboard time range on a grain-only member keeps mid-period
   rows. Equality and membership on a grained leaf compare bucket labels (the

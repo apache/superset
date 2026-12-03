@@ -461,3 +461,120 @@ def test_metric_no_op_time_range_is_still_refused(
     assert response.status_code == 400, response.json
     assert METRIC_FILTER_ERROR in str(response.json)
     metric_view[1].get_table.assert_not_called()
+
+
+@pytest.fixture
+def narrowed_view(
+    metric_view: tuple[SemanticView, MagicMock],
+) -> tuple[SemanticView, MagicMock]:
+    """The catalog has region and order_date; the metric cannot combine with them."""
+    provider: MagicMock = metric_view[1]
+    category: Dimension = Dimension("category", "category", pa.string())
+    provider.get_dimensions.return_value = {
+        category,
+        Dimension("region", "region", pa.string()),
+        Dimension("order_date", "order_date", pa.timestamp("us")),
+    }
+    provider.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: {category}
+    )
+    return metric_view
+
+
+def _provider_filter_columns(provider: MagicMock) -> set[str]:
+    """Names of the dimensions the provider was asked to filter on."""
+    query: SemanticQuery = provider.get_table.call_args.args[0]
+    return {
+        leaf.column.name
+        for leaf in query.filters or set()
+        if isinstance(leaf, Filter) and leaf.column
+    }
+
+
+@pytest.mark.parametrize("column", ["region", "missing_column"])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_incompatible_dashboard_filter_is_skipped_and_reported(
+    client: FlaskClient,
+    full_api_access: None,
+    narrowed_view: tuple[SemanticView, MagicMock],
+    column: str,
+    mixed: bool,
+) -> None:
+    """A dashboard filter the metrics cannot combine with is skipped, not refused."""
+    filters: list[QueryObjectFilterClause] = [
+        {"col": column, "op": "IN", "val": ["EMEA"], "isExtra": True},
+    ]
+    if mixed:
+        filters.append({"col": "category", "op": "==", "val": "Books"})
+    response: TestResponse = client.post("/api/v1/chart/data", json=_request(filters))
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    result: dict[str, Any] = response.json["result"][0]
+    assert result["rejected_filter_columns"] == [column]
+    assert result["rejected_filters"][0]["column"] == column
+    assert result["applied_filters"] == ([{"column": "category"}] if mixed else [])
+    assert _provider_filter_columns(narrowed_view[1]) == (
+        {"category"} if mixed else set()
+    )
+
+
+def test_compatible_dashboard_filter_is_still_applied(
+    client: FlaskClient,
+    full_api_access: None,
+    narrowed_view: tuple[SemanticView, MagicMock],
+) -> None:
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [{"col": "category", "op": "IN", "val": ["Books"], "isExtra": True}]
+        ),
+    )
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    result: dict[str, Any] = response.json["result"][0]
+    assert result["applied_filters"] == [{"column": "category"}]
+    assert result["rejected_filter_columns"] == []
+    assert _provider_filter_columns(narrowed_view[1]) == {"category"}
+
+
+def test_incompatible_dashboard_time_range_is_skipped_and_reported(
+    client: FlaskClient,
+    full_api_access: None,
+    narrowed_view: tuple[SemanticView, MagicMock],
+) -> None:
+    """A dashboard time range on a time column the metrics cannot use is skipped."""
+    time_range: str = "2025-01-01 : 2025-02-01"
+    payload: dict[str, Any] = _request(
+        [{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "No filter"}]
+    )
+    payload["queries"][0]["time_range"] = time_range
+    payload["form_data"] = {"extra_form_data": {"time_range": time_range}}
+    response: TestResponse = client.post("/api/v1/chart/data", json=payload)
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    assert response.json["result"][0]["rejected_filter_columns"] == ["order_date"]
+    assert _provider_filter_columns(narrowed_view[1]) == set()
+
+
+@pytest.mark.parametrize(
+    "filter_",
+    [
+        {"col": "region", "op": "IN", "val": ["EMEA"]},
+        {
+            "col": "order_date",
+            "op": "TEMPORAL_RANGE",
+            "val": "2025-01-01 : 2025-02-01",
+        },
+    ],
+)
+def test_chart_filter_on_incompatible_dimension_is_still_refused(
+    client: FlaskClient,
+    full_api_access: None,
+    narrowed_view: tuple[SemanticView, MagicMock],
+    filter_: QueryObjectFilterClause,
+) -> None:
+    """The chart's own predicates fail closed rather than silently widening."""
+    response: TestResponse = client.post("/api/v1/chart/data", json=_request([filter_]))
+    assert response.status_code == 400, response.json
+    assert "not supported in this query" in str(response.json)
+    narrowed_view[1].get_table.assert_not_called()

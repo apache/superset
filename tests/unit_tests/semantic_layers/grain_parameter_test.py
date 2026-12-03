@@ -41,10 +41,13 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers import dimension_resolution as resolution
 from superset.semantic_layers.mapper import (
+    _map_query_object,
+    _ViewMetadata,
     map_query_object,
     SemanticQueryInputError,
     ValidatedQueryObject,
 )
+from superset.utils.core import QueryObjectFilterClause
 
 
 class GrainView(SemanticView):
@@ -293,7 +296,18 @@ def test_models_publish_one_catalog_field_and_use_implicit_value_default() -> No
         assert values.call_args.args[0] == DimensionSelection(dimension, Grains.DAY)
 
 
-def test_context_cannot_silently_drop_raw_time_bounds() -> None:
+@pytest.mark.parametrize(
+    "filters",
+    [
+        [],
+        # A skipped dashboard value filter on the time column does not make the
+        # chart's own bounds dashboard-owned.
+        [{"col": "event_time", "op": "IN", "val": [1], "isExtra": True}],
+    ],
+)
+def test_context_cannot_silently_drop_chart_time_bounds(
+    filters: list[QueryObjectFilterClause],
+) -> None:
     category: Dimension = Dimension("category", "category", pa.string())
     view: GrainView = GrainView(time_dimension())
     view.catalog = {category, time_dimension()}
@@ -307,8 +321,40 @@ def test_context_cannot_silently_drop_raw_time_bounds() -> None:
                 granularity="event_time",
                 from_dttm=datetime(2026, 1, 15),
                 to_dttm=datetime(2026, 2, 1),
+                filters=filters,
             )
         )
+
+
+def test_context_skips_dashboard_time_bounds() -> None:
+    """A dashboard range on an excluded time column is skipped with its bounds."""
+    category: Dimension = Dimension("category", "category", pa.string())
+    view: GrainView = GrainView(time_dimension())
+    view.catalog = {category, time_dimension()}
+    view.contextual = {category}
+    queries: list[SemanticQuery]
+    skipped: frozenset[str]
+    queries, skipped = _map_query_object(
+        ValidatedQueryObject(
+            datasource=datasource(view),
+            columns=["category"],
+            metrics=[],
+            granularity="event_time",
+            from_dttm=datetime(2026, 1, 15),
+            to_dttm=datetime(2026, 2, 1),
+            filters=[
+                {
+                    "col": "event_time",
+                    "op": "TEMPORAL_RANGE",
+                    "val": "2026-01-15 : 2026-02-01",
+                    "isExtra": True,
+                }
+            ],
+        ),
+        _ViewMetadata((), tuple(view.catalog)),
+    )
+    assert skipped == {"event_time"}
+    assert not queries[0].filters
 
 
 def test_explicit_raw_filter_bypasses_legacy_implicit_bucket() -> None:
@@ -326,7 +372,9 @@ def test_explicit_raw_filter_bypasses_legacy_implicit_bucket() -> None:
     } == {DimensionSelection(dimension)}
 
 
-def test_context_narrowing_never_silently_drops_a_dashboard_filter() -> None:
+@pytest.mark.parametrize("dashboard", [True, False])
+def test_context_narrowing_skips_only_dashboard_filters(dashboard: bool) -> None:
+    """Dashboard filters are skipped and reported; chart filters fail closed."""
     category: Dimension = Dimension("category", "category", pa.string())
     region: Dimension = Dimension("region", "region", pa.string())
     view: GrainView = GrainView(category)
@@ -336,10 +384,17 @@ def test_context_narrowing_never_silently_drops_a_dashboard_filter() -> None:
         datasource=datasource(view),
         columns=["category"],
         metrics=[],
-        filters=[{"col": "region", "op": "IN", "val": ["EMEA"], "isExtra": True}],
+        filters=[{"col": "region", "op": "IN", "val": ["EMEA"], "isExtra": dashboard}],
     )
-    with pytest.raises(SemanticQueryInputError, match="region.*not supported"):
-        map_query_object(query)
+    if not dashboard:
+        with pytest.raises(SemanticQueryInputError, match="region.*not supported"):
+            map_query_object(query)
+        return
+    queries: list[SemanticQuery]
+    skipped: frozenset[str]
+    queries, skipped = _map_query_object(query, _ViewMetadata((), tuple(view.catalog)))
+    assert skipped == {"region"}
+    assert not queries[0].filters
 
 
 @pytest.mark.parametrize("grain", ["1969-12-28T00:00:00Z/P1W", "", "nonsense"])
