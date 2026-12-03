@@ -68,6 +68,13 @@ import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { nanoid } from 'nanoid';
+// Written out rather than through `announceIfDeferred`: both save
+// handlers below settle editor state first, and the announce has to
+// come after that, so the order is worth keeping visible here.
+import {
+  announceDeferred,
+  read as readDeferredWrite,
+} from 'src/core/deferredWrites';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from './dashboardLayout';
 import {
   dashboardInfoChanged,
@@ -259,11 +266,20 @@ export function savePublished(
         published: isPublished,
       }),
     })
-      .then(() => {
+      .then((response: JsonObject) => {
         // Only update state if this is still the current dashboard
         // This prevents stale responses from affecting the UI after navigation
         const currentId = getState().dashboardInfo?.id;
         if (currentId === id) {
+          // Held, so the dashboard is still as published as it was. Saying
+          // otherwise would be wrong twice: the sentence, and a toggle moved
+          // to a state the server did not accept.
+          const deferred = readDeferredWrite(response);
+          if (deferred) {
+            dispatch(addSuccessToast(deferred.message));
+            announceDeferred(deferred);
+            return;
+          }
           dispatch(
             addSuccessToast(
               isPublished
@@ -571,6 +587,16 @@ export function saveDashboardRequest(
     };
 
     const onCopySuccess = (response: JsonObject): JsonObject => {
+      // Nothing was copied, so there is no new dashboard to go to. The
+      // optional chaining below keeps this from throwing, which is why it
+      // reads as a success: the redirect just builds `/dashboard/undefined/`.
+      const heldCopy = readDeferredWrite(response);
+      if (heldCopy) {
+        dispatch(saveDashboardFinished());
+        dispatch(addSuccessToast(heldCopy.message));
+        announceDeferred(heldCopy);
+        return response;
+      }
       const lastModifiedTime = (response.json as JsonObject).result
         ?.last_modified_time as number;
       if (lastModifiedTime) {
@@ -583,6 +609,25 @@ export function saveDashboardRequest(
     };
 
     const onUpdateSuccess = (response: JsonObject): JsonObject => {
+      // A write the server accepted without applying. The body carries no
+      // updated dashboard to sync local state from, and what viewers see is
+      // unchanged. `Response.ok` is true for a 202, so without this the
+      // success path below reads a `result` that is not there.
+      const deferred = readDeferredWrite(response);
+      if (deferred) {
+        dispatch(saveDashboardFinished());
+        // Held, not lost: whoever deferred the write has the work. Leaving
+        // the dashboard dirty invites a second save, which is a second held
+        // write for the same edit.
+        dispatch(setUnsavedChanges(false));
+        // The holder's own sentence. Only they know what happens next.
+        dispatch(addSuccessToast(deferred.message));
+        dispatch(setOverrideConfirm(undefined));
+        // Said last, once the state above is settled: a listener reads the
+        // store, so announcing mid-sequence publishes a half-applied state.
+        announceDeferred(deferred);
+        return response;
+      }
       const updatedDashboard = (response.json as JsonObject)
         .result as JsonObject;
       const lastModifiedTime = (response.json as JsonObject)
