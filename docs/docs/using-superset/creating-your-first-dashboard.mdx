@@ -721,7 +721,8 @@ allows auto-refresh with standard-only intervals and keeps any stored bounds. Sw
 `auto_refresh_allowed` defaults to `true`. Each bound is optional or `null`.
 A set bound is a positive whole number of seconds. When a policy is enabled or
 changed, active bounds must match configured standard intervals. Unchanged stored
-bounds survive interval-list changes, but positive frequencies must still be standard,
+bounds survive interval-list changes on the dashboard that stores them (not on a
+copy, see below), but positive frequencies must still be standard,
 within the bounds, and leave at least one permitted positive option. There is no
 separate numeric upper limit beyond the configured standard intervals for active
 new bounds. `refresh_frequency` is zero or a positive integer number of seconds.
@@ -740,13 +741,36 @@ refresh” under the stored policy always saves, even when other stored policy v
 are invalid. Other unchanged invalid settings appear as
 warnings in Properties and do not block unrelated saves. Warnings without a dedicated control direct
 editors to Advanced settings and show each validation message on its own line,
-with the policy key for field-specific problems. Copy creates a new dashboard and validates its
-refresh rules. If the copied policy matches the source's, its bounds need not themselves be
-standard intervals. When auto-refresh is allowed, the range must still include a standard
-interval, and any positive default must be a standard interval within that range. An outdated
-default must still be fixed before copying. Existing dashboard
+with the policy key for field-specific problems. Existing dashboard
 permissions apply. Successful policy changes create an existing audit-log row
 with actor, dashboard, timestamp, previous/new policy and write source.
+
+A copy is a new dashboard, so no copy exceeds the administrator's current limits:
+its policy and default refresh frequency are checked like a new dashboard's
+against the current interval list and minimum, including bounds and a default the
+source keeps from an earlier list. When only those limits are broken, **Save as**
+opens **Adjust refresh settings?**, which says why and lists each change that fits
+the copy within them, for example “Longest interval: 6 hours → 1 hour”. A shortest
+interval moves up and a longest interval moves down to the nearest allowed
+interval, and a default inside the dashboard's own bounds moves to the nearest
+allowed interval within the new bounds, the longer one first. **Adjust and copy**
+saves the copy with these changes; **Cancel** copies nothing. The source dashboard
+is not changed, and a copy that already fits saves without the question. A copy
+refused for another reason, for example a positive default under a policy that
+prohibits auto-refresh, shows the error. The copy API answers 422 with the errors,
+nothing is copied, and when only the administrator's limits are broken the
+response adds `refresh_policy_adjustments` (`field`, `old`, `new`, in seconds) and
+`adjusted_refresh_settings`; send that `auto_refresh_policy` and
+`refresh_frequency` in `json_metadata` to copy within the limits. The MCP
+`duplicate_dashboard` tool refuses with the errors and the changes, and points to
+**Save as**.
+
+Imports (v1 dashboard and assets bundles, through the UI, the API or
+`superset import-dashboards`, and legacy CLI imports) check each imported policy
+against the current interval list and minimum, whether the import creates a
+dashboard or overwrites one. A bundle carrying a bound the administrator removed
+is refused with the list message and nothing is imported; a dashboard it would
+have overwritten keeps its stored bound.
 
 Dashboard REST validation returns HTTP 422 with the existing `message` field map
 and an additional `errors` list containing `field`, `code`, and translated
