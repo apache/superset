@@ -910,3 +910,37 @@ test('createPaddedExtentFloorFormatter with no domain falls back to formatting a
   expect(formatter(noisy)).toBe(base.format(noisy));
   expect(typeof formatter('2009-01-01')).toBe('string');
 });
+
+test('forced boundary label on a padded extent tick is floored like the other ticks', () => {
+  // transformProps wraps the boundary formatter too: the live axis layout
+  // reports ECharts' padded extent as the boundary value, and with no time
+  // grain the smart_date boundary formatter would otherwise render '.943'.
+  const domainMin = Date.UTC(2000, 0, 1);
+  const domainMax = Date.UTC(2008, 0, 1);
+  const paddedMax = Date.UTC(2009, 0, 1) + 943;
+  const formatter = createSpacedXAxisFormatter(
+    createPaddedExtentFloorFormatter(
+      getXAxisFormatter(SMART_DATE_ID),
+      domainMin,
+      domainMax,
+    ),
+    domainMin,
+    domainMax,
+    800,
+    false,
+    createPaddedExtentFloorFormatter(
+      getBoundaryTimeFormatter(SMART_DATE_ID),
+      domainMin,
+      domainMax,
+    ),
+  );
+  formatter.getAxisLayout = () => ({
+    domainMin,
+    domainMax: paddedMax,
+    plotWidthPx: 800,
+    minLabelValue: domainMin,
+    maxLabelValue: paddedMax,
+  });
+  expect(formatter(domainMin)).toBe('2000');
+  expect(formatter(paddedMax)).toBe('2009');
+});
