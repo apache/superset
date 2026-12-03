@@ -262,7 +262,8 @@ export type SelectOptionsPagePromise = (
 export interface AsyncSelectProps extends BaseSelectProps {
   /**
    * Whether labels are matched exactly before creating a new option.
-   * Set to false when the backing resource treats labels case-insensitively.
+   * Set to false to treat labels that differ only by case as a match,
+   * e.g. to discourage near-duplicate names.
    * True by default.
    */
   caseSensitiveNewOptionMatching?: boolean;
