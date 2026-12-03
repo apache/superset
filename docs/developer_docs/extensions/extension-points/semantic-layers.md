@@ -432,9 +432,9 @@ Table pagination controls stay disabled until they explicitly opt in.
 ## Sorting by metrics on the chart
 
 On every semantic view, Explore's **Sort by** controls offer only the metrics
-already on the chart, and AG Grid Table's raw-mode **Ordering** offers only the
-selected columns (as the Table chart does). Asking a provider for an extra
-metric just to sort by it can change which rows come back, for example when the
+already on the chart, and the raw-mode **Ordering** of AG Grid Table and
+Handlebars offers only the selected columns (as the Table chart does). Asking a
+provider for an extra metric just to sort by it can change which rows come back, for example when the
 provider combines metrics with a full outer join. A saved chart whose Sort by
 names a metric no longer on the chart is not rewritten when it opens. Instead,
 the control shows an error until the author picks a metric on the chart or
