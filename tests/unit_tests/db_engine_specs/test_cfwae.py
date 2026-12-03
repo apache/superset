@@ -27,7 +27,7 @@ from superset.constants import TimeGrain
 from superset.db_engine_specs.cfwae import CloudflareWorkersAnalyticsEngineSpec
 from superset.exceptions import QueryObjectValidationError
 from superset.models.core import Database
-from superset.sql.parse import Table
+from superset.sql.parse import SQLStatement, Table
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 
 
@@ -61,6 +61,14 @@ def test_metric_labels_are_valid_wae_aliases() -> None:
     aliases = [compatible(label) for label in labels]
     assert all(re.fullmatch(r"[A-Za-z0-9_-]+", alias) for alias in aliases)
     assert len(set(aliases)) == len(labels)
+
+
+def test_sql_lab_limit_before_format_json() -> None:
+    """SQL Lab discovers the driver's SQLGlot plugin when adding a row limit."""
+    pytest.importorskip("sqlalchemy_cf_analytics_engine")
+    statement = SQLStatement("SELECT blob1 FROM api_requests FORMAT JSON", "cfwae")
+    statement.set_limit_value(2)
+    assert statement.format().endswith("LIMIT 2\nFORMAT JSON")
 
 
 @pytest.mark.parametrize(
