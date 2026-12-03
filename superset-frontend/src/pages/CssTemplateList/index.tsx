@@ -142,7 +142,7 @@ function CssTemplatesList({
   const handleBulkExport = (templatesToExport: TemplateObject[]) =>
     handleResourceExport(
       'css_template',
-      templatesToExport.map(({ id }) => id),
+      templatesToExport.flatMap(({ id }) => (id === undefined ? [] : [id])),
       () => {},
     ).catch(() =>
       addDangerToast(t('There was an issue exporting the selected templates')),
