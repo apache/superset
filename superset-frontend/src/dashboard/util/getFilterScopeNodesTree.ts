@@ -38,6 +38,7 @@ interface TraverseParams {
   components?: DashboardComponentMap;
   filterFields?: FilterField[];
   selectedChartId?: number;
+  visited?: Set<string>;
 }
 
 const FILTER_SCOPE_CONTAINER_TYPES: string[] = [TAB_TYPE, DASHBOARD_ROOT_TYPE];
@@ -47,10 +48,14 @@ function traverse({
   components = {},
   filterFields = [],
   selectedChartId,
+  visited = new Set(),
 }: TraverseParams): ScopeTreeNode | ScopeTreeNode[] | null {
-  if (!currentNode) {
+  // Skip components already walked so a layout whose children loop back
+  // on an ancestor can't recurse forever.
+  if (!currentNode || visited.has(currentNode.id)) {
     return null;
   }
+  visited.add(currentNode.id);
 
   const { type } = currentNode;
   if (CHART_TYPE === type && currentNode?.meta?.chartId) {
@@ -69,14 +74,19 @@ function traverse({
   let children: ScopeTreeNode[] = [];
   if (currentNode.children?.length) {
     currentNode.children.forEach(child => {
+      const childComponent = components[child];
+      if (!childComponent) {
+        return;
+      }
       const childNodeTree = traverse({
-        currentNode: components[child],
+        currentNode: childComponent,
         components,
         filterFields,
         selectedChartId,
+        visited,
       });
 
-      const childType = components[child].type;
+      const childType = childComponent.type;
       if (FILTER_SCOPE_CONTAINER_TYPES.includes(childType)) {
         if (childNodeTree && !Array.isArray(childNodeTree)) {
           children.push(childNodeTree);
