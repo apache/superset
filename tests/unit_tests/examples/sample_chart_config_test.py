@@ -117,7 +117,9 @@ def _issues_for_chart(path: Path, config: dict[str, Any]) -> list[str]:
             and "boys" in metric_labels
             and "girls" in metric_labels
         ):
-            issues.append("missing stack (Boys/Girls bar chart should use stack: Stack)")
+            issues.append(
+                "missing stack (Boys/Girls bar chart should use stack: Stack)"
+            )
 
     return issues
 
