@@ -1,0 +1,116 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+import re
+from datetime import datetime
+from unittest.mock import Mock
+
+import pytest
+from sqlalchemy import column, select
+
+from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.constants import TimeGrain
+from superset.db_engine_specs.cfwae import CloudflareWorkersAnalyticsEngineSpec
+from superset.exceptions import QueryObjectValidationError
+from superset.models.core import Database
+from superset.sql.parse import Table
+from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
+
+
+def test_dataset_count_metric() -> None:
+    """New datasets get WAE's native stored-row count."""
+    metrics = CloudflareWorkersAnalyticsEngineSpec.get_metrics(
+        Mock(), Mock(), Table("events")
+    )
+    assert metrics == [
+        {
+            "metric_name": "count",
+            "verbose_name": "COUNT()",
+            "metric_type": "count",
+            "expression": "COUNT()",
+        }
+    ]
+
+
+def test_existing_dataset_count_metric() -> None:
+    """Recognize the previous saved default and preserve other metric expressions."""
+    normalize = CloudflareWorkersAnalyticsEngineSpec.normalize_custom_sql_metric
+    assert normalize("COUNT(*)") == "COUNT()"
+    assert normalize("COUNT(DISTINCT blob1)") == "COUNT(DISTINCT blob1)"
+
+
+def test_metric_labels_are_valid_wae_aliases() -> None:
+    """Chart display names can contain spaces, punctuation, or non-ASCII text."""
+    compatible = CloudflareWorkersAnalyticsEngineSpec.make_label_compatible
+    assert compatible("requests-per_hour") == "requests-per_hour"
+    labels = ["Estimated requests", "Estimated_requests", "SUM(double1)", "Durée"]
+    aliases = [compatible(label) for label in labels]
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", alias) for alias in aliases)
+    assert len(set(aliases)) == len(labels)
+
+
+@pytest.mark.parametrize(
+    ("grain", "unit"), [(TimeGrain.HOUR, "HOUR"), (TimeGrain.DAY, "DAY")]
+)
+def test_timestamp_grouping(grain: TimeGrain, unit: str) -> None:
+    """Compile each supported Explore time grain."""
+    expression = CloudflareWorkersAnalyticsEngineSpec.get_timestamp_expr(
+        column("timestamp"), None, grain
+    )
+    assert str(expression) == f"toStartOfInterval(timestamp, INTERVAL '1' {unit})"
+
+
+@pytest.mark.parametrize(
+    ("column_type", "boundary", "expected"),
+    [
+        ("DATETIME", "2026-12-02T02:15:00", "toDateTime('2026-12-02 02:15:00')"),
+        ("DATETIME", "2026-12-01T21:15:00-05:00", "toDateTime('2026-12-02 02:15:00')"),
+        ("VARCHAR", "2026-12-02T02:15:00.5", None),
+    ],
+)
+def test_timestamp_filter(
+    column_type: str, boundary: str, expected: str | None
+) -> None:
+    """Convert native timestamps to UTC and leave other column types to Superset."""
+    assert_convert_dttm(
+        CloudflareWorkersAnalyticsEngineSpec,
+        column_type,
+        expected,
+        datetime.fromisoformat(boundary),
+    )
+
+
+def test_fractional_timestamp_filter() -> None:
+    """A boundary between seconds must not silently include a different event."""
+    with pytest.raises(QueryObjectValidationError, match="whole seconds"):
+        CloudflareWorkersAnalyticsEngineSpec.convert_dttm(
+            "DATETIME", datetime(2026, 12, 2, 0, 0, 0, 1)
+        )
+
+
+def test_timestamp_axis_alias() -> None:
+    """A time axis named timestamp must leave the raw column visible to WHERE."""
+    dataset = SqlaTable(
+        table_name="events",
+        database=Database(database_name="wae", sqlalchemy_uri="cfwae+httpx://"),
+        columns=[TableColumn(column_name="timestamp", type="DATETIME")],
+    )
+    bucket = dataset.db_engine_spec.get_timestamp_expr(
+        column("timestamp"), None, TimeGrain.DAY
+    ).label("timestamp")
+    dataset.rename_shadowing_aliases(select(bucket))
+    assert bucket.name != "timestamp"
