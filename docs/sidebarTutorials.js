@@ -54,6 +54,7 @@ const sidebars = {
             'guidelines/frontend-style-guidelines',
             'guidelines/frontend/component-style-guidelines',
             'guidelines/frontend/emotion-styling-guidelines',
+            'guidelines/frontend/list-view-search-and-filters',
           ],
         },
         {
@@ -86,6 +87,7 @@ const sidebars = {
             'extensions/extension-points/editors',
             'extensions/extension-points/chat',
             'extensions/extension-points/semantic-layers',
+            'extensions/extension-points/version-history',
           ],
         },
         'extensions/semantic-provider-transport',
