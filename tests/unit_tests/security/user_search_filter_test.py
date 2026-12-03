@@ -105,7 +105,7 @@ def test_user_search_filter_matches(
     session: Session, value: str, expected: list[str]
 ) -> None:
     """
-    UserSearchFilter matches username, first/last name, full name and email.
+    UserSearchFilter matches username, full name and email.
     """
     assert _search(session, value) == expected
 
@@ -139,11 +139,10 @@ def test_user_search_filter_blank_value_matches_everyone(
     session: Session, value: str
 ) -> None:
     """
-    A blank search term is a "contains nothing" match: every user qualifies.
+    A blank search term does not filter: every user qualifies.
 
     The frontend omits the filter entirely when the input is blank, so this
-    only matters for direct API callers, where it mirrors FAB's ``ct``
-    operator.
+    only matters for direct API callers.
     """
     assert _search(session, value) == [
         "00f09b2e-f4fb-48a3-80fc-53ccd9528021",
@@ -175,7 +174,7 @@ def test_user_search_filter_is_case_insensitive_on_postgres(session: Session) ->
     filter_ = UserSearchFilter("username", SQLAInterface(User))
     query = filter_.apply(session.query(User), "jane")
     sql = str(query.statement.compile(dialect=postgresql.dialect()))
-    assert sql.count(" ILIKE ") == 5
+    assert sql.count(" ILIKE ") == 3
     assert " LIKE " not in sql.replace(" ILIKE ", " ")
 
 
