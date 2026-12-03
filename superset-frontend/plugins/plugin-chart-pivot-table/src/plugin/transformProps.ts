@@ -251,33 +251,64 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       config.colorScheme !== ColorSchemeEnum.Green &&
       config.colorScheme !== ColorSchemeEnum.Red,
   );
-  // Conditional formatting colors the values the pivot renders -- the leaf
-  // cells *and* every subtotal cell -- so the reference distribution a color
-  // scale is built from has to be that same set of values, not the raw rows of
-  // the response. Feeding it raw rows makes the scale disagree with the cells:
-  // the additive path returns leaf rows only, so subtotal cells fall outside
-  // the scale's [min, max] and end up with no color at all even though they
-  // are the largest values in their column, while the GROUPING SETS path
-  // returns every rollup level, so the grand total inflates the domain and
-  // squashes the leaf cells. Either way colors stop tracking value order
-  // within a column. `data` already holds one frame per rollup level, so use
-  // those frames -- minus the levels that only feed the "Total" row/column,
-  // which TableRenderers never color formats.
+  // Conditional formatting colors the values the pivot draws as body cells --
+  // the leaf cells plus whichever subtotal cells are switched on -- so the
+  // color scale has to be built from that same set of values, not from the
+  // raw rows of the response. Feeding it raw rows makes the scale disagree
+  // with the cells: the additive path returns leaf rows only, so subtotal
+  // cells fall outside the scale's [min, max] and get no color at all (or
+  // clamp to full opacity under a bounded comparator), while the GROUPING SETS
+  // path also returns the rollup levels behind the "Total" row/column and the
+  // grand total, which inflate the domain and wash out the leaf cells.
   //
-  // The metric pseudo-dimension always occupies one axis, so it is the *other*
-  // axis that decides: a level whose prefix there is fully collapsed lands in
-  // the uncolored total row/column. A dimension list that is empty to begin
-  // with is itself the leaf level, so it still renders as value cells.
-  const displayRows = ensureIsArray(
+  // `data` holds one frame per rollup level, so keep exactly the levels that
+  // PivotData places in a colored body cell (`TableRenderers` never color
+  // formats the "Total" row/column or the grand-total corner):
+  //   - The metric pseudo-dimension is always on one axis. On that axis every
+  //     level's key carries the metric, so the full level is a body cell and
+  //     a shorter one (including the bare `[metric]` key) is a subtotal,
+  //     drawn only when that axis's subtotals are on.
+  //   - On the other axis, a fully collapsed key (`[]`) is the uncolored
+  //     Total row/column, the full level is a body cell, and anything in
+  //     between is a subtotal, drawn only when that axis's subtotals are on.
+  //   - When that other axis has no dimensions at all, `[]` is its only level,
+  //     so it is kept as the leaf.
+  // `groupby` is already display-oriented (transposePivot applied), so row
+  // levels pair with `rowSubTotals` and column levels with `colSubTotals`.
+  //
+  // The result-aggregation path is left as is: it passes a single leaf frame
+  // through and PivotData reduces every subtotal itself, so there is no
+  // per-level frame to draw those values from here.
+  const displayRowCount = ensureIsArray(
     transposePivot ? groupbyColumns : groupbyRows,
-  );
-  const displayColumns = ensureIsArray(
+  ).length;
+  const displayColumnCount = ensureIsArray(
     transposePivot ? groupbyRows : groupbyColumns,
-  );
+  ).length;
+  const metricsOnRows = metricsLayout === MetricsLayoutEnum.ROWS;
+  const isBodyLevel = (
+    depth: number,
+    fullDepth: number,
+    subtotalsShown: boolean,
+    carriesMetric: boolean,
+  ) => {
+    if (depth === fullDepth) return true;
+    if (depth === 0 && !carriesMetric) return false;
+    return subtotalsShown;
+  };
   const isColorFormattedLevel = ({ groupby }: QueryData) =>
-    metricsLayout === MetricsLayoutEnum.ROWS
-      ? groupby.columns.length > 0 || displayColumns.length === 0
-      : groupby.rows.length > 0 || displayRows.length === 0;
+    isBodyLevel(
+      groupby.rows.length,
+      displayRowCount,
+      Boolean(rowSubTotals),
+      metricsOnRows,
+    ) &&
+    isBodyLevel(
+      groupby.columns.length,
+      displayColumnCount,
+      Boolean(colSubTotals),
+      !metricsOnRows,
+    );
   const colorFormattedValues = data
     .filter(isColorFormattedLevel)
     .flatMap(({ data: levelData }) => levelData);

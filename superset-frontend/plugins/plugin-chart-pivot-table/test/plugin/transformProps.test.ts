@@ -654,9 +654,9 @@ test('conditional formatting scales over leaf cells only, not rollup totals', ()
 
 test('conditional formatting on the additive path uses the raw leaf query rows', () => {
   // Counterpart to the test above for the additive fast path. Its query returns
-  // the leaf rows only, so the domain is those rows verbatim -- deliberately not
-  // the synthesized leaf level, whose reduction would coerce values through
-  // `Number` and drop non-numeric ones.
+  // the leaf rows only and the rollup levels are synthesized on the client;
+  // with subtotals off, only the leaf level is drawn as colored cells, so the
+  // client-side totals must stay out of the domain.
   const additiveChartProps = new ChartProps<QueryFormData>({
     formData: {
       ...formData,
@@ -716,6 +716,121 @@ test('conditional formatting on the additive path uses the raw leaf query rows',
     transformProps(additiveChartProps).metricColorFormatters[0];
   // Scale spans the leaf cells (max 40), never the client-side grand total 100.
   expect(getColorFromValue(40)).toEqual('#ACE1C4FF');
+});
+
+/**
+ * The scale must span exactly the cells the renderer draws and colors. With
+ * region (A, B) on rows, deal size (S, L) on columns and leaves 1/2/4/8, the
+ * levels are:
+ *   - leaves: 1, 2, 4, 8
+ *   - per-size, region collapsed: S = 5, L = 10
+ *   - per-region, size collapsed: A = 3, B = 12
+ *   - grand total: 15
+ * The metric axis's collapsed level (`[metric]`) is a subtotal there, drawn
+ * only with that axis's subtotals on. The other axis's collapsed level is its
+ * uncolored "Total" row/column, and the grand total is never colored.
+ */
+const renderedRangeChartProps = (
+  overrides: Record<string, unknown>,
+  leafRows: Record<string, string | number>[] = [
+    { region: 'A', deal_size: 'S', v: 1 },
+    { region: 'A', deal_size: 'L', v: 2 },
+    { region: 'B', deal_size: 'S', v: 4 },
+    { region: 'B', deal_size: 'L', v: 8 },
+  ],
+) =>
+  new ChartProps<QueryFormData>({
+    formData: {
+      ...formData,
+      combineMetric: false,
+      transposePivot: false,
+      groupbyRows: ['region'],
+      groupbyColumns: ['deal_size'],
+      colTotals: true,
+      rowTotals: true,
+      rowSubTotals: false,
+      colSubTotals: false,
+      metrics: [
+        {
+          expressionType: 'SIMPLE',
+          aggregate: 'SUM',
+          column: { column_name: 'v' },
+          label: 'v',
+        },
+      ],
+      conditionalFormatting: [
+        { colorScheme: '#FF0000', column: 'v', operator: 'None' },
+      ],
+      ...overrides,
+    } as unknown as QueryFormData,
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: leafRows,
+        colnames: Object.keys(leafRows[0]),
+        coltypes: Object.keys(leafRows[0]).map(key => (key === 'v' ? 0 : 1)),
+      },
+    ],
+    hooks: { setDataMask },
+    filterState: { selectedFilters: {} },
+    datasource: { verboseMap: {}, columnFormats: {} },
+    theme: supersetTheme,
+  });
+
+test.each([
+  // Metrics on rows: the per-size level is the `[metric]` row subtotal.
+  [MetricsLayoutEnum.ROWS, false, false, 8],
+  [MetricsLayoutEnum.ROWS, true, false, 10],
+  // Column subtotals add nothing with a single column dimension: the only
+  // shorter column level is the uncolored Total column (3, 12).
+  [MetricsLayoutEnum.ROWS, false, true, 8],
+  [MetricsLayoutEnum.ROWS, true, true, 10],
+  // Metrics on columns: the per-region level is the `[metric]` column
+  // subtotal, and the per-size level is the uncolored Total row.
+  [MetricsLayoutEnum.COLUMNS, false, false, 8],
+  [MetricsLayoutEnum.COLUMNS, true, false, 8],
+  [MetricsLayoutEnum.COLUMNS, false, true, 12],
+  [MetricsLayoutEnum.COLUMNS, true, true, 12],
+])(
+  'color scale spans the rendered cells (metrics on %s, rowSubTotals=%s, colSubTotals=%s)',
+  (metricsLayout, rowSubTotals, colSubTotals, expectedMax) => {
+    const [{ getColorFromValue }] = transformProps(
+      renderedRangeChartProps({ metricsLayout, rowSubTotals, colSubTotals }),
+    ).metricColorFormatters;
+    // `Comparator.None` leaves values outside the scale's [min, max]
+    // uncolored and paints its max at full opacity.
+    expect(getColorFromValue(1)).toBeDefined();
+    expect(getColorFromValue(0.5)).toBeUndefined();
+    expect(getColorFromValue(expectedMax)).toEqual('#FF0000FF');
+    expect(getColorFromValue(expectedMax + 0.5)).toBeUndefined();
+  },
+);
+
+test('color scale includes intermediate row subtotals only when row subtotals are on', () => {
+  // Two row dimensions, so `region` is a real intermediate subtotal level:
+  // A = 1 + 2 = 3, B = 4 + 8 = 12. The S column total and the grand total
+  // (both 15) only feed the uncolored Total row and corner.
+  const props = (rowSubTotals: boolean) =>
+    renderedRangeChartProps(
+      {
+        metricsLayout: MetricsLayoutEnum.COLUMNS,
+        groupbyRows: ['region', 'city'],
+        rowSubTotals,
+      },
+      [
+        { region: 'A', city: 'A1', deal_size: 'S', v: 1 },
+        { region: 'A', city: 'A2', deal_size: 'S', v: 2 },
+        { region: 'B', city: 'B1', deal_size: 'S', v: 4 },
+        { region: 'B', city: 'B2', deal_size: 'S', v: 8 },
+      ],
+    );
+  const [off] = transformProps(props(false)).metricColorFormatters;
+  expect(off.getColorFromValue(8)).toEqual('#FF0000FF');
+  expect(off.getColorFromValue(12)).toBeUndefined();
+  const [on] = transformProps(props(true)).metricColorFormatters;
+  expect(on.getColorFromValue(12)).toEqual('#FF0000FF');
+  expect(on.getColorFromValue(15)).toBeUndefined();
 });
 
 test('result aggregation passes the leaf query data through as a single, unsynthesized level', () => {
