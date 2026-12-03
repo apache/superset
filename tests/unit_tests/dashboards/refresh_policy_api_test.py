@@ -2041,6 +2041,38 @@ def test_copy_fits_kept_settings_to_the_admin_limits(
     assert copy(client, dashboard, fitted).status_code == 200
 
 
+def test_copy_moves_a_shortest_interval_down_when_nothing_allowed_is_longer(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """With no allowed interval at or above a removed shortest interval, the
+    copy offers the closest one, below it, and lists the change."""
+    source = {
+        "auto_refresh_policy": {"minimum_refresh_interval": 86400},
+        "refresh_frequency": 86400,
+    }
+    dashboard = make_dashboard(source)
+    mocker.patch.dict(
+        current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": without(86400)}
+    )
+
+    response = copy(client, dashboard, {})
+    assert response.status_code == 422
+    assert response.json["refresh_policy_adjustments"] == [
+        {"field": MIN, "old": 86400, "new": 43200},
+        {"field": FREQ, "old": 86400, "new": 43200},
+    ]
+    fitted = response.json["adjusted_refresh_settings"]
+    assert fitted == {
+        "auto_refresh_policy": {"minimum_refresh_interval": 43200},
+        "refresh_frequency": 43200,
+    }
+    assert copy(client, dashboard, fitted).status_code == 200
+    assert stored(dashboard) == source
+
+
 @pytest.mark.parametrize(
     "source, sent",
     [

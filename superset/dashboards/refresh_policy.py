@@ -601,10 +601,12 @@ def fit_new_dashboard_refresh_settings(
     For a new dashboard whose refresh settings break only the administrator's
     limits (a bound or default refresh frequency that is no longer in the
     interval list or is under the administrator's minimum), the closest settings
-    within those limits: a shortest interval moves up, a longest interval moves
-    down, and a default inside the dashboard's own bounds moves to the nearest
-    allowed interval, longer first. ``None`` when nothing needs to change, the
-    feature flag is off, or the settings also break the dashboard's own rules.
+    within those limits. A bound moves to the nearest allowed interval: up for a
+    shortest interval and down for a longest one when such an interval exists,
+    otherwise to the closest one. A default inside the dashboard's own bounds
+    moves to the nearest allowed interval within the new bounds, longer first.
+    ``None`` when nothing needs to change, the feature flag is off, or the
+    settings also break the dashboard's own rules.
     """
     policy = metadata.get(POLICY_KEY)
     if (
