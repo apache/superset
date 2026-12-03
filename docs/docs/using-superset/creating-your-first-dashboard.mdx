@@ -805,5 +805,7 @@ it unchanged aren't checked; a boolean sent as a number counts as a change.
 Turning the flag back on reapplies the stored policy and validates it on the next
 save that changes the refresh settings, or on a copy. With the flag back on, a dashboard whose stored policy
 prohibits auto-refresh or is malformed while its default refresh frequency isn't 0
-can't be saved at all until the default is set to “Don't refresh”. No database migration is
-required.
+can't be saved at all until the default is set to “Don't refresh”, and one whose
+policy allows auto-refresh with a positive default below
+`SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` can't be saved until the default is
+“Don't refresh” or at least the minimum. No database migration is required.
