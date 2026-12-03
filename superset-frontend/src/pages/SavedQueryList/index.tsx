@@ -230,7 +230,7 @@ function SavedQueryList({
           placement="bottomRight"
           data-test="import-tooltip-test"
         >
-          <Icons.DownloadOutlined data-test="import-icon" iconSize="l" />
+          <Icons.Import data-test="import-icon" iconSize="l" />
         </Tooltip>
       ),
       buttonStyle: 'link',
