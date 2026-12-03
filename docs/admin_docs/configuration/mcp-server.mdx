@@ -1973,7 +1973,10 @@ explicit comparison filters for additional column constraints.
   also drop rows after query execution: it sets `truncated: true`, clears
   `total_rows` to `null`, and updates `summary` and `warnings` to identify the
   truncation and returned row count. `row_limit` still describes the query limit,
-  not the smaller response-size allowance.
+  not the smaller response-size allowance. The guard measures truncation metadata
+  as part of the size budget; when only metadata fits, it can return zero rows
+  with explicit truncation rather than a response-size error. Detailed row-limit
+  advice is in `_truncation_notes`, not repeated in `warnings`.
 
 Tool calls that fail return an error schema with an `error_type`. When response
 caching is enabled, these failed results are never cached, so a transient

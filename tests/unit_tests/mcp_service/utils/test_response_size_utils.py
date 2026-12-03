@@ -1275,13 +1275,8 @@ class TestTruncateQueryResult:
         assert result["row_count"] == len(result["rows"])
         assert result["row_count"] < 200
 
-    def test_single_oversized_row_is_kept_anyway(self) -> None:
-        """A single row that alone exceeds the limit is still returned.
-
-        ``truncate_query_result`` always keeps >=1 row when the original
-        list is non-empty; it is the caller's (middleware) job to reject
-        a still-oversized result rather than ship it silently.
-        """
+    def test_metadata_exceeding_limit_remains_for_caller_to_reject(self) -> None:
+        """The caller must reject a response when even empty-row metadata cannot fit."""
         response = {
             "status": "success",
             "rows": [{"col": "x" * 5000}] * 3,
@@ -1290,7 +1285,8 @@ class TestTruncateQueryResult:
         result, was_truncated, notes = truncate_query_result(response, 50)
         assert was_truncated is True
         assert isinstance(result, dict)
-        assert len(result["rows"]) == 1
+        assert result["rows"] == []
+        assert get_response_size_bytes(result) > 50
         assert notes
 
     @pytest.mark.parametrize("marker", ["", "\n[CSV truncated]"])
