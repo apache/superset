@@ -126,3 +126,14 @@ def test_link_lifetimes_read_naturally(
     """The stated lifetime has to match the link's real expiration, so a
     sub-hour TTL keeps its minutes."""
     assert humanize_ttl(seconds) == expected
+
+
+def test_a_failure_reason_cannot_inject_markup(app_context: None) -> None:
+    """A reason can quote the user's own SQL back at them -- a Jinja or parser
+    error message -- so it is no more trusted than the label beside it."""
+    body = email.build_failure_email(
+        "Sales", REQUESTED_AT, "<script>alert(1)</script> in your SQL"
+    )
+
+    assert "<script>" not in body
+    assert "&lt;script&gt;" in body
