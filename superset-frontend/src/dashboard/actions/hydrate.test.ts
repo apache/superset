@@ -605,7 +605,7 @@ test('a saved frequency the policy allows is kept', () => {
   ).toBe(300);
 });
 
-test('an old-shape bound is ignored when hydrating a standard frequency', () => {
+test('an old-shape bound turns auto-refresh off when hydrating', () => {
   expect(
     hydratedRefreshFrequency({
       refresh_frequency: 60,
@@ -613,7 +613,7 @@ test('an old-shape bound is ignored when hydrating a standard frequency', () => 
         minimum_refresh_interval: { value: 5, unit: 'minutes' },
       },
     }),
-  ).toBe(60);
+  ).toBe(0);
 });
 
 test('without a policy the saved frequency is kept, Custom values included', () => {
