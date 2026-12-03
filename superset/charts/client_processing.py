@@ -2396,7 +2396,7 @@ def table(
     return df
 
 
-post_processors = {
+post_processors: dict[str, Callable[..., pd.DataFrame]] = {
     "pivot_table_v2": pivot_table_v2,
     "table": table,
     # The AG Grid table plugin picks each column's formatter with the Table
