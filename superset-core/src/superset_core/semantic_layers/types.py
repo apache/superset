@@ -260,8 +260,10 @@ def catalog_selection(
 
     Bind grouping, ordering and ranking operands against the dimensions
     narrowed for the query's metrics (``get_compatible_dimensions``). Bind
-    filter operands against the full catalog: a time range stays valid on a
-    dimension whose grains the metrics narrow.
+    range filter operands (``>``, ``>=``, ``<``, ``<=``), which compare raw
+    values, against the full catalog: a time range stays valid on a dimension
+    whose grains the metrics narrow. Grained equality and membership operands
+    compare buckets, so bind them like grouping operands.
 
     Every refusal (unknown or ambiguous member, unsupported grain, native
     operand where native selection is not allowed) raises

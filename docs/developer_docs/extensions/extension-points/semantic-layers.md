@@ -154,6 +154,8 @@ Filter semantics:
   bucket's value is its period start, in the dimension's type, so they match a
   clicked bucket. On a native leaf they compare the native value.
 - A provider that cannot render a leaf with these semantics refuses it.
+- A provider that changes how it compares a leaf changes the result of an
+  unchanged query, so it must bump its `result_cache_version`.
 - Time-axis and series-limit ranges the host adds are half-open
   `[start, end)` datetime bounds, also for DATE members; other time-range
   filters on a DATE member carry `date` values.
@@ -176,10 +178,12 @@ defined.
 
 Providers bind every operand with `catalog_selection(selection, dimensions)`:
 
-- grouping, ordering and ranking operands against the dimensions narrowed for
-  the query's metrics (`get_compatible_dimensions`);
-- filter operands against the full catalog, so a time range stays valid on a
-  dimension whose grains the metrics narrow.
+- grouping, ordering and ranking operands, and grained equality and
+  membership filter operands (which compare buckets), against the dimensions
+  narrowed for the query's metrics (`get_compatible_dimensions`);
+- range filter operands (`>`, `>=`, `<`, `<=`), which compare raw values,
+  against the full catalog, so a time range stays valid on a dimension whose
+  grains the metrics narrow.
 
 Caller-supplied capability metadata cannot grant support. `catalog_selection`
 refuses unknown or ambiguous members, unsupported grains and native operands
@@ -187,7 +191,12 @@ where they are not allowed with `SemanticQueryRejectedError(INVALID_QUERY)`.
 Constructing a `DimensionSelection` outside the supplied dimension's envelope
 raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
 caller-widened grain, a forged native operand and a grain the metrics narrow
-out.
+out. From the `grain` fixture it also checks that a grained `>=` with a
+mid-bucket bound compares raw values and that grained `=` and `IN` on bucket
+starts keep exactly those buckets (a provider may instead refuse them with
+`UNSUPPORTED_QUERY`), and that declared defaults stay inside each
+dimension's grains, also when narrowed by metrics. The grain fixture's first
+bucket must hold rows after its start and before its last instant.
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`

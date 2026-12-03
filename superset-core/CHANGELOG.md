@@ -44,8 +44,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `SemanticResultCompletenessError` for providers that cannot guarantee a complete
   result. See the [result-completeness guide](../docs/developer_docs/semantic-result-completeness.md).
 - A provider conformance test kit in `superset_core.semantic_layers.testing`; install
-  `apache-superset-core[testing]` for its pytest dependency. It includes a check
-  that a provider refuses a caller-widened grain or native operand.
+  `apache-superset-core[testing]` for its pytest dependency. It includes checks
+  that a provider refuses a caller-widened grain or native operand, compares
+  grained ranges raw and grained equality by bucket, and declares grain
+  defaults inside its grains.
 - `SemanticLayer.prepare_view_configuration` normalizes explicit new-view
   submissions before validation and persistence. The default preserves the
   supplied configuration. Stored-view reads and import/export do not call it.
@@ -72,6 +74,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   `calendar:fiscal_year`) is reserved for named calendars and other bucket
   kinds and must not be emitted yet; `native` and `reject` are never grain
   representations.
+- A provider must bump its `result_cache_version` whenever the result of an
+  unchanged query changes meaning, for example when it changes how a filter
+  leaf is compared.
 
 - This pre-1.0 release contains breaking provider contract changes from 0.2.0:
   `SemanticLayer.from_configuration` requires keyword-only `cache_token`, `context`,
@@ -95,6 +100,29 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   cannot apply, or the user gets a server error.
 - The `sqlalchemy-utils` upper bound is raised to `<0.44`. Python, SQLAlchemy and
   the other runtime requirements are unchanged from 0.2.0.
+
+#### Migrating from per-grain dimension variants
+
+The 0.2.0 host chose a variant for omitted grouping grains, filters and column
+metadata with one preference: the raw variant (`grain=None`) first, then the
+finest known grain. Declare one `Dimension` per `name` instead:
+
+| 0.2.0 catalog shape | New declaration |
+| --- | --- |
+| One raw variant only | `grains=frozenset()`; keep the defaults `allows_default_grain=True`, `omitted_grain=NATIVE` and `ungrained_filter=NATIVE`. |
+| A raw variant plus grain variants G1…Gn | `grains={G1…Gn}`, `allows_default_grain=True`, `omitted_grain=NATIVE`, `ungrained_filter=NATIVE`. This matches the old preference, which picked the raw variant. |
+| Grain variants G1…Gn, no raw variant | `grains={G1…Gn}`, `allows_default_grain=False`, and set `omitted_grain` and `ungrained_filter` explicitly: the finest Gi keeps the old fallback, `REJECT` makes callers choose. The `NATIVE` defaults are invalid here and `Dimension` raises `ValueError`. Range filters still compare raw values. |
+| One provider ID per variant | One `id` per member; map the selected `grain` to your own native member when rendering. |
+| A `Dimension` variant used as a query, filter, order, group-limit or value operand | `DimensionSelection(dimension, grain)`, bound with `catalog_selection`; `grain=None` is the native value. |
+| Saved view configuration that lists per-grain IDs | Refuse it with re-selection guidance or convert it on read. If a member `name` changes meaning, bump `selection_identity_version`. |
+
+The conformance kit checks that every declared default stays inside the
+dimension's grains and that metric-narrowed dimensions never widen the catalog.
+
+This release keeps the `allows_default_grain=True` and `NATIVE` defaults so
+dimensions without grains need no change. Before general availability,
+`allows_default_grain`, `omitted_grain` and `ungrained_filter` will be required
+whenever a dimension declares `grains`; set them explicitly now.
 
 ## 0.2.0 (7.0 release line)
 

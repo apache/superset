@@ -24,8 +24,9 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Cube semantic views refuse explicit bucketed filters instead of comparing raw
-  timestamps. When a custom granularity shares its duration with a built-in grain
+- Cube semantic views refuse grained equality and membership filters, which
+  Cube cannot compare by bucket, instead of comparing raw timestamps; grained
+  range filters compare raw values. When a custom granularity shares its duration with a built-in grain
   (for example a fiscal year) or with another custom granularity, that duration
   is omitted from the dimension and logged, so charts saved on it are refused
   instead of silently switching between fiscal and calendar buckets.
