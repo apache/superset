@@ -118,7 +118,7 @@ from superset.constants import (
     SKIP_VISIBILITY_FILTER_CLASSES,
 )
 from superset.daos.chart import ChartDAO
-from superset.daos.datasource import DatasourceDAO
+from superset.daos.datasource import Datasource, DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
 from superset.dashboards.filters import DashboardAccessFilter
 from superset.datasource.api import column_values_response
@@ -915,19 +915,8 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         chart = db.session.query(Slice).filter(Slice.id == pk).one_or_none()
-        if chart is None or not self._can_read_matrixify_values(
-            chart, request.args.get("dashboard_id", type=int)
-        ):
+        if chart is None:
             return self.response_404()
-
-        try:
-            params = json.loads(chart.params or "{}")
-        except (TypeError, ValueError):
-            params = {}
-        if column_name not in get_matrixify_dimension_columns(params):
-            return self.response_400(
-                message=f"Column {column_name} is not a Matrixify axis of this chart"
-            )
 
         try:
             datasource = DatasourceDAO.get_datasource(
@@ -941,6 +930,20 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         ):
             return self.response_404()
 
+        if not self._can_read_matrixify_values(
+            chart, datasource, request.args.get("dashboard_id", type=int)
+        ):
+            return self.response_404()
+
+        try:
+            params = json.loads(chart.params or "{}")
+        except (TypeError, ValueError):
+            params = {}
+        if column_name not in get_matrixify_dimension_columns(params):
+            return self.response_400(
+                message=f"Column {column_name} is not a Matrixify axis of this chart"
+            )
+
         try:
             security_manager.raise_for_unsupported_guest_rls(datasource)
             return column_values_response(
@@ -950,21 +953,28 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
 
     @staticmethod
-    def _can_read_matrixify_values(chart: Slice, dashboard_id: Optional[int]) -> bool:
+    def _can_read_matrixify_values(
+        chart: Slice, datasource: Datasource, dashboard_id: Optional[int]
+    ) -> bool:
         """
-        Whether the current principal may read the chart's Matrixify values.
+        Whether the current principal may query this chart's data.
 
-        Mirrors what entitles a principal to the chart's data: regular chart
-        access (ownership, listed viewers, dataset access, or an embedded
-        guest token naming one of its dashboards), or, when the request is
-        bound to a dashboard the chart is on, the dashboard's own grant to
-        its listed viewers.
+        Mirrors the entitlements a chart-data request for the chart accepts:
+        access to its datasource, the chart-level promiscuous grant, the
+        dashboard-level promiscuous grant when the request is bound to a
+        dashboard the chart is on, or an embedded guest token naming one of
+        its dashboards. Owning or viewing the chart alone is not enough, as
+        it is not enough to load the chart's data.
         """
+        if security_manager.is_guest_user():
+            return security_manager.can_access_chart(chart)
         try:
-            security_manager.raise_for_access(chart=chart)
+            datasource.raise_for_access()
             return True
         except SupersetSecurityException:
             pass
+        if security_manager.has_promiscuous_chart_access(chart):
+            return True
         if dashboard_id is None:
             return False
         dashboard = (
@@ -976,6 +986,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             dashboard
             and chart in dashboard.slices
             and security_manager.has_promiscuous_dashboard_access(dashboard)
+            and security_manager.can_access_dashboard(dashboard)
         )
 
     @expose("/", methods=("POST",))

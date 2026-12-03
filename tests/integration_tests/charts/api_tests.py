@@ -1295,6 +1295,35 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_get_matrixify_values_owner_without_dataset_access(self):
+        """
+        Chart API: Test owning the chart does not stand in for dataset access
+        """
+        gamma = self.get_user("gamma")
+        chart = self.insert_chart(
+            "matrixify owned by gamma",
+            [gamma.id],
+            self.get_table(name="birth_names").id,
+            params=json.dumps(
+                {
+                    "matrixify_enable": True,
+                    "matrixify_mode_rows": "dimensions",
+                    "matrixify_dimension_rows": {
+                        "dimension": "gender",
+                        "values": ["boy", "girl"],
+                    },
+                }
+            ),
+        )
+        self.login(GAMMA_USERNAME)
+        uri = f"api/v1/chart/{chart.id}/matrixify_values/gender/"
+        rv = self.client.get(uri)
+        assert rv.status_code == 404
+
+        db.session.delete(chart)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_matrixify_values_with_dataset_access(self):
         """
         Chart API: Test a Gamma viewer with dataset access gets Matrixify values
