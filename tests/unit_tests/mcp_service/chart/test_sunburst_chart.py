@@ -85,6 +85,7 @@ from superset.mcp_service.chart.schemas import (
     MixedTimeseriesChartConfig,
     PieChartConfig,
     PivotTableChartConfig,
+    RadarChartConfig,
     SunburstChartConfig,
     SunburstNativeMetricColumn,
     TableChartConfig,
@@ -403,6 +404,7 @@ def _registered_query_role_matrix() -> list[ChartConfig]:
             y_axis=ColumnRef(name="segment"),
             metric=metric,
         ),
+        RadarChartConfig(metrics=[metric], groupby=[ColumnRef(name="region")]),
         *[
             XYChartConfig(
                 kind=kind,

@@ -164,6 +164,7 @@ export interface ControlPanelState {
   controls: ControlStateMapping;
   common: JsonObject;
   metadata?: JsonObject | null;
+  initialTimeRange?: string | null;
 }
 
 /**
@@ -228,6 +229,7 @@ export type InternalControlType =
   | 'HeaderGroupsControl'
   | 'HiddenControl'
   | 'JSEditorControl'
+  | 'LevelsControl'
   | 'SelectAsyncControl'
   | 'SelectControl'
   | 'SliderControl'
