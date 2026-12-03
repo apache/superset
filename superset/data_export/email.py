@@ -109,9 +109,15 @@ def build_failure_email(
     failed = __(
         'Your export of "%(label)s" could not be completed.', label=escape(label)
     )
-    advice = reason or __(
-        "An error occurred while generating the file. Please try again, or "
-        "contact your administrator if the problem persists."
+    # Escaped like the label: a reason can quote the user's own SQL back at
+    # them (a Jinja or parser error message), which is not trusted markup.
+    advice = (
+        escape(reason)
+        if reason
+        else __(
+            "An error occurred while generating the file. Please try again, or "
+            "contact your administrator if the problem persists."
+        )
     )
     return (
         '<html><body style="font-family:Arial,sans-serif;color:#333;">'
