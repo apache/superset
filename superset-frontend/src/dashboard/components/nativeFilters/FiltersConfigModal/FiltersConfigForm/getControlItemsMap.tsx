@@ -258,5 +258,15 @@ export default function getControlItemsMap({
   return {
     controlItems: mapControlItems,
     mainControlItems: mapMainControlItems,
+    // Reset mounted fields to plugin defaults, not saved selection-bearing values.
+    defaultControlValues: Object.fromEntries(
+      controlItems
+        .filter(
+          item =>
+            item?.config?.renderTrigger &&
+            (item.name in mapControlItems || item.name === 'operatorType'),
+        )
+        .map(item => [item.name, item.config.default]),
+    ),
   };
 }
