@@ -1110,3 +1110,30 @@ def test_grained_filter_refusal_codes(
     else:
         with pytest.raises(AssertionError, match="may only be refused"):
             check()
+
+
+@pytest.mark.parametrize("code", ["UNALIGNED_TIME_RANGE", "UNSUPPORTED_QUERY"])
+def test_range_raw_native_probe_may_be_refused(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+) -> None:
+    """A provider that groups natively may still compare ranges only by period.
+
+    Native grouping does not mean raw-precision ranges: a month-only metric can
+    group by its native member yet refuse a mid-month native range bound too.
+    """
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def refusing(query: SemanticQuery) -> SemanticResult:
+        if query.filters:
+            raise SemanticQueryRejectedError(code)
+        return get_table(query)
+
+    monkeypatch.setattr(semantic_view, "get_table", refusing)
+    SemanticProviderConformance().test_grained_filter_semantics(
+        "range_raw", semantic_view, semantic_query_cases
+    )
