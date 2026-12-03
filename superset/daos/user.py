@@ -35,10 +35,8 @@ logger = logging.getLogger(__name__)
 # * personal state: the user's own rows (favorites, SQL Lab tabs, ...) are
 #   deleted along with the user.
 # * audit: "who did this" references (``created_by``, ``changed_by``, logs,
-#   query history) are cleared. The row itself is kept.
-# * undecided: left to the existing behavior until the policy is agreed
-#   (``saved_query.user_id``: the ORM cascade on ``User.saved_queries``
-#   deletes a user's saved queries along with them).
+#   query history, the owner of a saved query) are cleared. The row itself is
+#   kept.
 #
 # Classified references are always handled in the application. A foreign key
 # that is not classified must declare ``ON DELETE CASCADE`` / ``SET NULL`` and
@@ -46,10 +44,11 @@ logger = logging.getLogger(__name__)
 # fails when a new foreign key to the user table has neither.
 PERSONAL_STATE = "personal_state"
 AUDIT = "audit"
-UNDECIDED = "undecided"
 
 _AUDIT_COLUMN_NAMES = frozenset({"created_by_fk", "changed_by_fk", "last_saved_by_fk"})
-_AUDIT_TABLE_COLUMNS = frozenset({("logs", "user_id"), ("query", "user_id")})
+_AUDIT_TABLE_COLUMNS = frozenset(
+    {("logs", "user_id"), ("query", "user_id"), ("saved_query", "user_id")}
+)
 _PERSONAL_STATE_TABLE_COLUMNS = frozenset(
     {
         ("favstar", "user_id"),
@@ -58,7 +57,6 @@ _PERSONAL_STATE_TABLE_COLUMNS = frozenset(
         ("user_favorite_tag", "user_id"),
     }
 )
-_UNDECIDED_TABLE_COLUMNS = frozenset({("saved_query", "user_id")})
 _SELF_REFERENCE_COLUMNS = ("created_by_fk", "changed_by_fk")
 
 
@@ -70,8 +68,6 @@ def classify_user_reference(table_name: str, column_name: str) -> str | None:
         return AUDIT
     if (table_name, column_name) in _PERSONAL_STATE_TABLE_COLUMNS:
         return PERSONAL_STATE
-    if (table_name, column_name) in _UNDECIDED_TABLE_COLUMNS:
-        return UNDECIDED
     return None
 
 
@@ -149,6 +145,10 @@ class UserDAO(BaseDAO[User]):
             elif kind == AUDIT:
                 cls._clear_user_reference(column, user.id)
         db.session.flush()
+        # The updates above bypass the ORM, so a relationship collection loaded
+        # earlier (e.g. ``user.saved_queries``) still holds the released rows,
+        # and its delete-orphan cascade would delete them along with the user.
+        db.session.expire(user)
 
     @staticmethod
     def _delete_user_rows(column: Column[Any], user_id: int) -> None:
