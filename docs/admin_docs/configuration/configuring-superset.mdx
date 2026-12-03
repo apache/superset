@@ -113,7 +113,9 @@ Chart CSV/XLSX/JSON downloads bypass this memory budget, but retain their query
 row limits. SQL Lab CSV downloads also bypass the budget when the query is safe
 to re-execute. An eligible memory-truncated read-only query is rerun rather than
 using its incomplete stored result. When SQL Lab has no configured query row
-limit, exports preserve every row allowed by a user-written SQL `LIMIT`.
+limit (including `SQL_MAX_ROW = 0` with no API `queryLimit`), on-screen results
+and exports preserve every row allowed by a user-written SQL `LIMIT`. No extra
+probe row is added or removed in that case.
 SQL Lab uses only stored rows for the following scripts, so their downloads
 may remain memory-capped:
 

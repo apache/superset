@@ -2907,3 +2907,44 @@ def test_sync_payload_limit_stop_response_matches_recorded_outcome(
         assert query.results_key is None
         backend.delete.assert_called_once_with(key)
     engine.dispose()
+
+
+@pytest.mark.parametrize("app", [{"SQL_MAX_ROW": 0}], indirect=True)
+@pytest.mark.parametrize("truncated", [False, True])
+def test_execute_query_preserves_rows_with_zero_query_limit(
+    mocker: MockerFixture, truncated: bool
+) -> None:
+    """A disabled API row cap must neither fetch one row nor empty the result."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sql_lab import apply_limit
+    from superset.sqllab.limiting_factor import LimitingFactor
+    from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+
+    query = MagicMock()
+    query.select_as_cta_used = False
+    query.executed_sql = "SELECT n FROM t LIMIT 4"
+    spec = query.database.db_engine_spec
+    spec.get_limit_from_sql.return_value = 4
+    context = MagicMock(query=query, database=query.database)
+    context.limit = SqlJsonExecutionContext._get_limit_param({})
+    ExecuteSqlCommand._set_query_limit(
+        MagicMock(_execution_context=context), query.executed_sql
+    )
+    assert query.limit == 0
+    assert query.limiting_factor == LimitingFactor.DROPDOWN
+    statement = SQLStatement(query.executed_sql, "bigquery")
+    apply_limit(query, statement)
+    assert statement.get_limit_value() == 4
+    rows = [(1,), (2,), (3,), (4,)]
+    spec.fetch_data.return_value = FetchedRows(rows, truncated=truncated)
+    mocker.patch("superset.sql_lab.db.session.refresh")
+    result_set = mocker.patch("superset.sql_lab.SupersetResultSet")
+    cursor = MagicMock()
+
+    execute_query(query, cursor=cursor, log_params={})
+
+    assert list(result_set.call_args.args[0]) == rows
+    spec.fetch_data.assert_called_once_with(cursor, None)
+    assert query.limiting_factor == (
+        LimitingFactor.MEMORY if truncated else LimitingFactor.NOT_LIMITED
+    )

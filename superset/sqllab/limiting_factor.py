@@ -29,7 +29,7 @@ class LimitingFactor(StrEnum):
 
 
 # Limiting factors whose executed SQL can carry the ``limit + 1`` probe row.
-# Exports drop that row only when the query has a configured limit.
+# Exports drop that row only when the query has a non-zero configured limit.
 PADDED_LIMIT_FACTORS = frozenset(
     {
         LimitingFactor.QUERY,
@@ -38,3 +38,18 @@ PADDED_LIMIT_FACTORS = frozenset(
         LimitingFactor.MEMORY,
     }
 )
+
+
+def get_export_row_limit(
+    sql_limit: int | None,
+    query_limit: int | None,
+    limiting_factor: str | None,
+) -> int | None:
+    """Remove the probe row only when a non-zero query limit added one."""
+    if (
+        sql_limit is not None
+        and query_limit
+        and limiting_factor in PADDED_LIMIT_FACTORS
+    ):
+        return sql_limit - 1
+    return sql_limit

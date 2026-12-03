@@ -385,9 +385,9 @@ def _execute_query(
                     query.id,
                     str(query.to_dict()),
                 )
-                increased_limit = None if query.limit is None else query.limit + 1
+                increased_limit = query.limit + 1 if query.limit else None
                 data = db_engine_spec.fetch_data(cursor, increased_limit)
-                if query.limit is not None and (
+                if query.limit and (
                     len(data) > query.limit
                     or (
                         len(data) == query.limit

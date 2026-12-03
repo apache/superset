@@ -1231,3 +1231,33 @@ def test_streaming_export_reruns_non_bigquery_metadata_and_kql_reads(
     )
     buffered.assert_not_called()
     mock_query.database.get_df.assert_not_called()
+
+
+@pytest.mark.parametrize("app", [{"SQL_MAX_ROW": 0}], indirect=True)
+@pytest.mark.parametrize(
+    "limiting_factor", [LimitingFactor.DROPDOWN, LimitingFactor.MEMORY]
+)
+def test_streaming_export_preserves_rows_with_zero_query_limit(
+    mocker: MockerFixture, mock_query: MagicMock, limiting_factor: LimitingFactor
+) -> None:
+    """A user LIMIT without a configured row cap has no probe to subtract."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+
+    mock_query.select_sql = None
+    mock_query.executed_sql = "SELECT n FROM t LIMIT 4"
+    mock_query.database.db_engine_spec.engine = "bigquery"
+    mock_query.database.db_engine_spec.get_limit_from_sql.return_value = 4
+    context = MagicMock(query=mock_query, database=mock_query.database)
+    context.limit = SqlJsonExecutionContext._get_limit_param({})
+    ExecuteSqlCommand._set_query_limit(
+        MagicMock(_execution_context=context), mock_query.executed_sql
+    )
+    assert mock_query.limit == 0
+    assert mock_query.limiting_factor == LimitingFactor.DROPDOWN
+    mock_query.limiting_factor = limiting_factor
+    _setup_sqllab_mocks(mocker, mock_query)
+    command = StreamingSqlResultExportCommand("client_id")
+    command.validate()
+
+    assert command._get_row_limit() == 4

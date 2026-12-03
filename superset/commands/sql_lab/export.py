@@ -30,7 +30,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.parse import SQLScript
-from superset.sqllab.limiting_factor import LimitingFactor, PADDED_LIMIT_FACTORS
+from superset.sqllab.limiting_factor import get_export_row_limit, LimitingFactor
 from superset.sqllab.utils import is_export_sql_read_only, validate_export_sql
 from superset.utils import core as utils, csv
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
@@ -149,13 +149,9 @@ class SqlResultExportCommand(BaseCommand):
                 script = SQLScript(sql, self._query.database.db_engine_spec.engine)
                 # when a query has multiple statements only the last one returns data
                 limit = script.statements[-1].get_limit_value()
-            if (
-                limit is not None
-                and self._query.limit is not None
-                and self._query.limiting_factor in PADDED_LIMIT_FACTORS
-            ):
-                # remove extra row from `increased_limit`
-                limit -= 1
+            limit = get_export_row_limit(
+                limit, self._query.limit, self._query.limiting_factor
+            )
             # A download is not rendered, so skip engine memory caps.
             with fetch_memory_cap_disabled():
                 df = self._query.database.get_df(

@@ -574,3 +574,40 @@ def test_csv_export_read_only_opaque_blocks_require_stored_results(
             command._get_sql_and_database()
     query.database.get_df.assert_not_called()
     query.database.get_sqla_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("app", [{"SQL_MAX_ROW": 0}], indirect=True)
+@pytest.mark.parametrize(
+    "limiting_factor", [LimitingFactor.DROPDOWN, LimitingFactor.MEMORY]
+)
+def test_csv_export_preserves_rows_with_zero_query_limit(
+    mocker: MockerFixture, limiting_factor: LimitingFactor
+) -> None:
+    """An omitted API queryLimit with SQL_MAX_ROW=0 must not cost an export row."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+
+    mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    mocker.patch.dict("superset.commands.sql_lab.export.app.config", {"CSV_EXPORT": {}})
+    query = MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT n FROM t LIMIT 4"
+    query.database.db_engine_spec.engine = "bigquery"
+    query.database.db_engine_spec.get_limit_from_sql.return_value = 4
+    context = MagicMock(query=query, database=query.database)
+    context.limit = SqlJsonExecutionContext._get_limit_param({})
+    ExecuteSqlCommand._set_query_limit(
+        MagicMock(_execution_context=context), query.executed_sql
+    )
+    assert query.limit == 0
+    assert query.limiting_factor == LimitingFactor.DROPDOWN
+    query.limiting_factor = limiting_factor
+    query.database.get_df.return_value = pd.DataFrame({"n": [1, 2, 3, 4]})
+    mock_db = mocker.patch("superset.commands.sql_lab.export.db")
+    query_result = mock_db.session.query.return_value.filter_by.return_value
+    query_result.one_or_none.return_value = query
+
+    result = SqlResultExportCommand("client_id").run()
+
+    assert result["count"] == 4
+    assert result["data"] == b"n\n1\n2\n3\n4\n"

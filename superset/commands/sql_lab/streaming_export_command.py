@@ -32,7 +32,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.parse import SQLScript
-from superset.sqllab.limiting_factor import PADDED_LIMIT_FACTORS
+from superset.sqllab.limiting_factor import get_export_row_limit
 from superset.sqllab.utils import is_export_sql_read_only, validate_export_sql
 
 
@@ -156,13 +156,4 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             # when a query has multiple statements only the last one returns data
             limit = script.statements[-1].get_limit_value()
 
-        # Adjust limit based on limiting factor
-        if (
-            limit is not None
-            and self._query.limit is not None
-            and limiting_factor in PADDED_LIMIT_FACTORS
-        ):
-            # remove extra row from `increased_limit`
-            limit -= 1
-
-        return limit
+        return get_export_row_limit(limit, self._query.limit, limiting_factor)
