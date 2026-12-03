@@ -146,22 +146,25 @@ def _check_regenerated_blocks(
     Reject blocks that re-parse into more mutating statements than validated.
 
     :raises SupersetDMLNotAllowedException: if the blocks hold more mutating
-        statements than ``validated_mutation_count``, or if a block cannot be
-        re-parsed and ``tolerate_parse_errors`` is false
+        statements than ``validated_mutation_count``
+    :raises SupersetParseError: if a block cannot be re-parsed and
+        ``tolerate_parse_errors`` is false (fail closed, surfaced as the parse
+        error it is)
     """
     regenerated_mutation_count = 0
     for block in blocks:
         try:
             reparsed = SQLScript(block, engine=engine)
-        except SupersetParseError as ex:
+        except SupersetParseError:
             if tolerate_parse_errors:
                 # Mirror `_has_executable_statements`: the engine is the
                 # authority on operator mutator output.
                 continue
             # Otherwise the block was regenerated from an already parsed
             # script, so a re-parse failure means the executed text cannot be
-            # verified against the gate; fail closed.
-            raise SupersetDMLNotAllowedException() from ex
+            # verified against the gate; fail closed. Surface it as the parse
+            # error it is, rather than a misleading "DML not allowed".
+            raise
         regenerated_mutation_count += reparsed.mutation_count()
     if regenerated_mutation_count > validated_mutation_count:
         raise SupersetDMLNotAllowedException()
@@ -171,6 +174,7 @@ def build_statement_blocks(
     parsed_script: SQLScript,
     db_engine_spec: type[BaseEngineSpec],
     database: Database,
+    validated_mutation_count: int | None = None,
 ) -> tuple[SQLScript, list[str]]:
     """
     Build the SQL blocks to execute from a parsed script, applying
@@ -186,21 +190,31 @@ def build_statement_blocks(
 
     Returns the (possibly re-parsed) script and the blocks to execute.
 
+    :param validated_mutation_count: how many mutating statements the up-front
+        gate actually validated. The async path parses this function's
+        ``parsed_script`` from text it already regenerated with ``format()``,
+        so a statement that regeneration surfaced is already in
+        ``parsed_script`` and recomputing the baseline here would miss it.
+        Callers that ran the gate on the pre-regeneration script pass the count
+        it saw so the re-check compares against that honest baseline; when
+        ``None`` the baseline is taken from ``parsed_script`` (the caller parsed
+        it straight from the rendered query, with no regeneration in between).
     :raises SupersetErrorException: if the mutator strips the query down to
         nothing executable (e.g. only comments/whitespace)
     :raises SupersetDMLNotAllowedException: if regenerating the parsed script
         into the text that will actually be executed introduces a mutating
         statement that the up-front statement-type gate never saw, while the
-        database does not allow DML, or if a regenerated block cannot be
-        re-parsed for that check
+        database does not allow DML
+    :raises SupersetParseError: if a regenerated block cannot be re-parsed for
+        that check (fail closed)
     """
-    # The caller's statement-type gate validated `parsed_script`, but the engine
-    # executes the regenerated blocks built below. Record how many statements
-    # were validated as mutating (an approved CTAS legitimately has one) so the
-    # re-check only rejects regeneration that *adds* a mutating statement.
-    validated_mutation_count = (
-        0 if database.allow_dml else parsed_script.mutation_count()
-    )
+    # The caller's statement-type gate validated the pre-regeneration script,
+    # but the engine executes the regenerated blocks built below. Record how
+    # many statements were validated as mutating (an approved CTAS legitimately
+    # has one) so the re-check only rejects regeneration that *adds* a mutating
+    # statement.
+    if validated_mutation_count is None:
+        validated_mutation_count = parsed_script.mutation_count()
 
     blocks: list[str]
     # Only this branch embeds raw `SQL_QUERY_MUTATOR` output in the blocks
@@ -693,6 +707,13 @@ class SQLExecutor:
             has_mutation = transformed_script.has_mutation()
             final_sql = transformed_script.format()
 
+            # 3b. Re-check the regenerated text that is actually executed. This
+            # path runs the regenerated statements directly, without going
+            # through `build_statement_blocks`, so apply the same executed-text
+            # re-check here: regenerating a validated statement can surface a
+            # mutating statement the gate never saw.
+            self._reject_added_mutations(transformed_script, final_sql)
+
             # DRY RUN: Return transformed SQL without execution
             if opts.dry_run:
                 return self._dry_run_result(
@@ -875,6 +896,12 @@ class SQLExecutor:
 
         # 3. Get mutation status and format SQL
         has_mutation = transformed_script.has_mutation()
+        # How many mutating statements the gate above validated. The worker
+        # re-parses `final_sql` (the regenerated text), so a statement that
+        # `format()` surfaces would already be in its baseline and sail
+        # through. Carry the gate's count onto the task so the worker's
+        # executed-text re-check compares against what was actually validated.
+        validated_mutation_count = transformed_script.mutation_count()
         final_sql = transformed_script.format()
 
         # DRY RUN: Return transformed SQL as completed async handle
@@ -914,7 +941,7 @@ class SQLExecutor:
         )
 
         # 6. Submit to Celery
-        self._submit_query_to_celery(query, final_sql)
+        self._submit_query_to_celery(query, final_sql, validated_mutation_count)
 
         # 7. Create and return handle with bound methods
         return self._create_async_handle(query.id)
@@ -987,6 +1014,40 @@ class SQLExecutor:
             self._apply_limit_to_script(transformed_script, opts)
 
         return original_script, transformed_script, catalog, schema, table_schemas
+
+    def _reject_added_mutations(
+        self, transformed_script: SQLScript, final_sql: str
+    ) -> None:
+        """
+        Re-check the regenerated text this path executes against the gate.
+
+        The sync ``execute`` path runs the regenerated SQL (``final_sql``)
+        directly rather than through ``build_statement_blocks``, so mirror that
+        function's executed-text re-check here: regenerating a validated
+        statement can turn it into text that re-parses into extra statements
+        (e.g. a collapsed doubled quote re-opening a literal). No-op when the
+        database allows DML.
+
+        The SQL mutator is applied once, at execution time, so it is not
+        re-invoked here; the check runs on the regenerated text. ``final_sql``
+        is the whole regenerated script, so re-parsing it is equivalent to
+        re-parsing the per-statement blocks the engine runs.
+
+        :param transformed_script: the gate-validated script, before regeneration
+        :param final_sql: the regenerated text that will be executed
+        :raises SupersetDMLNotAllowedException: if the regenerated text holds
+            more mutating statements than the gate validated
+        :raises SupersetParseError: if the regenerated text cannot be re-parsed
+            (fail closed, surfaced as the parse error it is)
+        """
+        if self.database.allow_dml:
+            return
+        _check_regenerated_blocks(
+            [final_sql],
+            self.database.db_engine_spec.engine,
+            transformed_script.mutation_count(),
+            tolerate_parse_errors=False,
+        )
 
     def _check_security(
         self,
@@ -1780,12 +1841,16 @@ class SQLExecutor:
         self,
         query: Any,
         rendered_sql: str,
+        validated_mutation_count: int | None = None,
     ) -> None:
         """
         Submit query to Celery for async execution.
 
         :param query: Query model instance
         :param rendered_sql: Rendered SQL to execute
+        :param validated_mutation_count: the gate's pre-regeneration baseline,
+            carried to the worker for the executed-text re-check (see
+            ``execute_async`` and ``build_statement_blocks``)
         :raises: Re-raises any exception after marking query as failed
         """
         from superset.sql.execution.celery_task import execute_sql_task
@@ -1798,6 +1863,7 @@ class SQLExecutor:
                 rendered_sql,
                 username=get_username(),
                 start_time=now_as_float(),
+                validated_mutation_count=validated_mutation_count,
             )
             task.forget()  # Don't track task result in Celery backend
         except Exception as ex:
