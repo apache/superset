@@ -114,8 +114,10 @@ def test_bulk_delete_forbidden_without_access_to_archived_dataset(
     assert _rule_exists(rule_ids["rule"])
 
 
+@pytest.mark.parametrize("bulk", [False, True])
 @with_feature_flags(SOFT_DELETE=True)
 def test_delete_allowed_with_access_to_every_dataset(
+    bulk: bool,
     mocker: MockerFixture,
     client: Any,
     full_api_access: None,
@@ -126,8 +128,56 @@ def test_delete_allowed_with_access_to_every_dataset(
         return_value=True,
     )
 
-    response = client.delete(f"/api/v1/rowlevelsecurity/{rule_ids['rule']}")
+    url = (
+        f"/api/v1/rowlevelsecurity/?q={prison.dumps([rule_ids['rule']])}"
+        if bulk
+        else f"/api/v1/rowlevelsecurity/{rule_ids['rule']}"
+    )
+    response = client.delete(url)
 
     assert response.status_code == 200
-    assert response.json == {"message": "OK"}
+    assert response.json == {"message": "Deleted 1 rules" if bulk else "OK"}
     assert not _rule_exists(rule_ids["rule"])
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@with_feature_flags(SOFT_DELETE=True)
+def test_delete_failure_rolls_back(
+    bulk: bool,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    rule_ids: dict[str, int],
+) -> None:
+    """Both delete routes translate database failures and preserve the rule."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset import db
+    from superset.connectors.sqla.models import RowLevelSecurityFilter
+
+    def fail_after_delete(models: list[RowLevelSecurityFilter]) -> None:
+        """Fail after flushing a deletion so the assertion requires a rollback."""
+        for model in models:
+            db.session.delete(model)
+        db.session.flush()
+        raise SQLAlchemyError("delete failed")
+
+    mocker.patch(
+        "superset.commands.security.utils.security_manager.can_access_datasource",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.commands.security.delete.RLSDAO.delete",
+        side_effect=fail_after_delete,
+    )
+    url = (
+        f"/api/v1/rowlevelsecurity/?q={prison.dumps([rule_ids['rule']])}"
+        if bulk
+        else f"/api/v1/rowlevelsecurity/{rule_ids['rule']}"
+    )
+
+    response = client.delete(url)
+
+    assert response.status_code == 422
+    assert response.json == {"message": "RLS rules could not be deleted."}
+    assert _rule_exists(rule_ids["rule"])
