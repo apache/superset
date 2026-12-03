@@ -153,3 +153,85 @@ test.each([
     expect(range).toEqual(n);
   },
 );
+
+test.each([
+  [
+    'range ending exactly on a year boundary',
+    utc(2025, 1, 1),
+    utc(2026, 1, 1),
+    1,
+  ],
+  ['range crossing several years', utc(2020, 3, 1), utc(2023, 7, 1), 4],
+  [
+    'fractional end just above a year boundary includes that year',
+    utc(2025, 1, 1),
+    utc(2026, 1, 1) + 0.5,
+    2,
+  ],
+  ['equal bounds', utc(2025, 6, 1), utc(2025, 6, 1), 1],
+])('year domain counts calendar years touched: %s', (_name, from, to, n) => {
+  const { range } = transformData([], ['m'], from, to, 'year', 'day');
+  expect(range).toEqual(n);
+});
+
+test.each([
+  [
+    'range ending exactly on a day boundary',
+    utc(2024, 1, 1),
+    utc(2024, 1, 8),
+    7,
+  ],
+  [
+    'unaligned bounds spanning three days',
+    utc(2024, 1, 1, 12),
+    utc(2024, 1, 3, 6),
+    3,
+  ],
+  [
+    'fractional end just above a day boundary includes that day',
+    utc(2024, 1, 1),
+    utc(2024, 1, 8) + 0.5,
+    8,
+  ],
+  [
+    'fractional end just below a day boundary adds no block',
+    utc(2024, 1, 1),
+    utc(2024, 1, 8) - 0.5,
+    7,
+  ],
+  ['equal bounds', utc(2024, 1, 1, 9), utc(2024, 1, 1, 9), 1],
+])('day domain counts calendar days touched: %s', (_name, from, to, n) => {
+  const { range } = transformData([], ['m'], from, to, 'day', 'day');
+  expect(range).toEqual(n);
+});
+
+test.each([
+  [
+    'range ending exactly on an hour boundary',
+    utc(2024, 1, 1),
+    utc(2024, 1, 1, 6),
+    6,
+  ],
+  [
+    'unaligned bounds spanning three hours',
+    utc(2024, 1, 1, 5, 30),
+    utc(2024, 1, 1, 7, 15),
+    3,
+  ],
+  [
+    'fractional end just above an hour boundary includes that hour',
+    utc(2024, 1, 1),
+    utc(2024, 1, 1, 6) + 0.5,
+    7,
+  ],
+  [
+    'fractional end just below an hour boundary adds no block',
+    utc(2024, 1, 1),
+    utc(2024, 1, 1, 6) - 0.5,
+    6,
+  ],
+  ['equal bounds', utc(2024, 1, 1, 9, 30), utc(2024, 1, 1, 9, 30), 1],
+])('hour domain counts clock hours touched: %s', (_name, from, to, n) => {
+  const { range } = transformData([], ['m'], from, to, 'hour', 'day');
+  expect(range).toEqual(n);
+});

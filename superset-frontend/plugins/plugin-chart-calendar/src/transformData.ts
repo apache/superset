@@ -27,7 +27,8 @@ export interface CalHeatmapPayload {
   range: number;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 // Index of the Monday-start week containing `ms` (cal-heatmap's default week
 // start). 1970-01-01 is a Thursday, hence the +3 day offset.
@@ -37,7 +38,8 @@ const mondayWeekIndex = (ms: number) =>
 /**
  * Ports the legacy CalHeatmapViz.get_data reshape: per-metric value maps
  * keyed by unix seconds, plus the domain range computed from the query's
- * time bounds. Month and week ranges count the calendar periods touched by
+ * time bounds. The range is the number of calendar periods of the chosen
+ * domain (year, month, Monday-start week, day or hour, in UTC) touched by
  * `[fromDttm, toDttm)`; the upper bound is exclusive.
  */
 export default function transformData(
@@ -64,17 +66,15 @@ export default function transformData(
   });
 
   const start = new Date(fromDttm);
-  const end = new Date(toDttm);
   // Last whole millisecond strictly below the exclusive `toDttm` bound. The
   // ceil keeps a fractional bound just above a boundary inside the period
   // that boundary starts.
   const lastMs = Math.max(Math.ceil(toDttm) - 1, fromDttm);
   const last = new Date(lastMs);
-  const diffSecs = (toDttm - fromDttm) / 1000;
 
   let range: number;
   if (domain === 'year') {
-    range = end.getUTCFullYear() - start.getUTCFullYear() + 1;
+    range = last.getUTCFullYear() - start.getUTCFullYear() + 1;
   } else if (domain === 'month') {
     range =
       (last.getUTCFullYear() - start.getUTCFullYear()) * 12 +
@@ -84,9 +84,9 @@ export default function transformData(
   } else if (domain === 'week') {
     range = mondayWeekIndex(lastMs) - mondayWeekIndex(fromDttm) + 1;
   } else if (domain === 'day') {
-    range = Math.floor(diffSecs / (24 * 60 * 60)) + 1;
+    range = Math.floor(lastMs / DAY_MS) - Math.floor(fromDttm / DAY_MS) + 1;
   } else {
-    range = Math.floor(diffSecs / (60 * 60)) + 1;
+    range = Math.floor(lastMs / HOUR_MS) - Math.floor(fromDttm / HOUR_MS) + 1;
   }
 
   return { data, start: fromDttm, domain, subdomain, range };
