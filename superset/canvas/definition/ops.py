@@ -555,6 +555,12 @@ class _Applier:
         if not self.node(op.id).get("widgetId"):
             raise ValueError(f"{op.id!r} holds no widget entity, which has a name")
         widget_id, stored = self.widget_of(op.id)
+        widget = self.widget_types.get(stored.widget_type)
+        if widget is None:
+            raise ValueError(f"{op.id!r} does not hold a registered widget")
+        # Its commit saves the widget by its type, so refuse here what that
+        # would refuse, against the operation instead.
+        current_props(widget, stored.props, stored.schema_version)
         if widget_id not in self.resolver.editable({widget_id}):
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
