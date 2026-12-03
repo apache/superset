@@ -341,18 +341,17 @@ class SemanticProviderConformance:
 
         Derived from the ``grain`` case, filtering its grained temporal member at
         the grouping grain. ``range_raw`` adds a ``>=`` bound inside the first
-        bucket. Where the member allows native selection, the bound is the first
-        candidate that splits the first bucket on the native (raw) leaf, and the
-        grained result must equal the native one: comparing bucket starts with
-        the bound drops the first bucket, truncating both sides keeps it whole.
+        bucket. Where the member allows native selection, the bound is the
+        bucket's second distinct native value and the grained result must equal
+        the same bound on the native leaf: comparing bucket starts with the
+        bound drops the first bucket, truncating both sides keeps it whole.
         Otherwise the bound is one second (one day for DATE members) after the
-        first bucket starts and that bucket must survive. Later buckets must be
+        bucket starts and the bucket must survive. Later buckets must be
         unchanged either way. ``equals_bucket`` keeps the first bucket and
         ``in_bucket`` a strict subset of buckets. The grain fixture's first
-        bucket must hold rows after its first second (first day) and, for the
-        native comparison, rows on both sides of some point inside it. A
-        provider that cannot render a leaf with these semantics may refuse it
-        with ``UNSUPPORTED_QUERY``.
+        bucket must hold at least two distinct native values, after its first
+        second (first day). A provider that cannot render a leaf with these
+        semantics may refuse it with ``UNSUPPORTED_QUERY``.
         """
         if "grain" not in semantic_query_cases:
             pytest.skip("grain: no grain fixture")
@@ -396,7 +395,7 @@ class SemanticProviderConformance:
         if semantics == "range_raw":
             bound: date | None
             bound, native = _splitting_bound(
-                semantic_view, query, expected, target, catalog, starts
+                semantic_view, query, target, catalog, starts
             )
             if bound is None:
                 pytest.skip("grained filter: the grain is the member's precision")
@@ -772,69 +771,50 @@ def _assert_result_equal(actual: pa.Table, expected: pa.Table) -> None:
 def _splitting_bound(
     view: SemanticView,
     query: SemanticQuery,
-    expected: pa.Table,
     target: DimensionSelection,
     catalog: Dimension,
     starts: list[date],
 ) -> tuple[date | None, SemanticResult | None]:
-    """Choose a ``>=`` bound inside the first bucket, preferring one that splits it.
+    """Choose a ``>=`` bound inside the first bucket that splits its rows.
 
-    With native selection, probe candidate bounds on the native (raw) leaf and
-    return the first one whose result keeps part, but not all, of the first
-    bucket, with that native result; fail when none does. Without native
-    selection, return one unit after the bucket starts and no result.
+    With native selection, group the query by the native member to find the
+    first bucket's raw values, bound at the second distinct one, and return the
+    native-leaf result for that bound. Without it, return one unit after the
+    bucket starts and no result.
     """
     first: date = starts[0]
-    unit: timedelta = (
-        timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
-    )
-    span: timedelta = starts[1] - first
-    candidates: list[date] = sorted(
-        {first + max(unit, (span * step / 8) // unit * unit) for step in range(0, 8)}
-    )
-    candidates = [bound for bound in candidates if bound < starts[1]]
-    if not candidates:
-        return None, None
     if not catalog.allows_default_grain:
-        return candidates[0], None
-    whole: dict[str, list[object]] = {
-        name: expected.filter(
-            pa.array(
-                [value == first for value in expected.column(target.name).to_pylist()]
-            )
+        bound: date = first + (
+            timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
         )
-        .column(name)
-        .to_pylist()
-        for name in expected.column_names
-    }
-    bound: date
-    for bound in candidates:
-        raw: Filter = Filter(
-            PredicateType.WHERE,
-            DimensionSelection(catalog),
-            Operator.GREATER_THAN_OR_EQUAL,
-            bound,
+        return (bound if bound < starts[1] else None), None
+    native: DimensionSelection = DimensionSelection(catalog)
+    probe: pa.Table = view.get_table(
+        replace(
+            query,
+            dimensions=[
+                native if selection is target else selection
+                for selection in query.dimensions
+            ],
+            order=None,
         )
-        result: SemanticResult = view.get_table(
-            replace(query, filters={*(query.filters or set()), raw})
-        )
-        kept: pa.Table = result.results.filter(
-            pa.array(
-                [
-                    value == first
-                    for value in result.results.column(target.name).to_pylist()
-                ]
-            )
-        )
-        if kept.num_rows and any(
-            kept.column(name).to_pylist() != whole[name]
-            for name in expected.column_names
-        ):
-            return bound, result
-    raise AssertionError(
-        "range_raw: no >= bound inside the first bucket splits it on the native "
-        "leaf; the grain fixture's first bucket needs rows on both sides of a "
-        "point inside it, or native ranges are not compared on raw values"
+    ).results
+    raw: list[date] = sorted(
+        {
+            value
+            for value in probe.column(target.name).to_pylist()
+            if value is not None and first <= value < starts[1]
+        }
+    )
+    assert len(raw) >= 2, (
+        "range_raw: the grain fixture's first bucket needs at least two distinct "
+        "native values, so a bound inside it can split its rows"
+    )
+    leaf: Filter = Filter(
+        PredicateType.WHERE, native, Operator.GREATER_THAN_OR_EQUAL, raw[1]
+    )
+    return raw[1], view.get_table(
+        replace(query, filters={*(query.filters or set()), leaf})
     )
 
 
