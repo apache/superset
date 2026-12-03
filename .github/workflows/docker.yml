@@ -454,9 +454,9 @@ jobs:
           assert_cache_push_for_master lean "3.12-slim-trixie-lean"
           assert_cache_push_for_master py311 "3.11-slim-bookworm"
           assert_cache_push_for_master py312 "3.12-slim-bookworm"
-          assert_platform_cache_refs superset linux/amd64 "3.11-slim-trixie"
-          assert_platform_cache_refs superset linux/arm64 "3.11-slim-trixie-arm64"
-          assert_platform_cache_refs dev linux/arm64 "3.11-slim-trixie-dev-arm64"
+          assert_platform_cache_refs superset linux/amd64 "3.12-slim-trixie"
+          assert_platform_cache_refs superset linux/arm64 "3.12-slim-trixie-arm64"
+          assert_platform_cache_refs dev linux/arm64 "3.12-slim-trixie-dev-arm64"
           assert_platform_cache_refs py312 linux/arm64 "3.12-slim-bookworm-arm64"
           assert_platform_master_tag superset linux/amd64 master
           assert_platform_master_tag superset linux/arm64 master-arm
@@ -964,7 +964,7 @@ jobs:
         # informational fail-build: false below -- one is findings, the
         # other is the scan itself not completing.
         continue-on-error: true
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ env.IMAGE_TAG }}
           output-format: sarif
@@ -981,7 +981,7 @@ jobs:
           contains(fromJson('["superset", "lean"]'), matrix.build_preset) &&
           steps.grype-scan.outputs.sarif != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ steps.grype-scan.outputs.sarif }}
           # Both `superset` and `lean` are scanned now; without a distinct
@@ -1075,6 +1075,6 @@ jobs:
     permissions:
       actions: read
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
         with:
           expand-composite-actions: true

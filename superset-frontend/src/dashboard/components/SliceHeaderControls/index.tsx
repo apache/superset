@@ -29,6 +29,8 @@ import {
 import { RouteComponentProps, useHistory } from 'react-router-dom';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   Behavior,
   isFeatureEnabled,
@@ -511,6 +513,9 @@ const SliceHeaderControls = (
     animationDuration: '0s',
   };
 
+  // Subscribed, not read once: an extension may register later.
+  const contributedItems = useViews(ViewLocations.dashboard.chartActions);
+
   const newMenuItems: MenuItem[] = [
     {
       key: MenuKeys.ForceRefresh,
@@ -771,6 +776,18 @@ const SliceHeaderControls = (
               },
             ]),
       ],
+    });
+  }
+
+  // The contributed component is the item's label, so it owns its own click
+  // handling without this menu knowing what it does.
+  if (contributedItems?.length) {
+    newMenuItems.push({ type: 'divider' });
+    contributedItems.forEach(view => {
+      newMenuItems.push({
+        key: view.id,
+        label: resolveView(view.id, { assetId: props.slice.slice_id }),
+      });
     });
   }
 
