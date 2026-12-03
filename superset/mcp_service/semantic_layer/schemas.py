@@ -255,11 +255,9 @@ class GetTableFilter(BaseModel):
     grain: str | None = Field(
         default=None,
         description=(
-            "Semantic filter grain as an ISO duration; explicit null is native. "
-            "Omit to use the declared filter default. With '==', '!=', 'IN' and "
-            "'NOT IN' a grain compares whole buckets. Range operators ('>', "
-            "'>=', '<', '<=', 'TEMPORAL_RANGE') compare raw values, so a grain "
-            "on them is refused."
+            "Semantic-view ISO grain; null is native, omit for the default. "
+            "Compares whole buckets with ==, !=, IN, NOT IN; refused on ranges "
+            "(>, >=, <, <=, TEMPORAL_RANGE), which compare raw values."
         ),
     )
 
@@ -313,9 +311,8 @@ class GetTableRequest(BaseModel):
     dimension_grains: dict[str, str | None] = Field(
         default_factory=dict,
         description=(
-            "Per-dimension ISO grains for semantic views. Each key must be selected "
-            "in dimensions; null explicitly requests native behavior. "
-            "Omitted keys retain declared defaults."
+            "Semantic-view ISO grains by selected dimension; null is native, "
+            "omitted keys use defaults."
         ),
     )
     filters: list[GetTableFilter] = Field(
