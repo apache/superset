@@ -23,6 +23,9 @@ import userEvent from '@testing-library/user-event';
 import { addTranslation } from '@apache-superset/core/translation';
 import TreeTablePager, { TreeTablePagerProps } from './TreeTablePager';
 
+const CAPPED_HINT =
+  'The row limit of 10,000 was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit.';
+
 function renderPager(extra: Partial<TreeTablePagerProps> = {}) {
   const onPageChange = jest.fn();
   const onPageSizeChange = jest.fn();
@@ -89,11 +92,15 @@ test('a total cut off by the row limit reads "of 10,000+" and explains how to fi
   renderPager({ total: 10_000, totalIsCapped: true });
   const total = screen.getByText('1 to 50 of 10,000+');
   await userEvent.hover(total);
-  expect(
-    await screen.findByText(
-      'The row limit of 10,000 was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit.',
-    ),
-  ).toBeInTheDocument();
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(CAPPED_HINT);
+});
+
+test('the capped-total explanation is in the total text for screen readers, without a new tab stop', () => {
+  renderPager({ total: 10_000, totalIsCapped: true });
+  const item = screen.getByText('1 to 50 of 10,000+').closest('li')!;
+  expect(item).toHaveTextContent(`1 to 50 of 10,000+${CAPPED_HINT}`);
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(item.querySelector('[tabindex], button, a[href]')).toBeNull();
 });
 
 test('one page keeps the pager and its total (no hideOnSinglePage)', () => {

@@ -26,6 +26,7 @@ import {
   Tooltip,
 } from '@superset-ui/core/components';
 import { SelectWrapper } from '../styles';
+import { VisuallyHidden } from './styles';
 import { SERVER_PAGE_SIZE_OPTIONS } from '../consts';
 
 export interface TreeTablePagerProps {
@@ -66,6 +67,10 @@ const TreeTablePager = forwardRef<HTMLDivElement, TreeTablePagerProps>(
     const keepFocus = useRef(false);
     const start = total === 0 ? 0 : currentPage * pageSize + 1;
     const end = Math.min((currentPage + 1) * pageSize, total);
+    const cappedHint = t(
+      'The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit.',
+      formatInteger(total),
+    );
     useEffect(() => {
       const element = root.current;
       if (!element) return undefined;
@@ -134,20 +139,18 @@ const TreeTablePager = forwardRef<HTMLDivElement, TreeTablePagerProps>(
             showQuickJumper={false}
             showTotal={() =>
               totalIsCapped ? (
-                <Tooltip
-                  title={t(
-                    'The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit.',
-                    formatInteger(total),
-                  )}
-                >
-                  <span>
-                    {t('%(start)s to %(end)s of %(total)s+', {
-                      start: formatInteger(start),
-                      end: formatInteger(end),
-                      total: formatInteger(total),
-                    })}
-                  </span>
-                </Tooltip>
+                <>
+                  <Tooltip title={cappedHint}>
+                    <span>
+                      {t('%(start)s to %(end)s of %(total)s+', {
+                        start: formatInteger(start),
+                        end: formatInteger(end),
+                        total: formatInteger(total),
+                      })}
+                    </span>
+                  </Tooltip>
+                  <VisuallyHidden>{cappedHint}</VisuallyHidden>
+                </>
               ) : (
                 t('%(start)s to %(end)s of %(total)s', {
                   start: formatInteger(start),
