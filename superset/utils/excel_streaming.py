@@ -203,11 +203,21 @@ class StreamingXlsxWriter:
     """
 
     def __init__(self, path: str) -> None:
-        # strings_to_urls=False writes URL-like text as plain strings: as links,
-        # values past Excel's per-sheet link limit or URL length are dropped, and
-        # mailto:/internal: values lose their prefix
         self._workbook = xlsxwriter.Workbook(
-            path, {"constant_memory": True, "strings_to_urls": False}
+            path,
+            {
+                "constant_memory": True,
+                # strings_to_urls=False writes URL-like text as plain strings:
+                # as links, values past Excel's per-sheet link limit or URL
+                # length are dropped, and mailto:/internal: values lose their
+                # prefix
+                "strings_to_urls": False,
+                # A full sheet of a few dozen columns puts the sheet's XML past
+                # the 2 GiB a plain zip entry can hold, and xlsxwriter raises
+                # FileSizeError at close() -- after the whole export has run.
+                # Zip64 costs nothing on smaller files.
+                "use_zip64": True,
+            },
         )
         # Reset document properties so the file carries no identifying details.
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
