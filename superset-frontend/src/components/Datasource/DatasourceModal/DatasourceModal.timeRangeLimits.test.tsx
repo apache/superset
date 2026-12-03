@@ -245,7 +245,7 @@ const expectErrorUnderField = (input: HTMLElement, error: HTMLElement) => {
   expect(error.closest('td')).toContainElement(input);
 };
 const spanQuantity = () =>
-  screen.getByRole('spinbutton', {
+  screen.getByRole('textbox', {
     name: 'Longest range quantity',
     hidden: true,
   });
@@ -722,6 +722,34 @@ test('extra text omits the limits key', async () => {
   await saveAndConfirm();
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(sentExtra()).toBe('not json');
+});
+
+test('letters or an out-of-range quantity keep their text and block Save', async () => {
+  limitsOn();
+  setup({
+    extra: JSON.stringify({ time_range_limits: key(weeks(4)) }),
+    get: limitsResponse({ dataset: limits(weeks(4)) }),
+  });
+  await openSettings();
+  await rowsReady();
+
+  for (const typed of ['abc', '0', '10000']) {
+    // eslint-disable-next-line no-await-in-loop
+    await setSpan(typed);
+    fireEvent.blur(spanQuantity());
+    expect(spanQuantity()).toHaveValue(typed);
+    expect(spanQuantity()).toHaveAttribute('aria-invalid', 'true');
+    // eslint-disable-next-line no-await-in-loop
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+    expect(
+      screen.getByText('Enter a whole number from 1 to 9999.', {
+        selector: '[role="alert"]',
+      }),
+    ).toBeInTheDocument();
+  }
+
+  await setSpan('3');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
 });
 
 test('a limits key typed into Extra blocks Save with the reason', async () => {

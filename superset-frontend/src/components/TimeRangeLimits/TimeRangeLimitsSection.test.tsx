@@ -115,7 +115,7 @@ const expectErrorUnderField = (input: HTMLElement, error: HTMLElement) => {
   ).toBeTruthy();
 };
 const quantity = (label: string) =>
-  screen.getByRole('spinbutton', { name: `${label} quantity` });
+  screen.getByRole('textbox', { name: `${label} quantity` });
 const unit = (label: string) =>
   screen.getByRole('combobox', { name: new RegExp(`^${label} unit`) });
 

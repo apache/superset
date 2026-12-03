@@ -303,7 +303,7 @@ const expectErrorUnderField = (input: HTMLElement, error: HTMLElement) => {
   expect(error.closest('td')).toContainElement(input);
 };
 const spanQuantity = () =>
-  screen.getByRole('spinbutton', { name: 'Longest range quantity' });
+  screen.getByRole('textbox', { name: 'Longest range quantity' });
 const spanUnit = () =>
   screen.getByRole('combobox', { name: /^Longest range unit/ });
 
@@ -703,6 +703,33 @@ test('invalid section disables Save with a tooltip', async () => {
   ).toBeInTheDocument();
 
   await setSpan('11');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+});
+
+test('an out-of-range quantity keeps its text and blocks Save', async () => {
+  limitsOn();
+  routes({ get: limitsResponse({ global: limits() }) });
+  renderList();
+  await openLimits();
+  await rowsReady();
+
+  for (const typed of ['0', '-1', '2.5', '10000']) {
+    // eslint-disable-next-line no-await-in-loop
+    await setSpan(typed, typed === '0' ? 'Day' : undefined);
+    // eslint-disable-next-line no-await-in-loop
+    await userEvent.tab();
+    expect(spanQuantity()).toHaveValue(typed);
+    expect(
+      // eslint-disable-next-line no-await-in-loop
+      await screen.findByText('Enter a whole number from 1 to 9999.'),
+    ).toBeInTheDocument();
+    expect(spanQuantity()).toHaveAttribute('aria-invalid', 'true');
+    // eslint-disable-next-line no-await-in-loop
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+  }
+  expect(screen.queryByText(/10000 days|1000 days/)).not.toBeInTheDocument();
+
+  await setSpan('9999');
   await waitFor(() => expect(saveButton()).toBeEnabled());
 });
 

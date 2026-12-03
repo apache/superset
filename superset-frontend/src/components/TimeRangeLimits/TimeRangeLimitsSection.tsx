@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useEffect, useRef } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { t, tn } from '@apache-superset/core/translation';
 import { formatResolvedTimeRange, SEPARATOR } from '@superset-ui/core';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
@@ -26,7 +26,7 @@ import {
   Col,
   Flex,
   FormItem,
-  InputNumber,
+  Input,
   Loading,
   Row,
   Select,
@@ -55,6 +55,7 @@ import {
   RuleField,
   ruleLabels,
   RuleName,
+  ruleShapeErrors,
   SaveCheckChart,
   SaveCheckItem,
   SaveCheckResult,
@@ -71,6 +72,54 @@ import {
 } from './policyDraft';
 import { limitAlertIcon } from './limitAlertIcon';
 import { SaveCheck, saveCheckWarns } from './useSaveCheck';
+
+const parseQuantity = (text: string): number | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(trimmed) ? Number(trimmed) : NaN;
+};
+
+/**
+ * A quantity field that keeps the text as typed, so a value out of range, a
+ * fraction or letters show the rule's error instead of being clamped, rounded
+ * or reverted when the field loses focus.
+ */
+function QuantityInput({
+  value,
+  onChange,
+  ...props
+}: {
+  value: number | null;
+  onChange: (value: number | null) => void;
+  disabled: boolean;
+  'aria-label': string;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
+}) {
+  const [text, setText] = useState(value === null ? '' : String(value));
+  useEffect(() => {
+    setText(current =>
+      Object.is(parseQuantity(current), value)
+        ? current
+        : value === null
+          ? ''
+          : String(value),
+    );
+  }, [value]);
+  return (
+    <Input
+      {...props}
+      inputMode="numeric"
+      value={text}
+      onChange={event => {
+        setText(event.target.value);
+        onChange(parseQuantity(event.target.value));
+      }}
+    />
+  );
+}
 
 export interface TimeRangeLimitsSectionProps {
   level: EditorLevel;
@@ -426,10 +475,14 @@ export default function TimeRangeLimitsSection({
   const copy = levelCopy(level);
   const disabled = state !== 'ready' || noTimeColumn;
   const shown = noTimeColumn ? toDraft(stored) : value;
+  const previewRule = (rule: RuleName) =>
+    ruleShapeErrors(rule, shown[rule]).quantity
+      ? null
+      : completeRule(shown[rule]);
   const edited: Policy = {
-    max_span: completeRule(shown.max_span),
-    max_look_back: completeRule(shown.max_look_back),
-    max_look_forward: completeRule(shown.max_look_forward),
+    max_span: previewRule('max_span'),
+    max_look_back: previewRule('max_look_back'),
+    max_look_forward: previewRule('max_look_forward'),
   };
 
   useEffect(() => {
@@ -523,19 +576,11 @@ export default function TimeRangeLimitsSection({
           <Row gutter={[8, 8]}>
             <Col span={24}>
               <FormItem style={{ marginBottom: 0 }} {...quantity.itemProps}>
-                <InputNumber
+                <QuantityInput
                   aria-label={t('%(rule)s quantity', { rule: labels[rule] })}
                   value={shown[rule].quantity}
-                  min={rule === 'max_span' ? 1 : 0}
-                  max={9999}
-                  precision={0}
                   disabled={disabled}
-                  style={{ width: '100%' }}
-                  onChange={next =>
-                    setRule(rule, {
-                      quantity: typeof next === 'number' ? next : null,
-                    })
-                  }
+                  onChange={next => setRule(rule, { quantity: next })}
                   {...quantity.inputProps}
                 />
               </FormItem>
