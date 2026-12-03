@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import { SupersetClient } from '@superset-ui/core';
 import {
@@ -102,6 +102,16 @@ function Footer({
       table_name,
     }));
   const isBulk = selectedTables.length > 1;
+  const activeSourceRef = useRef({
+    dbId: datasetObject?.db?.id,
+    catalog: datasetObject?.catalog,
+  });
+  activeSourceRef.current = {
+    dbId: datasetObject?.db?.id,
+    catalog: datasetObject?.catalog,
+  };
+  const activeSelectedTablesRef = useRef(selectedTables);
+  activeSelectedTablesRef.current = selectedTables;
   const { createResource, state } = useSingleViewResource<
     Partial<DatasetObject>
   >('dataset', t('dataset'), addDangerToast);
@@ -168,6 +178,10 @@ function Footer({
   const onBulkSave = async () => {
     if (bulkLoading || !datasetObject?.db || selectedTables.length > 100)
       return;
+    const requestSource = {
+      dbId: datasetObject.db.id,
+      catalog: datasetObject.catalog,
+    };
     setBulkLoading(true);
     onBusyChange?.(true);
     const results: RegistrationResult[] = [];
@@ -209,6 +223,12 @@ function Footer({
           );
         }
       }
+      const isSameSource =
+        activeSourceRef.current.dbId === requestSource.dbId &&
+        activeSourceRef.current.catalog === requestSource.catalog;
+      if (!isSameSource) {
+        return;
+      }
       setBulkResults(results);
       const failedKeys = new Set(
         results
@@ -221,7 +241,7 @@ function Footer({
           ),
       );
       onUpdateSelectedTables?.(
-        selectedTables.filter(table =>
+        activeSelectedTablesRef.current.filter(table =>
           failedKeys.has(tableReferenceKey(table)),
         ),
       );

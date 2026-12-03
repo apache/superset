@@ -118,3 +118,20 @@ def test_bulk_registration_commits_each_table_independently() -> None:
         assert session.commit.call_count == 2
         assert session.rollback.call_count == 1
     assert [result["status"] for result in results] == ["created", "failed", "created"]
+
+
+def test_bulk_registration_propagates_oauth2_redirect_error() -> None:
+    """Propagate OAuth2RedirectError so the client can start authentication."""
+    from superset.exceptions import OAuth2RedirectError
+
+    oauth_error = OAuth2RedirectError(
+        url="https://accounts.example.com/auth",
+        tab_id="tab-123",
+        redirect_uri="https://superset.example.com/oauth2",
+    )
+    with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
+        create.return_value.run.side_effect = oauth_error
+        with pytest.raises(OAuth2RedirectError) as exc_info:
+            BulkCreateDatasetsCommand({"database": 1, "tables": ["orders"]}).run()
+
+    assert exc_info.value is oauth_error

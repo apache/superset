@@ -438,3 +438,76 @@ test('disables bulk creation when all selected tables already have datasets', ()
     screen.getByRole('button', { name: 'Create datasets' }),
   ).toBeDisabled();
 });
+
+test('does not restore stale failed references if the database changes mid-request', async () => {
+  let resolveRequest!: (value: unknown) => void;
+  fetchMock.post(
+    'glob:*/api/v1/dataset/bulk',
+    () =>
+      new Promise(resolve => {
+        resolveRequest = resolve;
+      }),
+  );
+  const onUpdateSelectedTables = jest.fn();
+  const onRegistered = jest.fn();
+  const initialDataset = {
+    ...mockPropsWithDataset.datasetObject,
+    table_name: null,
+    selected_tables: [
+      { schema: 'public', table_name: 'customers' },
+      { schema: 'public', table_name: 'orders' },
+    ],
+  };
+  const { rerender } = render(
+    <Footer
+      {...mockPropsWithDataset}
+      onUpdateSelectedTables={onUpdateSelectedTables}
+      onRegistered={onRegistered}
+      datasetObject={initialDataset}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Create datasets' }),
+  );
+
+  rerender(
+    <Footer
+      {...mockPropsWithDataset}
+      onUpdateSelectedTables={onUpdateSelectedTables}
+      onRegistered={onRegistered}
+      datasetObject={{
+        ...initialDataset,
+        db: { ...initialDataset.db, id: 2, database_name: 'other' },
+        selected_tables: [],
+      }}
+    />,
+  );
+
+  resolveRequest({
+    results: [
+      {
+        table_name: 'customers',
+        status: 'failed',
+        uuid: null,
+        message: 'Failed',
+      },
+      {
+        table_name: 'orders',
+        status: 'failed',
+        uuid: null,
+        message: 'Failed',
+      },
+    ],
+  });
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/dataset/bulk'),
+    ).toHaveLength(1),
+  );
+  expect(onUpdateSelectedTables).not.toHaveBeenCalled();
+  expect(onRegistered).not.toHaveBeenCalled();
+  fetchMock.removeRoutes().clearHistory();
+});

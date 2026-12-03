@@ -88,9 +88,9 @@ class BulkCreateDatasetsCommand(BaseCommand):
                         )
                     )
             except OAuth2RedirectError:
-                result["message"] = _(
-                    "Database authentication is required. Authenticate and retry."
-                )
+                # Propagate OAuth2RedirectError with its url and tab_id so the
+                # client can initiate the OAuth2 authentication flow.
+                raise
             except Exception:  # pylint: disable=broad-except
                 # Preserve partial results without exposing driver/connection errors.
                 logger.exception("Error registering dataset for table %s", table_name)

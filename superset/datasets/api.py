@@ -713,7 +713,6 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
     @expose("/bulk", methods=("POST",))
     @protect()
-    @safe
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.bulk_create",
@@ -756,7 +755,13 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             data = DatasetBulkCreateSchema().load(request.json)
         except ValidationError as ex:
             return self.response_400(message=ex.messages)
-        results = BulkCreateDatasetsCommand(data).run()
+        try:
+            results = BulkCreateDatasetsCommand(data).run()
+        except OAuth2RedirectError:
+            raise
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Unexpected error in DatasetRestApi.bulk_create")
+            return self.response_500(message="Fatal error")
         return self.response(200, results=results)
 
     def _lock_contention_response(self) -> Response:
