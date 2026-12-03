@@ -69,9 +69,11 @@ assists people when migrating to a new version.
   **This changes what Alpha users can see.** Previously, adding viewers to a
   dashboard or chart hid it from any Alpha user who wasn't on that viewer list.
   Now Alpha users see every published dashboard and every chart, whether or not
-  it has a viewer list. To keep the old behavior, remove
-  `all_published_dashboards_view` and `all_charts_view` from the Alpha role
-  (and from any custom roles based on it) after running `superset init`.
+  it has a viewer list. `superset init` rebuilds the built-in Alpha role, so
+  removing these permissions from it won't survive an upgrade. To keep the old
+  behavior, give those users a custom role (a copy of Alpha) without
+  `all_published_dashboards_view` and `all_charts_view` instead.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a
