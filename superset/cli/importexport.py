@@ -33,6 +33,15 @@ from superset.utils.core import override_user, write_zip_entry
 logger = logging.getLogger(__name__)
 
 
+def _echo_import_warnings(warnings: list[str]) -> None:
+    """Print the fields an import skipped because they were not recognised."""
+    if not warnings:
+        return
+    click.secho("Skipped fields not recognised by this Superset version:", fg="yellow")
+    for warning in warnings:
+        click.echo(f"  {warning}")
+
+
 @click.command()
 @with_appcontext
 @click.argument("directory")
@@ -55,8 +64,21 @@ logger = logging.getLogger(__name__)
     default="admin",
     help="Specify the user name to assign imported assets to",
 )
+@click.option(
+    "--ignore-unknown-fields",
+    is_flag=True,
+    default=False,
+    help=(
+        "Skip fields this Superset version doesn't recognise (e.g. from an "
+        "export made by another version) instead of failing the import"
+    ),
+)
 def import_directory(
-    directory: str, overwrite: bool, force: bool, username: Optional[str]
+    directory: str,
+    overwrite: bool,
+    force: bool,
+    username: Optional[str],
+    ignore_unknown_fields: bool,
 ) -> None:
     """Imports configs from a given directory"""
     # pylint: disable=import-outside-toplevel
@@ -69,10 +91,11 @@ def import_directory(
         )
     with override_user(user=user):
         try:
-            load_configs_from_directory(
+            warnings = load_configs_from_directory(
                 root=Path(directory),
                 overwrite=overwrite,
                 force_data=force,
+                ignore_unknown_fields=ignore_unknown_fields,
             )
         except Exception:  # pylint: disable=broad-except
             logger.exception(
@@ -80,6 +103,7 @@ def import_directory(
                 "the exception traceback in the log"
             )
             sys.exit(1)
+        _echo_import_warnings(warnings)
 
 
 @click.command()
@@ -160,7 +184,18 @@ def export_datasources(datasource_file: Optional[str] = None) -> None:
     required=True,
     help="Specify the user name to assign dashboards to",
 )
-def import_dashboards(path: str, username: Optional[str]) -> None:
+@click.option(
+    "--ignore-unknown-fields",
+    is_flag=True,
+    default=False,
+    help=(
+        "Skip fields this Superset version doesn't recognise (e.g. from an "
+        "export made by another version) instead of failing the import"
+    ),
+)
+def import_dashboards(
+    path: str, username: Optional[str], ignore_unknown_fields: bool = False
+) -> None:
     """Import dashboards from ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.importers.dispatcher import ImportDashboardsCommand
@@ -174,14 +209,18 @@ def import_dashboards(path: str, username: Optional[str]) -> None:
     else:
         with open(path) as file:
             contents = {path: file.read()}
+    command = ImportDashboardsCommand(
+        contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
+    )
     try:
-        ImportDashboardsCommand(contents, overwrite=True).run()
+        command.run()
     except Exception:  # pylint: disable=broad-except
         logger.exception(
             "There was an error when importing the dashboards(s), please check "
             "the exception traceback in the log"
         )
         sys.exit(1)
+    _echo_import_warnings(command.warnings)
 
 
 @click.command()
@@ -198,7 +237,18 @@ def import_dashboards(path: str, username: Optional[str]) -> None:
     default="admin",
     help="Specify the user name to assign datasources to",
 )
-def import_datasources(path: str, username: Optional[str] = "admin") -> None:
+@click.option(
+    "--ignore-unknown-fields",
+    is_flag=True,
+    default=False,
+    help=(
+        "Skip fields this Superset version doesn't recognise (e.g. from an "
+        "export made by another version) instead of failing the import"
+    ),
+)
+def import_datasources(
+    path: str, username: Optional[str] = "admin", ignore_unknown_fields: bool = False
+) -> None:
     """Import datasources from ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dataset.importers.dispatcher import ImportDatasetsCommand
@@ -211,14 +261,18 @@ def import_datasources(path: str, username: Optional[str] = "admin") -> None:
         else:
             with open(path) as file:
                 contents = {path: file.read()}
+        command = ImportDatasetsCommand(
+            contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
+        )
         try:
-            ImportDatasetsCommand(contents, overwrite=True).run()
+            command.run()
         except Exception:  # pylint: disable=broad-except
             logger.exception(
                 "There was an error when importing the dataset(s), please check the "
                 "exception traceback in the log"
             )
             sys.exit(1)
+        _echo_import_warnings(command.warnings)
 
 
 @click.command()

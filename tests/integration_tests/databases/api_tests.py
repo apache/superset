@@ -3091,7 +3091,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3124,7 +3124,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("database", datasets=[dataset_config])
@@ -3156,7 +3156,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # clean up
         database = (
@@ -3255,7 +3255,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3335,7 +3335,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3418,7 +3418,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3661,7 +3661,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = db.session.query(Database).filter_by(uuid=db_config["uuid"]).one()
         assert database.extra == json.dumps({"schema_options": {"expand_rows": True}})
@@ -3745,7 +3745,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=masked_config["uuid"]).one()

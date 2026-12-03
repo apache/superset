@@ -149,6 +149,7 @@ from superset.superset_typing import FlaskResponse
 from superset.utils.core import (
     error_msg_from_exception,
     get_username,
+    parse_boolean_string,
     parse_js_uri_path_item,
     send_export_zip,
     write_zip_entry,
@@ -1810,6 +1811,11 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                         (e.g., `{"databases/MyDatabase.yaml":
                         {"$.credentials_info.private_key": "actual_key"}}`).
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Database import result
@@ -1820,6 +1826,13 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1842,6 +1855,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
         ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
@@ -1853,13 +1869,14 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/upload_metadata/", methods=("POST",))
     @protect()

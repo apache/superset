@@ -241,10 +241,19 @@ def load_contents(load_test_data: bool = False) -> dict[str, Any]:
 
 
 def load_configs_from_directory(
-    root: Path, overwrite: bool = True, force_data: bool = False
-) -> None:
+    root: Path,
+    overwrite: bool = True,
+    force_data: bool = False,
+    ignore_unknown_fields: bool = False,
+) -> list[str]:
     """
     Load all the examples from a given directory.
+
+    :param ignore_unknown_fields: skip keys the import schemas do not declare
+        (e.g. from an export made by another Superset version) instead of
+        failing the import
+    :returns: the fields skipped because of ``ignore_unknown_fields``, as
+        ``<file>: <field path>``; empty when the import fails
     """
     contents: dict[str, str] = {}
     queue = [root]
@@ -267,8 +276,11 @@ def load_configs_from_directory(
         contents,
         overwrite=overwrite,
         force_data=force_data,
+        ignore_unknown_fields=ignore_unknown_fields,
     )
     try:
         command.run()
     except CommandInvalidError as ex:
         _logger.error("An error occurred: %s", ex.normalized_messages())
+        return []
+    return command.warnings

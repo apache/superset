@@ -95,6 +95,16 @@ assists people when migrating to a new version.
   or need a reload, and an older backend runs the window query as an ordinary
   query.
 
+- All `/api/v1/*/import/` endpoints (charts, dashboards, databases, datasets,
+  saved queries, themes and assets) accept an optional form field
+  `ignore_unknown_fields`. When `true`, YAML fields this Superset version does not
+  recognise (for example, from an export made by another version) are skipped
+  instead of failing the import. Successful (200) import responses include a
+  `warnings` list naming each skipped field as `<file>: <field path>`; the list is
+  empty when nothing was skipped. The `import_dashboards`, `import_datasources` and
+  `import_directory` CLI commands take a matching `--ignore-unknown-fields` flag.
+  Default behaviour is unchanged.
+
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
   record their login time, so they are no longer rejected for users with a session

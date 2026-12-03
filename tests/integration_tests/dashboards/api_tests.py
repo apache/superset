@@ -4734,7 +4734,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         dashboard = (
             db.session.query(Dashboard).filter_by(uuid=dashboard_config["uuid"]).one()
@@ -4859,7 +4859,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("dashboard")
@@ -4891,7 +4891,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # cleanup
         dashboard = (
@@ -4906,6 +4906,86 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(dataset)
         db.session.delete(database)
         db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dashboard_unknown_field(self, mock_add_permissions):
+        """
+        Dashboard API: an unknown field in an export is reported together with
+        the "already exists" error, and can be skipped with ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dashboard/import/"
+
+        buf = self.create_import_v1_zip_file("dashboard")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "dashboard_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        # an export from a Superset version with a field this one doesn't know
+        database_file = "databases/dashboard_1.yaml"
+        databases = [{**database_config, "cluster": "test"}]
+        dashboards = [{**dashboard_config, "dashboard_title": "Updated dash"}]
+
+        try:
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={"formData": (buf, "dashboard_export.zip")},
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 422
+            extra = response["errors"][0]["extra"]
+            assert extra[database_file] == {"cluster": ["Unknown field."]}
+            assert "already exists" in str(extra["dashboards/dashboard_1.yaml"])
+
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={
+                    "formData": (buf, "dashboard_export.zip"),
+                    "overwrite": "true",
+                    "ignore_unknown_fields": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 200
+            assert response == {
+                "message": "OK",
+                "warnings": [f"{database_file}: cluster"],
+            }
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            assert dashboard.dashboard_title == "Updated dash"
+        finally:
+            db.session.rollback()
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            chart = dashboard.slices[0]
+            dataset = chart.table
+            database = dataset.database
+
+            db.session.delete(dashboard)
+            db.session.delete(chart)
+            db.session.delete(dataset)
+            db.session.delete(database)
+            db.session.commit()
 
     def test_import_dashboard_invalid(self):
         """
