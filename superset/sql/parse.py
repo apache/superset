@@ -2248,6 +2248,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # nodes on SQLite, so the exp.Command fallback never sees them.
             exp.Attach,
             exp.Detach,
+            # INSTALL <extension> (DuckDB) fetches an extension and writes it
+            # into the local extension directory; it loads code rather than
+            # reading data and has no read-only form. sqlglot models it as a
+            # structured exp.Install, so the exp.Command fallback never sees
+            # it (unlike the sibling LOAD, which has no structured node and is
+            # caught by the "LOAD" entry in _MUTATING_COMMAND_NAMES below).
+            exp.Install,
         )
 
         if self._parsed.find(*mutating_nodes):
