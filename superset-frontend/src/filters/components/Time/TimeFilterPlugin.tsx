@@ -157,6 +157,13 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
             status={
               filterState.validateStatus === 'error' ? 'error' : undefined
             }
+            // In the horizontal bar's overflow menu the calendar stays inside the filter's own
+            // container; rendered in document.body, a click on a date would close the menu.
+            getPopupContainer={
+              isOverflowingFilterBar
+                ? () => inputRef.current ?? document.body
+                : undefined
+            }
           />
         ) : (
           <DateFilterComponent

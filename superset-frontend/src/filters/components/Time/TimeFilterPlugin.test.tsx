@@ -23,6 +23,7 @@ import {
   NO_TIME_RANGE,
 } from '@superset-ui/core';
 import { act, render, screen } from 'spec/helpers/testing-library';
+import userEvent from '@testing-library/user-event';
 import { DateFilterControlProps } from 'src/explore/components/controls/DateFilterControl/types';
 import TimeFilterPlugin from './TimeFilterPlugin';
 import { PluginFilterTimeProps } from './types';
@@ -156,6 +157,34 @@ test('the calendar picker option renders only the date range picker', () => {
   expect(screen.getByPlaceholderText('Start date')).toHaveValue('2024-01-01');
   expect(screen.getByPlaceholderText('End date')).toHaveValue('2024-01-31');
 });
+
+test.each([
+  [
+    true,
+    'inside the filter in the overflow menu, so picking a date keeps the menu open',
+  ],
+  [false, 'in the page body when the filter is not in the overflow menu'],
+])(
+  'with overflow %s the calendar opens %s',
+  async (isOverflowingFilterBar, _description) => {
+    const inputRef = { current: null as HTMLInputElement | null };
+    render(
+      <TimeFilterPlugin
+        {...defaultProps}
+        inputRef={inputRef}
+        isOverflowingFilterBar={isOverflowingFilterBar}
+        formData={{ ...defaultProps.formData, calendarPicker: true }}
+        filterState={{ value: '2024-01-01 : 2024-02-01' }}
+      />,
+    );
+
+    await userEvent.click(screen.getByPlaceholderText('Start date'));
+
+    const dropdown = document.querySelector('.ant-picker-dropdown');
+    expect(dropdown).toBeInTheDocument();
+    expect(inputRef.current?.contains(dropdown)).toBe(isOverflowingFilterBar);
+  },
+);
 
 test('the calendar picker option emits the fixed range through setDataMask', () => {
   render(

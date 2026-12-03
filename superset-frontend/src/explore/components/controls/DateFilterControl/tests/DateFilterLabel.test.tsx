@@ -454,26 +454,26 @@ test.each<[string, FrameName, string]>([
   },
 );
 
-test('a date-only range opens on the Calendar frame by default', async () => {
+test('a date-only range opens on the Advanced frame unless the calendar frame is turned on', async () => {
   render(setup({ ...defaultProps, value: '2021-03-16 : 2021-03-18' }));
 
   await userEvent.click(await screen.findByRole('button'));
 
-  await expectOnlyFrame('DateRange');
+  await expectOnlyFrame('Advanced');
 });
 
-test('a date-only range opens on the Advanced frame when the calendar frame is turned off', async () => {
+test('a date-only range opens on the Calendar frame when the calendar frame is turned on', async () => {
   render(
     setup({
       ...defaultProps,
       value: '2021-03-16 : 2021-03-18',
-      calendarFrame: false,
+      calendarFrame: true,
     }),
   );
 
   await userEvent.click(await screen.findByRole('button'));
 
-  await expectOnlyFrame('Advanced');
+  await expectOnlyFrame('DateRange');
 });
 
 test.each<[string, FrameName]>([

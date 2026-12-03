@@ -154,7 +154,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
     displayFormat,
-    calendarFrame = true,
+    calendarFrame = false,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
 
