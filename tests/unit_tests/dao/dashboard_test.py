@@ -2330,3 +2330,33 @@ def test_set_dash_metadata_does_not_double_remap_overlapping_ids(
 
     saved_legacy_custom = saved_metadata["chart_customization_config"][0]
     assert saved_legacy_custom["chartId"] == 2
+
+
+def test_get_dashboard_retrying_recovers_from_transient_deque_race() -> None:
+    sentinel = object()
+    load = MagicMock(
+        side_effect=[RuntimeError("deque mutated during iteration"), sentinel]
+    )
+
+    result = DashboardDAO._get_dashboard_retrying(load)
+
+    assert result is sentinel
+    assert load.call_count == 2
+
+
+def test_get_dashboard_retrying_reraises_unrelated_runtime_error() -> None:
+    load = MagicMock(side_effect=RuntimeError("something else entirely"))
+
+    with pytest.raises(RuntimeError, match="something else entirely"):
+        DashboardDAO._get_dashboard_retrying(load)
+
+    assert load.call_count == 1
+
+
+def test_get_dashboard_retrying_reraises_after_second_failure() -> None:
+    load = MagicMock(side_effect=RuntimeError("deque mutated during iteration"))
+
+    with pytest.raises(RuntimeError, match="deque mutated during iteration"):
+        DashboardDAO._get_dashboard_retrying(load)
+
+    assert load.call_count == 2
