@@ -48,6 +48,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   that a provider refuses a caller-widened grain or native operand, compares
   grained ranges raw and grained equality by bucket, and declares grain
   defaults inside its grains.
+- `SemanticQueryErrorCode.UNALIGNED_TIME_RANGE` for a range filter whose bound
+  falls inside a period the metrics can only answer whole (for example
+  mid-month on a month-only metric). The host shows fixed guidance to choose
+  period boundaries; the conformance kit accepts it as a range-leaf refusal.
 - `SemanticLayer.prepare_view_configuration` normalizes explicit new-view
   submissions before validation and persistence. The default preserves the
   supplied configuration. Stored-view reads and import/export do not call it.

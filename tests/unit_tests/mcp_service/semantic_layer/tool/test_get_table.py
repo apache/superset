@@ -274,6 +274,19 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "or filter, or chart the metrics separately, then try again.",
         ),
         (
+            # A range off the metric's period boundaries: the caller learns to
+            # pick whole periods instead of dropping the range.
+            SemanticLayerQueryRejectedError(
+                SemanticQueryErrorCode.UNALIGNED_TIME_RANGE
+            ),
+            "UNALIGNED_TIME_RANGE",
+            "QueryValidationError",
+            "This metric can only be filtered on whole time periods, such as whole "
+            "days or months. Choose a time range that starts and ends on period "
+            'boundaries, for example a calendar range like "previous calendar '
+            'month", or remove the time range.',
+        ),
+        (
             QueryObjectValidationError("The selected column is invalid."),
             "INVALID_QUERY",
             "ValidationError",

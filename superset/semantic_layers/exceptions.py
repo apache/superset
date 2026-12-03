@@ -96,6 +96,14 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
             "query because the semantic view doesn't relate them. Remove a field "
             "or filter, or chart the metrics separately, then try again."
         )
+    # Compared by value: a host may run with an SDK that predates this code.
+    if code.value == "UNALIGNED_TIME_RANGE":
+        return _(
+            "This metric can only be filtered on whole time periods, such as "
+            "whole days or months. Choose a time range that starts and ends on "
+            'period boundaries, for example a calendar range like "previous '
+            'calendar month", or remove the time range.'
+        )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(
             "A semantic query filter is invalid. "

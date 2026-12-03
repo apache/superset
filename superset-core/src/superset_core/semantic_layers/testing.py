@@ -67,6 +67,13 @@ _DimensionContract: TypeAlias = tuple[
     str, frozenset[Grain], bool, Grain | GrainDefault, Grain | GrainDefault
 ]
 _Catalog: TypeAlias = tuple[set[str], set[_DimensionContract]]
+# Valid refusals of a range leaf a provider cannot compare raw.
+_RANGE_REFUSALS: frozenset[SemanticQueryErrorCode] = frozenset(
+    {
+        SemanticQueryErrorCode.UNSUPPORTED_QUERY,
+        SemanticQueryErrorCode.UNALIGNED_TIME_RANGE,
+    }
+)
 
 
 def _registration(
@@ -351,7 +358,8 @@ class SemanticProviderConformance:
         ``in_bucket`` a strict subset of buckets. The grain fixture's first
         bucket must hold at least two distinct native values, after its first
         second (first day). A provider that cannot render a leaf with these
-        semantics may refuse it with ``UNSUPPORTED_QUERY``.
+        semantics may refuse it with ``UNSUPPORTED_QUERY``; a range leaf also
+        with ``UNALIGNED_TIME_RANGE`` (its bound falls inside a bucket).
         """
         if "grain" not in semantic_query_cases:
             pytest.skip("grain: no grain fixture")
@@ -417,9 +425,14 @@ class SemanticProviderConformance:
             ).results
         except SemanticQueryRejectedError as error:
             code: SemanticQueryErrorCode = error.code
-            assert code == SemanticQueryErrorCode.UNSUPPORTED_QUERY, (
+            allowed: frozenset[SemanticQueryErrorCode] = (
+                _RANGE_REFUSALS
+                if semantics == "range_raw"
+                else frozenset({SemanticQueryErrorCode.UNSUPPORTED_QUERY})
+            )
+            assert code in allowed, (
                 f"{semantics}: a valid grained filter may only be refused as "
-                f"UNSUPPORTED_QUERY, got {code}"
+                f"{' or '.join(sorted(item.value for item in allowed))}, got {code}"
             )
             return
         mask: list[bool] = [value in keep for value in buckets]
@@ -780,8 +793,9 @@ def _splitting_bound(
     When the query's metrics allow native grouping, group the query by the
     native member to find the first bucket's raw values, bound at the second
     distinct one, and return the native-leaf result for that bound. Otherwise,
-    or when the provider refuses a native probe as ``UNSUPPORTED_QUERY``, return
-    one unit after the bucket starts and no result.
+    or when the provider refuses a native probe as ``UNSUPPORTED_QUERY`` (the
+    native range leaf also as ``UNALIGNED_TIME_RANGE``), return one unit after
+    the bucket starts and no result.
     """
     first: date = starts[0]
     fallback: date = first + (
@@ -838,7 +852,7 @@ def _splitting_bound(
             replace(query, filters={*(query.filters or set()), leaf})
         )
     except SemanticQueryRejectedError as error:
-        if error.code != SemanticQueryErrorCode.UNSUPPORTED_QUERY:
+        if error.code not in _RANGE_REFUSALS:
             raise
         return unprobed
 

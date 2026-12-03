@@ -1056,3 +1056,53 @@ def test_query_operands_bind_by_catalog_identity(
             SemanticProviderConformance().test_query_outputs(
                 "grain", semantic_view, cases
             )
+
+
+@pytest.mark.parametrize(
+    "semantics, code, accepted",
+    [
+        ("range_raw", "UNALIGNED_TIME_RANGE", True),
+        ("range_raw", "UNSUPPORTED_QUERY", True),
+        ("range_raw", "INVALID_QUERY", False),
+        ("equals_bucket", "UNALIGNED_TIME_RANGE", False),
+        ("in_bucket", "UNALIGNED_TIME_RANGE", False),
+    ],
+)
+def test_grained_filter_refusal_codes(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    semantics: str,
+    code: str,
+    accepted: bool,
+) -> None:
+    """A provider that cannot answer a range off its buckets may say so.
+
+    ``UNALIGNED_TIME_RANGE`` is a valid refusal of a range leaf only; equality
+    and membership still compare bucket labels, so it does not excuse them.
+    """
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    assert not semantic_query_cases["grain"][0].filters
+
+    def refusing(query: SemanticQuery) -> SemanticResult:
+        # Refuse every filtered query: the kit's leaf, and its native probe.
+        if query.filters:
+            raise SemanticQueryRejectedError(code)
+        return get_table(query)
+
+    monkeypatch.setattr(semantic_view, "get_table", refusing)
+    check: Callable[[], None] = partial(
+        SemanticProviderConformance().test_grained_filter_semantics,
+        semantics,
+        semantic_view,
+        semantic_query_cases,
+    )
+    if accepted:
+        check()
+    else:
+        # The kit fails the case, or its native probe re-raises the refusal.
+        with pytest.raises((AssertionError, SemanticQueryRejectedError)):
+            check()

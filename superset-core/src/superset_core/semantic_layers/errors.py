@@ -59,6 +59,9 @@ class SemanticQueryErrorCode(str, Enum):
     UNRELATED_FIELDS = "UNRELATED_FIELDS"
     TIME_RANGE_REQUIRED = "TIME_RANGE_REQUIRED"
     TIME_DIMENSION_REQUIRED = "TIME_DIMENSION_REQUIRED"
+    # A time range bound falls inside a period the metrics can only answer
+    # whole (for example mid-month on a month-grain metric).
+    UNALIGNED_TIME_RANGE = "UNALIGNED_TIME_RANGE"
 
 
 class SemanticQueryRejectedError(Exception):

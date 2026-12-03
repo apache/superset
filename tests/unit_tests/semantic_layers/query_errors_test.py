@@ -804,6 +804,7 @@ def test_provider_execution_error_http(
         "UNRELATED_FIELDS",
         "TIME_RANGE_REQUIRED",
         "TIME_DIMENSION_REQUIRED",
+        "UNALIGNED_TIME_RANGE",
         "private-unknown-code",
     ],
 )
@@ -1263,6 +1264,15 @@ def test_async_completeness_does_not_publish_success(
                 "in one query because the semantic view doesn't relate them. "
                 "Remove a field or filter, or chart the metrics separately, then "
                 "try again."
+            ),
+        ),
+        (
+            "UNALIGNED_TIME_RANGE",
+            (
+                "This metric can only be filtered on whole time periods, such as "
+                "whole days or months. Choose a time range that starts and ends on "
+                "period boundaries, for example a calendar range like "
+                '"previous calendar month", or remove the time range.'
             ),
         ),
         (
