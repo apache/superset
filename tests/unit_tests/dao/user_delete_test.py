@@ -147,6 +147,11 @@ def test_delete_user_without_history(
             "changed_by_fk",
             lambda uid: Dashboard(dashboard_title="t", changed_by_fk=uid),
         ),
+        (
+            SavedQuery,
+            "user_id",
+            lambda uid: SavedQuery(user_id=uid, label="t", sql="select 1"),
+        ),
     ],
 )
 def test_delete_user_clears_audit_references(
@@ -313,23 +318,26 @@ def test_delete_several_users_in_one_call(
     assert _count(KeyValueEntry, resource="t") == 3
 
 
-def test_delete_user_with_saved_query_follows_the_orm_cascade(
+def test_delete_user_keeps_saved_queries_already_loaded_on_the_user(
     enforce_foreign_keys: None,
     after_each: None,  # noqa: F811
 ) -> None:
-    """Saved queries are not part of the policy yet. This pins what happens
-    today: ``User.saved_queries`` cascades, so the ORM deletes them with the
-    user. Changing that (e.g. reassigning them) must be a deliberate decision."""
+    """``User.saved_queries`` cascades with ``delete-orphan``. If the collection
+    was loaded before the delete, the ORM would still delete the queries it
+    holds, even though their ``user_id`` was cleared in the database."""
     user = _make_user("saved_query_owner")
     user_id = user.id
-    db.session.add(SavedQuery(user_id=user_id, label="t", sql="select 1"))
+    db.session.add(SavedQuery(user_id=user_id, label="kept", sql="select 1"))
     db.session.flush()
+    assert len(user.saved_queries) == 1
 
     _delete(user)
 
     assert _count(User, id=user_id) == 0
-    assert _count(SavedQuery, user_id=user_id) == 0
-    assert _count(SavedQuery, label="t") == 0
+    db.session.expire_all()
+    kept = db.session.query(SavedQuery).filter_by(label="kept").one()
+    assert kept.user_id is None
+    assert kept.sql == "select 1"
 
 
 def test_classified_references_are_handled_even_if_the_model_declares_ondelete(
