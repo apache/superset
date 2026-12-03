@@ -1232,6 +1232,119 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         assert response == expected_response
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
+    def _insert_matrixify_chart(self, table) -> Slice:
+        admin = self.get_user("admin")
+        return self.insert_chart(
+            "matrixify by gender",
+            [admin.id],
+            table.id,
+            params=json.dumps(
+                {
+                    "matrixify_enable": True,
+                    "matrixify_mode_rows": "dimensions",
+                    "matrixify_dimension_rows": {
+                        "dimension": "gender",
+                        "values": ["boy", "girl"],
+                    },
+                }
+            ),
+        )
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_get_matrixify_values(self):
+        """
+        Chart API: Test get the values of a Matrixify axis column
+        """
+        chart = self._insert_matrixify_chart(self.get_table(name="birth_names"))
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/chart/{chart.id}/matrixify_values/gender/"
+        rv = self.get_assert_metric(uri, "matrixify_values")
+        assert rv.status_code == 200
+        assert set(json.loads(rv.data.decode("utf-8"))["result"]) == {"boy", "girl"}
+
+        db.session.delete(chart)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_get_matrixify_values_not_an_axis(self):
+        """
+        Chart API: Test get Matrixify values 400s for a column no axis splits on
+        """
+        chart = self._insert_matrixify_chart(self.get_table(name="birth_names"))
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/chart/{chart.id}/matrixify_values/state/"
+        rv = self.client.get(uri)
+        assert rv.status_code == 400
+
+        db.session.delete(chart)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_get_matrixify_values_no_chart_access(self):
+        """
+        Chart API: Test get Matrixify values 404s without access to the chart
+        """
+        table = self.get_table(name="birth_names")
+        chart = self._insert_matrixify_chart(table)
+        self.login(GAMMA_USERNAME)
+        uri = f"api/v1/chart/{chart.id}/matrixify_values/gender/"
+        rv = self.client.get(uri)
+        assert rv.status_code == 404
+
+        db.session.delete(chart)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_get_matrixify_values_owner_without_dataset_access(self):
+        """
+        Chart API: Test owning the chart does not stand in for dataset access
+        """
+        gamma = self.get_user("gamma")
+        chart = self.insert_chart(
+            "matrixify owned by gamma",
+            [gamma.id],
+            self.get_table(name="birth_names").id,
+            params=json.dumps(
+                {
+                    "matrixify_enable": True,
+                    "matrixify_mode_rows": "dimensions",
+                    "matrixify_dimension_rows": {
+                        "dimension": "gender",
+                        "values": ["boy", "girl"],
+                    },
+                }
+            ),
+        )
+        self.login(GAMMA_USERNAME)
+        uri = f"api/v1/chart/{chart.id}/matrixify_values/gender/"
+        rv = self.client.get(uri)
+        assert rv.status_code == 404
+
+        db.session.delete(chart)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_get_matrixify_values_with_dataset_access(self):
+        """
+        Chart API: Test a Gamma viewer with dataset access gets Matrixify values
+        """
+        table = self.get_table(name="birth_names")
+        chart = self._insert_matrixify_chart(table)
+        self.grant_role_access_to_table(table, "Gamma")
+        try:
+            self.login(GAMMA_USERNAME)
+            uri = f"api/v1/chart/{chart.id}/matrixify_values/gender/"
+            rv = self.client.get(uri)
+            assert rv.status_code == 200
+            assert set(json.loads(rv.data.decode("utf-8"))["result"]) == {
+                "boy",
+                "girl",
+            }
+        finally:
+            self.revoke_role_access_to_table("Gamma", table)
+            db.session.delete(chart)
+            db.session.commit()
+
     def test_get_chart(self):
         """
         Chart API: Test get chart

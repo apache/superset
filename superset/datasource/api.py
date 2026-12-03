@@ -261,6 +261,127 @@ def get_cached_column_values(
     return payload, False
 
 
+def column_values_response(
+    api: BaseSupersetApi,
+    datasource: BaseDatasource,
+    datasource_type: str,
+    column_name: str,
+) -> FlaskResponse:
+    """
+    Return the viewer's RLS-filtered distinct values for an authorized datasource
+    column, gating before cache. Shared by every endpoint that serves column
+    values, so each applies its own access rule and nothing else differs.
+    """
+    # A saved display title may equal a different member's stable ID.
+    # Check the caller's selection version before cache access or value
+    # retrieval. The marker is the caller's assertion, not proof of
+    # provenance: anyone can copy it from datasource metadata. It only
+    # prevents stale-title collisions; authorization is enforced above.
+    selection_version: str | None = None
+    if datasource_type == DatasourceType.SEMANTIC_VIEW.value:
+        selection_version = cast(
+            SemanticView, datasource
+        ).implementation.selection_identity_version
+        if (
+            selection_version is not None
+            and request.args.get("semantic_selection_version") != selection_version
+        ):
+            return api.response(
+                200,
+                result=[],
+                suggestions_status="unavailable_versioned_view",
+            )
+
+    row_limit: int = apply_max_row_limit(app.config["FILTER_SELECT_ROW_LIMIT"])
+    denormalize_column: bool = not datasource.normalize_columns
+    # Element-level operators (Contains any / Contains all) request the
+    # distinct array *elements* rather than distinct whole arrays.
+    array_elements: bool = parse_boolean_string(request.args.get("array_elements"))
+    # Server-side search. Without it the client can only match against the
+    # bounded first page, so a value beyond ``FILTER_SELECT_ROW_LIMIT`` is
+    # unfindable on a high-cardinality column.
+    search: str | None = (request.args.get("q") or "").strip() or None
+
+    # Cache distinct column-value results so a dashboard with many filters
+    # backed by the same (often heavy) virtual dataset doesn't re-execute
+    # the wrapping query per filter (#39342).
+    #
+    # Key fields:
+    # - ``rls`` — raw own-RLS clauses and grouping from the canonical
+    #   helper; ``rendered_rls`` adds the effective own predicates when
+    #   supported cache-varying macros occur. ``inner_rls`` binds injected
+    #   predicates to the tables read inside virtual/SQL Lab SQL.
+    #   Equal RLS scopes can share an entry without a blanket user-id key.
+    # - ``changed_on`` — auto-busts cached entries when the dataset's
+    #   underlying SQL is edited.
+    # - ``uid`` / ``col`` / ``limit`` / ``denorm`` — basic query-shape
+    #   isolation so different inputs never collide.
+    # - ``semantic_result_version`` — opt-in producer guarantee, omitted
+    #   for SDK-default providers to preserve their legacy key bytes.
+    force: bool = parse_boolean_string(request.args.get("force"))
+    try:
+        payload, cache_hit = get_cached_column_values(
+            datasource,
+            column_name=column_name,
+            limit=row_limit,
+            denormalize_column=denormalize_column,
+            array_elements=array_elements,
+            search=search,
+            selection_version=selection_version,
+            force=force,
+        )
+    except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
+        return api.response(ex.status, message=ex.message)
+    except QueryObjectValidationError as ex:
+        # Validation errors can quote dataset SQL; embedded guests get the
+        # same generic text as the chart-data API.
+        return api.response(400, message=sanitize_error_message(str(ex)))
+    except KeyError:
+        return api.response(400, message=f"Column name {column_name} does not exist")
+    except NotImplementedError:
+        return api.response(
+            400,
+            message=(
+                f"Unable to get column values for datasource type: {datasource_type}"
+            ),
+        )
+    except OperationalError as ex:
+        # The analytics database refused or dropped the connection (e.g.
+        # MySQL 1040 "Too many connections"). That is the customer
+        # database's condition, not a Superset bug: answer with a typed
+        # error and a warning instead of an unhandled 500 + ERROR. Query
+        # level failures (bad virtual dataset SQL, statement timeouts) are
+        # not connection failures and keep propagating.
+        #
+        # This deliberately stays a 500 rather than 502/503/504:
+        # SupersetClient retries those three times by default, which would
+        # hit an already saturated database repeatedly.
+        database = getattr(datasource, "database", None)
+        if database is None or not _is_connection_failure(ex):
+            raise
+        logger.warning(
+            "column-values: database unavailable: uid=%s col=%s",
+            datasource.uid,
+            column_name,
+            exc_info=True,
+        )
+        errors = database.db_engine_spec.extract_errors(
+            ex, database_name=database.database_name
+        )
+        # The engine error can quote the compiled query (virtual dataset
+        # SQL / WHERE), so serialize the guest-sanitized list.
+        errors = sanitize_superset_errors(errors)
+        return api.response(
+            500,
+            message=errors[0].message,
+            errors=[error.to_dict() for error in errors],
+        )
+
+    response: Response = api.response(200, result=payload, limit=row_limit)
+    response.headers["X-Cache-Status"] = "HIT" if cache_hit else "MISS"
+    return response
+
+
 class DatasourceRestApi(BaseSupersetApi):
     allow_browser_login = True
     class_permission_name = "Datasource"
@@ -398,127 +519,11 @@ class DatasourceRestApi(BaseSupersetApi):
             return self.response(403, message=ex.message)
 
         try:
-            return self._column_values_response(
-                datasource, datasource_type, column_name
+            return column_values_response(
+                self, datasource, datasource_type, column_name
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
-
-    def _column_values_response(
-        self, datasource: BaseDatasource, datasource_type: str, column_name: str
-    ) -> FlaskResponse:
-        """Return suggestions for an authorized datasource, gating before cache."""
-        # A saved display title may equal a different member's stable ID.
-        # Check the caller's selection version before cache access or value
-        # retrieval. The marker is the caller's assertion, not proof of
-        # provenance: anyone can copy it from datasource metadata. It only
-        # prevents stale-title collisions; authorization is enforced above.
-        selection_version: str | None = None
-        if datasource_type == DatasourceType.SEMANTIC_VIEW.value:
-            selection_version = cast(
-                SemanticView, datasource
-            ).implementation.selection_identity_version
-            if (
-                selection_version is not None
-                and request.args.get("semantic_selection_version") != selection_version
-            ):
-                return self.response(
-                    200,
-                    result=[],
-                    suggestions_status="unavailable_versioned_view",
-                )
-
-        row_limit: int = apply_max_row_limit(app.config["FILTER_SELECT_ROW_LIMIT"])
-        denormalize_column: bool = not datasource.normalize_columns
-        # Element-level operators (Contains any / Contains all) request the
-        # distinct array *elements* rather than distinct whole arrays.
-        array_elements: bool = parse_boolean_string(request.args.get("array_elements"))
-        # Server-side search. Without it the client can only match against the
-        # bounded first page, so a value beyond ``FILTER_SELECT_ROW_LIMIT`` is
-        # unfindable on a high-cardinality column.
-        search: str | None = (request.args.get("q") or "").strip() or None
-
-        # Cache distinct column-value results so a dashboard with many filters
-        # backed by the same (often heavy) virtual dataset doesn't re-execute
-        # the wrapping query per filter (#39342).
-        #
-        # Key fields:
-        # - ``rls`` — raw own-RLS clauses and grouping from the canonical
-        #   helper; ``rendered_rls`` adds the effective own predicates when
-        #   supported cache-varying macros occur. ``inner_rls`` binds injected
-        #   predicates to the tables read inside virtual/SQL Lab SQL.
-        #   Equal RLS scopes can share an entry without a blanket user-id key.
-        # - ``changed_on`` — auto-busts cached entries when the dataset's
-        #   underlying SQL is edited.
-        # - ``uid`` / ``col`` / ``limit`` / ``denorm`` — basic query-shape
-        #   isolation so different inputs never collide.
-        # - ``semantic_result_version`` — opt-in producer guarantee, omitted
-        #   for SDK-default providers to preserve their legacy key bytes.
-        force: bool = parse_boolean_string(request.args.get("force"))
-        try:
-            payload, cache_hit = get_cached_column_values(
-                datasource,
-                column_name=column_name,
-                limit=row_limit,
-                denormalize_column=denormalize_column,
-                array_elements=array_elements,
-                search=search,
-                selection_version=selection_version,
-                force=force,
-            )
-        except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
-            return self.response(ex.status, message=ex.message)
-        except QueryObjectValidationError as ex:
-            # Validation errors can quote dataset SQL; embedded guests get the
-            # same generic text as the chart-data API.
-            return self.response(400, message=sanitize_error_message(str(ex)))
-        except KeyError:
-            return self.response(
-                400, message=f"Column name {column_name} does not exist"
-            )
-        except NotImplementedError:
-            return self.response(
-                400,
-                message=(
-                    "Unable to get column values for "
-                    f"datasource type: {datasource_type}"
-                ),
-            )
-        except OperationalError as ex:
-            # The analytics database refused or dropped the connection (e.g.
-            # MySQL 1040 "Too many connections"). That is the customer
-            # database's condition, not a Superset bug: answer with a typed
-            # error and a warning instead of an unhandled 500 + ERROR. Query
-            # level failures (bad virtual dataset SQL, statement timeouts) are
-            # not connection failures and keep propagating.
-            #
-            # This deliberately stays a 500 rather than 502/503/504:
-            # SupersetClient retries those three times by default, which would
-            # hit an already saturated database repeatedly.
-            database = getattr(datasource, "database", None)
-            if database is None or not _is_connection_failure(ex):
-                raise
-            logger.warning(
-                "column-values: database unavailable: uid=%s col=%s",
-                datasource.uid,
-                column_name,
-                exc_info=True,
-            )
-            errors = database.db_engine_spec.extract_errors(
-                ex, database_name=database.database_name
-            )
-            # The engine error can quote the compiled query (virtual dataset
-            # SQL / WHERE), so serialize the guest-sanitized list.
-            errors = sanitize_superset_errors(errors)
-            return self.response(
-                500,
-                message=errors[0].message,
-                errors=[error.to_dict() for error in errors],
-            )
-
-        response: Response = self.response(200, result=payload, limit=row_limit)
-        response.headers["X-Cache-Status"] = "HIT" if cache_hit else "MISS"
-        return response
 
     @expose(
         "/<datasource_type>/<int:datasource_id>/validate_expression/",
