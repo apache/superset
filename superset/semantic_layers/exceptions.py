@@ -101,8 +101,9 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
         return _(
             "This metric can only be filtered on whole time periods, such as "
             "whole days or months. Choose a time range that starts and ends on "
-            'period boundaries, for example a calendar range like "previous '
-            'calendar month", or remove the time range.'
+            "those period boundaries, for example a calendar range such as "
+            '"previous calendar month" or "previous calendar year", or remove '
+            "the time range."
         )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(

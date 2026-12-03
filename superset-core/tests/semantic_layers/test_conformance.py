@@ -1088,8 +1088,13 @@ def test_grained_filter_refusal_codes(
     assert not semantic_query_cases["grain"][0].filters
 
     def refusing(query: SemanticQuery) -> SemanticResult:
-        # Refuse every filtered query: the kit's leaf, and its native probe.
-        if query.filters:
+        # Refuse only the kit's grained leaf; its native probe is answered.
+        if any(
+            isinstance(item, Filter)
+            and isinstance(item.column, DimensionSelection)
+            and item.column.grain is not None
+            for item in query.filters or set()
+        ):
             raise SemanticQueryRejectedError(code)
         return get_table(query)
 
@@ -1103,6 +1108,5 @@ def test_grained_filter_refusal_codes(
     if accepted:
         check()
     else:
-        # The kit fails the case, or its native probe re-raises the refusal.
-        with pytest.raises((AssertionError, SemanticQueryRejectedError)):
+        with pytest.raises(AssertionError, match="may only be refused"):
             check()

@@ -193,7 +193,9 @@ raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
 caller-widened grain, a forged native operand and a grain the metrics narrow
 out. From the `grain` fixture it also checks that a grained `>=` with a bound
 inside the first bucket returns what the same bound on the native leaf returns
-(so it compares raw values, neither dropping nor keeping the whole bucket),
+(so it compares raw values, neither dropping nor keeping the whole bucket;
+a provider may instead refuse it with `UNSUPPORTED_QUERY` or
+`UNALIGNED_TIME_RANGE`),
 that grained `=` and `IN` on bucket starts keep exactly those buckets (a
 provider may instead refuse them with `UNSUPPORTED_QUERY`), and that declared
 defaults stay inside each dimension's grains, also when narrowed by each

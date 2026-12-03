@@ -282,9 +282,10 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "UNALIGNED_TIME_RANGE",
             "QueryValidationError",
             "This metric can only be filtered on whole time periods, such as whole "
-            "days or months. Choose a time range that starts and ends on period "
-            'boundaries, for example a calendar range like "previous calendar '
-            'month", or remove the time range.',
+            "days or months. Choose a time range that starts and ends on those "
+            "period boundaries, for example a calendar range such as "
+            '"previous calendar month" or "previous calendar year", or remove the '
+            "time range.",
         ),
         (
             QueryObjectValidationError("The selected column is invalid."),

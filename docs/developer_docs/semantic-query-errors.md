@@ -53,8 +53,8 @@ the queried metrics can only answer whole, for example a mid-month start on a
 metric that is only available by month. Comparing whole periods with such a bound
 would silently drop or keep part of a period, so refuse instead. Its guidance asks
 for a range on period boundaries, such as a calendar range, or no range. The
-conformance kit accepts it, like `UNSUPPORTED_QUERY`, as a refusal of a range leaf
-only. Feature-detect the enum member and fall back to `UNSUPPORTED_QUERY` when it
+conformance kit accepts it as a refusal of a grained range leaf, alongside
+`UNSUPPORTED_QUERY`, and not as a refusal of equality or membership. Feature-detect the enum member and fall back to `UNSUPPORTED_QUERY` when it
 is absent; the host compares it by value.
 
 The host selects localized messages for these codes. Chart-data execution returns

@@ -793,9 +793,8 @@ def _splitting_bound(
     When the query's metrics allow native grouping, group the query by the
     native member to find the first bucket's raw values, bound at the second
     distinct one, and return the native-leaf result for that bound. Otherwise,
-    or when the provider refuses a native probe as ``UNSUPPORTED_QUERY`` (the
-    native range leaf also as ``UNALIGNED_TIME_RANGE``), return one unit after
-    the bucket starts and no result.
+    or when the provider refuses a native probe as ``UNSUPPORTED_QUERY``, return
+    one unit after the bucket starts and no result.
     """
     first: date = starts[0]
     fallback: date = first + (
@@ -852,7 +851,7 @@ def _splitting_bound(
             replace(query, filters={*(query.filters or set()), leaf})
         )
     except SemanticQueryRejectedError as error:
-        if error.code not in _RANGE_REFUSALS:
+        if error.code != SemanticQueryErrorCode.UNSUPPORTED_QUERY:
             raise
         return unprobed
 

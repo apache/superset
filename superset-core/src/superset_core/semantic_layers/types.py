@@ -166,7 +166,9 @@ class Dimension:
     * Equality and membership operators on a grained leaf compare bucket
       labels: the value is a bucket start, as when a user clicks a bucket. On a
       native leaf they compare the native value.
-    * A provider that cannot render a leaf with these semantics refuses it.
+    * A provider that cannot render a leaf with these semantics refuses it;
+      a range bound inside a period the metrics answer only whole is refused
+      with ``UNALIGNED_TIME_RANGE``.
     * Time zone and DST handling (bucket boundaries, the bucketing zone, naive
       bounds against zone-aware columns) are provider-declared conventions,
       not part of this contract; see ``Grain``.
