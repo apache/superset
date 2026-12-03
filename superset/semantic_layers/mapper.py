@@ -91,7 +91,11 @@ from superset.semantic_layers.exceptions import (
     normalize_provider_request_errors,
 )
 from superset.semantic_layers.members import members_by_key
-from superset.semantic_layers.ordering import with_default_order
+from superset.semantic_layers.ordering import (
+    unselected_sort_metric,
+    unselected_sort_metric_message,
+    with_default_order,
+)
 from superset.superset_typing import (
     AdhocColumn,
     Column,
@@ -1891,32 +1895,20 @@ def _validate_orderby(
             "All order by elements must be defined in the Semantic View."
         )
 
-    # A provider can sort only by metrics the query selects, and one that
-    # ignores an unselected metric sort key would return an arbitrary top N.
     # Refuse here so every provider refuses an unselected metric the same way.
     # A name that is also a dimension orders by the dimension (see
-    # ``_get_order_from_query_object``). This checks ``orderby`` only: the
-    # group limit's ``series_limit_metric`` may rank by any view metric, which
-    # is how Box Plot's "Series limit by" works. Charts that also copy their
-    # series limit metric into ``orderby`` (``normalizeOrderBy``) are checked.
-    selected_metrics: set[str] = set(query_object.metrics or [])
-    unselected: Metric | None = next(
-        (
-            metric
-            for element, _ascending in query_object.orderby
-            for metric in metadata.metrics
-            if metric.name == element
-            and element not in dimension_names
-            and element not in selected_metrics
-        ),
-        None,
+    # ``_get_order_from_query_object``). Charts that also copy their series
+    # limit metric into ``orderby`` (``normalizeOrderBy``) are checked.
+    unselected_name: str | None = unselected_sort_metric(
+        query_object.orderby,
+        selected_metrics=query_object.metrics or [],
+        metric_names=metric_names,
+        dimension_names=dimension_names,
     )
-    if unselected is not None:
+    if unselected_name is not None:
+        unselected: Metric = next(
+            metric for metric in metadata.metrics if metric.name == unselected_name
+        )
         raise SemanticQueryInputError(
-            _(
-                "Cannot sort by metric %(metric)s because it is not among the "
-                "chart's metrics. Add it to the chart's metrics or change the "
-                "sort.",
-                metric=unselected.verbose_name or unselected.name,
-            )
+            unselected_sort_metric_message(unselected.verbose_name or unselected.name)
         )

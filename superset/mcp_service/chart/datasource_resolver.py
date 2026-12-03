@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticView
 
 SEMANTIC_VIEW_ADHOC_ERROR: str = "semantic_view_adhoc_not_supported"
+SEMANTIC_VIEW_SORT_METRIC_ERROR: str = "semantic_view_sort_metric_not_in_chart"
 VIEW_NOT_FOUND_ERROR: str = "view_not_found"
 
 
@@ -355,6 +356,11 @@ def validate_semantic_view_form_data(
     )
     if ordering_error is not None:
         return ordering_error
+    sort_error: ChartGenerationError | None = _unselected_sort_metric_error(
+        form_data, target, metrics, columns
+    )
+    if sort_error is not None:
+        return sort_error
     # avoid circular import: compile imports schemas, whose plugins load validators.
     from superset.mcp_service.chart.compile import _validate_adhoc_filter_columns
 
@@ -371,6 +377,67 @@ def validate_semantic_view_form_data(
         context,
         temporal_form_data=temporal_form_data,
     )
+
+
+def _unselected_sort_metric_error(
+    form_data: dict[str, Any],
+    target: ChartDatasource,
+    metric_names: set[str],
+    dimension_names: set[str],
+) -> ChartGenerationError | None:
+    """Refuse the sort the semantic query would reject at preview time.
+
+    The shared builder mirrors the frontend's buildQuery, including
+    ``normalizeOrderBy`` copying a series limit metric into ``orderby``, so the
+    rule sees the ordering the chart will actually request. Box Plot keeps its
+    series limit metric out of ``orderby`` and may rank by any view metric.
+    """
+    from superset.mcp_service.chart.chart_helpers import (
+        build_query_dicts_from_form_data,
+    )
+    from superset.semantic_layers.ordering import (
+        unselected_sort_metric,
+        unselected_sort_metric_message,
+    )
+
+    try:
+        # No id: a semantic view has no database engine, so the builder's
+        # engine lookup would refetch the view only to fall back to "base".
+        queries: list[dict[str, Any]] = build_query_dicts_from_form_data(
+            form_data, None, target.datasource_type.value
+        )
+    except (KeyError, TypeError, ValueError):
+        # Query-shape failures surface from the compile check or the preview.
+        return None
+    query: dict[str, Any]
+    for query in queries:
+        name: str | None = unselected_sort_metric(
+            query.get("orderby") or [],
+            selected_metrics=query.get("metrics") or [],
+            metric_names=metric_names,
+            dimension_names=dimension_names,
+        )
+        if name is None:
+            continue
+        label: str = next(
+            (
+                metric.verbose_name or name
+                for metric in target.explorable.metrics
+                if metric.metric_name == name
+            ),
+            name,
+        )
+        return ChartGenerationError(
+            error_type=SEMANTIC_VIEW_SORT_METRIC_ERROR,
+            error_code="MCP_SEMANTIC_VIEW_SORT_METRIC_NOT_IN_CHART",
+            message=unselected_sort_metric_message(label),
+            details=f"The chart's ordering uses metric '{name}'.",
+            suggestions=[
+                f"Add '{name}' to the chart's metrics",
+                "Sort or rank by one of the chart's metrics",
+            ],
+        )
+    return None
 
 
 def _validate_semantic_filters(
