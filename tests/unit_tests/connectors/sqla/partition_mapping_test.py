@@ -1970,6 +1970,32 @@ def test_the_function_denylist_is_keyed_on_the_engine_spec_name(
     assert "version" in reason
 
 
+@pytest.mark.parametrize("function", ["remote", "url"])
+def test_the_function_denylist_includes_entries_of_parent_engine_specs(
+    app: Flask, monkeypatch: pytest.MonkeyPatch, function: str
+) -> None:
+    """
+    `clickhousedb` subclasses `clickhouse` but carries its own engine name, so
+    functions listed only under `clickhouse` have to apply to it as well.
+    """
+    database = Database(
+        database_name="probe_db", sqlalchemy_uri="clickhousedb://u:p@h:8123/d"
+    )
+
+    with app.app_context():
+        assert database.db_engine_spec.engine == "clickhousedb"
+
+        monkeypatch.setitem(
+            app.config, "DISALLOWED_SQL_FUNCTIONS", {"clickhouse": {function}}
+        )
+        reason = stored_expression_error(
+            database, None, None, f"{function}('x', :value)"
+        )
+
+    assert reason is not None
+    assert function in reason
+
+
 def test_the_denylist_key_falls_back_when_the_engine_spec_cannot_load(
     app: Flask, monkeypatch: pytest.MonkeyPatch
 ) -> None:

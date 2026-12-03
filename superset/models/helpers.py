@@ -2556,8 +2556,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # expression is incorporated into the final SQL. This complements
             # the same gate applied at query-execution time and gives the
             # adhoc-expression path defense in depth.
-            disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-                context.engine, set()
+            disallowed_functions = (
+                self.database.db_engine_spec.get_disallowed_sql_functions()
             )
             disallowed_tables = app.config["DISALLOWED_SQL_TABLES"].get(
                 context.engine, set()
@@ -2884,7 +2884,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         enforces so both query surfaces honour the same denylist.
         """
         engine = self.db_engine_spec.engine
-        disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(engine, set())
+        disallowed_functions = self.db_engine_spec.get_disallowed_sql_functions()
         disallowed_tables = app.config["DISALLOWED_SQL_TABLES"].get(engine, set())
         if not (disallowed_functions or disallowed_tables):
             return

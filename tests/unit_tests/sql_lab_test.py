@@ -382,6 +382,52 @@ def test_execute_sql_statements_rejects_client_file_transfer(
     )
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_execute_sql_statements_rejects_function_configured_for_parent_spec(
+    mocker: MockerFixture, app: SupersetApp, sql: str
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; a function listed only under
+    ``clickhouse`` is still rejected for a ``clickhousedb`` database.
+    """
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+
+    mocker.patch.dict(
+        app.config,
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}}},
+    )
+
+    query = mocker.MagicMock()
+    query.limit = 1
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database.allow_dml = True
+    query.database.allow_run_async = False
+    query.database.db_engine_spec = ClickHouseConnectEngineSpec
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query=sql,
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+
+
 def test_execute_sql_statements_mutates_before_split_by_default(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:

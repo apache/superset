@@ -47,6 +47,8 @@ from superset_core.queries.types import (
 )
 
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, SQLScript
 from tests.unit_tests.conftest import with_feature_flags
@@ -480,10 +482,42 @@ def test_check_disallowed_functions_matches_ast_function_nodes(
         {"DISALLOWED_SQL_FUNCTIONS": {"postgresql": {"version"}}},
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
     script = SQLScript(sql, engine="postgresql")
 
     assert executor._check_disallowed_functions(script) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_check_disallowed_functions_uses_parent_engine_spec_entries(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; functions listed only under
+    ``clickhouse`` still apply to a ``clickhousedb`` database.
+    """
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(
+        current_app.config,
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}}},
+    )
+
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+    script = SQLScript(sql, engine=ClickHouseConnectEngineSpec.engine)
+
+    assert executor._check_disallowed_functions(script)
 
 
 def test_check_disallowed_functions_traverses_script_once(
@@ -504,6 +538,7 @@ def test_check_disallowed_functions_traverses_script_once(
         script.statements[0], "get_disallowed_functions"
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
 
     assert executor._check_disallowed_functions(script) == {"version"}

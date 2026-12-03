@@ -1391,11 +1391,9 @@ class SQLExecutor:
         :param script: Parsed SQL script
         :returns: Set of disallowed functions found, or None if none found
         """
-        disallowed_config = app.config.get("DISALLOWED_SQL_FUNCTIONS", {})
-        engine_name = self.database.db_engine_spec.engine
-
-        # Get disallowed functions for this engine
-        engine_disallowed = disallowed_config.get(engine_name, set())
+        # Resolve through the engine-spec hierarchy so a subclass spec also picks
+        # up the functions configured for the engines it inherits from
+        engine_disallowed = self.database.db_engine_spec.get_disallowed_sql_functions()
         if not engine_disallowed:
             return None
 

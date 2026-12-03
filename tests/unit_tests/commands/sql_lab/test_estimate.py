@@ -16,8 +16,9 @@
 # under the License.
 """Unit tests for resource-level authorization in QueryEstimationCommand."""
 
+from collections.abc import Iterator
 from typing import cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
 
@@ -25,6 +26,10 @@ from superset.commands.sql_lab.estimate import (
     EstimateQueryCostType,
     QueryEstimationCommand,
 )
+from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
@@ -186,12 +191,30 @@ def test_validate_authorizes_the_sql_to_be_estimated(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _engine_spec_reads_estimate_app_config() -> Iterator[None]:
+    """
+    ``@patch("...estimate.app")`` stubs the config for this module; the engine
+    spec resolves the function denylist from its own ``app`` reference, so point
+    that one at the same stub.
+    """
+    from superset.commands.sql_lab import estimate
+
+    proxy = MagicMock()
+    type(proxy).config = PropertyMock(side_effect=lambda: estimate.app.config)
+    with patch("superset.db_engine_specs.base.app", proxy):
+        yield
+
+
 def _make_command_with_db(
-    sql: str, *, allow_dml: bool = False, engine: str = "postgresql"
+    sql: str,
+    *,
+    allow_dml: bool = False,
+    engine_spec: type[BaseEngineSpec] = PostgresEngineSpec,
 ) -> QueryEstimationCommand:
     command = QueryEstimationCommand(_make_params(sql=sql))
     command._database = MagicMock()
-    command._database.db_engine_spec.engine = engine
+    command._database.db_engine_spec = engine_spec
     command._database.allow_dml = allow_dml
     command._catalog = None
     command._schema = ""
@@ -236,7 +259,9 @@ def test_apply_sql_security_blocks_client_file_transfer(
     mock_app.config = {"DISALLOWED_SQL_FUNCTIONS": {}, "DISALLOWED_SQL_TABLES": {}}
     from superset.exceptions import SupersetDisallowedClientFileTransferException
 
-    command = _make_command_with_db(sql, allow_dml=allow_dml, engine="snowflake")
+    command = _make_command_with_db(
+        sql, allow_dml=allow_dml, engine_spec=SnowflakeEngineSpec
+    )
     with pytest.raises(SupersetDisallowedClientFileTransferException) as excinfo:
         command._apply_sql_security(sql)
 
@@ -308,6 +333,32 @@ def test_apply_sql_security_blocks_disallowed_function(mock_app: MagicMock) -> N
     command = _make_command_with_db("SELECT pg_sleep(1)", allow_dml=True)
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         command._apply_sql_security("SELECT pg_sleep(1)")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_apply_sql_security_blocks_function_configured_for_parent_spec(
+    mock_app: MagicMock, sql: str
+) -> None:
+    """``clickhousedb`` subclasses ``clickhouse``; a function listed only under
+    ``clickhouse`` is still rejected on the estimate path."""
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}},
+        "DISALLOWED_SQL_TABLES": {},
+    }
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+
+    command = _make_command_with_db(
+        sql, allow_dml=True, engine_spec=ClickHouseConnectEngineSpec
+    )
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        command._apply_sql_security(sql)
 
 
 @pytest.mark.parametrize(
