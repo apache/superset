@@ -1,0 +1,206 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Exercise extension file import through the database REST API."""
+
+import sys
+from collections.abc import Iterator
+from io import BytesIO
+from pathlib import Path
+from typing import BinaryIO
+
+import pytest
+from flask import current_app
+from flask.testing import FlaskClient
+from pandas import DataFrame
+from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+from superset_core.extensions import context
+from superset_core.extensions.file_importers import (
+    ExtensionFileImporter,
+    FileImportError,
+    FileImportSource,
+)
+
+from superset.initialization import SupersetAppInitializer
+from superset.models.core import Database
+from superset.utils import json
+from tests.unit_tests.conftest import with_feature_flags
+
+
+class SampleImporter(ExtensionFileImporter):
+    """Read a small JSON file whose keys represent its sources."""
+
+    id = "test.sample"
+    name = "Sample"
+    extensions = frozenset({"sample"})
+
+    def list_sources(self, file: BinaryIO) -> list[FileImportSource]:
+        """Inspect the sources and verify the extension context is set."""
+        assert context.get_context().extension.id == "test.sample"
+        try:
+            return [{"id": name, "name": name} for name in json.loads(file.read())]
+        except ValueError as ex:
+            raise FileImportError("Invalid sample file") from ex
+
+    def read_source(self, file: BinaryIO, source_id: str) -> DataFrame:
+        """Read the chosen source from the start of the stream."""
+        assert context.get_context().extension.id == "test.sample"
+        return DataFrame(json.loads(file.read())[source_id])
+
+
+@pytest.fixture
+def sample_importer(tmp_path: Path, mocker: MockerFixture) -> Iterator[None]:
+    """Load a real backend entrypoint via LOCAL_EXTENSIONS."""
+    dist = tmp_path / "dist"
+    backend = dist / "backend" / "src"
+    backend.mkdir(parents=True)
+    (dist / "manifest.json").write_text(
+        json.dumps(
+            {
+                "publisher": "test",
+                "name": "sample",
+                "displayName": "Sample",
+                "version": "1.0.0",
+                "backend": {"entrypoint": "test_file_importer_entrypoint"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (backend / "test_file_importer_entrypoint.py").write_text(
+        "from tests.unit_tests.databases.file_importer_test import SampleImporter\n"
+        "file_importers = (SampleImporter(),)\n",
+        encoding="utf-8",
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "LOCAL_EXTENSIONS": [str(tmp_path)],
+            "ALLOWED_EXTENSIONS": {"csv", "SAMPLE"},
+        },
+    )
+    mocker.patch.object(sys, "meta_path", list(sys.meta_path))
+    mocker.patch.dict(current_app.extensions)
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    try:
+        SupersetAppInitializer(current_app._get_current_object()).init_extensions()
+        yield
+    finally:
+        sys.modules.pop("test_file_importer_entrypoint", None)
+
+
+def sample_file() -> tuple[BytesIO, str]:
+    """Supply two sources so selecting the wrong one is observable."""
+    return BytesIO(b'{"first": [{"value": 1}], "second": [{"value": 2}]}'), "x.SAMPLE"
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
+def test_extension_file_import(
+    client: FlaskClient,
+    full_api_access: None,
+    sample_importer: None,
+    tmp_path: Path,
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """Discover, inspect, and write the chosen source to a real destination."""
+    destination_uri = f"sqlite:///{tmp_path / 'destination.db'}"
+    database = Database(
+        database_name="extension_upload_destination",
+        sqlalchemy_uri=destination_uri,
+        allow_file_upload=True,
+    )
+    mocker.patch(
+        "superset.commands.database.uploaders.base.get_user", return_value=None
+    )
+    Database.metadata.create_all(session.get_bind())
+    session.add(database)
+    session.commit()
+    catalog = client.get("/api/v1/database/upload_formats/")
+    assert catalog.status_code == 200
+    assert {"id": "test.sample", "name": "Sample", "extensions": ["sample"]} in (
+        catalog.json["result"]
+    )
+
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": "test.sample", "file": sample_file()},
+    )
+    assert response.status_code == 200
+    assert response.json["result"]["sources"] == [
+        {"id": "first", "name": "first"},
+        {"id": "second", "name": "second"},
+    ]
+
+    url = f"/api/v1/database/{database.id}/upload/"
+    response = client.post(
+        url,
+        data={
+            "type": "test.sample",
+            "file": sample_file(),
+            "source_id": "unknown",
+            "table_name": "imported",
+        },
+    )
+    assert response.status_code == 400
+    assert "source_id" in response.json["message"]
+
+    response = client.post(
+        url,
+        data={
+            "type": "test.sample",
+            "file": sample_file(),
+            "source_id": "second",
+            "table_name": "imported",
+        },
+    )
+    assert response.status_code == 201, response.json
+    engine = create_engine(destination_uri)
+    try:
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT value FROM imported")).scalar() == 2
+    finally:
+        engine.dispose()
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
+@pytest.mark.parametrize(
+    "format_id,suffix,allowed,field",
+    [
+        ("unknown", "sample", {"sample"}, "type"),
+        ("test.sample", "csv", {"csv", "sample"}, "file"),
+        ("test.sample", "sample", {"csv"}, "file"),
+    ],
+)
+def test_extension_file_import_rejects_invalid_format_or_suffix(
+    client: FlaskClient,
+    full_api_access: None,
+    sample_importer: None,
+    mocker: MockerFixture,
+    format_id: str,
+    suffix: str,
+    allowed: set[str],
+    field: str,
+) -> None:
+    """Reject unknown formats and files outside either suffix allowlist."""
+    mocker.patch.dict(current_app.config, {"ALLOWED_EXTENSIONS": allowed})
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": format_id, "file": (sample_file()[0], f"x.{suffix}")},
+    )
+    assert response.status_code == 400
+    assert field in response.json["message"]

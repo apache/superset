@@ -1992,6 +1992,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -2032,7 +2034,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                   $ref: '#/components/schemas/UploadPostSchema'
           responses:
             201:
-              description: CSV upload response
+              description: File upload response
               content:
                 application/json:
                   schema:
