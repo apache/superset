@@ -24,6 +24,7 @@ from superset import security_manager
 from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
 from superset.utils import json
+from superset.utils.i18n import is_asset_translation_enabled, translate_many
 from superset.utils.schema import (
     DiscardIsManagedExternallyMixin,
     validate_external_url,
@@ -66,6 +67,13 @@ description_description = "A description for the dashboard."
 localized_title_description = (
     "The dashboard title resolved for the viewer's locale (read-only). "
     "Falls back to dashboard_title when no translation applies."
+)
+localized_native_filter_names_description = (
+    "Native filter names resolved for the viewer's locale, as a mapping of "
+    "filter id to translated name (read-only). Only filters whose name actually "
+    "translates are included; the canonical name in json_metadata is unchanged "
+    "and remains what the filters-config modal edits. Null when asset-metadata "
+    "translation is disabled or nothing translates."
 )
 slug_description = "Unique identifying part for the web address of the dashboard."
 editors_description = (
@@ -280,6 +288,34 @@ class ThemeSchema(Schema):
     json_data = fields.String()
 
 
+def _native_filter_ids_by_name(json_metadata: str | None) -> dict[str, list[str]]:
+    """Parse ``json_metadata`` into ``{canonical_name: [filter_id, ...]}``.
+
+    Tolerant of absent or malformed metadata -- returns an empty mapping rather
+    than raising, so a bad blob never breaks serialization.
+    """
+    try:
+        metadata = json.loads(json_metadata or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(metadata, dict):
+        return {}
+
+    configuration = metadata.get("native_filter_configuration") or []
+    if not isinstance(configuration, list):
+        return {}
+
+    ids_by_name: dict[str, list[str]] = {}
+    for native_filter in configuration:
+        if not isinstance(native_filter, dict):
+            continue
+        name = native_filter.get("name")
+        filter_id = native_filter.get("id")
+        if isinstance(name, str) and name and isinstance(filter_id, str):
+            ids_by_name.setdefault(name, []).append(filter_id)
+    return ids_by_name
+
+
 class DashboardGetResponseSchema(Schema):
     id = fields.Int()
     slug = fields.String()
@@ -291,6 +327,12 @@ class DashboardGetResponseSchema(Schema):
         dump_only=True,
         allow_none=True,
         metadata={"description": localized_title_description},
+    )
+    localized_native_filter_names = fields.Method(
+        "get_localized_native_filter_names",
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_native_filter_names_description},
     )
     thumbnail_url = fields.String(allow_none=True)
     published = fields.Boolean()
@@ -316,6 +358,46 @@ class DashboardGetResponseSchema(Schema):
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     uuid = fields.UUID(allow_none=True)
     description = fields.String(allow_none=True)
+
+    def get_localized_native_filter_names(self, obj: Any) -> dict[str, str] | None:
+        """Resolve native filter names for the viewer's locale, by filter id.
+
+        The names live in ``json_metadata.native_filter_configuration[].name``,
+        which round-trips through the save path, so -- like ``localized_title``
+        -- the translation cannot live there. It rides alongside as a read-only
+        ``{filter_id: localized_name}`` map that the dashboard hydrate overlays
+        for display; the canonical name is untouched and stays what the
+        filters-config modal edits.
+
+        Returns ``None`` when translation is disabled, the metadata is absent or
+        malformed, or nothing actually translates, so single-language and
+        untranslated dashboards add no payload.
+        """
+        if not is_asset_translation_enabled():
+            return None
+
+        # Map canonical name -> the filter ids carrying it; one name may be
+        # reused across filters, and translate_many dedupes the hook call.
+        ids_by_name = _native_filter_ids_by_name(getattr(obj, "json_metadata", None))
+        if not ids_by_name:
+            return None
+
+        resolved = translate_many(
+            ids_by_name.keys(),
+            model_name="NativeFilter",
+            field_name="name",
+        )
+
+        localized: dict[str, str] = {}
+        for name, filter_ids in ids_by_name.items():
+            translated = resolved.get(name)
+            # Only carry genuine translations; a value equal to the canonical
+            # name is what the frontend already shows from json_metadata.
+            if translated and translated != name:
+                for filter_id in filter_ids:
+                    localized[filter_id] = translated
+
+        return localized or None
 
     # pylint: disable=unused-argument
     @post_dump()

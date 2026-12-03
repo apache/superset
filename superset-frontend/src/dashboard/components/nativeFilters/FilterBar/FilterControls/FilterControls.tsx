@@ -674,7 +674,11 @@ const FilterControls: FC<FilterControlsProps> = ({
               : t(
                   'Applied filters: %s',
                   activeOverflowedFiltersInScope
-                    .map(filter => filter.name)
+                    .map(
+                      filter =>
+                        (filter as { localizedName?: string | null })
+                          .localizedName || filter.name,
+                    )
                     .join(', '),
                 )
           }

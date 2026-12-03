@@ -63,6 +63,10 @@ const FilterControl = ({
   const [isFilterActive, setIsFilterActive] = useState(false);
 
   const { name = '<undefined>' } = filter;
+  // Display label prefers the locale-resolved name (SIP-161); identity still
+  // keys off the canonical `name` everywhere else.
+  const displayName =
+    (filter as { localizedName?: string | null }).localizedName || name;
 
   const isFilterInScope = useIsFilterInScope();
   const isMissingRequiredValue =
@@ -88,7 +92,7 @@ const FilterControl = ({
             id={`filter-name-${filter.id}`}
             data-test="filter-control-name"
           >
-            {name}
+            {displayName}
           </FilterControlTitle>
           {isRequired && <RequiredFieldIndicator />}
           {isOutOfScope && <OutOfScopeFilterToolTip />}
@@ -114,7 +118,7 @@ const FilterControl = ({
     [
       FilterControlTitleBox,
       FilterControlTitle,
-      name,
+      displayName,
       isRequired,
       filter.description,
       filter.filterType,
