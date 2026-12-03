@@ -73,8 +73,7 @@
       ],
       "Analytical Databases": [
         "Amazon Redshift",
-        "Apache 
-        ",
+        "Apache Doris",
         "Apache Kylin",
         "Apache Phoenix",
         "Azure Data Explorer",
@@ -690,7 +689,7 @@
           "Analytical Databases",
           "Open Source"
         ],
-        "pypi_packages": ["pydoris"],
+        "pypi_packages": ["mysqlclient", "pydoris"],
         "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
         "default_port": 9030,
         "notes": "The SSL switch sets ssl_mode=VERIFY_CA. With MariaDB Connector/C, which mysqlclient uses in the Superset image, this also verifies the server hostname. Add ssl_ca=<path to the CA certificate> in Additional parameters and use a Doris FE certificate that matches the host. A Doris FE on its default self-signed certificate fails to connect once the switch is on.",
@@ -710,16 +709,13 @@
             "logo": "velodb.svg",
             "homepage_url": "https://velodb.io/",
             "categories": [
-              "ANALYTICAL_DATABASES",
-              "SEARCH_NOSQL",
-              "TIME_SERIES",
-              "CLOUD_DATA_WAREHOUSES",
-              "HOSTED_OPEN_SOURCE"
+              "Analytical Databases",
+              "Search & NoSQL",
+              "Time Series Databases",
+              "Cloud Data Warehouses",
+              "Hosted Open Source"
             ],
-            "pypi_packages": [
-              "mysqlclient",
-              "pydoris"
-            ],
+            "pypi_packages": ["mysqlclient", "pydoris"],
             "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
             "docs_url": "https://docs.velodb.io/"
           },
@@ -729,16 +725,13 @@
             "logo": "selectdb.svg",
             "homepage_url": "https://selectdb.com/",
             "categories": [
-              "ANALYTICAL_DATABASES",
-              "SEARCH_NOSQL",
-              "TIME_SERIES",
-              "CLOUD_DATA_WAREHOUSES",
-              "HOSTED_OPEN_SOURCE"
+              "Analytical Databases",
+              "Search & NoSQL",
+              "Time Series Databases",
+              "Cloud Data Warehouses",
+              "Hosted Open Source"
             ],
-            "pypi_packages": [
-              "mysqlclient",
-              "pydoris"
-            ],
+            "pypi_packages": ["mysqlclient", "pydoris"],
             "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
             "docs_url": "https://docs.selectdb.com/"
           }
@@ -1001,7 +994,7 @@
         "notes": "A native Druid connector ships with Superset (behind DRUID_IS_ACTIVE flag) but SQLAlchemy connector via pydruid is preferred.",
         "compatible_databases": [
           {
-            "name": "",
+            "name": "Imply",
             "description": "Imply is a fully-managed cloud platform and enterprise distribution built on Apache Druid. It provides real-time analytics with enterprise security and support.",
             "logo": "imply.png",
             "homepage_url": "https://imply.io/",
