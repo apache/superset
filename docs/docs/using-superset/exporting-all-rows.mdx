@@ -129,6 +129,17 @@ Access is checked twice: when the export is requested, and again in the worker
 before the query runs, because a job can sit queued while a user's roles or a
 dataset's RLS rules change.
 
+SQL Lab is a special case worth knowing about. When `RLS_IN_SQLLAB` is on,
+Superset writes a user's row-level security predicates *into* the SQL before
+running it, and that edited text is what the query record stores. A full
+export re-runs that text, so it would otherwise reproduce the rules that were
+in force when the query ran rather than the ones in force now. The export
+therefore re-applies the current rules on top before running: the two combine
+with `AND`, so the file can only ever hold *less* than today's rules allow,
+never more. The flip side is that a rule relaxed since the query ran still
+bounds the file by the older, narrower predicate — re-run the query to pick up
+the wider access.
+
 The download link is a Superset URL, not a signed storage URL, and the file
 streams through Superset with the deployment's own storage credentials. The
 endpoint requires no login: the unguessable job id, emailed only to the
@@ -177,3 +188,10 @@ Raise both together for exports that legitimately run longer.
 - **Worker disk.** The file is written to the worker's temporary directory
   before it is uploaded, and removed afterwards. Size the worker's disk for the
   largest export you expect to allow.
+- **Exported files are not deleted for you.** The download *link* expires after
+  `FULL_DATA_EXPORT_LINK_TTL_SECONDS`, but the object stays in the bucket.
+  Superset's export storage has no delete operation at all — the dashboard
+  Excel export behaves the same way — so set a bucket lifecycle rule that
+  expires objects under `FULL_DATA_EXPORT_KEY_PREFIX`, at or after the link
+  lifetime. Uncapped exports can be large, so this matters more here than it
+  does for a capped one.
