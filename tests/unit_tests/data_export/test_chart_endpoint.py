@@ -49,7 +49,7 @@ def queued(mocker: MockerFixture) -> MagicMock:
     mocker.patch.object(ChartDataRestApi, "_has_export_permission", return_value=True)
     query_context = MagicMock()
     query_context.result_type = ChartDataResultType.FULL
-    query_context.queries = [MagicMock()]
+    query_context.queries = [_only_query()]
     query_context.slice_ = MagicMock(id=12, slice_name="Sales by region")
     mocker.patch.object(
         ChartDataRestApi, "_create_query_context_from_form", return_value=query_context
@@ -131,6 +131,14 @@ def test_an_unsaved_chart_is_keyed_by_its_datasource(
     assert queued.call_args.kwargs["payload"]["slice_id"] is None
 
 
+def _only_query(**attrs: Any) -> MagicMock:
+    """The chart's single query, with nothing queued behind it by default."""
+    query = MagicMock()
+    query.post_processing = attrs.get("post_processing", [])
+    query.time_offsets = attrs.get("time_offsets", [])
+    return query
+
+
 def test_a_chart_with_several_queries_says_what_the_file_holds(
     session: Session, client: Any, full_api_access: None, queued: MagicMock
 ) -> None:
@@ -139,11 +147,55 @@ def test_a_chart_with_several_queries_says_what_the_file_holds(
     context = (
         ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
     )
-    context.queries = [MagicMock(), MagicMock()]
+    context.queries = [_only_query(), _only_query()]
 
     _post(client)
 
-    assert "main result set" in queued.call_args.kwargs["payload"]["partial_note"]
+    assert "secondary queries" in queued.call_args.kwargs["payload"]["partial_note"]
+
+
+def test_a_forecast_chart_says_the_file_holds_the_raw_rows(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """result_type stays FULL for a forecast or a rolling window -- the work is
+    queued behind the query, not in place of it -- so that check alone let
+    these export raw rows with nothing said about it."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [_only_query(post_processing=[{"operation": "prophet"}])]
+
+    _post(client)
+
+    note = queued.call_args.kwargs["payload"]["partial_note"]
+    assert "forecasts" in note
+
+
+def test_a_time_comparison_chart_says_so_too(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [_only_query(time_offsets=["1 year ago"])]
+
+    _post(client)
+
+    assert "time-comparison" in queued.call_args.kwargs["payload"]["partial_note"]
+
+
+def test_a_plain_chart_gets_no_note(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """Nothing is omitted, so saying something would be noise."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [_only_query()]
+
+    _post(client)
+
+    assert "partial_note" not in queued.call_args.kwargs["payload"]
 
 
 def test_a_post_processed_result_is_refused_with_an_explanation(
