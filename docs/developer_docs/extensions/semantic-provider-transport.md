@@ -71,7 +71,10 @@ lookup waits for a free slot within its deadline; waiting and resolution share
 that one deadline, and a lookup that runs out of time fails with `TIMEOUT`. While
 the OS resolver is stalled, callers therefore wait out their budget rather than
 failing at once. A caller stops waiting at its deadline,
-but its submission retains capacity until the worker completes it. An OS resolver
+but its submission retains capacity until the worker completes it. Handing a
+lookup to the worker pool is not itself deadline-bounded, so thread scheduling
+can delay a caller's return slightly; every later stage rechecks the deadline,
+so no request succeeds or keeps its sockets open past it. An OS resolver
 already running cannot be cancelled; this bound does not recover stalled workers. Connected sockets are interrupted by one shared,
 lazily started scheduler. Neither component starts at module import.
 

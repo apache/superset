@@ -336,24 +336,24 @@ def _resolve_addresses(
         raise TimeoutError
     deadline: float = time.monotonic() + timeout
     slots: BoundedSemaphore = _RESOLVER_SLOTS
+    claim: _SlotClaim = _SlotClaim(slots)
     # A full pool means slow, not unreachable: wait for a slot, but only for the
-    # caller's own time. Waiting happens outside the lock so waiters never block
-    # submissions, and the slot count still bounds queued plus running lookups.
+    # caller's own time. The slot count still bounds queued plus running lookups.
     if not slots.acquire(timeout=timeout):
         raise TimeoutError("Provider DNS capacity exhausted")
-    claim: _SlotClaim = _SlotClaim(slots)
     try:
-        lock_wait: float = deadline - time.monotonic()
-        if lock_wait <= 0 or not _RESOLVER_LOCK.acquire(timeout=lock_wait):
+        if deadline <= time.monotonic():
             raise TimeoutError("Provider DNS capacity exhausted")
-        try:
+        with _RESOLVER_LOCK:  # Held only to create the executor once.
             if _RESOLVER is None:
                 _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
-            # Never cancel timed-out submissions: cancellation leaves the work
-            # item queued. The worker returns the slot when it finishes.
-            lookup: Future[Any] = _RESOLVER.submit(claim.lookup, host, port, deadline)
-        finally:
-            _RESOLVER_LOCK.release()
+            resolver: ThreadPoolExecutor = _RESOLVER
+        # submit() is not deadline-bounded: it takes the executor's own locks,
+        # contended only at shutdown, and may start a worker thread. The lookup
+        # below and every later transport stage re-check the deadline.
+        # Never cancel timed-out submissions: cancellation leaves the work item
+        # queued. The worker returns the slot when it finishes.
+        lookup: Future[Any] = resolver.submit(claim.lookup, host, port, deadline)
     except BaseException:
         claim.reclaim()
         raise

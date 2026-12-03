@@ -643,35 +643,6 @@ def test_slot_won_after_the_deadline_is_returned_unused(
     slots.release()
 
 
-def test_contended_resolver_lock_is_bounded_by_the_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A held submission lock cannot stretch a lookup past its deadline."""
-    import time
-    from threading import BoundedSemaphore, Lock
-
-    from superset.utils import network
-
-    slots: BoundedSemaphore = BoundedSemaphore(1)
-    held: Lock = Lock()
-    assert held.acquire(blocking=False)
-    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
-    monkeypatch.setattr(network, "_RESOLVER_LOCK", held)
-    resolve: MagicMock = MagicMock(return_value=_PUBLIC_ANSWER)
-    monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
-    start: float = time.monotonic()
-    try:
-        with pytest.raises(TimeoutError):
-            network.resolve_public_addresses("fixture.test", 443, timeout=0.2)
-        elapsed: float = time.monotonic() - start
-    finally:
-        held.release()
-    assert 0.15 <= elapsed < 2.0
-    resolve.assert_not_called()
-    assert slots.acquire(blocking=False)
-    slots.release()
-
-
 def test_work_queued_by_a_failed_submission_never_resolves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -682,7 +653,12 @@ def test_work_queued_by_a_failed_submission_never_resolves(
     from superset.utils import network
 
     class ThreadStartFails(ThreadPoolExecutor):
-        """submit() queues the work item, then starting a worker thread fails."""
+        """
+        submit() queues the work item, then starting a worker thread fails.
+
+        Relies on CPython's ThreadPoolExecutor queueing before it calls the
+        private _adjust_thread_count(); there is no public seam for this.
+        """
 
         failing: bool = True
 
