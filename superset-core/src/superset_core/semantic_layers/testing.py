@@ -437,15 +437,11 @@ class SemanticProviderConformance:
             "compared bucket starts instead of raw values"
         )
 
-    def test_grain_defaults_consistent(
-        self,
-        semantic_view: SemanticView,
-        semantic_query_cases: Mapping[str, tuple[SemanticQuery, pa.Table]],
-    ) -> None:
+    def test_grain_defaults_consistent(self, semantic_view: SemanticView) -> None:
         """Declared defaults stay inside each member's grains, also when narrowed.
 
-        Metric-narrowed dimensions may drop grains or native selection but never
-        add them, and their defaults must still be selectable.
+        Narrowed by each metric in turn, a dimension may drop grains or native
+        selection but never add them, and its defaults must still be selectable.
         """
         catalog: dict[str, Dimension] = {
             dimension.name: dimension for dimension in semantic_view.get_dimensions()
@@ -456,21 +452,22 @@ class SemanticProviderConformance:
                 replace(dimension)  # re-runs the declared-envelope validation
             except ValueError as error:
                 raise AssertionError(f"{dimension.name}: {error}") from None
-        case: str = "grain" if "grain" in semantic_query_cases else "identity"
-        metrics: set[Metric] = set(semantic_query_cases[case][0].metrics)
-        for dimension in semantic_view.get_compatible_dimensions(metrics, set()):
-            declared: Dimension | None = catalog.get(dimension.name)
-            assert declared is not None, f"{dimension.name} is not a catalog member"
-            assert dimension.grains <= declared.grains, (
-                f"{dimension.name}: narrowed grains widen the catalog"
-            )
-            assert declared.allows_default_grain or not (
-                dimension.allows_default_grain
-            ), f"{dimension.name}: narrowed dimension widens native selection"
-            try:
-                replace(dimension)
-            except ValueError as error:
-                raise AssertionError(f"{dimension.name} (narrowed): {error}") from None
+        metric: Metric
+        for metric in semantic_view.get_metrics():
+            for dimension in semantic_view.get_compatible_dimensions({metric}, set()):
+                where: str = f"{dimension.name} narrowed by {metric.name}"
+                declared: Dimension | None = catalog.get(dimension.name)
+                assert declared is not None, f"{where} is not a catalog member"
+                assert dimension.grains <= declared.grains, (
+                    f"{where}: grains widen the catalog"
+                )
+                assert declared.allows_default_grain or not (
+                    dimension.allows_default_grain
+                ), f"{where}: widens native selection"
+                try:
+                    replace(dimension)
+                except ValueError as error:
+                    raise AssertionError(f"{where}: {error}") from None
 
     @pytest.mark.parametrize("operator", [Operator.IN, Operator.NOT_IN])
     def test_empty_membership(
