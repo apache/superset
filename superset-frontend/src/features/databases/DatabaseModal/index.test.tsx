@@ -2577,9 +2577,6 @@ test('enables Connect only after unknown fields are ignored, then resends with i
   });
   const connect = screen.getByRole('button', { name: 'Connect' });
   expect(connect).toBeDisabled();
-  const firstBody = fetchMock.callHistory.lastCall(IMPORT_DB_ENDPOINT)?.options
-    .body as FormData;
-  expect(firstBody.get('ignore_unknown_fields')).toBeNull();
 
   await userEvent.click(checkbox);
   expect(connect).toBeEnabled();

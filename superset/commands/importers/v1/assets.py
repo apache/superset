@@ -138,9 +138,6 @@ class ImportAssetsCommand(BaseCommand):
         )
         self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
-        # Opt-in: drop keys the schemas do not declare (e.g. from an export
-        # made by another Superset version) instead of failing the import,
-        # and describe each dropped key in ``self.warnings``.
         self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
         self.warnings: list[str] = []
         # Defaults to ``True`` for backwards compatibility: historically this
@@ -385,7 +382,6 @@ class ImportAssetsCommand(BaseCommand):
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
-        # validate() can run more than once; report each unknown field once.
         self.warnings.clear()
 
         # verify that the metadata file is present and valid

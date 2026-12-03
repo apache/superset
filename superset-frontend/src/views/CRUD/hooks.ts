@@ -735,7 +735,7 @@ export function useImportResource(
         headers: { Accept: 'application/json' },
       })
         .then(({ json }) => {
-          const { warnings } = (json ?? {}) as ImportResponseJson;
+          const { warnings = [] } = json as ImportResponseJson;
           updateState({
             passwordsNeeded: [],
             alreadyExists: [],
@@ -744,7 +744,7 @@ export function useImportResource(
             sshPrivateKeyPasswordNeeded: [],
             encryptedExtraFieldsNeeded: [],
             unknownFields: [],
-            importWarnings: Array.isArray(warnings) ? warnings : [],
+            importWarnings: warnings,
             failed: false,
           });
           return true;

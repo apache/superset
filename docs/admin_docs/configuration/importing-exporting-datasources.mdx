@@ -118,8 +118,8 @@ importing the assets without an owner.
 
 An export made by a different Superset version can contain fields this version does not
 recognise. By default the import fails with a 422 that lists them under the `unknown_fields`
-key of `errors[].extra`, together with any other problems in the same response (for example,
-assets that already exist and need **overwrite**, or database passwords to provide):
+key of `errors[].extra`, together with any other problems in the bundle (for example, assets
+that already exist and need **overwrite**, or database passwords to provide):
 
 ```json
 {
@@ -137,19 +137,14 @@ assets that already exist and need **overwrite**, or database passwords to provi
 }
 ```
 
-Through the REST API, send the form field `ignore_unknown_fields=true` to any
-`/api/v1/*/import/` endpoint. Skipped fields are returned in the `warnings` array of the 200
-response, as `<file>: <field path>`:
+To skip them, check **Ignore unrecognized fields and import the rest** in the import dialog,
+send the form field `ignore_unknown_fields=true` to any `/api/v1/*/import/` endpoint, or pass
+`--ignore-unknown-fields` to the `import_dashboards`, `import_datasources` or
+`import_directory` CLI command. The skipped fields are returned in the `warnings` array of the
+200 response (and printed by the CLI) as `<file>: <field path>`:
 
 ```json
 {"message": "OK", "warnings": ["databases/examples.yaml: cluster"]}
-```
-
-The `import_dashboards`, `import_datasources` and `import_directory` CLI commands take an
-`--ignore-unknown-fields` flag and print the skipped fields after the import:
-
-```bash
-superset import_dashboards -p <path / filename> -u 'admin' --ignore-unknown-fields
 ```
 
 Skipped fields are not imported. Check the list to make sure nothing you rely on was dropped.

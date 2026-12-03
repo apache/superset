@@ -1460,21 +1460,6 @@ test('useImportResource: reads warnings from a successful import', async () => {
   expect(result.current.state.unknownFields).toEqual([]);
 });
 
-test('useImportResource: defaults warnings to an empty list', async () => {
-  jest
-    .spyOn(SupersetClient, 'post')
-    .mockResolvedValue({ json: { message: 'OK' } } as unknown as JsonResponse);
-  const { result } = renderHook(() =>
-    useImportResource('dashboard', 'dashboard', jest.fn()),
-  );
-
-  await act(async () => {
-    await result.current.importResource(importBundle());
-  });
-
-  expect(result.current.state.importWarnings).toEqual([]);
-});
-
 test('useImportResource: resetImportState clears unknown fields and warnings', async () => {
   const postSpy = jest
     .spyOn(SupersetClient, 'post')

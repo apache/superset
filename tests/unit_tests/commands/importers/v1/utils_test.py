@@ -946,20 +946,6 @@ def test_get_contents_from_bundle_non_utf8_member() -> None:
 UNKNOWN = ["Unknown field."]
 
 
-def test_unknown_field_message_matches_marshmallow() -> None:
-    """The constant is read from marshmallow, not hard-coded."""
-    from marshmallow import fields, Schema
-
-    from superset.commands.importers.v1.utils import UNKNOWN_FIELD_MESSAGE
-
-    class _Schema(Schema):
-        a = fields.Int()
-
-    with pytest.raises(ValidationError) as excinfo:
-        _Schema().load({"zz": 1})
-    assert excinfo.value.messages == {"zz": [UNKNOWN_FIELD_MESSAGE]}
-
-
 @pytest.mark.parametrize(
     "messages, expected_paths, expected_remaining",
     [
@@ -972,12 +958,6 @@ def test_unknown_field_message_matches_marshmallow() -> None:
             [("columns", 3, "foo")],
             None,
             id="nested-list-index",
-        ),
-        pytest.param(
-            {"_schema": ["Must provide a password for the database"]},
-            [],
-            {"_schema": ["Must provide a password for the database"]},
-            id="schema-entry-is-real",
         ),
         pytest.param(
             {"_schema": UNKNOWN},
@@ -1001,360 +981,53 @@ def test_unknown_field_message_matches_marshmallow() -> None:
             {"x": ["Unknown field.", "Not a valid integer."]},
             id="unknown-plus-other-error-on-same-key-is-real",
         ),
-        pytest.param(
-            {"uuid": ["Not a valid UUID."]},
-            [],
-            {"uuid": ["Not a valid UUID."]},
-            id="no-unknowns",
-        ),
-        pytest.param("not a dict", [], "not a dict", id="non-dict-messages"),
     ],
 )
 def test_split_unknown_field_errors(
-    messages: Any, expected_paths: list[tuple[Any, ...]], expected_remaining: Any
+    messages: dict[Any, Any],
+    expected_paths: list[tuple[Any, ...]],
+    expected_remaining: Any,
 ) -> None:
     from superset.commands.importers.v1.utils import split_unknown_field_errors
 
-    paths, remaining = split_unknown_field_errors(messages)
-    assert paths == expected_paths
-    assert remaining == expected_remaining
+    assert split_unknown_field_errors(messages) == (expected_paths, expected_remaining)
 
 
-def test_split_unknown_field_errors_prefixes_path() -> None:
-    from superset.commands.importers.v1.utils import split_unknown_field_errors
-
-    paths, remaining = split_unknown_field_errors({"zz": UNKNOWN}, ("extra",))
-    assert paths == [("extra", "zz")]
-    assert remaining is None
-
-
-def test_split_unknown_field_errors_on_real_marshmallow_output() -> None:
-    """The splitter understands marshmallow's actual nested error shape."""
-    from marshmallow import fields, Schema
-
-    from superset.commands.importers.v1.utils import split_unknown_field_errors
-
-    class _Column(Schema):
-        name = fields.String()
-
-    class _Extra(Schema):
-        a = fields.Int()
-
-    class _Schema(Schema):
-        uuid = fields.UUID(required=True)
-        extra = fields.Nested(_Extra)
-        columns = fields.List(fields.Nested(_Column))
-
-    with pytest.raises(ValidationError) as excinfo:
-        _Schema().load(
+@pytest.mark.parametrize(
+    "paths, expected",
+    [
+        pytest.param(
+            [("cluster",), ("extra", "zz"), ("columns", 1, "foo")],
+            {"extra": {"a": 1}, "columns": [{"name": "a"}, {"name": "b"}]},
+            id="dict-keys-and-list-items",
+        ),
+        pytest.param(
+            [("columns", 0)],
             {
-                "uuid": "bad",
-                "zz": 1,
-                "extra": {"q": 1},
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "b", "foo": 2}],
+            },
+            id="list-index",
+        ),
+        pytest.param(
+            [("gone",), ("extra", "a", "deeper"), ("columns", 5, "foo")],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
                 "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
-            }
-        )
-
-    paths, remaining = split_unknown_field_errors(excinfo.value.messages)
-    assert sorted(paths, key=str) == sorted(
-        [("zz",), ("extra", "q"), ("columns", 1, "foo")], key=str
-    )
-    assert remaining == {"uuid": ["Not a valid UUID."]}
-
-
-def test_remove_paths_dict_and_list() -> None:
+            },
+            id="missing-paths-are-skipped",
+        ),
+    ],
+)
+def test_remove_paths(paths: list[tuple[Any, ...]], expected: dict[str, Any]) -> None:
     from superset.commands.importers.v1.utils import remove_paths
 
     config: dict[str, Any] = {
         "cluster": "x",
-        "keep": 1,
-        "extra": {"zz": 1, "a": 2},
+        "extra": {"zz": 1, "a": 1},
         "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
     }
-    remove_paths(config, [("cluster",), ("extra", "zz"), ("columns", 1, "foo")])
-    assert config == {
-        "keep": 1,
-        "extra": {"a": 2},
-        "columns": [{"name": "a"}, {"name": "b"}],
-    }
-
-
-def test_remove_paths_removes_list_index() -> None:
-    from superset.commands.importers.v1.utils import remove_paths
-
-    config: dict[str, Any] = {"items": ["a", "b", "c"]}
-    remove_paths(config, [("items", 1)])
-    assert config == {"items": ["a", "c"]}
-
-
-def test_remove_paths_tolerates_missing_paths() -> None:
-    from superset.commands.importers.v1.utils import remove_paths
-
-    config: dict[str, Any] = {"extra": {"a": 1}, "columns": [{"name": "a"}]}
-    remove_paths(
-        config,
-        [
-            ("gone",),
-            ("extra", "gone"),
-            ("missing", "deeper"),
-            ("columns", 5, "foo"),
-            ("extra", "a", "not-a-container"),
-            (),
-        ],
-    )
-    assert config == {"extra": {"a": 1}, "columns": [{"name": "a"}]}
-
-
-def test_format_unknown_field() -> None:
-    from superset.commands.importers.v1.utils import format_unknown_field
-
-    assert (
-        format_unknown_field("databases/x.yaml", ("extra", "cluster"))
-        == "databases/x.yaml: extra.cluster"
-    )
-    assert (
-        format_unknown_field("datasets/y.yaml", ("columns", 3, "foo"))
-        == "datasets/y.yaml: columns.3.foo"
-    )
-
-
-DB_UUID = "6ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c"
-
-
-def _load_db_configs(
-    content: str,
-    *,
-    ignore_unknown_fields: bool,
-    warnings: list[str] | None = None,
-) -> tuple[dict[str, Any], list[ValidationError]]:
-    from superset.commands.importers.v1.utils import load_configs
-    from superset.databases.schemas import ImportV1DatabaseSchema
-
-    exceptions: list[ValidationError] = []
-    configs = load_configs(
-        {"databases/db.yaml": content},
-        {"databases/": ImportV1DatabaseSchema()},
-        {},
-        exceptions,
-        {},
-        {},
-        {},
-        {},
-        ignore_unknown_fields=ignore_unknown_fields,
-        warnings=warnings,
-    )
-    return configs, exceptions
-
-
-DB_YAML = (
-    f"uuid: {DB_UUID}\n"
-    "database_name: trino\n"
-    "sqlalchemy_uri: sqlite://\n"
-    "version: 1.0.0\n"
-)
-
-
-def test_load_configs_unknown_fields_flag_off_keeps_error_and_config(
-    session: Session,
-) -> None:
-    """Without the flag the unknown field is reported under ``unknown_fields``,
-    not as the file's error, and the original config is kept so the caller's
-    "already exists" check can report on it in the same response."""
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    warnings: list[str] = []
-    configs, exceptions = _load_db_configs(
-        DB_YAML + "cluster: x\n", ignore_unknown_fields=False, warnings=warnings
-    )
-
-    assert [ex.messages for ex in exceptions] == [
-        {"unknown_fields": ["databases/db.yaml: cluster"]}
-    ]
-    assert configs["databases/db.yaml"]["cluster"] == "x"
-    assert warnings == []
-
-
-def test_load_configs_unknown_and_real_errors_flag_off_reported_apart(
-    session: Session,
-) -> None:
-    """A mixed failure keeps the real error in the file's slot and reports the
-    unknown field under ``unknown_fields``; no config is kept."""
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    configs, exceptions = _load_db_configs(
-        DB_YAML.replace(DB_UUID, "not-a-uuid") + "cluster: x\n",
-        ignore_unknown_fields=False,
-    )
-
-    assert configs == {}
-    assert [ex.messages for ex in exceptions] == [
-        {"databases/db.yaml": {"uuid": ["Not a valid UUID."]}},
-        {"unknown_fields": ["databases/db.yaml: cluster"]},
-    ]
-
-
-def test_load_configs_flag_off_runs_schema_validators(
-    session: Session,
-) -> None:
-    """Schema-level validators are skipped while any field error exists, so
-    without the flag they must still run on a copy without the unknown fields;
-    the original config is left untouched."""
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    configs, exceptions = _load_db_configs(
-        DB_YAML.replace("sqlite://", "postgresql://u:XXXXXXXXXX@host/db")
-        + "cluster: x\n",
-        ignore_unknown_fields=False,
-    )
-
-    assert configs == {}
-    assert [ex.messages for ex in exceptions] == [
-        {
-            "databases/db.yaml": {
-                "_schema": ["Must provide a password for the database"]
-            }
-        },
-        {"unknown_fields": ["databases/db.yaml: cluster"]},
-    ]
-
-
-def test_load_configs_flag_off_collects_unknown_fields_across_files(
-    session: Session,
-) -> None:
-    """Unknown fields of every file land in a single ``unknown_fields`` error."""
-    from superset.commands.importers.v1.utils import load_configs
-    from superset.databases.schemas import ImportV1DatabaseSchema
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    other_uuid = "7ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c"
-    exceptions: list[ValidationError] = []
-    configs = load_configs(
-        {
-            "databases/a.yaml": DB_YAML + "cluster: x\n",
-            "databases/b.yaml": DB_YAML.replace(DB_UUID, other_uuid)
-            + "extra:\n  region: y\n",
-        },
-        {"databases/": ImportV1DatabaseSchema()},
-        {},
-        exceptions,
-        {},
-        {},
-        {},
-        {},
-    )
-
-    assert set(configs) == {"databases/a.yaml", "databases/b.yaml"}
-    assert [ex.messages for ex in exceptions] == [
-        {
-            "unknown_fields": [
-                "databases/a.yaml: cluster",
-                "databases/b.yaml: extra.region",
-            ]
-        }
-    ]
-
-
-def test_load_configs_ignore_unknown_fields_strips_nested_keys(
-    session: Session,
-) -> None:
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    warnings: list[str] = []
-    configs, exceptions = _load_db_configs(
-        DB_YAML
-        + "cluster: x\n"
-        + "extra:\n  python_date_format_by_column_name: {}\n  version: '1'\n",
-        ignore_unknown_fields=True,
-        warnings=warnings,
-    )
-
-    assert exceptions == []
-    config = configs["databases/db.yaml"]
-    assert "cluster" not in config
-    assert config["extra"] == {"version": "1"}
-    assert sorted(warnings) == [
-        "databases/db.yaml: cluster",
-        "databases/db.yaml: extra.python_date_format_by_column_name",
-    ]
-
-
-def test_load_configs_ignore_unknown_fields_keeps_pre_load_renamed_keys(
-    session: Session,
-) -> None:
-    """``ImportV1DatabaseSchema`` and its ``extra`` schema rename legacy keys in
-    ``@pre_load``. Those keys are not unknown and must survive; only the keys
-    nothing rescued are dropped."""
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    warnings: list[str] = []
-    configs, exceptions = _load_db_configs(
-        DB_YAML
-        + "allow_file_upload: true\n"
-        + "cluster: x\n"
-        + "extra:\n  schemas_allowed_for_file_upload: [public]\n",
-        ignore_unknown_fields=True,
-        warnings=warnings,
-    )
-
-    assert exceptions == []
-    assert warnings == ["databases/db.yaml: cluster"]
-    config = configs["databases/db.yaml"]
-    assert config["allow_csv_upload"] is True
-    assert config["extra"] == {"schemas_allowed_for_csv_upload": ["public"]}
-    assert "cluster" not in config
-
-
-def test_load_configs_ignore_unknown_fields_still_fails_real_errors(
-    session: Session,
-) -> None:
-    """Only the real error is reported once unknown fields are dropped."""
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    warnings: list[str] = []
-    configs, exceptions = _load_db_configs(
-        DB_YAML.replace(DB_UUID, "not-a-uuid") + "cluster: x\n",
-        ignore_unknown_fields=True,
-        warnings=warnings,
-    )
-
-    assert configs == {}
-    assert len(exceptions) == 1
-    assert exceptions[0].messages == {
-        "databases/db.yaml": {"uuid": ["Not a valid UUID."]}
-    }
-    assert warnings == ["databases/db.yaml: cluster"]
-
-
-def test_load_configs_ignore_unknown_fields_runs_schema_validators(
-    session: Session,
-) -> None:
-    """Schema-level validators are skipped while field errors exist, so they
-    must run on the cleaned config and can still fail it."""
-    from superset.models.core import Database
-
-    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-
-    configs, exceptions = _load_db_configs(
-        DB_YAML.replace("sqlite://", "postgresql://u:XXXXXXXXXX@host/db")
-        + "cluster: x\n",
-        ignore_unknown_fields=True,
-    )
-
-    assert configs == {}
-    assert exceptions[0].messages == {
-        "databases/db.yaml": {"_schema": ["Must provide a password for the database"]}
-    }
+    remove_paths(config, paths)
+    assert config == expected

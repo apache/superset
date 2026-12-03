@@ -178,10 +178,7 @@ export interface FileEncryptedExtraFields {
 }
 
 /**
- * One entry of the `errors` list returned by a failed
- * `/api/v1/<resource>/import/` request. `extra` maps each bundle file name to
- * its validation errors, plus optional `issue_codes` and `unknown_fields`
- * (a list of `<file>: <field path>` the server does not recognise) entries.
+ * An entry of the `errors` list of a failed `/api/v1/<resource>/import/`.
  */
 export interface ImportError {
   message?: string;

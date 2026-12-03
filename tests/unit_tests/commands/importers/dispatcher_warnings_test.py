@@ -34,15 +34,12 @@ def test_dispatcher_copies_warnings(mocker: MockerFixture) -> None:
     command = dispatcher.ImportDashboardsCommand(
         {"metadata.yaml": ""}, overwrite=True, ignore_unknown_fields=True
     )
-    assert command.warnings == []
     command.run()
 
     versioned.assert_called_once_with(
         {"metadata.yaml": ""}, overwrite=True, ignore_unknown_fields=True
     )
     assert command.warnings == ["databases/db.yaml: cluster"]
-    # a copy, so later changes to the versioned command's list don't leak in
-    assert command.warnings is not versioned.return_value.warnings
 
 
 def test_dispatcher_keeps_no_warnings_on_failure(mocker: MockerFixture) -> None:

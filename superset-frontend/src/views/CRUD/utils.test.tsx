@@ -816,24 +816,21 @@ test('treats import errors without extra metadata as terminal', () => {
   expect(hasTerminalValidation([{ message: 'Import failed' }])).toBe(true);
 });
 
-const ALREADY_EXISTS =
-  'Dashboard already exists and `overwrite=true` was not passed';
-const ISSUE_CODES = [{ code: 1010, message: 'Issue 1010' }];
-
-test('getUnknownFields reads the top-level unknown_fields list', () => {
+test('getUnknownFields reads only the top-level unknown_fields lists', () => {
   expect(
     getUnknownFields([
       {
         message: 'Error importing dashboard',
         extra: {
-          'dashboards/z.yaml': ALREADY_EXISTS,
+          'databases/x.yaml': { cluster: ['Unknown field.'] },
           unknown_fields: [
             'databases/x.yaml: extra.cluster',
             'datasets/y.yaml: columns.2.foo',
           ],
-          issue_codes: ISSUE_CODES,
         },
       },
+      { message: 'Import failed' },
+      { message: 'Import failed', extra: null },
     ]),
   ).toEqual([
     'databases/x.yaml: extra.cluster',
@@ -841,80 +838,45 @@ test('getUnknownFields reads the top-level unknown_fields list', () => {
   ]);
 });
 
-test('getUnknownFields ignores per-file payloads and malformed values', () => {
-  expect(
-    getUnknownFields([
-      {
-        message: 'Error importing database',
-        extra: { 'databases/x.yaml': { cluster: ['Unknown field.'] } },
+test.each([
+  {
+    name: 'unknown fields alone',
+    fileErrors: {},
+    terminal: false,
+  },
+  {
+    name: 'unknown fields with already-exists and password errors',
+    fileErrors: {
+      'dashboards/z.yaml':
+        'Dashboard already exists and `overwrite=true` was not passed',
+      'databases/x.yaml': {
+        _schema: ['Must provide a password for the database'],
       },
-    ]),
-  ).toEqual([]);
-  expect(
-    getUnknownFields([
-      { message: 'Error importing database', extra: { unknown_fields: 'x' } },
-    ]),
-  ).toEqual([]);
-  expect(
-    getUnknownFields([
-      {
-        message: 'Error importing database',
-        extra: { unknown_fields: ['databases/x.yaml: cluster', 3] },
+    },
+    terminal: false,
+  },
+  {
+    name: 'unknown fields with a real error in a file',
+    fileErrors: {
+      'databases/x.yaml': {
+        database_name: ['Missing data for required field.'],
       },
-    ]),
-  ).toEqual(['databases/x.yaml: cluster']);
-  expect(getUnknownFields([{ message: 'Import failed' }])).toEqual([]);
-  expect(getUnknownFields([{ message: 'Import failed', extra: null }])).toEqual(
-    [],
-  );
-});
-
-test('unknown fields alone are not terminal', () => {
+    },
+    terminal: true,
+  },
+])('hasTerminalValidation: $name -> $terminal', ({ fileErrors, terminal }) => {
   expect(
     hasTerminalValidation([
       {
         message: 'Error importing database',
         extra: {
-          unknown_fields: ['databases/x.yaml: extra.cluster'],
-          issue_codes: ISSUE_CODES,
-        },
-      },
-    ]),
-  ).toBe(false);
-});
-
-test('unknown fields together with already-exists and password errors are not terminal', () => {
-  expect(
-    hasTerminalValidation([
-      {
-        message: 'Error importing dashboard',
-        extra: {
-          'dashboards/z.yaml': ALREADY_EXISTS,
-          'databases/x.yaml': {
-            _schema: ['Must provide a password for the database'],
-          },
+          ...fileErrors,
           unknown_fields: ['databases/x.yaml: cluster'],
-          issue_codes: ISSUE_CODES,
+          issue_codes: [{ code: 1010, message: 'Issue 1010' }],
         },
       },
     ]),
-  ).toBe(false);
-});
-
-test('unknown fields with a real error in a file are terminal', () => {
-  expect(
-    hasTerminalValidation([
-      {
-        message: 'Error importing database',
-        extra: {
-          'databases/x.yaml': {
-            database_name: ['Missing data for required field.'],
-          },
-          unknown_fields: ['databases/x.yaml: cluster'],
-        },
-      },
-    ]),
-  ).toBe(true);
+  ).toBe(terminal);
 });
 
 // A write the server accepted without applying: `202` with `deferred: true`

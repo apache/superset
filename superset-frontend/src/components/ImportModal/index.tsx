@@ -18,22 +18,22 @@
  */
 import { FunctionComponent, useEffect, useState, ChangeEvent } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { Alert } from '@apache-superset/core/components';
-import { styled, css, SupersetTheme } from '@apache-superset/core/theme';
+import { styled, css } from '@apache-superset/core/theme';
 import { useImportResource } from 'src/views/CRUD/hooks';
-import { useToasts } from 'src/components/MessageToasts/withToasts';
 import {
   Upload,
   type UploadChangeParam,
   type UploadFile,
 } from '@superset-ui/core/components/Upload';
 import { Button, Input, Checkbox, Modal } from '@superset-ui/core/components';
-import type { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { ImportErrorAlert } from './ImportErrorAlert';
 import type { ImportModelsModalProps } from './types';
 import isPrivateKeyField from './isPrivateKeyField';
-import { antdWarningAlertStyles } from './styles';
+import {
+  ImportUnknownFields,
+  useImportWarningsToast,
+} from './ImportUnknownFields';
 
 const HelperMessage = styled.div`
   display: block;
@@ -147,25 +147,13 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
     importResource,
     resetImportState,
   } = useImportResource(resourceName, resourceLabel, handleErrorMsg);
-  const { addWarningToast } = useToasts();
+  useImportWarningsToast(importWarnings);
 
   useEffect(() => {
     if (unknownFields.length > 0) {
       setImportingModel(false);
     }
   }, [unknownFields]);
-
-  // Each import resets the warnings, so every non-empty list is a new result.
-  useEffect(() => {
-    if (importWarnings.length > 0) {
-      addWarningToast(
-        t(
-          'Imported, but skipped fields not recognized by this version of Superset: %s',
-          importWarnings.join(', '),
-        ),
-      );
-    }
-  }, [importWarnings, addWarningToast]);
 
   useEffect(() => {
     setPasswordFields(passwordsNeeded);
@@ -430,42 +418,6 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
     );
   };
 
-  const renderUnknownFields = () => {
-    if (unknownFields.length === 0) {
-      return null;
-    }
-
-    return (
-      <StyledContainer>
-        <Alert
-          closable={false}
-          css={(theme: SupersetTheme) => antdWarningAlertStyles(theme)}
-          type="warning"
-          showIcon
-          message={t(
-            'This file contains fields this version of Superset does not recognize',
-          )}
-          description={
-            <ul data-test="unknown-fields-list">
-              {unknownFields.map(field => (
-                <li key={field}>{field}</li>
-              ))}
-            </ul>
-          }
-        />
-        <Checkbox
-          data-test="ignore-unknown-fields-checkbox"
-          checked={ignoreUnknownFields}
-          onChange={(e: CheckboxChangeEvent) =>
-            setIgnoreUnknownFields(e.target.checked)
-          }
-        >
-          {t('Ignore unrecognized fields and import the rest')}
-        </Checkbox>
-      </StyledContainer>
-    );
-  };
-
   const renderOverwriteConfirmation = () => {
     if (!needsOverwriteConfirm) {
       return null;
@@ -543,7 +495,15 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
         />
       )}
       {renderPasswordFields()}
-      {renderUnknownFields()}
+      {unknownFields.length > 0 && (
+        <StyledContainer>
+          <ImportUnknownFields
+            unknownFields={unknownFields}
+            ignoreUnknownFields={ignoreUnknownFields}
+            onIgnoreUnknownFieldsChange={setIgnoreUnknownFields}
+          />
+        </StyledContainer>
+      )}
       {renderOverwriteConfirmation()}
     </Modal>
   );

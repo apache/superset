@@ -54,48 +54,31 @@ IMPORT_VERSION = "1.0.0"
 
 logger = logging.getLogger(__name__)
 
-# The message marshmallow reports for a key the schema does not declare
-# (``unknown = RAISE``). Read from a schema instance so it tracks the installed
-# marshmallow version instead of being hard-coded.
+# What marshmallow reports for a key the schema does not declare.
 UNKNOWN_FIELD_MESSAGE: str = Schema().error_messages["unknown"]
 
 ErrorPath = tuple[Union[str, int], ...]
 
-# Key of the import validation error that lists every unknown field in the
-# bundle (``<file>: <field path>``) when ``ignore_unknown_fields`` is not set.
-# Per-file errors are keyed by bundle paths, which always contain a ``/``
-# (``databases/x.yaml``) or are ``metadata.yaml``, so this key cannot collide
-# with a file name.
+# Key of the import error that lists the unknown fields of every file. Per-file
+# errors are keyed by bundle paths, so it cannot collide with a file name.
 UNKNOWN_FIELDS_KEY = "unknown_fields"
 
 
 def split_unknown_field_errors(
-    messages: Any,
+    messages: dict[Any, Any],
     path: ErrorPath = (),
-) -> tuple[list[ErrorPath], Any | None]:
+) -> tuple[list[ErrorPath], dict[Any, Any] | None]:
     """
-    Separate "Unknown field." errors from real errors in a marshmallow error dict.
+    Separate "Unknown field." errors from the other errors of a ``Schema.load``.
 
-    Walks ``messages`` (the ``ValidationError.messages`` of a ``Schema.load``)
-    recursively. Nested schemas report their errors as nested dicts, and lists
-    of nested schemas are keyed by the integer index of the failing item, e.g.
-    ``{"columns": {3: {"foo": ["Unknown field."]}}}``.
-
-    :param messages: the marshmallow error messages to split
+    :param messages: ``ValidationError.messages``; nested schemas report a dict,
+        and lists of nested schemas are keyed by item index
     :param path: the path of ``messages`` within the loaded data
-    :returns: ``(unknown_paths, remaining)``. ``unknown_paths`` lists the path
-        of every key whose *only* error is the unknown-field message.
-        ``remaining`` holds every other error in the same shape as
-        ``messages``, or ``None`` when there are none. ``_schema`` entries
-        (schema-level validator errors) are never treated as unknown fields,
-        and a key that has the unknown-field message alongside another error
-        is kept as a real error.
+    :returns: the path of every key whose only error is "Unknown field.", and
+        the remaining errors in the same shape (``None`` if there are none)
     """
-    if not isinstance(messages, dict):
-        return [], messages
-
     unknown_paths: list[ErrorPath] = []
-    remaining: dict[Union[str, int], Any] = {}
+    remaining: dict[Any, Any] = {}
     for key, value in messages.items():
         key_path = (*path, key)
         if key == SCHEMA:
@@ -107,7 +90,7 @@ def split_unknown_field_errors(
             unknown_paths.extend(nested_unknown)
             if nested_remaining is not None:
                 remaining[key] = nested_remaining
-        elif isinstance(value, list) and value == [UNKNOWN_FIELD_MESSAGE]:
+        elif value == [UNKNOWN_FIELD_MESSAGE]:
             unknown_paths.append(key_path)
         else:
             remaining[key] = value
@@ -117,73 +100,42 @@ def split_unknown_field_errors(
 
 def remove_paths(config: Any, paths: list[ErrorPath]) -> None:
     """
-    Delete each of ``paths`` from ``config`` in place.
+    Delete each of ``paths`` (dict keys and list indices) from ``config`` in place.
 
-    Each path is a sequence of dict keys and list indices, as returned by
-    :func:`split_unknown_field_errors`. A path that no longer exists (or that
-    runs through a value that is not a container) is skipped. List items are
-    only ever addressed by index to reach a nested dict, so removing a key
-    never shifts the indices of the other paths.
+    A path that does not exist in ``config`` is skipped: error paths describe
+    the data after ``@pre_load`` hooks ran, which may differ from the raw config.
     """
-    for path in paths:
-        if not path:
-            continue
-        parent = config
-        for key in path[:-1]:
-            try:
-                parent = parent[key]
-            except (KeyError, IndexError, TypeError):
-                parent = None
-                break
-        if parent is None:
-            continue
+    for *parents, last in paths:
+        target = config
         try:
-            del parent[path[-1]]
+            for key in parents:
+                target = target[key]
+            del target[last]
         except (KeyError, IndexError, TypeError):
             continue
 
 
-def format_unknown_field(file_name: str, path: ErrorPath) -> str:
-    """
-    Describe an unknown field for the user, e.g. ``databases/x.yaml: extra.cluster``.
-    """
-    return f"{file_name}: {'.'.join(str(key) for key in path)}"
-
-
-def _load_config_with_schema(  # pylint: disable=too-many-arguments
+def _load_config_with_schema(
     schema: Schema,
     file_name: str,
     config: dict[str, Any],
     configs: dict[str, Any],
     *,
     ignore_unknown_fields: bool,
-    warnings: list[str] | None,
-    unknown_fields: list[str] | None = None,
+    unknown_fields: list[str],
 ) -> None:
     """
     Validate ``config`` against ``schema`` and store it in ``configs``.
 
-    Raises ``ValidationError`` when the config is invalid. Unknown fields (keys
-    the schema does not declare, typically from an export made by a different
-    Superset version) are handled separately from real errors:
+    Keys the schema does not declare are appended to ``unknown_fields`` as
+    ``<file>: <field path>`` and are never raised as this file's error; any
+    other error is. With ``ignore_unknown_fields`` the keys are removed from
+    ``config``. Without it, a copy without them is validated instead, so that
+    schema-level errors (e.g. a missing password), which marshmallow skips
+    while any field error exists, are still reported.
 
-    - with ``ignore_unknown_fields``, they are removed from ``config`` in place
-      and listed in ``warnings``; only the remaining real errors, if any, are
-      raised.
-    - without it, they are listed in ``unknown_fields`` and never raised as
-      this file's error. A copy of the config without them is validated
-      instead, so that its real errors, including the schema-level ones (e.g.
-      a missing password) marshmallow skips while any field error exists, are
-      reported in the same response. When the copy is valid, the original
-      config is stored in ``configs`` so the caller's "already exists" check
-      can still report on it; the caller must refuse to import while
-      ``unknown_fields`` is not empty.
-
-    Error paths are used instead of comparing raw keys with the schema because
-    ``@pre_load`` hooks can rename legacy keys; marshmallow reports unknown
-    keys after those hooks run, so only the keys nothing could rescue are
-    removed. The config is cleaned in place because the raw dict, not the
-    schema output, is what the importers consume.
+    Unknown keys are taken from the error paths rather than by comparing the
+    config with the schema, because ``@pre_load`` hooks can rename legacy keys.
     """
     try:
         schema.load(config)
@@ -191,28 +143,18 @@ def _load_config_with_schema(  # pylint: disable=too-many-arguments
         unknown_paths, real_errors = split_unknown_field_errors(ex.messages)
         if not unknown_paths:
             raise
-        formatted = [format_unknown_field(file_name, path) for path in unknown_paths]
-
-        if not ignore_unknown_fields:
-            if unknown_fields is None:
-                # The caller cannot report unknown fields separately, so they
-                # stay part of this file's error.
-                raise
-            unknown_fields.extend(formatted)
+        unknown_fields.extend(
+            f"{file_name}: {'.'.join(map(str, path))}" for path in unknown_paths
+        )
+        if ignore_unknown_fields:
+            remove_paths(config, unknown_paths)
+            if real_errors is not None:
+                raise ValidationError(real_errors) from ex
+            schema.load(config)
+        else:
             cleaned = copy.deepcopy(config)
             remove_paths(cleaned, unknown_paths)
             schema.load(cleaned)
-            if real_errors is not None:
-                raise ValidationError(real_errors) from ex
-            configs[file_name] = config
-            return
-
-        remove_paths(config, unknown_paths)
-        if warnings is not None:
-            warnings.extend(formatted)
-        if real_errors is not None:
-            raise ValidationError(real_errors) from ex
-        schema.load(config)
 
     configs[file_name] = config
 
@@ -333,13 +275,10 @@ def load_configs(
     """
     Parse and validate every config file in ``contents``.
 
-    Per-file validation failures are appended to ``exceptions`` rather than
-    raised. When ``ignore_unknown_fields`` is set, keys the schemas do not
-    declare are removed from the returned configs and described in
-    ``warnings`` instead of failing the file. Otherwise they are collected
-    across all files into one ``ValidationError`` keyed by
-    ``UNKNOWN_FIELDS_KEY``, kept apart from each file's own errors so that
-    neither hides the other (see ``_load_config_with_schema``).
+    Per-file validation failures are appended to ``exceptions``. With
+    ``ignore_unknown_fields``, keys the schemas do not declare are dropped and
+    listed in ``warnings``; otherwise they are reported together in one error
+    under ``UNKNOWN_FIELDS_KEY``, apart from each file's own errors.
     """
     configs: dict[str, Any] = {}
     unknown_fields: list[str] = []
@@ -517,7 +456,6 @@ def load_configs(
                     config,
                     configs,
                     ignore_unknown_fields=ignore_unknown_fields,
-                    warnings=warnings,
                     unknown_fields=unknown_fields,
                 )
             except ValidationError as exc:
@@ -579,7 +517,10 @@ def load_configs(
                     )
                 )
 
-    if unknown_fields:
+    if ignore_unknown_fields:
+        if warnings is not None:
+            warnings.extend(unknown_fields)
+    elif unknown_fields:
         exceptions.append(ValidationError({UNKNOWN_FIELDS_KEY: unknown_fields}))
 
     return configs

@@ -614,32 +614,19 @@ export const getEncryptedExtraFieldsNeeded = (
       })),
   );
 
-/**
- * Top-level key of a failed import's `extra` that lists every field the server
- * does not recognise, as `<file>: <field path>`. It sits beside the per-file
- * keys (which are bundle paths such as `databases/x.yaml`) and `issue_codes`,
- * so the file's own errors (e.g. "already exists", a missing password) are
- * reported in the same response.
- */
-export const UNKNOWN_FIELDS_KEY = 'unknown_fields';
+// Key of a failed import's `extra` listing the fields the server does not
+// recognise, beside the per-file keys and `issue_codes`.
+const UNKNOWN_FIELDS_KEY = 'unknown_fields';
 
-/**
- * Keys of an import error's `extra` that are not bundle file names.
- */
 const NON_FILE_EXTRA_KEYS = new Set(['issue_codes', UNKNOWN_FIELDS_KEY]);
 
 /**
- * Lists the fields the server does not recognise, formatted like the
- * backend's import warnings: `databases/x.yaml: extra.cluster`. The user can
- * skip them by retrying with `ignore_unknown_fields=true`.
+ * Lists the fields a failed import does not recognise, as `<file>: <field path>`.
  */
 export const getUnknownFields = (errors: ImportError[]): string[] =>
-  errors.flatMap(error => {
-    const fields = error.extra?.[UNKNOWN_FIELDS_KEY];
-    return Array.isArray(fields)
-      ? fields.filter((field): field is string => typeof field === 'string')
-      : [];
-  });
+  errors.flatMap(
+    error => (error.extra?.[UNKNOWN_FIELDS_KEY] as string[] | undefined) ?? [],
+  );
 
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {

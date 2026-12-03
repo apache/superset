@@ -51,7 +51,6 @@ class ImportDatasetsCommand(BaseCommand):
         self.contents = contents
         self.args = args
         self.kwargs = kwargs
-        # skipped unknown fields reported by the versioned command that ran
         self.warnings: list[str] = []
 
     def run(self) -> None:
@@ -61,7 +60,7 @@ class ImportDatasetsCommand(BaseCommand):
             command = version(self.contents, *self.args, **self.kwargs)
             try:
                 command.run()
-                self.warnings = list(command.warnings)
+                self.warnings = command.warnings
                 return
             except IncorrectVersionError:
                 logger.debug("File not handled by command, skipping")

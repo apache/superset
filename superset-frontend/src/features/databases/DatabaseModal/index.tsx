@@ -38,7 +38,6 @@ import { setItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
   Button,
-  Checkbox,
   Icons,
   LabeledErrorBoundInput as ValidatedInput,
   Modal,
@@ -52,8 +51,12 @@ import {
   FormLabel,
 } from '@superset-ui/core/components';
 import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
-import withToasts, { useToasts } from 'src/components/MessageToasts/withToasts';
+import withToasts from 'src/components/MessageToasts/withToasts';
 import isPrivateKeyField from 'src/components/ImportModal/isPrivateKeyField';
+import {
+  ImportUnknownFields,
+  useImportWarningsToast,
+} from 'src/components/ImportModal/ImportUnknownFields';
 import {
   testDatabaseConnection,
   useSingleViewResource,
@@ -1751,18 +1754,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([...encryptedExtraFieldsNeeded]);
   }, [encryptedExtraFieldsNeeded]);
 
-  const { addWarningToast } = useToasts();
-  // Each import resets the warnings, so every non-empty list is a new result.
-  useEffect(() => {
-    if (importWarnings.length > 0) {
-      addWarningToast(
-        t(
-          'Imported, but skipped fields not recognized by this version of Superset: %s',
-          importWarnings.join(', '),
-        ),
-      );
-    }
-  }, [importWarnings, addWarningToast]);
+  useImportWarningsToast(importWarnings);
 
   useEffect(() => {
     if (db?.parameters?.ssh !== undefined) {
@@ -1980,31 +1972,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
     return (
       <StyledAlertMargin>
-        <Alert
-          closable={false}
-          css={(theme: SupersetTheme) => antdWarningAlertStyles(theme)}
-          type="warning"
-          showIcon
-          message={t(
-            'This file contains fields this version of Superset does not recognize',
-          )}
-          description={
-            <ul data-test="unknown-fields-list">
-              {unknownFields.map(field => (
-                <li key={field}>{field}</li>
-              ))}
-            </ul>
-          }
+        <ImportUnknownFields
+          unknownFields={unknownFields}
+          ignoreUnknownFields={ignoreUnknownFields}
+          onIgnoreUnknownFieldsChange={setIgnoreUnknownFields}
         />
-        <Checkbox
-          data-test="ignore-unknown-fields-checkbox"
-          checked={ignoreUnknownFields}
-          onChange={(e: CheckboxChangeEvent) =>
-            setIgnoreUnknownFields(e.target.checked)
-          }
-        >
-          {t('Ignore unrecognized fields and import the rest')}
-        </Checkbox>
       </StyledAlertMargin>
     );
   };

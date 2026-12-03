@@ -33,6 +33,16 @@ from superset.utils.core import override_user, write_zip_entry
 logger = logging.getLogger(__name__)
 
 
+ignore_unknown_fields_option = click.option(
+    "--ignore-unknown-fields",
+    is_flag=True,
+    help=(
+        "Skip fields this Superset version doesn't recognise (e.g. from an "
+        "export made by another version) instead of failing the import"
+    ),
+)
+
+
 def _echo_import_warnings(warnings: list[str]) -> None:
     """Print the fields an import skipped because they were not recognised."""
     if not warnings:
@@ -64,15 +74,7 @@ def _echo_import_warnings(warnings: list[str]) -> None:
     default="admin",
     help="Specify the user name to assign imported assets to",
 )
-@click.option(
-    "--ignore-unknown-fields",
-    is_flag=True,
-    default=False,
-    help=(
-        "Skip fields this Superset version doesn't recognise (e.g. from an "
-        "export made by another version) instead of failing the import"
-    ),
-)
+@ignore_unknown_fields_option
 def import_directory(
     directory: str,
     overwrite: bool,
@@ -184,17 +186,9 @@ def export_datasources(datasource_file: Optional[str] = None) -> None:
     required=True,
     help="Specify the user name to assign dashboards to",
 )
-@click.option(
-    "--ignore-unknown-fields",
-    is_flag=True,
-    default=False,
-    help=(
-        "Skip fields this Superset version doesn't recognise (e.g. from an "
-        "export made by another version) instead of failing the import"
-    ),
-)
+@ignore_unknown_fields_option
 def import_dashboards(
-    path: str, username: Optional[str], ignore_unknown_fields: bool = False
+    path: str, username: Optional[str], ignore_unknown_fields: bool
 ) -> None:
     """Import dashboards from ZIP file"""
     # pylint: disable=import-outside-toplevel
@@ -237,15 +231,7 @@ def import_dashboards(
     default="admin",
     help="Specify the user name to assign datasources to",
 )
-@click.option(
-    "--ignore-unknown-fields",
-    is_flag=True,
-    default=False,
-    help=(
-        "Skip fields this Superset version doesn't recognise (e.g. from an "
-        "export made by another version) instead of failing the import"
-    ),
-)
+@ignore_unknown_fields_option
 def import_datasources(
     path: str, username: Optional[str] = "admin", ignore_unknown_fields: bool = False
 ) -> None:

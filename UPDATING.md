@@ -96,18 +96,15 @@ assists people when migrating to a new version.
   query.
 
 - All `/api/v1/*/import/` endpoints (charts, dashboards, databases, datasets,
-  saved queries, themes and assets) accept an optional form field
-  `ignore_unknown_fields`. When `true`, YAML fields this Superset version does not
-  recognise (for example, from an export made by another version) are skipped
-  instead of failing the import. Successful (200) import responses include a
-  `warnings` list naming each skipped field as `<file>: <field path>`; the list is
-  empty when nothing was skipped. The `import_dashboards`, `import_datasources` and
-  `import_directory` CLI commands take a matching `--ignore-unknown-fields` flag.
-  Without the flag the import still fails with a 422, but unrecognised fields are
-  no longer reported under each file's key in `errors[].extra`: they are listed
-  together under a top-level `unknown_fields` key (as `<file>: <field path>`), and
-  each file's key holds only its other errors (for example "already exists" or a
-  missing password), which are now reported in the same response.
+  saved queries, themes and assets) accept an optional `ignore_unknown_fields`
+  form field, and the `import_dashboards`, `import_datasources` and
+  `import_directory` CLI commands a matching `--ignore-unknown-fields` flag. When
+  set, YAML fields this Superset version does not recognise are skipped and
+  listed as `<file>: <field path>` in a `warnings` array, which every successful
+  (200) import response includes. Without it the import still fails with a 422,
+  but unrecognised fields are listed under a top-level `unknown_fields` key of
+  `errors[].extra` instead of under each file's key, which holds only that
+  file's other errors (for example "already exists" or a missing password).
 
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now

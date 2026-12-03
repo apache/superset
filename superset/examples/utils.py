@@ -249,11 +249,8 @@ def load_configs_from_directory(
     """
     Load all the examples from a given directory.
 
-    :param ignore_unknown_fields: skip keys the import schemas do not declare
-        (e.g. from an export made by another Superset version) instead of
-        failing the import
-    :returns: the fields skipped because of ``ignore_unknown_fields``, as
-        ``<file>: <field path>``; empty when the import fails
+    :returns: the fields skipped with ``ignore_unknown_fields``, as
+        ``<file>: <field path>``; empty if the import fails
     """
     contents: dict[str, str] = {}
     queue = [root]
