@@ -1345,15 +1345,16 @@ def _has_member_chart(
 
 
 def _contribution_totals_index(queries: list[QueryObject]) -> int | None:
-    """
-    The query ``ensure_totals_available`` runs as is, whatever its result type.
+    """Select totals as in ``normalize_contribution_totals``, without mutation."""
+    from superset.common.query_context_processor import declares_window
 
-    Found with the rule of ``QueryContextProcessor._prepare_contribution_totals``,
-    which can't be called here because it changes the query's row limit.
-    """
+    for index, query in enumerate(queries):
+        if getattr(query, "is_window_totals", False):
+            return index
     if not any(
         post_processing.get("operation") == "contribution"
         for query in queries
+        if not declares_window(query)
         for post_processing in getattr(query, "post_processing", []) or []
     ):
         return None

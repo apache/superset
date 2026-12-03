@@ -31,6 +31,7 @@ from pytest_mock import MockerFixture
 from superset.common.chart_data import ChartDataResultType
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager, security_manager
+from superset.time_range_limits.enforcement import sourced_query_checks
 from superset.time_range_limits.policy import (
     FEATURE_FLAG,
     TimeRangeLimitError,
@@ -1574,6 +1575,61 @@ def test_bad_dashboard_limits_fail_closed(mocker: MockerFixture, dataset: Any) -
 
 
 CONTRIBUTION = {"operation": "contribution", "options": {"orientation": "column"}}
+WINDOW_CONTRIBUTION = {
+    "operation": "contribution",
+    "options": {"orientation": "column", "window_row_limit": 100},
+}
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "result_type", [ChartDataResultType.COLUMNS, ChartDataResultType.TIMEGRAINS]
+)
+def test_window_totals_query_is_checked_in_metadata_context(
+    mocker: MockerFixture, dataset: Any, result_type: ChartDataResultType
+) -> None:
+    set_limits(mocker, policy(max_span=(90, "P1D")))
+    context = make_context(
+        [
+            {"post_processing": [WINDOW_CONTRIBUTION]},
+            {
+                "is_window_totals": True,
+                "columns": ["name"],
+                "metrics": ["count"],
+                "filters": [tr("Last year")],
+            },
+        ],
+        result_type=result_type,
+    )
+
+    assert reason_of(context) == "MAX_SPAN_EXCEEDED"
+
+
+def test_first_window_totals_query_is_reported_as_totals(dataset: Any) -> None:
+    context = make_context(
+        [
+            {"metrics": ["count"]},
+            {"post_processing": [CONTRIBUTION]},
+            {"is_window_totals": True, "columns": ["name"], "metrics": ["count"]},
+            {"is_window_totals": True, "columns": ["name"], "metrics": ["count"]},
+        ],
+        result_type=ChartDataResultType.COLUMNS,
+    )
+
+    assert [
+        (index, result_type, is_totals)
+        for index, _, result_type, _, is_totals in sourced_query_checks(context)
+    ] == [(2, ChartDataResultType.FULL, True)]
+
+
+def test_window_page_does_not_trigger_all_records_totals(dataset: Any) -> None:
+    context = make_context(
+        [{"metrics": ["count"]}, {"post_processing": [WINDOW_CONTRIBUTION]}],
+        result_type=ChartDataResultType.COLUMNS,
+    )
+
+    assert sourced_query_checks(context) == []
 
 
 def contribution_context(
