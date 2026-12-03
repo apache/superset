@@ -29,10 +29,12 @@
 import type {
   authentication,
   canvas,
+  charts,
   chat,
   commands,
   core,
   dashboard,
+  deferredWrites,
   editors,
   extensions,
   menus,
@@ -46,9 +48,11 @@ export interface Namespaces {
   authentication: typeof authentication;
   canvas: typeof canvas;
   core: typeof core;
+  charts: typeof charts;
   chat: typeof chat;
   commands: typeof commands;
   dashboard: typeof dashboard;
+  deferredWrites: typeof deferredWrites;
   editors: typeof editors;
   extensions: typeof extensions;
   menus: typeof menus;
