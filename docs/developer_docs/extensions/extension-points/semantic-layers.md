@@ -196,7 +196,7 @@ mid-bucket bound compares raw values and that grained `=` and `IN` on bucket
 starts keep exactly those buckets (a provider may instead refuse them with
 `UNSUPPORTED_QUERY`), and that declared defaults stay inside each
 dimension's grains, also when narrowed by metrics. The grain fixture's first
-bucket must hold rows after its start and before its last instant.
+bucket must hold rows after its start and before its last second (last day for a DATE member).
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`

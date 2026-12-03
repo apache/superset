@@ -340,12 +340,12 @@ class SemanticProviderConformance:
         """Grained ranges compare raw values; grained equality compares buckets.
 
         Derived from the ``grain`` case, filtering its grained temporal member at
-        the grouping grain. ``range_raw`` adds ``>=`` one instant (one day for
+        the grouping grain. ``range_raw`` adds ``>=`` one second (one day for
         DATE members) before the second bucket starts: later buckets must be
         unchanged and the first bucket must lose the rows before the bound.
         ``equals_bucket`` and ``in_bucket`` filter on bucket starts and must keep
         exactly those buckets. The grain fixture's first bucket must hold rows
-        after its start and before its last instant, or the cases cannot tell
+        after its start and before its last second (day), or the cases cannot tell
         raw from bucket comparison. A provider that cannot render a leaf with
         these semantics may refuse it with ``UNSUPPORTED_QUERY``.
         """
@@ -386,7 +386,7 @@ class SemanticProviderConformance:
             epsilon: timedelta = (
                 timedelta(days=1)
                 if pa.types.is_date(target.type)
-                else timedelta(microseconds=1)
+                else timedelta(seconds=1)
             )
             bound: date = starts[1] - epsilon
             if bound == first:
