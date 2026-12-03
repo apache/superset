@@ -346,3 +346,38 @@ def test_delete_command_refuses_archived_object(
         .count()
         == 1
     )
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_delete_command_removes_tag_on_missing_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """A row on an ID with no object behind it (not even an archived one) is
+    stale. Removing it must be allowed, so an object created later with that
+    ID does not inherit the tag."""
+    from superset.commands.tag.delete import DeleteTaggedObjectCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    raise_for_access: MagicMock = mocker.patch(
+        "superset.security.SupersetSecurityManager.raise_for_access"
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    db.session.add(
+        TaggedObject(object_id=9999, object_type=ObjectType.dashboard, tag=tag)
+    )
+    db.session.commit()
+
+    DeleteTaggedObjectCommand(
+        object_type=ObjectType.dashboard,
+        object_id=9999,
+        tag="test_name",
+    ).run()
+
+    raise_for_access.assert_not_called()
+    assert (
+        db.session.query(TaggedObject)
+        .filter_by(object_type=ObjectType.dashboard, object_id=9999)
+        .count()
+        == 0
+    )

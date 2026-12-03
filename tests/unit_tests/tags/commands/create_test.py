@@ -367,3 +367,59 @@ def test_create_with_relationships_keeps_existing_archived_association(
     ).run()
 
     assert _tagged_object_count(100) == 1
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_bulk_create_does_not_reveal_archived_object_tags(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """A user who cannot see an archived object must not learn which tags it
+    carries: whether or not it already has the tag, bulk create reports it as
+    skipped and never as tagged."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType
+
+    TagDAO.create_custom_tagged_objects(ObjectType.dashboard, 100, ["test_tag"])
+    db.session.commit()
+    _deny_access(mocker)
+    _archive_dashboard()
+    hidden: tuple[str, int] = (ObjectType.dashboard.name, 100)
+
+    tagged, skipped = CreateCustomTagWithRelationshipsCommand(
+        data={"name": "test_tag", "objects_to_tag": [hidden]},
+        bulk_create=True,
+    ).run()
+
+    assert hidden not in tagged
+    assert skipped == {hidden}
+    # The hidden association itself is kept, so a restore brings it back.
+    assert _tagged_object_count(100) == 1
+
+
+@pytest.mark.parametrize("resubmit", [True, False], ids=["resubmitted", "omitted"])
+def test_create_with_relationships_drops_association_on_missing_object(
+    session_with_data: Session, mocker: MockerFixture, resubmit: bool
+) -> None:
+    """A row on an ID with no object behind it (not even an archived one) is
+    stale. Saving the tag drops it, so an object created later with that ID
+    does not inherit the tag."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType
+
+    TagDAO.create_custom_tagged_objects(ObjectType.dashboard, 9999, ["test_tag"])
+    db.session.commit()
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    _deny_access(mocker)
+    objects_to_tag: list[tuple[str, int]] = (
+        [(ObjectType.dashboard.name, 9999)] if resubmit else []
+    )
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "test_tag", "objects_to_tag": objects_to_tag},
+    ).run()
+
+    assert _tagged_object_count(9999) == 0

@@ -471,3 +471,39 @@ def test_update_command_archived_object(
         for obj in db.session.query(TaggedObject).filter_by(tag_id=tag.id).all()
     }
     assert ((ObjectType.dashboard, 100) in remaining) is already_tagged
+
+
+def test_update_command_drops_association_on_missing_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """A row on an ID with no object behind it (not even an archived one) is
+    stale. Updating the tag drops it even when the request lists it, so an
+    object created later with that ID does not inherit the tag."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    db.session.add(
+        TaggedObject(object_id=9999, object_type=ObjectType.dashboard, tag=tag)
+    )
+    db.session.commit()
+
+    UpdateTagCommand(
+        tag.id,
+        {
+            "name": "test_name",
+            "description": "test_description",
+            "objects_to_tag": [(ObjectType.dashboard.name, 9999)],
+        },
+    ).run()
+
+    assert (
+        db.session.query(TaggedObject)
+        .filter_by(object_type=ObjectType.dashboard, object_id=9999)
+        .count()
+        == 0
+    )
