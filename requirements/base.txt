@@ -181,6 +181,8 @@ idna==3.20
     #   email-validator
     #   requests
     #   url-normalize
+invoke==3.0.3
+    # via paramiko
 isodate==0.7.2
     # via
     #   apache-superset (pyproject.toml)
@@ -268,7 +270,7 @@ packaging==25.0
     #   shillelagh
 pandas==3.1.1
     # via apache-superset (pyproject.toml)
-paramiko==3.5.1
+paramiko==5.1.0
     # via
     #   apache-superset (pyproject.toml)
     #   sshtunnel
@@ -353,7 +355,9 @@ requests-cache==1.2.1
 rfc3339-validator==0.1.4
     # via openapi-schema-validator
 rich==13.9.4
-    # via flask-limiter
+    # via
+    #   apache-superset (pyproject.toml)
+    #   flask-limiter
 rison==2.0.1
     # via apache-superset (pyproject.toml)
 rpds-py==0.25.0
