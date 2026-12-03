@@ -51,6 +51,7 @@ import {
   DataRecordValue,
   DataRecord,
   JsonObject,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { SearchOutlined } from '@ant-design/icons';
 import { debounce, isEqual } from 'lodash-es';
@@ -624,7 +625,7 @@ const AgGridDataTable: FunctionComponent<AgGridTableProps> = memo(
         // already has to visit to build `rows`) is what actually detects
         // both value changes (e.g. a refresh with the same row count) and
         // order changes (e.g. a pure sort), not just count/column changes.
-        const signature = `${JSON.stringify(rows)}|${columns.map(c => c.key).join(',')}`;
+        const signature = `${stringifyWithBigInt(rows)}|${columns.map(c => c.key).join(',')}`;
 
         if (signature === lastClientViewSignatureRef.current) {
           return;

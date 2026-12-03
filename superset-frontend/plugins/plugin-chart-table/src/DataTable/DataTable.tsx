@@ -28,7 +28,7 @@ import {
   useEffect,
   useMemo,
 } from 'react';
-import { typedMemo, usePrevious } from '@superset-ui/core';
+import { stringifyWithBigInt, typedMemo, usePrevious } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import {
   useTable,
@@ -225,7 +225,7 @@ export default typedMemo(function DataTable<D extends object>({
   const globalControlRef = useRef<HTMLDivElement>(null);
   const paginationRef = useRef<HTMLDivElement>(null);
   const wrapperRef = userWrapperRef || defaultWrapperRef;
-  const paginationData = JSON.stringify(serverPaginationData);
+  const paginationData = stringifyWithBigInt(serverPaginationData);
 
   const defaultGetTableSize = useCallback(() => {
     if (wrapperRef.current) {

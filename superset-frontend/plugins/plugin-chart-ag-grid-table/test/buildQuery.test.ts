@@ -2111,6 +2111,33 @@ describe('plugin-chart-ag-grid-table', () => {
       });
     });
 
+    test('compares BigInt filter values without throwing', () => {
+      // Integers outside the safe range arrive as native BigInt values
+      // (json-bigint), e.g. from a cross filter on a large ID column.
+      const { queries } = buildQueryUncached(
+        {
+          ...serverPaginationFormData,
+          slice_id: 108,
+          extra_form_data: {
+            filters: [
+              { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
+            ],
+          },
+        },
+        {
+          ownState: { currentPage: 2, pageSize: 50 },
+          extras: {
+            cachedChanges: {
+              108: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740995')] }],
+            },
+          },
+          hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+        },
+      );
+
+      expect(queries[0]).toMatchObject({ row_offset: 0 });
+    });
+
     test('keeps the full export row limit on a download after a filter change', () => {
       // A CSV/JSON export uses the same buildQuery, so a filter-reset caused
       // by stale cachedChanges must not shrink the export to the page size.
