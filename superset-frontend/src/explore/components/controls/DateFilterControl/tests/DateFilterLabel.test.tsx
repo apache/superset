@@ -3316,6 +3316,46 @@ test('reopening after the limits tightened focuses the first invalid field', asy
   await waitFor(() => expect(startMode).toHaveFocus());
 });
 
+test('the open picker reports an invalid draft until it fits or closes', async () => {
+  mockServer();
+  const onDraftInvalidChange = jest.fn();
+  render(
+    <Provider store={mockStore({})}>
+      <DateFilterLabel
+        name="time_range"
+        value={SEVENTY_FIVE_DAYS}
+        onChange={jest.fn()}
+        timeRangeLimits={spanDays(60)}
+        onDraftInvalidChange={onDraftInvalidChange}
+      />
+    </Provider>,
+  );
+  await waitFor(() =>
+    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
+  );
+  expect(onDraftInvalidChange).toHaveBeenLastCalledWith(false);
+
+  await openPicker();
+  await waitFor(() => expect(applyButton()).toBeDisabled());
+  expect(onDraftInvalidChange).toHaveBeenLastCalledWith(true);
+
+  const [, endDate] = screen.getAllByPlaceholderText('Select date');
+  await userEvent.clear(endDate);
+  await userEvent.type(endDate, '2025-02-01 00:00:00{Enter}');
+  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  expect(onDraftInvalidChange).toHaveBeenLastCalledWith(false);
+
+  await userEvent.clear(endDate);
+  await userEvent.type(endDate, '2025-05-01 00:00:00{Enter}');
+  await waitFor(() => expect(applyButton()).toBeDisabled(), { timeout: 5000 });
+  expect(onDraftInvalidChange).toHaveBeenLastCalledWith(true);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() =>
+    expect(onDraftInvalidChange).toHaveBeenLastCalledWith(false),
+  );
+});
+
 test('limits that stay the same while the picker is open move nothing', async () => {
   mockServer();
   const { rerender } = render(seventyFiveDays(spanDays(60)));

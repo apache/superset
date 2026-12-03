@@ -400,6 +400,67 @@ test('limits on: removing a held chart unlocks Apply filters', async () => {
   }
 });
 
+const DraftPickerStub = ({
+  onChange,
+  onDraftInvalidChange,
+}: {
+  onChange: (value: string) => void;
+  onDraftInvalidChange?: (invalid: boolean) => void;
+}) => (
+  <>
+    <button type="button" onClick={() => onChange('Last week')}>
+      Pick last week
+    </button>
+    <button type="button" onClick={() => onDraftInvalidChange?.(true)}>
+      Draft too long
+    </button>
+    <button type="button" onClick={() => onDraftInvalidChange?.(false)}>
+      Draft fits
+    </button>
+  </>
+);
+
+test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
+  'limits on (%s): Apply filters is disabled while the open picker holds an invalid draft',
+  async orientation => {
+    setupLimits();
+    getExtensionsRegistry().set('filter.dateFilterControl', DraftPickerStub);
+    try {
+      const store = createStore(
+        timeRangeState({
+          dashboardInfo: { filterBarOrientation: orientation },
+        }),
+        reducerIndex,
+      );
+      render(
+        <FilterBar
+          orientation={orientation}
+          verticalConfig={{
+            width: 280,
+            height: 400,
+            offset: 0,
+            ...createOpenedBarProps(),
+          }}
+        />,
+        { store, useDnd: true, useRedux: true, useRouter: true },
+      );
+      await until(() =>
+        expect(screen.getByText('Pick last week')).toBeInTheDocument(),
+      );
+      await userEvent.click(screen.getByText('Pick last week'));
+      await until(() => expect(applyButton()).toBeEnabled());
+
+      await userEvent.click(screen.getByText('Draft too long'));
+      await until(() => expect(applyButton()).toBeDisabled());
+
+      await userEvent.click(screen.getByText('Draft fits'));
+      await until(() => expect(applyButton()).toBeEnabled());
+    } finally {
+      teardownLimits();
+    }
+  },
+);
+
 test('limits on: Apply filters sends the picked value to Redux and the filter key without the error keys', async () => {
   setupLimits();
   const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');

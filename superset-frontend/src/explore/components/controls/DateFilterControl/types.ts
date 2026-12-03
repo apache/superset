@@ -163,4 +163,10 @@ export interface DateFilterControlProps {
   partitionMapping?: PartitionFilterMapping | null;
   displayFormat?: string;
   timeRangeLimits?: TimeRangeLimits;
+  /**
+   * With limits on: called with `true` while the open picker's draft is
+   * invalid or not checked yet, and with `false` once it fits or the picker
+   * closes.
+   */
+  onDraftInvalidChange?: (invalid: boolean) => void;
 }

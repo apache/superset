@@ -104,6 +104,10 @@ import ActionButtons from './ActionButtons';
 import Horizontal from './Horizontal';
 import Vertical from './Vertical';
 import {
+  TimeRangeDraftContext,
+  useInvalidTimeRangeDrafts,
+} from './timeRangeDraft';
+import {
   useSelectFiltersInScope,
   useChartCustomizationConfiguration,
 } from '../state';
@@ -295,6 +299,7 @@ const FilterBar: FC<FiltersBarProps> = ({
   const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
   const limitsMode = useTimeRangeLimitsMode();
   const serverMarks = useServerMarks();
+  const invalidDrafts = useInvalidTimeRangeDrafts();
   const inScopeFilterIds = useMemo(
     () => new Set(filtersInScope.map(f => f.id)),
     [filtersInScope],
@@ -892,6 +897,7 @@ const FilterBar: FC<FiltersBarProps> = ({
 
   const limitsBlockApply =
     limitsMode === 'loading' ||
+    (limitsMode !== 'off' && invalidDrafts.anyInvalid) ||
     limitsMode === 'failed' ||
     Object.values(dataMaskSelected).some(
       dataMask => dataMask?.filterState?.limitInvalid,
@@ -1013,10 +1019,14 @@ const FilterBar: FC<FiltersBarProps> = ({
       />
     ) : null;
 
-  return hidden ? (
-    <HiddenFilterBar>{filterBarComponent}</HiddenFilterBar>
-  ) : (
-    filterBarComponent
+  return (
+    <TimeRangeDraftContext.Provider value={invalidDrafts.setDraftInvalid}>
+      {hidden ? (
+        <HiddenFilterBar>{filterBarComponent}</HiddenFilterBar>
+      ) : (
+        filterBarComponent
+      )}
+    </TimeRangeDraftContext.Provider>
   );
 };
 export default memo(FilterBar);

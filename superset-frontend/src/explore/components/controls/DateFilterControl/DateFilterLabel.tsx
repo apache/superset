@@ -377,6 +377,15 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   });
   const { frameLimits, draftValid } = pickerView;
 
+  const draftInvalid = limitsOn && show && !draftValid;
+  const { onDraftInvalidChange } = props;
+  const reportDraft = useRef(onDraftInvalidChange);
+  reportDraft.current = onDraftInvalidChange;
+  useEffect(() => {
+    reportDraft.current?.(draftInvalid);
+  }, [draftInvalid]);
+  useEffect(() => () => reportDraft.current?.(false), []);
+
   const actualTimeRangeRow = limitsOn ? (
     <LimitsTimeRangeRow
       row={pickerView.row}

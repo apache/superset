@@ -24,7 +24,7 @@ import {
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { FormItem } from '@superset-ui/core/components';
-import { FocusEvent, useCallback, useEffect, useRef } from 'react';
+import { FocusEvent, useCallback, useContext, useEffect, useRef } from 'react';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
 import {
   checkTimeRange,
@@ -32,6 +32,7 @@ import {
   type LimitCheck,
 } from 'src/utils/timeRangeLimits';
 import { limitCheckMessage } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import { TimeRangeDraftContext } from 'src/dashboard/components/nativeFilters/FilterBar/timeRangeDraft';
 import { PluginFilterTimeProps } from './types';
 import { FilterPluginStyle, StatusMessage } from '../common';
 
@@ -169,6 +170,15 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   }, [filterState.value, levelsKey, filterState.limitInvalid]);
 
   const nativeFilterId = props.formData?.nativeFilterId;
+  const setDraftInvalid = useContext(TimeRangeDraftContext);
+  const onDraftInvalidChange = useCallback(
+    (invalid: boolean) => {
+      if (nativeFilterId) {
+        setDraftInvalid?.(nativeFilterId, invalid);
+      }
+    },
+    [nativeFilterId, setDraftInvalid],
+  );
   const messageId = `${nativeFilterId || 'time_range'}-limit-error`;
   // In filter settings the Default Value field shows the error and sets
   // describedBy, so the plugin shows no message of its own there.
@@ -209,6 +219,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
         name={props.formData?.nativeFilterId || 'time_range'}
         onChange={handleTimeRangeChange}
         onOpenPopover={() => setFilterActive(true)}
+        onDraftInvalidChange={onDraftInvalidChange}
         onClosePopover={() => {
           setFilterActive(false);
           unsetHoveredFilter();
