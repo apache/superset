@@ -47,8 +47,16 @@ jobs:
                 per_page: 100,
               });
 
+            // The wiki labeler and its trigger set the check-hold-label
+            // status that the hold has to turn into a failure, so leave
+            // them running.
+            const keep = [
+              '.github/workflows/wiki-labeler-trigger.yml',
+              '.github/workflows/wiki-labeler.yml',
+            ];
             const active = runs.filter(r =>
               ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(r.status)
+              && !keep.includes(r.path)
             );
 
             core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);
