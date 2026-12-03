@@ -1950,7 +1950,7 @@ def _raised_while_handling(context: BaseException, *, suppress: bool) -> OSError
         ),
         (
             _raised_while_handling(TimeoutError(), suppress=False),
-            ProviderRequestFailure.TIMEOUT,
+            ProviderRequestFailure.UNREACHABLE,
         ),
         (
             _raised_while_handling(TimeoutError(), suppress=True),
@@ -1990,7 +1990,7 @@ def test_failure_category_ignores_the_ambient_exception() -> None:
     error: OSError = _raised_while_handling(ambient, suppress=False)
     failure: ProviderRequestError = (
         semantic_layer_http.HostProviderTransport._failure_for(
-            error, time.monotonic() + 60, ambient
+            error, time.monotonic() + 60
         )
     )
     assert failure.failure == ProviderRequestFailure.UNREACHABLE

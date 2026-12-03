@@ -23,7 +23,6 @@ import heapq
 import logging
 import os
 import socket
-import sys
 import time
 from collections.abc import Callable, Mapping
 from contextvars import Token
@@ -79,7 +78,6 @@ class HostProviderTransport(ProviderTransport):
     ) -> ProviderResponse:
         # Do not coerce arbitrary objects while handling a URL-bearing failure.
         provider = provider if isinstance(provider, str) else "Provider"
-        ambient: BaseException | None = sys.exception()
         bound: _Deadline = _Deadline(budget.deadline)
         token: Token[ConnectionDeadline | None] = PROVIDER_DEADLINE.set(bound)
         try:
@@ -135,9 +133,7 @@ class HostProviderTransport(ProviderTransport):
             OSError,
             ProviderRequestError,
         ) as exc:
-            failure: ProviderRequestError = self._failure_for(
-                exc, budget.deadline, ambient
-            )
+            failure: ProviderRequestError = self._failure_for(exc, budget.deadline)
             error: ProviderRequestError = ProviderRequestError(
                 failure.failure, status=failure.status, provider=provider
             )
@@ -258,15 +254,14 @@ class HostProviderTransport(ProviderTransport):
             body.write(chunk)
 
     @staticmethod
-    def _failure_for(
-        exc: Exception, deadline: float, ambient: BaseException | None = None
-    ) -> ProviderRequestError:
+    def _failure_for(exc: Exception, deadline: float) -> ProviderRequestError:
         """
         Map a request failure to a category: REFUSED, then TIMEOUT, then the rest.
 
-        ``ambient`` is the exception the caller was already handling when the
-        request started; Python chains it as implicit context onto everything
-        raised inside, so it and its own chain are not part of this failure.
+        Only explicit links (arguments, ``__cause__`` and ``reason``) are
+        followed. Implicit ``__context__`` is not: urllib3 and Requests carry
+        every wrapped error through those links, and the context may be an
+        exception the caller was already handling, unrelated to this request.
         """
         if time.monotonic() >= deadline or isinstance(
             exc, (TimeoutError, requests.Timeout)
@@ -275,7 +270,7 @@ class HostProviderTransport(ProviderTransport):
         if isinstance(exc, ProviderRequestError):
             return exc
         pending: list[BaseException] = [exc]
-        seen: set[int] = set() if ambient is None else {id(ambient)}
+        seen: set[int] = set()
         timed_out: bool = False
         while pending:
             cause: BaseException = pending.pop()
@@ -292,7 +287,6 @@ class HostProviderTransport(ProviderTransport):
                 for item in (
                     *cause.args,
                     cause.__cause__,
-                    None if cause.__suppress_context__ else cause.__context__,
                     getattr(cause, "reason", None),
                 )
                 if isinstance(item, BaseException)
