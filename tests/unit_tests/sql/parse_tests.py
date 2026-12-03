@@ -2411,6 +2411,70 @@ def test_is_mutating_replace_function_is_read(engine: str) -> None:
     ).is_mutating()
 
 
+@pytest.mark.parametrize("engine", ["hive", "spark"])
+def test_load_data_target_table_is_extracted(engine: str) -> None:
+    """
+    `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its target
+    table but builds no SELECT scope, so the target table has to be read
+    directly off the node for the per-table extraction to see it.
+    """
+    assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).tables == {
+        Table("t")
+    }
+    assert SQLStatement(
+        "LOAD DATA LOCAL INPATH '/tmp/x' OVERWRITE INTO TABLE db.t", engine
+    ).tables == {Table("t", "db")}
+
+
+@pytest.mark.parametrize("engine", ["hive", "spark"])
+def test_load_data_is_mutating(engine: str) -> None:
+    """
+    `LOAD DATA ... INTO TABLE` is a structured node, not an opaque command, so
+    the classifier recognizes it as a table-writing statement directly.
+    """
+    assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
+
+
+def test_import_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
+    writing tables into the current database, so it is classified as a
+    table-writing statement. A read-only pragma keeps its read classification.
+    """
+    assert SQLStatement("PRAGMA import_database('/tmp/db')", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+
+
+def test_copy_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA copy_database(src, dst)` copies the tables and data of one
+    attached database into another, so it is classified as a table-writing
+    statement alongside `import_database`.
+    """
+    assert SQLStatement("PRAGMA copy_database(src_db, dst_db)", "duckdb").is_mutating()
+
+
+def test_read_only_pragmas_stay_read() -> None:
+    """
+    The pragma name is what classifies it, not the node type. A bare read-only
+    pragma (`database_list`) and an argument-taking read-only pragma
+    (`table_info('t')`, which parses to the same `exp.Anonymous` body as the
+    write pragmas) both keep their read classification.
+    """
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
+
+
+def test_plain_select_stays_read_and_table_correct() -> None:
+    """
+    A plain `SELECT` keeps its read classification and single-table extraction
+    alongside the added statement forms.
+    """
+    statement = SQLStatement("SELECT * FROM t", "hive")
+    assert statement.tables == {Table("t")}
+    assert not statement.is_mutating()
+
+
 @pytest.mark.parametrize(
     "sql, expected",
     [
@@ -2637,6 +2701,23 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT pg_create_restore_point('rp1')", True),
         ("SELECT pg_drop_replication_slot('slot1')", True),
         ("SELECT pg_rotate_logfile()", True),
+        # pg_terminate_backend ends another session outright (same class as
+        # pg_cancel_backend).
+        ("SELECT pg_terminate_backend(1234)", True),
+        # Advisory-lock functions acquire or release a server-side lock that
+        # outlives the statement and every other session can observe, so the
+        # call changes shared state despite reading like a boolean probe.
+        ("SELECT pg_advisory_lock(1)", True),
+        ("SELECT pg_advisory_lock_shared(1)", True),
+        ("SELECT pg_advisory_unlock(1)", True),
+        ("SELECT pg_advisory_unlock_shared(1)", True),
+        ("SELECT pg_advisory_unlock_all()", True),
+        ("SELECT pg_advisory_xact_lock(1)", True),
+        ("SELECT pg_advisory_xact_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_lock(1)", True),
+        ("SELECT pg_try_advisory_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_xact_lock(1)", True),
+        ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.
