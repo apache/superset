@@ -191,15 +191,16 @@ def _is_exempt_endpoint(endpoint: Optional[str]) -> bool:
 def _profile_page_reachable(security_manager: Any) -> bool:
     """Return whether the current user can reach ``UserInfoView.list``.
 
-    It requires ``can_read`` on ``user``, which ``sync_role_definitions`` only
-    grants to the built-in Admin/Alpha/Gamma roles -- a custom role is never
-    guaranteed to hold it. A user without it who gets redirected there hits
-    FAB's own access-denied redirect (to login), which, since they're already
-    authenticated, bounces straight back to the index -- which re-runs this
-    hook and redirects to the profile page again, looping forever.
+    It requires ``can_userinfo`` on ``UserInfo``, which
+    ``sync_role_definitions`` only grants to the built-in Admin/Alpha/Gamma
+    roles -- a custom role is never guaranteed to hold it. A user without it
+    who gets redirected there hits FAB's own access-denied redirect (to
+    login), which, since they're already authenticated, bounces straight back
+    to the index -- which re-runs this hook and redirects to the profile page
+    again, looping forever.
     """
     return security_manager is not None and bool(
-        security_manager.has_access("can_read", "user")
+        security_manager.has_access("can_userinfo", "UserInfo")
     )
 
 
