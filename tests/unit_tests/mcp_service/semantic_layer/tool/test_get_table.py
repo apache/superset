@@ -3516,6 +3516,69 @@ async def test_assembled_table_rejects_conflicting_or_unsupported_grains(
     execute.assert_not_called()
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", [">", ">=", "<", "<="])
+async def test_assembled_table_refuses_grain_on_range_operator(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    op: str,
+) -> None:
+    """A grain on a range filter is ambiguous (bucket or instant) and is refused."""
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "filters": [
+                            {
+                                "col": "metric_time",
+                                "op": op,
+                                "val": "2026-03-01",
+                                "grain": "P1M",
+                            }
+                        ],
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["error_type"] == "QueryValidationError"
+    assert result["error_code"] == "INVALID_QUERY"
+    assert f"'{op}'" in result["error"]
+    assert "raw values" in result["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.parametrize("op", [">=", "<"])
+def test_range_filter_without_a_grain_is_not_refused(
+    temporal_view: MagicMock, op: str
+) -> None:
+    """Range filters stay valid when the grain is omitted or explicitly native."""
+    item: dict[str, Any]
+    for item in (
+        {"col": "metric_time", "op": op, "val": "2026-03-01"},
+        {"col": "metric_time", "op": op, "val": "2026-03-01", "grain": None},
+    ):
+        result: Any = get_table_module._resolve_external_view(
+            GetTableRequest(
+                view_id=5,
+                metrics=["bookings"],
+                dimensions=["metric_time"],
+                filters=[item],
+            )
+        )
+        assert not (
+            isinstance(result, SemanticLayerError)
+            and result.error_type == "QueryValidationError"
+        ), result
+
+
 @pytest.mark.parametrize(
     "argument", ["time_grain", "dimension_grains", "filters.grain"]
 )

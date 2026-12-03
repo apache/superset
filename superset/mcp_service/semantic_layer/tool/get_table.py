@@ -85,6 +85,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Range filters compare raw values whatever grain they carry, so a grain on
+# them is ambiguous (whole bucket or raw instant?) and is refused up front.
+_RANGE_OPERATORS: frozenset[str] = frozenset({">", ">=", "<", "<="})
+
 
 @dataclass
 class _ResolvedDatasource:
@@ -255,6 +259,19 @@ def _validate_explicit_grains(
             error="dimension_grains requires selected dimensions.",
             error_type="ValidationError",
         )
+    for item in request.filters:
+        if item.grain is not None and item.op.strip() in _RANGE_OPERATORS:
+            return SemanticLayerError.create(
+                error=(
+                    f"A grain can't be combined with the '{item.op.strip()}' "
+                    f"filter on '{item.col}': range filters compare raw values. "
+                    "Remove the grain, or select whole buckets with bucket-aligned "
+                    "bounds (for example >= 2024-03-01 and < 2024-04-01 for March) "
+                    "or with == / IN and the grain."
+                ),
+                error_type="QueryValidationError",
+                error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+            )
     explicit.extend(
         (item.col, item.grain)
         for item in request.filters

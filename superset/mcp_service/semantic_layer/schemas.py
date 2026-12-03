@@ -256,7 +256,9 @@ class GetTableFilter(BaseModel):
         default=None,
         description=(
             "Semantic filter grain as an ISO duration; explicit null is native. "
-            "Omit to use the declared filter default."
+            "Omit to use the declared filter default. With '==', '!=', 'IN' and "
+            "'NOT IN' a grain compares whole buckets. Range operators ('>', "
+            "'>=', '<', '<=') compare raw values, so a grain on them is refused."
         ),
     )
 
