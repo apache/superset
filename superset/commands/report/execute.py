@@ -218,6 +218,42 @@ def _get_embedded_row_limit(row_limit: int | str) -> int:
     return apply_max_row_limit(parsed_limit)
 
 
+def _unpaged_data_query(query: dict[str, Any], row_limit: int | str) -> dict[str, Any]:
+    """Rewrite a paged chart's page query to hold its whole result."""
+    unpaged = {**query, "row_limit": row_limit, "row_offset": 0}
+    if unpaged.get("post_processing"):
+        # A single query holds every row: its percentages divide by its own
+        # rows, as they did before paged charts declared a window.
+        unpaged["post_processing"] = _without_window_row_limit(
+            unpaged["post_processing"]
+        )
+    return unpaged
+
+
+def _without_window_row_limit(post_processing: Any) -> Any:
+    """Drop the paged row-limit window a saved ``contribution`` rule declares."""
+    if not isinstance(post_processing, list):
+        return post_processing
+    rules: list[Any] = []
+    for rule in post_processing:
+        options = rule.get("options") if isinstance(rule, dict) else None
+        if (
+            isinstance(options, dict)
+            and rule.get("operation") == "contribution"
+            and "window_row_limit" in options
+        ):
+            rule = {
+                **rule,
+                "options": {
+                    key: value
+                    for key, value in options.items()
+                    if key != "window_row_limit"
+                },
+            }
+        rules.append(rule)
+    return rules
+
+
 def alerts_attach_reports_enabled() -> bool:
     """
     Whether alerts deliver their attachment (screenshot/PDF/CSV/XLSX).
@@ -1513,14 +1549,12 @@ class BaseReportState:
                     data_query_updated = False
                     download_queries = []
                     for query in queries:
-                        if isinstance(query, dict) and query.get("is_rowcount"):
+                        if isinstance(query, dict) and (
+                            query.get("is_rowcount") or query.get("is_window_totals")
+                        ):
                             continue
                         if isinstance(query, dict) and not data_query_updated:
-                            query = {
-                                **query,
-                                "row_limit": row_limit,
-                                "row_offset": 0,
-                            }
+                            query = _unpaged_data_query(query, row_limit)
                             data_query_updated = True
                         download_queries.append(query)
                     query_context["queries"] = download_queries
@@ -1945,6 +1979,13 @@ class BaseReportState:
     ) -> None:
         """Send one notification, upgrading Slack v1 recipients when required."""
         self._assert_rendered_delivery_allowed(notification_content)
+        if self._report_execution_context is not None:
+            context = self._report_execution_context
+            notification_content.delivery_deadline = (
+                context.deadline.started_at
+                + context.deadline.total_seconds
+                - context.cleanup_reserve_seconds
+            )
         notification = create_notification(recipient, notification_content)
         if app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
             logger.info(

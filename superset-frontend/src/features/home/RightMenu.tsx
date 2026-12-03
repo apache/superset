@@ -75,6 +75,8 @@ import UploadDataModal from 'src/features/databases/UploadDataModel';
 import { uploadUserPerms } from 'src/views/CRUD/utils';
 import { useThemeContext } from 'src/theme/ThemeProvider';
 import { useThemeMenuItems } from 'src/hooks/useThemeMenuItems';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { useLanguageMenuItems } from './LanguagePicker';
 import {
   ExtensionConfigs,
@@ -747,6 +749,7 @@ const RightMenu = ({
 
   return (
     <StyledDiv align={align}>
+      <ViewListExtension viewId={ViewLocations.navbar.right} />
       {canDatabase && (
         <DatabaseModal
           onHide={handleOnHideModal}
