@@ -746,8 +746,16 @@ def test_off_chart_sort_metric_is_refused(form_data: dict[str, Any]) -> None:
         {**_TABLE, "timeseries_limit_metric": "revenue"},
         {**_PIVOT, "series_limit_metric": "revenue"},
         {**_BUBBLE, "orderby": "revenue"},
+        # The window query selects only percent metrics; the host adds the
+        # page's sort metrics to it before it runs.
+        {
+            **_TABLE,
+            "timeseries_limit_metric": "revenue",
+            "percent_metrics": ["orders"],
+            "server_pagination": True,
+        },
     ],
-    ids=["series-limit", "second-metric", "table", "pivot", "bubble"],
+    ids=["series-limit", "second-metric", "table", "pivot", "bubble", "paged-pct"],
 )
 def test_on_chart_sort_metric_is_accepted(form_data: dict[str, Any]) -> None:
     assert validate_semantic_view_form_data(form_data, _two_metric_target()) is None

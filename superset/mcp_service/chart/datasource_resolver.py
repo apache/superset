@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, cast, TYPE_CHECKING
 from uuid import UUID
@@ -37,6 +38,8 @@ from superset.utils.core import DatasourceType
 if TYPE_CHECKING:
     from superset.mcp_service.chart.plugin import ChartTypePlugin
     from superset.semantic_layers.models import SemanticView
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 SEMANTIC_VIEW_ADHOC_ERROR: str = "semantic_view_adhoc_not_supported"
 SEMANTIC_VIEW_SORT_METRIC_ERROR: str = "semantic_view_sort_metric_not_in_chart"
@@ -408,9 +411,14 @@ def _unselected_sort_metric_error(
         )
     except (KeyError, TypeError, ValueError):
         # Query-shape failures surface from the compile check or the preview.
+        logger.debug("Skipped the semantic sort check: query build failed")
         return None
     query: dict[str, Any]
     for query in queries:
+        if query.get("is_window_totals"):
+            # A paged table's window query selects only its percent metrics;
+            # the host adds the page's sort metrics to it before it runs.
+            continue
         name: str | None = unselected_sort_metric(
             query.get("orderby") or [],
             selected_metrics=query.get("metrics") or [],
