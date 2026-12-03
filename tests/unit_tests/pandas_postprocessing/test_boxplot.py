@@ -16,7 +16,9 @@
 # under the License.
 import warnings
 
+import numpy as np
 import pytest
+from pandas import DataFrame
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import PostProcessingBoxplotWhiskerType
@@ -44,7 +46,7 @@ def test_boxplot_tukey():
         "cars__outliers",
         "region",
     }
-    assert len(df) == 4
+    assert len(df) == 5
 
 
 def test_boxplot_mean_median_no_future_warning():
@@ -52,7 +54,7 @@ def test_boxplot_mean_median_no_future_warning():
     GroupBy.agg, else pandas raises a FutureWarning. Also verify the values
     match a plain pandas groupby, since the string and callable forms could
     silently diverge on a future pandas version."""
-    expected = names_df.groupby("region")["cars"].agg(["mean", "median"])
+    expected = names_df.groupby("region", dropna=False)["cars"].agg(["mean", "median"])
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
@@ -74,7 +76,7 @@ def test_boxplot_minmax_no_future_warning():
     raises a FutureWarning. Also verify the values match a plain pandas
     groupby, since the string and callable forms could silently diverge on a
     future pandas version."""
-    expected = names_df.groupby("region")["cars"].agg(["max", "min"])
+    expected = names_df.groupby("region", dropna=False)["cars"].agg(["max", "min"])
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
@@ -109,7 +111,7 @@ def test_boxplot_min_max():
         "cars__outliers",
         "region",
     }
-    assert len(df) == 4
+    assert len(df) == 5
 
 
 def test_boxplot_percentile():
@@ -132,7 +134,7 @@ def test_boxplot_percentile():
         "cars__outliers",
         "region",
     }
-    assert len(df) == 4
+    assert len(df) == 5
 
 
 def test_boxplot_percentile_incorrect_params():
@@ -194,4 +196,28 @@ def test_boxplot_type_coercion():
         "cars__outliers",
         "region",
     }
-    assert len(df) == 4
+    assert len(df) == 5
+
+
+@pytest.mark.parametrize("whisker_type", list(PostProcessingBoxplotWhiskerType))
+def test_boxplot_count_excludes_null_metric_values(
+    whisker_type: PostProcessingBoxplotWhiskerType,
+) -> None:
+    """`__count` is the number of observations, so rows whose metric is NULL
+    are left out of it, and a group with no values at all counts zero."""
+    df = DataFrame(
+        {
+            "region": ["a", "a", "a", "b", "b"],
+            "cars": [1.0, np.nan, 3.0, np.nan, np.nan],
+        }
+    )
+    result = boxplot(
+        df=df,
+        groupby=["region"],
+        whisker_type=whisker_type,
+        metrics=["cars"],
+        percentiles=[10, 90],
+    )
+
+    counts = dict(zip(result["region"], result["cars__count"], strict=True))
+    assert counts == {"a": 2, "b": 0}
