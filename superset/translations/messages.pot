@@ -1139,11 +1139,10 @@ msgid ""
 "library for supported data types."
 msgstr ""
 
-msgid ""
-"A filter value carrying a UTC offset is not mirrored: a transform is "
-"evaluated in the database's own time frame, so the mirrored predicate "
-"could ask for a partition the matching rows are not in. Write the bound "
-"without an offset to mirror this filter."
+msgid "A download reason is required"
+msgstr ""
+
+msgid "A filter value carrying a UTC offset is not mirrored: a transform is evaluated in the database's own time frame, so the mirrored predicate could ask for a partition the matching rows are not in. Write the bound without an offset to mirror this filter."
 msgstr ""
 
 msgid ""
@@ -1269,6 +1268,9 @@ msgid ""
 msgstr ""
 
 msgid "A readable URL for your dashboard"
+msgstr ""
+
+msgid "A reason is required to download data."
 msgstr ""
 
 msgid "A reference to the [Time] configuration, taking granularity into account"
@@ -6591,6 +6593,9 @@ msgid "Download as Image"
 msgstr ""
 
 msgid "Download is on the way"
+msgstr ""
+
+msgid "Download reason"
 msgstr ""
 
 msgid "Download to CSV"
@@ -20425,6 +20430,9 @@ msgid "Which relatives to highlight on hover"
 msgstr ""
 
 msgid "Whisker/outlier options"
+msgstr ""
+
+msgid "Why are you downloading this data?"
 msgstr ""
 
 msgid "Why do I need to create a database?"
