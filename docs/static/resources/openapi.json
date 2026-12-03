@@ -20506,6 +20506,113 @@
         ]
       }
     },
+    "/api/v1/chart/{pk}/matrixify_values/{column_name}/": {
+      "get": {
+        "description": "A Matrixify (subplot grid) chart stores the values of its row and column axes in its params at design time, so they reflect the author's row-level security, not the viewer's. This endpoint returns the distinct values of one axis column under the requesting viewer's row-level security, so the client can drop stored values the viewer is not entitled to before it builds the grid. It gates on access to the chart itself (directly, through an embedded guest token, or through `dashboard_id` for a listed viewer of a published dashboard), and only serves columns the chart's own Matrixify axes name.",
+        "parameters": [
+          {
+            "description": "The id of the Matrixify chart",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A column one of the chart's Matrixify axes splits on",
+            "in": "path",
+            "name": "column_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The dashboard the chart is rendered on, for viewers whose access to the chart comes from the dashboard rather than its dataset",
+            "in": "query",
+            "name": "dashboard_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Bypass the column-values cache",
+            "in": "query",
+            "name": "force",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "result": {
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The axis values the viewer may see"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the values of a chart's Matrixify axis column the current viewer may see",
+        "tags": [
+          "Charts"
+        ]
+      }
+    },
     "/api/v1/chart/{pk}/screenshot/{digest}/": {
       "get": {
         "parameters": [
