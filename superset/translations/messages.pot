@@ -3144,6 +3144,12 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr ""
 
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+msgid "Cannot compute percentages over the row limit: the result has no %(columns)s column."
+msgstr ""
+
 msgid "Cannot delete a database that has datasets attached"
 msgstr ""
 
@@ -4567,6 +4573,9 @@ msgid "Could not check which charts and dashboards depend on the selected %s. De
 msgstr ""
 
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
+msgstr ""
+
+msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
 
 #, python-format
@@ -11323,6 +11332,21 @@ msgstr ""
 msgid "Percentages"
 msgstr ""
 
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+msgid "Percentages over the row limit need the totals of the first %(row_limit)s rows, and none were computed."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table are not supported on this database."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table can be computed for at most %(max_rows)s rows on this datasource. Lower the row limit, or compute percentages over all records."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
+msgstr ""
+
 msgid "Performance"
 msgstr ""
 
@@ -15239,6 +15263,9 @@ msgstr ""
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
 msgstr ""
 
+msgid "The chart could not be loaded."
+msgstr ""
+
 msgid "The chart data is too large to download. Please try reducing the date range, limiting rows, or using fewer columns."
 msgstr ""
 
@@ -16188,6 +16215,9 @@ msgid "There is currently no information to display."
 msgstr ""
 
 msgid "There is no chart definition associated with this component, could it have been deleted?"
+msgstr ""
+
+msgid "There is no chart to draw: the form data does not name a chart type."
 msgstr ""
 
 msgid "There is not enough space for this component. Try decreasing its width, or increasing the destination width."
@@ -18656,6 +18686,19 @@ msgid "Window must not exceed %(max)s"
 msgstr ""
 
 msgid "With a subheader"
+msgstr ""
+
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
 msgstr ""
 
 msgid "Word Cloud"

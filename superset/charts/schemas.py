@@ -1652,6 +1652,16 @@ class ChartDataQueryObjectSchema(Schema):
         metadata={"description": "Should the rowcount of the actual query be returned"},
         allow_none=True,
     )
+    is_window_totals = fields.Boolean(
+        metadata={
+            "description": "Return the sum of each metric over the first "
+            "`row_limit` rows of the query. Used as the denominator of "
+            "percentages over the row limit when the chart is paged; see the "
+            "`window_row_limit` option of the `contribution` post-processing "
+            "operation."
+        },
+        allow_none=True,
+    )
     time_offsets = fields.List(
         fields.String(),
         allow_none=True,
