@@ -114,7 +114,6 @@ def _check_script_length(script: str, engine: str | None) -> None:
 # mapping between DB engine specs and sqlglot dialects
 SQLGLOT_DIALECTS = {
     "base": Dialects.DIALECT,
-    "ascend": Dialects.HIVE,
     "awsathena": Dialects.ATHENA,
     "bigquery": Dialects.BIGQUERY,
     "datastore": Dialects.BIGQUERY,
@@ -145,6 +144,7 @@ SQLGLOT_DIALECTS = {
     "impala": Dialects.HIVE,
     # "kustosql": ???
     # "kylin": ???
+    "materialize": Dialects.MATERIALIZE,
     "mariadb": Dialects.MYSQL,
     "motherduck": Dialects.DUCKDB,
     "mssql": Dialects.TSQL,
@@ -1354,6 +1354,27 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_LOGICAL_EMIT_MESSAGE",
             "PG_CREATE_RESTORE_POINT",
             "PG_DROP_REPLICATION_SLOT",
+            # pg_terminate_backend forcibly ends another session (same admin
+            # class as pg_cancel_backend, which cancels its current query).
+            "PG_TERMINATE_BACKEND",
+            # Advisory-lock functions acquire or release a server-side lock that
+            # outlives the statement and is visible to every other session, so
+            # the call changes shared state even though it reads like a boolean
+            # probe. The session-level forms hold until explicitly released (or
+            # the session ends); the pg_try_* forms differ only in returning
+            # instead of waiting; the _xact_ forms scope the lock to the current
+            # transaction. _shared takes the lock in shared mode.
+            "PG_ADVISORY_LOCK",
+            "PG_ADVISORY_LOCK_SHARED",
+            "PG_ADVISORY_UNLOCK",
+            "PG_ADVISORY_UNLOCK_SHARED",
+            "PG_ADVISORY_UNLOCK_ALL",
+            "PG_ADVISORY_XACT_LOCK",
+            "PG_ADVISORY_XACT_LOCK_SHARED",
+            "PG_TRY_ADVISORY_LOCK",
+            "PG_TRY_ADVISORY_LOCK_SHARED",
+            "PG_TRY_ADVISORY_XACT_LOCK",
+            "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
         }
     )
 
@@ -1818,9 +1839,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 )
                 try:
                     statements = sqlglot.parse(script, dialect=Dialects.MYSQL)
-                except sqlglot.errors.ParseError:
-                    # If MySQL dialect also fails, raise the original error
-                    pass
+                except Exception:  # pylint: disable=broad-except
+                    # If MySQL dialect also fails (including bare, unmodeled
+                    # exceptions that escape sqlglot), raise the original error
+                    logger.debug("MySQL dialect fallback also failed", exc_info=True)
                 else:
                     return _collect_sql_statements(statements), Dialects.MYSQL
 
@@ -1835,6 +1857,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             )
             raise SupersetParseError(script, engine, **kwargs) from ex
         except sqlglot.errors.SqlglotError as ex:
+            raise SupersetParseError(
+                script,
+                engine,
+                message="Unable to parse script",
+            ) from ex
+        except Exception as ex:
+            # Some dialect-specific sqlglot transforms (e.g. Snowflake's
+            # DATE_TRUNC handling) raise bare exceptions like AttributeError
+            # instead of a SqlglotError subclass on malformed input, which
+            # would otherwise propagate as an unhandled 500.
             raise SupersetParseError(
                 script,
                 engine,
@@ -3100,6 +3132,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             )
             raise SupersetParseError(predicate, self.engine, **kwargs) from ex
         except sqlglot.errors.SqlglotError as ex:
+            raise SupersetParseError(
+                predicate,
+                self.engine,
+                message="Unable to parse predicate",
+            ) from ex
+        except Exception as ex:
+            # Same as `_parse`: dialect-specific sqlglot transforms can raise
+            # bare exceptions (AttributeError, IndexError, ...) on malformed
+            # input instead of a SqlglotError subclass.
             raise SupersetParseError(
                 predicate,
                 self.engine,

@@ -144,6 +144,7 @@ export default function AddDataset() {
       setDataset={setDataset}
       dataset={dataset}
       disabled={creatingDatasets}
+      datasetNames={previewDatasetNames}
       onPreviewTable={setPreviewTable}
     />
   );

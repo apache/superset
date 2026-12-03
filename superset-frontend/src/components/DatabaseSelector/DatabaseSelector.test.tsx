@@ -20,7 +20,9 @@
 import fetchMock from 'fetch-mock';
 import {
   act,
+  createEvent,
   defaultStore as store,
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -646,4 +648,70 @@ test('an empty selector opens from the keyboard and requires a connection before
   expect(props.onDbChange).toHaveBeenCalledWith(
     expect.objectContaining({ id: 2 }),
   );
+});
+
+test('trigger auto-selects a single schema without opening the popover', async () => {
+  fetchMock.removeRoute(schemaApiRoute);
+  fetchMock.get(schemaApiRoute, {
+    result: ['only_schema'],
+  });
+  const props = createProps();
+  render(<DatabaseSelectorPopover {...props} schema={undefined} />, {
+    useRedux: true,
+    store,
+  });
+  await waitFor(() =>
+    expect(props.onSchemaChange).toHaveBeenCalledWith('only_schema'),
+  );
+});
+
+test('does not throw or call onDbChange when pasting unmatched text into an empty database select', async () => {
+  const props = {
+    ...createProps(),
+    db: null,
+    schema: undefined,
+  };
+  render(<DatabaseSelector {...props} sqlLabMode={false} filterBySqlLab />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: 'Select database or type to search databases',
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+});
+
+test('does not reset schema or call onDbChange when pasting unmatched text with a selected database', async () => {
+  const props = createProps();
+  render(<DatabaseSelector {...props} sqlLabMode={false} />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: /Select database or type to search databases/i,
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
 });

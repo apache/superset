@@ -46,12 +46,16 @@ jest.mock('src/SqlLab/components/TableExploreTree', () => ({
   TableBrowser: ({
     dbId,
     catalog,
+    existingTableKeys,
     onPreviewTable,
     onSelectionChange,
     selectedTables,
   }: TableBrowserProps) => (
     <>
       <span>{`Browser ${dbId}:${catalog ?? ''}`}</span>
+      <span data-test="existing-keys">
+        {Array.from(existingTableKeys ?? []).join(',')}
+      </span>
       <span data-test="selection-mode">
         {onSelectionChange ? 'multi' : 'single'}
       </span>
@@ -164,4 +168,13 @@ test('previewing a table in multi-select mode preserves selected tables', async 
     table_name: 'orders',
   });
   expect(props.setDataset).not.toHaveBeenCalled();
+});
+
+test('passes existingTableKeys for datasetNames to TableBrowser', () => {
+  render(<LeftPanel {...props} datasetNames={['orders', null]} />, {
+    useRedux: true,
+  });
+  expect(screen.getByTestId('existing-keys')).toHaveTextContent(
+    '1:main:public:orders',
+  );
 });

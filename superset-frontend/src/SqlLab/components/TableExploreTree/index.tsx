@@ -30,7 +30,6 @@ import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import type { SqlLabRootState } from 'src/SqlLab/types';
 import useQueryEditor from 'src/SqlLab/hooks/useQueryEditor';
 import { addTable, removeTables } from 'src/SqlLab/actions/sqlLab';
-import { ViewLocations } from 'src/SqlLab/contributions';
 import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
@@ -51,6 +50,7 @@ import {
   LocalStorageKeys,
 } from 'src/utils/localStorageHelpers';
 import PanelToolbar from 'src/components/PanelToolbar';
+import { ViewLocations } from 'src/core/viewLocations';
 import TreeNodeRenderer from './TreeNodeRenderer';
 import useTreeData, { EMPTY_NODE_ID_PREFIX } from './useTreeData';
 import {
@@ -76,6 +76,8 @@ export interface TableBrowserProps {
     catalog: string | null,
   ) => void;
   toolbarViewId?: string;
+  existingTableKeys?: Set<string>;
+  selectedTable?: TableReference | null;
   onPreviewTable?: (table: TableReference) => void;
   selectedTables?: TableReference[];
   onSelectionChange?: (tables: TableReference[]) => void;
@@ -215,6 +217,8 @@ export const TableBrowser = ({
   onPinTable: handlePinTable = ignorePin,
   onUnpinTable: handleUnpinTable = ignorePin,
   toolbarViewId,
+  existingTableKeys = EMPTY_PINNED_KEYS,
+  selectedTable,
   onPreviewTable,
   selectedTables = [],
   onSelectionChange,
@@ -339,6 +343,7 @@ export const TableBrowser = ({
   manuallyOpenedNodesRef.current = manuallyOpenedNodes;
 
   // Collapse the previously previewed table when a different table is selected.
+  const treeSelectedSchemaRef = useRef<string | undefined>(undefined);
   const handlePreviewTable = useCallback(
     (table: TableReference) => {
       const tableId = `table:${dbId}:${table.schema}:${table.table_name}`;
@@ -350,11 +355,32 @@ export const TableBrowser = ({
         );
       }
       selectedTableIdRef.current = tableId;
+      treeSelectedSchemaRef.current =
+        dbId && table.schema ? `schema:${dbId}:${table.schema}` : undefined;
       onPreviewTable?.(table);
     },
     [dbId, onPreviewTable],
   );
   const previewTableHandler = onPreviewTable ? handlePreviewTable : undefined;
+  const selectedTableId =
+    dbId && selectedTable
+      ? `table:${dbId}:${selectedTable.schema}:${selectedTable.table_name}`
+      : undefined;
+
+  useEffect(() => {
+    if (selectedTable === undefined) return;
+    const previousId = selectedTableIdRef.current;
+    if (previousId && previousId !== selectedTableId) {
+      treeRef.current?.close(previousId);
+      setManuallyOpenedNodes(prev =>
+        prev[previousId] ? { ...prev, [previousId]: false } : prev,
+      );
+    }
+    if (!selectedTableId) {
+      treeRef.current?.deselectAll();
+    }
+    selectedTableIdRef.current = selectedTableId ?? null;
+  }, [selectedTable, selectedTableId]);
 
   // When treeData changes (e.g., children arrive after an async fetch),
   // react-arborist may reset the open state of nodes that just received children.
@@ -371,7 +397,11 @@ export const TableBrowser = ({
     const schemaId = dbId && schema ? `schema:${dbId}:${schema}` : undefined;
     if (revealedSchemaRef.current === schemaId) return;
     revealedSchemaRef.current = schemaId;
-    setSearchTerm('');
+    const fromTree = treeSelectedSchemaRef.current === schemaId;
+    treeSelectedSchemaRef.current = undefined;
+    if (!fromTree) {
+      setSearchTerm('');
+    }
     if (!schemaId) return;
     setManuallyOpenedNodes(previous => ({ ...previous, [schemaId]: true }));
     handleToggle(schemaId, true);
@@ -476,6 +506,7 @@ export const TableBrowser = ({
         sortedTables={sortedTables}
         toggleSortColumns={toggleSortColumns}
         showTablePins={Boolean(toolbarViewId)}
+        existingTableKeys={existingTableKeys}
         onPreviewTable={previewTableHandler}
         selectedTables={selectedTables}
         onSelectionChange={onSelectionChange}
@@ -500,6 +531,7 @@ export const TableBrowser = ({
       manuallyOpenedNodes,
       deferredSearchTerm,
       toolbarViewId,
+      existingTableKeys,
       previewTableHandler,
       selectedTables,
       onSelectionChange,

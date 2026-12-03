@@ -20,7 +20,12 @@ import { handleKeyboardActivation } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import type { NodeRendererProps } from 'react-arborist';
-import { Checkbox, Icons, Typography } from '@superset-ui/core/components';
+import {
+  Checkbox,
+  Icons,
+  Tooltip,
+  Typography,
+} from '@superset-ui/core/components';
 import ColumnElement from 'src/SqlLab/components/ColumnElement';
 import { ActionButton } from '@superset-ui/core/components/ActionButton';
 import copyTextToClipboard from 'src/utils/copy';
@@ -69,11 +74,6 @@ const highlightText = (text: string, keyword: string): React.ReactNode => {
   const matchStr = text.substring(index, index + keyword.length);
   const afterStr = text.slice(index + keyword.length);
 
-  const showCheckbox =
-    data.type === 'table' &&
-    (multiSelect ?? Boolean(onSelectionChange)) &&
-    onSelectionChange;
-
   return (
     <>
       {beforeStr}
@@ -112,6 +112,7 @@ export interface TreeNodeRendererProps extends NodeRendererProps<TreeNodeData> {
   sortedTables: Record<string, boolean>;
   toggleSortColumns: (tableId: string) => void;
   showTablePins?: boolean;
+  existingTableKeys?: Set<string>;
   onPreviewTable?: (table: TableReference) => void;
   multiSelect?: boolean;
   selectedTables?: TableReference[];
@@ -138,6 +139,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   sortedTables,
   toggleSortColumns,
   showTablePins = true,
+  existingTableKeys,
   onPreviewTable,
   multiSelect,
   selectedTables = [],
@@ -192,12 +194,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
 
   // Empty placeholder node - no actions allowed
   if (data.type === 'empty') {
-    const showCheckbox =
-    data.type === 'table' &&
-    (multiSelect ?? Boolean(onSelectionChange)) &&
-    onSelectionChange;
-
-  return (
+    return (
       <div
         className="tree-node"
         style={{
@@ -220,12 +217,8 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
     const columnOpacity = isTablePreviewMode
       ? getOpacity(!node.isSelected && !node.parent?.isSelected)
       : 1;
-    const showCheckbox =
-    data.type === 'table' &&
-    (multiSelect ?? Boolean(onSelectionChange)) &&
-    onSelectionChange;
 
-  return (
+    return (
       <StyledColumnNode
         className="tree-node"
         style={style}
@@ -233,7 +226,13 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
           opacity: ${columnOpacity};
         `}
         data-selected={node.isSelected}
-        onClick={() => node.select()}
+        onClick={e => {
+          if (isTablePreviewMode) {
+            e.stopPropagation();
+          } else {
+            node.select();
+          }
+        }}
       >
         <ColumnElement
           column={data.columnData}
@@ -410,13 +409,10 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
           const nodeDbId = Number(_dbId);
           const tableKey = getTableKey(nodeDbId, catalog, schema, tableName);
           const isPinned = pinnedTableKeys.has(tableKey);
+          const hasExistingDataset = existingTableKeys?.has(tableKey) ?? false;
           const selectStar = selectStarMap[tableKey];
-          const showCheckbox =
-    data.type === 'table' &&
-    (multiSelect ?? Boolean(onSelectionChange)) &&
-    onSelectionChange;
 
-  return (
+          return (
             // Pure event-boundary wrapper: only stops the click/keydown from
             // reaching the row's select handler, not itself interactive.
             // eslint-disable-next-line jsx-a11y/no-static-element-interactions
@@ -425,6 +421,18 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
               onClick={e => e.stopPropagation()}
               onKeyDown={e => e.stopPropagation()}
             >
+              {hasExistingDataset && (
+                <Tooltip title={t('This table already has a dataset')}>
+                  <Icons.WarningOutlined
+                    iconSize="m"
+                    aria-label={t('This table already has a dataset')}
+                    css={css`
+                      color: ${theme.colorWarning};
+                      margin-right: ${theme.sizeUnit}px;
+                    `}
+                  />
+                </Tooltip>
+              )}
               {isPinned && (
                 <div className="action-static">
                   <ActionButton

@@ -340,12 +340,16 @@ export function DatabaseSelector({
     catalog: currentCatalog?.value,
     onSuccess: (schemas, isFetched) => {
       setErrorPayload(null);
-      if (schemas.length === 1) {
-        changeSchema(schemas[0]);
-      } else if (
-        !schemas.some(schemaOption => schemaRef.current === schemaOption.value)
-      ) {
-        changeSchema(undefined);
+      if (currentDb?.supports_schemas !== false) {
+        if (schemas.length === 1) {
+          changeSchema(schemas[0]);
+        } else if (
+          !schemas.some(
+            schemaOption => schemaRef.current === schemaOption.value,
+          )
+        ) {
+          changeSchema(undefined);
+        }
       }
 
       if (isFetched) {
@@ -431,9 +435,12 @@ export function DatabaseSelector({
   ]);
 
   function changeDatabase(
-    value: { label: string; value: number },
-    database: DatabaseValue,
+    value: { label: string; value: number } | undefined,
+    database: DatabaseValue | undefined,
   ) {
+    if (!database) {
+      return;
+    }
     // the database id is actually stored in the value property; the ID is used
     // for the DOM, so it can't be an integer
     const databaseWithId = { ...database, id: database.value };
@@ -774,6 +781,9 @@ export function DatabaseSelectorPopover({
           db={db}
           catalog={catalog}
           schema={schema}
+          onDbChange={onDbChange}
+          onCatalogChange={onCatalogChange}
+          onSchemaChange={onSchemaChange}
           sqlLabMode
           compactMode={compactMode}
           onOpenModal={openSelector}

@@ -321,11 +321,7 @@ test('table nodes retain working pin controls when showTablePins is omitted', as
   expect(handlePinTable).toHaveBeenCalledWith('orders', 'public', null);
 });
 
-function MultiSelectBrowser({
-  maxSelection = 100,
-}: {
-  maxSelection?: number;
-}) {
+function MultiSelectBrowser({ maxSelection = 100 }: { maxSelection?: number }) {
   const [selectedTables, setSelectedTables] = useState<TableReference[]>([]);
   return (
     <TableBrowser
@@ -428,4 +424,133 @@ test('omits checkboxes by default when multi-select is not enabled', async () =>
   await userEvent.click(await screen.findByText('public'));
   await screen.findByText('orders');
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+test('marks tables that already have a dataset when existingTableKeys is provided', async () => {
+  const data: TreeNodeData[] = [
+    {
+      id: 'table:1:public:orders',
+      name: 'orders',
+      schema: 'public',
+      type: 'table',
+    },
+  ];
+  render(
+    <Tree<TreeNodeData> data={data} height={300} width={500}>
+      {nodeProps => (
+        <TreeNodeRenderer
+          {...nodeProps}
+          manuallyOpenedNodes={{}}
+          loadingNodes={{}}
+          searchTerm=""
+          catalog={null}
+          pinnedTableKeys={new Set()}
+          pinnedSchemas={new Set()}
+          selectStarMap={{}}
+          handleRefreshTables={jest.fn()}
+          handlePinTable={jest.fn()}
+          handleUnpinTable={jest.fn()}
+          handlePinSchema={jest.fn()}
+          handleUnpinSchema={jest.fn()}
+          refreshTableSchema={jest.fn()}
+          sortedTables={{}}
+          toggleSortColumns={jest.fn()}
+          existingTableKeys={new Set(['1::public:orders'])}
+        />
+      )}
+    </Tree>,
+  );
+  expect(
+    await screen.findByLabelText('This table already has a dataset'),
+  ).toBeVisible();
+});
+
+test('keeps the search filter when clicking a table updates schema from the tree', async () => {
+  function PreviewWrapper() {
+    const [schema, setSchema] = useState<string | undefined>('public');
+    return (
+      <TableBrowser
+        dbId={1}
+        schema={schema}
+        onPreviewTable={table => setSchema(table.schema)}
+      />
+    );
+  }
+
+  render(<PreviewWrapper />, { useRedux: true });
+  await userEvent.click(await screen.findByText('sales'));
+  await screen.findAllByText('orders');
+  const searchInput = screen.getByPlaceholderText(
+    'Enter a part of the object name',
+  );
+  await userEvent.type(searchInput, 'orders');
+  const matches = screen.getAllByText('orders');
+  await userEvent.click(matches[matches.length - 1]);
+  expect(searchInput).toHaveValue('orders');
+});
+
+test('clears highlighted and expanded table when selectedTable becomes null', async () => {
+  function SyncWrapper() {
+    const [selectedTable, setSelectedTable] = useState<TableReference | null>(
+      null,
+    );
+    return (
+      <>
+        <button type="button" onClick={() => setSelectedTable(null)}>
+          Clear table
+        </button>
+        <TableBrowser
+          dbId={1}
+          selectedTable={selectedTable}
+          onPreviewTable={setSelectedTable}
+        />
+      </>
+    );
+  }
+
+  render(<SyncWrapper />, { useRedux: true });
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(await screen.findByText('orders'));
+  expect(await screen.findByText('order_id')).toBeVisible();
+  expect(screen.getByText('orders').closest('.tree-node')).toHaveAttribute(
+    'data-selected',
+    'true',
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Clear table' }));
+  await waitFor(() =>
+    expect(screen.getByText('orders').closest('.tree-node')).toHaveAttribute(
+      'data-selected',
+      'false',
+    ),
+  );
+  expect(screen.queryByText('order_id')).not.toBeInTheDocument();
+});
+
+test('keeps the parent table selected when clicking a column in preview mode', async () => {
+  render(<TableBrowser dbId={1} onPreviewTable={jest.fn()} />, {
+    useRedux: true,
+  });
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(await screen.findByText('orders'));
+  const column = await screen.findByText('order_id');
+  await userEvent.click(column);
+  expect(screen.getByText('orders').closest('.tree-node')).toHaveAttribute(
+    'data-selected',
+    'true',
+  );
+});
+
+test('collapses the previously previewed table when selecting a different table', async () => {
+  render(<TableBrowser dbId={1} onPreviewTable={jest.fn()} />, {
+    useRedux: true,
+  });
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(await screen.findByText('orders'));
+  expect(await screen.findByText('order_id')).toBeVisible();
+
+  await userEvent.click(screen.getByText('sales'));
+  const ordersNodes = await screen.findAllByText('orders');
+  await userEvent.click(ordersNodes[ordersNodes.length - 1]);
+  await waitFor(() => expect(screen.getAllByText('order_id')).toHaveLength(1));
 });

@@ -67,7 +67,11 @@ beforeEach(() => {
     result: ['main', 'archive'],
     count: 2,
   });
-  fetchMock.get('glob:*/api/v1/database/*/schemas/?*', { result: ['public'] });
+  fetchMock.get(
+    'glob:*/api/v1/database/*/schemas/?*',
+    { result: ['public'] },
+    { name: 'schemas' },
+  );
   fetchMock.get('glob:*/api/v1/database/1/tables/*', call => {
     const query = new URL(call.url, 'http://localhost').searchParams.get('q');
     const { catalog_name: catalog } = rison.decode(query ?? '()') as {
@@ -84,21 +88,18 @@ beforeEach(() => {
     columns: [{ name: 'order_id', type: 'INTEGER' }],
   });
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
-  fetchMock.get('glob:*/api/v1/dataset/?q*', { result: [], count: 0 });
+  fetchMock.get(
+    'glob:*/api/v1/dataset/?q*',
+    { result: [], count: 0 },
+    { name: 'datasets' },
+  );
 });
 afterEach(() => {
   fetchMock.removeRoutes().clearHistory();
   localStorage.removeItem(LocalStorageKeys.Database);
 });
 
-async function selectOrders(schemaSelected = false) {
-  if (!schemaSelected) {
-    await userEvent.click(
-      within(await screen.findByRole('tree')).getByText('public', {
-        exact: true,
-      }),
-    );
-  }
+async function selectOrders() {
   await userEvent.click(await screen.findByText('orders', { exact: true }));
   await waitFor(() =>
     expect(screen.getAllByText('order_id').length).toBeGreaterThan(0),
@@ -147,7 +148,7 @@ test('changing the catalog clears the selected table and column preview', async 
   await userEvent.click(catalog);
   await userEvent.click(await screen.findByText('main', { exact: true }));
   await userEvent.click(screen.getByRole('button', { name: 'Select' }));
-  await selectOrders(true);
+  await selectOrders();
   await userEvent.click(screen.getByTestId('database-selector-trigger'));
   await userEvent.click(
     await screen.findByRole('combobox', {
@@ -193,6 +194,21 @@ test('single-table creation submits the selected schema and keeps the existing e
     schema: 'public',
     table_name: 'orders',
   });
+});
+
+test('renders a blank state AddDataset', async () => {
+  render(<AddDataset />, { useRedux: true, useRouter: true });
+
+  const blankeStateImgs = screen.getAllByRole('img', { name: /empty/i });
+
+  // Header
+  expect(await screen.findByText(/new dataset/i)).toBeVisible();
+  // Left panel
+  expect(blankeStateImgs[0]).toBeVisible();
+  // Footer
+  expect(screen.getByText(/Cancel/i)).toBeVisible();
+
+  expect(blankeStateImgs.length).toBe(2);
 });
 
 test('schema-less table selection submits a null schema', async () => {
@@ -300,10 +316,11 @@ test('shows per-table dataset status and disables bulk creation when all selecte
     database_name: 'examples',
     allow_multi_catalog: false,
   });
+  fetchMock.removeRoutes({ names: ['schemas'] });
   fetchMock.get(
-    'glob:*/api/v1/database/1/schemas/?*',
+    'glob:*/api/v1/database/*/schemas/?*',
     { result: ['public', 'sales'] },
-    { overwriteRoutes: true },
+    { name: 'schemas' },
   );
   fetchMock.get(
     'glob:*/api/v1/database/1/tables/*',
@@ -313,6 +330,7 @@ test('shows per-table dataset status and disables bulk creation when all selecte
     },
     { overwriteRoutes: true },
   );
+  fetchMock.removeRoutes({ names: ['datasets'] });
   fetchMock.get(
     'glob:*/api/v1/dataset/?q*',
     {
@@ -322,7 +340,7 @@ test('shows per-table dataset status and disables bulk creation when all selecte
         { id: 11, schema: 'sales', table_name: 'orders' },
       ],
     },
-    { overwriteRoutes: true },
+    { name: 'datasets' },
   );
 
   render(<AddDataset />, { useRedux: true, useRouter: true });

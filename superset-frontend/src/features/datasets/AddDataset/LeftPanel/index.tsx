@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState, useCallback, type Dispatch } from 'react';
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+  type Dispatch,
+} from 'react';
 import { t } from '@apache-superset/core/translation';
 import { useTheme } from '@apache-superset/core/theme';
 import {
@@ -29,7 +35,10 @@ import {
 import { DatabaseSelectorPopover } from 'src/components/DatabaseSelector';
 import type { DatabaseObject } from 'src/components';
 import { TableBrowser } from 'src/SqlLab/components/TableExploreTree';
-import type { TableReference } from 'src/SqlLab/components/TableExploreTree/types';
+import {
+  getTableKey,
+  type TableReference,
+} from 'src/SqlLab/components/TableExploreTree/types';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { LocalStorageKeys, getItem } from 'src/utils/localStorageHelpers';
 import {
@@ -41,6 +50,7 @@ import {
 interface LeftPanelProps {
   setDataset: Dispatch<DSReducerActionType>;
   dataset?: Partial<DatasetObject> | null;
+  datasetNames?: (string | null | undefined)[];
   onPreviewTable: (table: TableReference) => void;
   disabled?: boolean;
 }
@@ -48,12 +58,29 @@ interface LeftPanelProps {
 export default function LeftPanel({
   setDataset,
   dataset,
+  datasetNames,
   onPreviewTable,
   disabled = false,
 }: LeftPanelProps) {
   const theme = useTheme();
   const { addDangerToast } = useToasts();
   const [multiSelect, setMultiSelect] = useState(false);
+  const existingTableKeys = useMemo(
+    () =>
+      new Set(
+        (datasetNames ?? [])
+          .filter((name): name is string => Boolean(name))
+          .map(name =>
+            getTableKey(
+              dataset?.db?.id,
+              dataset?.catalog,
+              dataset?.schema ?? '',
+              name,
+            ),
+          ),
+      ),
+    [dataset?.db?.id, dataset?.catalog, dataset?.schema, datasetNames],
+  );
   const setDatabase = useCallback(
     (db: DatabaseObject) => {
       setDataset({ type: DatasetActionType.SelectDatabase, payload: { db } });
@@ -137,6 +164,15 @@ export default function LeftPanel({
             supportsSchemas={dataset.db.supports_schemas}
             schema={dataset.schema ?? undefined}
             catalog={dataset.catalog}
+            existingTableKeys={existingTableKeys}
+            selectedTable={
+              !multiSelect && dataset.table_name
+                ? {
+                    schema: dataset.schema ?? '',
+                    table_name: dataset.table_name,
+                  }
+                : null
+            }
             onPreviewTable={previewTable}
             disabled={disabled}
             selectedTables={
