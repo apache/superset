@@ -27,7 +27,12 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import object_session
 
 from superset import db, sql_lab
-from superset.commands.sql_lab import estimate, export, results
+from superset.commands.sql_lab import (
+    estimate,
+    export,
+    results,
+    streaming_export_command,
+)
 from superset.common.db_query_status import QueryStatus
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -410,7 +415,7 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
         command = results.SqlExecutionResultsCommand("abc_query", 1000)
 
         with mock.patch(
-            "superset.models.sql_lab.Query.raise_for_access",
+            "superset.models.sql_lab.Query.raise_for_results_access",
             side_effect=SupersetSecurityException(
                 SupersetError(
                     "dummy",
@@ -439,7 +444,7 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
         command = results.SqlExecutionResultsCommand("abc_query", 1000)
 
         with mock.patch(
-            "superset.models.sql_lab.Query.raise_for_access",
+            "superset.models.sql_lab.Query.raise_for_results_access",
             side_effect=TemplateSyntaxError("unexpected end of template", lineno=1),
         ):
             with pytest.raises(SupersetErrorException) as ex_info:
@@ -664,6 +669,7 @@ class TestQueryResultAccessScoping(SupersetTestCase):
             ex_info.value.error.error_type
             == SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR
         )
+        assert ex_info.value.status == 403
 
     @pytest.mark.usefixtures("create_query_owned_by_gamma")
     @patch("superset.commands.sql_lab.results.results_backend", mock.Mock())
@@ -681,6 +687,28 @@ class TestQueryResultAccessScoping(SupersetTestCase):
             ex_info.value.error.error_type
             == SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR
         )
+        assert ex_info.value.status == 403
+
+    @pytest.mark.usefixtures("create_query_owned_by_gamma")
+    def test_other_user_refused_by_streaming_export(self) -> None:
+        # The streaming CSV export shares the same lookup-by-client_id and
+        # must refuse a non-owner just like the CSV and JSON retrieval paths.
+        command = streaming_export_command.StreamingSqlResultExportCommand(
+            "scoping_cid"
+        )
+        other_user = self.get_user("alpha")
+
+        with current_app.test_request_context():
+            with override_user(other_user):
+                with mock.patch("superset.security_manager.raise_for_access"):
+                    with pytest.raises(SupersetErrorException) as ex_info:
+                        command.validate()
+
+        assert (
+            ex_info.value.error.error_type
+            == SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR
+        )
+        assert ex_info.value.status == 403
 
     @pytest.mark.usefixtures("create_query_owned_by_gamma")
     def test_owner_is_allowed(self) -> None:
@@ -691,7 +719,7 @@ class TestQueryResultAccessScoping(SupersetTestCase):
             with override_user(gamma):
                 with mock.patch("superset.security_manager.raise_for_access"):
                     # Must not raise for the user who ran the query.
-                    query_obj.raise_for_access()
+                    query_obj.raise_for_results_access()
 
     @pytest.mark.usefixtures("create_query_owned_by_gamma")
     def test_all_query_access_user_is_allowed(self) -> None:
@@ -702,4 +730,21 @@ class TestQueryResultAccessScoping(SupersetTestCase):
             with override_user(admin):
                 with mock.patch("superset.security_manager.raise_for_access"):
                     # A holder of ``all_query_access`` still reaches any query.
+                    query_obj.raise_for_results_access()
+
+    @pytest.mark.usefixtures("create_query_owned_by_gamma")
+    def test_other_user_allowed_through_datasource_gate(self) -> None:
+        # The query-backed Explore endpoints (column values, expression
+        # validation, datasource metadata) authorize through the model's
+        # ``raise_for_access`` by table access, not by authorship. A user who
+        # did not run the query but can reach its tables must still pass this
+        # gate, so a shared query-backed chart keeps working. The owner scope
+        # lives only on ``raise_for_results_access`` (asserted above), not here.
+        query_obj = db.session.query(Query).filter_by(client_id="scoping_cid").one()
+        other_user = self.get_user("alpha")
+
+        with current_app.test_request_context():
+            with override_user(other_user):
+                with mock.patch("superset.security_manager.raise_for_access"):
+                    # Must not raise for a non-owner with table access.
                     query_obj.raise_for_access()

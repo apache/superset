@@ -336,14 +336,36 @@ class Query(
         set, keeping the table set aligned with execution even though the
         original ``template_params`` are not persisted on the query record.
 
+        This is the per-table authorization shared by every caller, including
+        the Explore ``datasource_type=query`` endpoints (column values,
+        expression validation, datasource metadata), so a query-backed chart
+        shared with another user keeps working. Result retrieval adds an
+        owner scope on top via :meth:`raise_for_results_access`.
+
         :raises SupersetSecurityException: If the user cannot access the resource
         """
 
-        # Scope result retrieval to the user who ran the query, consistent with
-        # the visibility filter that ``QueryFilter`` applies to the query list
-        # and detail endpoints (``superset/queries/filters.py``): a user without
-        # the ``all_query_access`` permission only reaches their own queries. The
-        # per-table dataset and database checks below still apply to everyone.
+        security_manager.raise_for_access(query=self, force_dataset_match=True)
+
+    def raise_for_results_access(self) -> None:
+        """
+        Raise an exception if the user cannot retrieve this query's results.
+
+        Beyond the per-table dataset and database checks in
+        :meth:`raise_for_access`, retrieving a query's stored results is scoped
+        to the user who ran the query, consistent with the visibility filter
+        that ``QueryFilter`` applies to the query list and detail endpoints
+        (``superset/queries/filters.py``): a user without the
+        ``all_query_access`` permission only reaches their own queries. The
+        result-retrieval commands look a ``Query`` up by a caller-supplied
+        ``client_id`` / ``results_key``, so this owner scope is applied there
+        rather than in :meth:`raise_for_access`, keeping the Explore
+        ``datasource_type=query`` endpoints (which authorize by table access)
+        usable for shared query-backed charts.
+
+        :raises SupersetSecurityException: If the user cannot access the resource
+        """
+
         if self.user_id != get_user_id() and not (
             security_manager.can_access_all_queries()
         ):
@@ -355,7 +377,7 @@ class Query(
                 )
             )
 
-        security_manager.raise_for_access(query=self, force_dataset_match=True)
+        self.raise_for_access()
 
     @property
     def db_engine_spec(
