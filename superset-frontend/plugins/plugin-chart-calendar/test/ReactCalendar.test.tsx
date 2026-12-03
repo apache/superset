@@ -33,6 +33,12 @@ import {
 
 interface MockCalHeatMapConfig {
   itemSelector: Element;
+  start: number;
+  afterLoad: () => void;
+  afterLoadNextDomain: () => void;
+  afterLoadPreviousDomain: () => void;
+  onClick: ((date: Date) => void) | null;
+  highlightRange: readonly [number, number] | null;
   dateFormatter?: (date: Date, format: string) => string;
   subDomainTextFormat?: ((date: Date, value: number | null) => string) | null;
 }
@@ -108,6 +114,13 @@ jest.mock('../src/vendor/cal-heatmap', () => ({
         global.document.body.appendChild(tooltip);
         return tooltip;
       });
+      const { select } = require('d3-selection');
+      select(config.itemSelector)
+        .append('svg')
+        .append('text')
+        .attr('class', 'graph-label')
+        .datum(config.start);
+      config.afterLoad();
     }
 
     destroy() {
@@ -773,5 +786,89 @@ test('emits no TEMPORAL_RANGE cross-filter when cross-filtering is disabled', ()
   const clickHandler = mockCalHeatmapSettings.mock.calls.at(-1)[0].onClick;
   clickHandler?.(new Date(clickDate));
 
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test.each(['click', 'Enter', ' ', 'Escape'])(
+  'domain headers handle %s and keep selection state synchronized',
+  action => {
+    const setDataMask = jest.fn();
+    render(
+      <ReactCalendar
+        {...createCalendarProps(['first', 'second'])}
+        emitCrossFilters
+        temporalColumn="ds"
+        setDataMask={setDataMask}
+      />,
+    );
+    const labels = Array.from(document.querySelectorAll('.graph-label'));
+    expect(labels).toHaveLength(2);
+    labels.forEach(label => {
+      expect(label).toHaveAttribute('role', 'button');
+      expect(label).toHaveAttribute('tabindex', '0');
+      expect(label).toHaveAttribute('aria-pressed', 'false');
+    });
+    const event =
+      action === 'click'
+        ? new MouseEvent('click', { bubbles: true })
+        : new KeyboardEvent('keydown', {
+            key: action,
+            bubbles: true,
+            cancelable: true,
+          });
+    labels[0].dispatchEvent(event);
+    if (action === 'Escape') {
+      expect(setDataMask).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+      return;
+    }
+    if (action !== 'click') expect(event.defaultPrevented).toBe(true);
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      getCrossFilterDataMask({
+        timestamp: CALENDAR_START,
+        granularity: 'month',
+        temporalColumn: 'ds',
+      }),
+    );
+    labels.forEach(label => {
+      expect(label).toHaveAttribute('aria-pressed', 'true');
+      expect(label).toHaveClass('calendar-selected-domain');
+    });
+    const config = mockCalHeatmapSettings.mock
+      .calls[0][0] as MockCalHeatMapConfig;
+    config.afterLoadNextDomain();
+    config.afterLoadPreviousDomain();
+    labels[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(setDataMask).toHaveBeenCalledTimes(2);
+    expect(setDataMask).toHaveBeenLastCalledWith(getClearCrossFilterDataMask());
+    labels.forEach(label =>
+      expect(label).toHaveAttribute('aria-pressed', 'false'),
+    );
+  },
+);
+
+test.each([
+  'invalid : 2024-01-02T00:00:00',
+  '2024-01-01T00:00:00 : invalid',
+  '2024-01-01T00:00:00 : 2024-01-04T00:00:00',
+])('ignores invalid selection %s and invalid cell dates', range => {
+  const setDataMask = jest.fn();
+  render(
+    <ReactCalendar
+      {...createCalendarProps('metric')}
+      emitCrossFilters
+      temporalColumn="ds"
+      setDataMask={setDataMask}
+      filterState={{ value: [range] }}
+    />,
+  );
+  const config = mockCalHeatmapSettings.mock
+    .calls[0][0] as MockCalHeatMapConfig;
+  expect(config.highlightRange).toBeNull();
+  expect(
+    document.querySelector('.superset-legacy-chart-calendar'),
+  ).not.toHaveClass('calendar-has-selection');
+  config.onClick?.(new Date(NaN));
   expect(setDataMask).not.toHaveBeenCalled();
 });
