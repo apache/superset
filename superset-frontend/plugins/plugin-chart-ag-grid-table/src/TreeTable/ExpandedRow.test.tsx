@@ -217,7 +217,7 @@ test('empty on a level where no parent has children warns about the link column'
     contextValue({
       levels: [{ ...session, name_plural: 'Sessions' }, step],
       entries,
-      depthsWithoutChildren: depthsWithoutChildren(entries),
+      depthsWithoutChildren: depthsWithoutChildren(entries, [[['S1'], ['S2']]]),
     }),
   );
   expect(screen.getByText('No Steps')).toBeInTheDocument();
@@ -233,7 +233,7 @@ test('empty in the selected range shows no link warning', () => {
   renderRow(
     contextValue({
       entries,
-      depthsWithoutChildren: depthsWithoutChildren(entries),
+      depthsWithoutChildren: depthsWithoutChildren(entries, [[['S1'], ['S2']]]),
     }),
   );
   expect(

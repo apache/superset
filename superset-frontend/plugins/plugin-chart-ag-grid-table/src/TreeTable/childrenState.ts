@@ -116,10 +116,12 @@ export function toEntries(
 /**
  * The depths (parent path lengths) where at least two parents have answered
  * and none has a child, which suggests a wrong link column. A depth with any
- * child, a pending or failed answer, or the child date filter is left out.
+ * child, a pending or failed answer, or the child date filter is left out, and
+ * so is a depth where a visible row (`visible[depth - 1]`) has no answer.
  */
 export function depthsWithoutChildren(
   entries: Map<string, ChildrenEntry>,
+  visible: string[][][],
 ): Set<number> {
   const counts = new Map<number, number>();
   const excluded = new Set<number>();
@@ -130,7 +132,14 @@ export function depthsWithoutChildren(
   });
   return new Set(
     [...counts]
-      .filter(([depth, count]) => count > 1 && !excluded.has(depth))
+      .filter(
+        ([depth, count]) =>
+          count > 1 &&
+          !excluded.has(depth) &&
+          (visible[depth - 1] ?? []).every(path =>
+            entries.has(JSON.stringify(path)),
+          ),
+      )
       .map(([depth]) => depth),
   );
 }

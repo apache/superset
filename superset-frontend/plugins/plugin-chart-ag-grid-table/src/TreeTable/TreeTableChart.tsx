@@ -589,7 +589,10 @@ function ConfiguredTreeTableChart({
     gridHeight - CHILD_GRID_RESERVE,
     CHILD_GRID_MIN_HEIGHT,
   );
-  const emptyDepths = useMemo(() => depthsWithoutChildren(entries), [entries]);
+  const emptyDepths = useMemo(
+    () => depthsWithoutChildren(entries, children.visible),
+    [entries, children.visible],
+  );
   const treeTableContext = useMemo<TreeTableContextValue>(
     () => ({
       levels,

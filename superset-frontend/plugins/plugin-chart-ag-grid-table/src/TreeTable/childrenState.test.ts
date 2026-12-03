@@ -408,17 +408,28 @@ const batch = (paths: string[][], answered: TreeTableQueryResult[]) =>
 
 test('a level where no answered parent has a child is reported', () => {
   const entries = batch([['S1'], ['S2'], ['S3']], answer([], []));
-  expect(depthsWithoutChildren(entries)).toEqual(new Set([1]));
+  expect(depthsWithoutChildren(entries, [[['S1'], ['S2'], ['S3']]])).toEqual(
+    new Set([1]),
+  );
+});
+
+test('a level with a visible parent that has no answer is not reported', () => {
+  const entries = batch([['S1'], ['S2']], answer([], []));
+  expect(depthsWithoutChildren(entries, [[['S1'], ['S2'], ['S3']]]).size).toBe(
+    0,
+  );
 });
 
 test('an empty parent beside one with children is not reported', () => {
   const entries = batch([['S1'], ['S2']], answer(rowsOf('S1', 2), [['S1', 2]]));
   expect(entries.get(one('S2'))?.status).toBe('empty');
-  expect(depthsWithoutChildren(entries).size).toBe(0);
+  expect(depthsWithoutChildren(entries, []).size).toBe(0);
 });
 
 test('a single empty parent is not reported: one parent proves nothing', () => {
-  expect(depthsWithoutChildren(batch([['S1']], answer([], []))).size).toBe(0);
+  expect(depthsWithoutChildren(batch([['S1']], answer([], [])), []).size).toBe(
+    0,
+  );
 });
 
 test('empty parents under the child date filter are not reported', () => {
@@ -428,7 +439,7 @@ test('empty parents under the child date filter are not reported', () => {
     levelsWith(100),
     true,
   );
-  expect(depthsWithoutChildren(entries).size).toBe(0);
+  expect(depthsWithoutChildren(entries, []).size).toBe(0);
 });
 
 test('a parent with children in a later batch keeps the earlier empty batch unreported', () => {
@@ -442,14 +453,14 @@ test('a parent with children in a later batch keeps the earlier empty batch unre
       ]),
   );
   entries.set(JSON.stringify(steps[1000]), loadingEntry);
-  expect(depthsWithoutChildren(entries).size).toBe(0);
+  expect(depthsWithoutChildren(entries, []).size).toBe(0);
   entries.set(JSON.stringify(steps[1000]), {
     ...loadingEntry,
     status: 'loaded',
     rows: [{ event_id: 'E1' }],
     total: 1,
   });
-  expect(depthsWithoutChildren(entries).size).toBe(0);
+  expect(depthsWithoutChildren(entries, []).size).toBe(0);
 });
 
 test('each depth is judged on its own parents', () => {
@@ -459,7 +470,7 @@ test('each depth is judged on its own parents', () => {
     [JSON.stringify(['S1', 'T1']), { ...loadingEntry, status: 'empty' }],
     [JSON.stringify(['S1', 'T2']), { ...loadingEntry, status: 'empty' }],
   ]);
-  expect(depthsWithoutChildren(entries)).toEqual(new Set([2]));
+  expect(depthsWithoutChildren(entries, [])).toEqual(new Set([2]));
 });
 
 test('short rows across many paths need repair, never a false empty', () => {
