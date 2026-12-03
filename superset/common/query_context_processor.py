@@ -99,6 +99,7 @@ from superset.utils.core import (
     get_user_id,
     is_adhoc_column,
     is_adhoc_metric,
+    QueryObjectFilterClause,
 )
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
@@ -442,16 +443,78 @@ def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
                 column["timeGrain"] = time_grain
 
 
+def _inherits_host_filters(annotation_layer: dict[str, Any]) -> bool:
+    """Whether an annotation layer opted in to the host chart's dashboard filters.
+
+    The layer popover stores the opt-in as a ``filters`` override set to
+    ``None``, the same "inherit from the host chart" marker the time overrides
+    use.
+    """
+    overrides = annotation_layer.get("overrides") or {}
+    return "filters" in overrides and overrides["filters"] is None
+
+
+def _host_dashboard_filters(
+    host_query: QueryObject | None,
+) -> list[QueryObjectFilterClause]:
+    """Return the dashboard filters that reached the host chart.
+
+    Dashboard native filters and cross-filters are the clauses tagged
+    ``isExtra``, already narrowed to the ones scoped to the host chart. The
+    time range is excluded because the ``time_range`` override carries it, and
+    so are filters on SQL-expression columns, whose expression is written
+    against the host dataset.
+    """
+    if host_query is None:
+        return []
+    return [
+        flt
+        for flt in host_query.filter
+        if flt.get("isExtra")
+        and str(flt.get("op")).upper() != FilterOperator.TEMPORAL_RANGE
+        and isinstance(flt.get("col"), str)
+    ]
+
+
+def _apply_host_filters(
+    query_context: QueryContext, host_query: QueryObject | None
+) -> list[str]:
+    """Add the host chart's dashboard filters to an annotation source chart.
+
+    Only filters on a column of the source dataset are added, matched on the
+    exact column name. Leaving the others to the source query would let one
+    resolve to a metric or a column label that happens to share its name.
+    Returns the columns of the filters left out.
+    """
+    column_names = set(query_context.datasource.column_names)
+    applicable: list[QueryObjectFilterClause] = []
+    rejected: list[str] = []
+    for flt in _host_dashboard_filters(host_query):
+        column = cast(str, flt["col"])
+        if column in column_names:
+            applicable.append(flt)
+        elif column not in rejected:
+            rejected.append(column)
+    for query_object in query_context.queries:
+        query_object.filter.extend(copy.deepcopy(applicable))
+    return rejected
+
+
 def _apply_annotation_overrides(
     query_context: QueryContext,
     annotation_layer: dict[str, Any],
     host_query: QueryObject | None,
-) -> None:
+) -> list[str] | None:
     """Apply an annotation layer's ``overrides`` to its source chart queries.
 
     Each override key is either absent (the source chart's own setting is
     kept), ``None`` (the host chart's setting is inherited; the layer popover
     checkboxes store this) or an explicit value (applied as given).
+
+    The ``filters`` key only has the inherit form: the host chart's dashboard
+    filters are added to the source chart's own filters. Returns the columns
+    of the dashboard filters the source dataset has no column for, or ``None``
+    when the layer does not inherit the filters.
     """
     overrides = annotation_layer.get("overrides") or {}
     time_range = _resolve_override(
@@ -467,6 +530,9 @@ def _apply_annotation_overrides(
     )
     if isinstance(time_grain, str) and time_grain:
         _apply_time_grain(query_context, time_grain)
+    if not _inherits_host_filters(annotation_layer):
+        return None
+    return _apply_host_filters(query_context, host_query)
 
 
 class QueryContextProcessor:
@@ -1648,7 +1714,10 @@ class QueryContextProcessor:
         """Run the chart an annotation layer is sourced from and return its rows.
 
         ``host_query`` is the query of the chart drawing the layer; the layer's
-        ``overrides`` may inherit its time range and time grain.
+        ``overrides`` may inherit its time range, time grain and dashboard
+        filters. A layer that inherits the filters also reports the columns of
+        the filters its source dataset has no column for as
+        ``rejected_filter_columns``.
         """
         # pylint: disable=import-outside-toplevel
         from superset.commands.chart.data.get_data_command import ChartDataCommand
@@ -1683,13 +1752,18 @@ class QueryContextProcessor:
             for query_object in query_context.queries:
                 query_object.annotation_layers = []
 
-            _apply_annotation_overrides(query_context, annotation_layer, host_query)
+            rejected_filter_columns = _apply_annotation_overrides(
+                query_context, annotation_layer, host_query
+            )
 
             query_context.force = force
             command = ChartDataCommand(query_context)
             command.validate()
             payload = command.run()
-            return {"records": payload["queries"][0]["data"]}
+            result: dict[str, Any] = {"records": payload["queries"][0]["data"]}
+            if rejected_filter_columns is not None:
+                result["rejected_filter_columns"] = rejected_filter_columns
+            return result
         except (
             SemanticLayerQueryRejectedError,
             SemanticLayerExecutionError,

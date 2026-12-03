@@ -16,6 +16,7 @@
 # under the License.
 
 import inspect
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -28,6 +29,7 @@ from pytest_mock import MockerFixture
 
 from superset.charts import schemas as chart_schemas
 from superset.charts.schemas import (
+    AnnotationLayerSchema,
     chart_get_list_schema,
     ChartDataAdhocMetricSchema,
     ChartDataAggregateOptionsSchema,
@@ -896,3 +898,26 @@ def test_aggregate_accepts_an_empty_groupby(app_context: None) -> None:
         ]
         == []
     )
+
+
+def test_annotation_layer_schema_filters_override(app_context: None) -> None:
+    """The ``filters`` override is an opt-in marker and only accepts null."""
+    schema = AnnotationLayerSchema()
+    layer: dict[str, Any] = {
+        "name": "Problem orders",
+        "show": True,
+        "showMarkers": False,
+        "sourceType": "table",
+        "value": 1,
+    }
+
+    loaded = schema.load({**layer, "overrides": {"filters": None}})
+    assert loaded["overrides"] == {"filters": None}
+    assert schema.load({**layer, "overrides": None})["overrides"] is None
+    assert "overrides" not in schema.load(layer)
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(
+            {**layer, "overrides": {"filters": [{"col": "a", "op": "==", "val": 1}]}}
+        )
+    assert "overrides" in exc_info.value.messages

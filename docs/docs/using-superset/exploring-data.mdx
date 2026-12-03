@@ -401,6 +401,22 @@ configuration section. Otherwise, select **OK** and finally **Save** to save you
 the default selection to overwrite the chart, your annotation will be saved to the chart and also
 appear automatically in the Tutorial Dashboard.
 
+#### Applying dashboard filters to annotation layers
+
+By default an annotation layer ignores the filters of the dashboard its chart is on: the chart is
+filtered, the annotations are not. This lets you compare filtered data against unfiltered
+annotations.
+
+To filter a layer together with its chart, tick **Apply dashboard filters** in the layer's
+settings. It is available on layers whose Annotation Source is another chart (**Table** or
+**Line**). The native filters and cross-filters that reach the chart are then also applied to the
+chart the layer reads from:
+
+- Only filters in scope for the chart drawing the layer are applied.
+- A filter on a column the source chart's dataset does not have is skipped. The chart data API
+  lists the skipped columns as `rejected_filter_columns` in the layer's `annotation_data` entry.
+- The dashboard time range is not part of this option. Use **Override time range** for it.
+
 ### Advanced Analytics
 
 In this section, we are going to explore the Advanced Analytics feature of Apache Superset that
