@@ -722,7 +722,10 @@ def test_cache_keys_compose_metadata_and_producer_versions(
     from superset.models.slice import Slice
 
     view: SemanticView = SemanticView(name="view", semantic_layer=layer)
-    provider: Mock = Mock(result_cache_version="v1")
+    provider: Mock = Mock(
+        result_cache_version="v1",
+        supported_execution_methods=frozenset({ExecutionMethod.CONNECTION}),
+    )
     chart: Slice = Slice(
         datasource_type="semantic_view", datasource_id=17, semantic_view=view
     )

@@ -29,6 +29,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, literal, select, union_all
 from sqlalchemy.engine import Engine
 from sqlalchemy.sql.selectable import Subquery
+from superset_core.semantic_layers.context import ExecutionMethod
 from superset_core.semantic_layers.types import Dimension, SemanticResult
 from werkzeug.test import TestResponse
 
@@ -87,7 +88,12 @@ def provider(app: Flask, mocker: MockerFixture) -> MagicMock:
     # Result cache keys read the registered provider class, so register an
     # unversioned one; an unregistered provider fails closed before any cache read.
     provider_class: type = type(
-        "UnversionedProvider", (), {"result_cache_version": None}
+        "UnversionedProvider",
+        (),
+        {
+            "result_cache_version": None,
+            "supported_execution_methods": frozenset({ExecutionMethod.CONNECTION}),
+        },
     )
     mocker.patch.dict(
         "superset.semantic_layers.models.registry", {PROVIDER_TYPE: provider_class}
