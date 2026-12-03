@@ -1027,8 +1027,12 @@ def test_get_group_limit_from_query_object_with_group_others(
     assert result.group_others is True
 
 
+@pytest.mark.parametrize(
+    ("order_desc", "direction"),
+    [(True, OrderDirection.DESC), (False, OrderDirection.ASC)],
+)
 def test_get_group_limit_without_sort_by_ranks_by_first_metric(
-    mock_datasource: MagicMock,
+    mock_datasource: MagicMock, order_desc: bool, direction: OrderDirection
 ) -> None:
     """
     With no series limit metric ("Sort by" empty), the series are ranked by the
@@ -1049,7 +1053,7 @@ def test_get_group_limit_without_sort_by_ranks_by_first_metric(
         series_columns=["category"],
         series_limit=5,
         series_limit_metric=None,
-        order_desc=True,
+        order_desc=order_desc,
     )
 
     result = _get_group_limit_from_query_object(
@@ -1063,7 +1067,7 @@ def test_get_group_limit_without_sort_by_ranks_by_first_metric(
         top=5,
         dimensions=[all_dimensions["category"]],
         metric=all_metrics["order_count"],
-        direction=OrderDirection.DESC,
+        direction=direction,
         group_others=False,
         filters=None,
     )

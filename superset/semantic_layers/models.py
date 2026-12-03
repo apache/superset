@@ -895,6 +895,14 @@ class SemanticView(AuditMixinNullable, Model):
         keys: list[Hashable] = [self.metadata_generation, "semantic-null-filters-v2"]
         if discriminator is not None:
             keys.append(("semantic-result-version", *discriminator))
+        # A series limit with no Sort by metric now ranks by the first chart
+        # metric; keep its cached results apart from earlier name-ranked ones.
+        if (
+            query_obj.get("series_limit")
+            and query_obj.get("series_columns")
+            and not query_obj.get("series_limit_metric")
+        ):
+            keys.append("semantic-series-rank-first-metric-v1")
         return keys
 
     @property
