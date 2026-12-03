@@ -809,6 +809,9 @@ def test_queued_lookup_past_its_deadline_never_resolves(
             assert running.wait(5)
             with pytest.raises(TimeoutError):
                 network.resolve_public_addresses("expired.test", 443, timeout=0.05)
+            # The item was queued and still holds its slot, so the worker's
+            # own deadline check is what decides it.
+            assert not slots.acquire(blocking=False)
         finally:
             finish.set()
             busy.join(5)

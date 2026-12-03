@@ -423,6 +423,8 @@ class _PinnedHTTPConnection(HTTPConnection):
                 return sock
             except OSError as exc:
                 error = exc
+        # Keep the explicit ``from``: failure classification follows only
+        # explicit links, so an implicit chain would hide a timeout.
         raise NewConnectionError(self, "Destination could not be reached") from error
 
 
