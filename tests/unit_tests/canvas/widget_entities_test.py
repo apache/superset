@@ -306,6 +306,62 @@ def test_a_draft_commit_checks_the_widgets_it_saves(
     assert canvas.revision == 2
 
 
+def test_a_stale_widget_is_a_conflict_before_its_type_checks_it(
+    canvas: Any, session: Session
+) -> None:
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.commands.canvas.exceptions import DraftConflictError
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    saved_widget(session, widget_id).revision = 2
+    session.commit()
+
+    # The stale copy's type is gone too; the fix is a fresh draft, so 409.
+    with pytest.raises(DraftConflictError) as excinfo:
+        ApplyCanvasOperationsCommand(
+            100,
+            2,
+            [],
+            strict=True,
+            widgets={
+                widget_id: StoredWidget("uninstalled", 1, "Chart", {}, revision=1)
+            },
+        ).run()
+
+    assert excinfo.value.widgets == [widget_id]
+
+
+def test_a_draft_commit_saves_props_at_their_types_current_version(
+    canvas: Any, session: Session
+) -> None:
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.widgets.registry import registry as widget_registry
+    from tests.unit_tests.canvas.fixtures import _widget, ChartProps
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    # The chart type moved on to version 2 since the draft wrote the props.
+    chart_v2 = _widget(
+        "chart",
+        controls=ChartProps,
+        schema_version=2,
+        migrators={1: lambda props: {**props, "metric": "revenue"}},
+    )
+
+    with patch.dict(widget_registry, {"chart": chart_v2}):
+        ApplyCanvasOperationsCommand(
+            100,
+            2,
+            [],
+            strict=True,
+            widgets={widget_id: StoredWidget("chart", 1, "Chart", {}, revision=1)},
+        ).run()
+
+    widget = saved_widget(session, widget_id)
+    assert (widget.schema_version, widget.props) == (2, {"metric": "revenue"})
+
+
 def test_a_draft_commit_doesnt_ask_again_for_the_datasets_its_widgets_bind(
     canvas: Any, session: Session, mocker: MockerFixture
 ) -> None:
