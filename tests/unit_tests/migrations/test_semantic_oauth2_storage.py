@@ -46,6 +46,7 @@ def test_migrated_encrypted_columns_match_models(
         "2026-12-03_00-00_4c8f2a1d9b73_add_extension_secrets"
     )
     create_table = mocker.patch.object(migration, "create_table")
+    mocker.patch.object(migration, "create_index")
     operation = mocker.patch.object(migration, "op")
     operation.get_bind.return_value.execute.return_value.scalars.return_value = []
 
