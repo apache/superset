@@ -493,16 +493,22 @@ def _provider_filter_columns(provider: MagicMock) -> set[str]:
 
 @pytest.mark.parametrize("column", ["region", "missing_column"])
 @pytest.mark.parametrize("mixed", [False, True])
+# Native value filters send IN; cross-filters can send ==.
+@pytest.mark.parametrize(
+    ("op", "value"), [("IN", ["EMEA"]), ("==", "EMEA")], ids=["native", "cross"]
+)
 def test_incompatible_dashboard_filter_is_skipped_and_reported(
     client: FlaskClient,
     full_api_access: None,
     narrowed_view: tuple[SemanticView, MagicMock],
     column: str,
     mixed: bool,
+    op: str,
+    value: Any,
 ) -> None:
     """A dashboard filter the metrics cannot combine with is skipped, not refused."""
     filters: list[QueryObjectFilterClause] = [
-        {"col": column, "op": "IN", "val": ["EMEA"], "isExtra": True},
+        {"col": column, "op": op, "val": value, "isExtra": True},
     ]
     if mixed:
         filters.append({"col": "category", "op": "==", "val": "Books"})
@@ -537,12 +543,16 @@ def test_compatible_dashboard_filter_is_still_applied(
     assert _provider_filter_columns(narrowed_view[1]) == {"category"}
 
 
-def test_incompatible_dashboard_time_range_is_skipped_and_reported(
+def test_incompatible_dashboard_time_range_is_refused(
     client: FlaskClient,
     full_api_access: None,
     narrowed_view: tuple[SemanticView, MagicMock],
 ) -> None:
-    """A dashboard time range on a time column the metrics cannot use is skipped."""
+    """A dashboard time range on a time column the metrics cannot use refuses.
+
+    Its native indicator has no column to mark incompatible, so skipping it
+    would show all-time results as if the range applied.
+    """
     time_range: str = "2025-01-01 : 2025-02-01"
     payload: dict[str, Any] = _request(
         [{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "No filter"}]
@@ -550,10 +560,9 @@ def test_incompatible_dashboard_time_range_is_skipped_and_reported(
     payload["queries"][0]["time_range"] = time_range
     payload["form_data"] = {"extra_form_data": {"time_range": time_range}}
     response: TestResponse = client.post("/api/v1/chart/data", json=payload)
-    assert response.status_code == 200, response.json
-    assert response.json is not None
-    assert response.json["result"][0]["rejected_filter_columns"] == ["order_date"]
-    assert _provider_filter_columns(narrowed_view[1]) == set()
+    assert response.status_code == 400, response.json
+    assert "not supported in this query" in str(response.json)
+    narrowed_view[1].get_table.assert_not_called()
 
 
 @pytest.mark.parametrize(

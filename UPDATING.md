@@ -45,10 +45,11 @@ assists people when migrating to a new version.
   `get_compatible_dimensions` answer for the chart's metrics and dimensions. A
   chart that groups, orders or filters on a view dimension missing from that
   answer is refused (HTTP 400) instead of being passed to the provider; edit the
-  chart. Dashboard filters and dashboard time ranges on such a dimension are
-  skipped for that chart and reported as rejected filters. Dashboard filters on
-  a dimension show an **Incompatible** indicator, as for dashboard filters on
-  fields absent from the view.
+  chart. Dashboard column filters and cross-filters on such a dimension are
+  skipped for that chart and shown with an **Incompatible** indicator, as for
+  dashboard filters on fields absent from the view. A dashboard time range on
+  such a time column still refuses the chart, because the time-range indicator
+  cannot show it as incompatible.
 
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row

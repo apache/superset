@@ -668,8 +668,9 @@ def _map_query_object(
             )
         )
     contextual_dimensions: dict[str, Dimension] = dimensions_by_name(view_dimensions)
-    # Dashboard (isExtra) filters the context excludes are skipped and reported,
-    # as for fields the view lacks; the chart's own predicates fail closed.
+    # Dashboard (isExtra) column filters and cross-filters the context excludes
+    # are skipped and reported, as for fields the view lacks; the chart's own
+    # predicates and dashboard time ranges fail closed.
     skipped_filter_columns: set[str] = set()
     filter_: ValidatedQueryObjectFilterClause
     for filter_ in query_object.filter:
@@ -678,7 +679,12 @@ def _map_query_object(
             and filter_["col"] not in contextual_dimensions
             and not _is_sent_no_op_time_range(filter_)
         ):
-            if filter_.get("isExtra"):
+            # A skipped time range would leave all-time results under an
+            # indicator that cannot show it as incompatible, so it refuses.
+            if (
+                filter_.get("isExtra")
+                and filter_["op"] != FilterOperator.TEMPORAL_RANGE.value
+            ):
                 skipped_filter_columns.add(filter_["col"])
                 continue
             raise SemanticQueryInputError(
@@ -686,21 +692,10 @@ def _map_query_object(
                 "is not supported in this query."
             )
     all_dimensions = contextual_dimensions
-    # Bounds resolved from a skipped dashboard time range are skipped with it;
-    # any other bounds on an excluded time column are the chart's own.
+    # Time bounds on an excluded time column refuse, whoever supplied them.
     if (
         filter_time_axis
         and filter_time_axis not in all_dimensions
-        and not (
-            filter_time_axis in skipped_filter_columns
-            and any(
-                filter_.get("isExtra")
-                and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
-                and filter_["col"] == filter_time_axis
-                and filter_.get("val") == query_object.time_range
-                for filter_ in query_object.filter
-            )
-        )
         and any(
             bound is not None
             for bound in (
@@ -1787,7 +1782,8 @@ def validate_filter_columns(
     Dashboard (``isExtra``) filters on fields absent from the view are skipped
     and reported. Chart-defined filters on catalog fields excluded by the
     current metric/dimension context are refused later, so their predicates
-    cannot silently disappear; dashboard ones are skipped and reported. A
+    cannot silently disappear; dashboard column filters are skipped and
+    reported, while dashboard time ranges are refused. A
     "No filter" time range constrains nothing, so missing columns are allowed;
     chart-defined metric filters remain unsupported.
     """

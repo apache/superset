@@ -312,15 +312,6 @@ def test_models_publish_one_catalog_field_and_use_implicit_value_default() -> No
                 "isExtra": True,
             }
         ],
-        # A dashboard range other than the one the bounds were resolved from.
-        [
-            {
-                "col": "event_time",
-                "op": "TEMPORAL_RANGE",
-                "val": "2025-01-01 : 2025-02-01",
-                "isExtra": True,
-            }
-        ],
     ],
 )
 def test_context_cannot_silently_drop_chart_time_bounds(
@@ -345,36 +336,36 @@ def test_context_cannot_silently_drop_chart_time_bounds(
         )
 
 
-def test_context_skips_dashboard_time_bounds() -> None:
-    """A dashboard range on an excluded time column is skipped with its bounds."""
+def test_context_refuses_dashboard_time_range() -> None:
+    """A dashboard range on an excluded time column refuses the chart.
+
+    A native time-range indicator has no column, so it could not show the
+    skipped range as incompatible.
+    """
     category: Dimension = Dimension("category", "category", pa.string())
     view: GrainView = GrainView(time_dimension())
     view.catalog = {category, time_dimension()}
     view.contextual = {category}
-    queries: list[SemanticQuery]
-    skipped: frozenset[str]
-    queries, skipped = _map_query_object(
-        ValidatedQueryObject(
-            datasource=datasource(view),
-            columns=["category"],
-            metrics=[],
-            granularity="event_time",
-            time_range="2026-01-15 : 2026-02-01",
-            from_dttm=datetime(2026, 1, 15),
-            to_dttm=datetime(2026, 2, 1),
-            filters=[
-                {
-                    "col": "event_time",
-                    "op": "TEMPORAL_RANGE",
-                    "val": "2026-01-15 : 2026-02-01",
-                    "isExtra": True,
-                }
-            ],
-        ),
-        _ViewMetadata((), tuple(view.catalog)),
-    )
-    assert skipped == {"event_time"}
-    assert not queries[0].filters
+    with pytest.raises(SemanticQueryInputError, match="event_time.*not supported"):
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["category"],
+                metrics=[],
+                granularity="event_time",
+                time_range="2026-01-15 : 2026-02-01",
+                from_dttm=datetime(2026, 1, 15),
+                to_dttm=datetime(2026, 2, 1),
+                filters=[
+                    {
+                        "col": "event_time",
+                        "op": "TEMPORAL_RANGE",
+                        "val": "2026-01-15 : 2026-02-01",
+                        "isExtra": True,
+                    }
+                ],
+            )
+        )
 
 
 def test_explicit_raw_filter_bypasses_legacy_implicit_bucket() -> None:
