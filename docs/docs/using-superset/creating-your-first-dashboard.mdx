@@ -679,10 +679,23 @@ on dashboards without a policy.
 When auto-refresh is prohibited, its session menu, status indicator and automatic
 timers are absent, including in embedded dashboards with hidden headers. Manual
 refresh remains available. Inactive bounds are retained and validated when
-re-enabled. Turning auto-refresh off keeps the default refresh frequency; a
+re-enabled, also when an API, JSON or import write sends only
+`"auto_refresh_allowed": true`: bounds left out of a sent policy keep their stored
+values, and only a bound sent as `null` is cleared.
+Turning auto-refresh off keeps the default refresh frequency; a
 positive default shows an error and blocks saving until “Don't refresh” is picked.
 Invalid saved defaults must be corrected before saving; submitted values are never
 silently reset or clamped. Changes apply to viewers on their next load.
+
+A stored policy in a shape the server refuses turns auto-refresh off. That is a
+policy that isn't an object, has an unknown field, has a switch that isn't a
+boolean, or has a bound that isn't `null` or a positive whole number of seconds,
+for example `"300"` or `"false"` stored as text. Values are never coerced. The
+dashboard loads normally, but viewers get no auto-refresh menu item, indicator or
+timer, and the stored default doesn't run, in embedded dashboards too. Owners and
+editors see a warning icon in the header asking them to fix the policy in
+Dashboard properties. A dashboard whose whole `json_metadata` can't be read as a
+JSON object has no policy.
 
 Advanced JSON and authorized API/import writes use the same policy. For example,
 inside dashboard JSON metadata:
@@ -701,8 +714,10 @@ inside dashboard JSON metadata:
 A dashboard without the key has no policy. A PUT that omits `auto_refresh_policy`
 keeps the stored policy; send `null` (or turn the policy off in Properties) to
 remove it. Dashboard copy also keeps the original policy unless the request sets
-the key or `replace_metadata` is true. An empty policy object enables standard-only
-intervals with auto-refresh allowed. Switches must be booleans, and
+the key or `replace_metadata` is true. A sent policy that leaves out a bound
+keeps its stored value, on PUT, copy, MCP updates and imports that overwrite or
+restore a dashboard; send `null` for a bound to clear it. An empty policy object
+allows auto-refresh with standard-only intervals and keeps any stored bounds. Switches must be booleans, and
 `auto_refresh_allowed` defaults to `true`. Each bound is optional or `null`.
 A set bound is a positive whole number of seconds. When a policy is enabled or
 changed, active bounds must match configured standard intervals. Unchanged stored
@@ -717,9 +732,12 @@ the effective metadata before saving. V1 imports, legacy CLI imports, dashboard
 MCP writes and version restores also validate policies. REST PUT, Properties
 saves, MCP updates, and version restores validate refresh rules only when the policy or default
 frequency changes, with one exception: every save, including native filter, chart
-customization and color saves, is rejected with `auto_refresh_prohibited` while the
-resulting policy prohibits auto-refresh and the default refresh frequency is positive,
-until the default is set to “Don't refresh”. Other unchanged invalid settings appear as
+customization and color saves and the MCP layout, owner, role and certification
+tools, is rejected with `auto_refresh_prohibited` while the resulting policy
+prohibits auto-refresh or is malformed and the default refresh frequency is anything
+but 0, until the default is set to “Don't refresh”. Setting the default to “Don't
+refresh” under the stored policy always saves, even when other stored policy values
+are invalid. Other unchanged invalid settings appear as
 warnings in Properties and do not block unrelated saves. Warnings without a dedicated control direct
 editors to Advanced settings and show each validation message on its own line,
 with the policy key for field-specific problems. Copy creates a new dashboard and validates its
@@ -751,6 +769,6 @@ against it. A stored policy is retained, and saves, copies and restores that lea
 it unchanged aren't checked; a boolean sent as a number counts as a change.
 Turning the flag back on reapplies the stored policy and validates it on the next
 save that changes the refresh settings, or on a copy. A dashboard whose stored policy
-prohibits auto-refresh while its default refresh frequency is positive can't be saved
-at all until the default is set to “Don't refresh”. No database migration is
+prohibits auto-refresh or is malformed while its default refresh frequency isn't 0
+can't be saved at all until the default is set to “Don't refresh”. No database migration is
 required.
