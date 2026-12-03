@@ -16,7 +16,10 @@
 # under the License.
 # pylint: disable=import-outside-toplevel, unused-argument
 
+from pathlib import Path
+
 import pytest
+from click.testing import CliRunner
 from flask import current_app
 from pytest_mock import MockerFixture
 from sqlalchemy.orm import Session
@@ -387,3 +390,42 @@ def test_legacy_import_looser_entry_on_a_new_row_is_refused(
             }
         }
         assert db.session.query(Dashboard).count() == before
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+@pytest.mark.parametrize(
+    "quantity,message",
+    [
+        (90, "Dashboard maximum span must be 60 days or less."),
+        ("ninety", "max_span.quantity: must be a whole number from 1 to 9999"),
+    ],
+    ids=["looser", "malformed"],
+)
+def test_legacy_import_cli_prints_the_field_errors(
+    session: Session,
+    mocker: MockerFixture,
+    tmp_path: Path,
+    quantity: object,
+    message: str,
+) -> None:
+    """The CLI prints the refusal and each field error, not only a traceback."""
+    from superset.cli.importexport import legacy_import_dashboards
+
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(60)})
+    content = json.loads(legacy_file("Looser", 90))
+    metadata = json.loads(content["dashboards"][0]["__Dashboard__"]["json_metadata"])
+    metadata["time_range_limits"]["max_span"]["quantity"] = quantity
+    content["dashboards"][0]["__Dashboard__"]["json_metadata"] = json.dumps(metadata)
+    path = tmp_path / "looser.json"
+    path.write_text(json.dumps(content))
+
+    result = CliRunner().invoke(legacy_import_dashboards, ["-p", str(path)])
+
+    assert result.exit_code == 1
+    assert "Error importing dashboard" in result.output
+    assert (
+        "looser.json.dashboards.0.json_metadata.time_range_limits.max_span.quantity: "
+        f"{message}"
+    ) in result.output
+    assert db.session.query(Dashboard).count() == 0

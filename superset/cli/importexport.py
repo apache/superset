@@ -18,7 +18,7 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterator, Optional
 from zipfile import is_zipfile, ZipFile
 
 import click
@@ -31,6 +31,41 @@ from superset.extensions import db
 from superset.utils.core import override_user, write_zip_entry
 
 logger = logging.getLogger(__name__)
+
+
+def _error_lines(errors: Any, path: str = "") -> Iterator[str]:
+    if isinstance(errors, dict):
+        for key, value in errors.items():
+            yield from _error_lines(value, f"{path}.{key}" if path else str(key))
+    elif isinstance(errors, list) and all(isinstance(item, str) for item in errors):
+        yield f"{path}: {' '.join(errors)}"
+    elif isinstance(errors, list):
+        for item in errors:
+            yield from _error_lines(item, path)
+    else:
+        yield f"{path}: {errors}"
+
+
+def _echo_refusal(ex: Exception) -> bool:
+    """
+    Print why an import was refused, with each field error on its own line.
+    Returns False for an exception that isn't a validation refusal.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.time_range_limits.adjustments import (
+        TimeRangeAdjustmentsRequiredError,
+    )
+
+    if not isinstance(ex, CommandInvalidError):
+        return False
+    click.secho(str(ex), fg="red", err=True)
+    if isinstance(ex, TimeRangeAdjustmentsRequiredError):
+        click.echo("Run the command again with --adjust-time-ranges.", err=True)
+        return True
+    for line in _error_lines(ex.normalized_messages()):
+        click.echo(f"  {line}", err=True)
+    return True
 
 
 @click.command()
@@ -187,11 +222,12 @@ def import_dashboards(
         ImportDashboardsCommand(
             contents, overwrite=True, adjust_time_ranges=adjust_time_ranges
         ).run()
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when importing the dashboards(s), please check "
-            "the exception traceback in the log"
-        )
+    except Exception as ex:  # pylint: disable=broad-except
+        if not _echo_refusal(ex):
+            logger.exception(
+                "There was an error when importing the dashboards(s), please check "
+                "the exception traceback in the log"
+            )
         sys.exit(1)
 
 
@@ -224,11 +260,12 @@ def import_datasources(path: str, username: Optional[str] = "admin") -> None:
                 contents = {path: file.read()}
         try:
             ImportDatasetsCommand(contents, overwrite=True).run()
-        except Exception:  # pylint: disable=broad-except
-            logger.exception(
-                "There was an error when importing the dataset(s), please check the "
-                "exception traceback in the log"
-            )
+        except Exception as ex:  # pylint: disable=broad-except
+            if not _echo_refusal(ex):
+                logger.exception(
+                    "There was an error when importing the dataset(s), please check "
+                    "the exception traceback in the log"
+                )
             sys.exit(1)
 
 
@@ -366,8 +403,9 @@ def legacy_import_dashboards(
             contents[path_.name] = file.read()
     try:
         ImportDashboardsCommand(contents, adjust_time_ranges=adjust_time_ranges).run()
-    except Exception:  # pylint: disable=broad-except
-        logger.exception("Error when importing dashboard")
+    except Exception as ex:  # pylint: disable=broad-except
+        if not _echo_refusal(ex):
+            logger.exception("Error when importing dashboard")
         sys.exit(1)
 
 
@@ -422,8 +460,9 @@ def legacy_import_datasources(path: str, sync: str, recursive: bool) -> None:
         ImportDatasetsCommand(
             contents, sync_columns=sync_columns, sync_metrics=sync_metrics
         ).run()
-    except Exception:  # pylint: disable=broad-except
-        logger.exception("Error when importing dataset")
+    except Exception as ex:  # pylint: disable=broad-except
+        if not _echo_refusal(ex):
+            logger.exception("Error when importing dataset")
         sys.exit(1)
 
 
