@@ -30,7 +30,7 @@ Downgrade restores ``ON DELETE CASCADE`` under the same new name rather than
 the original dialect-generated one; later migrations find it by reflection.
 
 Revision ID: 29d2428aef6c
-Revises: c4a7e9d21f08
+Revises: d8b11b8e1abb
 Create Date: 2026-11-30 12:00:00.000000
 
 """
@@ -38,7 +38,7 @@ Create Date: 2026-11-30 12:00:00.000000
 from superset.migrations.shared.constraints import ForeignKey, redefine
 
 revision = "29d2428aef6c"
-down_revision = "c4a7e9d21f08"
+down_revision = "d8b11b8e1abb"
 
 layer_foreign_key: ForeignKey = ForeignKey(
     table="semantic_views",
