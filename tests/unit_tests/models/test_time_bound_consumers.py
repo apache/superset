@@ -842,7 +842,7 @@ def test_review_instant_inherited_factory_uses_sql_period(
             "P1W",
             None,
             "2024-04-02T00:00:00+00:00 : 2024-04-04",
-            pd.Timedelta(days=7),
+            pd.Timedelta(0),
             [],
             False,
         ),
@@ -1208,11 +1208,14 @@ def _review_comparison_query(
 
 
 @pytest.mark.parametrize("hour_offset", [8, -5])
+@pytest.mark.parametrize("zone", [None, "Asia/Shanghai"])
 def test_review_inherited_day_buckets_include_sql_hour_offset(
-    app: Flask, hour_offset: int
+    app: Flask, hour_offset: int, zone: str | None
 ) -> None:
-    """Inherited Day pairs use the buckets of the shifted SQL column."""
-    table, _ = _dataset(offset=hour_offset)
+    """Apply Hour Offset to bucket coordinates only if the engine shifts SQL."""
+    table, _ = _dataset(
+        '{"timezone": "' + zone + '"}' if zone else None, offset=hour_offset
+    )
     query = _review_comparison_query(
         table,
         "P1D",
@@ -1222,8 +1225,9 @@ def test_review_inherited_day_buckets_include_sql_hour_offset(
     with app.app_context():
         result, frames = _execute_review_time_comparison(table, query)
     previous = dict(zip(frames[1]["__timestamp"], frames[1].value, strict=True))
+    gap = pd.Timedelta(days=6 if zone else 7)
     expected = {
-        value: previous.get(stamp - pd.Timedelta(days=7), float("nan"))
+        value: previous.get(stamp - gap, float("nan"))
         for stamp, value in zip(frames[0]["__timestamp"], frames[0].value, strict=True)
     }
     rows = result[result.value.notna()].sort_values("value")
@@ -1232,6 +1236,46 @@ def test_review_inherited_day_buckets_include_sql_hour_offset(
         rows["value__inherit"].reset_index(drop=True),
         pd.Series([expected[value] for value in rows.value], name="value__inherit"),
         check_dtype=False,
+    )
+
+
+def test_review_day_comparison_keeps_null_bucket(app: Flask) -> None:
+    """A null timestamp in either series can still match its comparison row."""
+    table, _ = _dataset()
+    current = pd.DataFrame(
+        {"__timestamp": [pd.Timestamp("2024-04-01"), pd.NaT], "value": [1, 2]}
+    )
+    previous = pd.DataFrame(
+        {
+            "__timestamp": [pd.Timestamp("2024-03-25"), pd.NaT],
+            "value__1 week ago": [3, 4],
+        }
+    )
+    with app.app_context():
+        result = table.join_offset_dfs(
+            current, {"1 week ago": previous}, "P1D", ["__timestamp"]
+        )
+    assert result["value__1 week ago"].tolist() == [3, 4]
+
+
+def test_review_day_bucket_metadata_is_shared_across_dataframe_copies(
+    app: Flask,
+) -> None:
+    """Copying a chart frame need not copy its per-row SQL buckets."""
+    table, _ = _dataset('{"timezone": "Asia/Shanghai"}')
+    query = _review_comparison_query(
+        table, "P1D", "2024-04-01 : 2024-04-04", ["1 year ago"]
+    )
+    timestamps = pd.date_range("2024-01-01", periods=365, freq="D").repeat(200)
+    frame = pd.DataFrame({"__timestamp": timestamps, "value": range(len(timestamps))})
+    with app.app_context():
+        normalized = table.normalize_df(frame, query)
+    copied = normalized.copy()
+    raw = normalized.attrs["_sql_time_columns"]["__timestamp"]
+    assert copied.attrs["_sql_time_columns"]["__timestamp"] is raw
+    recovered = table._inherit_join_frame(copied)
+    pd.testing.assert_index_equal(
+        pd.DatetimeIndex(recovered["__timestamp"]), timestamps, check_names=False
     )
 
 

@@ -455,6 +455,20 @@ class _TemporalColumnMetadata(NamedTuple):
     python_date_format: str | None = None
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class _SqlTimeColumn:
+    """Keep raw bucket values and row labels separate from their display settings."""
+
+    values: pd.Index
+    index: pd.Index
+    display: DateColumn
+    shifted_in_sql: bool
+
+    def __deepcopy__(self, _memo: dict[int, Any]) -> _SqlTimeColumn:
+        """Pandas can share the immutable indexes when it copies frame attributes."""
+        return self
+
+
 def _get_temporal_physical_column_metadata(
     datasource: Any, column_name: str | None
 ) -> _TemporalColumnMetadata:
@@ -3349,7 +3363,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         )
         day_buckets = time_grain == TimeGrain.DAY and (dataset_timezone or self.offset)
         if retain_sql_buckets or inherited_buckets or day_buckets:
-            self._retain_sql_time_columns(df, dttm_cols)
+            self._retain_sql_time_columns(df, dttm_cols, sql_shifted_temporal_labels)
 
         normalize_dttm_col(
             df=df,
@@ -3500,6 +3514,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         metric_names = get_metric_names(query_object.metrics)
         # use columns that are not metrics as join keys
         join_keys = [col for col in df.columns if col not in metric_names]
+        index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
+        sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
 
         for offset in query_object.time_offsets:
             try:
@@ -3593,7 +3609,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         )
                     ):
                         alignment_offsets[offset] = self._inherit_alignment_offset(
-                            shift_from_dttm, query_object_clone.from_dttm, time_grain
+                            shift_from_dttm,
+                            query_object_clone.from_dttm,
+                            time_grain,
+                            sql_buckets,
+                            query_object,
                         )
 
                     query_object_clone.inner_from_dttm = outer_from_dttm
@@ -3614,9 +3634,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             query_object_clone.time_offsets = []
             query_object_clone.post_processing = []
-
-            # Get time offset index
-            index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
 
             if is_date_range_offset and feature_flag_manager.is_feature_enabled(
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
@@ -3730,8 +3747,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             cached_time_offset_key = (
                 offset if offset == original_offset else f"{offset}_{original_offset}"
             )
-            if offset in alignment_offsets:
-                cached_time_offset_key += "_sql_buckets_v1"
+            if df.attrs.get("_sql_time_columns"):
+                cached_time_offset_key += "_sql_buckets_v2"
 
             cache_key = None
             if cache_key_fn:
@@ -3880,12 +3897,34 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return False
 
     def _inherit_alignment_offset(
-        self, start: datetime, previous_start: datetime, grain: str
+        self,
+        start: datetime,
+        previous_start: datetime,
+        grain: str,
+        sql_buckets: _SqlTimeColumn | None,
+        query_object: QueryObject,
     ) -> str:
-        """Measure displacement after the Hour Offset applied before SQL truncation."""
-        hour_offset = timedelta(hours=self.offset or 0)
-        start += hour_offset
-        previous_start += hour_offset
+        """Measure displacement in the buckets returned by the SQL time axis."""
+        if sql_buckets is not None and sql_buckets.shifted_in_sql and self.offset:
+            axis = (get_base_axis_columns(query_object.columns) or [DTTM_ALIAS])[0]
+            if isinstance(axis, dict):
+                axis = axis.get("sqlExpression")
+            if axis == DTTM_ALIAS:
+                axis = query_object.granularity
+            column_type = next(
+                (column.type for column in self.columns if column.column_name == axis),
+                None,
+            )
+            hour_offset = timedelta(
+                hours=get_effective_hours_offset(
+                    self.db_engine_spec,
+                    column_type,
+                    self.offset,
+                    db_extra=self.db_extra,
+                )
+            )
+            start += hour_offset
+            previous_start += hour_offset
         calendar_months: dict[str, int] = {
             TimeGrain.MONTH: 1,
             TimeGrain.QUARTER: 3,
@@ -3905,16 +3944,24 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             TimeGrain.WEEK,
             TimeGrain.WEEK_STARTING_MONDAY,
             TimeGrain.WEEK_ENDING_SUNDAY,
+            TimeGrain.WEEK_STARTING_SUNDAY,
+            TimeGrain.WEEK_ENDING_SATURDAY,
         ):
-            current_week = start.date() - timedelta(days=start.weekday())
-            previous_week = previous_start.date() - timedelta(
-                days=previous_start.weekday()
+            week_start = (
+                6
+                if grain
+                in (TimeGrain.WEEK_STARTING_SUNDAY, TimeGrain.WEEK_ENDING_SATURDAY)
+                else 0
             )
-            return f"{(current_week - previous_week).days} days ago"
-        if grain in (TimeGrain.WEEK_STARTING_SUNDAY, TimeGrain.WEEK_ENDING_SATURDAY):
-            current_week = start.date() - timedelta(days=(start.weekday() + 1) % 7)
+            if grain == TimeGrain.WEEK and sql_buckets is not None:
+                valid_buckets = sql_buckets.values.dropna()
+                if len(valid_buckets) and isinstance(valid_buckets[0], datetime):
+                    week_start = valid_buckets[0].weekday()
+            current_week = start.date() - timedelta(
+                days=(start.weekday() - week_start) % 7
+            )
             previous_week = previous_start.date() - timedelta(
-                days=(previous_start.weekday() + 1) % 7
+                days=(previous_start.weekday() - week_start) % 7
             )
             return f"{(current_week - previous_week).days} days ago"
         try:
@@ -4457,7 +4504,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return df
 
     @staticmethod
-    def _retain_sql_time_columns(df: pd.DataFrame, columns: list[DateColumn]) -> None:
+    def _retain_sql_time_columns(
+        df: pd.DataFrame, columns: list[DateColumn], shifted_labels: set[str]
+    ) -> None:
         """Retain SQL bucket identities before applying dataset display settings."""
         retained = {}
         for date_column in columns:
@@ -4474,11 +4523,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     ),
                 ),
             )
-            retained[name] = {
-                "values": raw[name].tolist(),
-                "index": df.index.tolist(),
-                "display": {**vars(date_column), "timestamp_format": None},
-            }
+            retained[name] = _SqlTimeColumn(
+                values=pd.Index(raw[name], copy=True),
+                index=df.index.copy(deep=True),
+                display=dataclasses.replace(date_column, timestamp_format=None),
+                shifted_in_sql=name in shifted_labels,
+            )
         df.attrs["_sql_time_columns"] = retained
 
     @staticmethod
@@ -4486,29 +4536,29 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """Recover retained SQL buckets without inferring display-time DST folds."""
         result = frame.copy()
         metadata = frame.attrs.get("_sql_time_columns", {})
-        for name, values in metadata.items():
+        for name, bucket in metadata.items():
             if name in result:
-                result[name] = pd.Series(
-                    values["values"], index=values["index"]
-                ).reindex(frame.index)
+                result[name] = pd.Series(bucket.values, index=bucket.index).reindex(
+                    frame.index
+                )
         result.attrs = {}
         return result
 
     @staticmethod
     def _restore_inherit_display(
-        frame: pd.DataFrame, metadata: dict[str, Any]
+        frame: pd.DataFrame, metadata: dict[str, _SqlTimeColumn]
     ) -> pd.DataFrame:
         """Render coalesced UTC buckets with the query results' display settings."""
         retained = {}
-        for name, values in metadata.items():
+        for name, bucket in metadata.items():
             if name not in frame:
                 continue
-            retained[name] = {
-                "values": frame[name].tolist(),
-                "index": frame.index.tolist(),
-                "display": values["display"],
-            }
-            normalize_dttm_col(frame, (DateColumn(**values["display"]),))
+            retained[name] = dataclasses.replace(
+                bucket,
+                values=pd.Index(frame[name], copy=True),
+                index=frame.index.copy(deep=True),
+            )
+            normalize_dttm_col(frame, (bucket.display,))
         frame.attrs["_sql_time_columns"] = retained
         return frame
 
@@ -4710,7 +4760,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if time_grain == TimeGrain.YEAR:
                 return value.strftime("%Y")
 
-            if time_grain == TimeGrain.DAY:
+            if time_grain == TimeGrain.DAY and pd.notna(value):
                 return value.strftime("%Y-%m-%d")
 
         return str(value)
