@@ -6029,12 +6029,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         ``raise_for_access``: when ``raise_for_access`` is overridden (by a
         ``SupersetSecurityManager`` subclass or on the instance), it runs only
         if the override called through to the built-in check, which then
-        authorized this same SQL. It is skipped when the
-        ``EXTRA_RAISE_FOR_ACCESS_BYPASS`` hook is configured (it was already
-        consulted by ``raise_for_access``). SQL that
+        authorized this same SQL. The
+        ``EXTRA_RAISE_FOR_ACCESS_BYPASS`` hook is consulted as on the read
+        path: the check is skipped only when the hook actually authorizes the
+        access, not merely because a hook is configured. SQL that
         is not a string, or without any write or DDL target candidate (e.g. a
-        plain ``SELECT``), returns before Jinja rendering and default schema
-        resolution.
+        plain ``SELECT``), returns before the hook, Jinja rendering and default
+        schema resolution.
 
         :param database: The Superset database (with ``sql``)
         :param sql: The SQL string (requires ``database``)
@@ -6050,9 +6051,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         # pylint: disable=import-outside-toplevel
         from superset.models.sql_lab import Query
-
-        if current_app.config.get("EXTRA_RAISE_FOR_ACCESS_BYPASS") is not None:
-            return
 
         if not (sql and database):
             sql = None
@@ -6076,6 +6074,22 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return
         if not self._may_have_write_targets(database, sql_for_parse):
             return
+
+        # Extension hook: as on the read path, the check is skipped only when
+        # the hook actually authorizes this access, not merely because a hook is
+        # configured. A configured hook that does not grant access leaves the
+        # write or DDL target check to run. The same (all-None) arguments the
+        # query branch of ``raise_for_access`` passed are passed here, so the
+        # hook returns the same answer it gave there.
+        if bypass := current_app.config.get("EXTRA_RAISE_FOR_ACCESS_BYPASS"):
+            if bypass(
+                user_id=get_user_id(),
+                dashboard=None,
+                chart=None,
+                datasource=None,
+                query_context=None,
+            ):
+                return
 
         if sql:
             query = self._build_ephemeral_query(database, sql, catalog, schema)
@@ -6289,33 +6303,41 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         Return the write or DDL targets the current user may not act on.
 
-        A target is refused only when it resolves to at least one registered
+        A target is refused when it resolves to at least one registered
         PHYSICAL dataset and the user holds, on none of the matching datasets,
         any of: ``datasource_access`` on the dataset, ``schema_access`` on its
-        schema, ``catalog_access`` on its catalog, or editorship (ownership) of
-        it. Schema and catalog access are checked against both the dataset's
+        schema, or ``catalog_access`` on its catalog. Schema and catalog access
+        are checked against both the dataset's
         stored permissions and the permissions computed for the target (so a
         missing or outdated stored permission does not refuse a user granted
-        the schema or catalog). Everything else is left to the database's own
-        grants, as it always has been:
+        the schema or catalog). Target identifiers are resolved the way the
+        dialect does (see ``get_write_target_tables``) before the lookup, so an
+        unquoted name the engine folds matches the registered dataset. A target
+        that cannot be resolved to a specific dataset is refused rather than
+        allowed, as the read source check does on the strict path; what is
+        still left to the database's own grants is:
 
         * a target with no matching physical dataset (a scratch or staging
           table, or a name that only a virtual dataset shares),
-        * a target whose schema cannot be resolved,
         * a target without a catalog on an engine that models catalogs, when
           neither the query nor the database supplies one (the catalog it
           refers to is not known here).
+
+        A target whose schema cannot be resolved is refused, since it cannot be
+        pinned to a specific dataset.
 
         A target in the database's default catalog also matches a dataset
         registered without a catalog; the lookup without a catalog filter
         matches any catalog, so only the catalog-less rows are kept.
 
-        Unlike the read-source check in ``raise_for_access``, editorship and
-        schema or catalog access are accepted on the strict path: a dataset's
-        owners and editors, and users granted its schema or catalog, keep
-        writing to the table behind it. This check is kept separate from the
-        read-source loop of raise_for_access so that loop's behavior is
-        left exactly as it is.
+        Like the strict (``force_dataset_match``) read-source path in
+        ``raise_for_access``, this check does not accept editorship: a dataset's
+        owners and editors do not gain write access to the table behind it from
+        ownership alone, only from a data-access grant. Unlike that strict read
+        path, schema or catalog access is still accepted here, so a user granted
+        the target's schema or catalog keeps writing to the table behind it.
+        This check is kept separate from the read-source loop of
+        raise_for_access so that loop's behavior is left exactly as it is.
 
         :param database: The Superset database the statement runs against
         :param targets: The qualified write or DDL target tables
@@ -6371,11 +6393,18 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return any(
                 perm and self.can_access_catalog_scoped(database, permission, perm)
                 for permission, perm in perms
-            ) or self.is_editor(datasource_)
+            )
 
         denied: set[Table] = set()
         for table_ in targets:
+            # A target whose schema could not be resolved cannot be matched
+            # against a specific dataset (the lookup would drop the schema
+            # filter and match a same-named dataset in any schema, which the
+            # engine may resolve elsewhere via search_path). It is refused
+            # rather than allowed, as the read source check already does on the
+            # strict path.
             if not table_.schema:
+                denied.add(table_)
                 continue
 
             effective_catalog = self._normalize_connection_catalog(

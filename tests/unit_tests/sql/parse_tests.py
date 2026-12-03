@@ -9784,15 +9784,24 @@ def test_get_write_target_tables(sql: str, expected: set[Table]) -> None:
             "mysql",
             {Table("t1"), Table("t2")},
         ),
-        # An unqualified SET column of a multi-table UPDATE is attributed to no
-        # table.
-        ("UPDATE t1 AS a JOIN t2 AS b ON a.id = b.id SET c = 1", "mysql", set()),
+        # An unqualified SET column of a multi-table UPDATE could belong to any
+        # joined base table, so every one is a target (fail closed) rather than
+        # leaving one unchecked.
+        (
+            "UPDATE t1 AS a JOIN t2 AS b ON a.id = b.id SET c = 1",
+            "mysql",
+            {Table("t1"), Table("t2")},
+        ),
         (
             "UPDATE orders JOIN audit ON orders.id = audit.order_id SET note = 'x'",
             "mysql",
-            set(),
+            {Table("orders"), Table("audit")},
         ),
-        ("UPDATE t1, t2 SET c = 1 WHERE t1.id = t2.id", "mysql", set()),
+        (
+            "UPDATE t1, t2 SET c = 1 WHERE t1.id = t2.id",
+            "mysql",
+            {Table("t1"), Table("t2")},
+        ),
         # Statement modifiers modelled as a table are not targets.
         ("DELETE TOP (10) FROM s.t", "mssql", {Table("t", "s")}),
         ("DELETE TOP (10) FROM s.t WHERE a = 1", "mssql", {Table("t", "s")}),
@@ -9815,18 +9824,20 @@ def test_get_write_target_tables(sql: str, expected: set[Table]) -> None:
         ("ALTER VIEW s.v RENAME TO w", "postgresql", {Table("v", "s")}),
         ("CREATE VIEW s.v AS SELECT 1", "postgresql", set()),
         (
+            # Snowflake folds unquoted identifiers to upper case, so the
+            # resolved write targets come back upper-cased.
             "INSERT ALL INTO s.a INTO s.b (x) VALUES (x) SELECT * FROM s.src",
             "snowflake",
-            {Table("a", "s"), Table("b", "s")},
+            {Table("A", "S"), Table("B", "S")},
         ),
-        ("COPY INTO s.t FROM @stage", "snowflake", {Table("t", "s")}),
+        ("COPY INTO s.t FROM @stage", "snowflake", {Table("T", "S")}),
         ("COPY INTO @stage FROM s.t", "snowflake", set()),
         ("COPY INTO 's3://bucket/path' FROM s.t", "snowflake", set()),
         ("COPY s.t TO STDOUT", "postgresql", set()),
         (
             "ALTER TABLE s.a SWAP WITH s.b",
             "snowflake",
-            {Table("a", "s"), Table("b", "s")},
+            {Table("A", "S"), Table("B", "S")},
         ),
         (
             "CREATE TEMP TABLE t AS SELECT 1; INSERT INTO t SELECT 1; DROP TABLE t",
@@ -9969,8 +9980,18 @@ def test_get_write_target_tables_multi_target_and_script_local(
             {Table("sales")},
         ),
         ("UPDATE sales, (SELECT 1 x) d SET amount = 0", "mysql", {Table("sales")}),
-        ("UPDATE sales, other SET amount = 0", "mysql", set()),
-        ("UPDATE s.t a, s.u b SET a.x = 1, y = 2", "mysql", {Table("t", "s")}),
+        # An unqualified SET column of a multi-table UPDATE makes every joined
+        # base table a target (fail closed).
+        (
+            "UPDATE sales, other SET amount = 0",
+            "mysql",
+            {Table("sales"), Table("other")},
+        ),
+        (
+            "UPDATE s.t a, s.u b SET a.x = 1, y = 2",
+            "mysql",
+            {Table("t", "s"), Table("u", "s")},
+        ),
         # A MySQL UPDATE modifier is not the target.
         ("UPDATE LOW_PRIORITY sales SET amount = 0", "mysql", {Table("sales")}),
         (
@@ -10011,7 +10032,7 @@ def test_get_write_target_tables_multi_target_and_script_local(
             "DELETE FROM sec WHERE id IN "
             "(WITH sec AS (SELECT 1 id) SELECT id FROM sec)",
             "snowflake",
-            {Table("sec")},
+            {Table("SEC")},
         ),
         (
             "INSERT INTO sec SELECT * FROM "
@@ -10024,7 +10045,7 @@ def test_get_write_target_tables_multi_target_and_script_local(
             "trino",
             {Table("sec")},
         ),
-        ("WITH c AS (SELECT 1) DELETE FROM c", "snowflake", {Table("c")}),
+        ("WITH c AS (SELECT 1) DELETE FROM c", "snowflake", {Table("C")}),
         (
             "DELETE FROM c WHERE id IN (WITH c AS (SELECT 1 id) SELECT id FROM c)",
             "mssql",

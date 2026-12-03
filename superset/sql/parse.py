@@ -2088,7 +2088,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 for target in targets
                 if target.db or self._table_key(target) not in cte_keys
             ]
-        return {_node_to_table(target) for target in targets}
+        # Resolve each target's identifiers the way the dialect does, mirroring
+        # ``_table_key``: the per-table check matches dataset names exactly, so
+        # an unquoted name the engine folds (e.g. PostgreSQL lower-casing
+        # ``SECRET`` to ``secret``, Snowflake upper-casing it) must be folded
+        # here too, or the lookup would miss the registered dataset.
+        dialect: Any = self._dialect
+        return {
+            _node_to_table(normalize_identifiers(target.copy(), dialect=dialect))
+            for target in targets
+        }
 
     def get_created_table_keys(
         self,
@@ -4722,7 +4731,7 @@ def _update_target_nodes(
         UPDATE LOW_PRIORITY t SET a = 1                     -- ``t`` (MySQL)
         UPDATE t1 JOIN t2 ON ... SET t2.a = 1               -- ``t2`` (MySQL)
         UPDATE t1 a JOIN t2 b ON ... SET b.c = 1, a.d = 2   -- ``t1`` and ``t2``
-        UPDATE t1 a JOIN t2 b ON ... SET c = 1              -- none
+        UPDATE t1 a JOIN t2 b ON ... SET c = 1              -- ``t1`` and ``t2``
         UPDATE t1 JOIN (SELECT ...) d ON ... SET c = 1      -- ``t1`` (MySQL)
         UPDATE a SET c = 1 FROM t1 a JOIN t2 b ON ...       -- ``t1`` (T-SQL)
 
@@ -4737,9 +4746,10 @@ def _update_target_nodes(
     alias; a table that is only joined to is a read source. An unqualified
     ``SET`` column resolves to whichever joined table has that column, which
     cannot be told from the statement alone when more than one table is
-    joined, so it is then attributed to no table. When exactly one of the
-    joined sources is a table (the others being derived tables), it is the
-    table an unqualified ``SET`` column belongs to.
+    joined, so every joined base table is treated as a target then (fail
+    closed) rather than leaving one unchecked. When exactly one of the joined
+    sources is a table (the others being derived tables), it is the table an
+    unqualified ``SET`` column belongs to.
     """
     sources = _joined_sources(statement.this)
     if len(sources) < 2:
@@ -4773,8 +4783,15 @@ def _update_target_nodes(
         ):
             nodes.append(node)
     tables = [source for source in sources if isinstance(source, exp.Table)]
-    if unqualified and len(tables) == 1 and tables[0] not in nodes:
-        nodes.append(tables[0])
+    if unqualified:
+        # An unqualified ``SET`` column could belong to any of the joined base
+        # tables, and which one cannot be told from the statement alone. Each
+        # is therefore treated as a write target, so none is left unchecked
+        # (fail closed); when exactly one source is a table, that is the one it
+        # resolves to anyway.
+        for table in tables:
+            if table not in nodes:
+                nodes.append(table)
     # A statement modifier read as a joined table (``UPDATE LOW_PRIORITY t1
     # JOIN ...``) is not a table; it still counts as a source above, so an
     # unqualified ``SET`` column stays unattributed.

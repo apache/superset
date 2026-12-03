@@ -6774,6 +6774,19 @@ def _write_target_scoping_sm_and_query(
         ("public", "percent"): (_PERCENT_PERM, False),
     }
 
+    # Snowflake resolves unquoted identifiers to upper case, so a dataset over
+    # an unquoted name is registered (reflected) in upper case; the other
+    # engines here keep the lower-case names as written. Datasets are matched
+    # exactly, as ``query_datasources_by_name`` does, so the target identifiers
+    # must be resolved to the dataset's case before the lookup.
+    if engine == "snowflake":
+        datasets = {
+            (schema.upper(), name.upper()): value
+            for (schema, name), value in datasets.items()
+        }
+        if default_schema:
+            default_schema = default_schema.upper()
+
     def fake_query_datasources_by_name(
         database: Any, table_name: str, schema: Any = None, catalog: Any = None
     ) -> list[Any]:
@@ -6946,18 +6959,20 @@ def test_write_target_access_outside_schema_access(
 
 
 @pytest.mark.parametrize("sql", ["DROP TABLE denied", "DELETE FROM denied"])
-def test_write_target_access_without_schema_left_alone(
+def test_write_target_access_without_schema_fails_closed(
     mocker: MockerFixture,
     app_context: None,
     sql: str,
 ) -> None:
     """
-    A write target whose schema cannot be resolved is not matched against
-    datasets, so the statement is handled as before.
+    A write target whose schema cannot be resolved cannot be pinned to a
+    specific dataset, so it is refused (fail closed) rather than allowed, as the
+    strict read-source check already does.
     """
     sm, query = _write_target_scoping_sm_and_query(mocker, sql, default_schema=None)
 
-    _authorize_execution(sm, query)
+    with pytest.raises(SupersetSecurityException):
+        _authorize_execution(sm, query)
 
 
 @pytest.mark.parametrize(
@@ -6999,13 +7014,15 @@ def test_write_target_access_owned_dataset(
     sql: str,
 ) -> None:
     """
-    The owner/editor of a registered physical dataset keeps writing to the
-    table behind it under strict scoping, without ``datasource_access`` or
-    ``schema_access``.
+    Editorship (ownership) of a registered physical dataset does not by itself
+    grant write access to the table behind it: like the strict read-source
+    path, the write or DDL target check refuses an owned dataset the user holds
+    no data-access grant on.
     """
     sm, query = _write_target_scoping_sm_and_query(mocker, sql)
 
-    _authorize_execution(sm, query)
+    with pytest.raises(SupersetSecurityException):
+        _authorize_execution(sm, query)
 
 
 @pytest.mark.parametrize(
@@ -7187,6 +7204,82 @@ def test_write_target_access_other_catalog_not_matched(
     )
 
     _authorize_execution(sm, query)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DROP TABLE DENIED",
+        "DROP TABLE PUBLIC.DENIED",
+        "TRUNCATE TABLE Denied",
+        "ALTER TABLE PUBLIC.DENIED ADD COLUMN c INT",
+    ],
+)
+def test_write_target_access_normalizes_target_identifiers(
+    mocker: MockerFixture,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    A write or DDL target is resolved the way the dialect does (here PostgreSQL
+    folding an unquoted name to lower case) before the dataset lookup, so a
+    target typed in another case than the registered dataset still matches it
+    and is refused. Without the fold, the differently cased name would miss the
+    dataset and the statement would fall through unchecked.
+    """
+    sm, query = _write_target_scoping_sm_and_query(mocker, sql, engine="postgresql")
+
+    with pytest.raises(SupersetSecurityException):
+        _authorize_execution(sm, query)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ALTER TABLE scratch_src RENAME TO denied; DROP TABLE denied",
+        "ALTER TABLE scratch_src RENAME TO DENIED; DROP TABLE DENIED",
+    ],
+)
+def test_write_target_access_rename_to_registered_name_still_checked(
+    mocker: MockerFixture,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    Renaming a table the script did not itself create to the name of a
+    registered dataset does not exempt a later DROP of that name: only objects
+    the script actually created are exempt, so the DROP target is still
+    resolved (after dialect folding) to the registered dataset and refused.
+    """
+    sm, query = _write_target_scoping_sm_and_query(mocker, sql, engine="postgresql")
+
+    with pytest.raises(SupersetSecurityException):
+        _authorize_execution(sm, query)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE public.granted, public.denied SET value = 1",
+        "UPDATE public.granted AS a JOIN public.denied AS b "
+        "ON a.id = b.id SET value = 1",
+    ],
+)
+def test_write_target_access_multi_table_update_unqualified_target_fails_closed(
+    mocker: MockerFixture,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    A MySQL multi-table UPDATE whose SET column is unqualified could write to
+    any joined base table, so each is a target; a registered ungranted one among
+    them is refused rather than left unchecked. These forms expose no read
+    source, so the write or DDL target check is the only thing that scopes them.
+    """
+    sm, query = _write_target_scoping_sm_and_query(mocker, sql, engine="mysql")
+
+    with pytest.raises(SupersetSecurityException):
+        _authorize_execution(sm, query)
 
 
 @pytest.mark.parametrize(
@@ -7485,8 +7578,6 @@ _NO_REGRESSION_CORPUS = [
     ("postgresql", "INSERT INTO public.unregistered_t VALUES (1)", None),
     ("postgresql", "DROP TABLE IF EXISTS public.unregistered_t", None),
     ("postgresql", "INSERT INTO schema_ok.events VALUES (1)", None),
-    ("postgresql", "DELETE FROM public.owned WHERE id = 1", None),
-    ("postgresql", "TRUNCATE public.owned", None),
     ("postgresql", "INSERT INTO public.vorders VALUES (1)", None),
     ("postgresql", "CREATE TABLE public.denied_new (LIKE public.granted)", None),
     ("postgresql", "CREATE INDEX idx ON public.granted (id)", None),
@@ -7757,26 +7848,19 @@ _NO_REGRESSION_CORPUS = [
         "SET G.value = 1",
         None,
     ),
-    # An unqualified SET column of a MySQL multi-table UPDATE is attributed to
-    # no table.
+    # An unqualified SET column of a MySQL multi-table UPDATE whose joined
+    # tables are all granted keeps working (each is a target now, and each is
+    # granted).
     (
         "mysql",
-        "UPDATE public.denied JOIN public.granted "
-        "ON public.denied.id = public.granted.id SET note = 'x'",
+        "UPDATE public.granted AS a JOIN public.granted AS b "
+        "ON a.id = b.id SET note = 'x'",
         None,
     ),
     # A T-SQL updatable CTE over a granted dataset.
     (
         "mssql",
         "WITH c AS (SELECT * FROM public.granted) UPDATE c SET value = 1",
-        None,
-    ),
-    # An unqualified SET column of a MySQL multi-table UPDATE over two tables
-    # is attributed to no table.
-    (
-        "mysql",
-        "UPDATE public.denied AS d, public.granted AS g SET value = 0 "
-        "WHERE d.id = g.id",
         None,
     ),
     # The only table of a MySQL multi-table UPDATE, granted.
@@ -8193,26 +8277,34 @@ def test_write_target_access_without_targets_returns_early(
     query.database.get_default_schema_for_query.assert_not_called()
 
 
-@pytest.mark.parametrize("hook_result", [True, False])
-def test_write_target_access_skipped_with_extension_hook(
+def test_write_target_access_honored_only_when_hook_authorizes(
     mocker: MockerFixture,
     app_context: None,
-    hook_result: bool,
 ) -> None:
     """
-    With the ``EXTRA_RAISE_FOR_ACCESS_BYPASS`` hook configured, the deployment
-    keeps its own semantics: the write or DDL target check is skipped, and the
-    hook is called once per authorization, by ``raise_for_access`` only.
+    A configured ``EXTRA_RAISE_FOR_ACCESS_BYPASS`` hook skips the write or DDL
+    target check only when it actually authorizes the access (as on the read
+    path). A hook that does not grant access leaves the check to run, so a
+    registered ungranted write target is still refused and the check cannot fail
+    open merely because a hook is configured.
     """
     sm, query = _write_target_scoping_sm_and_query(
         mocker, "INSERT INTO public.denied VALUES (1)"
     )
-    hook = MagicMock(return_value=hook_result)
-    mocker.patch.dict(current_app.config, {"EXTRA_RAISE_FOR_ACCESS_BYPASS": hook})
 
+    granting_hook = MagicMock(return_value=True)
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_RAISE_FOR_ACCESS_BYPASS": granting_hook}
+    )
     _authorize_execution(sm, query)
+    assert granting_hook.called
 
-    hook.assert_called_once()
+    denying_hook = MagicMock(return_value=False)
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_RAISE_FOR_ACCESS_BYPASS": denying_hook}
+    )
+    with pytest.raises(SupersetSecurityException):
+        _authorize_execution(sm, query)
 
 
 @pytest.mark.parametrize(
