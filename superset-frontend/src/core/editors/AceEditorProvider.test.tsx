@@ -35,7 +35,13 @@ const mockEventHandlers: Record<string, (() => void) | undefined> = {};
 
 // Captures the latest props passed to the mocked editor component so tests
 // can drive the onChange contract the way react-ace fires it.
-let mockEditorProps: Record<string, any> = {};
+type MockEditorProps = {
+  value?: string;
+  onChange?: (value: string) => void;
+  onBlur?: () => void;
+  onLoad?: () => void;
+};
+let mockEditorProps: MockEditorProps = {};
 
 const mockEditor = {
   focus: jest.fn(),
@@ -58,7 +64,7 @@ let mockOnLoadCallback: ((editor: typeof mockEditor) => void) | undefined;
 
 jest.mock('@superset-ui/core/components', () => ({
   __esModule: true,
-  FullSQLEditor: jest.fn((props: { onLoad?: () => void }) => {
+  FullSQLEditor: jest.fn((props: MockEditorProps) => {
     mockEditorProps = props;
     mockOnLoadCallback = props.onLoad;
     return <div data-test="sql-editor" />;
@@ -205,7 +211,7 @@ test('onChange emits once per task with the final value when the editor fires se
   const onChange = jest.fn();
   renderEditor({ onChange });
 
-  const editorOnChange = mockEditorProps.onChange as (v: string) => void;
+  const editorOnChange = mockEditorProps.onChange!;
   expect(editorOnChange).toBeDefined();
 
   editorOnChange('abcX');
@@ -215,13 +221,62 @@ test('onChange emits once per task with the final value when the editor fires se
 
   await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
   expect(onChange).toHaveBeenCalledWith('abcX\ndefX');
+
+  // The scheduling flag must reset after a flush, or every later keystroke
+  // would be buffered without ever reaching the consumer.
+  editorOnChange('abcXY\ndefXY');
+
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
+  expect(onChange).toHaveBeenLastCalledWith('abcXY\ndefXY');
+});
+
+test('a re-render before the flush keeps the controlled value on the pending edit', async () => {
+  // Backspace moves the cursor before it changes the document, so SQL Lab's
+  // cursor-position update can re-render the editor before the flush while
+  // the `value` prop still holds the previous SQL. Handing that stale value
+  // to react-ace would replace the edited document with it.
+  const onChange = jest.fn();
+  const { rerender } = renderEditor({ onChange, value: 'SELECT 12' });
+
+  mockEditorProps.onChange!('SELECT 1');
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <AceEditorProvider
+        {...defaultProps}
+        onChange={onChange}
+        value="SELECT 12"
+      />
+    </ThemeProvider>,
+  );
+
+  expect(onChange).not.toHaveBeenCalled();
+  expect(mockEditorProps.value).toBe('SELECT 1');
+
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith('SELECT 1'));
+});
+
+test('blur before the flush delivers the pending value to onChange and onBlur', async () => {
+  const onChange = jest.fn();
+  const onBlur = jest.fn();
+  renderEditor({ onChange, onBlur, value: 'SELECT 1' });
+
+  mockEditorProps.onChange!('SELECT 12');
+  mockEditorProps.onBlur!();
+
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledWith('SELECT 12');
+  expect(onBlur).toHaveBeenCalledWith('SELECT 12');
+
+  // The microtask queued by the change finds nothing left to deliver.
+  await Promise.resolve();
+  expect(onChange).toHaveBeenCalledTimes(1);
 });
 
 test('a pending value is delivered when the editor unmounts mid-keystroke', async () => {
   const onChange = jest.fn();
   const { unmount } = renderEditor({ onChange });
 
-  const editorOnChange = mockEditorProps.onChange as (v: string) => void;
+  const editorOnChange = mockEditorProps.onChange!;
   editorOnChange('abcX');
 
   unmount();

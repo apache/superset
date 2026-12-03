@@ -412,12 +412,24 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
       [hotkeys, handle, onReady],
     );
 
-    // Handle blur
+    // Handle blur. A keystroke still buffered for the microtask flush is newer
+    // than the `value` prop, so deliver it first and hand onBlur that value.
     const handleBlur = useCallback(() => {
+      const latestValue = pendingValueRef.current ?? value;
+      flushPendingValue();
       if (onBlur) {
-        onBlur(value);
+        onBlur(latestValue);
       }
-    }, [onBlur, value]);
+    }, [flushPendingValue, onBlur, value]);
+
+    // Some edits move the cursor before changing the document (Backspace
+    // selects left, then removes), so a consumer re-render driven by the
+    // cursor event can land before the flush with a `value` prop that lacks
+    // the edit. Passing that stale value would make react-ace replace the
+    // document with it, then replace it again once the flush arrives, adding
+    // whole-document changes to the undo stack. While a value is buffered it
+    // is the editor's own latest document, so keep the controlled value on it.
+    const editorValue = pendingValueRef.current ?? value;
 
     // Get the appropriate editor component
     const EditorComponent = getEditorComponent(language);
@@ -433,7 +445,7 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
         ref={aceEditorRef as Ref<never>}
         name={id}
         mode={language}
-        value={value}
+        value={editorValue}
         onChange={handleChange}
         onBlur={handleBlur}
         onLoad={onEditorLoad}
