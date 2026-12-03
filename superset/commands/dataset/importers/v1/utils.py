@@ -187,8 +187,9 @@ def validate_data_uri(data_uri: str) -> None:
     Validate that the data URI is permitted for dataset import.
 
     Local ``file://`` URIs are allowed only when the path is confined to the
-    bundled examples folder.  All other URIs must match a pattern in
-    ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve to a publicly-routable host.
+    bundled examples folder.  All remote URIs must use the ``http`` or ``https``
+    scheme, match a pattern in ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve
+    to a publicly-routable host.
 
     :param data_uri: the URI to validate
     :raises DatasetForbiddenDataURI: if the URI is not permitted
@@ -214,6 +215,15 @@ def validate_data_uri(data_uri: str) -> None:
         if not real_path.startswith(examples_folder + os.sep):
             raise DatasetForbiddenDataURI()
         return
+
+    # Remote data is fetched through urllib's http/https openers, which are the
+    # only schemes wired with the connected-peer check in ``load_data``. Keep
+    # the accepted schemes aligned with that handling by constraining remote
+    # fetches to ``http`` and ``https``; any other scheme (ftp, ftps, data,
+    # gopher, ...) would otherwise fall through to a stock urllib handler that
+    # the peer check does not cover.
+    if parsed.scheme not in ("http", "https"):
+        raise DatasetForbiddenDataURI()
 
     allowed_urls = app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"]
     for allowed_url in allowed_urls:
