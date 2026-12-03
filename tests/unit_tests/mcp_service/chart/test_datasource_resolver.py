@@ -721,8 +721,14 @@ _BUBBLE: dict[str, Any] = {
         {**_TABLE, "timeseries_limit_metric": "orders"},
         {**_PIVOT, "series_limit_metric": "orders"},
         {**_BUBBLE, "orderby": "orders"},
+        {
+            **_TABLE,
+            "timeseries_limit_metric": "orders",
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+        },
     ],
-    ids=["series-limit", "timeseries-limit", "table", "pivot", "bubble"],
+    ids=["series-limit", "timeseries-limit", "table", "pivot", "bubble", "paged-pct"],
 )
 def test_off_chart_sort_metric_is_refused(form_data: dict[str, Any]) -> None:
     """A sort the frontend query sends as ``orderby`` must be a chart metric."""
