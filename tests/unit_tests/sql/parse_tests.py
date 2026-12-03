@@ -10143,6 +10143,100 @@ def test_get_write_target_tables_default_schema(
 
 
 @pytest.mark.parametrize(
+    "sql, expected",
+    [
+        # An unqualified rename keeps a temporary object in its own namespace,
+        # so the schema-qualified permanent table of that name is checked.
+        (
+            "CREATE TEMP TABLE x (a INT); ALTER TABLE x RENAME TO secret; "
+            "DROP TABLE s.secret",
+            {Table("secret", "s")},
+        ),
+        (
+            "CREATE TEMP TABLE x (a INT); ALTER TABLE x RENAME TO secret; "
+            "DROP TABLE secret",
+            set(),
+        ),
+        (
+            "CREATE TABLE x (a INT); ALTER TABLE x RENAME TO secret; "
+            "DROP TABLE s.secret",
+            set(),
+        ),
+        # Statements that may discard script objects or change how names
+        # resolve end the script-local exemption.
+        (
+            "CREATE TEMP TABLE secret (a INT); DISCARD TEMP; DROP TABLE secret",
+            {Table("secret")},
+        ),
+        (
+            "BEGIN; CREATE TABLE secret (a INT); ROLLBACK; DROP TABLE secret",
+            {Table("secret")},
+        ),
+        (
+            "CREATE TABLE secret (a INT); ROLLBACK TO SAVEPOINT p; DELETE FROM secret",
+            {Table("secret")},
+        ),
+        (
+            "CREATE TABLE secret (a INT); SET search_path TO other; DROP TABLE secret",
+            {Table("secret")},
+        ),
+        (
+            "CREATE TABLE secret (a INT); "
+            "SELECT set_config('search_path', 'other', false); DROP TABLE secret",
+            {Table("secret")},
+        ),
+        (
+            "CREATE TABLE secret (a INT); INSERT INTO secret VALUES (1); "
+            "TRUNCATE secret; DROP TABLE secret",
+            set(),
+        ),
+    ],
+)
+def test_get_write_target_tables_script_objects_reset(
+    sql: str,
+    expected: set[Table],
+) -> None:
+    """
+    Check that a rename does not exempt an existing table of the new name, and
+    that statements which may discard the script's objects reset the exemption.
+    """
+    assert (
+        SQLScript(sql, "postgresql").get_write_target_tables(default_schema="s")
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        # MySQL moves a table renamed to an unqualified name into the default
+        # database, so the old schema's table of that name is still checked.
+        (
+            "CREATE TABLE other.x (a INT); ALTER TABLE other.x RENAME TO secret; "
+            "DROP TABLE other.secret",
+            {Table("secret", "other")},
+        ),
+        (
+            "CREATE TABLE x (a INT); ALTER TABLE x RENAME TO secret; "
+            "DROP TABLE s.secret",
+            set(),
+        ),
+    ],
+)
+def test_get_write_target_tables_rename_to_unqualified_name(
+    sql: str,
+    expected: set[Table],
+) -> None:
+    """
+    Check that an unqualified rename target only exempts the keys every engine
+    agrees the renamed object ends up under.
+    """
+    assert (
+        SQLScript(sql, "mysql").get_write_target_tables(default_schema="s") == expected
+    )
+
+
+@pytest.mark.parametrize(
     "sql, engine, default_schema, expected",
     [
         # The default schema is an exact, already-resolved name.

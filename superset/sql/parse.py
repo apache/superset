@@ -844,6 +844,19 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         return set()
 
+    def keeps_script_objects(self) -> bool:
+        """
+        Return whether the objects created earlier in the script are still
+        known to be the ones their names refer to after this statement.
+
+        A statement that may discard them (``ROLLBACK``, ``DISCARD TEMP``,
+        ``COMMIT`` of an ``ON COMMIT DROP`` table) or change how a name
+        resolves (``USE``, ``SET search_path``, schema DDL) ends that, so a
+        later reference to the same name is checked again. Defaults to
+        ``False``, which only ever checks more references.
+        """
+        return False
+
     def format(self, comments: bool = True) -> str:
         """
         Format the statement, optionally ommitting comments.
@@ -2138,16 +2151,40 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 new = action.this if isinstance(action, exp.AlterRename) else None
                 if not matched or not isinstance(new, exp.Table) or not new.name:
                     continue
-                keys |= self._keys(new, defaults)
-                # An unqualified new name stays in the renamed object's schema
-                # (or moves to the default one, depending on the engine).
-                if not new.db:
-                    name = self._table_key(new)[0]
-                    keys.update(
-                        (name, schema, catalog) for _, schema, catalog in matched
-                    )
+                if new.db:
+                    keys |= self._keys(new, defaults)
+                    continue
+                # Engines disagree on where an unqualified new name lands (the
+                # renamed object's schema, or the default one), so only the
+                # keys both readings agree on are kept: an unqualified
+                # temporary object's own key, or a key in the default schema.
+                name = self._table_key(new)[0]
+                default_keys = self._keys(new, defaults)
+                keys.update(
+                    key
+                    for _, schema, catalog in matched
+                    if (key := (name, schema, catalog))[1] is None
+                    or key in default_keys
+                )
             return keys
         return set()
+
+    def keeps_script_objects(self) -> bool:
+        """
+        See :meth:`BaseSQLStatement.keeps_script_objects`. Kept by queries, DML,
+        ``TRUNCATE`` and table, view or index DDL only, and not when they call
+        a function sqlglot does not model (e.g. PostgreSQL ``set_config``), which
+        may change name resolution as a side effect.
+        """
+        statement = self._parsed
+        if statement.find(exp.Anonymous):
+            return False
+        if isinstance(statement, (exp.Create, exp.Drop, exp.Alter)):
+            return _ddl_kind(statement) in {"TABLE", "VIEW", "INDEX"}
+        return isinstance(
+            statement,
+            (exp.Query, exp.TruncateTable, *_DATA_MODIFYING_STATEMENTS),
+        )
 
     def get_removed_table_keys(
         self,
@@ -4011,7 +4048,9 @@ class SQLScript:
         ...; DROP TABLE t``, ``SELECT ... INTO t ...; UPDATE t ...``, or
         ``CREATE TABLE s.t ...; INSERT INTO t ...`` when ``s`` is the default
         schema) refers to that new object and is not returned; renaming it
-        carries this over to the new name. Dropping it ends this, so a later
+        carries this over to the new name. Dropping it, or a statement that may
+        discard it or change name resolution (see
+        :meth:`BaseSQLStatement.keeps_script_objects`), ends this, so a later
         reference to the same name is returned again.
 
         :param default_schema: The schema an unqualified name resolves to
@@ -4025,6 +4064,8 @@ class SQLScript:
             added = statement.get_created_table_keys(created, defaults)
             created -= statement.get_removed_table_keys(defaults)
             created |= added
+            if not statement.keeps_script_objects():
+                created.clear()
         return targets
 
     def get_settings(self) -> dict[str, str | bool]:
