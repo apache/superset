@@ -72,17 +72,21 @@ beforeEach(() => {
     { result: ['public'] },
     { name: 'schemas' },
   );
-  fetchMock.get('glob:*/api/v1/database/1/tables/*', call => {
-    const query = new URL(call.url, 'http://localhost').searchParams.get('q');
-    const { catalog_name: catalog } = rison.decode(query ?? '()') as {
-      catalog_name?: string;
-    };
-    const tableName = catalog === 'archive' ? 'archived_orders' : 'orders';
-    return {
-      result: [{ label: tableName, value: tableName, type: 'table' }],
-      count: 1,
-    };
-  });
+  fetchMock.get(
+    'glob:*/api/v1/database/1/tables/*',
+    call => {
+      const query = new URL(call.url, 'http://localhost').searchParams.get('q');
+      const { catalog_name: catalog } = rison.decode(query ?? '()') as {
+        catalog_name?: string;
+      };
+      const tableName = catalog === 'archive' ? 'archived_orders' : 'orders';
+      return {
+        result: [{ label: tableName, value: tableName, type: 'table' }],
+        count: 1,
+      };
+    },
+    { name: 'tables' },
+  );
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', {
     name: 'orders',
     columns: [{ name: 'order_id', type: 'INTEGER' }],
@@ -322,13 +326,14 @@ test('shows per-table dataset status and disables bulk creation when all selecte
     { result: ['public', 'sales'] },
     { name: 'schemas' },
   );
+  fetchMock.removeRoutes({ names: ['tables'] });
   fetchMock.get(
     'glob:*/api/v1/database/1/tables/*',
     {
       result: [{ label: 'orders', value: 'orders', type: 'table' }],
       count: 1,
     },
-    { overwriteRoutes: true },
+    { name: 'tables' },
   );
   fetchMock.removeRoutes({ names: ['datasets'] });
   fetchMock.get(
