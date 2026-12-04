@@ -1,0 +1,135 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Versions of updated rows match the row, and writers lock before ordering.
+
+The two-connection behaviour is proven on PostgreSQL in
+tests/integration_tests/versioning/concurrent_save_tests.py. These tests pin
+the pieces that run on SQLite: the version copies the written row rather than
+the session's object, the lock is taken before the history transaction, and
+the lock statement's dialect rendering.
+"""
+
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.orm import Session
+from sqlalchemy_continuum import version_class
+
+from superset.app import SupersetApp
+from superset.models.slice import Slice
+from superset.versioning.unit_of_work import lock_statement
+
+pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
+    "app", [{"SQLALCHEMY_DATABASE_URI": "sqlite://"}], indirect=True
+)
+
+
+def _chart(session: Session) -> Slice:
+    chart: Slice = Slice(slice_name="original", viz_type="table", params="{}")
+    session.add(chart)
+    session.commit()
+    return chart
+
+
+def test_update_version_copies_the_written_row(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """A column changed behind the session's back is in the new version."""
+    chart: Slice = _chart(capture_session)
+    # Another writer's committed change, invisible to the loaded object.
+    capture_session.connection().execute(
+        sa.update(Slice.__table__)
+        .where(Slice.__table__.c.id == chart.id)
+        .values(slice_name="renamed elsewhere")
+    )
+    chart.description = "described here"
+    capture_session.commit()
+
+    latest: Any = (
+        capture_session.query(version_class(Slice))
+        .filter_by(id=chart.id)
+        .order_by(version_class(Slice).transaction_id.desc())
+        .first()
+    )
+    assert latest.slice_name == "renamed elsewhere"
+    assert latest.description == "described here"
+
+
+def test_insert_version_keeps_the_object_values(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """New rows are versioned from the object, as before."""
+    chart: Slice = _chart(capture_session)
+    first: Any = (
+        capture_session.query(version_class(Slice)).filter_by(id=chart.id).one()
+    )
+    assert first.slice_name == "original"
+
+
+def test_rows_are_locked_before_the_history_transaction(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """The lock query runs before Continuum inserts the transaction row."""
+    chart: Slice = _chart(capture_session)
+    statements: list[str] = []
+
+    def record(
+        conn: Any, cursor: Any, statement: str, *args: Any, **kwargs: Any
+    ) -> None:
+        statements.append(" ".join(statement.split()).lower())
+
+    engine: Any = capture_session.get_bind()
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        chart.description = "locked first"
+        capture_session.commit()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+    lock: int = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("select slices.id from slices where slices.id in")
+    )
+    transaction: int = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("insert into version_transaction")
+    )
+    assert lock < transaction
+
+
+@pytest.mark.parametrize(
+    ("dialect", "clause"),
+    [
+        (postgresql.dialect(), "FOR NO KEY UPDATE"),
+        (mysql.dialect(), "FOR UPDATE"),
+        (sqlite.dialect(), None),
+    ],
+    ids=["postgresql", "mysql", "sqlite"],
+)
+def test_lock_statement_rendering(app: SupersetApp, dialect: Any, clause: Any) -> None:
+    sql: str = str(
+        lock_statement(sa.inspect(Slice), [(2,), (1,)]).compile(dialect=dialect)
+    )
+    assert "ORDER BY slices.id" in sql
+    if clause is None:
+        assert "FOR " not in sql
+    else:
+        assert sql.rstrip().endswith(clause)

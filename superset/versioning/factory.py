@@ -31,6 +31,7 @@ from sqlalchemy_continuum.utils import versioned_column_properties
 
 from superset.utils import json
 from superset.versioning.diff import DASHBOARD_JSON_METADATA_AUDIT_KEYS
+from superset.versioning.written_row import written_row
 
 logger = logging.getLogger(__name__)
 
@@ -310,11 +311,14 @@ class SkipUnmodifiedPlugin(Plugin):
         row = session.connection().execute(select_stmt).first()
         if row is None:
             return False  # no previous version → let Continuum create one
+        # Compare with the row as written, which may hold a concurrent change
+        # to a column this session did not touch.
+        written: dict[str, Any] | None = written_row(target, session.connection())
+        if written is None:
+            return False
 
         for col_name, prev_value in zip(col_keys, row, strict=False):
-            post = _normalize_for_compare(
-                target, col_name, getattr(target, col_name, None)
-            )
+            post = _normalize_for_compare(target, col_name, written.get(col_name))
             pre = _normalize_for_compare(target, col_name, prev_value)
             if post != pre:
                 return False
