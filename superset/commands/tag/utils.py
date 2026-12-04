@@ -42,21 +42,33 @@ def to_object_model(
     *,
     skip_visibility_filter: bool = False,
 ) -> Optional[Union[Dashboard, SavedQuery, Slice, Any]]:
-    filters: dict[str, bool] = {
-        "skip_base_filter": skip_base_filter,
-        "skip_visibility_filter": skip_visibility_filter,
-    }
     if ObjectType.dashboard == object_type:
-        return DashboardDAO.find_by_id(object_id, **filters)
+        return DashboardDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     if ObjectType.query == object_type:
-        return SavedQueryDAO.find_by_id(object_id, **filters)
+        return SavedQueryDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     if ObjectType.chart == object_type:
-        return ChartDAO.find_by_id(object_id, **filters)
+        return ChartDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     if ObjectType.dataset == object_type:
         # Imported lazily to avoid a circular import via superset.views.base
         from superset.daos.dataset import DatasetDAO
 
-        return DatasetDAO.find_by_id(object_id, **filters)
+        return DatasetDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     return None
 
 
