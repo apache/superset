@@ -81,6 +81,25 @@ def test_dashboard_dataset_non_guest_keeps_fields(mocker: MockerFixture) -> None
     assert "database" in result
 
 
+@pytest.mark.parametrize("title", ["   ", "\t\n", "\u00a0"])
+def test_dashboard_schema_rejects_whitespace_only_title(title: str) -> None:
+    """Reject titles that bypass the untitled-dashboard fallback."""
+    with pytest.raises(ValidationError) as exc_info:
+        DashboardPostSchema().load({"dashboard_title": title})
+
+    assert exc_info.value.messages == {
+        "dashboard_title": ["Name cannot consist of whitespace only."]
+    }
+
+
+@pytest.mark.parametrize("title", [None, "", "  Sales  dashboard\t"])
+def test_dashboard_schema_preserves_supported_title(title: str | None) -> None:
+    """Allow untitled dashboards and preserve whitespace in valid titles."""
+    assert DashboardPostSchema().load({"dashboard_title": title}) == {
+        "dashboard_title": title
+    }
+
+
 def test_dashboard_external_url_accepts_https() -> None:
     """A valid https external_url is accepted."""
     schema = DashboardPostSchema()
