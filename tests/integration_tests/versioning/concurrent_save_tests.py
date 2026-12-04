@@ -43,6 +43,7 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.subjects.utils import get_user_subject
 from superset.utils.core import override_user
+from superset.versioning.changes.table import version_changes_table
 from superset.versioning.unit_of_work import VersionOrderConflictError
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.test_app import app
@@ -335,6 +336,20 @@ class TestConcurrentSaveVersions(SupersetTestCase):
         latest: dict[str, Any] = versions[-1]
         assert latest["slice_name"] == "Second editor"
         assert latest["description"] == "First editor"
+        # The waiting save's change records name only its own edit; its object
+        # still held the old description, which it never changed.
+        with db.engine.connect() as connection:
+            paths: list[Any] = list(
+                connection.execute(
+                    sa.select(version_changes_table.c.path).where(
+                        version_changes_table.c.transaction_id
+                        == latest["transaction_id"],
+                        version_changes_table.c.entity_id == self.chart_id,
+                        version_changes_table.c.kind != "__meta__",
+                    )
+                ).scalars()
+            )
+        assert paths == [["slice_name"]]
         first: dict[str, Any] = next(
             v
             for v in versions

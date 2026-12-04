@@ -33,12 +33,31 @@ from sqlalchemy_continuum import version_class
 
 from superset.app import SupersetApp
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.versioning.changes.table import version_changes_table
 from superset.versioning.unit_of_work import _table_rank, lock_statement
 
 pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
     "app", [{"SQLALCHEMY_DATABASE_URI": "sqlite://"}], indirect=True
 )
+
+
+def _field_changes(session: Session, transaction_id: int) -> list[dict[str, Any]]:
+    """Return a transaction's change records, without its headline record."""
+    return [
+        dict(row)
+        for row in session.connection()
+        .execute(
+            sa.select(version_changes_table)
+            .where(
+                version_changes_table.c.transaction_id == transaction_id,
+                version_changes_table.c.kind != "__meta__",
+            )
+            .order_by(version_changes_table.c.sequence)
+        )
+        .mappings()
+    ]
 
 
 def _chart(session: Session) -> Slice:
@@ -70,6 +89,70 @@ def test_update_version_copies_the_written_row(
     )
     assert latest.slice_name == "renamed elsewhere"
     assert latest.description == "described here"
+
+
+def test_change_records_diff_the_written_row(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """Change records name only this save's edit, not the other writer's.
+
+    A save that waited on another writer's lock reads its "before" state after
+    that writer committed, so the "after" state must also be the row as
+    written. Diffing against the session's stale object would record a
+    rename back to the old name that this save never made.
+    """
+    chart: Slice = _chart(capture_session)
+    _ = chart.slice_name
+    capture_session.connection().execute(
+        sa.update(Slice.__table__)
+        .where(Slice.__table__.c.id == chart.id)
+        .values(slice_name="renamed elsewhere")
+    )
+    chart.description = "described here"
+    capture_session.commit()
+
+    latest: Any = (
+        capture_session.query(version_class(Slice))
+        .filter_by(id=chart.id)
+        .order_by(version_class(Slice).transaction_id.desc())
+        .first()
+    )
+    changes: list[dict[str, Any]] = _field_changes(
+        capture_session, latest.transaction_id
+    )
+    assert [change["path"] for change in changes] == [["description"]]
+    assert changes[0]["from_value"] is None
+    assert changes[0]["to_value"] == "described here"
+
+
+def test_change_records_match_columns_whose_attribute_is_renamed(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """An unchanged column mapped under another attribute name is not reported.
+
+    ``SqlaTable.cache_timeout`` is stored under the ``_cache_timeout``
+    attribute; both sides of the diff must use the column name.
+    """
+    dataset: SqlaTable = SqlaTable(
+        table_name="cached",
+        cache_timeout=60,
+        database=Database(database_name="private", sqlalchemy_uri="sqlite://"),
+    )
+    capture_session.add(dataset)
+    capture_session.commit()
+    dataset.description = "described here"
+    capture_session.commit()
+
+    latest: Any = (
+        capture_session.query(version_class(SqlaTable))
+        .filter_by(id=dataset.id)
+        .order_by(version_class(SqlaTable).transaction_id.desc())
+        .first()
+    )
+    changes: list[dict[str, Any]] = _field_changes(
+        capture_session, latest.transaction_id
+    )
+    assert [change["path"] for change in changes] == [["description"]]
 
 
 def test_insert_version_keeps_the_object_values(
