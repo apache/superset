@@ -8,11 +8,17 @@ name: "Wiki Labeler Trigger"
 #
 # On `pull_request` GitHub runs the PR's own copy of this file, so nothing
 # here is trusted: the run only carries the event in its name, and
-# wiki-labeler.yml checks the PR number against the commit it ran for.
+# wiki-labeler.yml finds the PR from the commit and repository GitHub records
+# for the run, not from that name.
 # This is not tamper-proof. `check-hold-label` is required by name only, so
 # a PR that edits this file or adds its own `check-hold-label` job can still
 # get past the gate, the same as with the earlier workflow-file gate.
 # Reviewers should treat changes to this file like changes to the gate.
+#
+# A hold label added to a PR only blocks it once wiki-labeler.yml starts and
+# writes `pending`. While Actions is backlogged, a commit that already has a
+# green check-hold-label keeps it until then, so check the status, not just
+# the label, before relying on a fresh hold.
 
 on:
   pull_request:

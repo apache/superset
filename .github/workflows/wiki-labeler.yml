@@ -20,9 +20,11 @@ name: "Wiki Labeler"
 #   the labelers there would put back a `hold:audit-*` label a reviewer just
 #   removed.
 # "Already labeled" means the commit's latest `check-hold-label` status
-# starts with "Wiki labels applied", which only the hold step writes, and
-# only after the wiki path labels were applied on that commit (or, in a
-# status-only pass, after an earlier pass did). Every other status this
+# starts with "Wiki labels applied to #<this PR>,", which only the hold step
+# writes, and only after the wiki path labels were applied to that PR on that
+# commit (or, in a status-only pass, after an earlier pass did). The PR number
+# is part of the marker because statuses belong to the commit: another PR on
+# the same commit never counts as this PR's labeling pass. Every other status this
 # workflow writes (pending, a failed PR lookup, a failed labeling pass, the
 # backfill) leaves that prefix out, so the next event on the commit gets a
 # full pass. The event name in the trigger's run name only picks between
@@ -30,8 +32,8 @@ name: "Wiki Labeler"
 
 on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for a writable
   # token on fork PRs; this never checks out or runs PR code, reads the PR
-  # only through the API, trusts the PR number only once its head matches
-  # the triggering commit, and interpolates nothing into a shell `run:`
+  # only through the API, finds the PR from the run's head commit and
+  # repository (set by GitHub), and interpolates nothing into a shell `run:`
   workflow_run:
     workflows: ["Wiki Labeler Trigger"]
     types: [completed]
@@ -145,7 +147,7 @@ jobs:
               const last = combined.statuses.find(status => status.context === 'check-hold-label');
               const labeled = last
                 && ['success', 'failure'].includes(last.state)
-                && last.description?.startsWith('Wiki labels applied');
+                && last.description?.startsWith(`Wiki labels applied to #${pr.number},`);
               if (labeled) mode = 'status';
             } catch (error) {
               await failClosed('Not evaluated: could not read the hold status; re-run the Wiki Labeler', error);
@@ -248,7 +250,8 @@ jobs:
     # branch checkout above. These never gate a merge, so a failure here
     # only warns.
     - name: Apply the repository path labels
-      if: steps.pr.outputs.mode == 'full'
+      # Runs even if the wiki couldn't be read: these labels don't depend on it.
+      if: ${{ !cancelled() && steps.pr.outputs.mode == 'full' }}
       continue-on-error: true
       uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
       with:
@@ -309,17 +312,17 @@ jobs:
                 }
               }
             }
-            // Only this step writes "Wiki labels applied", and only once
+            // Only this step writes "Wiki labels applied to #N,", and only once
             // the wiki path labels are on the commit: the "Find the pull
             // request" step keys the status-only pass on that prefix.
             let state = 'success';
-            let description = 'Wiki labels applied, no hold label';
+            let description = `Wiki labels applied to #${number}, no hold label`;
             if (process.env.LABELED !== 'yes') {
               state = 'failure';
               description = 'Not evaluated: the wiki hold labels were not applied; re-run the Wiki Labeler';
             } else if (held.length) {
               state = 'failure';
-              description = `Wiki labels applied, hold label present (${held.join(', ')}), merge is blocked`;
+              description = `Wiki labels applied to #${number}, hold label present (${held.join(', ')}), merge is blocked`;
             }
             await setStatus(state, description);
             // An ordinary hold is carried by check-hold-label; failing this
