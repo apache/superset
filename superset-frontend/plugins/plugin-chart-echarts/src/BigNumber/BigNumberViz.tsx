@@ -230,6 +230,7 @@ function BigNumberVis({
       secondaryMetric,
       width,
       colorThresholdFormatters,
+      colorThresholdValues,
       onContextMenu,
     } = props;
     let text: string;
@@ -246,15 +247,24 @@ function BigNumberVis({
       Array.isArray(colorThresholdFormatters) &&
       colorThresholdFormatters.length > 0;
 
-    let numberColor;
+    let numberColor: string | undefined = theme.colorText;
     if (hasThresholdColorFormatter) {
       colorThresholdFormatters!.forEach(formatter => {
-        if (typeof bigNumber === 'number' && !isNaN(bigNumber)) {
-          numberColor = formatter.getColorFromValue(bigNumber);
+        const value =
+          colorThresholdValues !== undefined
+            ? formatter.column
+              ? (colorThresholdValues[formatter.column] ?? null)
+              : null
+            : typeof bigNumber === 'number' && !Number.isNaN(bigNumber)
+              ? bigNumber
+              : null;
+        if (typeof value === 'number' && !Number.isNaN(value)) {
+          const color = formatter.getColorFromValue(value);
+          if (color !== undefined) {
+            numberColor = color;
+          }
         }
       });
-    } else {
-      numberColor = theme.colorText;
     }
 
     const container = createTemporaryContainer();

@@ -120,5 +120,6 @@ export type BigNumberVizProps = {
   formData?: BigNumberWithTrendlineFormData;
   refs: Refs;
   colorThresholdFormatters?: ColorFormatters;
+  colorThresholdValues?: Record<string, number | null>;
   headerAlignment?: HeaderAlignment;
 };

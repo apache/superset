@@ -17,8 +17,11 @@
  * under the License.
  */
 import {
+  Comparator,
+  ConditionalFormattingConfig,
   CustomControlItem,
   ControlPanelsContainerProps,
+  ControlPanelState,
 } from '@superset-ui/chart-controls';
 import { DatasourceType, Metric, VizType } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -31,6 +34,7 @@ import buildQuery from '../../../src/BigNumber/BigNumberTotal/buildQuery';
 import controlPanel from '../../../src/BigNumber/BigNumberTotal/controlPanel';
 import transformProps from '../../../src/BigNumber/BigNumberTotal/transformProps';
 import BigNumberVis from '../../../src/BigNumber/BigNumberViz';
+import { COMPLIANCE_RATIO_COLUMN } from '../../../src/BigNumber/constants';
 import {
   BigNumberDatum,
   BigNumberTotalChartDataResponseResult,
@@ -145,6 +149,21 @@ function withMockedSvgGetBBox(fn: () => void) {
   }
 }
 
+function findChartOptionControl(name: string): CustomControlItem | undefined {
+  const chartOptionsSection = controlPanel.controlPanelSections.find(
+    section => section && section.label === 'Chart Options',
+  );
+  return chartOptionsSection?.controlSetRows
+    .flat()
+    .find(
+      (item): item is CustomControlItem =>
+        typeof item === 'object' &&
+        item !== null &&
+        'name' in item &&
+        item.name === name,
+    );
+}
+
 describe('BigNumberTotal buildQuery', () => {
   test('emits a single scalar query with only primary metric when secondary_metric is unset', () => {
     const queryContext = buildQuery({
@@ -204,20 +223,9 @@ describe('BigNumberTotal controlPanel', () => {
   });
 
   test('exposes secondary_metric_separator in Chart Options with progressive disclosure', () => {
-    const chartOptionsSection = controlPanel.controlPanelSections.find(
-      section => section && section.label === 'Chart Options',
+    const separatorControl = findChartOptionControl(
+      'secondary_metric_separator',
     );
-    expect(chartOptionsSection).toBeDefined();
-
-    const separatorControl = chartOptionsSection!.controlSetRows
-      .flat()
-      .find(
-        (item): item is CustomControlItem =>
-          typeof item === 'object' &&
-          item !== null &&
-          'name' in item &&
-          item.name === 'secondary_metric_separator',
-      );
 
     expect(separatorControl).toBeDefined();
     const { config } = separatorControl!;
@@ -242,6 +250,125 @@ describe('BigNumberTotal controlPanel', () => {
     expect(checkVisibility('')).toBe(false);
     expect(checkVisibility('total')).toBe(true);
     expect(checkVisibility({ label: 'SUM(total)' })).toBe(true);
+  });
+
+  test('injects __ratio__ option, plain-object verboseMap, and removeIrrelevantConditions when secondary_metric is set', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+
+    expect(cfControl).toBeDefined();
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const exploreWithVerboseMap = {
+      controls: { secondary_metric: { value: 'total' } },
+      datasource: {
+        verbose_map: { completed: 'Completed', total: 'Total' },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: ['completed', 'total'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mappedSuccess = mapStateToProps(
+      exploreWithVerboseMap,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(mappedSuccess.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+      {
+        value: 'total',
+        label: 'Total',
+        dataType: GenericDataType.Numeric,
+      },
+      {
+        value: '__ratio__',
+        label: 'Ratio (%)',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mappedSuccess.verboseMap).toEqual({
+      completed: 'Completed',
+      total: 'Total',
+      __ratio__: 'Ratio (%)',
+    });
+    expect(mappedSuccess.removeIrrelevantConditions).toBe(true);
+
+    const loadingChart = { ...successChart, chartStatus: 'loading' };
+    const mappedLoading = mapStateToProps(
+      exploreWithVerboseMap,
+      {} as never,
+      loadingChart as never,
+    );
+    expect(mappedLoading.removeIrrelevantConditions).toBe(false);
+
+    const exploreWithArrayColumns = {
+      controls: { secondary_metric: { value: 'total' } },
+      datasource: {
+        columns: [{ column_name: 'completed' }, { column_name: 'total' }],
+      },
+    } as unknown as ControlPanelState;
+
+    const mappedArrayFallback = mapStateToProps(
+      exploreWithArrayColumns,
+      {} as never,
+      successChart as never,
+    );
+    expect(Array.isArray(mappedArrayFallback.verboseMap)).toBe(false);
+    expect(mappedArrayFallback.verboseMap).toEqual({
+      __ratio__: 'Ratio (%)',
+    });
+    expect(Object.keys(mappedArrayFallback.verboseMap)).toEqual(['__ratio__']);
+  });
+
+  test('omits __ratio__ from columnOptions and verboseMap when secondary_metric is unset', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+    const exploreWithoutSecondary = {
+      controls: { secondary_metric: { value: null } },
+      datasource: {
+        verbose_map: { completed: 'Completed' },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: ['completed'],
+          coltypes: [GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mapped = mapStateToProps(
+      exploreWithoutSecondary,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(mapped.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mapped.verboseMap).toEqual({ completed: 'Completed' });
+    expect(mapped.verboseMap).not.toHaveProperty('__ratio__');
+    expect(mapped.removeIrrelevantConditions).toBe(true);
   });
 });
 
@@ -630,6 +757,295 @@ describe('BigNumberTotal Ratio Display integration', () => {
 
       expect(longFontSize).toBeGreaterThan(0);
       expect(longFontSize).toBeLessThan(shortFontSize);
+    });
+  });
+});
+
+describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
+  const complianceBandRules: ConditionalFormattingConfig[] = [
+    {
+      column: '__ratio__',
+      operator: Comparator.GreaterOrEqual,
+      targetValue: 90,
+      colorScheme: 'colorSuccess',
+    },
+    {
+      column: '__ratio__',
+      operator: Comparator.BetweenOrLeftEqual,
+      targetValueLeft: 70,
+      targetValueRight: 90,
+      colorScheme: 'colorWarning',
+    },
+    {
+      column: '__ratio__',
+      operator: Comparator.LessThan,
+      targetValue: 70,
+      colorScheme: 'colorError',
+    },
+  ];
+
+  test.each([
+    [16, 16, '16/16', supersetTheme.colorSuccess],
+    [16, 20, '16/20', supersetTheme.colorWarning],
+    [10, 20, '10/20', supersetTheme.colorError],
+    [0, 20, '0/20', supersetTheme.colorError],
+    [18, 16, '18/16', supersetTheme.colorSuccess],
+  ])(
+    'resolves multi-band Compliance Ratio colors for %s/%s without later non-matching rules overwriting matched colors',
+    (completed, total, expectedText, expectedColor) => {
+      const vizProps = transformProps(
+        createChartProps({
+          data: [{ completed, total }],
+          formData: {
+            secondaryMetric: 'total',
+            conditionalFormatting: complianceBandRules,
+          },
+        }),
+      );
+
+      const { container } = render(<BigNumberVis {...vizProps} />);
+      const headerLine = container.querySelector('.header-line');
+      expect(headerLine?.textContent).toBe(expectedText);
+      expect(headerLine).toHaveStyle({ color: expectedColor });
+    },
+  );
+
+  test('evaluates unclamped Compliance Ratio above 100% for rules targeting > 100', () => {
+    const overCapacityRules: ConditionalFormattingConfig[] = [
+      ...complianceBandRules,
+      {
+        column: '__ratio__',
+        operator: Comparator.GreaterThan,
+        targetValue: 100,
+        colorScheme: 'colorInfo',
+      },
+    ];
+
+    const vizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 18, total: 16 }],
+        formData: {
+          secondaryMetric: 'total',
+          conditionalFormatting: overCapacityRules,
+        },
+      }),
+    );
+
+    const { container } = render(<BigNumberVis {...vizProps} />);
+    const headerLine = container.querySelector('.header-line');
+    expect(headerLine?.textContent).toBe('18/16');
+    expect(headerLine).toHaveStyle({ color: supersetTheme.colorInfo });
+  });
+
+  test('evaluates rules targeting raw Primary Metric or raw Secondary Metric against their own values', () => {
+    const primaryMetricRules: ConditionalFormattingConfig[] = [
+      {
+        column: 'completed',
+        operator: Comparator.LessThan,
+        targetValue: 15,
+        colorScheme: 'colorError',
+      },
+      {
+        column: 'completed',
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 15,
+        colorScheme: 'colorSuccess',
+      },
+    ];
+
+    const primaryVizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 100 }],
+        formData: {
+          secondaryMetric: 'total',
+          conditionalFormatting: primaryMetricRules,
+        },
+      }),
+    );
+    const { container: primaryContainer } = render(
+      <BigNumberVis {...primaryVizProps} />,
+    );
+    expect(primaryContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorSuccess,
+    });
+
+    const secondaryMetricRules: ConditionalFormattingConfig[] = [
+      {
+        column: 'total',
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 50,
+        colorScheme: 'colorWarning',
+      },
+      {
+        column: 'total',
+        operator: Comparator.LessThan,
+        targetValue: 50,
+        colorScheme: 'colorError',
+      },
+    ];
+
+    const secondaryVizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 100 }],
+        formData: {
+          secondaryMetric: 'total',
+          conditionalFormatting: secondaryMetricRules,
+        },
+      }),
+    );
+    const { container: secondaryContainer } = render(
+      <BigNumberVis {...secondaryVizProps} />,
+    );
+    expect(secondaryContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorWarning,
+    });
+  });
+
+  test.each([
+    [
+      'zero denominator (16/0)',
+      [{ completed: 16, total: 0 }],
+      ['completed', 'total'],
+      [GenericDataType.Numeric, GenericDataType.Numeric],
+      'completed',
+      '16/0',
+    ],
+    [
+      'null secondary metric (16/N/A)',
+      [{ completed: 16, total: null }],
+      ['completed', 'total'],
+      [GenericDataType.Numeric, GenericDataType.Numeric],
+      'completed',
+      '16/N/A',
+    ],
+    [
+      'null primary metric (N/A/16)',
+      [{ completed: null, total: 16 }],
+      ['completed', 'total'],
+      [GenericDataType.Numeric, GenericDataType.Numeric],
+      'completed',
+      'N/A/16',
+    ],
+    [
+      'both metrics null (No data)',
+      [{ completed: null, total: null }],
+      ['completed', 'total'],
+      [GenericDataType.Numeric, GenericDataType.Numeric],
+      'completed',
+      'No data',
+    ],
+    [
+      'non-numeric primary metric (Active/16)',
+      [{ status_label: 'Active', total: 16 }],
+      ['status_label', 'total'],
+      [GenericDataType.String, GenericDataType.Numeric],
+      'status_label',
+      'Active/16',
+    ],
+  ])(
+    'keeps default theme.colorText without false conditional color for %s',
+    (_label, data, colnames, coltypes, metric, expectedText) => {
+      const vizProps = transformProps(
+        createChartProps({
+          data,
+          colnames,
+          coltypes,
+          formData: {
+            metric,
+            secondaryMetric: 'total',
+            conditionalFormatting: complianceBandRules,
+          },
+        }),
+      );
+
+      expect(vizProps.colorThresholdValues?.__ratio__).toBeNull();
+
+      const { container } = render(<BigNumberVis {...vizProps} />);
+      const headerLine = container.querySelector('.header-line');
+      expect(headerLine?.textContent).toBe(expectedText);
+      expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
+    },
+  );
+
+  test.each([
+    ['epoch-ms number', Date.UTC(2024, 0, 15)],
+    ['ISO date string', '2024-01-15'],
+  ])(
+    'treats GenericDataType.Temporal primary metric (%s) as non-numeric for complianceRatio and keeps default theme.colorText',
+    (_label, temporalValue) => {
+      const vizProps = transformProps(
+        createChartProps({
+          data: [{ latest_date: temporalValue, total: 16 }],
+          colnames: ['latest_date', 'total'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          formData: {
+            metric: 'latest_date',
+            secondaryMetric: 'total',
+            timeFormat: '%Y-%m-%d',
+            yAxisFormat: ',d',
+            conditionalFormatting: complianceBandRules,
+          },
+        }),
+      );
+
+      expect(vizProps.colorThresholdValues?.latest_date).toBeNull();
+      expect(
+        vizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN],
+      ).toBeNull();
+
+      const { container } = render(<BigNumberVis {...vizProps} />);
+      const headerLine = container.querySelector('.header-line');
+      expect(headerLine?.textContent).toBe('2024-01-15/16');
+      expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
+    },
+  );
+
+  test('preserves matched color across multiple rules in single-metric mode and ignores stale __ratio__ rules', () => {
+    const singleMetricRules: ConditionalFormattingConfig[] = [
+      {
+        column: 'completed',
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 10,
+        colorScheme: 'colorSuccess',
+      },
+      {
+        column: 'completed',
+        operator: Comparator.LessThan,
+        targetValue: 10,
+        colorScheme: 'colorError',
+      },
+    ];
+
+    const singleVizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16 }],
+        formData: {
+          conditionalFormatting: singleMetricRules,
+        },
+      }),
+    );
+
+    const { container: singleContainer } = render(
+      <BigNumberVis {...singleVizProps} />,
+    );
+    expect(singleContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorSuccess,
+    });
+
+    const staleRatioVizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 100 }],
+        formData: {
+          conditionalFormatting: complianceBandRules,
+        },
+      }),
+    );
+
+    const { container: staleContainer } = render(
+      <BigNumberVis {...staleRatioVizProps} />,
+    );
+    expect(staleContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorText,
     });
   });
 });
