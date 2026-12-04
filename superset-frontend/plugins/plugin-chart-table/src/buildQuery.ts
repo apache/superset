@@ -20,6 +20,7 @@ import {
   AdhocColumn,
   BuildQuery,
   DatasourceType,
+  PostProcessingContribution,
   PostProcessingRule,
   QueryFormOrderBy,
   QueryMode,
@@ -99,7 +100,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     // 0.000%. We reuse only this rule and not the full `postProcessing` array,
     // which may also contain a time-comparison operator that must not run on
     // the single totals row.
-    let contributionPostProcessing: PostProcessingRule | undefined;
+    let contributionPostProcessing: PostProcessingContribution | undefined;
     const nonCustomNorInheritShifts = ensureIsArray(
       formData.time_compare,
     ).filter((shift: string) => shift !== 'custom' && shift !== 'inherit');
@@ -136,9 +137,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     ) {
       timeOffsets = [extra_form_data.time_compare];
     }
-
-    let temporalColumnAdded = false;
-    let temporalColumn = null;
 
     if (queryMode === QueryMode.Aggregate) {
       metrics = metrics || [];
@@ -188,32 +186,32 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       }
 
       const temporalColumnsLookup = formData?.temporal_columns_lookup;
-      // Filter out the column if needed and prepare the temporal column object
-
-      columns = columns.filter(col => {
-        const shouldBeAdded =
+      let firstTemporalColumn: AdhocColumn | undefined;
+      columns = columns.map(col => {
+        if (
           isPhysicalColumn(col) &&
           time_grain_sqla &&
-          temporalColumnsLookup?.[col];
-
-        if (shouldBeAdded && !temporalColumnAdded) {
-          temporalColumn = {
+          temporalColumnsLookup?.[col]
+        ) {
+          const temporalColumn: AdhocColumn = {
             timeGrain: time_grain_sqla,
             columnType: 'BASE_AXIS',
             sqlExpression: col,
             label: col,
             expressionType: 'SQL',
-            ...(isSemanticView ? { isColumnReference: true } : {}),
-          } as AdhocColumn;
-          temporalColumnAdded = true;
-          return false; // Do not include this in the output; it's added separately
+            isColumnReference: true,
+          };
+          firstTemporalColumn ??= temporalColumn;
+          return temporalColumn;
         }
-        return true;
+        return col;
       });
 
-      // So we ensure the temporal column is added first
-      if (temporalColumn) {
-        columns = [temporalColumn, ...columns];
+      if (firstTemporalColumn) {
+        columns = [
+          firstTemporalColumn,
+          ...columns.filter(column => column !== firstTemporalColumn),
+        ];
       }
     }
 
@@ -355,6 +353,12 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
 
     const calculationMode = formData.percent_metric_calculation || 'row_limit';
 
+    // The summary row is a display feature: a file download skips its query so a plain
+    // export is one file (several queries are bundled into a zip). The all-records query
+    // stays: the backend uses it as the denominator for the percent metrics, so skipping it
+    // would compute the exported percentages over only the exported rows.
+    const isFileExport = ['csv', 'xlsx'].includes(formData.result_format ?? '');
+
     if (
       calculationMode === 'all_records' &&
       percentMetrics &&
@@ -375,6 +379,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     if (
       metrics?.length &&
       formData.show_totals &&
+      !isFileExport &&
       queryMode === QueryMode.Aggregate
     ) {
       const totalsAggregate = toTotalsAggregate(formData.totals_aggregate);
@@ -407,16 +412,72 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     // in case of server pagination
     // we must use row limit from form data
     if (formData.server_pagination && !isDownloadQuery) {
+      // 0 (no row limit) asks for the effective limit, which the server
+      // resolves for the window and the page's declared window alike.
+      const windowRowLimit = Number(formData?.row_limit) || 0;
+      // "Row limit" percentages are shares of the first `row_limit` rows, and
+      // this request holds one page of them. Declare that window on the page's
+      // contribution rule and ask for its totals, in the slot the all-records
+      // query uses in the other mode. The summary row keeps the plain rule.
+      const windowContribution: PostProcessingContribution | undefined =
+        calculationMode === 'row_limit' && contributionPostProcessing
+          ? {
+              ...contributionPostProcessing,
+              options: {
+                ...contributionPostProcessing.options,
+                window_row_limit: windowRowLimit,
+              },
+            }
+          : undefined;
       return [
-        { ...queryObject },
+        windowContribution
+          ? {
+              ...queryObject,
+              post_processing: queryObject.post_processing.map(rule =>
+                rule === contributionPostProcessing ? windowContribution : rule,
+              ),
+            }
+          : { ...queryObject },
         {
           ...queryObject,
           time_offsets: [],
-          row_limit: Number(formData?.row_limit ?? 0),
+          row_limit: windowRowLimit,
           row_offset: 0,
           post_processing: [],
           is_rowcount: true,
         },
+        ...(windowContribution
+          ? [
+              {
+                ...queryObject,
+                // Only the percent metrics are summed; the grouping, filters
+                // and ordering stay the page's.
+                metrics: ensureIsArray(percentMetrics),
+                // An interactive sort names a metric by its label. The window
+                // does not select the display metrics, so an ad hoc metric is
+                // ordered by its definition instead.
+                orderby: (queryObject.orderby ?? []).map(
+                  (orderBy): QueryFormOrderBy => {
+                    if (orderBy.length === 0) return orderBy;
+                    const [column, ascending] = orderBy;
+                    const metric =
+                      typeof column === 'string'
+                        ? ensureIsArray(queryObject.metrics).find(
+                            candidate =>
+                              typeof candidate !== 'string' &&
+                              getMetricLabel(candidate) === column,
+                          )
+                        : undefined;
+                    return [metric ?? column, ascending];
+                  },
+                ),
+                row_limit: windowRowLimit,
+                row_offset: 0,
+                post_processing: [],
+                is_window_totals: true,
+              },
+            ]
+          : []),
         ...extraQueries,
       ];
     }

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
   act,
@@ -108,7 +108,7 @@ const stateWithLatestQuery = ({
 });
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 
 // eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
 describe('SavedQuery', () => {
@@ -205,6 +205,19 @@ describe('SavedQuery', () => {
     });
 
     expect(screen.getByRole('button', { name: /save dataset/i })).toBeEnabled();
+  });
+
+  test('the save query modal title is named by its text alone', async () => {
+    render(<SaveQuery {...mockedProps} />, {
+      useRedux: true,
+      store: mockStore(mockState),
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    expect(
+      screen.getByRole('heading', { name: 'Save query' }),
+    ).toBeInTheDocument();
   });
 
   test('renders a save query modal when user clicks save button', async () => {

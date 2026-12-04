@@ -913,7 +913,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 parsed_config, transport=build_provider_transport(), readiness=readiness
             )
         except Exception as ex:  # pylint: disable=broad-except
-            # Keep public guidance stable; unknown diagnostics require DEBUG logs.
+            # Keep public guidance stable; the server log has safe failure locations.
             warning = str(
                 t(
                     "Could not load metadata for this configuration; "
@@ -1064,11 +1064,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
-            logger.error(
-                "Error fetching semantic views for layer %s: %s",
-                uuid,
-                str(ex),
-                exc_info=True,
+            log_provider_failure(
+                "Error fetching semantic views", ex, layer_uuid=layer.uuid
             )
             return self.response_400(
                 message=t(
