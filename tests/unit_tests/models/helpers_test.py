@@ -7611,3 +7611,59 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
         for day, grp in zip(df["event_ts"], df["grp"], strict=True)
     ]
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
+
+
+def test_get_database_retrying_succeeds_after_transient_deque_race() -> None:
+    """
+    ``ExploreMixin._get_database_retrying`` wraps the ``self.database``
+    lazy-load used by ``get_sqla_query``. That lazy-load dispatches through
+    SQLAlchemy ORM event listener collections backed by a plain ``deque``,
+    which a concurrent ``event.listen``/``remove`` call on another thread can
+    mutate mid-iteration, raising ``RuntimeError: deque mutated during
+    iteration`` -- a transient race that clears on retry, not a real failure
+    that should surface as a 500 to chart-data callers.
+    """
+    from unittest.mock import PropertyMock
+
+    from superset.models.helpers import ExploreMixin
+
+    mock_database = object()
+    datasource = type("MockDatasource", (), {})()
+    datasource._get_database_retrying = ExploreMixin._get_database_retrying.__get__(
+        datasource
+    )
+    with patch.object(
+        type(datasource),
+        "database",
+        PropertyMock(
+            side_effect=[
+                RuntimeError("deque mutated during iteration"),
+                mock_database,
+            ]
+        ),
+        create=True,
+    ):
+        assert datasource._get_database_retrying() is mock_database
+
+
+def test_get_database_retrying_reraises_unrelated_runtime_errors() -> None:
+    """
+    Only the known transient SQLAlchemy deque race is retried; any other
+    ``RuntimeError`` from the lazy-load must propagate unchanged.
+    """
+    from unittest.mock import PropertyMock
+
+    from superset.models.helpers import ExploreMixin
+
+    datasource = type("MockDatasource", (), {})()
+    datasource._get_database_retrying = ExploreMixin._get_database_retrying.__get__(
+        datasource
+    )
+    with patch.object(
+        type(datasource),
+        "database",
+        PropertyMock(side_effect=RuntimeError("something else entirely")),
+        create=True,
+    ):
+        with pytest.raises(RuntimeError, match="something else entirely"):
+            datasource._get_database_retrying()

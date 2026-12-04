@@ -7001,6 +7001,30 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         col = self.make_sqla_column_compatible(col, label)
         return col
 
+    def _get_database_retrying(self) -> "Database":
+        """
+        Resolve ``self.database``, retrying once on a transient SQLAlchemy race.
+
+        This attribute access triggers a lazy-load through SQLAlchemy's ORM,
+        which dispatches through class-level event listener collections
+        backed by a plain ``deque``. A concurrent ``event.listen``/``remove``
+        call on another thread can mutate that deque while this thread
+        iterates it, raising ``RuntimeError: deque mutated during iteration``.
+        The race clears on its own, so retrying once avoids surfacing a
+        transient 500 to chart-data requests.
+        """
+        try:
+            return self.database
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "Retrying self.database lookup after a transient "
+                "event-dispatch race: %s",
+                ex,
+            )
+            return self.database
+
     def get_sqla_query(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901
         self,
         apply_fetch_values_predicate: bool = False,
@@ -7051,7 +7075,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         time_grain = extras.get("time_grain_sqla")
 
         # DB-specifc quoting for identifiers
-        with self.database.get_sqla_engine() as engine:
+        with self._get_database_retrying().get_sqla_engine() as engine:
             quote = engine.dialect.identifier_preparer.quote
 
         template_kwargs = {
