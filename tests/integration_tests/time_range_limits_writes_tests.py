@@ -1345,6 +1345,13 @@ class TestLimitsApi(LimitsTestCase):
                     f"/api/v1/dashboard/{other_id}/time_range_limits/",
                     headers=headers,
                 )
+                dashboard_read = guest_client.get(
+                    f"/api/v1/dashboard/{dashboard_id}", headers=headers
+                )
+            assert dashboard_read.status_code == 200, dashboard_read.json
+            assert "time_range_limits" not in json.loads(
+                dashboard_read.json["result"]["json_metadata"]
+            )
             assert response.status_code == 200, response.json
             result = response.json["result"]
             assert set(result) == {
@@ -1361,6 +1368,12 @@ class TestLimitsApi(LimitsTestCase):
             if expected:
                 assert entries[0]["policy"]["max_span"]["quantity"] == 7
             assert denied.status_code in (403, 404), denied.json
+        self.login(ADMIN_USERNAME)
+        admin_read = self.client.get(f"/api/v1/dashboard/{dashboard_id}")
+        self.logout()
+        assert json.loads(admin_read.json["result"]["json_metadata"])[
+            "time_range_limits"
+        ] == span_policy(14)
         db.session.get(Dashboard, dashboard_id).embedded = []
         db.session.get(Dashboard, other_id).embedded = []
         db.session.commit()

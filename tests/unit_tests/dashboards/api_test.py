@@ -128,6 +128,49 @@ def test_schema_strips_sensitive_fields_for_guest_user(
     assert "dashboard_title" in result
 
 
+LIMITS = {"schema_version": 1, "max_span": {"quantity": 120, "time_grain": "P1D"}}
+
+
+@pytest.mark.parametrize(
+    "stored,guest_sees",
+    [
+        pytest.param(
+            json.dumps({"time_range_limits": LIMITS, "color_scheme": "x"}),
+            {"color_scheme": "x"},
+            id="limits",
+        ),
+        pytest.param(json.dumps({"time_range_limits": None}), {}, id="null_limits"),
+        pytest.param(
+            json.dumps({"color_scheme": "x"}), {"color_scheme": "x"}, id="no_limits"
+        ),
+        pytest.param("{}", {}, id="empty_object"),
+        pytest.param("", "", id="empty_string"),
+        pytest.param(None, None, id="null"),
+        pytest.param("{not json", "{not json", id="broken"),
+        pytest.param("[1, 2]", "[1, 2]", id="not_an_object"),
+        pytest.param("[" * 1100 + "]" * 1100, "[" * 1100 + "]" * 1100, id="deep"),
+    ],
+)
+def test_schema_hides_time_range_limits_from_guests(
+    mock_dashboard: MagicMock, stored: Any, guest_sees: Any
+) -> None:
+    """A guest reads the limits it needs from the limits endpoint only."""
+    mock_dashboard.json_metadata = stored
+    schema = DashboardGetResponseSchema()
+
+    with patch("superset.dashboards.schemas.security_manager") as mock_sm:
+        mock_sm.is_guest_user = MagicMock(return_value=True)
+        guest = schema.dump(mock_dashboard)
+        mock_sm.is_guest_user = MagicMock(return_value=False)
+        regular = schema.dump(mock_dashboard)
+
+    if isinstance(guest_sees, dict):
+        assert json.loads(guest["json_metadata"]) == guest_sees
+    else:
+        assert guest["json_metadata"] == guest_sees
+    assert regular["json_metadata"] == stored
+
+
 def test_schema_includes_all_fields_for_regular_user(
     mock_dashboard: MagicMock,
 ) -> None:

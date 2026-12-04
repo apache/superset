@@ -351,7 +351,27 @@ class DashboardGetResponseSchema(Schema):
             del serialized["changed_by"]
             serialized.pop("editors", None)
             serialized.pop("viewers", None)
+            if "json_metadata" in serialized:
+                serialized["json_metadata"] = _without_time_range_limits(
+                    serialized["json_metadata"]
+                )
         return serialized
+
+
+def _without_time_range_limits(json_metadata: Any) -> Any:
+    """
+    ``json_metadata`` without the stored time range limits, which an embedded
+    guest reads through the dashboard limits endpoint instead. Metadata that is
+    not a JSON object, or has no limits, is handed back untouched.
+    """
+    try:
+        metadata = json.loads(json_metadata)
+    except (TypeError, ValueError, RecursionError):
+        return json_metadata
+    if not isinstance(metadata, dict) or "time_range_limits" not in metadata:
+        return json_metadata
+    del metadata["time_range_limits"]
+    return json.dumps(metadata)
 
 
 class DatabaseSchema(Schema):
