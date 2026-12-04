@@ -27,6 +27,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardCopyError,
     DashboardForbiddenError,
     DashboardInvalidError,
+    DashboardTimeRangeLimitsShapeError,
 )
 from superset.daos.dashboard import DashboardDAO
 from superset.models.dashboard import Dashboard
@@ -38,7 +39,7 @@ from superset.time_range_limits.adjustments import (
 )
 from superset.time_range_limits.policy import (
     clamp_inherited_copy_limits,
-    json_text_limits_errors,
+    json_text_limits_problems,
     limits_errors,
     stored_limits,
     TIME_RANGE_LIMITS_KEY,
@@ -101,12 +102,18 @@ class CopyDashboardCommand(BaseCommand):
             metadata[TIME_RANGE_LIMITS_KEY] = self._original_dash.params_dict[
                 TIME_RANGE_LIMITS_KEY
             ]
-        if errors := json_text_limits_errors(
+        shape, errors = json_text_limits_problems(
             json.dumps(metadata),
             stored_limits(self._original_dash.json_metadata),
             "dashboard",
             "json_metadata.time_range_limits",
-        ):
+            check_every_unit=True,
+        )
+        if shape:
+            raise DashboardTimeRangeLimitsShapeError(
+                exceptions=[ValidationError(shape)]
+            )
+        if errors:
             raise DashboardInvalidError(exceptions=[ValidationError(errors)])
         self._adjustments = []
         if TIME_RANGE_LIMITS_KEY in metadata:

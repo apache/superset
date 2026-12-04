@@ -36,6 +36,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNativeFiltersUpdateFailedError,
     DashboardNotFoundError,
     DashboardSlugExistsValidationError,
+    DashboardTimeRangeLimitsShapeError,
     DashboardUpdateFailedError,
 )
 from superset.commands.soft_delete_collisions import (
@@ -58,7 +59,7 @@ from superset.subjects.types import SubjectType
 from superset.tags.models import ObjectType
 from superset.time_range_limits.policy import (
     FEATURE_FLAG as TIME_RANGE_LIMITS_FLAG,
-    json_text_limits_errors,
+    json_text_limits_problems,
     limits_errors,
     stored_limits,
 )
@@ -226,22 +227,24 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         self._validate_layout_chart_nodes()
 
     def _validate_limits(self, exceptions: list[ValidationError]) -> None:
-        if errors := self._limits_errors():
-            exceptions.append(ValidationError(errors))
-
-    def _limits_errors(self) -> dict[str, list[str]]:
         # Partial writers (filters, customizations, colours) send no json_metadata.
         # An omitted or null key has no policy to check: the update merges
         # json_metadata, so omitted keeps the stored value and null removes it.
         if not (json_metadata := self._properties.get("json_metadata")):
-            return {}
+            return
         assert self._model is not None
-        return json_text_limits_errors(
+        shape, errors = json_text_limits_problems(
             json_metadata,
             stored_limits(self._model.json_metadata),
             "dashboard",
             "json_metadata.time_range_limits",
         )
+        if shape:
+            raise DashboardTimeRangeLimitsShapeError(
+                exceptions=[ValidationError(shape)]
+            )
+        if errors:
+            exceptions.append(ValidationError(errors))
 
     def _validate_layout_chart_nodes(self) -> None:
         """Refuse a malformed layout chart node or a new native-filter target

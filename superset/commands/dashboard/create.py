@@ -29,13 +29,14 @@ from superset.commands.dashboard.exceptions import (
     DashboardCreateFailedError,
     DashboardInvalidError,
     DashboardSlugExistsValidationError,
+    DashboardTimeRangeLimitsShapeError,
 )
 from superset.commands.soft_delete_collisions import (
     raise_for_soft_deleted_slug_collision,
 )
 from superset.commands.utils import populate_subjects
 from superset.daos.dashboard import DashboardDAO
-from superset.time_range_limits.policy import json_text_limits_errors
+from superset.time_range_limits.policy import json_text_limits_problems
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
@@ -89,9 +90,14 @@ class CreateDashboardCommand(CreateMixin, BaseCommand):
 
         populate_subjects(self._properties, exceptions)
         if json_metadata := self._properties.get("json_metadata"):
-            if errors := json_text_limits_errors(
+            shape, errors = json_text_limits_problems(
                 json_metadata, None, "dashboard", "json_metadata.time_range_limits"
-            ):
+            )
+            if shape:
+                raise DashboardTimeRangeLimitsShapeError(
+                    exceptions=[ValidationError(shape)]
+                )
+            if errors:
                 exceptions.append(ValidationError(errors))
 
         if exceptions:

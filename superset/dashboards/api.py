@@ -81,6 +81,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
     DashboardRestoreFailedError,
     DashboardSlugConflictError,
+    DashboardTimeRangeLimitsShapeError,
     DashboardUpdateFailedError,
 )
 from superset.commands.dashboard.export import ExportDashboardsCommand
@@ -1172,6 +1173,8 @@ class DashboardRestApi(
             # logger cannot derive it from the route.
             add_extra_log_payload(dashboard_id=new_model.id)
             return self.response(201, id=new_model.id, result=item, uuid=new_model.uuid)
+        except DashboardTimeRangeLimitsShapeError as ex:
+            return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeLimitsUnavailableError as ex:
@@ -1319,6 +1322,8 @@ class DashboardRestApi(
             response = self.response_403()
         except TagForbiddenError as ex:
             response = self.response(403, message=str(ex))
+        except DashboardTimeRangeLimitsShapeError as ex:
+            return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeLimitsUnavailableError as ex:
@@ -3938,6 +3943,8 @@ class DashboardRestApi(
             dash = CopyDashboardCommand(original_dash, data).run()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardTimeRangeLimitsShapeError as ex:
+            return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeAdjustmentsRequiredError as ex:

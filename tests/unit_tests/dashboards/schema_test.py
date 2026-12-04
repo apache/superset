@@ -154,7 +154,7 @@ def test_dashboard_write_schemas_accept_time_range_limits(
 @pytest.mark.parametrize(
     "schema_name", ["DashboardPostSchema", "DashboardPutSchema", "DashboardCopySchema"]
 )
-@pytest.mark.parametrize(("limits", "field"), BAD_LIMITS_FIELDS)
+@pytest.mark.parametrize(("limits", "field"), BAD_SHAPES_FIELDS)
 def test_dashboard_write_schemas_reject_bad_time_range_limits(
     schema_name: str, limits: Any, field: str | None, limits_on: None
 ) -> None:
@@ -181,7 +181,7 @@ def test_dashboard_write_schemas_reject_bad_time_range_limits(
 @pytest.mark.parametrize(
     "schema_name", ["DashboardPostSchema", "DashboardPutSchema", "DashboardCopySchema"]
 )
-def test_write_schemas_check_the_unit_only_with_the_flag_on(
+def test_write_schemas_leave_the_unit_to_the_command(
     schema_name: str, limits_flag: bool
 ) -> None:
     import superset.dashboards.schemas as schemas
@@ -191,18 +191,10 @@ def test_write_schemas_check_the_unit_only_with_the_flag_on(
         "json_metadata": json.dumps({"time_range_limits": limits}),
         "dashboard_title": "copy",
     }
-    if not limits_flag:
-        assert (
-            getattr(schemas, schema_name)().load(payload)["json_metadata"]
-            == payload["json_metadata"]
-        )
-        return
-    with pytest.raises(ValidationError) as excinfo:
-        getattr(schemas, schema_name)().load(payload)
-
-    assert list(excinfo.value.messages) == [
-        "json_metadata.time_range_limits.max_span.time_grain"
-    ]
+    assert (
+        getattr(schemas, schema_name)().load(payload)["json_metadata"]
+        == payload["json_metadata"]
+    )
 
 
 @pytest.mark.parametrize(

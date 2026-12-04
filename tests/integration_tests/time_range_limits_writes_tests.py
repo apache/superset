@@ -1292,6 +1292,73 @@ class TestLimitsApi(LimitsTestCase):
             "time_grain": "P1D",
         }
 
+    @with_feature_flags(**FLAG_ON)
+    def test_unrelated_dashboard_edits_keep_a_removed_unit(self) -> None:
+        """A save that resends a removed unit unchanged goes through; changing
+        that rule, or copying the dashboard, needs a supported unit."""
+        stale = {**span_policy(7), "max_span": {"quantity": 2, "time_grain": "P1W"}}
+        dashboard = self.dashboard(stale)
+        url = f"/api/v1/dashboard/{dashboard.id}"
+        unit_error = {
+            f"json_metadata.{KEY}.max_span.time_grain": [
+                "max_span.time_grain: Time grain P1W is not available. "
+                "Select a supported unit."
+            ]
+        }
+        header_metadata = metadata(
+            stale,
+            color_scheme="supersetColors",
+            label_colors={},
+            refresh_frequency=0,
+            expanded_slices={},
+            timed_refresh_immune_slices=[],
+            positions={},
+        )
+        self.login(ADMIN_USERNAME)
+        with patch.dict(app.config, {**GLOBAL_14_DAYS, "TIME_GRAIN_DENYLIST": ["P1W"]}):
+            renamed = self.client.put(
+                url,
+                json={"dashboard_title": "Renamed", "json_metadata": metadata(stale)},
+            )
+            header = self.client.put(
+                url,
+                json={
+                    "dashboard_title": "Header save",
+                    "css": "",
+                    "slug": None,
+                    "json_metadata": header_metadata,
+                },
+            )
+            changed = self.client.put(
+                url,
+                json={
+                    "dashboard_title": "Changed",
+                    "json_metadata": metadata(
+                        {**stale, "max_span": {"quantity": 3, "time_grain": "P1W"}}
+                    ),
+                },
+            )
+            created = self.client.post(
+                "/api/v1/dashboard/",
+                json={"dashboard_title": "New", "json_metadata": metadata(stale)},
+            )
+            copied = self.client.post(
+                f"{url}/copy/",
+                json={"dashboard_title": "Copy", "json_metadata": metadata(stale)},
+            )
+        assert renamed.status_code == 200, renamed.json
+        assert header.status_code == 200, header.json
+        assert changed.status_code == 400, changed.json
+        assert changed.json["message"] == unit_error
+        assert created.status_code == 400, created.json
+        assert created.json["message"] == unit_error
+        assert copied.status_code == 400, copied.json
+        assert copied.json["message"] == unit_error
+        db.session.expire_all()
+        saved = db.session.get(Dashboard, dashboard.id)
+        assert saved.dashboard_title == "Header save"
+        assert stored_policy(saved.json_metadata) == stale
+
     @pytest.mark.usefixtures("public_role_like_gamma_scoped")
     @with_feature_flags(**{**FLAG_ON, "EMBEDDED_SUPERSET": True})
     def test_guest_never_gets_the_rules_of_a_removed_unit(self) -> None:

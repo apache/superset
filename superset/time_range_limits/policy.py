@@ -453,14 +453,19 @@ def parse_rule(name: str, value: Any, eligible: set[str] | None) -> Rule | None:
 
 
 def parse_time_range_limits(
-    raw: Any, *, check_units: bool = True
+    raw: Any,
+    *,
+    check_units: bool = True,
+    unchanged: dict[str, Any] | None = None,
 ) -> TimeRangeLimits | None:
     """
     Validate a policy and return it, or ``None`` when it sets no limit.
 
     Raises ``TimeRangeLimitsInvalidError`` on anything that is not a valid policy,
     including a time grain that is not in ``get_eligible_time_grains()`` now.
-    ``check_units=False`` skips that unit check.
+    ``check_units=False`` skips that unit check, and a rule equal to its rule in
+    ``unchanged`` (the raw stored policy) skips it too, so a unit removed after
+    the save doesn't block unrelated edits.
     """
     if raw is None:
         return None
@@ -489,20 +494,34 @@ def parse_time_range_limits(
     eligible = (
         {value for value, _label in get_eligible_time_grains()} if check_units else None
     )
-    limits = TimeRangeLimits(*(parse_rule(name, raw[name], eligible) for name in RULES))
+    limits = TimeRangeLimits(
+        *(
+            parse_rule(
+                name,
+                raw[name],
+                None
+                if unchanged is not None and raw[name] == unchanged.get(name)
+                else eligible,
+            )
+            for name in RULES
+        )
+    )
     return limits if limits != TimeRangeLimits() else None
 
 
-def parse_written_policy(raw: Any) -> TimeRangeLimits | None:
+def parse_written_policy(
+    raw: Any, unchanged: dict[str, Any] | None = None
+) -> TimeRangeLimits | None:
     """
     ``parse_time_range_limits`` for a policy a write carries. With the feature flag
     off only the shape is checked, not the units, and ``None`` is returned: a valid
-    policy is stored as written.
+    policy is stored as written. ``unchanged`` is passed on to
+    ``parse_time_range_limits``.
     """
     if not feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
         parse_time_range_limits(raw, check_units=False)
         return None
-    return parse_time_range_limits(raw)
+    return parse_time_range_limits(raw, unchanged=unchanged)
 
 
 def validate_extra_time_range_limits(
@@ -891,22 +910,41 @@ def policy_errors(
     return {}, limits_errors(prefix, errors), policy
 
 
-def json_text_limits_errors(
-    text: str, stored: dict[str, Any] | None, level: str, prefix: str
-) -> dict[str, list[str]]:
+def json_text_limits_problems(
+    text: str,
+    stored: dict[str, Any] | None,
+    level: str,
+    prefix: str,
+    *,
+    check_every_unit: bool = False,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """
-    Shape and ``check_stricter_than_global`` errors of the policy in a JSON text
-    column, keyed by ``prefix.<path>``. Text that isn't a JSON object has no policy.
-    Only shape errors with the feature flag off.
+    The shape errors and the ``check_stricter_than_global`` errors of the policy
+    in a JSON text column, keyed by ``prefix.<path>``. Text that isn't a JSON
+    object has no policy. Only shape errors with the feature flag off.
+
+    A rule equal to its ``stored`` rule keeps a unit removed since it was saved,
+    unless ``check_every_unit`` (a copy is a new dashboard).
     """
     try:
         data = json.loads(text)
     except (TypeError, ValueError, RecursionError):
-        return {}
+        return {}, {}
     raw = data.get(TIME_RANGE_LIMITS_KEY) if isinstance(data, dict) else None
     shape, errors, _policy = policy_errors(
-        lambda: parse_written_policy(raw), stored, level, prefix
+        lambda: parse_written_policy(raw, None if check_every_unit else stored),
+        stored,
+        level,
+        prefix,
     )
+    return shape, errors
+
+
+def json_text_limits_errors(
+    text: str, stored: dict[str, Any] | None, level: str, prefix: str
+) -> dict[str, list[str]]:
+    """``json_text_limits_problems``, both kinds in one dict."""
+    shape, errors = json_text_limits_problems(text, stored, level, prefix)
     return shape or errors
 
 

@@ -558,14 +558,12 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
         {"dashboard_title": "renamed", "json_metadata": stored},
     ):
         response = client.put(f"/api/v1/dashboard/{dashboard_for_put.id}", json=body)
-        if not limits_flag:
-            # with the flag off, an unchanged stored unit is kept.
-            assert response.status_code == 200
-            continue
-        assert response.status_code == 400
-        assert response.json["message"] == {
-            "json_metadata.time_range_limits.max_span.time_grain": [GRAIN_UNAVAILABLE]
-        }
+        # An unchanged stored unit is kept, so unrelated edits go through.
+        assert response.status_code == 200
+        db.session.refresh(dashboard_for_put)
+        assert (
+            json.loads(dashboard_for_put.json_metadata)["time_range_limits"] == limits
+        )
 
     for replaced in (
         {**limits, "max_span": None},
@@ -591,8 +589,8 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
         response = put(
             client, dashboard_for_put, stored_limits, dashboard_title="renamed"
         )
-        assert response.status_code == 400
-        assert response.json["message"] == unit_error
+        assert response.status_code == 200
+        assert stored_policy(dashboard_for_put) == stored_limits
 
         changed = limits_policy((8, "P1W"))
         for response in (
@@ -617,8 +615,18 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
         response = client.put(
             "/api/v1/dashboard/999999", json={"json_metadata": metadata_with(changed)}
         )
-        assert response.status_code == 400
+        assert response.status_code == 404
         assert stored_policy(dashboard_for_put) == stored_limits
+
+        response = client.post(
+            f"/api/v1/dashboard/{dashboard_for_put.id}/copy/",
+            json={
+                "dashboard_title": "copy",
+                "json_metadata": metadata_with(stored_limits),
+            },
+        )
+        assert response.status_code == 400
+        assert response.json == {"message": unit_error}
 
 
 Rule = tuple[int, str]

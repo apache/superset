@@ -507,7 +507,10 @@ class BaseDashboardSchema(Schema):
 
 
 class TimeRangeLimitsMixin:
-    """Checks the shape of ``json_metadata.time_range_limits`` on a write."""
+    """
+    Checks the shape of ``json_metadata.time_range_limits`` on a write. The
+    units are checked by the command, which knows the stored policy.
+    """
 
     # pylint: disable=unused-argument
     @validates_schema(skip_on_field_errors=True)
@@ -515,7 +518,9 @@ class TimeRangeLimitsMixin:
         if not (json_metadata := data.get("json_metadata")):
             return
         try:
-            parse_written_policy(json.loads(json_metadata).get(TIME_RANGE_LIMITS_KEY))
+            parse_time_range_limits(
+                json.loads(json_metadata).get(TIME_RANGE_LIMITS_KEY), check_units=False
+            )
         except TimeRangeLimitsInvalidError as ex:
             raise ValidationError(
                 limits_shape_error("json_metadata.time_range_limits", ex)

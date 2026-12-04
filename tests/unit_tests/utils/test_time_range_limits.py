@@ -3331,12 +3331,45 @@ def test_write_checks_run_only_with_the_flag_on(
         assert validate_extra_time_range_limits({"time_range_limits": []}) is None
         assert validate_extra_time_range_limits('{"time_range_limits": 1') is None
     with patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": None}):
-        assert bool(json_text_limits_errors(text, stored, "dashboard", "p")) == (
-            enabled
-        )
+        assert bool(json_text_limits_errors(text, None, "dashboard", "p")) == enabled
+        assert json_text_limits_errors(text, stored, "dashboard", "p") == {}
         assert json_text_limits_errors(
             '{"time_range_limits": []}', None, "dashboard", "p"
         )
+
+
+def test_a_write_keeps_only_an_unchanged_removed_unit(mocker: MockerFixture) -> None:
+    from superset.time_range_limits.policy import json_text_limits_problems
+
+    set_flag(mocker, True)
+    stored = policy((9, "P1W"), (2, "P1D"))
+    mocker.patch.dict(
+        current_app.config,
+        {"TIME_GRAIN_DENYLIST": ["P1W"], "TIME_RANGE_LIMITS_GLOBAL": None},
+    )
+
+    def problems(proposed: dict[str, Any], **kwargs: Any) -> Any:
+        return json_text_limits_problems(
+            json.dumps({"time_range_limits": proposed}),
+            stored,
+            "dashboard",
+            "p",
+            **kwargs,
+        )
+
+    unit_error = {
+        "p.max_span.time_grain": [
+            "max_span.time_grain: Time grain P1W is not available. "
+            "Select a supported unit."
+        ]
+    }
+    assert problems(stored) == ({}, {})
+    assert problems(policy((9, "P1W"), (3, "P1D"))) == ({}, {})
+    assert problems(policy((8, "P1W"), (2, "P1D"))) == (unit_error, {})
+    assert problems(stored, check_every_unit=True) == (unit_error, {})
+    assert json_text_limits_problems(
+        json.dumps({"time_range_limits": stored}), None, "dashboard", "p"
+    ) == (unit_error, {})
 
 
 @pytest.mark.parametrize(
