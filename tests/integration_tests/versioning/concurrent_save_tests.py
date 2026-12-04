@@ -139,8 +139,14 @@ class _Worker:
             self._started.set()
 
     def join(self) -> None:
+        """Wait for the worker. If it is stuck behind this test's own lock,
+        release that lock and let it finish before failing, so it never
+        commits while teardown deletes the fixtures."""
         self.thread.join(timeout=30)
-        assert not self.thread.is_alive(), "the worker's save did not finish"
+        if self.thread.is_alive():
+            db.session.rollback()
+            self.thread.join(timeout=30)
+            raise AssertionError("the worker's save did not finish")
         assert self.errors == []
 
     def wait_until_blocked_on_a_lock(self) -> None:
@@ -272,14 +278,12 @@ class TestConcurrentSaveVersions(SupersetTestCase):
             db.session.flush()
 
             # A concurrent request versions the chart with a later id.
-            concurrent: Session = Session(bind=db.engine)
-            try:
-                concurrent_chart: Slice | None = concurrent.get(Slice, self.chart_id)
+            def rename(session: Session) -> None:
+                concurrent_chart: Slice | None = session.get(Slice, self.chart_id)
                 assert concurrent_chart is not None
                 concurrent_chart.slice_name = "Concurrent save renamed"
-                concurrent.commit()
-            finally:
-                concurrent.close()
+
+            _Worker("admin", rename).join()
 
             chart.description = "Second flush"
             with pytest.raises(VersionOrderConflictError):

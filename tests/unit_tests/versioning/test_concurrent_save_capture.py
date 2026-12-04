@@ -146,7 +146,9 @@ def test_lock_statement_rendering(
 
 def test_locks_parents_before_children(app: SupersetApp) -> None:
     """Datasets lock before their columns and metrics, as the ORM writes them
-    and as conditional dataset saves and restore lock them."""
-    parent: int = _table_rank(SqlaTable.__table__)
+    and as conditional dataset saves and restore lock them; charts lock after
+    datasets, as chart restore does."""
+    parent: float = _table_rank(SqlaTable.__table__)
     assert parent < _table_rank(TableColumn.__table__)
     assert parent < _table_rank(SqlMetric.__table__)
+    assert parent < _table_rank(Slice.__table__)
