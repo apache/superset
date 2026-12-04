@@ -66,11 +66,13 @@ jobs:
       statuses: write # to set the check-hold-label status on the PR's head commit
     runs-on: ubuntu-slim
     steps:
-    # The trigger run's name is "...: <action> #<number>", written by the
-    # PR's own copy of the trigger, so this only trusts the number once the
-    # PR it names has the commit the trigger ran for as its head. A trigger
-    # that ended cancelled still names its event (a hold label being added
-    # can cancel it), so any conclusion is handled.
+    # GitHub sets the trigger run's head commit and head repository itself,
+    # so the PR is found from those: an open PR whose head is that commit in
+    # that repository. The run's name ("...: <action> #<number>") comes from
+    # the PR's own copy of the trigger, so it is only used to pick the event
+    # and, when one commit heads several PRs, which of them it names. A
+    # trigger that ended cancelled still names its event (a hold label being
+    # added can cancel it), so any conclusion is handled.
     - name: Find the pull request
       id: pr
       if: github.event_name == 'workflow_run'
@@ -79,15 +81,12 @@ jobs:
         script: |
           const run = context.payload.workflow_run;
           const match = /: (\w+) #(\d+)$/.exec(run.display_title ?? '');
-          if (!match) {
-            core.notice(`Trigger run ${run.html_url} (${run.conclusion}) names no pull request.`);
-            return;
-          }
-          const [, action, number] = match;
+          const action = match?.[1] ?? 'unknown';
+          const named = match ? Number(match[2]) : null;
           // Fail closed: a commit whose PR could not be checked must not
           // keep an earlier green status. The description leaves out the
           // "Wiki labels applied" marker, so the next event gets a full pass.
-          const failClosed = async (description, error) => {
+          const failClosed = async (description, message, failJob = true) => {
             await github.rest.repos.createCommitStatus({
               ...context.repo,
               sha: run.head_sha,
@@ -96,18 +95,33 @@ jobs:
               description,
               target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
             });
-            core.setFailed(`PR #${number}: ${error.message}`);
+            if (failJob) core.setFailed(message);
+            else core.notice(message);
           };
-          let pr;
+          let candidates;
           try {
-            ({ data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) }));
+            const open = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            candidates = open.filter(each => each.head.sha === run.head_sha
+              && each.head.repo?.full_name === run.head_repository?.full_name);
           } catch (error) {
-            await failClosed('Not evaluated: could not look up the pull request; re-run the Wiki Labeler', error);
+            await failClosed('Not evaluated: could not look up the pull request; re-run the Wiki Labeler', `Looking up ${run.head_sha}: ${error.message}`);
             return;
           }
-          if (pr.state !== 'open' || pr.head.sha !== run.head_sha) {
-            core.notice(`PR #${number} is closed or has moved past ${run.head_sha}, so a newer run covers it.`);
+          const pr = candidates.find(each => each.number === named) ?? candidates[0];
+          if (!pr) {
+            // A closed PR, or one that moved on, gets its status from a newer
+            // run; failing this commit costs nothing then. The job itself
+            // stays green, since workflow_run checks land on the default
+            // branch's head commit.
+            await failClosed('Not evaluated: no open pull request has this commit as its head', `No open PR has ${run.head_sha} from ${run.head_repository?.full_name ?? 'an unknown repository'} as its head (run ${run.html_url}).`, false);
             return;
+          }
+          if (!match || named !== pr.number) {
+            core.notice(`Trigger run ${run.html_url} names ${match ? `#${named}` : 'no pull request'}; using #${pr.number} from its head commit, with a full pass.`);
           }
 
           // A label event on a commit this workflow already labeled only
@@ -115,7 +129,7 @@ jobs:
           // check-hold-label status carries the marker that only the hold
           // step writes after a labeling pass.
           let mode = 'full';
-          if (['labeled', 'unlabeled'].includes(action)) {
+          if (named === pr.number && ['labeled', 'unlabeled'].includes(action)) {
             try {
               const { data: combined } = await github.rest.repos.getCombinedStatusForRef({
                 ...context.repo,
@@ -302,7 +316,11 @@ jobs:
               description = `Wiki labels applied, hold label present (${held.join(', ')}), merge is blocked`;
             }
             await setStatus(state, description);
-            if (state !== 'success') core.setFailed(description);
+            // An ordinary hold is carried by check-hold-label; failing this
+            // job for it would add a failed check to the default branch's
+            // head commit, which workflow_run runs report on.
+            if (process.env.LABELED !== 'yes') core.setFailed(description);
+            else if (state !== 'success') core.notice(description);
           } catch (error) {
             // Fail closed, without the marker, so the next event labels again.
             await setStatus('failure', 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler');
