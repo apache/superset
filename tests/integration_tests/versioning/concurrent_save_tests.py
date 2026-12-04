@@ -81,18 +81,39 @@ def _open_versions(model: type[Any], row_id: int) -> list[dict[str, Any]]:
     return [v for v in _versions(model, row_id) if v["end_transaction_id"] is None]
 
 
-def _save_in_thread(
-    username: str, change: Callable[[Session], None]
-) -> tuple[threading.Thread, list[BaseException]]:
-    """Run *change* in the app's session for this thread, as another request.
+_BACKEND_ID: dict[str, str] = {
+    "postgresql": "SELECT pg_backend_pid()",
+    "mysql": "SELECT CONNECTION_ID()",
+}
+_IS_LOCK_WAITING: dict[str, str] = {
+    "postgresql": (
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE pid = :backend AND wait_event_type = 'Lock'"
+    ),
+    "mysql": (
+        "SELECT count(*) FROM information_schema.innodb_trx "
+        "WHERE trx_mysql_thread_id = :backend AND trx_state = 'LOCK WAIT'"
+    ),
+}
 
-    ``db.session`` is scoped per thread, so the worker gets its own session
-    and transaction with the same listeners as a request: the baseline
-    listener, change records and Continuum.
-    """
-    errors: list[BaseException] = []
 
-    def run() -> None:
+class _Worker:
+    """A save running in its own thread, as another request would."""
+
+    def __init__(self, username: str, change: Callable[[Session], None]) -> None:
+        self.errors: list[BaseException] = []
+        self.backend: int | None = None
+        self._started: threading.Event = threading.Event()
+        self.thread: threading.Thread = threading.Thread(
+            target=self._run, args=(username, change), daemon=True
+        )
+        self.thread.start()
+        self._started.wait(timeout=30)
+
+    def _run(self, username: str, change: Callable[[Session], None]) -> None:
+        # ``db.session`` is scoped per thread, so the worker gets its own
+        # session and transaction with the same listeners as a request: the
+        # baseline listener, change records and Continuum.
         try:
             with app.app_context():
                 # pylint: disable=import-outside-toplevel
@@ -101,36 +122,42 @@ def _save_in_thread(
                 user: Any = security_manager.find_user(username)
                 try:
                     with override_user(user):
-                        change(db.session())
+                        session: Session = db.session()
+                        dialect: str = session.get_bind().dialect.name
+                        if dialect in _BACKEND_ID:
+                            self.backend = session.execute(
+                                sa.text(_BACKEND_ID[dialect])
+                            ).scalar_one()
+                        self._started.set()
+                        change(session)
                         db.session.commit()
                 finally:
                     db.session.remove()
         except BaseException as error:  # pylint: disable=broad-except
-            errors.append(error)
+            self.errors.append(error)
+        finally:
+            self._started.set()
 
-    thread: threading.Thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    return thread, errors
+    def join(self) -> None:
+        self.thread.join(timeout=30)
+        assert not self.thread.is_alive(), "the worker's save did not finish"
+        assert self.errors == []
 
-
-def _wait_until_blocked_on_a_lock(thread: threading.Thread) -> None:
-    """Fail unless another backend is waiting on a lock while *thread* runs."""
-    deadline: float = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        with db.engine.connect() as connection:
-            waiting: int = connection.execute(
-                sa.text(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
-                )
-            ).scalar_one()
-        if waiting:
-            assert thread.is_alive()
-            return
-        if not thread.is_alive():
-            break
-        time.sleep(0.1)
-    raise AssertionError("the second save never waited on a row lock")
+    def wait_until_blocked_on_a_lock(self) -> None:
+        """Fail unless this worker's own connection waits on a lock."""
+        dialect: str = db.engine.dialect.name
+        if dialect not in _IS_LOCK_WAITING or self.backend is None:
+            pytest.skip(f"no lock-wait probe for {dialect}")
+        deadline: float = time.monotonic() + 10
+        while time.monotonic() < deadline and self.thread.is_alive():
+            with db.engine.connect() as connection:
+                waiting: int = connection.execute(
+                    sa.text(_IS_LOCK_WAITING[dialect]), {"backend": self.backend}
+                ).scalar_one()
+            if waiting:
+                return
+            time.sleep(0.1)
+        raise AssertionError("the second save never waited on a row lock")
 
 
 class TestConcurrentSaveVersions(SupersetTestCase):
@@ -284,12 +311,10 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 assert other is not None
                 other.slice_name = "Second editor"
 
-            thread, errors = _save_in_thread("admin", rename)
-            _wait_until_blocked_on_a_lock(thread)
+            worker: _Worker = _Worker("admin", rename)
+            worker.wait_until_blocked_on_a_lock()
             db.session.commit()
-        thread.join(timeout=30)
-        assert not thread.is_alive()
-        assert errors == []
+        worker.join()
 
         versions: list[dict[str, Any]] = _versions(Slice, self.chart_id)
         assert _open_versions(Slice, self.chart_id) == [versions[-1]]
@@ -338,10 +363,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 created["id"] = chart.id
                 self.created_chart_ids.append(chart.id)
 
-            thread, errors = _save_in_thread("admin", create)
-            thread.join(timeout=30)
-            assert not thread.is_alive()
-            assert errors == []
+            _Worker("admin", create).join()
             new_chart: Slice | None = db.session.get(Slice, created["id"])
             assert new_chart is not None
             new_chart.description = "Edited after creation"
@@ -365,10 +387,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 assert chart is not None
                 dashboard.slices.append(chart)
 
-            thread, errors = _save_in_thread("admin", attach)
-            thread.join(timeout=30)
-            assert not thread.is_alive()
-            assert errors == []
+            _Worker("admin", attach).join()
             dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
             assert dashboard is not None
             db.session.refresh(dashboard)
@@ -393,10 +412,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 assert concurrent is not None
                 concurrent.slice_name = "Concurrent save renamed"
 
-            thread, errors = _save_in_thread("admin", rename)
-            thread.join(timeout=30)
-            assert not thread.is_alive()
-            assert errors == []
+            _Worker("admin", rename).join()
             chart.viz_type = chart.viz_type
             other.description = "Second flush"
             db.session.commit()
