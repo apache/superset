@@ -189,6 +189,7 @@ def _audit(
     *,
     action: str,
     job_id: str,
+    user_id: int,
     source: FullExportSource | None,
     kind: str,
     duration: timedelta,
@@ -201,20 +202,30 @@ def _audit(
     the file is complete. The request that queued the job is logged separately,
     by the endpoint's own ``log_this_with_context``.
 
+    The acting user is established here, freshly read, rather than relied on
+    from the caller. The event logger takes the user from ``flask.g``, and its
+    own fallback needs a request context, which a worker has none of; so a
+    user that is missing, detached or expired is logged as no user at all,
+    silently. Every write reaching this point happens either after the
+    export's own session has committed and closed (which expires the instance
+    resolved at the start of the task) or after ``override_user`` has exited,
+    so re-reading is what keeps a "who" on the row.
+
     Best effort: an export that succeeded must not be reported as failed
     because the log write did.
     """
     try:
-        event_logger.log_with_context(
-            action=action,
-            duration=duration,
-            include_request_data=False,
-            job_id=job_id,
-            export_kind=kind,
-            export_label=source.label if source else None,
-            **(source.audit if source else {}),
-            **extra,
-        )
+        with override_user(_resolve_user(user_id), force=True):
+            event_logger.log_with_context(
+                action=action,
+                duration=duration,
+                include_request_data=False,
+                job_id=job_id,
+                export_kind=kind,
+                export_label=source.label if source else None,
+                **(source.audit if source else {}),
+                **extra,
+            )
     except Exception:  # pylint: disable=broad-except
         logger.exception("Failed to write the audit log entry for export %s", job_id)
 
@@ -278,30 +289,21 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
     ) -> None:
         """Record the failure and tell the requester.
 
-        The acting user is established again for the audit write: these
-        handlers run after ``override_user`` has exited, and the event logger
-        reads the user from ``flask.g``, so without this every failed or
-        timed-out export is logged against nobody. The instance is re-read
-        rather than reused because the export's own session commits and closes
-        part-way through, which detaches the one resolved at the start.
+        ``_audit`` establishes the acting user itself, which these handlers
+        need: they run after ``override_user`` has exited.
         """
-        try:
-            with override_user(_resolve_user(user_id), force=True):
-                _audit(
-                    action="full_data_export",
-                    job_id=job_id,
-                    source=source,
-                    kind=kind,
-                    duration=datetime.now() - started_at,
-                    row_count=rows_written,
-                    byte_count=bytes_written,
-                    status=status,
-                    **({"error_type": error_type} if error_type else {}),
-                )
-        except Exception:  # pylint: disable=broad-except
-            # Best effort: a failed export must still reach its requester even
-            # if the audit write or the user lookup cannot be done.
-            logger.exception("Failed to audit the failed export %s", job_id)
+        _audit(
+            action="full_data_export",
+            job_id=job_id,
+            user_id=user_id,
+            source=source,
+            kind=kind,
+            duration=datetime.now() - started_at,
+            row_count=rows_written,
+            byte_count=bytes_written,
+            status=status,
+            **({"error_type": error_type} if error_type else {}),
+        )
         _handle_failure(
             job_id=job_id,
             user_email=user_email,
@@ -374,6 +376,7 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
             _audit(
                 action="full_data_export",
                 job_id=job_id,
+                user_id=user_id,
                 source=source,
                 kind=kind,
                 duration=datetime.now() - started_at,

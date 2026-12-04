@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from types import SimpleNamespace
 from typing import Any, Iterator
 from unittest.mock import MagicMock, patch
 
@@ -111,7 +112,10 @@ def worker(mocker: MockerFixture, storage: MagicMock) -> dict[str, Any]:
         "storage": storage,
         "links": mocker.patch(f"{MODULE}.LINKS"),
         "email": mocker.patch(f"{MODULE}.email"),
-        "event_logger": mocker.patch(f"{MODULE}.event_logger"),
+        # MagicMock, not the AsyncMock ``patch`` infers here: an AsyncMock
+        # records the call but never runs a side effect, so anything asserting
+        # on what happens *during* the log write would silently pass.
+        "event_logger": mocker.patch(f"{MODULE}.event_logger", new_callable=MagicMock),
         "release": mocker.patch(f"{MODULE}.release_lock"),
     }
 
@@ -466,3 +470,39 @@ def test_a_failed_export_is_logged_against_the_user_who_asked(
     # Once for the export, once around the audit of its failure.
     assert len(acting) == 2
     assert acting[1] is worker["user"]
+
+
+class _DetachedUser:
+    """A user instance whose session has been closed under it, as the one
+    resolved at the start of the task has been by the time the file is done."""
+
+    email = "analyst@example.com"
+
+    @property
+    def id(self) -> int:
+        raise RuntimeError("Instance is not bound to a Session")
+
+
+def test_a_successful_export_is_logged_against_the_user_who_asked(
+    worker: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """The export's own session commits and closes part-way through, which
+    expires the user resolved at the start. The event logger reads the user
+    from flask.g and swallows the failure, and its fallback needs a request
+    context a worker does not have -- so the one row carrying the row count
+    would carry no "who"."""
+    from superset.utils.core import get_user_id
+
+    live = SimpleNamespace(id=7, email="analyst@example.com")
+    mocker.patch(
+        f"{MODULE}.security_manager.get_user_by_id",
+        side_effect=[_DetachedUser(), live],
+    )
+    seen: list[int | None] = []
+    worker["event_logger"].log_with_context.side_effect = lambda *a, **k: seen.append(
+        get_user_id()
+    )
+
+    _run()
+
+    assert seen == [7]
