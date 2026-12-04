@@ -1743,7 +1743,8 @@ def get_dataset_id_macro(
 
     if dataset is None:
         raise DatasetNotFoundError(
-            f"No dataset named '{dataset_name}' match the criteria ({dump_criteria()})."
+            f"No dataset named '{dataset_name}' matches the criteria"
+            f" ({dump_criteria()})."
         )
 
     return dataset.id
