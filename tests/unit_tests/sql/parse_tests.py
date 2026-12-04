@@ -9776,3 +9776,142 @@ def test_extract_tables_cte_folds_only_ascii(
         expected.add(Table(reference))
     assert SQLStatement(sql, "oracle").tables == expected
     assert extract_tables_from_sql(sql, "oracle") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN INSERT INTO t VALUES (1); END;",
+        "BEGIN UPDATE t SET n=1; END;",
+        "BEGIN DELETE FROM t WHERE TRUE; END;",
+        "BEGIN MERGE t USING s ON FALSE WHEN NOT MATCHED THEN INSERT ROW; END;",
+        "BEGIN CREATE TABLE t(n INT64); END;",
+        "BEGIN ALTER TABLE t ADD COLUMN n INT64; END;",
+        "BEGIN DROP TABLE t; END;",
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF;",
+        "WHILE TRUE DO UPDATE t SET n=1; END WHILE;",
+        "LOOP DELETE FROM t WHERE TRUE; END LOOP;",
+        "BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN INSERT INTO t VALUES (1); END;",
+    ],
+)
+def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
+    """Writes inside opaque BigQuery scripting commands must not look read-only."""
+    assert SQLScript(sql, "bigquery").has_mutation()
+    assert not SQLScript(
+        "BEGIN SELECT REPLACE('INSERT', 'UPDATE', 'DELETE'), t.update, `MERGE` "
+        "FROM t; -- DELETE FROM t\nEND;",
+        "bigquery",
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT CASE WHEN a THEN REPLACE(b, 'x', 'y') ELSE b END FROM t",
+        "SELECT CASE a WHEN 1 THEN b ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "SELECT CASE WHEN a THEN CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END ELSE REPLACE(c, 'y', 'z') END FROM t",
+        "SELECT CASE WHEN a THEN (SELECT CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END FROM s) ELSE b END FROM t",
+        "SELECT CASE WHEN a THEN t.case ELSE t.end END, "
+        "CASE WHEN b THEN REPLACE(c, 'x', 'y') ELSE c END FROM t",
+        "SELECT CASE WHEN a THEN 'END CASE; INSERT' "
+        "/* END IF; INSERT */ ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "IF REPLACE('a', 'a', 'b') = 'b' THEN SELECT 1; END IF",
+        "WHILE REPLACE('a', 'a', 'b') = 'a' DO SELECT 1; END WHILE",
+        "CASE WHEN TRUE THEN SELECT REPLACE('a', 'a', 'b'); ELSE SELECT 2; END CASE",
+    ],
+)
+def test_bigquery_script_case_expressions_are_read_only(body: str) -> None:
+    """Expression branches and control-flow predicates are not statement heads."""
+    assert not SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "IF CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN INSERT INTO t VALUES (1); "
+        "END IF",
+        "CASE WHEN TRUE THEN INSERT INTO t VALUES (1); ELSE SELECT 1; END CASE",
+        "CASE 1 WHEN 0 THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN CASE WHEN TRUE THEN INSERT INTO t VALUES (1); "
+        "END CASE; END CASE",
+        "CASE WHEN CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN "
+        "INSERT INTO t VALUES (1); END CASE",
+        "SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; INSERT INTO t VALUES (1)",
+        "IF TRUE THEN SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END IF; "
+        "INSERT INTO t VALUES (1)",
+        "LOOP SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END LOOP; "
+        "INSERT INTO t VALUES (1)",
+        "CASE WHEN TRUE THEN SELECT 1; END CASE; INSERT INTO t VALUES (1)",
+        "SELECT t.case FROM t; IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "label: LOOP INSERT INTO t VALUES (1); END LOOP label",
+        "`case`: BEGIN INSERT INTO t VALUES (1); END `case`",
+        "CASE WHEN TRUE THEN IF TRUE THEN SELECT 1; END IF; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN LOOP SELECT 1; END LOOP; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+    ],
+)
+def test_bigquery_script_case_statements_preserve_mutations(body: str) -> None:
+    """CASE statements and writes after closing expressions remain mutating."""
+    assert SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "head, tail", [("IF", "THEN SELECT 1; END IF"), ("WHILE", "DO SELECT 1; END WHILE")]
+)
+def test_bigquery_script_function_predicates_are_read_only(
+    head: str, tail: str
+) -> None:
+    """A command's opaque body can start with a predicate, not a statement."""
+    assert not SQLScript(
+        f"{head} REPLACE('a', 'a', 'b') = 'b' {tail};", "bigquery"
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SHOW CREATE TABLE t;",
+        "SHOW TABLES;",
+    ],
+)
+def test_bigquery_non_scripting_command_body_is_not_scanned(sql: str) -> None:
+    """Only control-flow bodies are scanned; ``SHOW CREATE TABLE`` stays read-only."""
+    assert not SQLScript(sql, "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize("operation", ["INTO", "OVERWRITE"])
+def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
+    """Loading external files writes data, even without an INSERT AST node."""
+    sql = (
+        f"LOAD DATA {operation} t "
+        "FROM FILES(format='CSV', uris=['gs://bucket/data.csv']); SELECT 1;"
+    )
+    assert SQLStatement(sql.split(";")[0], "bigquery").is_mutating()
+    assert SQLScript(sql, "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t", True),
+        ("mssql", "BEGIN SELECT 1 END; SELECT 2", True),
+        (
+            "mysql",
+            "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;",
+            True,
+        ),
+        ("bigquery", "BEGIN SELECT 1; END;", True),
+        ("mssql", "IF 1=1 SELECT 1 ELSE SELECT 2", False),
+        ("postgresql", "SELECT 'BEGIN INSERT' AS n; SELECT 2", False),
+        ("postgresql", "SHOW server_version", False),
+        ("mysql", "SHOW TABLES FROM some_schema", False),
+        ("kustokql", "print 1", False),
+    ],
+)
+def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
+    """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
+    assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
