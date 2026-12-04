@@ -1455,11 +1455,12 @@ def _get_group_limit_from_query_object(
         ranking_dimensions[dim_id] for dim_id in query_object.series_columns
     ]
     top = query_object.series_limit
-    metric = (
-        all_metrics[query_object.series_limit_metric]
-        if query_object.series_limit_metric
-        else None
+    # Like datasets, rank by the first chart metric when no "Sort by" metric is
+    # set; only a query with no metrics leaves the ranking to the provider.
+    rank_metric_name: str | None = query_object.series_limit_metric or next(
+        iter(query_object.metrics or []), None
     )
+    metric = all_metrics[rank_metric_name] if rank_metric_name else None
     direction = OrderDirection.DESC if query_object.order_desc else OrderDirection.ASC
     group_others = query_object.group_others_when_limit_reached
 
