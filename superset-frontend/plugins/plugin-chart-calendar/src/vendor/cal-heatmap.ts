@@ -2899,8 +2899,12 @@ CalHeatMap.prototype = {
 
         return endWeekNb - startWeekNb + 1;
       } else if (domain === 'year') {
-        return parent.getWeekNumber(
-          new Date(Date.UTC(date.getUTCFullYear(), 11, 31)),
+        return (
+          Number(
+            parent.getWeekNumber(
+              new Date(Date.UTC(date.getUTCFullYear(), 11, 31)),
+            ),
+          ) + 1
         );
       }
     };

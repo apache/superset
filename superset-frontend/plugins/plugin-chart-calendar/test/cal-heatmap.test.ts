@@ -499,18 +499,27 @@ test.each([
   },
 );
 
-test('generates year week cells at UTC midnight', () => {
-  const calendar = new CalHeatMap();
-  Object.assign(calendar.options, {
-    domain: 'year',
-    subDomain: 'week',
-    weekStartOnMonday: true,
-  });
-  const cells = calendar.getSubDomain(new Date('2024-01-01T00:00:00Z'));
-  expect(cells).toHaveLength(52);
-  expect(cells[0]).toEqual(new Date('2024-01-01T00:00:00Z'));
-  expect(cells[51]).toEqual(new Date('2024-12-23T00:00:00Z'));
-});
+test.each([
+  [true, 2024, 53, '2024-01-01', '2024-12-30'],
+  [false, 2023, 53, '2023-01-01', '2023-12-31'],
+  [true, 2025, 53, '2024-12-30', '2025-12-29'],
+  [false, 2024, 53, '2023-12-31', '2024-12-29'],
+  [true, 2012, 54, '2011-12-26', '2012-12-31'],
+] as const)(
+  'includes the final week with Monday start = %s in %s',
+  (monday, year, count, first, last) => {
+    const calendar = new CalHeatMap();
+    Object.assign(calendar.options, {
+      domain: 'year',
+      subDomain: 'week',
+      weekStartOnMonday: monday,
+    });
+    const cells = calendar.getSubDomain(new Date(Date.UTC(year, 0)));
+    expect(cells).toHaveLength(count);
+    expect(cells[0]).toEqual(new Date(first + 'T00:00:00Z'));
+    expect(cells[count - 1]).toEqual(new Date(last + 'T00:00:00Z'));
+  },
+);
 
 test('range highlighting includes the start, excludes the end and overrides explicit dates', () => {
   const calendar = new CalHeatMap();
