@@ -56,6 +56,7 @@ jobs:
             const active = runs.filter(r =>
               ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(r.status)
               && !keep.includes(r.path)
+              && r.id !== context.runId
             );
 
             core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);

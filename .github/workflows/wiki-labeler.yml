@@ -45,9 +45,11 @@ on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for a writable
 # Runs for one commit never overlap and never cut each other short, so a
 # status-only pass can't cancel a labeling pass that is running. GitHub keeps
 # at most one pending run per group, though: a newer run cancels an older
-# pending one. Holds stay right, because each run picks its pass and reads
-# the labels when it starts, but review requests from a replaced
-# `ready_for_review` pass wait for the next full pass.
+# pending one. Runs are queued as their triggers finish, not in event order,
+# so the pending run that survives can be for an earlier event. Holds stay
+# right, because each run picks its pass and reads the labels when it
+# starts, but review requests from a replaced `ready_for_review` pass wait
+# for the next full pass.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.event.issue.number || github.run_id }}
   cancel-in-progress: false
@@ -199,7 +201,7 @@ jobs:
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.PR_NUMBER) });
             payload = { pull_request: pr };
           }
-          await wiki.labelRosterAuthor({ github, context: { ...context, payload }, core });
+          await wiki.labelRosterAuthor({ github, context: wiki.withPayload(context, payload), core });
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
     # Fails if the page cannot be read: these labels gate merges.
@@ -236,7 +238,7 @@ jobs:
         script: |
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
           const payload = { pull_request: { number: Number(process.env.PR_NUMBER) } };
-          await wiki.requestReviews({ github, context: { ...context, payload }, core }, process.env.PATH_REVIEWERS);
+          await wiki.requestReviews({ github, context: wiki.withPayload(context, payload), core }, process.env.PATH_REVIEWERS);
 
     # The informational path labels in .github/labeler.yml, from the base
     # branch checkout above. These never gate a merge, so a failure here
