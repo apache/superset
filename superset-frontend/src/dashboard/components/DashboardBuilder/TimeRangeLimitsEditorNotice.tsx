@@ -17,15 +17,17 @@
  * under the License.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
-import { Button } from '@superset-ui/core/components';
+import { Button, Flex } from '@superset-ui/core/components';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { RootState } from 'src/dashboard/types';
 import { acknowledgeEditorNotice } from 'src/dashboard/actions/timeRangeLimits';
+import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
+import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
 import {
   describeLimitParts,
   effectiveLimits,
@@ -70,13 +72,17 @@ const limitsText = (payload: DashboardLimitsPayload): string => {
  * The one-time notice for a dashboard editor when the admin turned the global
  * time range limits on or made them stricter. "Got it" stores the
  * limits as seen and hides the notice for the rest of the page, whatever
- * the call answers. Never shown in a standalone view (embedded, reports).
+ * the call answers; "Dashboard properties" does the same and opens the
+ * properties at the time range limits section. Never shown in a standalone
+ * view (embedded, reports).
  */
 export default function TimeRangeLimitsEditorNotice() {
   const payload = useSelector<
     RootState,
     DashboardLimitsPayload | null | undefined
   >(state => state.timeRangeLimits.payload);
+  const dispatch = useDispatch();
+  const canEditProperties = useCanEditDashboardProperties();
   const [hidden, setHidden] = useState(false);
   const moveFocus = useRef(false);
 
@@ -103,6 +109,12 @@ export default function TimeRangeLimitsEditorNotice() {
     acknowledgeEditorNotice();
   };
 
+  const editProperties = () => {
+    setHidden(true);
+    acknowledgeEditorNotice();
+    dispatch(openPropertiesModal('timeRangeLimits'));
+  };
+
   return (
     <Alert
       data-test="time-range-limits-editor-notice"
@@ -112,9 +124,20 @@ export default function TimeRangeLimitsEditorNotice() {
       closable={false}
       showIcon
       action={
-        <Button buttonSize="small" onClick={gotIt}>
-          {t('Got it')}
-        </Button>
+        <Flex gap="small">
+          {canEditProperties && (
+            <Button
+              buttonStyle="link"
+              buttonSize="small"
+              onClick={editProperties}
+            >
+              {t('Dashboard properties')}
+            </Button>
+          )}
+          <Button buttonSize="small" onClick={gotIt}>
+            {t('Got it')}
+          </Button>
+        </Flex>
       }
     >
       {kind === 'tightened'

@@ -234,7 +234,7 @@ test('one GET with only display controls; the customization renderer gets no lim
   ).toBe(true);
 });
 
-test('the limits info Alert under the existing info, full width, no action, only for Time Range', async () => {
+test('the limits info Alert under the existing info, full width, no action without edit permission, only for Time Range', async () => {
   mockServer();
   renderModal(
     [timeFilter('NATIVE_FILTER-T1', 'Last quarter'), selectFilter()],
@@ -267,6 +267,97 @@ test('the limits info Alert under the existing info, full width, no action, only
       LIMITS_SHOWN,
     ),
   ).not.toBeInTheDocument();
+});
+
+const editInProperties = async () => {
+  const message = await screen.findByText(LIMITS_ALERT);
+  return within(message.closest('.ant-alert') as HTMLElement).getByRole(
+    'button',
+    { name: 'Edit in dashboard properties' },
+  );
+};
+
+async function addFilterAndReturn() {
+  fireEvent.mouseEnter(screen.getByTestId('new-item-dropdown-button'));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /add filter/i }));
+  await userEvent.click(await screen.findByRole('tab', { name: /^Date/ }));
+}
+
+test('with edit permission the limits Alert links to Dashboard properties: the modal closes and asks for the time range limits section', async () => {
+  mockServer();
+  const onCancel = jest.fn();
+  const { requestedSection } = renderModal(
+    [timeFilter('NATIVE_FILTER-T1', 'Last quarter')],
+    {
+      initialFilterId: 'NATIVE_FILTER-T1',
+      canEdit: true,
+      onCancel,
+    },
+  );
+
+  await userEvent.click(await editInProperties());
+
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(requestedSection()).toBe('timeRangeLimits');
+});
+
+test('the link with unsaved filter edits asks first; "Keep editing" stays, "Yes, cancel" closes and opens the properties', async () => {
+  mockServer();
+  const onCancel = jest.fn();
+  const { requestedSection } = renderModal(
+    [timeFilter('NATIVE_FILTER-T1', 'Last quarter')],
+    {
+      initialFilterId: 'NATIVE_FILTER-T1',
+      canEdit: true,
+      onCancel,
+    },
+  );
+  await editInProperties();
+  await addFilterAndReturn();
+
+  await userEvent.click(await editInProperties());
+  expect(
+    await screen.findByText('There are unsaved changes.'),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(requestedSection()).toBeFalsy();
+
+  await userEvent.click(await editInProperties());
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Yes, cancel' }),
+  );
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(requestedSection()).toBe('timeRangeLimits');
+});
+
+test('a plain Cancel after "Keep editing" on the link does not open the properties', async () => {
+  mockServer();
+  const onCancel = jest.fn();
+  const { requestedSection } = renderModal(
+    [timeFilter('NATIVE_FILTER-T1', 'Last quarter')],
+    {
+      initialFilterId: 'NATIVE_FILTER-T1',
+      canEdit: true,
+      onCancel,
+    },
+  );
+  await editInProperties();
+  await addFilterAndReturn();
+  await userEvent.click(await editInProperties());
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Keep editing' }),
+  );
+
+  await userEvent.click(
+    screen.getByTestId('native-filter-modal-cancel-button'),
+  );
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Yes, cancel' }),
+  );
+
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(requestedSection()).toBeFalsy();
 });
 
 test('with no span rule the Alert gives the dashboard limit line, without the time zone', async () => {

@@ -6750,6 +6750,9 @@ msgstr ""
 msgid "Edit group"
 msgstr ""
 
+msgid "Edit in dashboard properties"
+msgstr ""
+
 msgid "Edit properties"
 msgstr ""
 

@@ -559,6 +559,50 @@ test('a load failure with no unit value shows the generic text', async () => {
   expect(screen.queryByText(/Configured time grain/)).not.toBeInTheDocument();
 });
 
+const sectionHeader = (title: string) =>
+  screen.getByRole('tab', { name: new RegExp(`^${title}`) });
+
+test('the modal opens on General information by default', async () => {
+  limitsOn();
+  routes();
+  renderList();
+  await form();
+
+  expect(sectionHeader('General information')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(sectionHeader('Time range limits')).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+});
+
+test('initialSection opens the time range limits section instead', async () => {
+  limitsOn();
+  routes();
+  const props = {
+    ...createProps(),
+    onSubmit: jest.fn(),
+    onHide: jest.fn(),
+    initialSection: 'timeRangeLimits',
+  };
+  render(<PropertiesModal {...props} />, {
+    store: createStore({}, reducerIndex),
+  });
+  await form();
+
+  expect(await limitsRegion()).toBeInTheDocument();
+  expect(sectionHeader('Time range limits')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(sectionHeader('General information')).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+});
+
 test('stale unit is removed in the same save', async () => {
   limitsOn();
   const badKey = storedKey({ max_span: { quantity: 3, time_grain: 'P1D' } });

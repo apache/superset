@@ -23,8 +23,11 @@ import chartQueries from 'spec/fixtures/mockChartQueries';
 import { dashboardLayout } from 'spec/fixtures/mockDashboardLayout';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import { buildNativeFilter } from 'spec/fixtures/mockNativeFilters';
+import reducerIndex from 'spec/helpers/reducerIndex';
+import type { RootState } from 'src/dashboard/types';
 import {
   act,
+  createStore,
   fireEvent,
   render,
   screen,
@@ -245,41 +248,49 @@ export function renderModal(
     onSave = jest.fn(() => new Promise<void>(() => {})),
     customizations = [],
     timeRangeLimits,
+    canEdit = false,
+    onCancel = jest.fn(),
   }: {
     initialFilterId?: string;
     createNewOnOpen?: boolean;
     onSave?: jest.Mock;
     customizations?: Config;
     timeRangeLimits?: Record<string, unknown>;
+    canEdit?: boolean;
+    onCancel?: jest.Mock;
   } = {},
 ) {
+  const store = createStore(
+    {
+      datasources: { ...mockDatasource },
+      charts: chartQueries,
+      dashboardLayout,
+      dashboardInfo: {
+        id: 1,
+        metadata: {
+          native_filter_configuration: config,
+          chart_customization_config: customizations,
+        },
+        ...(canEdit ? { dash_edit_perm: true, userId: '1' } : {}),
+      },
+      ...(timeRangeLimits ? { timeRangeLimits } : {}),
+    },
+    reducerIndex,
+  );
   render(
     <FiltersConfigModal
       isOpen
       createNewOnOpen={createNewOnOpen}
       initialFilterId={initialFilterId}
       onSave={onSave}
-      onCancel={jest.fn()}
+      onCancel={onCancel}
     />,
-    {
-      initialState: {
-        datasources: { ...mockDatasource },
-        charts: chartQueries,
-        dashboardLayout,
-        dashboardInfo: {
-          id: 1,
-          metadata: {
-            native_filter_configuration: config,
-            chart_customization_config: customizations,
-          },
-        },
-        ...(timeRangeLimits ? { timeRangeLimits } : {}),
-      },
-      useDnd: true,
-      useRedux: true,
-    },
+    { store, useDnd: true },
   );
-  return onSave;
+  const requestedSection = () =>
+    (store.getState() as unknown as RootState).dashboardState
+      .propertiesModalSection;
+  return Object.assign(onSave, { requestedSection });
 }
 
 export const limitCalls = () => fetchMock.callHistory.calls(LIMITS).length;

@@ -35,6 +35,7 @@ export type DashboardTimeRangeLimitsStatus =
 
 export type DashboardTimeRangeLimitsState = DashboardTimeRangeLimitsStatus & {
   retry: () => void;
+  editProperties?: () => void;
 };
 
 /**

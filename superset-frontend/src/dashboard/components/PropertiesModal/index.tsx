@@ -106,6 +106,7 @@ type PropertiesModalProps = {
   addSuccessToast: (message: string) => void;
   addDangerToast: (message: string) => void;
   onlyApply?: boolean;
+  initialSection?: string;
   renderExtraFields?: (context: {
     assetId: number;
     assetType: 'dashboard';
@@ -140,6 +141,7 @@ const PropertiesModal = ({
   dashboardTitle,
   onHide = () => {},
   onlyApply = false,
+  initialSection = 'basic',
   onSubmit = () => {},
   show = false,
   renderExtraFields,
@@ -923,7 +925,7 @@ const PropertiesModal = ({
       >
         <Collapse
           expandIconPosition="end"
-          defaultActiveKey="basic"
+          defaultActiveKey={initialSection}
           accordion
           modalMode
           items={[

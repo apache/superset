@@ -38,6 +38,8 @@ import {
   REMOVE_CHART_STATE,
   RESTORE_CHART_STATES,
   CLEAR_ALL_CHART_STATES,
+  openPropertiesModal,
+  propertiesModalRequestHandled,
   setActiveTab,
   setActiveTabs,
 } from '../actions/dashboardState';
@@ -371,6 +373,20 @@ describe('DashboardState reducer', () => {
     ).toEqual({
       editMode: true,
     });
+  });
+
+  test('should hold a properties modal request until it is handled', () => {
+    const requested = typedDashboardStateReducer(
+      { editMode: false } as Partial<DashboardState>,
+      openPropertiesModal('timeRangeLimits'),
+    );
+    expect(requested).toEqual({
+      editMode: false,
+      propertiesModalSection: 'timeRangeLimits',
+    });
+    expect(
+      typedDashboardStateReducer(requested, propertiesModalRequestHandled()),
+    ).toEqual({ editMode: false, propertiesModalSection: null });
   });
 
   test('should toggle expanded slices', () => {

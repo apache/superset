@@ -24,8 +24,10 @@ import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { Constants, Form, Icons, Flex } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { testWithId } from 'src/utils/testUtils';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';
+import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
+import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
 import { hasLimits } from 'src/utils/timeRangeLimits';
 import useEffectEvent from 'src/hooks/useEffectEvent';
 import {
@@ -110,6 +112,9 @@ function FiltersConfigModal({
   const theme = useTheme();
   const [form] = Form.useForm<NativeFiltersForm>();
   const configFormRef = useRef<FiltersConfigFormHandle>(null);
+  const dispatch = useDispatch();
+  const canEditProperties = useCanEditDashboardProperties();
+  const openPropertiesAfterCancel = useRef(false);
 
   const filterConfig = useFilterConfiguration();
   const filterConfigMap = useFilterConfigMap();
@@ -457,19 +462,41 @@ function FiltersConfigModal({
     ],
   );
 
-  const handleCancel = useCallback(() => {
-    if (modalSaveLogic.hasUnsavedChanges) {
-      setSaveAlertVisible(true);
-    } else {
-      resetForm();
-      onCancel();
-    }
-  }, [modalSaveLogic.hasUnsavedChanges, resetForm, onCancel]);
-
-  const handleConfirmCancel = useCallback(() => {
+  const closeModal = useCallback(() => {
     resetForm();
     onCancel();
-  }, [resetForm, onCancel]);
+    if (openPropertiesAfterCancel.current) {
+      openPropertiesAfterCancel.current = false;
+      dispatch(openPropertiesModal('timeRangeLimits'));
+    }
+  }, [resetForm, onCancel, dispatch]);
+
+  const requestCancel = useCallback(
+    (thenOpenProperties: boolean) => {
+      openPropertiesAfterCancel.current = thenOpenProperties;
+      if (modalSaveLogic.hasUnsavedChanges) {
+        setSaveAlertVisible(true);
+      } else {
+        closeModal();
+      }
+    },
+    [modalSaveLogic.hasUnsavedChanges, closeModal],
+  );
+
+  const handleCancel = useCallback(() => requestCancel(false), [requestCancel]);
+
+  const editProperties = useCallback(
+    () => requestCancel(true),
+    [requestCancel],
+  );
+
+  const formTimeRangeLimits = useMemo(
+    () =>
+      canEditProperties
+        ? { ...timeRangeLimits, editProperties }
+        : timeRangeLimits,
+    [canEditProperties, timeRangeLimits, editProperties],
+  );
 
   const toggleExpand = useEffectEvent(() => {
     setExpanded(!expanded);
@@ -581,7 +608,7 @@ function FiltersConfigModal({
             canSave={modalSaveLogic.canSave}
             isSaving={modalSaveLogic.isSaving}
             saveAlertVisible={saveAlertVisible}
-            onConfirmCancel={handleConfirmCancel}
+            onConfirmCancel={closeModal}
           />
           <BaseExpandButtonWrapper>
             <ToggleIcon
@@ -658,7 +685,7 @@ function FiltersConfigModal({
                   filterOperations.getDependencySuggestion
                 }
                 handleModifyItem={handleModifyItem}
-                timeRangeLimits={timeRangeLimits}
+                timeRangeLimits={formTimeRangeLimits}
               />
             </StyledMainFlex>
           </BaseForm>

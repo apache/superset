@@ -43,8 +43,10 @@ const limitsAlertMessage = ({
 /** The limits a time range filter's default must keep to. */
 export function DefaultLimitsAlert({
   check,
+  onEditProperties,
 }: {
   check: Extract<LimitCheck, { status: 'checked' }>;
+  onEditProperties?: () => void;
 }) {
   return (
     <Alert
@@ -53,6 +55,17 @@ export function DefaultLimitsAlert({
       closable={false}
       showIcon
       message={limitsAlertMessage(check)}
+      action={
+        onEditProperties && (
+          <Button
+            buttonStyle="link"
+            buttonSize="small"
+            onClick={onEditProperties}
+          >
+            {t('Edit in dashboard properties')}
+          </Button>
+        )
+      }
     />
   );
 }

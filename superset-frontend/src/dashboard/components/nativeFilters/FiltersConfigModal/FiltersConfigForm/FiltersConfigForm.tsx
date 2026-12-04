@@ -1704,7 +1704,10 @@ const FiltersConfigForm = (
                   limitsStatus.checkDefaultTimeRange &&
                   defaultCheck?.status === 'checked' && (
                     <StyledRowContainer vertical>
-                      <DefaultLimitsAlert check={defaultCheck} />
+                      <DefaultLimitsAlert
+                        check={defaultCheck}
+                        onEditProperties={timeRangeLimits?.editProperties}
+                      />
                     </StyledRowContainer>
                   )}
                 {((formFilter?.filterType === 'filter_time' && limitsFailed) ||

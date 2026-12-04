@@ -333,6 +333,27 @@ export function setEditMode(editMode: boolean): SetEditModeAction {
   return { type: SET_EDIT_MODE, editMode };
 }
 
+export const REQUEST_PROPERTIES_MODAL = 'REQUEST_PROPERTIES_MODAL';
+
+interface RequestPropertiesModalAction {
+  type: typeof REQUEST_PROPERTIES_MODAL;
+  section: string | null;
+}
+
+/**
+ * Asks the dashboard header to open Dashboard properties at `section`,
+ * entering edit mode first when needed.
+ */
+export function openPropertiesModal(
+  section: string,
+): RequestPropertiesModalAction {
+  return { type: REQUEST_PROPERTIES_MODAL, section };
+}
+
+export function propertiesModalRequestHandled(): RequestPropertiesModalAction {
+  return { type: REQUEST_PROPERTIES_MODAL, section: null };
+}
+
 export const ON_CHANGE = 'ON_CHANGE';
 
 interface OnChangeAction {

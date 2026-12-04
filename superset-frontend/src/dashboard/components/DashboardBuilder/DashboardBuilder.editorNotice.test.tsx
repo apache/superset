@@ -505,6 +505,53 @@ test('no notice when the payload has none', async () => {
   ).not.toBeInTheDocument();
 });
 
+test('"Dashboard properties" comes before "Got it", acknowledges the notice and opens Dashboard properties at the time range limits section in edit mode', async () => {
+  prepareNotice();
+  const store = renderLimitsDashboard(noticeState());
+  const notice = await screen.findByTestId('time-range-limits-editor-notice');
+  const properties = within(notice).getByRole('button', {
+    name: 'Dashboard properties',
+  });
+  const gotIt = within(notice).getByRole('button', { name: 'Got it' });
+  expect(follows(properties, gotIt)).toBe(true);
+
+  await userEvent.click(properties);
+
+  expect(screen.queryByText(TURNED_ON_TEXT)).not.toBeInTheDocument();
+  const modal = await screen.findByTestId('properties-edit-modal');
+  expect(
+    await within(modal).findByRole('tab', { name: /^Time range limits/ }),
+  ).toHaveAttribute('aria-expanded', 'true');
+  expect(store.getState().dashboardState.editMode).toBe(true);
+  expect(store.getState().dashboardState.propertiesModalSection).toBeNull();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('notice-put')).toHaveLength(1),
+  );
+});
+
+test.each([
+  ['without edit permission', { dash_edit_perm: false }],
+  ['on an externally managed dashboard', { is_managed_externally: true }],
+])(
+  'no "Dashboard properties" button %s; "Got it" stays',
+  async (_name, info) => {
+    prepareNotice();
+    const base = noticeState();
+    renderLimitsDashboard({
+      ...base,
+      dashboardInfo: { ...base.dashboardInfo, ...info },
+    });
+    const notice = await screen.findByTestId('time-range-limits-editor-notice');
+
+    expect(
+      within(notice).getByRole('button', { name: 'Got it' }),
+    ).toBeInTheDocument();
+    expect(
+      within(notice).queryByRole('button', { name: 'Dashboard properties' }),
+    ).not.toBeInTheDocument();
+  },
+);
+
 test('flag off: no notice and no PUT', async () => {
   prepareNotice();
   window.featureFlags = {};

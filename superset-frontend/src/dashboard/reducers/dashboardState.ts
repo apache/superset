@@ -25,6 +25,7 @@ import {
   REMOVE_SLICE,
   SET_COLOR_SCHEME,
   SET_EDIT_MODE,
+  REQUEST_PROPERTIES_MODAL,
   SET_MAX_UNDO_HISTORY_EXCEEDED,
   SET_UNSAVED_CHANGES,
   SHOW_BUILDER_PANE,
@@ -120,6 +121,7 @@ interface DashboardStateShape {
   refreshErrorCount?: number;
   autoRefreshFetchStartTime?: number | null;
   autoRefreshPauseOnInactiveTab?: boolean;
+  propertiesModalSection?: string | null;
   [key: string]: unknown;
 }
 
@@ -158,6 +160,7 @@ interface DashboardStateAction {
   timestamp?: number | null;
   error?: string | null;
   pauseOnInactiveTab?: boolean;
+  section?: string | null;
   payload?: {
     maxUndoHistoryExceeded?: boolean;
     hasUnsavedChanges?: boolean;
@@ -220,6 +223,9 @@ export default function dashboardStateReducer(
         ...state,
         editMode: action.editMode,
       };
+    },
+    [REQUEST_PROPERTIES_MODAL](): DashboardStateShape {
+      return { ...state, propertiesModalSection: action.section ?? null };
     },
     [SET_MAX_UNDO_HISTORY_EXCEEDED](): DashboardStateShape {
       const { maxUndoHistoryExceeded = true } = action.payload || {};
