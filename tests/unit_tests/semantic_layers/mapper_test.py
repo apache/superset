@@ -85,7 +85,12 @@ from superset.semantic_layers.mapper import (
     ValidatedQueryObject,
     ValidatedQueryObjectFilterClause,
 )
-from superset.superset_typing import AdhocColumn, QueryObjectDict
+from superset.superset_typing import (
+    AdhocColumn,
+    Metric as QueryMetric,
+    OrderBy,
+    QueryObjectDict,
+)
 from superset.utils.core import FilterOperator
 
 # Alias for convenience
@@ -3710,7 +3715,7 @@ def _off_chart_sort_message(metric: str) -> str:
 @pytest.mark.parametrize("metrics", [["total_sales"], [], None])
 def test_validate_query_object_refuses_sort_by_metric_off_chart(
     mock_datasource: MagicMock,
-    metrics: list[str] | None,
+    metrics: list[QueryMetric] | None,
 ) -> None:
     """A saved metric can order the rows only when the query selects it."""
     query_object = ValidatedQueryObject(
@@ -3787,7 +3792,7 @@ def test_get_results_refuses_sort_by_metric_off_chart_before_dispatch(
 )
 def test_validate_query_object_accepts_sort_by_selected_member(
     mock_datasource: MagicMock,
-    orderby: list[tuple[str, bool]],
+    orderby: list[OrderBy],
 ) -> None:
     """Selected metrics and grouped dimensions remain valid order keys."""
     query_object = ValidatedQueryObject(
