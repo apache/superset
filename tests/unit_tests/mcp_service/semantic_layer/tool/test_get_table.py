@@ -274,16 +274,16 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "or filter, or chart the metrics separately, then try again.",
         ),
         (
-            # A provider's page-limit refusal is expected and keeps host text,
+            # A provider's result-limit refusal is expected and keeps host text,
             # rather than the masked GENERIC_BACKEND_ERROR of a provider fault.
             SemanticLayerQueryRejectedError(
                 SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
             ),
             "RESULT_LIMIT_EXCEEDED",
             "QueryValidationError",
-            "The requested page is past this semantic provider's result limit. "
-            "Narrow the query with fewer rows or more filters, or go back to an "
-            "earlier page.",
+            "This query asks for more rows than this semantic provider can "
+            "return. Request fewer rows, add filters, or go back to an earlier "
+            "page.",
         ),
         (
             QueryObjectValidationError("The selected column is invalid."),

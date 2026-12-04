@@ -848,7 +848,7 @@ def test_time_refusals_give_actionable_client_messages(
 def test_result_limit_refusal_is_an_expected_command_error(
     app_context: None,
 ) -> None:
-    """A page past the provider's result limit is a user-facing warning, not a fault."""
+    """A query past the provider's result limit is a user-facing warning, not a fault."""
     from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 
     from superset.errors import ErrorLevel, SupersetErrorType
@@ -868,7 +868,11 @@ def test_result_limit_refusal_is_an_expected_command_error(
     assert captured.value.status == 400
     assert captured.value.error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
     assert captured.value.error.level == ErrorLevel.WARNING
-    assert "result limit" in captured.value.message
+    # The refusal also fires for a first page or a page-less request (MCP
+    # get_table), so the guidance must not assume the user is paging.
+    assert "more rows than" in captured.value.message
+    assert "fewer rows" in captured.value.message
+    assert not captured.value.message.startswith("The requested page")
     # Host-owned text cannot know the provider's configured ceiling.
     assert not any(char.isdigit() for char in captured.value.message)
     provider.assert_called_once_with()
@@ -1296,9 +1300,9 @@ def test_async_completeness_does_not_publish_success(
         (
             "RESULT_LIMIT_EXCEEDED",
             (
-                "The requested page is past this semantic provider's result "
-                "limit. Narrow the query with fewer rows or more filters, or go "
-                "back to an earlier page."
+                "This query asks for more rows than this semantic provider can "
+                "return. Request fewer rows, add filters, or go back to an "
+                "earlier page."
             ),
         ),
         (

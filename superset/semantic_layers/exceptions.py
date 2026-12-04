@@ -98,9 +98,9 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
     # Compared by value: a host may run with an SDK that predates this code.
     if code.value == "RESULT_LIMIT_EXCEEDED":
         return _(
-            "The requested page is past this semantic provider's result limit. "
-            "Narrow the query with fewer rows or more filters, or go back to an "
-            "earlier page."
+            "This query asks for more rows than this semantic provider can "
+            "return. Request fewer rows, add filters, or go back to an earlier "
+            "page."
         )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(
