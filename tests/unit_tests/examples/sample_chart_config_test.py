@@ -121,6 +121,11 @@ def _issues_for_chart(path: Path, config: dict[str, Any]) -> list[str]:
                 "missing stack (Boys/Girls bar chart should use stack: Stack)"
             )
 
+    # histogram_v2 is not ECharts, but processors.py maps legacy
+    # link_length -> bins (default 5). Flag the old key so regressions fail CI.
+    if viz_type == "histogram_v2" and "link_length" in params:
+        issues.append("link_length is an NVD3 field; use bins instead")
+
     return issues
 
 
