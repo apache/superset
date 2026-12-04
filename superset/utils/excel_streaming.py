@@ -178,7 +178,12 @@ class StreamingXlsxWriter:
     """
 
     def __init__(self, path: str) -> None:
-        self._workbook = xlsxwriter.Workbook(path, {"constant_memory": True})
+        # strings_to_urls=False writes URL-like text as plain strings: as links,
+        # values past Excel's per-sheet link limit or URL length are dropped, and
+        # mailto:/internal: values lose their prefix
+        self._workbook = xlsxwriter.Workbook(
+            path, {"constant_memory": True, "strings_to_urls": False}
+        )
         # Reset document properties so the file carries no identifying details.
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
         self._used_sheet_names: set[str] = set()
