@@ -74,6 +74,12 @@ jest.mock('src/dashboard/hooks/useAutoRefreshTabPause', () => ({
     mockUseAutoRefreshTabPause(...args),
 }));
 
+afterEach(() => {
+  jest.useRealTimers();
+  mockIsPaused = false;
+  mockUseRealDashboardState = false;
+});
+
 const createWrapper = (conf: Record<string, unknown> = {}) => {
   const store = createStore(() => ({
     charts: {
@@ -279,12 +285,6 @@ const renderWithChartsStore = (
   return { result, props, setLoading };
 };
 
-afterEach(() => {
-  jest.useRealTimers();
-  mockIsPaused = false;
-  mockUseRealDashboardState = false;
-});
-
 const advance = (ms: number) =>
   act(async () => {
     await jest.advanceTimersByTimeAsync(ms);
@@ -304,6 +304,19 @@ test('a periodic tick skips a chart that is still loading and refreshes the othe
     LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
     { interval: 10000, chartCount: 1 },
   );
+});
+
+test('a periodic tick asks onRefresh to skip charts that start loading during the stagger', async () => {
+  jest.useFakeTimers();
+  const { props } = renderWithChartsStore([], { refreshFrequency: 10 });
+
+  await advance(10000);
+
+  const [chartIds, , interval, , , , skipLoadingCharts] =
+    props.onRefresh.mock.calls[0];
+  expect(chartIds).toEqual([1, 2]);
+  expect(interval).toBe(2000);
+  expect(skipLoadingCharts).toBe(true);
 });
 
 test('the tick after a skipped chart finished loading refreshes it', async () => {
@@ -369,6 +382,7 @@ test('a manual dashboard refresh does not apply the loading-chart filter', async
   });
 
   expect(refreshedChartIds(props.onRefresh)).toEqual([[1, 2]]);
+  expect(props.onRefresh.mock.calls[0][6]).toBeUndefined();
 });
 
 const renderPausedWithEveryChartLoading = (pause: {

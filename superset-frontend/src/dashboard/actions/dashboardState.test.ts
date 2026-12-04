@@ -890,6 +890,40 @@ test('fetchCharts fires each chart at evenly spaced staggered offsets', async ()
   jest.useRealTimers();
 });
 
+test('fetchCharts skips a chart that starts loading before its staggered refresh when skipLoadingCharts is set', async () => {
+  jest.useFakeTimers();
+  (refreshChart as jest.Mock).mockClear();
+  const charts: Record<number, Record<string, number | null>> = {
+    1: { chartUpdateStartTime: 1, chartUpdateEndTime: 2 },
+    2: { chartUpdateStartTime: 1, chartUpdateEndTime: 2 },
+  };
+  const { getState } = setup({
+    charts,
+    dashboardInfo: {
+      metadata: { stagger_time: 2000, stagger_refresh: true },
+      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+    },
+  });
+  const dispatch = (action: unknown): unknown => {
+    if (typeof action === 'function') {
+      return (action as Function)(dispatch, getState);
+    }
+    return action;
+  };
+  const promise = fetchCharts([1, 2], true, 2000, 10, true)(dispatch, getState);
+
+  jest.advanceTimersByTime(0);
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect((refreshChart as jest.Mock).mock.calls[0][0]).toBe(1);
+
+  charts[2] = { chartUpdateStartTime: 3, chartUpdateEndTime: null };
+  jest.runAllTimers();
+  await promise;
+  jest.useRealTimers();
+
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+});
+
 test('fetchCharts rejects for staggered refreshes when any chart refresh fails', async () => {
   jest.useFakeTimers();
   (refreshChart as jest.Mock).mockClear();

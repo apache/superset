@@ -56,6 +56,7 @@ import {
 } from 'src/components/MessageToasts/actions';
 import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilterValues';
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
+import isChartLoading from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
@@ -838,14 +839,16 @@ export function fetchCharts(
   force = false,
   interval = 0,
   dashboardId?: number,
+  skipLoadingCharts = false,
 ): (dispatch: AppDispatch, getState: GetState) => Promise<void> {
   return (dispatch: AppDispatch, getState: GetState) => {
+    const refresh = (chartKey: number): Promise<unknown> =>
+      skipLoadingCharts && isChartLoading(getState().charts[chartKey])
+        ? Promise.resolve()
+        : Promise.resolve(dispatch(refreshChart(chartKey, force, dashboardId)));
+
     if (!interval) {
-      return Promise.all(
-        chartList.map(chartKey =>
-          Promise.resolve(dispatch(refreshChart(chartKey, force, dashboardId))),
-        ),
-      ).then(() => undefined);
+      return Promise.all(chartList.map(refresh)).then(() => undefined);
     }
 
     const { metadata } = getState().dashboardInfo;
@@ -874,9 +877,7 @@ export function fetchCharts(
         (chartKey: number, i: number) =>
           new Promise<void>((resolve, reject) => {
             setTimeout(() => {
-              Promise.resolve(
-                dispatch(refreshChart(chartKey, force, dashboardId)),
-              )
+              refresh(chartKey)
                 .then(() => resolve())
                 .catch(reject);
             }, delay * i);
@@ -892,8 +893,11 @@ const refreshCharts = (
   interval: number,
   dashboardId: number | undefined,
   dispatch: AppDispatch,
+  skipLoadingCharts: boolean,
 ): Promise<void> =>
-  dispatch(fetchCharts(chartList, force, interval, dashboardId));
+  dispatch(
+    fetchCharts(chartList, force, interval, dashboardId, skipLoadingCharts),
+  );
 
 export const ON_FILTERS_REFRESH = 'ON_FILTERS_REFRESH';
 
@@ -934,6 +938,7 @@ export function onRefresh(
   dashboardId?: number,
   skipFiltersRefresh = false,
   isLazyLoad = false,
+  skipLoadingCharts = false,
 ): (dispatch: AppDispatch) => Promise<void> {
   return (dispatch: AppDispatch) => {
     // Only dispatch ON_REFRESH for dashboard-level refreshes
@@ -948,6 +953,7 @@ export function onRefresh(
       interval,
       dashboardId,
       dispatch,
+      skipLoadingCharts,
     ).then(() => {
       dispatch(onRefreshSuccess());
       if (!skipFiltersRefresh && !isLazyLoad) {

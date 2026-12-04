@@ -60,6 +60,8 @@ type HeaderAutoRefreshProps = {
     timeout: number,
     dashboardId: number,
     skipFiltersRefresh?: boolean,
+    isLazyLoad?: boolean,
+    skipLoadingCharts?: boolean,
   ) => unknown;
   setRefreshFrequency: (refreshFrequency: number, editMode?: boolean) => void;
   logEvent: (
@@ -184,7 +186,15 @@ export const useHeaderAutoRefresh = ({
         );
       } else {
         innerPromise = Promise.resolve(
-          onRefresh(chartsToRefresh, force, interval * 0.2, dashboardId, true),
+          onRefresh(
+            chartsToRefresh,
+            force,
+            interval * 0.2,
+            dashboardId,
+            true,
+            false,
+            true,
+          ),
         );
       }
 
