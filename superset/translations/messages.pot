@@ -71,6 +71,14 @@ msgstr ""
 msgid "Show inner box"
 msgstr ""
 
+msgid ""
+"This file holds the rows the chart's query returns, one row per group, "
+"rather than the layout shown on screen."
+msgstr ""
+
+msgid "They are laid out one row per group."
+msgstr ""
+
 msgid "Violin"
 msgstr ""
 
@@ -19672,6 +19680,9 @@ msgstr ""
 msgid "column"
 msgstr ""
 
+msgid "comparison series"
+msgstr ""
+
 #, python-format
 msgid "connecting to %(dbModelName)s"
 msgstr ""
@@ -19680,6 +19691,9 @@ msgid "containing"
 msgstr ""
 
 msgid "content type"
+msgstr ""
+
+msgid "contribution percentages"
 msgstr ""
 
 msgid "count"
@@ -19708,6 +19722,9 @@ msgid "css_template"
 msgstr ""
 
 msgid "cumsum"
+msgstr ""
+
+msgid "cumulative totals"
 msgstr ""
 
 msgid "dashboard"
@@ -19965,6 +19982,9 @@ msgstr ""
 msgid "ffill"
 msgstr ""
 
+msgid "filled-in time points"
+msgstr ""
+
 msgid "flat"
 msgstr ""
 
@@ -19972,6 +19992,9 @@ msgid "for a list of available helpers."
 msgstr ""
 
 msgid "for more information on how to structure your URI."
+msgstr ""
+
+msgid "forecast values"
 msgstr ""
 
 msgid "formatted"
@@ -20201,6 +20224,9 @@ msgstr ""
 msgid "original"
 msgstr ""
 
+msgid "other values the chart computes after its query"
+msgstr ""
+
 msgid "overall"
 msgstr ""
 
@@ -20229,6 +20255,9 @@ msgstr ""
 msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
 msgstr ""
 
+msgid "period-over-period differences"
+msgstr ""
+
 msgid "permalink state not found"
 msgstr ""
 
@@ -20237,9 +20266,6 @@ msgid "pivoted_xlsx"
 msgstr ""
 
 msgid "pixels"
-msgstr ""
-
-msgid "post-processing such as forecasts or rolling windows"
 msgstr ""
 
 msgid "previous calendar month"
@@ -20282,6 +20308,9 @@ msgstr ""
 msgid "random"
 msgstr ""
 
+msgid "rank columns"
+msgstr ""
+
 msgid "reboot"
 msgstr ""
 
@@ -20308,6 +20337,9 @@ msgid "restore zoom"
 msgstr ""
 
 msgid "right"
+msgstr ""
+
+msgid "rolling-window values"
 msgstr ""
 
 msgid "row"

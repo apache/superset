@@ -19644,7 +19644,7 @@
     },
     "/api/v1/chart/data/full_export/": {
       "post": {
-        "description": "Runs the query with no row limit -- neither ROW_LIMIT nor SQL_MAX_ROW applies -- in the background, and delivers the result as an expiring download link, emailed to the requester and resolvable through /api/v1/data_export/status/{job_id}/. Requires the ALLOW_UNCAPPED_DATA_EXPORT feature flag, export storage and a Celery worker. The rows are the query's own: post-processing (pivoting, forecasts, totals) is not applied.",
+        "description": "Runs the query without the server's row cap -- neither ROW_LIMIT nor SQL_MAX_ROW applies, though a smaller limit the chart sets for itself still does -- in the background, and delivers the result as an expiring download link, emailed to the requester and resolvable through /api/v1/data_export/status/{job_id}/. Requires the ALLOW_UNCAPPED_DATA_EXPORT feature flag, export storage and a Celery worker. The rows are the query's own: post-processing (pivoting, forecasts, totals) is not applied.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -19653,7 +19653,7 @@
               }
             }
           },
-          "description": "The same query context the chart data endpoint accepts, under `query_context`. Its `row_limit` is ignored.",
+          "description": "The same query context the chart data endpoint accepts, under `query_context`. A `row_limit` below the server cap is the chart's own and still applies; the cap itself does not.",
           "required": true
         },
         "responses": {

@@ -728,7 +728,11 @@ class ChartDataRestApi(ChartRestApi):
             omitted=", ".join(str(item) for item in omitted),
         )
         if reshaped:
-            note = f"{note} {_('They are laid out one row per group.')}"
+            # Kept out of the f-string: Babel does not extract a gettext call
+            # nested inside one, so written that way this sentence would never
+            # reach a translator.
+            layout = _("They are laid out one row per group.")
+            note = f"{note} {layout}"
         return note
 
     @staticmethod
