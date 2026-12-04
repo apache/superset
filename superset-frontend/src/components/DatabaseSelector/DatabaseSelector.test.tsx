@@ -20,7 +20,9 @@
 import fetchMock from 'fetch-mock';
 import {
   act,
+  createEvent,
   defaultStore as store,
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -528,4 +530,55 @@ test('should include expose_in_sqllab filter when filterBySqlLab is true', async
     const lastCall = calls[calls.length - 1];
     expect(lastCall.url).toContain('expose_in_sqllab');
   });
+});
+
+test('does not throw or call onDbChange when pasting unmatched text into an empty database select', async () => {
+  const props = {
+    ...createProps(),
+    db: null,
+    schema: undefined,
+  };
+  render(<DatabaseSelector {...props} sqlLabMode={false} filterBySqlLab />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: 'Select database or type to search databases',
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+});
+
+test('does not reset schema or call onDbChange when pasting unmatched text with a selected database', async () => {
+  const props = createProps();
+  render(<DatabaseSelector {...props} sqlLabMode={false} />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: /Select database or type to search databases/i,
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
 });
