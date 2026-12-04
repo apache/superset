@@ -5457,8 +5457,11 @@ describe('stack total labels with forecast confidence bands', () => {
       } as Partial<EchartsTimeseriesFormData>,
       queriesData: [createTestQueryData(rows)],
     });
-    const series = transformProps(chartProps).echartOptions
-      .series as seriesType[];
+    const series = transformProps(chartProps).echartOptions.series as {
+      id?: string;
+      label?: { formatter?: (params: unknown) => string };
+      data: unknown[];
+    }[];
     // ECharts passes each series' position in the rendered series array.
     return rows.map((_, dataIndex) =>
       series
