@@ -271,8 +271,7 @@ class Slice(  # pylint: disable=too-many-public-methods
             if "deque mutated during iteration" not in str(ex):
                 raise
             logger.warning(
-                "Retrying Slice.table lookup after a transient "
-                "event-dispatch race: %s",
+                "Retrying Slice.table lookup after a transient event-dispatch race: %s",
                 ex,
             )
             return self.table
