@@ -1001,6 +1001,7 @@ test.each([
       sql,
       datasource_name: 'Long query & dataset',
       schema: 'public',
+      database: { id: 1, database_name: 'main', backend: 'sqlite' },
     };
     const client = new SupersetClientClass({
       protocol: 'http:',
