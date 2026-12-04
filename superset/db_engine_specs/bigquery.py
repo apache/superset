@@ -48,12 +48,16 @@ from superset.db_engine_specs.base import (
     BasicPropertiesType,
     DatabaseCategory,
 )
-from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+from superset.db_engine_specs.exceptions import (
+    SupersetDBAPIConnectionError,
+    SupersetDBAPIOperationalError,
+)
 from superset.errors import SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException
 from superset.sql.parse import SQLScript, Table
 from superset.superset_typing import FetchedRows, ResultSetColumnType
 from superset.utils import core as utils, json
+from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
 from superset.utils.hashing import hash_from_str
 
 if TYPE_CHECKING:
@@ -225,6 +229,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
     engine = "bigquery"
     engine_name = "Google BigQuery"
+    # The engine's default text comparison is binary, so a mirrored
+    # ``partition_col = T(v)`` agrees with the ``col = v`` it stands in for.
+    binary_string_comparison = True
     max_column_name_length = 128
     disable_ssh_tunneling = True
 
@@ -410,6 +417,59 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         return None
 
     @classmethod
+    def get_fetch_memory_cap(cls) -> int | None:
+        """
+        The configured fetch memory budget in MB, or ``None`` when disabled.
+        """
+        # ``BQ_FETCH_MAX_MB`` has a default in ``config.py``, so use bracket
+        # access in-context — a missing key should surface as a loud KeyError
+        # rather than be silently masked by a duplicated default here. The
+        # 200 fallback is only used when running outside an app context
+        # (e.g., direct unit-test calls to ``fetch_data``).
+        max_mb: int | None = (
+            current_app.config["BQ_FETCH_MAX_MB"] if has_app_context() else 200
+        )
+        # ``None`` or ``0`` turns the cap off.
+        return max_mb or None
+
+    @classmethod
+    def has_fetch_memory_cap(cls) -> bool:
+        """
+        BigQuery fetches may stop at ``BQ_FETCH_MAX_MB``.
+
+        This holds even while the setting is ``None``/``0``, so results cached
+        before an operator changes it stay keyed apart from downloads.
+        """
+        return True
+
+    @staticmethod
+    def _record_fetch_memory_limit(row_count: int, memory_limited: bool) -> None:
+        """Accumulate truncation across a chart's main and time-offset fetches."""
+        if not has_request_context():
+            return
+        was_limited = getattr(g, "bq_memory_limited", False)
+        g.bq_memory_limited = was_limited or memory_limited
+        if memory_limited:
+            g.bq_memory_limited_row_count = (
+                min(g.bq_memory_limited_row_count, row_count)
+                if was_limited
+                else row_count
+            )
+        elif not was_limited:
+            g.bq_memory_limited_row_count = row_count
+
+    @classmethod
+    def _fetch_all_data(
+        cls, cursor: Any, limit: int | None = None
+    ) -> list[tuple[Any, ...]]:
+        """Fetch without the memory budget, up to ``limit`` rows."""
+        data = super().fetch_data(cursor, limit)
+        if data and type(data[0]).__name__ == "Row":
+            data = [r.values() for r in data]  # type: ignore
+        cls._record_fetch_memory_limit(len(data), False)
+        return data
+
+    @classmethod
     def fetch_data(cls, cursor: Any, limit: int | None = None) -> list[tuple[Any, ...]]:  # noqa: C901
         """
         Progressive fetch for BigQuery to prevent browser memory overload.
@@ -418,15 +478,14 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         total number of rows that fit within ``BQ_FETCH_MAX_MB``.
         Falls back to the parent implementation if the initial read fails.
         Errors after consuming rows propagate instead of returning partial data.
+
+        The budget is skipped when ``BQ_FETCH_MAX_MB`` is ``None``/``0`` and
+        for fetches that are not rendered in the browser (file exports), which
+        run inside ``fetch_memory_cap_disabled``.
         """
-        # ``BQ_FETCH_MAX_MB`` has a default in ``config.py``, so use bracket
-        # access in-context — a missing key should surface as a loud KeyError
-        # rather than be silently masked by a duplicated default here. The
-        # 200 fallback is only used when running outside an app context
-        # (e.g., direct unit-test calls to ``fetch_data``).
-        max_mb: int = (
-            current_app.config["BQ_FETCH_MAX_MB"] if has_app_context() else 200
-        )
+        max_mb = cls.get_fetch_memory_cap()
+        if max_mb is None or is_fetch_memory_cap_disabled():
+            return cls._fetch_all_data(cursor, limit)
         max_bytes = max_mb * 1024 * 1024
 
         first_batch: list[Any] = []
@@ -439,9 +498,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             first_batch = cursor.fetchmany(initial_batch_size)
 
             if not first_batch:
-                if has_request_context():
-                    g.bq_memory_limited = False
-                    g.bq_memory_limited_row_count = 0
+                cls._record_fetch_memory_limit(0, False)
                 return []
 
             # Support BigQuery Row objects (PR #4071)
@@ -474,9 +531,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                     and rows_fetched == initial_batch_size
                     and bool(cursor.fetchmany(1))
                 )
-                if has_request_context():
-                    g.bq_memory_limited = memory_limited
-                    g.bq_memory_limited_row_count = len(first_batch)
+                cls._record_fetch_memory_limit(len(first_batch), memory_limited)
                 return FetchedRows(first_batch, truncated=memory_limited)
 
             # Fetch one extra row to confirm truncation without false positives
@@ -491,9 +546,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
             data = first_batch + second_batch
 
-            if has_request_context():
-                g.bq_memory_limited = memory_limited
-                g.bq_memory_limited_row_count = len(data)
+            cls._record_fetch_memory_limit(len(data), memory_limited)
             return FetchedRows(data, truncated=memory_limited)
 
         except Exception as ex:  # pylint: disable=broad-except
@@ -503,13 +556,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             if first_batch:
                 raise cls.get_dbapi_mapped_exception(ex) from ex
             # An initial read failure leaves no buffered rows to lose.
-            data = super().fetch_data(cursor, limit)
-            if data and type(data[0]).__name__ == "Row":
-                data = [r.values() for r in data]  # type: ignore
-            if has_request_context():
-                g.bq_memory_limited = False
-                g.bq_memory_limited_row_count = len(data) if data else 0
-            return data
+            return cls._fetch_all_data(cursor, limit)
 
     @staticmethod
     def _mutate_label(label: str) -> str:
@@ -556,9 +603,11 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
     ) -> Select | None:
         if partition_column := cls.get_time_partition_column(database, table):
             max_partition_id = cls.get_max_partition_id(database, table)
-            query = query.where(
-                column(partition_column) == func.PARSE_DATE("%Y%m%d", max_partition_id)
-            )
+            if max_partition_id is not None:
+                query = query.where(
+                    column(partition_column)
+                    == func.PARSE_DATE("%Y%m%d", max_partition_id)
+                )
 
         return query
 
@@ -585,9 +634,15 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         )
 
         # Build the query
-        query = select(
-            func.max(partitions_table.c.partition_id).label("max_partition_id")
-        ).where(partitions_table.c.table_name == table.table)
+        query = (
+            select(func.max(partitions_table.c.partition_id).label("max_partition_id"))
+            .where(partitions_table.c.table_name == table.table)
+            .where(
+                partitions_table.c.partition_id.notin_(
+                    ["__NULL__", "__UNPARTITIONED__"]
+                )
+            )
+        )
 
         # Compile to BigQuery SQL
         compiled_query = query.compile(
@@ -631,8 +686,19 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         database: Database,
         table: Table,
     ) -> dict[str, Any]:
-        payload = {}
-        partition_column = cls.get_time_partition_column(database, table)
+        from google.api_core.exceptions import NotFound
+
+        payload: dict[str, Any] = {}
+        try:
+            partition_column = cls.get_time_partition_column(database, table)
+        except NotFound:
+            # The table was dropped/renamed (or is otherwise not resolvable);
+            # partition metadata is optional enrichment, so degrade gracefully.
+            logger.warning(
+                "BigQuery table %s not found while fetching extra metadata",
+                table,
+            )
+            return payload
         with cls.get_engine(
             database, catalog=table.catalog, schema=table.schema
         ) as engine:
@@ -829,6 +895,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
         In BigQuery, a catalog is called a "project".
         """
+        # pylint: disable=import-outside-toplevel
+        from google.api_core.exceptions import Forbidden, TooManyRequests
+
         engine: Engine
         with database.get_sqla_engine() as engine:
             try:
@@ -842,7 +911,17 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 # return {} here, since it will be repopulated when creds are added
                 return set()
 
-            projects = client.list_projects()
+            try:
+                projects = list(client.list_projects())
+            except (Forbidden, TooManyRequests) as ex:
+                if isinstance(ex, Forbidden) and "quota" not in str(ex).lower():
+                    raise
+                raise SupersetDBAPIOperationalError(
+                    __(
+                        "BigQuery quota exceeded while listing projects. Please "
+                        "retry later or request a quota increase from Google Cloud."
+                    )
+                ) from ex
 
         return {project.project_id for project in projects}
 
@@ -1112,6 +1191,69 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             column(c["column_name"]).label(c["column_name"].replace(".", "__"))
             for c in cols
         ]
+
+    @classmethod
+    def expand_nested_columns(
+        cls,
+        cursor: Any,
+        columns: list[ResultSetColumnType],
+    ) -> list[ResultSetColumnType]:
+        """
+        Add the STRUCT members that ``cursor.description`` drops as dotted
+        columns, matching what the inspector returns for physical tables.
+        """
+        schema = cls._get_cursor_schema(cursor)
+        if not schema or len(schema) != len(columns):
+            return columns
+        taken = {col["column_name"] for col in columns}
+        expanded: list[ResultSetColumnType] = []
+        for col, field in zip(columns, schema, strict=True):
+            expanded.append(col)
+            expanded.extend(cls._expand_schema_field(field, col["column_name"], taken))
+        return expanded
+
+    @staticmethod
+    def _get_cursor_schema(cursor: Any) -> list[Any] | None:
+        # The DB-API cursor keeps the RowIterator of the last execute(), whose
+        # schema still has the nested fields that cursor.description drops; the
+        # public query_job property would cost an extra API call
+        rows = getattr(cursor, "_query_rows", None)
+        schema = getattr(rows, "schema", None)
+        return list(schema) if schema else None
+
+    @classmethod
+    def _expand_schema_field(
+        cls,
+        field: Any,
+        prefix: str,
+        taken: set[str],
+    ) -> list[ResultSetColumnType]:
+        if field.field_type not in {"RECORD", "STRUCT"} or field.mode == "REPEATED":
+            return []
+        columns: list[ResultSetColumnType] = []
+        for child in field.fields:
+            name = f"{prefix}.{child.name}"
+            if name in taken:
+                continue
+            taken.add(name)
+            # the inspector types REPEATED members as ARRAY
+            repeated = child.mode == "REPEATED"
+            spec = None if repeated else cls.get_column_spec(child.field_type)
+            is_dttm = bool(spec and spec.is_dttm)
+            columns.append(
+                ResultSetColumnType(
+                    name=name,
+                    column_name=name,
+                    type="ARRAY" if repeated else child.field_type,
+                    type_generic=utils.GenericDataType.TEMPORAL
+                    if is_dttm
+                    else (spec.generic_type if spec else None),
+                    is_dttm=is_dttm,
+                    nested_field=True,
+                )
+            )
+            columns.extend(cls._expand_schema_field(child, name, taken))
+        return columns
 
     @classmethod
     def parse_error_exception(cls, exception: Exception) -> Exception:

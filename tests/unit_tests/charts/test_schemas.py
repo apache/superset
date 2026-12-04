@@ -31,6 +31,7 @@ from superset.charts.schemas import (
     chart_get_list_schema,
     ChartDataAdhocMetricSchema,
     ChartDataAggregateOptionsSchema,
+    ChartDataBoxplotOptionsSchema,
     ChartDataExtrasSchema,
     ChartDataPivotOptionsSchema,
     ChartDataPostProcessingOperationSchema,
@@ -49,6 +50,54 @@ from superset.charts.schemas import (
     MAX_VIZ_TYPE_ORDER_LENGTH,
 )
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
+
+
+@pytest.mark.parametrize("points", [20, 100, 500])
+@pytest.mark.parametrize("bandwidth", [0.1, 1.0, 5.0])
+def test_boxplot_schema_accepts_density_settings(points: int, bandwidth: float) -> None:
+    """The documented density ranges match runtime validation."""
+    options = {
+        "whisker_type": "tukey",
+        "density_points": points,
+        "density_bandwidth": bandwidth,
+    }
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"whisker_type": "tukey"}, {"whisker_type": "tukey", "density_points": None}],
+)
+def test_boxplot_schema_does_not_enable_density_by_default(
+    options: dict[str, object],
+) -> None:
+    """Loading a legacy request never injects a density point default."""
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("density_points", 19),
+        ("density_points", 501),
+        ("density_points", 100.5),
+        ("density_points", True),
+        ("density_points", "100"),
+        ("density_bandwidth", 0.05),
+        ("density_bandwidth", 5.1),
+        ("density_bandwidth", True),
+        ("density_bandwidth", None),
+        ("density_bandwidth", float("nan")),
+        ("density_bandwidth", float("inf")),
+    ],
+)
+def test_boxplot_schema_rejects_invalid_density_settings(
+    field: str, value: object
+) -> None:
+    """Invalid limits and types cannot load through the boxplot schema."""
+    with pytest.raises(ValidationError) as exc_info:
+        ChartDataBoxplotOptionsSchema().load({"whisker_type": "tukey", field: value})
+    assert field in exc_info.value.messages
 
 
 def test_chart_get_list_schema_accepts_viz_type_display_order() -> None:
@@ -194,14 +243,22 @@ def test_chart_data_prophet_options_schema_time_grain_validation(
     assert "time_grain" in exc_info.value.messages
 
 
+VALID_QUERY_CONTEXT = (
+    '{"datasource": {"id": 1, "type": "table"}, "queries": [{"metrics": ["count"]}]}'
+)
+
+
 def test_chart_put_schema_query_context_json_validation(
     app_context: None,
 ) -> None:
     """ChartPutSchema.query_context must reject invalid JSON (parity with POST)."""
     schema = ChartPutSchema()
 
-    # Valid JSON passes
-    assert schema.load({"query_context": '{"a": 1}'})["query_context"] == '{"a": 1}'
+    # Valid, complete JSON passes
+    assert (
+        schema.load({"query_context": VALID_QUERY_CONTEXT})["query_context"]
+        == VALID_QUERY_CONTEXT
+    )
 
     # None is allowed (allow_none)
     assert schema.load({"query_context": None})["query_context"] is None
@@ -210,6 +267,45 @@ def test_chart_put_schema_query_context_json_validation(
     with pytest.raises(ValidationError) as exc_info:
         schema.load({"query_context": "{not valid json"})
     assert "query_context" in exc_info.value.messages
+
+
+def test_chart_put_schema_query_context_requires_datasource_and_queries(
+    app_context: None,
+) -> None:
+    """apache/superset#35774: a query_context missing 'datasource' or 'queries'
+    must be rejected at save time -- QueryContextFactory.create() requires both
+    as keyword-only arguments, so a chart saved without them fails every
+    subsequent read with a raw TypeError instead of a clear validation error."""
+    schema = ChartPutSchema()
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"query_context": '{"queries": [{"metrics": ["count"]}]}'})
+    assert "query_context" in exc_info.value.messages
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"query_context": '{"datasource": {"id": 1, "type": "table"}}'})
+    assert "query_context" in exc_info.value.messages
+
+
+def test_chart_post_schema_query_context_requires_datasource_and_queries(
+    app_context: None,
+) -> None:
+    """Same required-fields validation as PUT, on the POST schema."""
+    schema = ChartPostSchema()
+    base = {
+        "slice_name": "test",
+        "datasource_id": 1,
+        "datasource_type": "table",
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({**base, "query_context": '{"queries": [{}]}'})
+    assert "query_context" in exc_info.value.messages
+
+    assert (
+        schema.load({**base, "query_context": VALID_QUERY_CONTEXT})["query_context"]
+        == VALID_QUERY_CONTEXT
+    )
 
 
 def test_chart_data_prophet_options_schema_periods_range(

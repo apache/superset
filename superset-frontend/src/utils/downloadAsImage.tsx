@@ -26,14 +26,28 @@ import { t } from '@apache-superset/core/translation';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import type { AgGridContainerElement } from '@superset-ui/core/components';
 import { isSafari } from 'src/utils/common';
-import {
-  dispatchWarningToast,
-  forceLoadAllCharts,
-  restoreVirtualization,
-} from './downloadUtils';
+import { forceLoadAllCharts, restoreVirtualization } from './downloadUtils';
 
 const IMAGE_DOWNLOAD_QUALITY = 0.95;
 const PNG_SCALE = 2; // Higher quality for PNG
+
+/**
+ * Filter out CSS variables (--*) during style inlining to prevent memory explosion
+ * on large DOMs (e.g. Pivot Tables with Ant Design v6 theme variables).
+ * dom-to-image-more invokes filterStyles with (sourceElement, propertyName) or (propertyName).
+ */
+export const filterCssVariables = (
+  targetOrProp: Element | string,
+  maybeProp?: string,
+) => {
+  const propName =
+    typeof targetOrProp === 'string'
+      ? targetOrProp
+      : typeof maybeProp === 'string'
+        ? maybeProp
+        : '';
+  return !propName.startsWith('--');
+};
 // ECharts canvas charts (e.g. sunburst) bake their pixel detail into the on-screen backing
 // store (CSS size × devicePixelRatio). Copying that 1:1 and then letting the PNG path upscale
 // it via transform: scale(PNG_SCALE) only stretches the bitmap, producing a blurry export. To
@@ -44,6 +58,9 @@ const EXPORT_CANVAS_PIXEL_RATIO = PNG_SCALE;
 // plugins/plugin-chart-echarts/src/components/Echart.tsx `ECHARTS_HOST_CLASS`). It lets the
 // exporter recover the live ECharts instance for a canvas via `getInstanceByDom`.
 const ECHARTS_HOST_CLASS = 'echarts-host';
+const IMAGE_DOWNLOAD_FAILED_MESSAGE = t(
+  'Image download failed, please refresh and try again.',
+);
 export type BackgroundType = 'transparent' | 'solid';
 const TRANSPARENT_RGBA = 'transparent';
 const POLL_INTERVAL_MS = 100;
@@ -430,6 +447,12 @@ export default function downloadAsImageOptimized(
   isExactSelector = false,
   theme?: SupersetTheme,
   options: DownloadImageOptions = {},
+  // Both bound via `useToasts()`/`bindActionCreators`, not the raw action
+  // creators from `actions.ts`: this module has no dispatch of its own, so an
+  // unbound creator would only build a Redux action object and never render
+  // a toast.
+  addWarningToast?: (message: string) => void,
+  addInfoToast?: (message: string) => void,
 ) {
   const { format = 'jpeg', backgroundType = 'solid' } = options;
 
@@ -439,16 +462,19 @@ export default function downloadAsImageOptimized(
       : event.currentTarget.closest(selector);
 
     if (!elementToPrint) {
-      await dispatchWarningToast(
-        t('Image download failed, please refresh and try again.'),
-      );
+      addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);
       return;
     }
 
     // Force any virtualized (unmounted) charts to render before capturing, so
     // off-screen rows are not exported as loading spinners. Must be restored on
     // every exit path below.
-    const didForceLoad = await forceLoadAllCharts(elementToPrint);
+    const didForceLoad = await forceLoadAllCharts(
+      elementToPrint,
+      undefined,
+      addWarningToast,
+      addInfoToast,
+    );
 
     const filter = (node: Element) =>
       typeof node.className === 'string'
@@ -484,7 +510,7 @@ export default function downloadAsImageOptimized(
       const isFirstDataRendered = agContainer._agGridFirstDataRendered === true;
 
       if (!isFirstDataRendered) {
-        await dispatchWarningToast(
+        addWarningToast?.(
           t('The chart is still loading. Please wait a moment and try again.'),
         );
         // This early return skips the capture, so restore virtualization here;
@@ -560,6 +586,7 @@ export default function downloadAsImageOptimized(
         const agImageOptions = {
           bgcolor,
           filter,
+          filterStyles: filterCssVariables,
           quality: IMAGE_DOWNLOAD_QUALITY,
           height: imageHeight * scale,
           width: originalWidth * scale,
@@ -606,9 +633,7 @@ export default function downloadAsImageOptimized(
         triggerDownload(dataUrl, description, isPng);
       } catch (error) {
         console.error('Creating image failed', error);
-        await dispatchWarningToast(
-          t('Image download failed, please refresh and try again.'),
-        );
+        addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);
       } finally {
         cellFixups.forEach(({ el, minHeight, overflow }) => {
           el.style.minHeight = minHeight;
@@ -714,6 +739,7 @@ export default function downloadAsImageOptimized(
       const imageOptions = {
         bgcolor,
         filter,
+        filterStyles: filterCssVariables,
         quality: IMAGE_DOWNLOAD_QUALITY,
         height: clone.scrollHeight * scale,
         width: clone.scrollWidth * scale,
@@ -738,9 +764,7 @@ export default function downloadAsImageOptimized(
       triggerDownload(dataUrl, description, isPng);
     } catch (error) {
       console.error('Creating image failed', error);
-      await dispatchWarningToast(
-        t('Image download failed, please refresh and try again.'),
-      );
+      addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);
     } finally {
       if (cleanup) cleanup();
       if (didForceLoad) {

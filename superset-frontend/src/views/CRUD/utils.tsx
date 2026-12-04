@@ -27,8 +27,13 @@ import {
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { isMobileConsumptionEnabled } from 'src/hooks/useIsMobile';
-import Chart from 'src/types/Chart';
-import { deletedToast, deleteFailedToast } from 'src/utils/softDeleteCopy';
+import { Chart } from 'src/types/Chart';
+import {
+  deletedToastContent,
+  rememberArchivedType,
+  ToastContent,
+  deleteFailedToast,
+} from 'src/utils/softDeleteCopy';
 import { intersection } from 'lodash-es';
 import rison from 'rison';
 import type {
@@ -41,6 +46,7 @@ import { User } from 'src/types/bootstrapTypes';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { RecentActivity, WelcomeTable } from 'src/features/home/types';
 import { normalizeSubjectToPickerValue } from 'src/features/subjects/SubjectPicker/utils';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import {
   Dashboard,
   EncryptedExtraField,
@@ -346,7 +352,7 @@ export function createErrorHandler(
 
 export function handleChartDelete(
   { id, slice_name: sliceName }: Chart,
-  addSuccessToast: (arg0: string) => void,
+  addSuccessToast: (arg0: string, options?: ToastContent['options']) => void,
   addDangerToast: (arg0: string) => void,
   refreshData: (arg0?: FetchDataConfig | null) => void,
   chartFilter?: string,
@@ -373,11 +379,14 @@ export function handleChartDelete(
   SupersetClient.delete({
     endpoint: `/api/v1/chart/${id}`,
   }).then(
-    () => {
+    response => {
       if (chartFilter === 'Mine') refreshData(filters);
       else if (chartFilter && getData) getData(chartFilter as TableTab);
       else refreshData();
-      addSuccessToast(deletedToast(sliceName));
+      if (announceIfDeferred(response, addSuccessToast)) return;
+      rememberArchivedType('chart');
+      const toast = deletedToastContent(sliceName, 'chart');
+      addSuccessToast(toast.text, toast.options);
     },
     createErrorHandler(errMsg =>
       addDangerToast(deleteFailedToast(sliceName, errMsg)),
@@ -388,7 +397,7 @@ export function handleChartDelete(
 export function handleDashboardDelete(
   { id, dashboard_title: dashboardTitle }: Dashboard,
   refreshData: (config?: FetchDataConfig | null) => void,
-  addSuccessToast: (arg0: string) => void,
+  addSuccessToast: (arg0: string, options?: ToastContent['options']) => void,
   addDangerToast: (arg0: string) => void,
   dashboardFilter?: string,
   userId?: string | number,
@@ -397,7 +406,7 @@ export function handleDashboardDelete(
   return SupersetClient.delete({
     endpoint: `/api/v1/dashboard/${id}`,
   }).then(
-    () => {
+    response => {
       const filters = {
         pageIndex: 0,
         pageSize: PAGE_SIZE,
@@ -419,7 +428,10 @@ export function handleDashboardDelete(
       else if (dashboardFilter === 'Other' && getData)
         getData(dashboardFilter as TableTab);
       else refreshData();
-      addSuccessToast(deletedToast(dashboardTitle));
+      if (announceIfDeferred(response, addSuccessToast)) return;
+      rememberArchivedType('dashboard');
+      const toast = deletedToastContent(dashboardTitle, 'dashboard');
+      addSuccessToast(toast.text, toast.options);
     },
     createErrorHandler(errMsg =>
       addDangerToast(deleteFailedToast(dashboardTitle, errMsg)),
@@ -603,7 +615,7 @@ export const getEncryptedExtraFieldsNeeded = (
 
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {
-    const noIssuesCodes = Object.entries(error.extra).filter(
+    const noIssuesCodes = Object.entries(error.extra || {}).filter(
       ([key]) => key !== 'issue_codes',
     );
 

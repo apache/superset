@@ -477,6 +477,31 @@ test('allowRenderHtml is false when allow_render_html is explicitly false', () =
   expect(result.allowRenderHtml).toBe(false);
 });
 
+test('jsonInCell defaults to false', () => {
+  const props = createMockChartProps();
+  const result = transformProps(props);
+  expect(result.jsonInCell).toBe(false);
+});
+
+test('jsonInCell is true when json_in_cell is set', () => {
+  const props = createMockChartProps({
+    rawFormData: {
+      viz_type: 'table',
+      datasource: '1__table',
+      query_mode: QueryMode.Aggregate,
+      metrics: [],
+      percent_metrics: [],
+      column_config: {},
+      table_timestamp_format: '',
+      granularity_sqla: 'day',
+      time_range: 'No filter',
+      json_in_cell: true,
+    } as unknown as TableChartProps['rawFormData'],
+  });
+  const result = transformProps(props);
+  expect(result.jsonInCell).toBe(true);
+});
+
 test('zebraStriping defaults to false when zebra_striping is unset', () => {
   const props = createMockChartProps();
   const result = transformProps(props);
@@ -753,3 +778,209 @@ test('drops time comparison header groups when time_compare is empty', () => {
 
   expect(result.headerGroups).toEqual([]);
 });
+
+test('does not remap a real Previous revenue column onto Main revenue', () => {
+  const result = transformProps(
+    createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Raw,
+        metrics: [],
+        percent_metrics: [],
+        column_config: {
+          'Previous revenue': { customColumnName: 'Prior' },
+        },
+        table_timestamp_format: '',
+      },
+      queriesData: [
+        {
+          data: [
+            {
+              'Main revenue': 10,
+              'Previous revenue': 8,
+              '# revenue': 2,
+            },
+          ],
+          colnames: ['Main revenue', 'Previous revenue', '# revenue'],
+          coltypes: [
+            GenericDataType.Numeric,
+            GenericDataType.Numeric,
+            GenericDataType.Numeric,
+          ],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    }),
+  );
+
+  expect(
+    result.columns.find(col => col.key === 'Previous revenue')?.config,
+  ).toEqual(expect.objectContaining({ customColumnName: 'Prior' }));
+  expect(
+    result.columns.find(col => col.key === 'Main revenue')?.config,
+  ).toEqual({});
+});
+
+test('does not apply a dropped Previous revenue dataset column config to Main revenue', () => {
+  const result = transformProps(
+    createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Aggregate,
+        metrics: [],
+        percent_metrics: [],
+        column_config: {
+          'Previous revenue': { visible: false },
+        },
+        table_timestamp_format: '',
+      },
+      datasource: {
+        columns: [{ column_name: 'Previous revenue' }],
+        metrics: [],
+        columnFormats: {},
+        currencyFormats: {},
+        verboseMap: {},
+      } as unknown as TableChartProps['datasource'],
+      queriesData: [
+        {
+          data: [{ 'Main revenue': 10, '# revenue': 2 }],
+          colnames: ['Main revenue', '# revenue'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    }),
+  );
+
+  expect(
+    result.columns.find(col => col.key === 'Main revenue')?.config,
+  ).toEqual({});
+});
+
+test('applies legacy Time column_config to the __timestamp column', () => {
+  const result = transformProps(
+    createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Aggregate,
+        metrics: [],
+        percent_metrics: [],
+        column_config: {
+          Time: { customColumnName: 'Date', d3TimeFormat: '%Y' },
+        },
+        table_timestamp_format: '',
+      },
+      queriesData: [
+        {
+          data: [{ __timestamp: '2020-01-01T12:34:56' }],
+          colnames: ['__timestamp'],
+          coltypes: [GenericDataType.Temporal],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    }),
+  );
+
+  const timestampColumn = result.columns.find(col => col.key === '__timestamp');
+  expect(timestampColumn?.config).toEqual(
+    expect.objectContaining({
+      customColumnName: 'Date',
+      d3TimeFormat: '%Y',
+    }),
+  );
+});
+
+test('does not apply a dropped Time dataset column config to __timestamp', () => {
+  const result = transformProps(
+    createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Aggregate,
+        metrics: [],
+        percent_metrics: [],
+        column_config: {
+          Time: { customColumnName: 'Date', d3TimeFormat: '%Y' },
+        },
+        table_timestamp_format: '',
+      },
+      datasource: {
+        columns: [{ column_name: 'Time' }],
+        metrics: [],
+        columnFormats: {},
+        currencyFormats: {},
+        verboseMap: {},
+      } as unknown as TableChartProps['datasource'],
+      queriesData: [
+        {
+          data: [{ __timestamp: '2020-01-01T12:34:56' }],
+          colnames: ['__timestamp'],
+          coltypes: [GenericDataType.Temporal],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    }),
+  );
+
+  expect(result.columns.find(col => col.key === '__timestamp')?.config).toEqual(
+    {},
+  );
+});
+
+test.each([100, 0])(
+  'finds the totals query after the paged window-totals query (row limit %s)',
+  rowLimit => {
+    // Paged "Row limit" percentages add a window-totals query in the slot the
+    // all-records query would use: [page, row count, window totals, totals].
+    const props = createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Aggregate,
+        metrics: ['sum__num'],
+        percent_metrics: ['sum__num'],
+        show_totals: true,
+        server_pagination: true,
+        row_limit: rowLimit,
+        column_config: {},
+        table_timestamp_format: '',
+      },
+      queriesData: [
+        {
+          data: [{ name: 'a', sum__num: 1 }],
+          colnames: ['name', 'sum__num'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+        { data: [{ rowcount: 1 }], colnames: ['rowcount'], coltypes: [] },
+        // window totals: the percent denominators, not the summary row.
+        {
+          data: [{ sum__num: 100 }],
+          colnames: ['sum__num'],
+          coltypes: [GenericDataType.Numeric],
+        },
+        {
+          data: [{ sum__num: 42 }],
+          colnames: ['sum__num'],
+          coltypes: [GenericDataType.Numeric],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    });
+
+    const result = transformProps(props);
+    expect(result.totals).toEqual({ sum__num: 42 });
+  },
+);

@@ -40,11 +40,18 @@ cat <<'EOF'> "$LICENSE_TMP"
 EOF
 
 cd $ROOT_DIR
+# --add-comments=i18n:: carry translator context from the source into the
+# catalogs. A comment tagged `i18n:` on the line above a translatable call is
+# extracted as a `#. i18n: ...` comment on that entry, and (like the
+# do-not-translate marker below) propagates into every language catalog on the
+# `pybabel update` further down. Comments without the tag are not extracted,
+# except comment lines that sit between an `i18n:` line and the call.
 pybabel extract \
   -F superset/translations/babel.cfg \
   -o superset/translations/messages.pot \
   --no-location \
   --sort-output \
+  --add-comments=i18n: \
   --copyright-holder=Superset \
   --project=Superset \
   -k _ -k __ -k t -k tn:1,2 -k tct .
@@ -101,33 +108,12 @@ do
   fi
 done
 
-# A few UI labels ("% calculation" etc.) parse as accidentally-valid
-# %-format directives (a space flag plus a conversion character), so
-# babel auto-flags them python-format on every write and msgfmt then
-# fatals on their translations. The app never %-formats them; strip the
-# flag AFTER the update pass (babel re-adds it during the update, so
+# UI text with a literal percent sign ("% of total", "% calculation", ...)
+# parses as accidentally-valid %-format directives (a space flag plus a
+# conversion character), so babel auto-flags it python-format on every write
+# and msgfmt then fatals on its translations. The app never %-formats it;
+# strip the flag AFTER the update pass (babel re-adds it during the update, so
 # this must run last). Line-targeted so canonical wrapping is untouched.
-python3 - <<'PYEOF'
-import glob
-
-TARGETS = {'msgid "% calculation"\n', 'msgid "% of parent"\n', 'msgid "% of total"\n'}
-paths = ["superset/translations/messages.pot"] + sorted(
-    glob.glob("superset/translations/*/LC_MESSAGES/messages.po")
-)
-for path in paths:
-    lines = open(path, encoding="utf-8").readlines()
-    changed = False
-    for i, line in enumerate(lines):
-        if line in TARGETS and i > 0 and lines[i - 1].startswith("#,"):
-            tokens = [t.strip() for t in lines[i - 1][2:].split(",")]
-            if "python-format" in tokens:
-                tokens = [t for t in tokens if t != "python-format"]
-                if "no-python-format" not in tokens:
-                    tokens.append("no-python-format")
-                lines[i - 1] = "#, " + ", ".join(tokens) + "\n"
-                changed = True
-    if changed:
-        open(path, "w", encoding="utf-8").writelines(lines)
-PYEOF
+python scripts/translations/literal_percent.py || exit 1
 
 cd $CURRENT_DIR

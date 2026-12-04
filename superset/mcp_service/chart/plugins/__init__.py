@@ -30,9 +30,16 @@ To add a new chart type:
 from superset.mcp_service.chart.plugins.big_number import BigNumberChartPlugin
 from superset.mcp_service.chart.plugins.box_plot import BoxPlotChartPlugin
 from superset.mcp_service.chart.plugins.bubble import BubbleChartPlugin
+from superset.mcp_service.chart.plugins.bullet import BulletChartPlugin
 from superset.mcp_service.chart.plugins.gantt import GanttChartPlugin
 from superset.mcp_service.chart.plugins.gauge import GaugeChartPlugin
+from superset.mcp_service.chart.plugins.geographic import (
+    CountryMapChartPlugin,
+    DeckScatterChartPlugin,
+    WorldMapChartPlugin,
+)
 from superset.mcp_service.chart.plugins.handlebars import HandlebarsChartPlugin
+from superset.mcp_service.chart.plugins.heatmap import HeatmapChartPlugin
 from superset.mcp_service.chart.plugins.histogram import HistogramChartPlugin
 from superset.mcp_service.chart.plugins.interactive_pivot import (
     InteractivePivotChartPlugin,
@@ -42,6 +49,8 @@ from superset.mcp_service.chart.plugins.mixed_timeseries import (
 )
 from superset.mcp_service.chart.plugins.pie import PieChartPlugin
 from superset.mcp_service.chart.plugins.pivot_table import PivotTableChartPlugin
+from superset.mcp_service.chart.plugins.radar import RadarChartPlugin
+from superset.mcp_service.chart.plugins.sunburst import SunburstChartPlugin
 from superset.mcp_service.chart.plugins.table import TableChartPlugin
 from superset.mcp_service.chart.plugins.treemap import TreemapChartPlugin
 from superset.mcp_service.chart.plugins.waterfall import WaterfallChartPlugin
@@ -50,9 +59,12 @@ from superset.mcp_service.chart.registry import register
 
 # Register all built-in chart type plugins
 register(XYChartPlugin())
+register(BulletChartPlugin())
 register(TableChartPlugin())
 register(PieChartPlugin())
+register(SunburstChartPlugin())
 register(GaugeChartPlugin())
+register(RadarChartPlugin())
 register(TreemapChartPlugin())
 register(BubbleChartPlugin())
 register(PivotTableChartPlugin())
@@ -62,6 +74,7 @@ register(HandlebarsChartPlugin())
 register(BigNumberChartPlugin())
 register(HistogramChartPlugin())
 register(BoxPlotChartPlugin())
+register(HeatmapChartPlugin())
 register(WaterfallChartPlugin())
 register(GanttChartPlugin())
 
@@ -69,16 +82,27 @@ __all__ = [
     "BigNumberChartPlugin",
     "BoxPlotChartPlugin",
     "BubbleChartPlugin",
+    "BulletChartPlugin",
     "GanttChartPlugin",
     "GaugeChartPlugin",
+    "CountryMapChartPlugin",
+    "WorldMapChartPlugin",
+    "DeckScatterChartPlugin",
     "HandlebarsChartPlugin",
+    "HeatmapChartPlugin",
     "HistogramChartPlugin",
     "InteractivePivotChartPlugin",
     "MixedTimeseriesChartPlugin",
     "PieChartPlugin",
+    "RadarChartPlugin",
     "PivotTableChartPlugin",
+    "SunburstChartPlugin",
     "TableChartPlugin",
     "TreemapChartPlugin",
     "WaterfallChartPlugin",
     "XYChartPlugin",
 ]
+
+register(CountryMapChartPlugin())
+register(WorldMapChartPlugin())
+register(DeckScatterChartPlugin())

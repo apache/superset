@@ -18,9 +18,78 @@ import {
   ControlState,
   CustomControlItem,
   isCustomControlItem,
+  sharedControls,
 } from '@superset-ui/chart-controls';
-import { ComparisonType, QueryMode } from '@superset-ui/core';
+import {
+  ComparisonType,
+  QueryMode,
+  TimeGranularity,
+  VizType,
+} from '@superset-ui/core';
 import config from '../src/controlPanel';
+import { buildQueryUncached } from '../src/buildQuery';
+
+function initializeTemporalLookup() {
+  const item = config.controlPanelSections
+    .flatMap(section => section?.controlSetRows ?? [])
+    .flat()
+    .find(control =>
+      typeof control === 'string'
+        ? control === 'temporal_columns_lookup'
+        : control &&
+          'name' in control &&
+          control.name === 'temporal_columns_lookup',
+    );
+  const control =
+    typeof item === 'object' && item && 'config' in item
+      ? item.config
+      : sharedControls.temporal_columns_lookup;
+  const { initialValue } = control;
+  expect(typeof initialValue).toBe('function');
+  if (typeof initialValue !== 'function') {
+    throw new Error('Expected temporal lookup initializer');
+  }
+  const state = {
+    datasource: {
+      columns: [
+        { column_name: 'metric_time', is_dttm: true },
+        { column_name: 'country', is_dttm: false },
+        { column_name: 'unknown' },
+      ],
+    },
+  } as unknown as Parameters<typeof initialValue>[1];
+  return initialValue({} as ControlState, state);
+}
+
+test('Interactive Table Explore metadata distinguishes non-temporal from unknown columns', () => {
+  expect(initializeTemporalLookup()).toEqual({
+    metric_time: true,
+    country: false,
+  });
+});
+
+test.each(['country', 'metric_time', 'unknown'])(
+  'Interactive Table Explore classifies the grain for %s from datasource metadata',
+  column => {
+    const form = {
+      viz_type: VizType.TableAgGrid,
+      datasource: '7__semantic_view',
+      query_mode: QueryMode.Aggregate,
+      groupby: [column],
+      metrics: ['count'],
+      time_grain_sqla: TimeGranularity.DAY,
+      temporal_columns_lookup: initializeTemporalLookup(),
+    };
+    const original = structuredClone(form);
+    const query = buildQueryUncached(form).queries[0];
+    if (column === 'country') {
+      expect(query.extras).not.toHaveProperty('time_grain_sqla');
+    } else {
+      expect(query.extras?.time_grain_sqla).toBe(TimeGranularity.DAY);
+    }
+    expect(form).toEqual(original);
+  },
+);
 
 type VisibilityFn = (
   props: ControlPanelsContainerProps,
@@ -332,6 +401,14 @@ test('allow_render_html defaults to true, matching v1, and has no visibility gat
   expect(control.config.visibility).toBeUndefined();
 });
 
+test('json_in_cell defaults to false and has no visibility gate', () => {
+  const control = findControl(config, 'json_in_cell');
+  expect(control.config.type).toBe('CheckboxControl');
+  expect(control.config.default).toBe(false);
+  expect(control.config.renderTrigger).toBe(true);
+  expect(control.config.visibility).toBeUndefined();
+});
+
 test('zebra_striping defaults to false and has no visibility gate', () => {
   // v1 has no equivalent control at all (its striping is unconditional), so
   // there's no "matching v1" default here -- new v2 charts default to v2's
@@ -342,4 +419,95 @@ test('zebra_striping defaults to false and has no visibility gate', () => {
   expect(control.config.default).toBe(false);
   expect(control.config.renderTrigger).toBe(true);
   expect(control.config.visibility).toBeUndefined();
+});
+
+const PAGED_ROW_LIMIT_PERCENTAGES = {
+  query_mode: { value: QueryMode.Aggregate },
+  groupby: { value: ['region'] },
+  metrics: { value: ['revenue'] },
+  percent_metrics: { value: ['revenue'] },
+  server_pagination: { value: true },
+  percent_metric_calculation: { value: 'row_limit' },
+  row_limit: { value: 1000 },
+  time_compare: { value: [] },
+  comparison_type: { value: 'values' },
+};
+
+function percentMetricsWarning(
+  controls: Record<string, unknown>,
+): string | undefined {
+  const control = findControl(config, 'percent_metrics');
+  const mapStateToProps = control.config.mapStateToProps!;
+  return mapStateToProps(
+    {
+      controls,
+      datasource: { columns: [], metrics: [] },
+    } as unknown as ControlPanelState,
+    {
+      value: (controls.percent_metrics as ControlState)?.value,
+    } as ControlState,
+  ).warning;
+}
+
+test('percent_metrics warns that time comparison fails with paged row-limit percentages', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/time comparison, so this chart will show an error/);
+});
+
+test('percent_metrics does not claim an error when time comparison has no metric to compare', () => {
+  // The chart compares only its regular metrics, so with none the request
+  // carries no time offsets and the backend does not refuse it.
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      metrics: { value: [] },
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/Some data sources and databases can't compute this/);
+});
+
+test('percent_metrics notes that some sources cannot compute paged row-limit percentages', () => {
+  expect(percentMetricsWarning(PAGED_ROW_LIMIT_PERCENTAGES)).toMatch(
+    /Some data sources and databases can't compute this/,
+  );
+});
+
+test('percent_metrics warns about paged row-limit percentages with a row limit of 0', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      row_limit: { value: 0 },
+    }),
+  ).toMatch(/not just the current page/);
+});
+
+test.each([
+  ['server pagination is off', { server_pagination: { value: false } }],
+  [
+    'percentages use all records',
+    { percent_metric_calculation: { value: 'all_records' } },
+  ],
+  ['there are no percentage metrics', { percent_metrics: { value: [] } }],
+])('percent_metrics has no warning when %s', (_, override) => {
+  expect(
+    percentMetricsWarning({ ...PAGED_ROW_LIMIT_PERCENTAGES, ...override }),
+  ).toBeUndefined();
+});
+
+test('percent_metrics recomputes its warning at render, from the current controls', () => {
+  const { shouldMapStateToProps } = findControl(
+    config,
+    'percent_metrics',
+  ).config;
+  expect(
+    shouldMapStateToProps?.(
+      {} as ControlPanelState,
+      {} as ControlPanelState,
+      {} as ControlState,
+    ),
+  ).toBe(true);
 });

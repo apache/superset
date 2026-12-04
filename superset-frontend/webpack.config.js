@@ -23,7 +23,6 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import webpack from 'webpack';
 import * as webpackBundleAnalyzer from 'webpack-bundle-analyzer';
-import CopyPlugin from 'copy-webpack-plugin';
 import HtmlWebpackPlugin from 'html-webpack-plugin';
 import MiniCssExtractPlugin from 'mini-css-extract-plugin';
 import MinimizerPlugin from 'minimizer-webpack-plugin';
@@ -33,7 +32,6 @@ import {
   WebpackManifestPlugin,
   getCompilerHooks,
 } from 'webpack-manifest-plugin';
-import ForkTsCheckerWebpackPlugin from 'fork-ts-checker-webpack-plugin';
 import ReactRefreshWebpackPlugin from '@pmmmwh/react-refresh-webpack-plugin';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
@@ -81,9 +79,6 @@ const devserverHost =
 const isDevMode = mode !== 'production';
 const isDevServer = process.argv[1]?.includes('webpack-dev-server') ?? false;
 
-// TypeScript checker memory limit (in MB)
-const TYPESCRIPT_MEMORY_LIMIT = 8192;
-
 const defaultEntryFilename = isDevMode
   ? '[name].[contenthash:8].entry.js'
   : nameChunks
@@ -107,6 +102,21 @@ const output = {
     pathData.chunk?.name === 'service-worker'
       ? '../service-worker.js'
       : defaultChunkFilename,
+  copy: [
+    'package.json',
+    { from: 'src/assets/images', to: 'images' },
+    // maplibre-gl 6's ESM-only build loads its worker from a real URL
+    // instead of an inlined blob (see MapLibre.tsx for the matching
+    // maplibregl.setWorkerUrl() call). The worker's own bundle does a
+    // relative ESM import of its "shared" chunk, so both files must be
+    // copied verbatim, unhashed, into the same output directory.
+    {
+      from: 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',
+    },
+    {
+      from: 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs',
+    },
+  ],
 };
 
 if (!isDevMode) {
@@ -161,26 +171,6 @@ const plugins = [
     'process.env.SCARF_ANALYTICS': JSON.stringify(process.env.SCARF_ANALYTICS),
   }),
 
-  new CopyPlugin({
-    patterns: [
-      'package.json',
-      { from: 'src/assets/images', to: 'images' },
-      // maplibre-gl 6's ESM-only build loads its worker from a real URL
-      // instead of an inlined blob (see MapLibre.tsx for the matching
-      // maplibregl.setWorkerUrl() call). The worker's own bundle does a
-      // relative ESM import of its "shared" chunk, so both files must be
-      // copied verbatim, unhashed, into the same output directory.
-      {
-        from: 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',
-        to: 'maplibre-gl-worker.mjs',
-      },
-      {
-        from: 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs',
-        to: 'maplibre-gl-shared.mjs',
-      },
-    ],
-  }),
-
   // static pages
   new HtmlWebpackPlugin({
     template: './src/assets/staticPages/404.html',
@@ -214,6 +204,24 @@ const plugins = [
         eager: true,
       },
       '@apache-superset/core': {
+        singleton: true,
+        eager: true,
+      },
+      // A subpath is a share key of its own: the key above matches only the
+      // exact `'@apache-superset/core'` request, so without this one an
+      // extension importing `@apache-superset/core/components` -- which is
+      // what the component docs tell it to import -- gets no shared module
+      // and bundles its own copy of this package, and of the
+      // `@emotion/react` behind it. A component that reads the theme then
+      // looks for the host's ThemeContext in that second copy of emotion
+      // and throws.
+      //
+      // Named rather than shared by `'@apache-superset/core/'` prefix: a
+      // prefix key also covers the subpaths the host does not itself import
+      // and so cannot provide, and for those an extension's `import: false`
+      // has no local copy to fall back on -- a silently disconnected module
+      // would become a hard "doesn't exist in shared scope" at load time.
+      '@apache-superset/core/components': {
         singleton: true,
         eager: true,
       },
@@ -253,40 +261,11 @@ if (!isDevMode) {
   );
 }
 
-// TypeScript type checking and .d.ts generation
-// SWC handles transpilation; this plugin handles type checking separately.
-// build: true enables project references so .d.ts files are auto-generated
-// across the monorepo when editing plugins/packages.
-// mode: 'write-references' writes .d.ts output (no manual `npm run plugins:build` needed).
-// Set DISABLE_TS_CHECKER=true to skip this plugin entirely (~2-3 GB savings).
-// Type errors are still caught by pre-commit and CI.
-const disableTsChecker = ['true', '1'].includes(
-  (process.env.DISABLE_TS_CHECKER || '').toLowerCase(),
-);
-if (isDevMode && !disableTsChecker) {
-  plugins.push(
-    new ForkTsCheckerWebpackPlugin({
-      async: true,
-      typescript: {
-        build: true,
-        mode: 'write-references',
-        memoryLimit: TYPESCRIPT_MEMORY_LIMIT,
-        configOverwrite: {
-          compilerOptions: {
-            skipLibCheck: true,
-            incremental: true,
-          },
-          exclude: [
-            'src/**/*.js',
-            'src/**/*.jsx',
-            '**/*.test.*',
-            '**/*.stories.*',
-          ],
-        },
-      },
-    }),
-  );
-}
+// Type checking does not run inside webpack: SWC only transpiles, and the
+// native TypeScript compiler is fast enough to run on its own. Use
+// `npm run type` (or `npm run type -- --watch`) for type errors, and
+// `npm run plugins:build` (or `npx tsc --build --watch`) to refresh the
+// packages' .d.ts output while editing plugins/packages.
 
 // In dev mode, include theme.ts in preamble to avoid separate chunk HMR issues
 const PREAMBLE = isDevMode
@@ -728,18 +707,21 @@ if (isDevMode) {
   };
 }
 
-// To
-// e.g. npm run package-stats
 if (process.env.BUNDLE_ANALYZER) {
   config.plugins.push(new BundleAnalyzerPlugin({ analyzerMode: 'static' }));
   config.plugins.push(
     // this creates an HTML page with a sunburst diagram of dependencies.
     // you'll find it at superset/static/stats/statistics.html
     // note that the file is >100MB so it's in .gitignore
-    new Visualizer({
-      filename: path.join('..', 'stats', 'statistics.html'),
-      throwOnError: true,
-    }),
+    new Visualizer(
+      {
+        filename: path.join('..', 'stats', 'statistics.html'),
+        throwOnError: true,
+      },
+      {
+        chunkModules: false,
+      },
+    ),
   );
 }
 

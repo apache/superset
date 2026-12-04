@@ -17,7 +17,14 @@
  * under the License.
  */
 /* eslint-disable no-param-reassign */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   AppSection,
@@ -156,6 +163,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     filterBarOrientation,
     clearAllTrigger,
     onClearAllComplete,
+    cascadeClearTrigger,
+    onCascadeClearComplete,
   } = props;
   const {
     enableEmptyFilter,
@@ -174,8 +183,27 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   );
   const [col] = groupby;
   const [initialColtypeMap] = useState(coltypeMap);
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const deferredSearchInput = useDeferredValue(searchInput);
+  // Trails searchInput by a quiet period; only this value drives the server
+  // search dispatch, since useDeferredValue lowers render priority but does
+  // not coalesce keystrokes by time.
+  const [settledSearch, setSettledSearch] = useState('');
+  const settleSearch = useMemo(
+    () => debounce(setSettledSearch, Constants.SLOW_DEBOUNCE),
+    [],
+  );
+  useEffect(() => () => settleSearch.cancel(), [settleSearch]);
+  // Set true the first time the user actually searches; distinguishes a real
+  // search from the clearAllTrigger reset below, which must not re-trigger
+  // the searchAllOptions dispatch once the deferred value catches up.
+  const hasSearchedRef = useRef(false);
   const userClearedRef = useRef(false);
+  // Set by a cascade clear of a defaultToFirstItem filter: the options on
+  // hand still belong to the parent's previous selection, so the first option
+  // is only picked once the re-scoped options have loaded.
+  const awaitingCascadeReseedRef = useRef(false);
+  const emptyDefaultRef = useRef(false);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
     extraFormData: {},
     filterState,
@@ -200,11 +228,26 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const [likeInputValue, setLikeInputValue] = useState<string>(
     filterState.value?.[0] != null ? String(filterState.value[0]) : '',
   );
+  // null until the user types in the LIKE input; distinguishes a real edit
+  // from the clearAllTrigger reset below, which also clears likeInputValue
+  // but must not re-trigger a dispatch once the deferred value catches up.
+  const [pendingLikeValue, setPendingLikeValue] = useState<string | null>(null);
+  const settleLikeValue = useMemo(
+    () => debounce(setPendingLikeValue, Constants.SLOW_DEBOUNCE),
+    [],
+  );
+  useEffect(() => () => settleLikeValue.cancel(), [settleLikeValue]);
+  // Bumped whenever the plugin's selection is reset (clear-all or cascade), so
+  // the Select remounts and drops any stale search text still held inside it.
+  const [resetToken, setResetToken] = useState(0);
 
   useEffect(() => {
     const externalValue =
       filterState.value?.[0] != null ? String(filterState.value[0]) : '';
     setLikeInputValue(externalValue);
+    // A parent-driven value change supersedes any settled edit, so re-entering
+    // the same text afterwards registers as a fresh edit.
+    setPendingLikeValue(null);
   }, [filterState.value]);
 
   const prevExcludeFilterValues = useRef(excludeFilterValues);
@@ -233,6 +276,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
 
   const updateDataMask = useCallback(
     (values: SelectValue) => {
+      emptyDefaultRef.current = false;
       const emptyFilter =
         enableEmptyFilter && !inverseSelection && !values?.length;
 
@@ -280,32 +324,62 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const isDisabled =
     appSection === AppSection.FilterConfigModal && defaultToFirstItem;
 
-  const onSearch = useMemo(
-    () =>
-      debounce((search: string) => {
-        setSearch(search);
-        if (searchAllOptions) {
-          dispatchDataMask({
-            type: 'ownState',
-            ownState: {
-              coltypeMap: initialColtypeMap,
-              // The dropdown offers `stripSurroundingQuotes(search)` as the
-              // creatable option, so the server has to be asked for the same
-              // string or the two disagree about what was searched for.
-              search: stripSurroundingQuotes(search).trim(),
-            },
-          });
-        }
-      }, Constants.SLOW_DEBOUNCE),
-    [dispatchDataMask, initialColtypeMap, searchAllOptions],
+  const handleSearch = useCallback(
+    (value: string) => {
+      hasSearchedRef.current = true;
+      setSearchInput(value);
+      settleSearch(value);
+    },
+    [settleSearch],
   );
+
+  // Read through a ref so a parent re-render that hands down new identities
+  // for these doesn't, by itself, re-fire the dispatch below -- only an
+  // actual search settling (a change to deferredSearchInput) should.
+  const searchDispatchRef = useRef({
+    searchAllOptions,
+    dispatchDataMask,
+    initialColtypeMap,
+  });
+  useEffect(() => {
+    searchDispatchRef.current = {
+      searchAllOptions,
+      dispatchDataMask,
+      initialColtypeMap,
+    };
+  });
+
+  useEffect(() => {
+    if (!hasSearchedRef.current) {
+      return;
+    }
+    const {
+      searchAllOptions: currentSearchAllOptions,
+      dispatchDataMask: currentDispatchDataMask,
+      initialColtypeMap: currentInitialColtypeMap,
+    } = searchDispatchRef.current;
+    if (!currentSearchAllOptions) {
+      return;
+    }
+    currentDispatchDataMask({
+      type: 'ownState',
+      ownState: {
+        coltypeMap: currentInitialColtypeMap,
+        // The dropdown offers `stripSurroundingQuotes(search)` as the
+        // creatable option, so the server has to be asked for the same
+        // string or the two disagree about what was searched for.
+        search: stripSurroundingQuotes(settledSearch).trim(),
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledSearch]);
 
   const handleBlur = useCallback(() => {
     unsetFocusedFilter();
-    if (search) {
-      onSearch('');
+    if (searchInput) {
+      handleSearch('');
     }
-  }, [onSearch, search, unsetFocusedFilter]);
+  }, [handleSearch, searchInput, unsetFocusedFilter]);
 
   const handleChange = useCallback(
     (value?: SelectValue | number | string) => {
@@ -375,7 +449,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [data, datatype, col, labelFormatter, creatable, filterState.value]);
 
   const options = useMemo(() => {
-    const unquotedSearch = stripSurroundingQuotes(search);
+    const unquotedSearch = stripSurroundingQuotes(deferredSearchInput);
     if (
       unquotedSearch &&
       creatable !== false &&
@@ -387,7 +461,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       ];
     }
     return uniqueOptions;
-  }, [search, uniqueOptions, creatable]);
+  }, [deferredSearchInput, uniqueOptions, creatable]);
 
   const sortComparator = useCallback(
     (a: LabeledValue, b: LabeledValue) => {
@@ -435,7 +509,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       userClearedRef.current = false;
     }
 
-    if (filterState.value !== undefined) {
+    if (
+      filterState.value !== undefined &&
+      !(filterState.value === null && emptyDefaultRef.current)
+    ) {
       // Set the filter state value if it is defined
       updateDataMask(filterState.value);
       return;
@@ -445,6 +522,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // Skip default values when clearAllTrigger is active to prevent
     // defaults from being applied during Clear All operation
     if (!clearAllTrigger) {
+      if (awaitingCascadeReseedRef.current) {
+        // Re-seeded by the effect below once the re-scoped options load.
+        return;
+      }
       if (defaultToFirstItem && !userClearedRef.current) {
         // Set to first item if defaultToFirstItem is true
         const firstItem: SelectValue = data[0]
@@ -452,6 +533,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           : null;
         if (firstItem?.[0] !== undefined) {
           updateDataMask(firstItem);
+        } else if (data.length === 0 && filterState.value === undefined) {
+          updateDataMask(null);
+          emptyDefaultRef.current = true;
         }
       } else if (formData?.defaultValue) {
         // Handle defalut value case
@@ -510,11 +594,34 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   ]);
 
   useEffect(() => {
+    if (!awaitingCascadeReseedRef.current || isRefreshing) {
+      return;
+    }
+    if (!defaultToFirstItem || filterState.value !== undefined) {
+      // Something else settled the value (a user pick, a clear-all, or a
+      // config change) before the re-scoped options arrived.
+      awaitingCascadeReseedRef.current = false;
+      return;
+    }
+    const firstItem: SelectValue = data[0]
+      ? (groupby.map(col => data[0][col]) as string[])
+      : null;
+    if (firstItem?.[0] !== undefined) {
+      awaitingCascadeReseedRef.current = false;
+      updateDataMask(firstItem);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, isRefreshing]);
+
+  useEffect(() => {
     setDataMask(dataMask);
   }, [JSON.stringify(dataMask)]);
 
-  useEffect(() => {
-    if (clearAllTrigger) {
+  const resetFilter = useCallback(
+    (
+      onComplete?: (filterId: string) => void,
+      { keepDefaultToFirst = false } = {},
+    ) => {
       dispatchDataMask({
         type: 'filterState',
         extraFormData: {},
@@ -523,13 +630,67 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           label: undefined,
         },
       });
-
-      updateDataMask(null);
-      setSearch('');
+      if (!keepDefaultToFirst) {
+        updateDataMask(null);
+      } else {
+        // The cascade asks this filter to resolve to the first option of its
+        // new scope, so an earlier manual clear must not block the re-seed.
+        userClearedRef.current = false;
+        awaitingCascadeReseedRef.current = true;
+      }
+      settleSearch.cancel();
+      settleLikeValue.cancel();
+      // A search the user already ran left a server-side subset in ownState;
+      // publish the empty search so the cleared filter lists every option.
+      const {
+        searchAllOptions: currentSearchAllOptions,
+        dispatchDataMask: currentDispatchDataMask,
+        initialColtypeMap: currentInitialColtypeMap,
+      } = searchDispatchRef.current;
+      if (hasSearchedRef.current && currentSearchAllOptions) {
+        currentDispatchDataMask({
+          type: 'ownState',
+          ownState: { coltypeMap: currentInitialColtypeMap, search: '' },
+        });
+      }
+      setSearchInput('');
+      setSettledSearch('');
+      hasSearchedRef.current = false;
       setLikeInputValue('');
-      onClearAllComplete?.(formData.nativeFilterId);
+      setPendingLikeValue(null);
+      // Remount the Select so any stale search text it holds internally
+      // disappears instead of being re-fired through onSearch and re-scoping
+      // the refetched options to an invisible search term.
+      setResetToken(token => token + 1);
+      onComplete?.(formData.nativeFilterId);
+    },
+    [formData.nativeFilterId, settleLikeValue, settleSearch, updateDataMask],
+  );
+
+  useEffect(() => {
+    if (clearAllTrigger) {
+      resetFilter(onClearAllComplete);
     }
-  }, [clearAllTrigger, onClearAllComplete, updateDataMask]);
+  }, [clearAllTrigger, onClearAllComplete, resetFilter]);
+
+  useEffect(() => {
+    // When a parent filter's value changes, a cascading clear signals this
+    // dependent filter to reset its visual selection. Same behavior as a
+    // global clear-all but scoped to one descendant.
+    if (cascadeClearTrigger) {
+      // A defaultToFirstItem child resolves to the first option of its new
+      // scope rather than staying empty: keep the value at undefined so the
+      // init effect re-seeds it once the scoped options arrive.
+      resetFilter(onCascadeClearComplete, {
+        keepDefaultToFirst: !!formData.defaultToFirstItem,
+      });
+    }
+  }, [
+    cascadeClearTrigger,
+    formData.defaultToFirstItem,
+    onCascadeClearComplete,
+    resetFilter,
+  ]);
 
   useEffect(() => {
     if (prevExcludeFilterValues.current !== excludeFilterValues) {
@@ -564,32 +725,42 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     updateDataMaskRef.current = updateDataMask;
   }, [updateDataMask]);
 
-  const debouncedLikeChange = useMemo(
-    () =>
-      debounce((text: string) => {
-        if (text) {
-          updateDataMaskRef.current([text]);
-        } else {
-          updateDataMaskRef.current(null);
-        }
-      }, Constants.SLOW_DEBOUNCE),
-    [],
-  );
+  // Any match-type change (including between two LIKE modes) discards the
+  // pending edit, so text typed under the previous mode is never replayed and
+  // re-entering the same text afterwards registers as a fresh edit.
+  // The displayed text reverts to the committed value too, so a discarded edit
+  // never lingers in the input without a matching filter value.
+  const committedLikeValueRef = useRef('');
+  committedLikeValueRef.current =
+    filterState.value?.[0] != null ? String(filterState.value[0]) : '';
+  useEffect(() => {
+    settleLikeValue.cancel();
+    setPendingLikeValue(null);
+    setLikeInputValue(committedLikeValueRef.current);
+  }, [operatorType, isLikeOperator, settleLikeValue]);
 
   useEffect(() => {
-    if (!isLikeOperator || clearAllTrigger) {
-      debouncedLikeChange.cancel();
+    if (
+      pendingLikeValue === null ||
+      !isLikeOperator ||
+      clearAllTrigger ||
+      cascadeClearTrigger
+    ) {
+      return;
     }
-  }, [clearAllTrigger, debouncedLikeChange, isLikeOperator]);
-
-  useEffect(() => () => debouncedLikeChange.cancel(), [debouncedLikeChange]);
+    if (pendingLikeValue) {
+      updateDataMaskRef.current([pendingLikeValue]);
+    } else {
+      updateDataMaskRef.current(null);
+    }
+  }, [pendingLikeValue, isLikeOperator, clearAllTrigger, cascadeClearTrigger]);
 
   const handleLikeInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setLikeInputValue(e.target.value);
-      debouncedLikeChange(e.target.value);
+      settleLikeValue(e.target.value);
     },
-    [debouncedLikeChange],
+    [settleLikeValue],
   );
 
   const getSelectPopupContainer = useCallback(
@@ -599,6 +770,15 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       }
       if (appSection === AppSection.FilterConfigModal) {
         return (trigger?.parentNode as HTMLElement) || document.body;
+      }
+      // The mobile filters Drawer traps focus, and the horizontal bar's
+      // "More filters" popover closes on a click outside it, so a popup
+      // rendered outside of either gets closed as soon as it's used.
+      const overlay = trigger?.closest<HTMLElement>(
+        '.ant-drawer-body, .ant-popover',
+      );
+      if (overlay) {
+        return overlay;
       }
       return document.body;
     },
@@ -656,6 +836,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           ) : (
             <Select
               name={formData.nativeFilterId}
+              key={resetToken}
               allowClear
               autoClearSearchValue
               allowNewOptions={creatable !== false}
@@ -669,8 +850,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
               mode={multiSelect ? 'multiple' : 'single'}
               placeholder={placeholderText}
               helperText={helperText}
-              onClear={() => onSearch('')}
-              onSearch={onSearch}
+              onClear={() => handleSearch('')}
+              onSearch={handleSearch}
               onBlur={handleBlur}
               onFocus={setFocusedFilter}
               onMouseEnter={setHoveredFilter}

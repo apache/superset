@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import logging
 from datetime import datetime
 from typing import Any, Dict
 
@@ -21,11 +22,12 @@ from flask import current_app as app, g, redirect, request, Response
 from flask_appbuilder.api import expose, permission_name, safe
 from flask_appbuilder.security.decorators import protect
 from flask_appbuilder.security.sqla.models import User
+from flask_jwt_extended.exceptions import NoAuthorizationError, UserLookupError
 from marshmallow import ValidationError
 from sqlalchemy.orm.exc import NoResultFound
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from superset import is_feature_enabled
+from superset import is_feature_enabled, security_manager
 from superset.daos.user import UserDAO
 from superset.extensions import db, event_logger
 from superset.security.password_change import clear_password_must_change
@@ -34,6 +36,8 @@ from superset.utils.slack import get_user_avatar, SlackClientError
 from superset.views.base_api import BaseSupersetApi, requires_json, statsd_metrics
 from superset.views.users.schemas import CurrentUserPutSchema, UserResponseSchema
 from superset.views.utils import bootstrap_user_data
+
+logger = logging.getLogger(__name__)
 
 user_response_schema = UserResponseSchema()
 
@@ -119,7 +123,11 @@ class CurrentUserRestApi(BaseSupersetApi):
             401:
               $ref: '#/components/responses/401'
         """
-        return self.response(200, result=user_response_schema.dump(g.user))
+        try:
+            return self.response(200, result=user_response_schema.dump(g.user))
+        except (NoAuthorizationError, UserLookupError):
+            logger.warning("Api failed- no authorization", exc_info=True)
+            return self.response_401()
 
     @expose("/roles/", methods=("GET",))
     @protect()
@@ -146,8 +154,48 @@ class CurrentUserRestApi(BaseSupersetApi):
             401:
               $ref: '#/components/responses/401'
         """
-        user = bootstrap_user_data(g.user, include_perms=True)
-        return self.response(200, result=user)
+        try:
+            user = bootstrap_user_data(g.user, include_perms=True)
+            return self.response(200, result=user)
+        except (NoAuthorizationError, UserLookupError):
+            logger.warning("Api failed- no authorization", exc_info=True)
+            return self.response_401()
+
+    @expose("/api_key_scopes/", methods=("GET",))
+    @protect()
+    @permission_name("read")
+    @safe
+    def get_my_api_key_scopes(self) -> Response:
+        """Get the API-key scopes the agent making the request may self-issue.
+        ---
+        get:
+          summary: Get the self-issuable API-key scopes
+          description: >-
+            Lists the ``superset:<resource>:<action>`` API-key scopes the
+            current user is allowed to put on a new API key, i.e. the subset
+            of the scope catalog that does not exceed the user's own
+            permissions. Returns a 401 error if the user is unauthenticated.
+          responses:
+            200:
+              description: The allowed scopes
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: string
+            401:
+              $ref: '#/components/responses/401'
+        """
+        try:
+            scopes = security_manager.get_allowed_api_key_scopes(g.user)
+            return self.response(200, result=scopes)
+        except (NoAuthorizationError, UserLookupError):
+            logger.warning("Api failed- no authorization", exc_info=True)
+            return self.response_401()
 
     @expose("/", methods=["PUT"])
     @protect()
@@ -198,6 +246,9 @@ class CurrentUserRestApi(BaseSupersetApi):
             return self.response(200, result=user_response_schema.dump(g.user))
         except ValidationError as error:
             return self.response_400(message=error.messages)
+        except (NoAuthorizationError, UserLookupError):
+            logger.warning("Api failed- no authorization", exc_info=True)
+            return self.response_401()
 
 
 class UserRestApi(BaseSupersetApi):

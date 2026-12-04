@@ -19,10 +19,9 @@
 
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
-import { styled, css } from '@apache-superset/core/theme';
+import { css, useTheme } from '@apache-superset/core/theme';
 import {
   Button,
-  Card,
   Flex,
   Form,
   Input,
@@ -40,6 +39,14 @@ import {
 import { useDispatch } from 'react-redux';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
+import { ensureStaticPrefix } from 'src/utils/assetUrl';
+import { RoutePaths } from 'src/views/routePaths';
+import {
+  StyledBackground,
+  StyledBrandLogo,
+  StyledCard,
+  StyledLabel,
+} from './styles';
 
 type OAuthProvider = {
   name: string;
@@ -66,26 +73,8 @@ enum AuthType {
   AuthSAML = 5,
 }
 
-const StyledCard = styled(Card)`
-  ${({ theme }) => css`
-    max-width: 400px;
-    width: 100%;
-    margin-top: ${theme.marginXL}px;
-    color: ${theme.colorBgContainer};
-    background: ${theme.colorBgBase};
-    .ant-form-item-label label {
-      color: ${theme.colorPrimary};
-    }
-  `}
-`;
-
-const StyledLabel = styled(Typography.Text)`
-  ${({ theme }) => css`
-    font-size: ${theme.fontSizeSM}px;
-  `}
-`;
-
 export default function Login() {
+  const theme = useTheme();
   const [form] = Form.useForm<LoginForm>();
   const [loading, setLoading] = useState(false);
   const dispatch = useDispatch();
@@ -119,6 +108,11 @@ export default function Login() {
   const providers: Provider[] = bootstrapData.common.conf.AUTH_PROVIDERS;
   const authRegistration: boolean =
     bootstrapData.common.conf.AUTH_USER_REGISTRATION;
+  // The backend only sets this for AUTH_DB deployments whose operator has
+  // enabled self-service password recovery.
+  const passwordRecoveryEnabled =
+    authType === AuthType.AuthDB &&
+    Boolean(bootstrapData.common.conf.PASSWORD_RECOVERY_ENABLED);
 
   // Flashed auth messages (failed logins, session invalidation, forced
   // password change) are drained by the login view into the bootstrap
@@ -168,123 +162,170 @@ export default function Login() {
   };
 
   return (
-    <Flex
-      justify="center"
-      align="center"
-      data-test="login-form"
-      css={css`
-        width: 100%;
-        height: calc(100vh - 200px);
-      `}
-    >
-      <StyledCard title={t('Sign in')} padded>
-        {authType === AuthType.AuthOID && (
-          <Flex justify="center" vertical gap="middle">
-            <Form layout="vertical" requiredMark="optional" form={form}>
-              {providers.map((provider: OIDProvider) => (
-                <Form.Item<LoginForm>>
-                  <Button
-                    href={buildProviderLoginUrl(provider.name)}
-                    block
-                    iconPosition="start"
-                    icon={getAuthIconElement(provider.name)}
-                  >
-                    {t('Sign in with')} {capitalize(provider.name)}
-                  </Button>
-                </Form.Item>
-              ))}
-            </Form>
-          </Flex>
-        )}
-        {(authType === AuthType.AuthOauth ||
-          authType === AuthType.AuthSAML) && (
-          <Flex justify="center" gap={0} vertical>
-            <Form layout="vertical" requiredMark="optional" form={form}>
-              {providers.map((provider: OAuthProvider) => (
-                <Form.Item<LoginForm>>
-                  <Button
-                    href={buildProviderLoginUrl(provider.name)}
-                    block
-                    iconPosition="start"
-                    icon={getAuthIconElement(provider.name)}
-                  >
-                    {t('Sign in with')} {capitalize(provider.name)}
-                  </Button>
-                </Form.Item>
-              ))}
-            </Form>
-          </Flex>
-        )}
+    <>
+      <StyledBackground />
+      <Flex
+        justify="center"
+        align="center"
+        data-test="login-form"
+        css={css`
+          width: 100%;
+          height: calc(100vh - 200px);
+        `}
+      >
+        <StyledCard
+          padded
+          title={
+            <Flex vertical align="start" gap="middle">
+              {theme.loginFormBrandLogoUrl && (
+                <StyledBrandLogo
+                  src={ensureStaticPrefix(theme.loginFormBrandLogoUrl)}
+                  alt={theme.brandLogoAlt || 'Apache Superset'}
+                  style={{ marginTop: theme.sizeUnit * 4 }}
+                />
+              )}
+              <Typography.Title
+                level={4}
+                style={{
+                  marginTop: 0,
+                  marginBottom: theme.loginFormBrandLogoUrl
+                    ? theme.sizeUnit * 2
+                    : 0,
+                  marginLeft: 0,
+                  marginRight: 0,
+                }}
+              >
+                {t('Sign in')}
+              </Typography.Title>
+            </Flex>
+          }
+        >
+          {authType === AuthType.AuthOID && (
+            <Flex justify="center" vertical gap="middle">
+              <Form layout="vertical" requiredMark="optional" form={form}>
+                {providers.map((provider: OIDProvider) => (
+                  <Form.Item<LoginForm> key={provider.name}>
+                    <Button
+                      href={buildProviderLoginUrl(provider.name)}
+                      block
+                      iconPosition="start"
+                      icon={getAuthIconElement(provider.name)}
+                    >
+                      {t('Sign in with')} {capitalize(provider.name)}
+                    </Button>
+                  </Form.Item>
+                ))}
+              </Form>
+            </Flex>
+          )}
+          {(authType === AuthType.AuthOauth ||
+            authType === AuthType.AuthSAML) && (
+            <Flex justify="center" gap={0} vertical>
+              <Form layout="vertical" requiredMark="optional" form={form}>
+                {providers.map((provider: OAuthProvider) => (
+                  <Form.Item<LoginForm> key={provider.name}>
+                    <Button
+                      href={buildProviderLoginUrl(provider.name)}
+                      block
+                      iconPosition="start"
+                      icon={getAuthIconElement(provider.name)}
+                    >
+                      {t('Sign in with')} {capitalize(provider.name)}
+                    </Button>
+                  </Form.Item>
+                ))}
+              </Form>
+            </Flex>
+          )}
 
-        {(authType === AuthType.AuthDB || authType === AuthType.AuthLDAP) && (
-          <Flex justify="center" vertical gap="middle">
-            <Typography.Text type="secondary">
-              {t('Enter your login and password below:')}
-            </Typography.Text>
-            <Form
-              layout="vertical"
-              requiredMark="optional"
-              form={form}
-              onFinish={onFinish}
-            >
-              <Form.Item<LoginForm>
-                label={<StyledLabel>{t('Username:')}</StyledLabel>}
-                name="username"
-                rules={[
-                  { required: true, message: t('Please enter your username') },
-                ]}
+          {(authType === AuthType.AuthDB || authType === AuthType.AuthLDAP) && (
+            <Flex justify="center" vertical gap="middle">
+              <Typography.Text type="secondary">
+                {t('Enter your login and password below:')}
+              </Typography.Text>
+              <Form
+                layout="vertical"
+                requiredMark="optional"
+                form={form}
+                onFinish={onFinish}
               >
-                <Input
-                  autoFocus
-                  prefix={<Icons.UserOutlined iconSize="l" />}
-                  data-test="username-input"
-                />
-              </Form.Item>
-              <Form.Item<LoginForm>
-                label={<StyledLabel>{t('Password:')}</StyledLabel>}
-                name="password"
-                rules={[
-                  { required: true, message: t('Please enter your password') },
-                ]}
-              >
-                <Input.Password
-                  prefix={<Icons.KeyOutlined iconSize="l" />}
-                  data-test="password-input"
-                />
-              </Form.Item>
-              <Form.Item label={null}>
-                <Flex
-                  css={css`
-                    width: 100%;
-                  `}
+                <Form.Item<LoginForm>
+                  label={<StyledLabel>{t('Username:')}</StyledLabel>}
+                  name="username"
+                  rules={[
+                    {
+                      required: true,
+                      message: t('Please enter your username'),
+                    },
+                  ]}
                 >
-                  <Button
-                    block
-                    type="primary"
-                    htmlType="submit"
-                    loading={loading}
-                    data-test="login-button"
+                  <Input
+                    autoFocus
+                    autoComplete="username"
+                    prefix={<Icons.UserOutlined iconSize="l" />}
+                    data-test="username-input"
+                  />
+                </Form.Item>
+                <Form.Item<LoginForm>
+                  label={<StyledLabel>{t('Password:')}</StyledLabel>}
+                  name="password"
+                  rules={[
+                    {
+                      required: true,
+                      message: t('Please enter your password'),
+                    },
+                  ]}
+                  extra={
+                    passwordRecoveryEnabled && (
+                      <Typography.Link
+                        href={ensureAppRoot(RoutePaths.FORGOT_PASSWORD)}
+                        data-test="forgot-password-link"
+                      >
+                        {t('Forgot password?')}
+                      </Typography.Link>
+                    )
+                  }
+                >
+                  <Input.Password
+                    autoComplete="current-password"
+                    prefix={<Icons.KeyOutlined iconSize="l" />}
+                    data-test="password-input"
+                  />
+                </Form.Item>
+                <Form.Item label={null}>
+                  <Flex
+                    css={css`
+                      width: 100%;
+                    `}
                   >
-                    {t('Sign in')}
-                  </Button>
-                  {/* LDAP deployments enable AUTH_USER_REGISTRATION for
-                  first-login provisioning, not for self-registration. */}
-                  {authRegistration && authType === AuthType.AuthDB && (
                     <Button
                       block
-                      type="default"
-                      href={ensureAppRoot('/register/')}
-                      data-test="register-button"
+                      type="primary"
+                      htmlType="submit"
+                      loading={loading}
+                      data-test="login-button"
                     >
-                      {t('Register')}
+                      {t('Sign in')}
                     </Button>
-                  )}
-                </Flex>
-              </Form.Item>
-            </Form>
-          </Flex>
-        )}
-      </StyledCard>
-    </Flex>
+                    {/* LDAP deployments enable AUTH_USER_REGISTRATION for
+                    first-login provisioning, not for self-registration. */}
+                    {authRegistration && authType === AuthType.AuthDB && (
+                      <Button
+                        block
+                        type="default"
+                        href={ensureAppRoot('/register/')}
+                        data-test="register-button"
+                      >
+                        {t('Register')}
+                      </Button>
+                    )}
+                  </Flex>
+                </Form.Item>
+              </Form>
+            </Flex>
+          )}
+        </StyledCard>
+      </Flex>
+    </>
   );
 }

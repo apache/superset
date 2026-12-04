@@ -71,6 +71,7 @@ class ExternalMetadataSchema(Schema):
 
 
 class SamplesPayloadSchema(Schema):
+    viz_type = fields.String(required=False)
     filters = fields.List(fields.Nested(ChartDataFilterSchema), required=False)
     granularity = fields.String(
         allow_none=True,
@@ -81,6 +82,15 @@ class SamplesPayloadSchema(Schema):
     extras = fields.Nested(
         ChartDataExtrasSchema,
         metadata={"description": "Extra parameters to add to the query."},
+        allow_none=True,
+    )
+    url_params = fields.Dict(
+        metadata={
+            "description": "URL parameters of the dashboard or Explore view the "
+            "samples are requested from, read by the `url_param()` Jinja macro."
+        },
+        keys=fields.String(),
+        values=fields.String(),
         allow_none=True,
     )
 

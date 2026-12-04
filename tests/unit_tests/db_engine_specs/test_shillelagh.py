@@ -14,16 +14,34 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 
 import pytest
 from sqlalchemy import create_engine, text
 
 from superset.db_engine_specs.shillelagh import ShillelaghEngineSpec
+from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.db_engine_specs.superset import SupersetEngineSpec
 from superset.models.core import Database
+
+
+def test_shillelagh_properties() -> None:
+    assert ShillelaghEngineSpec.engine == "shillelagh"
+    assert ShillelaghEngineSpec.engine_name == "Shillelagh"
+    assert ShillelaghEngineSpec.default_driver == "apsw"
+    assert issubclass(ShillelaghEngineSpec, SqliteEngineSpec)
+    assert ShillelaghEngineSpec.allows_joins is True
+    assert ShillelaghEngineSpec.allows_subqueries is True
+
+
+def test_shillelagh_metadata() -> None:
+    metadata = ShillelaghEngineSpec.metadata
+    assert "Shillelagh is a Python library" in metadata["description"]
+    assert metadata["logo"] == "shillelagh.png"
+    assert "shillelagh[gsheetsapi]" in metadata["pypi_packages"]
+    assert metadata["connection_string"] == "shillelagh://"
 
 
 @pytest.fixture
@@ -98,3 +116,15 @@ def test_non_apsw_backend_is_left_alone() -> None:
 
     with engine.connect() as connection:
         assert connection.execute(text("SELECT 1")).scalar() == 1
+
+
+@pytest.mark.parametrize("spec", [ShillelaghEngineSpec, SupersetEngineSpec])
+def test_convert_dttm_date(spec: type[ShillelaghEngineSpec]) -> None:
+    """
+    A DATE column gets a bare date, which shillelagh can read as a date.
+    """
+    assert spec.convert_dttm("DATE", datetime(2026, 9, 20)) == "'2026-09-20'"
+    assert spec.convert_dttm("DATE", datetime(2026, 9, 20, 12)) == "'2026-09-20'"
+    assert (
+        spec.convert_dttm("DATETIME", datetime(2026, 9, 20)) == "'2026-09-20 00:00:00'"
+    )

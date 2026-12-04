@@ -132,6 +132,85 @@ def test_get_dataset_include_rendered_sql_passes_table_to_template_processor(
     mock_get_processor.assert_called_once_with(database=database, table=dataset)
 
 
+@pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")
+def test_get_dataset_serializes_the_partition_mapping_summary(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    app: Any,
+) -> None:
+    """
+    Saving a dataset from Explore reloads this endpoint and replaces the
+    chart's datasource with the response -- a replacement, not a merge -- so a
+    summary the payload omits is lost on an unrelated save and the pruning
+    glyphs vanish until the page is reloaded.
+
+    Asserted through the endpoint rather than against `show_columns`, because
+    the summary is a `dict` where every other property in that list is a
+    scalar, and the question is whether the schema renders it as one.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="pfm_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="pfm_events",
+        schema="main",
+        database=database,
+        main_dttm_col="event_time",
+        columns=[
+            TableColumn(column_name="event_time", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="dt_epoch", type="BIGINT"),
+        ],
+    )
+    dataset.partition_column = "dt_epoch"
+    dataset.columns[0].partition_value_transform = "unix_timestamp(:value)"
+    dataset.columns[0].partition_transform_is_monotonic = True
+    db.session.add(dataset)
+    db.session.flush()
+
+    app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = True
+    try:
+        with patch(
+            "superset.connectors.sqla.models.known_mirror_verdict", return_value=True
+        ):
+            response = client.get(f"/api/v1/dataset/{dataset.id}")
+    finally:
+        del app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"]
+
+    assert response.status_code == 200
+    summary = response.json["result"]["partition_filter_mapping"]
+    assert summary["partition_column"] == "dt_epoch"
+    assert summary["mapped_column"] == "event_time"
+    assert summary["active"] is True
+    assert summary["is_monotonic"] is True
+    assert "TEMPORAL_RANGE" in summary["mirrorable_operators"]
+
+
+def test_get_dataset_reports_no_partition_mapping_when_there_is_none(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """The entire installed base: the key is present and null."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="plain_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="plain_events", schema="main", database=database)
+    db.session.add(dataset)
+    db.session.flush()
+
+    response = client.get(f"/api/v1/dataset/{dataset.id}")
+
+    assert response.status_code == 200
+    assert response.json["result"]["partition_filter_mapping"] is None
+
+
 def test_get_dataset_include_rendered_sql_handles_undefined_error(
     session: Session,
     client: Any,
@@ -238,6 +317,65 @@ def _create_dataset(name: str) -> Any:
     db.session.add(dataset)
     db.session.flush()
     return dataset
+
+
+@pytest.mark.parametrize("sql", [None, "SELECT 1"])
+def test_post_dataset_with_archived_duplicate_returns_actionable_422(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    sql: str | None,
+) -> None:
+    """An archived duplicate must be named with guidance for recovering from it."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.models.helpers import skip_visibility_filter
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="archive_db", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.commit()
+    payload = {
+        "database": database.id,
+        "schema": "main",
+        "table_name": "Vehicle Sales",
+        "sql": sql,
+    }
+
+    with (
+        patch(
+            "superset.daos.dataset.DatasetDAO.validate_table_exists", return_value=True
+        ),
+        patch.object(SqlaTable, "fetch_metadata"),
+    ):
+        created = client.post("/api/v1/dataset/", json=payload)
+        assert created.status_code == 201
+        assert created.json is not None
+
+        duplicate = client.post("/api/v1/dataset/", json=payload)
+        assert duplicate.status_code == 422
+        assert duplicate.json is not None
+        assert duplicate.json["message"] == {
+            "table": ["Dataset main.Vehicle Sales already exists"]
+        }
+
+        dataset = session.get(SqlaTable, created.json["id"])
+        assert dataset is not None
+        dataset.soft_delete()
+        session.commit()
+        assert session.query(SqlaTable).count() == 0
+
+        response = client.post("/api/v1/dataset/", json=payload)
+
+    assert response.status_code == 422
+    assert response.json is not None
+    assert response.json["message"] == (
+        'Dataset "Vehicle Sales" already exists in Recently Archived. '
+        "Restore it to use the existing dataset, or delete it permanently "
+        "before creating a new dataset with the same name."
+    )
+    with skip_visibility_filter(session, SqlaTable):
+        assert session.query(SqlaTable).one().is_deleted
 
 
 def test_post_dataset_with_invalid_sql_returns_actionable_422(
