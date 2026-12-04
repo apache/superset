@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { FetchRetryOptions } from '@superset-ui/core';
+import fetchMock from 'fetch-mock';
+import { callApi, FetchRetryOptions } from '@superset-ui/core';
 import { getFetchRetryOptions } from './setupClient';
 
 const delayAt = (options: FetchRetryOptions, attempt: number): number => {
@@ -29,6 +30,8 @@ const delayAt = (options: FetchRetryOptions, attempt: number): number => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
 });
 
 test('uses the defaults when the retry config is missing', () => {
@@ -63,6 +66,43 @@ test('honours SUPERSET_CLIENT_RETRY_ATTEMPTS set to 0', () => {
 
   expect(options.retries).toBe(0);
 });
+
+test.each([false, ''])(
+  'uses the defaults when the retry config values are %p',
+  value => {
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    const options = getFetchRetryOptions({
+      SUPERSET_CLIENT_RETRY_ATTEMPTS: value,
+      SUPERSET_CLIENT_RETRY_DELAY: value,
+      SUPERSET_CLIENT_RETRY_BACKOFF_MULTIPLIER: value,
+      SUPERSET_CLIENT_RETRY_MAX_DELAY: value,
+      SUPERSET_CLIENT_RETRY_STATUS_CODES: value,
+    });
+
+    expect(options.retries).toBe(3);
+    expect(options.retryOn).toEqual([502, 503, 504]);
+    expect(delayAt(options, 1)).toBe(2000);
+  },
+);
+
+test.each([false, ''])(
+  'callApi accepts the options built from SUPERSET_CLIENT_RETRY_ATTEMPTS %p',
+  async value => {
+    const endpoint = '/api/v1/retry-config-probe';
+    fetchMock.get(`glob:*${endpoint}`, { result: 'ok' });
+    const fetchRetryOptions = getFetchRetryOptions({
+      SUPERSET_CLIENT_RETRY_ATTEMPTS: value,
+    });
+
+    const result = await callApi({
+      url: endpoint,
+      method: 'GET',
+      fetchRetryOptions,
+    });
+
+    expect(result).toEqual(expect.objectContaining({ json: { result: 'ok' } }));
+  },
+);
 
 test('honours SUPERSET_CLIENT_RETRY_DELAY set to 0', () => {
   jest.spyOn(Math, 'random').mockReturnValue(0.5);
