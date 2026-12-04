@@ -35,6 +35,7 @@ export const controlPanel: ControlPanelConfig = {
         ['adhoc_filters'],
         ['groupby'],
         ['limit'],
+        ['order_desc'],
         [
           {
             name: 'column_collection',
@@ -68,6 +69,14 @@ export const controlPanel: ControlPanelConfig = {
   controlOverrides: {
     groupby: {
       multiple: false,
+    },
+    order_desc: {
+      // The shared control only shows alongside a series limit metric; here it
+      // also sets the table's initial sort, so it is always relevant.
+      visibility: () => true,
+      description: t(
+        'Sort series descending (otherwise ascending) when applying the series limit and when first displaying the table.',
+      ),
     },
   },
   formDataOverrides: formData => ({

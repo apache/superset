@@ -32,6 +32,7 @@ interface FormData {
   metrics: Array<object>;
   url: string;
   columnCollection: Array<object> | [];
+  orderDesc?: boolean;
 }
 
 interface QueryData {
@@ -52,7 +53,13 @@ interface ColumnData {
 
 export function transformProps(chartProps: TableChartProps) {
   const { height, datasource, formData, queriesData } = chartProps;
-  const { columnCollection = [], groupby, metrics, url } = formData;
+  const {
+    columnCollection = [],
+    groupby,
+    metrics,
+    orderDesc = true,
+    url,
+  } = formData;
   // v1 chart data responses arrive as flat records; the legacy explore_json
   // endpoint delivered a pre-pivoted {records, columns} payload.
   const rawData = queriesData[0].data;
@@ -100,5 +107,6 @@ export function transformProps(chartProps: TableChartProps) {
     rows,
     rowType: isGroupBy ? 'column' : 'metric',
     url,
+    orderDesc,
   };
 }

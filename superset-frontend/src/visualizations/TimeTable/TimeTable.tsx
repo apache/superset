@@ -49,6 +49,7 @@ const TimeTable = ({
   rowType,
   rows,
   url = '',
+  orderDesc = true,
 }: TimeTableProps) => {
   // Hide TableView as soon as the window starts resizing, and only show it
   // again once resizing has stopped for RESIZE_DEBOUNCE_MS.
@@ -158,11 +159,11 @@ const TimeTable = ({
         ? [
             {
               id: columnConfigs[0].key,
-              desc: true,
+              desc: orderDesc,
             },
           ]
         : [],
-    [rowType, columnConfigs],
+    [rowType, columnConfigs, orderDesc],
   );
 
   return (
