@@ -25,6 +25,7 @@ the deleted theme, and history and restore disagree with the live row.
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime
 from typing import Any
 
@@ -62,6 +63,25 @@ def _dashboard_versions(dashboard_id: int) -> list[dict[str, Any]]:
     )
     with db.engine.connect() as connection:
         return [dict(row) for row in connection.execute(query).mappings()]
+
+
+def _backend_pid(connection: sa.engine.Connection) -> int:
+    """Return the PostgreSQL backend pid serving ``connection``."""
+    return connection.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
+
+
+def _wait_for_lock_waiter(holder_pid: int, timeout: float = 10.0) -> bool:
+    """Wait until some session is blocked by a lock ``holder_pid`` holds."""
+    query = sa.text(
+        "SELECT count(*) FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid))"
+    )
+    deadline = time.monotonic() + timeout
+    with db.engine.connect() as probe:
+        while time.monotonic() < deadline:
+            if probe.execute(query, {"pid": holder_pid}).scalar_one():
+                return True
+            time.sleep(0.05)
+    return False
 
 
 class TestThemeDeleteVersions(SupersetTestCase):
@@ -138,6 +158,8 @@ class TestThemeDeleteVersions(SupersetTestCase):
         then leave the dashboard alone, because it no longer uses the deleted
         theme.
         """
+        if db.engine.dialect.name != "postgresql":
+            self.skipTest("needs row locks that block across connections")
         app = current_app._get_current_object()  # pylint: disable=protected-access
         errors: list[BaseException] = []
 
@@ -152,6 +174,9 @@ class TestThemeDeleteVersions(SupersetTestCase):
                     db.session.remove()
 
         table = Dashboard.__table__
+        worker = threading.Thread(target=delete_in_own_session, daemon=True)
+        # Closing ``other`` without a commit rolls the switch back, which
+        # releases the worker if an assertion fails before the commit.
         with db.engine.connect() as other:
             switch = other.begin()
             other.execute(
@@ -159,11 +184,10 @@ class TestThemeDeleteVersions(SupersetTestCase):
                 .where(table.c.id == self.dashboard_id)
                 .values(theme_id=self.other_theme_id)
             )
-            worker = threading.Thread(target=delete_in_own_session)
             worker.start()
-            worker.join(timeout=2)
-            # The delete is blocked on the row lock held by ``other``.
-            assert worker.is_alive()
+            # The delete reaches the dashboard row and waits on the lock
+            # held by ``other``.
+            assert _wait_for_lock_waiter(_backend_pid(other))
             switch.commit()
         worker.join(timeout=30)
 
