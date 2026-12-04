@@ -22,9 +22,9 @@ import {
   ensureIsArray,
   getMetricLabel,
   getNumberFormatter,
+  getTimeFormatter,
   QueryFormMetric,
 } from '@superset-ui/core';
-import { getFormattedUTCTime } from './utils';
 import transformData from './transformData';
 
 export default function transformProps(chartProps: ChartProps) {
@@ -55,8 +55,7 @@ export default function transformProps(chartProps: ChartProps) {
   } = formData;
 
   const { verboseMap } = datasource;
-  const timeFormatter = (ts: number | string) =>
-    getFormattedUTCTime(ts, xAxisTimeFormat);
+  const timeFormatter = getTimeFormatter(xAxisTimeFormat);
   const valueFormatter = getNumberFormatter(yAxisFormat);
 
   // The legacy explore_json endpoint computed the per-metric value maps
