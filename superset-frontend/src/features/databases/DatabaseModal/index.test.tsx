@@ -2581,13 +2581,18 @@ test('enables Connect only after unknown fields are ignored, then resends with i
   await userEvent.click(checkbox);
   expect(connect).toBeEnabled();
 
+  const ignoreFlags = () =>
+    fetchMock.callHistory
+      .calls(IMPORT_DB_ENDPOINT)
+      .map(call =>
+        (call.options.body as FormData).get('ignore_unknown_fields'),
+      );
+  expect(ignoreFlags()).not.toContain('true');
+
   await userEvent.click(connect);
-  await waitFor(() =>
-    expect(fetchMock.callHistory.calls(IMPORT_DB_ENDPOINT)).toHaveLength(2),
-  );
-  const body = fetchMock.callHistory.lastCall(IMPORT_DB_ENDPOINT)?.options
-    .body as FormData;
-  expect(body.get('ignore_unknown_fields')).toBe('true');
+  // Assert on the resend's flag, not the call count: the upload can fire
+  // more than one request on a slow runner.
+  await waitFor(() => expect(ignoreFlags()).toContain('true'));
 });
 
 test('resets the upload entry after an invalid file error', async () => {

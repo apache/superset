@@ -17,12 +17,13 @@
  * under the License.
  */
 import { useEffect } from 'react';
+import { useDispatch } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import { Checkbox } from '@superset-ui/core/components';
 import type { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
-import { useToasts } from 'src/components/MessageToasts/withToasts';
+import { addWarningToast } from 'src/components/MessageToasts/actions';
 import { antdWarningAlertStyles } from './styles';
 
 interface ImportUnknownFieldsProps {
@@ -72,16 +73,20 @@ export const ImportUnknownFields = ({
  * Shows a warning toast listing the fields a successful import skipped.
  */
 export const useImportWarningsToast = (importWarnings: string[]) => {
-  const { addWarningToast } = useToasts();
+  // Dispatch directly rather than via useToasts(): many list-page tests mock
+  // the withToasts module, and these modals render inside those pages.
+  const dispatch = useDispatch();
   // Each import resets the warnings, so every non-empty list is a new result.
   useEffect(() => {
     if (importWarnings.length > 0) {
-      addWarningToast(
-        t(
-          'Imported, but skipped fields not recognized by this version of Superset: %s',
-          importWarnings.join(', '),
+      dispatch(
+        addWarningToast(
+          t(
+            'Imported, but skipped fields not recognized by this version of Superset: %s',
+            importWarnings.join(', '),
+          ),
         ),
       );
     }
-  }, [importWarnings, addWarningToast]);
+  }, [importWarnings, dispatch]);
 };

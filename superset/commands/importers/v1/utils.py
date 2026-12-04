@@ -140,21 +140,18 @@ def _load_config_with_schema(
     try:
         schema.load(config)
     except ValidationError as ex:
-        unknown_paths, real_errors = split_unknown_field_errors(ex.messages)
+        unknown_paths, _ = split_unknown_field_errors(ex.messages)
         if not unknown_paths:
             raise
         unknown_fields.extend(
             f"{file_name}: {'.'.join(map(str, path))}" for path in unknown_paths
         )
         if ignore_unknown_fields:
-            remove_paths(config, unknown_paths)
-            if real_errors is not None:
-                raise ValidationError(real_errors) from ex
-            schema.load(config)
+            target = config
         else:
-            cleaned = copy.deepcopy(config)
-            remove_paths(cleaned, unknown_paths)
-            schema.load(cleaned)
+            target = copy.deepcopy(config)
+        remove_paths(target, unknown_paths)
+        schema.load(target)
 
     configs[file_name] = config
 
