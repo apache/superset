@@ -291,7 +291,6 @@ function registerSourceAndTargetPanels() {
 }
 
 test('should avoid to overlap', () => {
-  registerSourceAndTargetPanels();
   const sharedControlsSet = new Set(Object.keys(sharedKey));
   const publicControlsSet = new Set(publicControls);
   expect(
@@ -470,8 +469,12 @@ function registerBigNumberAndTablePanels() {
   );
 }
 
-test('get and has', () => {
+beforeAll(() => {
+  registerSourceAndTargetPanels();
   registerBigNumberAndTablePanels();
+});
+
+test('get and has', () => {
   // table -> bigNumberTotal
   const sfd = new StandardizedFormData(tableVizFormData);
   const { formData: bntFormData } = sfd.transform(

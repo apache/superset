@@ -7118,6 +7118,9 @@ msgstr ""
 msgid "Export as PDF"
 msgstr ""
 
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
+msgstr ""
+
 msgid "Export cancelled"
 msgstr ""
 
@@ -15722,6 +15725,14 @@ msgstr ""
 msgid "The number of rows displayed is limited to %(rows)d by the query and limit dropdown."
 msgstr ""
 
+#, python-format
+msgid "The number of rows displayed is limited to %(rows)d due to memory constraints."
+msgstr ""
+
+#, python-format
+msgid "The number of rows displayed is limited to %(rows)d due to memory constraints. CSV downloads rerun eligible read-only queries up to the query limit. Scripts with writes, opaque control-flow blocks on any engine, and BigQuery statements that cannot be fully parsed export only stored rows, which may remain memory-capped. Without stored results, their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr ""
 
@@ -20098,6 +20109,9 @@ msgstr ""
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 msgid "query_context must be a JSON object"

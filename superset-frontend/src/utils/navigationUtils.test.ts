@@ -434,7 +434,7 @@ test.each([
   ['HTTP:evil.example.com/phish'],
   ['ftp:evil.example.com/file'],
 ])(
-  'falls back to "/" + console.error for scheme-without-authority URL %s',
+  'redirect falls back to "/" + console.error for scheme-without-authority URL %s',
   async (unsafeUrl: string) => {
     const restoreNav = stubHrefLocation();
     try {
@@ -518,7 +518,7 @@ test.each([
   ['HTTP:evil.example.com/phish'],
   ['ftp:evil.example.com/file'],
 ])(
-  'falls back to "/" + console.error for scheme-without-authority URL %s',
+  'navigateTo falls back to "/" + console.error for scheme-without-authority URL %s',
   async (unsafeUrl: string) => {
     const restoreNav = stubAssignLocation();
     try {
