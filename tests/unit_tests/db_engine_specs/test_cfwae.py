@@ -22,7 +22,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import column, create_engine, select
 
-from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import PASSWORD_MASK, TimeGrain
 from superset.db_engine_specs.cfwae import CloudflareWorkersAnalyticsEngineSpec
 from superset.exceptions import QueryObjectValidationError
@@ -58,11 +58,24 @@ def test_dataset_count_metric() -> None:
     ]
 
 
-def test_existing_dataset_count_metric() -> None:
-    """Recognize the previous saved default and preserve other metric expressions."""
-    normalize = CloudflareWorkersAnalyticsEngineSpec.normalize_custom_sql_metric
-    assert normalize("COUNT(*)") == "COUNT()"
-    assert normalize("COUNT(DISTINCT blob1)") == "COUNT(DISTINCT blob1)"
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("COUNT(*)", "COUNT()"),
+        ("SUM(double1) / COUNT(*)", "SUM(double1) / COUNT()"),
+        ("COUNT(DISTINCT blob1)", "COUNT(DISTINCT blob1)"),
+    ],
+)
+def test_saved_count_metric_compilation(expression: str, expected: str) -> None:
+    """Compile saved metric SQL through Superset and the installed WAE dialect."""
+    pytest.importorskip("sqlalchemy_cf_analytics_engine")
+    database = Database(database_name="wae", sqlalchemy_uri="cfwae://")
+    dataset = SqlaTable(table_name="events", database=database)
+    metric = SqlMetric(metric_name="result", expression=expression, table=dataset)
+    statement = select(metric.get_sqla_col())
+    assert (
+        database.compile_sqla_query(statement).strip() == f"SELECT {expected} AS result"
+    )
 
 
 def test_metric_labels_are_valid_wae_aliases() -> None:
