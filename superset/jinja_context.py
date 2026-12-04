@@ -89,6 +89,11 @@ ALLOWED_TYPES = (
     "tuple",
     "set",
     "TimeFilter",
+    # SQLSafeList is a list subclass returned by the value macros when a
+    # dialect is configured. It is intentionally kept out of COLLECTION_TYPES
+    # below so it bypasses the json round-trip, which would otherwise rebuild
+    # it as a plain list and discard its whole-container rendering.
+    "SQLSafeList",
 )
 COLLECTION_TYPES = ("list", "dict", "tuple", "set")
 
@@ -167,9 +172,9 @@ class SQLSafeDict(dict[Any, Any]):  # noqa: FURB189
 
 
 def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
-    """Correct a PostgreSQL dialect instance's ``_backslash_escapes`` default
-    in place so backslashes round-trip unchanged when the dialect is used to
-    render literals without a live connection.
+    """Correct a dialect instance's ``_backslash_escapes`` default in place so
+    backslashes round-trip unchanged when the dialect is used to render
+    literals without a live connection.
 
     A dialect built without a live connection (as ``Database.get_dialect()``
     does) defaults ``_backslash_escapes`` to ``True``, which would double
@@ -177,11 +182,19 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
     the backslash as a plain character by default
     (``standard_conforming_strings`` has been on since PostgreSQL 9.1). Left
     uncorrected, a value like ``C:\\Users`` would be rewritten to
-    ``C:\\\\Users`` and silently fail to match the original value. Other
-    dialects (for example MySQL/MariaDB, which do treat the backslash as an
-    escape character) are left untouched.
+    ``C:\\\\Users`` and silently fail to match the original value.
+
+    DuckDB is in the same boat for a different reason: duckdb-engine
+    subclasses the psycopg2 PostgreSQL dialect and inherits the class-level
+    ``_backslash_escapes = True``, but unlike PostgreSQL it has no
+    ``standard_conforming_strings`` knob, so the initialize-time probe that
+    would turn the flag off never runs. DuckDB has no escape character at
+    all, so the inherited default is simply wrong.
+
+    Other dialects (for example MySQL/MariaDB, which do treat the backslash
+    as an escape character) are left untouched.
     """
-    if dialect.name == "postgresql":
+    if dialect.name in {"postgresql", "duckdb"}:
         dialect._backslash_escapes = False
 
 
@@ -476,7 +489,11 @@ class ExtraCache:
         return result
 
     def filter_values(
-        self, column: str, default: str | None = None, remove_filter: bool = False
+        self,
+        column: str,
+        default: str | None = None,
+        remove_filter: bool = False,
+        escape_result: bool = False,
     ) -> list[Any]:
         """Gets a values for a particular filter as a list
 
@@ -486,12 +503,12 @@ class ExtraCache:
             - you want to have the ability for filter inside the main query for speed
             purposes
 
-        Usage example::
+        For list membership, pipe the result through the ``where_in`` filter,
+        which renders the values with the dialect's own quoting::
 
             SELECT action, count(*) as times
             FROM logs
-            WHERE
-                action in ({{ "'" + "','".join(filter_values('action_type')) + "'" }})
+            WHERE action IN {{ filter_values('action_type') | where_in }}
             GROUP BY action
 
         :param column: column/filter name to lookup
@@ -499,6 +516,16 @@ class ExtraCache:
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query
+        :param escape_result: Render each returned value through the database
+            dialect's literal processor so it is safe to interpolate directly
+            into the SQL text, mirroring the sibling value macros
+            (``current_username``, ``get_guest_user_attribute``, and the
+            ``escaped_val`` companion on ``get_filters``). Disabled by default:
+            the documented list-membership pattern pipes the raw values through
+            the ``where_in`` filter, which applies its own dialect-safe quoting,
+            so leaving escaping on would quote every value twice. Enable it only
+            when interpolating the values manually, where the template author is
+            otherwise responsible for quoting.
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
@@ -514,6 +541,15 @@ class ExtraCache:
             # If no values are found, return the default provided.
             return_val = [default]
 
+        if escape_result:
+            # Opt-in path for manual interpolation: render through the dialect's
+            # literal processor, consistent with the sibling value macros.
+            # _escape_value returns a SQLSafeList so the whole container also
+            # renders without re-introducing raw delimiters; without a
+            # configured dialect it returns the raw list unchanged. Off by
+            # default so the documented ``| where_in`` pattern (which quotes on
+            # its own) is not rendered twice.
+            return self._escape_value(return_val)
         return return_val
 
     def _escape_value(self, val: Any) -> Any:
@@ -1283,6 +1319,39 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
+        except (ArithmeticError, TypeError, ValueError) as ex:
+            # Evaluating the template's own expressions can fail on the shape
+            # of the values they are given, and such a failure is the
+            # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
+            # }}`` is the documented way to coerce a filter value, and the
+            # ``None`` arrives whenever that filter is absent. It is raised as
+            # the same exception a failing macro raises, with the message
+            # format the compile step above uses, because a raw Python
+            # exception out of here is one no caller expects and every caller
+            # passes on as a 500.
+            #
+            # Only these three families are translated, because only they mean
+            # "an expression was given the wrong kind of value". A macro's own
+            # typed failure, jinja's own errors and the worker's time limit
+            # are none of them, so they keep their meaning and their status.
+            error_msg = str(ex)
+            exception_type = type(ex).__name__
+
+            message = f"Jinja2 template error ({exception_type}): {error_msg}"
+
+            logger.warning(
+                "Jinja2 template client error",
+                extra={
+                    "error_message": error_msg,
+                    "template_snippet": sql[:200] if sql else None,
+                    "template_length": len(sql) if sql else 0,
+                    "error_type": "CLIENT_TEMPLATE_ERROR",
+                    "exception_type": exception_type,
+                },
+                exc_info=False,
+            )
+
+            raise SupersetTemplateException(message) from ex
 
     def render_for_discovery(self, sql: str) -> str:
         """Render as ``process_template`` would, without running any macro.
