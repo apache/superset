@@ -163,6 +163,10 @@ function CompactSelectPanel(
   const [draft, setDraft] = useState<SelectOption[]>();
   const applied = Array.isArray(value) ? value : value ? [value] : [];
   const current = draft ?? applied;
+  // A value that changes underneath the panel (e.g. browser Back) wins over
+  // pending picks.
+  const appliedKey = applied.map(v => v.value).join(',');
+  useEffect(() => setDraft(undefined), [appliedKey]);
 
   const isLoading = externalLoading || internalLoading;
 
@@ -182,6 +186,8 @@ function CompactSelectPanel(
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout>;
     if (isOpen) {
+      // A panel reopened before it was destroyed starts from the applied value.
+      setDraft(undefined);
       timeoutId = setTimeout(() => {
         inputRef.current?.input?.focus({ preventScroll: true });
       }, 100);
@@ -222,8 +228,8 @@ function CompactSelectPanel(
       onSelect(undefined, true);
     },
     commit: () => {
+      // The draft stays, so the checkmarks don't revert while the panel fades.
       if (!draft) return;
-      setDraft(undefined);
       const unchanged =
         draft.length === applied.length &&
         draft.every(d => applied.some(a => a.value === d.value));

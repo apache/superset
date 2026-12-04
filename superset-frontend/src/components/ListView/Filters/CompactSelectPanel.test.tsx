@@ -446,3 +446,41 @@ test('multiple mode marks every selected option and the listbox', () => {
     .map(o => o.textContent);
   expect(selected).toEqual(['Alice', 'Charlie']);
 });
+
+test('multiple mode keeps the picks shown after commit', async () => {
+  const ref = createRef<FilterHandler>();
+  render(
+    <CompactSelectPanel
+      ref={ref}
+      multiple
+      selects={SMALL_SELECTS}
+      value={[]}
+      onSelect={jest.fn()}
+    />,
+  );
+  await userEvent.click(screen.getByText('Bob'));
+  act(() => ref.current?.commit?.());
+  expect(screen.getByText('Bob').closest('[role="option"]')).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+});
+
+test('multiple mode drops pending picks when the value changes', async () => {
+  const onSelect = jest.fn();
+  const ref = createRef<FilterHandler>();
+  const panel = (value: { label: string; value: number }[]) => (
+    <CompactSelectPanel
+      ref={ref}
+      multiple
+      selects={SMALL_SELECTS}
+      value={value}
+      onSelect={onSelect}
+    />
+  );
+  const { rerender } = render(panel([]));
+  await userEvent.click(screen.getByText('Bob'));
+  rerender(panel([{ label: 'Charlie', value: 3 }]));
+  act(() => ref.current?.commit?.());
+  expect(onSelect).not.toHaveBeenCalled();
+});
