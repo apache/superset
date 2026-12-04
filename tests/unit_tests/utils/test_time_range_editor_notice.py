@@ -362,9 +362,12 @@ def test_payload_guest_gets_no_notice(mocker: MockerFixture) -> None:
     mocker.patch(
         "superset.security_manager.is_guest_user", create=True, return_value=True
     )
+    from superset.time_range_limits.policy import dashboard_limits_payload
+
     as_user(mocker, 2)
-    result, get_entry = notice(mocker, edited_by(mocker, 2))
-    assert result is None
+    get_entry = mocker.patch("superset.daos.key_value.KeyValueDAO.get_entry")
+    payload = dashboard_limits_payload(edited_by(mocker, 2), NOW)
+    assert "editor_notice" not in payload
     get_entry.assert_not_called()
 
 

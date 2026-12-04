@@ -1346,7 +1346,17 @@ class TestLimitsApi(LimitsTestCase):
                     headers=headers,
                 )
             assert response.status_code == 200, response.json
-            entries = response.json["result"]["datasets"]
+            result = response.json["result"]
+            assert set(result) == {
+                "schema_version",
+                "global",
+                "dashboard",
+                "datasets",
+                "timezone",
+            }
+            assert result["global"]["max_span"] is None
+            assert result["dashboard"]["max_span"]["quantity"] == 14
+            entries = result["datasets"]
             assert [entry["id"] for entry in entries] == expected
             if expected:
                 assert entries[0]["policy"]["max_span"]["quantity"] == 7

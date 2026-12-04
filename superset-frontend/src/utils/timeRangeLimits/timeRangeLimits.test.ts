@@ -1025,6 +1025,93 @@ test('dashboardLimitLevels: unset levels and no datasets have no limits', () => 
   expect(hasLimits(levels)).toBe(false);
 });
 
+test('an embedded guest payload checks every chart as the full payload does', () => {
+  const full = {
+    global: policy({
+      max_span: rule(90, 'P1D'),
+      max_look_back: rule(13, 'P1M'),
+    }),
+    dashboard: policy({
+      max_span: rule(14, 'P1D'),
+      max_look_back: rule(24, 'P1M'),
+      max_look_forward: rule(0, 'P1D'),
+    }),
+    datasets: [
+      {
+        id: 7,
+        name: 'kept',
+        policy: policy({
+          max_span: rule(7, 'P1D'),
+          max_look_back: rule(30, 'P1D'),
+        }),
+      },
+      {
+        id: 8,
+        name: 'beaten',
+        policy: policy({
+          max_span: rule(30, 'P1D'),
+          max_look_back: rule(13, 'P1M'),
+        }),
+      },
+    ],
+  };
+  const guest = {
+    global: policy({ max_look_back: rule(13, 'P1M') }),
+    dashboard: policy({
+      max_span: rule(14, 'P1D'),
+      max_look_forward: rule(0, 'P1D'),
+    }),
+    datasets: [full.datasets[0]],
+  };
+  const ranges = [
+    ['2025-05-20T00:00:00', '2025-05-31T00:00:00'],
+    ['2025-05-01T00:00:00', '2025-05-31T00:00:00'],
+    ['2024-01-01T00:00:00', '2024-01-05T00:00:00'],
+    ['2025-04-20T00:00:00', '2025-05-03T00:00:00'],
+    ['2025-05-30T00:00:00', '2025-06-02T00:00:00'],
+    ['2025-05-01T00:00:00', null],
+    [null, null],
+  ] as const;
+  const days = ['2024-04-29', '2024-05-01', '2025-05-01', '2025-06-01'];
+  const checks = (payload: typeof full, datasetId: number | null) => {
+    const levels = dashboardLimitLevels({
+      ...payload,
+      datasets: payload.datasets.filter(dataset => dataset.id === datasetId),
+    });
+    return [
+      [TODAY, NOW],
+      ['2026-03-01T00:00:00', '2026-03-01T00:00:00'],
+    ].map(([today, now]) => {
+      const limits = limitsFor(levels, today, now);
+      return {
+        earliest: [
+          iso(limits.earliestStart?.value),
+          limits.earliestStart?.limit,
+        ],
+        latest: [iso(limits.latestEnd?.value), limits.latestEnd?.limit],
+        lines: [false, true].map(onDashboard =>
+          describeLimits(limits, null, date(today), 'UTC', onDashboard),
+        ),
+        failures: ranges.map(([since, until]) =>
+          summary(check(since, until, limits, { dashboardId: 1 })),
+        ),
+        spans: ranges.map(([, until]) =>
+          until ? bindingSpan(date(until), limits.maxSpan)?.limit : null,
+        ),
+        days: days.flatMap(day =>
+          (['start', 'end'] as const).map(calendar =>
+            disabledDayReason(extendedDayjs(day), limits, calendar),
+          ),
+        ),
+      };
+    });
+  };
+
+  [7, 8, 9, null].forEach(datasetId => {
+    expect(checks(guest, datasetId)).toEqual(checks(full, datasetId));
+  });
+});
+
 const warsawLimits = (rules: Partial<Policy>, now: string) =>
   limitsFor(
     dashboardLimitLevels({

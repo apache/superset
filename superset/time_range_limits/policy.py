@@ -611,6 +611,27 @@ def never_longer(value: Rule, limit: Rule) -> bool:
     return longest <= shortest
 
 
+def always_shorter(value: Rule, limit: Rule) -> bool:
+    """
+    Whether ``value`` is shorter than ``limit``, whatever the calendar: the
+    strict form of ``never_longer``, so the two can never tie.
+    """
+    value_measure, limit_measure = _measure(value), _measure(limit)
+    if value_measure is None or limit_measure is None:
+        return False
+    value_kind, value_amount = value_measure
+    limit_kind, limit_amount = limit_measure
+    if value_kind == limit_kind:
+        return value_amount < limit_amount
+    if limit_kind == "seconds":
+        return False
+    shortest = _min_days(limit_amount) if limit_kind == "months" else limit_amount
+    if value_kind == "seconds":
+        return value_amount < shortest * _SECONDS_PER_DAY
+    longest = _max_days(value_amount) if value_kind == "months" else value_amount
+    return longest < shortest
+
+
 def _override_field(value: Rule, limit: Rule) -> str | None:
     """
     The field of ``value`` that makes it looser than ``limit``: ``"time_grain"``
@@ -1620,6 +1641,39 @@ def _can_read_dashboard_dataset(dataset: SqlaTable, dashboard: Dashboard) -> boo
     )
 
 
+def _outranked_rules_removed(
+    limits: TimeRangeLimits | None,
+    *,
+    earlier: TimeRangeLimits | None,
+    later: TimeRangeLimits | None,
+) -> TimeRangeLimits | None:
+    """
+    ``limits`` without the rules that can never be the one that binds, given an
+    ``earlier`` and a ``later`` level that apply to every chart ``limits`` does.
+    A tie keeps the earlier level, so a rule goes when an earlier rule is never
+    longer or a later rule is always shorter. ``None`` when no rule is left.
+    """
+    if limits is None:
+        return None
+
+    def outranked(rule: str, value: Rule) -> bool:
+        before = getattr(earlier or TimeRangeLimits(), rule)
+        after = getattr(later or TimeRangeLimits(), rule)
+        return (before is not None and never_longer(before, value)) or (
+            after is not None and always_shorter(after, value)
+        )
+
+    kept = dataclasses.replace(
+        limits,
+        **{
+            rule: None
+            for rule in RULES
+            if (value := getattr(limits, rule)) is not None and outranked(rule, value)
+        },
+    )
+    return None if kept == TimeRangeLimits() else kept
+
+
 def dashboard_limits_payload(
     dashboard: Dashboard, now: datetime, *, keep_for_level_editor: bool = True
 ) -> dict[str, Any]:
@@ -1627,6 +1681,9 @@ def dashboard_limits_payload(
     The global and dashboard policies, what they enforce together, the policies
     of the dashboard's chart datasets that set one, the server's time zone and
     the time grains a rule may use.
+
+    An embedded guest gets only what its dashboard's checks use: the global,
+    dashboard and dataset rules that can bind, and the time zone.
     """
     from superset.connectors.sqla.models import SqlaTable
     from superset.time_range_limits.notice import editor_notice
@@ -1641,6 +1698,7 @@ def dashboard_limits_payload(
         (ds for ds in dashboard.datasources if isinstance(ds, SqlaTable)),
         key=attrgetter("id"),
     )
+    guest = security_manager.is_guest_user()
     datasets = []
     for table in tables:
         if not _can_read_dashboard_dataset(table, dashboard):
@@ -1658,15 +1716,35 @@ def dashboard_limits_payload(
                     ).to_dict(),
                 }
             )
-        else:
-            if limits is not None:
-                datasets.append(
-                    {
-                        "id": table.id,
-                        "name": table.table_name,
-                        "policy": policy_as_dict(limits),
-                    }
+            continue
+        if guest:
+            limits = _outranked_rules_removed(
+                limits, earlier=global_limits, later=dashboard_limits
+            )
+        if limits is not None:
+            datasets.append(
+                {
+                    "id": table.id,
+                    "name": table.table_name,
+                    "policy": policy_as_dict(limits),
+                }
+            )
+    if guest:
+        return {
+            "schema_version": 1,
+            "global": policy_as_dict(
+                _outranked_rules_removed(
+                    global_limits, earlier=None, later=dashboard_limits
                 )
+            ),
+            "dashboard": policy_as_dict(
+                _outranked_rules_removed(
+                    dashboard_limits, earlier=global_limits, later=None
+                )
+            ),
+            "datasets": datasets,
+            "timezone": server_timezone(now),
+        }
     effective = {
         rule: effective_rule(
             getattr(global_limits or TimeRangeLimits(), rule),

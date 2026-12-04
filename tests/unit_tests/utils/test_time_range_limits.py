@@ -3998,6 +3998,252 @@ def test_dashboard_payload_isolates_invalid_dataset(mocker: MockerFixture) -> No
     assert "value" not in datasets[8]["error"]["extra"]
 
 
+GUEST_KEYS = {"schema_version", "global", "dashboard", "datasets", "timezone"}
+
+
+def guest_payload(
+    mocker: MockerFixture,
+    global_policy: Any,
+    dashboard_policy: Any,
+    *datasets: Any,
+    guest: bool = True,
+) -> dict[str, Any]:
+    from superset.extensions import security_manager
+    from superset.time_range_limits.policy import dashboard_limits_payload
+
+    dashboard = dashboard_on(dashboard_policy, *datasets, mocker=mocker)
+    set_global(mocker, global_policy)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=guest)
+    mocker.patch(
+        "superset.time_range_limits.policy._can_read_dashboard_dataset",
+        return_value=True,
+    )
+    mocker.patch("superset.time_range_limits.policy._edits_level", return_value=False)
+    mocker.patch("superset.time_range_limits.notice.editor_notice", return_value=None)
+    return dashboard_limits_payload(dashboard, NOW)
+
+
+def as_limits(raw: dict[str, Any] | None) -> Any:
+    from superset.time_range_limits.policy import Rule, TimeRangeLimits
+
+    if raw is None:
+        return None
+    return TimeRangeLimits(
+        **{
+            name: Rule(value["quantity"], value["time_grain"])
+            for name in ("max_span", "max_look_back", "max_look_forward")
+            if (value := raw.get(name)) is not None
+        }
+    )
+
+
+CHECK_TIMES = [
+    NOW,
+    datetime(2026, 2, 28, 23, 59, 59),
+    datetime(2026, 3, 1, 0, 0),
+    datetime(2026, 3, 31, 0, 0),
+    datetime(2028, 2, 29, 12, 0),
+    datetime(2026, 12, 31, 23, 0),
+]
+
+
+def chart_checks(payload: dict[str, Any], dataset_id: int, now: datetime) -> Any:
+    """What a chart on the dataset is checked against, as the browser picks it."""
+    from superset.time_range_limits.policy import (
+        _binding_span,
+        resolve_time_range_limits,
+    )
+
+    entry = next(
+        (item for item in payload["datasets"] if item["id"] == dataset_id), None
+    )
+    resolved = resolve_time_range_limits(
+        [
+            ("global", as_limits(payload["global"])),
+            ("dataset", as_limits(entry["policy"]) if entry else None),
+            ("dashboard", as_limits(payload["dashboard"])),
+        ],
+        now,
+    )
+    if resolved is None:
+        return None
+    spans = [
+        _binding_span(now + timedelta(hours=hours), resolved.max_span)
+        for hours in (-24 * 400, -24 * 31, -1, 0, 1, 24 * 59)
+    ]
+    return resolved.earliest_start, resolved.latest_end, spans
+
+
+def assert_same_checks(
+    full: dict[str, Any], trimmed: dict[str, Any], dataset_ids: list[int]
+) -> None:
+    for now in CHECK_TIMES:
+        for dataset_id in dataset_ids:
+            assert chart_checks(trimmed, dataset_id, now) == chart_checks(
+                full, dataset_id, now
+            ), (dataset_id, now)
+
+
+def test_guest_dashboard_payload_keeps_only_binding_rules(
+    mocker: MockerFixture,
+) -> None:
+    """A guest gets the rules that can bind and the time zone, nothing else."""
+    global_policy = policy((90, "P1D"), (13, "P1M"), None)
+    dashboard_policy = policy((14, "P1D"), (24, "P1M"), (0, "P1D"))
+    datasets = (
+        table(7, {"time_range_limits": policy((7, "P1D"), (30, "P1D"))}, "kept"),
+        table(8, {"time_range_limits": policy((30, "P1D"), (13, "P1M"))}, "beaten"),
+        table(9, {"time_range_limits": policy((0, "P1D"))}, "bad"),
+        table(10, {}, "none"),
+    )
+
+    full = guest_payload(
+        mocker, global_policy, dashboard_policy, *datasets, guest=False
+    )
+    trimmed = guest_payload(mocker, global_policy, dashboard_policy, *datasets)
+
+    assert set(trimmed) == GUEST_KEYS
+    assert trimmed["global"] == {
+        "max_span": None,
+        "max_look_back": {"quantity": 13, "time_grain": "P1M"},
+        "max_look_forward": None,
+    }
+    assert trimmed["dashboard"] == {
+        "max_span": {"quantity": 14, "time_grain": "P1D"},
+        "max_look_back": None,
+        "max_look_forward": {"quantity": 0, "time_grain": "P1D"},
+    }
+    entries = {item["id"]: item for item in trimmed["datasets"]}
+    assert set(entries) == {7, 9}
+    assert entries[7]["policy"] == {
+        "max_span": {"quantity": 7, "time_grain": "P1D"},
+        "max_look_back": {"quantity": 30, "time_grain": "P1D"},
+        "max_look_forward": None,
+    }
+    assert entries[9]["policy"] is None
+    assert (
+        entries[9]["error"]
+        == next(item for item in full["datasets"] if item["id"] == 9)["error"]
+    )
+    assert trimmed["timezone"] == full["timezone"]
+    assert_same_checks(full, trimmed, [7, 8, 10])
+
+
+@pytest.mark.parametrize(
+    "global_policy,dashboard_policy,dataset_policy",
+    [
+        (None, None, None),
+        (None, policy((14, "P1D")), None),
+        (policy((90, "P1D")), None, None),
+        (None, None, policy((7, "P1D"))),
+        (policy(), policy(), policy()),
+        (policy((1, "P1M")), policy((28, "P1D")), policy((28, "P1D"))),
+        (policy((1, "P1D")), policy((24, "PT1H")), policy((24, "PT1H"))),
+        (policy(None, (0, "P1D")), policy(None, (0, "PT1H")), None),
+        (policy(None, None, (0, "PT1H")), policy(None, None, (0, "P1D")), None),
+        (policy((90, "P1D")), policy((90, "P1D")), policy((90, "P1D"))),
+        (policy((3, "P1M")), policy((13, "P1W")), policy((1, "P3M"))),
+        (policy((1, "P1Y")), policy((12, "P1M")), policy((365, "P1D"))),
+        (
+            policy(None, (2, "PT1H")),
+            policy(None, (1, "P1D")),
+            policy(None, (3, "PT1H")),
+        ),
+    ],
+)
+def test_guest_dashboard_payload_checks_match_the_full_payload(
+    mocker: MockerFixture,
+    global_policy: Any,
+    dashboard_policy: Any,
+    dataset_policy: Any,
+) -> None:
+    """Every check reads the same limit, source included, from the guest payload."""
+    datasets = (
+        table(7, {"time_range_limits": dataset_policy}),
+        table(8, None),
+    )
+
+    full = guest_payload(
+        mocker, global_policy, dashboard_policy, *datasets, guest=False
+    )
+    trimmed = guest_payload(mocker, global_policy, dashboard_policy, *datasets)
+
+    assert set(trimmed) == GUEST_KEYS
+    assert_same_checks(full, trimmed, [7, 8])
+
+
+def test_guest_dashboard_payload_keeps_rules_that_can_tie(
+    mocker: MockerFixture,
+) -> None:
+    """A later rule that can equal an earlier one is kept with it."""
+    trimmed = guest_payload(mocker, policy((1, "P1M")), policy((28, "P1D")))
+
+    assert trimmed["global"]["max_span"] == {"quantity": 1, "time_grain": "P1M"}
+    assert trimmed["dashboard"]["max_span"] == {"quantity": 28, "time_grain": "P1D"}
+
+
+def test_guest_dashboard_payload_fails_closed_like_everyone(
+    mocker: MockerFixture,
+) -> None:
+    """A bad dashboard or global policy still fails the guest's read."""
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        guest_payload(mocker, None, policy((0, "P1D")))
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        guest_payload(mocker, "oops", None)
+
+
+def test_dashboard_payload_is_unchanged_for_other_users(
+    mocker: MockerFixture,
+) -> None:
+    payload = guest_payload(
+        mocker,
+        policy((90, "P1D")),
+        policy((120, "P1D")),
+        table(7, {"time_range_limits": policy((180, "P1D"))}),
+        guest=False,
+    )
+
+    assert set(payload) == GUEST_KEYS | {
+        "global_revision",
+        "effective",
+        "needs_review",
+        "eligible_time_grains",
+        "time_grain_labels",
+        "editor_notice",
+    }
+    assert payload["dashboard"]["max_span"] == {"quantity": 120, "time_grain": "P1D"}
+    assert payload["datasets"][0]["policy"]["max_span"]["quantity"] == 180
+    assert payload["needs_review"] == [
+        {"rule": "max_span", "reason": "LOOSER_THAN_GLOBAL"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "value,limit,expected",
+    [
+        ((13, "P1D"), (14, "P1D"), True),
+        ((14, "P1D"), (14, "P1D"), False),
+        ((2, "P1W"), (14, "P1D"), False),
+        ((27, "P1D"), (1, "P1M"), True),
+        ((28, "P1D"), (1, "P1M"), False),
+        ((23, "PT1H"), (1, "P1D"), True),
+        ((24, "PT1H"), (1, "P1D"), False),
+        ((1, "P1D"), (25, "PT1H"), False),
+        ((1, "P1M"), (32, "P1D"), True),
+        ((1, "P1M"), (31, "P1D"), False),
+        ((11, "P1M"), (1, "P1Y"), True),
+        ((0, "PT1H"), (0, "P1D"), False),
+        ((1, "P1D"), (1, "bogus"), False),
+    ],
+)
+def test_always_shorter(
+    value: tuple[int, str], limit: tuple[int, str], expected: bool
+) -> None:
+    from superset.time_range_limits.policy import always_shorter, Rule
+
+    assert always_shorter(Rule(*value), Rule(*limit)) is expected
+
+
 @pytest.mark.parametrize("name", ["max_span", "max_look_back", "max_look_forward"])
 @pytest.mark.parametrize("grain", ["P1D", "PT1H"])
 def test_copy_clamps_only_inherited_stale_rules(
