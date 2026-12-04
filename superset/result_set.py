@@ -230,12 +230,20 @@ def fetch_arrow_result(
     Fetch a statement's result as Arrow when ``ARROW_NATIVE_RESULT_SET`` is on.
 
     Returns ``(None, False)`` without touching the cursor when the flag is off
-    or the engine or cursor cannot produce Arrow. With a ``limit``, one extra
+    or the engine or cursor cannot produce Arrow, or when the engine has a fetch
+    memory cap (``has_fetch_memory_cap``) and the caller has not disabled it.
+    With a ``limit``, one extra
     row is read so the second value tells whether the result was truncated.
     """
     from superset import is_feature_enabled
+    from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
 
     if not is_feature_enabled("ARROW_NATIVE_RESULT_SET"):
+        return None, False
+    if db_engine_spec.has_fetch_memory_cap() and not is_fetch_memory_cap_disabled():
+        # Arrow readers do not stop at the engine's fetch memory budget and
+        # cannot report that truncation, so keep the capped row path for
+        # rendered results. Downloads run uncapped and may use Arrow.
         return None, False
     table = db_engine_spec.fetch_arrow(cursor, None if limit is None else limit + 1)
     if table is None:

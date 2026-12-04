@@ -3032,3 +3032,52 @@ def test_read_sqllab_payload_keeps_rows_for_engines_not_opted_in(
     assert cursor.arrow_reads == 0
     assert rows == [(7,)]
     assert query.limiting_factor == LimitingFactor.NOT_LIMITED
+
+
+def test_read_sqllab_payload_treats_a_zero_limit_as_no_limit(
+    mocker: MockerFixture,
+) -> None:
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql_lab import _read_sqllab_payload
+    from superset.sqllab.limiting_factor import LimitingFactor
+
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    query = MagicMock(limit=0, limiting_factor="DROPDOWN")
+    cursor = _ArrowAndRowsCursor([1, 2, 3])
+
+    table, rows = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
+
+    assert rows is None
+    assert table.column("a").to_pylist() == [1, 2, 3]
+    assert query.limiting_factor == LimitingFactor.NOT_LIMITED
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_read_sqllab_payload_reports_memory_truncation_from_the_row_path(
+    mocker: MockerFixture, flag: bool
+) -> None:
+    """A memory-capped engine keeps its row path and truncation report."""
+    from superset.sql_lab import _read_sqllab_payload
+    from superset.sqllab.limiting_factor import LimitingFactor
+
+    class _Capped(BaseEngineSpec):
+        supports_arrow_result = True
+
+        @classmethod
+        def has_fetch_memory_cap(cls) -> bool:
+            return True
+
+        @classmethod
+        def fetch_data(cls, cursor: Any, limit: int | None = None) -> Any:
+            return FetchedRows([(1,), (2,)], truncated=True)
+
+    mocker.patch("superset.is_feature_enabled", return_value=flag)
+    query = MagicMock(limit=10, limiting_factor="QUERY")
+    cursor = _ArrowAndRowsCursor([1, 2, 3])
+
+    table, rows = _read_sqllab_payload(query, cursor, _Capped)
+
+    assert table is None
+    assert cursor.arrow_reads == 0
+    assert rows == [(1,), (2,)]
+    assert query.limiting_factor == LimitingFactor.MEMORY
