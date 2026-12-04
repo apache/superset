@@ -57,7 +57,6 @@ const widget: CanvasRendererProps = {
   colors: { labelColors: {} },
   showTimestamp: false,
   refreshKey: 0,
-  setMenuContext: jest.fn(),
   childNodes: [],
   renderGrid: () => null,
 };

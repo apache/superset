@@ -25,6 +25,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import type { canvas as canvasApi } from '@apache-superset/core';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { logging } from '@apache-superset/core/utils';
@@ -41,7 +42,6 @@ import SemanticRequestView from 'src/explore/components/controls/SemanticRequest
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
 import { commands, useCommands, useMenu } from 'src/core';
 import { WIDGET_MENU_LOCATION } from 'src/core/canvas';
-import type { WidgetMenuContext } from 'src/core/canvas/types';
 import { CanvasWidgetChromeContext } from './widgetChrome';
 
 /** The query a data widget's rows came from, as the server ran it. */
@@ -216,34 +216,30 @@ export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
 }
 
 export interface HostedWidgetMenuProps {
-  /** The widget, without the renderer's value; see `WidgetMenuContext`. */
-  widget: Omit<WidgetMenuContext, 'value'>;
+  /** The widget, as its menu's commands receive it. */
+  widget: canvasApi.WidgetRef;
+  widgetType: string;
   /** Containers get no menu; the widgets in them have their own. */
   container: boolean;
-  /** The renderer's latest `setMenuContext` value. */
-  getValue: () => unknown;
   children: ReactNode;
 }
 
 /**
  * The menu the canvas draws for every widget it places: what the renderer
  * reports through `WidgetQueryContext`, and the extensions' items for the
- * widget's type, whose commands receive the widget.
+ * widget's type. A command run from it is told which widget, and reads the
+ * rest from `canvas.getWidget`.
  */
 export function HostedWidgetMenu({
   widget,
+  widgetType,
   container,
-  getValue,
   children,
 }: HostedWidgetMenuProps) {
   const [query, setQuery] = useState<WidgetQuery>();
-  const groups = useExtensionItems(container ? undefined : widget.widgetType);
+  const groups = useExtensionItems(container ? undefined : widgetType);
   const run = (command: string) => {
-    const context: WidgetMenuContext = {
-      ...widget,
-      value: getValue(),
-    };
-    commands.executeCommand(command, context).catch((error: unknown) => {
+    commands.executeCommand(command, widget).catch((error: unknown) => {
       logging.error(`Canvas widget menu command "${command}" failed`, error);
     });
   };

@@ -22,15 +22,8 @@ import type { Disposable } from 'src/core/models';
 import { HostedWidgetMenu } from './WidgetMenu';
 import WithQuery from './WithQuery';
 
-const widget = {
-  canvasId: 7,
-  nodeId: 'kpi',
-  widgetId: 'w-1',
-  widgetType: 'extensions.acme.kpi.kpi',
-  props: { metric: 'count' },
-  filters: [{ filterNodeId: 'country', value: ['FR'] }],
-  crossFilters: [],
-};
+const widget = { canvasId: 7, nodeId: 'kpi' };
+const widgetType = 'extensions.acme.kpi.kpi';
 
 const registered: Disposable[] = [];
 afterEach(() => registered.splice(0).forEach(item => item.dispose()));
@@ -55,8 +48,8 @@ const renderMenu = (
   render(
     <HostedWidgetMenu
       widget={widget}
+      widgetType={widgetType}
       container={false}
-      getValue={() => 'renderer value'}
       {...props}
     >
       {child}
@@ -74,14 +67,14 @@ test('a widget with nothing to offer has no menu', () => {
   expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull();
 });
 
-test("an extension's item for the widget's type runs its command with the widget", async () => {
-  const run = register('acme.kpi.copy', 'Copy value', widget.widgetType);
+test("an extension's item for the widget's type runs its command on the widget", async () => {
+  const run = register('acme.kpi.copy', 'Copy value', widgetType);
   renderMenu();
 
   await openMenu();
   await userEvent.click(await screen.findByText('Copy value'));
 
-  expect(run).toHaveBeenCalledWith({ ...widget, value: 'renderer value' });
+  expect(run).toHaveBeenCalledWith(widget);
 });
 
 test('an item for every widget shows, one for another type does not', async () => {

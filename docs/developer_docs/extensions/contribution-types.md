@@ -288,18 +288,17 @@ menus.registerMenuItem(
 
 Each widget on a canvas has a menu at its top right (behind the `CANVAS` feature flag). Register an item at `canvas.WIDGET_MENU_LOCATION` whose `view` is the widget type it is for, or `*` for every widget that isn't a container. The item's label is its command's `title`. The menu only appears once it has an item to show, and not while the canvas is being edited.
 
-Unlike the overflow menus above, the command is handed its context as an argument: a `canvas.WidgetMenuContext` with the canvas and placement ids, the widget's type and props, and the filter values that reach it. This menu repeats once per widget, like the per-row locations under [Views](#views), so there is no "current" widget for the `canvas` namespace to report, and nothing public gives a command the filter and cross-filter values reaching a widget it doesn't render itself: both ride along in the context. A renderer that wants to hand its own commands more than that, say a chart instance, can keep it keyed by `nodeId` and look it up when the command runs.
+This menu repeats once per widget, like the per-row locations under [Views](#views), so there is no "current" widget for the `canvas` namespace to report. The command is handed the one thing it cannot work out for itself, a `canvas.WidgetRef` with the canvas and placement ids, and reads the rest from the namespace: `canvas.getWidget(nodeId)` is the widget's type, props, and the filter and cross-filter values that reach it, and `canvas.onDidChangeWidgets` fires as the widgets on the open canvas change.
 
 ```typescript
 import { canvas, commands, menus } from '@apache-superset/core';
 
-// The renderer keeps its latest value here, keyed by `nodeId`.
-const values = new Map<string, number>();
-
 commands.registerCommand(
-  { id: 'acme.kpi.copy', title: 'Copy value' },
-  (widget: canvas.WidgetMenuContext) =>
-    navigator.clipboard.writeText(String(values.get(widget.nodeId))),
+  { id: 'acme.kpi.copy', title: 'Copy as JSON' },
+  ({ nodeId }: canvas.WidgetRef) => {
+    const widget = canvas.getWidget(nodeId);
+    navigator.clipboard.writeText(JSON.stringify(widget?.props));
+  },
 );
 
 menus.registerMenuItem(

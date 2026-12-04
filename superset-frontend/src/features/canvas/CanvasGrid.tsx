@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useEffect, useMemo, useRef } from 'react';
+import { ReactNode, useEffect, useMemo } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -37,6 +37,7 @@ import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
+import { setWidgets } from 'src/core/canvas';
 import { HostedWidgetMenu } from './WidgetMenu';
 
 /** Current values set by nodes, per scope kind, by node id. */
@@ -227,9 +228,6 @@ export default function CanvasGrid({
   versionUuid,
 }: CanvasGridProps) {
   const getRenderer = useWidgetRenderers();
-  // What each renderer handed its menu commands; read when a command runs,
-  // so setting it re-renders nothing.
-  const menuValues = useRef(new Map<string, unknown>());
   const log = useCanvasLogger(canvasId, {
     isDraft: Boolean(draftToken),
     versionUuid,
@@ -273,13 +271,6 @@ export default function CanvasGrid({
     remove,
     removed,
   } = layout;
-  // A removed node's id can be given to the next widget with the same
-  // title, which would then start out with what the removed one last set.
-  useEffect(() => {
-    menuValues.current.forEach((_, nodeId) => {
-      if (!(nodeId in placements)) menuValues.current.delete(nodeId);
-    });
-  }, [placements]);
   /**
    * The placements with every container grown to hold what is in it.
    *
@@ -379,6 +370,48 @@ export default function CanvasGrid({
     () => eventsByNode(eventScopes, events),
     [eventScopes, events],
   );
+
+  // What `canvas.getWidget` reports: the placed widgets, containers left out,
+  // with what each one's renderer is given. Lent to the namespace while this
+  // grid is on screen, the way the page lends the active canvas.
+  const placedWidgets = useMemo(
+    () =>
+      Object.keys(placements).flatMap(nodeId => {
+        const node = definition.nodes[nodeId];
+        const widgetType = widgetTypes[nodeId];
+        if (
+          node === undefined ||
+          widgetType === undefined ||
+          removed.has(nodeId) ||
+          Array.isArray(node.children)
+        ) {
+          return [];
+        }
+        return [
+          {
+            canvasId,
+            nodeId,
+            widgetId: node.widgetId,
+            widgetType,
+            props: (node.widgetId ? widgets[node.widgetId] : node)?.props,
+            filters: filtersByNode[nodeId] ?? NO_VALUES,
+            crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
+          },
+        ];
+      }),
+    [
+      canvasId,
+      placements,
+      definition.nodes,
+      widgetTypes,
+      widgets,
+      removed,
+      filtersByNode,
+      crossFiltersByNode,
+    ],
+  );
+  useEffect(() => setWidgets(placedWidgets), [placedWidgets]);
+  useEffect(() => () => setWidgets([]), []);
 
   // How deeply a grid is nested, so its handles can sit clear of the handles
   // of the widgets inside it: a container's own box starts where its first
@@ -484,17 +517,9 @@ export default function CanvasGrid({
         }
       >
         <HostedWidgetMenu
-          widget={{
-            canvasId,
-            nodeId,
-            widgetId: node.widgetId,
-            widgetType,
-            props: contentOf(nodeId)?.props,
-            filters: filtersByNode[nodeId] ?? NO_VALUES,
-            crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
-          }}
+          widget={{ canvasId, nodeId }}
+          widgetType={widgetType}
           container={Array.isArray(node.children)}
-          getValue={() => menuValues.current.get(nodeId)}
         >
           <Renderer
             canvasId={canvasId}
@@ -524,10 +549,6 @@ export default function CanvasGrid({
             colors={sharedColors}
             showTimestamp={display.showTimestamps}
             refreshKey={refreshKeys[nodeId] ?? 0}
-            setMenuContext={value => {
-              if (value === undefined) menuValues.current.delete(nodeId);
-              else menuValues.current.set(nodeId, value);
-            }}
             childNodes={childNodes}
             renderGrid={options =>
               childGridColumns !== undefined ? (

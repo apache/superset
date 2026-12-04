@@ -19,7 +19,8 @@
 
 /**
  * @fileoverview Host implementation of the `canvas` extension namespace:
- * widget renderers by type, and the canvas the user has open.
+ * widget renderers by type, the canvas the user has open and the widgets on
+ * it.
  */
 
 import { ComponentType, useSyncExternalStore } from 'react';
@@ -109,9 +110,32 @@ export const setActiveCanvas = (value: canvasApi.ActiveCanvas | undefined) => {
 /** The menu on each widget; see `canvas.WIDGET_MENU_LOCATION`. */
 export const WIDGET_MENU_LOCATION = 'canvas.widget';
 
+const NO_WIDGETS: readonly canvasApi.Widget[] = Object.freeze([]);
+const widgets =
+  createValueEventEmitter<readonly canvasApi.Widget[]>(NO_WIDGETS);
+
+/**
+ * Called by the canvas grid with the widgets it draws, as they change, and
+ * with none when it unmounts. Each is frozen on the way in: extensions read
+ * them, and the grid's own objects would otherwise be theirs to change.
+ */
+export const setWidgets = (value: readonly canvasApi.Widget[]) => {
+  widgets.fire(
+    value.length === 0
+      ? NO_WIDGETS
+      : Object.freeze(value.map(widget => Object.freeze({ ...widget }))),
+  );
+};
+
+const getWidget: typeof canvasApi.getWidget = nodeId =>
+  widgets.getCurrent().find(widget => widget.nodeId === nodeId);
+
 export const canvas: typeof canvasApi = {
   WIDGET_MENU_LOCATION,
   registerWidgetRenderer,
   getActiveCanvas: activeCanvas.getCurrent,
   onDidChangeActiveCanvas: activeCanvas.subscribe,
+  getWidgets: widgets.getCurrent,
+  getWidget,
+  onDidChangeWidgets: widgets.subscribe,
 };
