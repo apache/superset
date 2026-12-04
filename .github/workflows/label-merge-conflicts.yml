@@ -101,8 +101,7 @@ jobs:
                   core.info(`#${pr.number}: CONFLICTING, added "${dirtyLabel}"`);
                   counts.added++;
                 }
-                if (removeOnDirtyLabel && labels.has(removeOnDirtyLabel)) {
-                  await removeLabel(pr.number, removeOnDirtyLabel);
+                if (removeOnDirtyLabel && labels.has(removeOnDirtyLabel) && (await removeLabel(pr.number, removeOnDirtyLabel))) {
                   core.info(`#${pr.number}: removed "${removeOnDirtyLabel}"`);
                 }
                 return true;
@@ -118,12 +117,13 @@ jobs:
               return false;
             }
 
-            // Labeling one PR must not stop the sweep for the rest.
+            // Labeling one PR must not stop the sweep for the rest, but a
+            // failed write still fails the step once the sweep is done.
             async function safeApply(pr) {
               try {
                 return await apply(pr);
               } catch (e) {
-                core.warning(`#${pr.number}: failed to update labels: ${e.message}`);
+                core.setFailed(`#${pr.number}: failed to update labels: ${e.message}`);
                 return true;
               }
             }
