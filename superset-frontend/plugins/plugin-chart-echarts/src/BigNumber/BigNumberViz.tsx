@@ -154,8 +154,9 @@ function BigNumberVis({
     const { metricName, secondaryMetric, width } = props;
     if (!showMetricName || !metricName) return null;
 
+    const separator = secondaryMetric?.separator ?? DEFAULT_METRIC_SEPARATOR;
     const text = secondaryMetric?.label
-      ? `${metricName}${DEFAULT_METRIC_SEPARATOR}${secondaryMetric.label}`
+      ? `${metricName}${separator}${secondaryMetric.label}`
       : metricName;
 
     const container = createTemporaryContainer();
@@ -233,9 +234,10 @@ function BigNumberVis({
     } = props;
     let text: string;
     if (secondaryMetric) {
+      const separator = secondaryMetric.separator ?? DEFAULT_METRIC_SEPARATOR;
       text = isRatioNoData(bigNumber, secondaryMetric)
         ? t('No data')
-        : `${formatBigNumberValue(bigNumber, headerFormatter, t('N/A'))}${DEFAULT_METRIC_SEPARATOR}${formatBigNumberValue(secondaryMetric.value, secondaryMetric.formatter, t('N/A'))}`;
+        : `${formatBigNumberValue(bigNumber, headerFormatter, t('N/A'))}${separator}${formatBigNumberValue(secondaryMetric.value, secondaryMetric.formatter, t('N/A'))}`;
     } else {
       text = formatBigNumberValue(bigNumber, headerFormatter, t('No data'));
     }

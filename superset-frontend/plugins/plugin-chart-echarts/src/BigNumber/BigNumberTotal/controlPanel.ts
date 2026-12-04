@@ -51,6 +51,23 @@ export default {
         [subtitleFontSize],
         [showMetricNameControl],
         [metricNameFontSizeWithVisibility],
+        [
+          {
+            name: 'secondary_metric_separator',
+            config: {
+              type: 'TextControl',
+              label: t('Metric separator'),
+              default: '/',
+              renderTrigger: true,
+              resetOnHide: false,
+              description: t(
+                'Text displayed between the primary and secondary metrics',
+              ),
+              visibility: ({ controls }) =>
+                Boolean(controls?.secondary_metric?.value),
+            },
+          },
+        ],
         ['y_axis_format'],
         ['currency_format'],
         [
