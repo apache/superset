@@ -126,6 +126,18 @@ def handle_query_error(
     """
     payload = payload or {}
 
+    # A connection-level failure (e.g. a dropped SSL connection) can leave the
+    # ORM session in a failed-transaction state, so the refresh() below would
+    # raise PendingRollbackError and mask the original ``ex``. Roll back first,
+    # same as get_query(); swallow failures so a connection too broken to roll
+    # back doesn't replace ``ex`` with a new, unrelated exception.
+    try:
+        db.session.rollback()
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "Failed to roll back session in handle_query_error", exc_info=True
+        )
+
     with db.session.no_autoflush:
         # The initial read avoids processing an error for an observed stop. The
         # conditional terminal write below also covers stops committed after it.
