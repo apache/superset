@@ -89,13 +89,27 @@ def import_directory(
     "-f",
     help="Specify the file to export to",
 )
-def export_dashboards(dashboard_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help="Specify the user name to export dashboards as",
+)
+def export_dashboards(
+    dashboard_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export dashboards to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.export import ExportDashboardsCommand
     from superset.models.dashboard import Dashboard
 
-    g.user = security_manager.find_user(username="admin")
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
+        )
+    g.user = user
 
     dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
     timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -121,13 +135,27 @@ def export_dashboards(dashboard_file: Optional[str] = None) -> None:
     "-f",
     help="Specify the file to export to",
 )
-def export_datasources(datasource_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help="Specify the user name to export datasources as",
+)
+def export_datasources(
+    datasource_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export datasources to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dataset.export import ExportDatasetsCommand
     from superset.connectors.sqla.models import SqlaTable
 
-    g.user = security_manager.find_user(username="admin")
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
+        )
+    g.user = user
 
     dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
     timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
