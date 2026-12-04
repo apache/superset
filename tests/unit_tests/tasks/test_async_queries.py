@@ -30,6 +30,7 @@ from superset.common.db_query_status import QueryStatus
 from superset.common.query_serialization import SerializedQuery
 from superset.exceptions import QueryObjectValidationError, QueryObjectValidationMessage
 from superset.tasks.utils import error_update
+from tests.conftest import with_config
 
 if TYPE_CHECKING:
     from superset_core.tasks.types import TaskProperties
@@ -110,6 +111,38 @@ def test_fan_out_schedules_one_task_per_query(mocker: MockerFixture) -> None:
     for call in scheduled:
         assert call["kwargs"]["options"].depends_on is None
         assert call["args"][3] is False  # requires_totals
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": lambda database, context: "tag"})
+def test_fan_out_carries_query_log_context(mocker: MockerFixture) -> None:
+    from superset.tasks.async_queries import submit_chart_data_query_tasks
+
+    scheduled = _patch_schedule(mocker)
+    mocker.patch(
+        "superset.tasks.async_queries.get_query_log_context",
+        return_value={"user": "admin", "chart_id": 1, "report_id": 9},
+    )
+
+    submit_chart_data_query_tasks(_fake_query_context(2), user_id=7)
+
+    for call in scheduled:
+        assert call["kwargs"]["query_log_context"] == {
+            "user": "admin",
+            "chart_id": 1,
+            "report_id": 9,
+        }
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": None})
+def test_fan_out_omits_query_log_context_when_disabled(mocker: MockerFixture) -> None:
+    from superset.tasks.async_queries import submit_chart_data_query_tasks
+
+    scheduled = _patch_schedule(mocker)
+
+    submit_chart_data_query_tasks(_fake_query_context(2), user_id=7)
+
+    for call in scheduled:
+        assert "query_log_context" not in call["kwargs"]
 
 
 def test_contribution_query_depends_on_totals(mocker: MockerFixture) -> None:
@@ -314,6 +347,42 @@ def test_execute_chart_query_publishes_cache_key_payload(
     task_context.update_task.assert_called_once_with(
         payload={"cache_key": "chart-cache-key"}, immediate=True
     )
+
+
+def test_execute_chart_query_restores_query_log_context(
+    mocker: MockerFixture,
+) -> None:
+    from flask import g
+
+    from superset.tasks.async_queries import execute_chart_query
+
+    query_context = mocker.MagicMock()
+    query_context.queries = [mocker.MagicMock()]
+    seen: list[dict[str, Any] | None] = []
+
+    def run_query(query_obj: Any) -> Any:
+        seen.append(g.get("query_log_context"))
+        return mocker.MagicMock(payload={})
+
+    query_context.get_df_payload_result.side_effect = run_query
+    mocker.patch(
+        "superset.tasks.async_queries._resolve_user", return_value=mocker.MagicMock()
+    )
+    mocker.patch("superset.tasks.async_queries.override_user")
+    mocker.patch(
+        "superset.tasks.async_queries.load_serialized_query",
+        return_value=query_context,
+    )
+    mocker.patch(
+        "superset.tasks.async_queries.get_context", return_value=mocker.MagicMock()
+    )
+
+    execute_chart_query.func(
+        _serialized_query(), user_id=7, query_log_context={"report_id": 9}
+    )
+
+    assert seen == [{"report_id": 9}]
+    assert g.get("query_log_context") is None
 
 
 def test_execute_chart_query_reestablishes_form_data(
@@ -731,3 +800,48 @@ def test_completeness_failure_does_not_publish_task_success(
         task_context.update_task.assert_called_once_with(
             payload={"semantic_result_error": reason}, immediate=True
         )
+
+
+@pytest.mark.parametrize(
+    "frame, accepted",
+    [
+        ({"revenue": [130]}, True),
+        # An ordinary grouped read truncated to one row, grouped by an ad hoc
+        # or temporal column, still carries that column.
+        ({"region (adhoc)": ["A"], "revenue": [40]}, False),
+        ({"__timestamp": ["2024-01-01"], "revenue": [40]}, False),
+        ({"revenue": [40, 30]}, False),
+        ({"other": [1]}, False),
+    ],
+    ids=["window-totals", "adhoc-group", "temporal-group", "rows", "missing"],
+)
+def test_window_pages_accept_only_window_totals(
+    mocker: MockerFixture, frame: dict[str, list[Any]], accepted: bool
+) -> None:
+    from superset.exceptions import SupersetException
+    from superset.tasks.async_queries import _inject_contribution_totals
+
+    cache = mocker.MagicMock()
+    cache.is_loaded = True
+    cache.df = pd.DataFrame(frame)
+    mocker.patch(
+        "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+        return_value=cache,
+    )
+    page = mocker.MagicMock()
+    page.metric_names = ["revenue", "other"]
+    page.post_processing = [
+        {
+            "operation": "contribution",
+            "options": {"columns": ["revenue"], "window_row_limit": 6},
+        }
+    ]
+
+    if accepted:
+        _inject_contribution_totals(page, "window-key")
+        assert page.post_processing[0]["options"]["contribution_totals"] == {
+            "revenue": 130
+        }
+    else:
+        with pytest.raises(SupersetException, match="Window totals"):
+            _inject_contribution_totals(page, "window-key")

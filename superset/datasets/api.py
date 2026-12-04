@@ -416,6 +416,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # `columns` is not an option: `data_for_slices` prunes the partition
         # column on dashboards, which is why the summary is self-contained.
         "partition_filter_mapping",
+        # Whether the engine's tables are partition-directory laid out, which is
+        # what decides whether the editor offers partition filter mapping.
+        "supports_partition_filter_mapping",
         "database.backend",
         "database.allow_multi_catalog",
         "columns.advanced_data_type",
@@ -675,7 +678,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except DatasetInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -1203,7 +1206,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 )
             )
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -1999,7 +2002,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except DatasetInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
