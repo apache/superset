@@ -2296,9 +2296,9 @@ test('opening on a preset that breaks the limits focuses it', async () => {
 const popoverRoot = () =>
   document.querySelector('.time-range-popover') as HTMLElement;
 
-const triggerIcon = () => trigger().querySelector('[aria-label="calendar"]');
+const triggerIcon = () => trigger().querySelector('[data-test="calendar"]');
 
-const titleIcon = () => popoverRoot().querySelector('[aria-label="edit"]');
+const titleIcon = () => popoverRoot().querySelector('[data-test="edit"]');
 
 const DISABLED_LINE = 'Options outside the time range limit are disabled.';
 
@@ -2539,12 +2539,17 @@ test('a11y: the row error, trigger and title icons are hidden with limits on', a
   renderPicker('Last year', limitsOn());
 
   expect(triggerIcon()).toHaveAttribute('aria-hidden', 'true');
+  expect(triggerIcon()).not.toHaveAttribute('aria-label');
   await openPicker();
   expect(titleIcon()).toHaveAttribute('aria-hidden', 'true');
+  expect(titleIcon()).not.toHaveAttribute('aria-label');
   await waitFor(() => expect(rowAlert()).toBeInTheDocument());
-  const rowIcons = rowAlert().querySelectorAll('[role="img"]');
+  const rowIcons = rowAlert().querySelectorAll('.anticon');
   expect(rowIcons.length).toBeGreaterThan(0);
-  rowIcons.forEach(icon => expect(icon).toHaveAttribute('aria-hidden', 'true'));
+  rowIcons.forEach(icon => {
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    expect(icon).not.toHaveAttribute('aria-label');
+  });
 });
 
 test('a11y: the error id is added next to the label id on the trigger', async () => {
