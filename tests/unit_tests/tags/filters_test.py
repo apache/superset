@@ -120,12 +120,12 @@ def test_base_tag_filter_by_empty_ids(session: Session, model: Model) -> None:
 def test_base_tag_filter_by_ids_normalizes_values(
     session: Session, model: Model
 ) -> None:
-    """String and int forms of the same ID count once; non-IDs are ignored."""
+    """String and int forms of the same ID count once."""
     engine = session.get_bind()
     query = session.query(model)
 
     filter = BaseTagIdFilter("tags", SQLAInterface(model))
-    final_query = filter.apply(query, [3, "3", "5", "abc", True])
+    final_query = filter.apply(query, [3, "3", "5"])
     compiled = str(
         final_query.statement.compile(
             engine,
@@ -135,3 +135,25 @@ def test_base_tag_filter_by_ids_normalizes_values(
 
     assert "WHERE tag.id IN (3, 5)" in compiled
     assert "HAVING count(DISTINCT tag.id) = 2" in compiled
+
+
+@pytest.mark.parametrize("model", FILTER_MODELS)
+@pytest.mark.parametrize("value", [["abc"], [3, "abc"], ["²"], [None]])
+def test_base_tag_filter_by_invalid_ids_matches_nothing(
+    session: Session, model: Model, value: list[object]
+) -> None:
+    """An unparseable ID matches nothing, like the scalar path."""
+    engine = session.get_bind()
+    query = session.query(model)
+
+    filter = BaseTagIdFilter("tags", SQLAInterface(model))
+    final_query = filter.apply(query, value)
+    compiled = str(
+        final_query.statement.compile(
+            engine,
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "tag.id IN" not in compiled
+    assert compiled.rstrip().endswith(("WHERE false", "WHERE 0 = 1", "WHERE 1 != 1"))

@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from flask_babel import lazy_gettext as _
-from sqlalchemy import distinct, func
+from sqlalchemy import distinct, false, func
 from sqlalchemy.orm import Query
 
 from superset.connectors.sqla.models import SqlaTable
@@ -122,11 +122,10 @@ class BaseTagIdFilter(BaseFilter):  # pylint: disable=too-few-public-methods
 
         # A list of tag IDs matches objects tagged with *all* of them,
         # mirroring how multiple label filters combine on GitHub.
-        tag_ids = list(
-            dict.fromkeys(
-                int(v) for v in value if isinstance(v, (int, str)) and str(v).isdigit()
-            )
-        )
+        try:
+            tag_ids = list(dict.fromkeys(int(v) for v in value))
+        except (TypeError, ValueError):
+            return query.filter(false())
         if not tag_ids:
             return query
         tags_query = (
