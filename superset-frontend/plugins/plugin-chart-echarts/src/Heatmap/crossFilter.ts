@@ -140,11 +140,7 @@ export function isTemporalColumn(
   if (coltypeMapping?.[label] === GenericDataType.Temporal) {
     return true;
   }
-  if (
-    granularitySqla &&
-    (label === granularitySqla ||
-      coltypeMapping?.[granularitySqla] === GenericDataType.Temporal)
-  ) {
+  if (granularitySqla && label === granularitySqla) {
     return true;
   }
   return false;
@@ -238,7 +234,7 @@ export function getHeatmapCrossFilterDataMask({
     yValue,
     resolvedYColumn,
     coltypeMapping,
-    effectiveTimeGrain,
+    undefined,
     granularitySqla,
   );
   const label = `${xFormatted} (${yFormatted})`;
@@ -266,6 +262,7 @@ export function getHeatmapCrossFilterDataMask({
   function buildCrossFilterClause(
     col: QueryFormColumn,
     value: DataRecordValue,
+    isXAxis: boolean,
   ): { filter: QueryObjectFilterClause; timeRange?: string } {
     if (value == null) {
       return {
@@ -273,16 +270,31 @@ export function getHeatmapCrossFilterDataMask({
       };
     }
     const isTemporal = isTemporalColumn(col, coltypeMapping, granularitySqla);
-    if (isTemporal && effectiveTimeGrain) {
+    if (isTemporal) {
       const bucketLabel = parseTemporalValue(value);
-      const range = bucketLabel
-        ? getTimeBucketRange(bucketLabel, effectiveTimeGrain)
-        : undefined;
-      if (range) {
-        const val = `${formatNaiveDateTime(range.since)} : ${formatNaiveDateTime(range.until)}`;
+      if (isXAxis && effectiveTimeGrain) {
+        const range = bucketLabel
+          ? getTimeBucketRange(bucketLabel, effectiveTimeGrain)
+          : undefined;
+        if (range) {
+          const val = `${formatNaiveDateTime(range.since)} : ${formatNaiveDateTime(range.until)}`;
+          return {
+            filter: { col, op: 'TEMPORAL_RANGE', val },
+            timeRange: val,
+          };
+        }
+      } else if (!isXAxis && bucketLabel) {
+        // Only the x axis is bucketed by the time grain, and the backend
+        // rewrites every TEMPORAL_RANGE filter with the query time_range.
+        // Match the raw y value directly with equality.
         return {
-          filter: { col, op: 'TEMPORAL_RANGE', val },
-          timeRange: val,
+          filter: {
+            col,
+            op: '==',
+            val: isPhysicalColumn(col)
+              ? bucketLabel.getTime()
+              : formatNaiveDateTime(bucketLabel),
+          },
         };
       }
     }
@@ -306,7 +318,7 @@ export function getHeatmapCrossFilterDataMask({
 
   if (isSameColumn && isSameValue) {
     if (resolvedXColumn) {
-      const clause = buildCrossFilterClause(resolvedXColumn, xValue);
+      const clause = buildCrossFilterClause(resolvedXColumn, xValue, true);
       filters.push(clause.filter);
       if (clause.timeRange) {
         timeRange = clause.timeRange;
@@ -314,33 +326,15 @@ export function getHeatmapCrossFilterDataMask({
     }
   } else {
     if (resolvedXColumn) {
-      const clauseX = buildCrossFilterClause(resolvedXColumn, xValue);
+      const clauseX = buildCrossFilterClause(resolvedXColumn, xValue, true);
       filters.push(clauseX.filter);
       if (clauseX.timeRange) {
         timeRange = clauseX.timeRange;
       }
     }
     if (resolvedYColumn) {
-      const clauseY = buildCrossFilterClause(resolvedYColumn, yValue);
-      const yBucket = parseTemporalValue(yValue);
-      if (timeRange && clauseY.timeRange && yBucket) {
-        // The backend rewrites every TEMPORAL_RANGE filter with the query
-        // time_range, which already holds the x bucket. Match the y bucket on
-        // the grained column instead: equality survives that override.
-        filters.push({
-          col: resolvedYColumn,
-          op: '==',
-          val: isPhysicalColumn(resolvedYColumn)
-            ? yBucket.getTime()
-            : formatNaiveDateTime(yBucket),
-          grain: effectiveTimeGrain,
-        });
-      } else {
-        filters.push(clauseY.filter);
-        if (clauseY.timeRange) {
-          timeRange = timeRange ?? clauseY.timeRange;
-        }
-      }
+      const clauseY = buildCrossFilterClause(resolvedYColumn, yValue, false);
+      filters.push(clauseY.filter);
     }
   }
 
@@ -473,7 +467,7 @@ export function getHeatmapDrillFilters({
           resolvedYColumn,
           yValue,
           coltypeMapping,
-          effectiveTimeGrain,
+          undefined,
           granularitySqla,
         ),
       );
@@ -519,7 +513,7 @@ export function getHeatmapDrillByFilters({
         resolvedYColumn,
         yValue,
         coltypeMapping,
-        effectiveTimeGrain,
+        undefined,
         granularitySqla,
       ),
     );
