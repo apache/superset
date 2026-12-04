@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Disallowed SQL functions are combined across each engine spec's inheritance
+  hierarchy. ClickHouse Connect (`clickhousedb`) uses the ClickHouse list;
+  CockroachDB, Greenplum, Materialize, and RisingWave use the PostgreSQL list;
+  StarRocks, Doris, MariaDB, and OceanBase use the MySQL list; GSheets,
+  Shillelagh, Superset, and D1 use the SQLite list; and Sybase uses the MSSQL
+  list. Queries using these inherited functions may be refused after upgrading.
+  To customize this behavior, override `DISALLOWED_SQL_FUNCTIONS` in
+  `superset_config.py`: remove functions from the parent engine's entry to allow
+  them, or add functions under the child engine's entry to disallow more. An
+  empty child entry does not clear the parent's list.
+
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row
   limit, as unpaged charts do, instead of over the current page. Such charts

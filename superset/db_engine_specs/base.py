@@ -1011,12 +1011,14 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         inherits, so a dialect subclass picks up its ancestors' functions as well
         as any configured under its own ``engine`` string.
         """
-        configured: dict[str, set[str]] = app.config["DISALLOWED_SQL_FUNCTIONS"]
+        configured: dict[str, Collection[str]] = app.config.get(
+            "DISALLOWED_SQL_FUNCTIONS", {}
+        )
         functions: set[str] = set()
         for klass in cls.__mro__:
             engine = klass.__dict__.get("engine")
             if engine:
-                functions |= configured.get(engine, set())
+                functions.update(configured.get(engine, ()))
         return functions
 
     @classmethod

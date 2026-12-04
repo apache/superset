@@ -131,6 +131,20 @@ def test_validate_db_uri(mocker: MockerFixture) -> None:
         BaseEngineSpec.validate_database_uri(URL.create("sqlite"))
 
 
+@pytest.mark.parametrize("functions", [["url"], ("url",)])
+def test_get_disallowed_sql_functions_accepts_sequences(
+    mocker: MockerFixture, functions: list[str] | tuple[str, ...]
+) -> None:
+    """Configured sequences are accepted for inherited engine entries."""
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    mocker.patch(
+        "flask.current_app.config",
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": functions}},
+    )
+    assert ClickHouseConnectEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+
 def test_get_disallowed_sql_functions_inherits_through_hierarchy(
     mocker: MockerFixture,
 ) -> None:

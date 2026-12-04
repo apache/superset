@@ -520,6 +520,25 @@ def test_check_disallowed_functions_uses_parent_engine_spec_entries(
     assert executor._check_disallowed_functions(script)
 
 
+def test_check_disallowed_functions_without_config(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """An absent function configuration behaves like an empty mapping."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(current_app.config)
+    current_app.config.pop("DISALLOWED_SQL_FUNCTIONS", None)
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+
+    assert (
+        executor._check_disallowed_functions(
+            SQLScript("SELECT version()", engine="clickhousedb")
+        )
+        is None
+    )
+
+
 def test_check_disallowed_functions_traverses_script_once(
     mocker: MockerFixture,
     mock_database: MagicMock,

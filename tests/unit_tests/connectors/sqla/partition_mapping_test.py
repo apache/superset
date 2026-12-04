@@ -1996,6 +1996,40 @@ def test_the_function_denylist_includes_entries_of_parent_engine_specs(
     assert function in reason
 
 
+@pytest.mark.parametrize(
+    "backend,configured,function",
+    [
+        ("clickhousedb", {"clickhouse": ["url"]}, "url"),
+        ("clickhousedb", {"clickhousedb": ("remote",)}, "remote"),
+        ("postgres", {"postgresql": {"version"}}, "version"),
+        ("unknown", {"unknown": ["custom_function"]}, "custom_function"),
+    ],
+)
+def test_function_denylist_fallback_preserves_engine_entries(
+    app: Flask,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+    configured: dict[str, list[str] | tuple[str, ...] | set[str]],
+    function: str,
+) -> None:
+    """Driver import failures preserve inherited, aliased and custom entries."""
+    from superset.connectors.sqla.partition_mapping import _denylisted_functions
+
+    database = Database(database_name="probe_db", sqlalchemy_uri=f"{backend}://")
+    with (
+        app.app_context(),
+        patch.object(
+            type(database),
+            "db_engine_spec",
+            new_callable=lambda: property(
+                lambda self: (_ for _ in ()).throw(ModuleNotFoundError("no driver"))
+            ),
+        ),
+    ):
+        monkeypatch.setitem(app.config, "DISALLOWED_SQL_FUNCTIONS", configured)
+        assert _denylisted_functions(database) == {function}
+
+
 def test_the_denylist_key_falls_back_when_the_engine_spec_cannot_load(
     app: Flask, monkeypatch: pytest.MonkeyPatch
 ) -> None:

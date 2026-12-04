@@ -202,6 +202,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.constants import LRU_CACHE_MAX_SIZE, TimeGrain
+from superset.db_engine_specs import get_engine_spec
 from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
@@ -1679,17 +1680,17 @@ def _denylisted_functions(database: "Database") -> set[str]:
     SQLAlchemy backends through ``engine_aliases`` reports the one canonical name
     under which its entry is written.
 
-    Falling back to the URL's backend, because resolving the spec loads the
-    SQLAlchemy dialect entrypoint, which imports the driver package. On a
-    deployment missing an optional driver that raises rather than merely being
-    absent, asking for the spec here would turn a dataset import into a hard
-    failure -- and for every engine without aliases the two names are the same
-    string anyway.
+    If loading the dialect fails, resolve the spec directly from the URL backend
+    without importing the SQLAlchemy driver. Preserve backend-specific entries
+    as well, including those for backends without a registered spec.
     """
     try:
         return database.db_engine_spec.get_disallowed_sql_functions()
     except Exception:  # pylint: disable=broad-except  # noqa: BLE001
-        return app.config["DISALLOWED_SQL_FUNCTIONS"].get(database.backend, set())
+        spec = get_engine_spec(database.backend)
+        return spec.get_disallowed_sql_functions() | set(
+            app.config.get("DISALLOWED_SQL_FUNCTIONS", {}).get(database.backend, ())
+        )
 
 
 def stored_expression_error(  # noqa: C901
