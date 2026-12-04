@@ -312,16 +312,18 @@ assists people when migrating to a new version.
   `MACHINE_AUTH_PROVIDER_CLASS` that overrides `get_auth_cookies` is no longer
   consulted for guest users; a `WEBDRIVER_AUTH_FUNC` override still applies to them.
 
-- Two new permissions let a user see dashboards and charts without giving edit
-  rights or data access. Both are granted to Alpha by default:
+- Two new permissions give a user the same access as a listed viewer on
+  dashboards and charts, without data access. Both are granted to Alpha by
+  default:
   - `all_published_dashboards_view`: see every published dashboard. The user
     still sees an unpublished (draft) dashboard only if they are one of its
     editors.
   - `all_charts_view`: see every chart.
 
-  Neither permission lets a user edit an object; only its editors can. Neither
-  grants data access either: querying a chart still requires access to its
-  dataset, which Alpha already has through `all_datasource_access`.
+  A user holding them can do what a listed viewer can, and no more: only
+  editors can change an object's definition. Neither permission grants data
+  access either: querying a chart still requires access to its dataset, which
+  Alpha already has through `all_datasource_access`.
 
   **This changes what Alpha users can see.** Previously, adding viewers to a
   dashboard or chart hid it from any Alpha user who wasn't on that viewer list.
