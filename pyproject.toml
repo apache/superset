@@ -145,7 +145,7 @@ bigquery = [
     "sqlalchemy-bigquery>=1.18.0",
     "google-cloud-bigquery>=3.47.0",
 ]
-cfwae = ["sqlalchemy-cf-analytics-engine>=0.0.3, <0.1"]
+cfwae = ["sqlalchemy-cf-analytics-engine>=0.0.4, <0.1"]
 clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # The `cockroachdb` PyPI package (last released 2021) is abandoned and its
 # SQLAlchemy dialect cannot even import under SQLAlchemy 2.0 (it references

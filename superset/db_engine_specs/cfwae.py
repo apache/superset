@@ -106,13 +106,6 @@ class CloudflareWorkersAnalyticsEngineSpec(BaseEngineSpec):
         ]
 
     @classmethod
-    def normalize_custom_sql_metric(cls, expression: str) -> str:
-        """Render the default count saved by the generic engine spec."""
-        if expression.strip().upper() == "COUNT(*)":
-            return "COUNT()"
-        return expression
-
-    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: dict[str, Any] | None = None
     ) -> str | None:
