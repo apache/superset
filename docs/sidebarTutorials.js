@@ -35,6 +35,7 @@ const sidebars = {
       items: [
         'contributing/overview',
         'contributing/development-setup',
+        'contributing/ai-pr-guideline',
         'contributing/submitting-pr',
         'contributing/guidelines',
         'contributing/code-review',
@@ -53,6 +54,7 @@ const sidebars = {
             'guidelines/frontend-style-guidelines',
             'guidelines/frontend/component-style-guidelines',
             'guidelines/frontend/emotion-styling-guidelines',
+            'guidelines/frontend/list-view-search-and-filters',
           ],
         },
         {
@@ -85,6 +87,7 @@ const sidebars = {
             'extensions/extension-points/editors',
             'extensions/extension-points/chat',
             'extensions/extension-points/semantic-layers',
+            'extensions/extension-points/version-history',
           ],
         },
         'extensions/semantic-provider-transport',

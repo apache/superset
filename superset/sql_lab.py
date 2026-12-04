@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import closing, nullcontext
 from datetime import datetime
+from functools import cache, partial
 from sys import getsizeof
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
 
@@ -73,6 +74,7 @@ from superset.sql.execution.utils import (
 from superset.sql.parse import BaseSQLStatement, CTASMethod, SQLScript, Table
 from superset.sqllab.limiting_factor import LimitingFactor
 from superset.sqllab.utils import write_ipc_buffer
+from superset.superset_typing import FetchedRows
 from superset.utils import json
 from superset.utils.core import (
     override_user,
@@ -82,7 +84,12 @@ from superset.utils.core import (
 from superset.utils.database import warm_and_release_connection
 from superset.utils.dates import now_as_float
 from superset.utils.decorators import stats_timing
-from superset.utils.rls import apply_rls
+from superset.utils.rls import (
+    apply_rls,
+    get_disallowed_tables,
+    get_unqualified_table_schemas,
+    has_qualified_table_entry,
+)
 
 if TYPE_CHECKING:
     from superset.models.core import Database
@@ -255,7 +262,10 @@ def get_sql_results(  # pylint: disable=too-many-arguments
                     on_results_key=track_results_key,
                 )
             except Exception as ex:  # pylint: disable=broad-except
-                logger.exception("Query %d: %s", query_id, ex)
+                if isinstance(ex, OAuth2RedirectError):
+                    logger.debug("Query %d: OAuth2 authorization required", query_id)
+                else:
+                    logger.exception("Query %d: %s", query_id, ex)
                 stats_logger = app.config["STATS_LOGGER"]
                 stats_logger.incr("error_sqllab_unhandled")
                 try:
@@ -375,13 +385,24 @@ def _execute_query(
                     query.id,
                     str(query.to_dict()),
                 )
-                increased_limit = None if query.limit is None else query.limit + 1
+                increased_limit = query.limit + 1 if query.limit else None
                 data = db_engine_spec.fetch_data(cursor, increased_limit)
-                if query.limit is None or len(data) <= query.limit:
-                    query.limiting_factor = LimitingFactor.NOT_LIMITED
+                if query.limit and (
+                    len(data) > query.limit
+                    or (
+                        len(data) == query.limit
+                        and isinstance(data, FetchedRows)
+                        and data.truncated
+                    )
+                ):
+                    # All rows up to the limit are present, even if the engine
+                    # dropped the extra probe row to stay within its memory cap.
+                    data = data[: query.limit]
+                elif isinstance(data, FetchedRows) and data.truncated:
+                    # the engine dropped rows below the limit to save memory
+                    query.limiting_factor = LimitingFactor.MEMORY
                 else:
-                    # return 1 row less than increased_query
-                    data = data[:-1]
+                    query.limiting_factor = LimitingFactor.NOT_LIMITED
     except SoftTimeLimitExceeded as ex:
         query.status = QueryStatus.TIMED_OUT
 
@@ -542,11 +563,30 @@ def execute_sql_statements(  # noqa: C901
     if disallowed_tables or rls_enabled:
         effective_schema = database.get_default_schema_for_query(query)
 
+    # A query without a schema still reads unqualified tables through the
+    # connection's search path, so RLS and schema-qualified denylist entries
+    # match each against the schema it's read from there. Looking that up connects
+    # to the database, so it runs at most once and only when a control needs it.
+    table_schemas = cache(
+        partial(
+            get_unqualified_table_schemas,
+            database,
+            query.catalog,
+            effective_schema,
+            parsed_script.statements,
+        )
+    )
+
     if disallowed_tables:
         # Report only the denylisted tables actually referenced in the query,
         # honoring schema-qualified entries (e.g. ``information_schema.tables``).
-        found_tables = parsed_script.get_disallowed_tables(
-            disallowed_tables, effective_schema
+        found_tables = get_disallowed_tables(
+            database,
+            parsed_script,
+            disallowed_tables,
+            table_schemas()
+            if has_qualified_table_entry(disallowed_tables)
+            else effective_schema,
         )
         if found_tables:
             raise SupersetDisallowedSQLTableException(found_tables)
@@ -560,7 +600,7 @@ def execute_sql_statements(  # noqa: C901
 
     if rls_enabled:
         for statement in parsed_script.statements:
-            apply_rls(query.database, query.catalog, effective_schema, statement)
+            apply_rls(query.database, query.catalog, table_schemas(), statement)
 
     if query.select_as_cta:
         # CTAS is valid when the last statement is a SELECT, while CVAS is valid when
