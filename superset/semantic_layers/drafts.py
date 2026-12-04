@@ -127,15 +127,33 @@ def auth_binding(sl_type: str, configuration: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
 
-def _draft_base_generation(target: SemanticLayer | None) -> UUID | None:
-    """Capture a locked baseline, initializing generations omitted by older writers."""
-    if target is None:
-        return None
-    lock_resource(db.session.connection(), target.__table__, target.uuid)
-    db.session.refresh(target, ["credential_generation"], with_for_update=True)
+def _draft_target(
+    data: dict[str, Any], draft: SemanticLayerDraft | None
+) -> SemanticLayer:
+    """Read and validate the browser's baseline and configuration under one lock."""
+    from superset.commands.utils import current_user_can_modify_object
+    from superset.semantic_layers.models import SemanticLayer
+
+    target_id = data["semantic_layer_uuid"]
+    lock_resource(db.session.connection(), SemanticLayer.__table__, target_id)
+    target = db.session.scalar(
+        select(SemanticLayer)
+        .where(SemanticLayer.uuid == target_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if target is None or not current_user_can_modify_object(target):
+        raise ValueError("Connection is unavailable")
+    target.raise_for_access()
+    if (
+        "base_generation" not in data
+        or data["base_generation"] != target.credential_generation
+        or (draft is not None and draft.base_generation != target.credential_generation)
+    ):
+        raise ValueError("Connection changed while this dialog was open; reopen it")
     if target.credential_generation is None:
         target.credential_generation = uuid4()
-    return target.credential_generation
+    return target
 
 
 def save_draft(
@@ -143,8 +161,6 @@ def save_draft(
 ) -> SemanticLayerDraft:
     """Stage configuration without altering a saved layer or another user's grant."""
     from superset.commands.semantic_layer.update import unmask_stored_configuration
-    from superset.commands.utils import current_user_can_modify_object
-    from superset.semantic_layers.models import SemanticLayer
     from superset.semantic_layers.registry import registry
 
     user_id = require_manager()
@@ -159,21 +175,19 @@ def save_draft(
     configuration = data["configuration"]
     target_id = data.get("semantic_layer_uuid")
     target = None
+    base_generation = None
+    # Take the draft lock before its target, matching promotion and cleanup.
+    draft = load_draft(db.session, identifier, lock=True) if identifier else None
     if target_id:
-        target = db.session.scalar(
-            select(SemanticLayer).where(SemanticLayer.uuid == target_id)
-        )
-        if target is None or not current_user_can_modify_object(target):
-            raise ValueError("Connection is unavailable")
-        target.raise_for_access()
+        target = _draft_target(data, draft)
+        base_generation = target.credential_generation
         configuration = unmask_stored_configuration(
             target.configuration, configuration, target.type
         )
     sl_type = target.type if target is not None else data.get("type")
     if sl_type not in registry:
         raise ValueError("Unknown semantic layer type")
-    if identifier:
-        draft = load_draft(db.session, identifier, lock=True)
+    if draft is not None:
         if draft.type != sl_type or str(draft.target_uuid or "") != str(
             target_id or ""
         ):
@@ -203,7 +217,7 @@ def save_draft(
             configuration=json.dumps(configuration),
             generation=uuid4(),
             target_uuid=target.uuid if target else None,
-            base_generation=_draft_base_generation(target),
+            base_generation=base_generation,
             expires_on=datetime.utcnow() + timedelta(hours=24),
         )
         db.session.add(draft)

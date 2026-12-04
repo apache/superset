@@ -500,6 +500,21 @@ a later failure or rollback of the operation that requested credentials, without
 committing unrelated changes in that operation. This preserves rotated refresh
 tokens even when a subsequent provider call fails.
 
+Credential transactions use a separate, lazily created connection pool for each
+metadata engine and worker process. It inherits the metadata pool's connection
+settings, size, overflow limit, and timeout, so requests holding metadata
+connections do not need another slot from that same pool to obtain credentials.
+Include both pools when sizing the metadata database's connection budget: a
+worker can use up to twice the configured metadata pool capacity. In-memory
+SQLite retains its original connection pool because its connections hold the
+database itself.
+
+Saved connections take shared resource locks during credential operations and
+exclusive locks on each user's secret. A slow refresh therefore serializes that
+user's grant while allowing other users to read their credentials. Configuration
+changes and deletion take exclusive resource locks and wait for active credential
+transactions to finish.
+
 Secret operations require an authenticated principal. Background work must
 execute with the identity of the user who initiated it; the accessor fails
 closed when no user identity is available.

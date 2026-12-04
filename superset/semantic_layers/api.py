@@ -192,6 +192,9 @@ def _serialize_layer(layer: SemanticLayer) -> dict[str, Any]:
         "type": layer.type,
         "cache_timeout": layer.cache_timeout,
         "configuration": config or {},
+        "credential_generation": (
+            str(layer.credential_generation) if layer.credential_generation else None
+        ),
         "changed_on_delta_humanized": layer.changed_on_delta_humanized(),
     }
 
@@ -896,6 +899,10 @@ class SemanticLayerRestApi(BaseSupersetApi):
                           expires_on:
                             type: string
                             format: date-time
+                          base_generation:
+                            type: string
+                            format: uuid
+                            nullable: true
                         required:
                         - uuid
             '400':
@@ -918,6 +925,10 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     configuration:
                       type: object
                     semantic_layer_uuid: *id001
+                    base_generation:
+                      type: string
+                      format: uuid
+                      nullable: true
                   required:
                   - configuration
         """
@@ -930,12 +941,19 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 result={
                     "uuid": str(draft.uuid),
                     "expires_on": draft.expires_on.isoformat(),
+                    "base_generation": (
+                        str(draft.base_generation) if draft.base_generation else None
+                    ),
                 },
             )
         except ValueError:
             # Draft commands commit explicitly; discard failed work before responding.
             db.session.rollback()  # pylint: disable=consider-using-transaction
-            return self.response_400(message="Unable to stage this connection")
+            return self.response_400(
+                message=t(
+                    "Unable to stage this connection. Reopen the dialog and try again."
+                )
+            )
 
     @expose("/drafts/<uuid>", methods=("PUT", "DELETE"))
     @protect()
@@ -990,6 +1008,10 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     configuration:
                       type: object
                     semantic_layer_uuid: *id001
+                    base_generation:
+                      type: string
+                      format: uuid
+                      nullable: true
                   required:
                   - configuration
         delete:
@@ -1032,7 +1054,12 @@ class SemanticLayerRestApi(BaseSupersetApi):
         except ValueError:
             # Draft commands commit explicitly; discard failed work before responding.
             db.session.rollback()  # pylint: disable=consider-using-transaction
-            return self.response_400(message="Configuration draft is unavailable")
+            return self.response_400(
+                message=t(
+                    "Configuration draft is unavailable. "
+                    "Reopen the dialog and try again."
+                )
+            )
 
     @expose("/drafts/<uuid>/actions/<action_id>", methods=("POST",))
     @protect()
@@ -2034,6 +2061,10 @@ class SemanticLayerRestApi(BaseSupersetApi):
                       format: uuid
                     configuration:
                       type: object
+                    base_generation:
+                      type: string
+                      format: uuid
+                      nullable: true
                     cache_timeout:
                       type: integer
           responses:
@@ -2466,6 +2497,18 @@ class SemanticLayerRestApi(BaseSupersetApi):
           responses:
             200:
               description: A semantic layer
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          credential_generation:
+                            type: string
+                            format: uuid
+                            nullable: true
             401:
               $ref: '#/components/responses/401'
             403:

@@ -29,7 +29,9 @@ def reserve_sqlite_writer(connection: Connection, table: Table) -> None:
         connection.execute(update(table).where(false()).values(uuid=table.c.uuid))
 
 
-def lock_resource(connection: Connection, table: Table, identifier: UUID) -> None:
+def lock_resource(
+    connection: Connection, table: Table, identifier: UUID, *, shared: bool = False
+) -> None:
     """Lock a resource before its secrets, including when no secret exists yet."""
     if connection.dialect.name == "sqlite":
         connection.execute(
@@ -37,5 +39,7 @@ def lock_resource(connection: Connection, table: Table, identifier: UUID) -> Non
         )
     else:
         connection.execute(
-            select(table.c.uuid).where(table.c.uuid == identifier).with_for_update()
+            select(table.c.uuid)
+            .where(table.c.uuid == identifier)
+            .with_for_update(read=shared)
         ).close()

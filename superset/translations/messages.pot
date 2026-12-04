@@ -4355,6 +4355,9 @@ msgstr ""
 msgid "Configuration"
 msgstr ""
 
+msgid "Configuration draft is unavailable. Reopen the dialog and try again."
+msgstr ""
+
 #, python-format
 msgid "Configure %s"
 msgstr ""
@@ -4440,6 +4443,9 @@ msgstr ""
 msgid "Connect a database"
 msgstr ""
 
+msgid "Connect account"
+msgstr ""
+
 msgid "Connect database"
 msgstr ""
 
@@ -4456,6 +4462,9 @@ msgid "Connected"
 msgstr ""
 
 msgid "Connection"
+msgstr ""
+
+msgid "Connection changed while this dialog was open; reopen it"
 msgstr ""
 
 msgid "Connection failed, please check your connection settings"
@@ -11464,6 +11473,9 @@ msgstr ""
 msgid "Person or group that has certified this metric"
 msgstr ""
 
+msgid "Personal authorization requires a signed-in user."
+msgstr ""
+
 msgid "Personal info"
 msgstr ""
 
@@ -17725,6 +17737,9 @@ msgid "Unable to read the file, please refresh and try again."
 msgstr ""
 
 msgid "Unable to retrieve dashboard colors"
+msgstr ""
+
+msgid "Unable to stage this connection. Reopen the dialog and try again."
 msgstr ""
 
 msgid "Unable to sync permissions for this database connection."

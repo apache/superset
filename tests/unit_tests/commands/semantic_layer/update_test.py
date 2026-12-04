@@ -217,6 +217,68 @@ def test_update_semantic_layer_success(mocker: MockerFixture) -> None:
     dao.update.assert_called_once_with(mock_model, attributes=data)
 
 
+@pytest.mark.parametrize("stale", [False, True])
+@pytest.mark.parametrize("with_draft", [False, True])
+def test_configuration_update_checks_browser_generation_after_validation(
+    mocker: MockerFixture, stale: bool, with_draft: bool
+) -> None:
+    """A stale editor cannot overwrite a configuration committed by another writer."""
+    from uuid import uuid4
+
+    generation = uuid4()
+    model = MagicMock(uuid=uuid4(), configuration='{"host":"old"}')
+    dao = mocker.patch("superset.commands.semantic_layer.update.SemanticLayerDAO")
+    command = UpdateSemanticLayerCommand(
+        str(model.uuid),
+        {
+            "configuration": {"host": "new"},
+            "base_generation": generation,
+            **({"draft_uuid": uuid4()} if with_draft else {}),
+        },
+    )
+    command._model = model
+    validated = False
+    draft_locked = False
+
+    def validate() -> None:
+        """Provider validation completes before resource fencing is acquired."""
+        nonlocal validated
+        validated = True
+
+    mocker.patch.object(command, "validate", side_effect=validate)
+
+    def claim(*args: Any, **kwargs: Any) -> None:
+        """The draft is claimed before any target lock or cache invalidation."""
+        nonlocal draft_locked
+        assert validated
+        draft_locked = True
+
+    mocker.patch("superset.semantic_layers.drafts.load_draft", side_effect=claim)
+    promote = mocker.patch("superset.semantic_layers.drafts.promote_draft")
+
+    def lock(*args: Any, **kwargs: Any) -> None:
+        """Provider credential lookups must not run inside an exclusive lock."""
+        assert validated
+        assert draft_locked is with_draft
+
+    mocker.patch(
+        "superset.semantic_layers.resource_lock.lock_resource", side_effect=lock
+    )
+    mocker.patch(
+        "superset.db.session.scalar", return_value=uuid4() if stale else generation
+    )
+    if stale:
+        with pytest.raises(SemanticLayerInvalidError, match="Connection changed"):
+            command.run()
+        dao.update.assert_not_called()
+        promote.assert_not_called()
+    else:
+        command.run()
+        dao.update.assert_called_once_with(
+            model, attributes={"configuration": '{"host": "new"}'}
+        )
+
+
 def test_update_semantic_layer_not_found(mocker: MockerFixture) -> None:
     """Test that SemanticLayerNotFoundError is raised when model is missing."""
     dao = mocker.patch(

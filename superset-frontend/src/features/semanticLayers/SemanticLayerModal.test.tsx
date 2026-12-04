@@ -136,6 +136,7 @@ beforeEach(() => {
         result: {
           name: 'Layer 1',
           type: 'example',
+          credential_generation: '22222222-2222-2222-2222-222222222222',
           configuration: { warehouse: 'wh0' },
         },
       },
@@ -1462,6 +1463,7 @@ test('starts a required semantic layer configuration action', async () => {
         type: 'example',
         configuration: expect.any(Object),
         semantic_layer_uuid: props.semanticLayerUuid,
+        base_generation: '22222222-2222-2222-2222-222222222222',
       },
     });
     expect(mockedPost).toHaveBeenNthCalledWith(3, {

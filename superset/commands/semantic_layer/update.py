@@ -21,9 +21,10 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from flask_babel import gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.semantic_layer.exceptions import (
     SemanticLayerForbiddenError,
@@ -138,6 +139,8 @@ class UpdateSemanticLayerCommand(BaseCommand):
         self._uuid = uuid
         self._properties = data.copy()
         self._draft_uuid = self._properties.pop("draft_uuid", None)
+        self._check_generation = "base_generation" in self._properties
+        self._base_generation = self._properties.pop("base_generation", None)
         self._model: SemanticLayer | None = None
 
     @transaction(
@@ -150,6 +153,31 @@ class UpdateSemanticLayerCommand(BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model
+        if self._draft_uuid is not None:
+            from superset.semantic_layers.drafts import load_draft
+
+            # Claim the draft before cache invalidation or generation checks
+            # lock its target, matching draft updates and promotion.
+            load_draft(db.session, str(self._draft_uuid), lock=True)
+        if self._check_generation and "configuration" in self._properties:
+            from sqlalchemy import select
+
+            from superset.semantic_layers.resource_lock import lock_resource
+
+            # Provider validation must finish before taking the exclusive lock:
+            # it can read credentials in an independently committed transaction.
+            lock_resource(
+                db.session.connection(), SemanticLayer.__table__, self._model.uuid
+            )
+            generation = db.session.scalar(
+                select(SemanticLayer.credential_generation)
+                .where(SemanticLayer.uuid == self._model.uuid)
+                .with_for_update()
+            )
+            if generation != self._base_generation:
+                raise SemanticLayerInvalidError(
+                    _("Connection changed while this dialog was open; reopen it")
+                )
         if isinstance(self._properties.get("configuration"), dict):
             self._properties["configuration"] = json.dumps(
                 self._properties["configuration"]

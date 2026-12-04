@@ -98,7 +98,12 @@ async function setup(
           result:
             endpoint === '/api/v1/semantic_layer/types'
               ? [{ id: 'example', name: 'Example' }]
-              : { name: 'Example', type: 'example', configuration },
+              : {
+                  name: 'Example',
+                  type: 'example',
+                  configuration,
+                  credential_generation: '22222222-2222-2222-2222-222222222222',
+                },
         },
       }) as never,
   );
@@ -127,7 +132,12 @@ async function save(
     endpoint: `/api/v1/semantic_layer/${props.semanticLayerUuid}`,
     jsonPayload: {
       name: 'Example',
-      ...(configurationChanged ? { configuration: expected } : {}),
+      ...(configurationChanged
+        ? {
+            configuration: expected,
+            base_generation: '22222222-2222-2222-2222-222222222222',
+          }
+        : {}),
     },
   });
   await settle();
