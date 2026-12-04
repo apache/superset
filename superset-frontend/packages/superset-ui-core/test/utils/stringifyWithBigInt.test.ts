@@ -33,3 +33,9 @@ test('stringifyWithBigInt matches JSON.stringify without BigInt values', () => {
   expect(stringifyWithBigInt(value)).toBe(JSON.stringify(value));
   expect(stringifyWithBigInt(null)).toBe('null');
 });
+
+test('stringifyWithBigInt passes the indent through to JSON.stringify', () => {
+  expect(stringifyWithBigInt({ id: 9007199254740993n }, 2)).toBe(
+    '{\n  "id": "9007199254740993"\n}',
+  );
+});
