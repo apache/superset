@@ -448,6 +448,24 @@ const formDataMultiDataset = {
   x_axis_b: 'order_date',
 };
 
+test('legacy mode ignores unset secondary dataset fields', () => {
+  const context = buildQuery({
+    ...formDataMixedChart,
+    datasource: '17__table',
+    viz_type: 'mixed_timeseries',
+    x_axis: 'ds',
+    use_secondary_dataset: false,
+    datasource_b: undefined,
+    x_axis_b: undefined,
+  });
+
+  expect(context.datasource).toEqual({ id: 17, type: 'table' });
+  expect(context.queries).toHaveLength(2);
+  expect(context.queries[1].columns?.[0]).toEqual(
+    expect.objectContaining({ label: 'ds' }),
+  );
+});
+
 test('target A emits a single-query context bound to the chart datasource', () => {
   const context = buildQuery({ ...formDataMultiDataset, _mixed_target: 'A' });
 

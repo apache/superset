@@ -168,7 +168,14 @@ export default function buildQuery(formData: QueryFormData) {
   // Legacy / single-dataset path: one merged request with both queries, both
   // bound to the chart datasource, exactly as before.
   const formData1 = removeFormDataSuffix(baseFormData, '_b');
-  const formData2 = retainFormDataSuffix(baseFormData, '_b');
+  const formData2 = {
+    ...retainFormDataSuffix(baseFormData, '_b'),
+    // The optional multi-dataset controls also use the `_b` suffix. When they
+    // are unset, suffix promotion must not replace the shared legacy values
+    // with undefined. Only target-stamped requests use datasource_b/x_axis_b.
+    datasource: baseFormData.datasource,
+    x_axis: baseFormData.x_axis,
+  };
 
   const queryContexts = [formData1, formData2].map(fd =>
     buildSingleQueryContext(fd, baseFormData),
