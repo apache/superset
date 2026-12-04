@@ -44,7 +44,7 @@ cachelib==0.17.0
     # via
     #   flask-caching
     #   flask-session
-cachetools==8.0.1
+cachetools==8.0.3
     # via apache-superset (pyproject.toml)
 cattrs==25.1.1
     # via requests-cache
@@ -240,7 +240,9 @@ marshmallow-union==0.1.15.post1
 mdurl==0.1.2
     # via markdown-it-py
 msgpack==1.2.3
-    # via apache-superset (pyproject.toml)
+    # via
+    #   -r requirements/base.in
+    #   apache-superset (pyproject.toml)
 msgspec==0.19.0
     # via flask-session
 nh3==0.3.7

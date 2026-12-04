@@ -42,7 +42,7 @@ const useDatasetsList = (
   const [datasets, setDatasets] = useState<DatasetObject[]>([]);
   const requestVersion = useRef(0);
   const supportsSchemas = db?.supports_schemas !== false;
-  const encodedSchema = schema ? encodeURIComponent(schema) : null;
+  const encodedSchema = schema != null ? encodeURIComponent(schema) : null;
 
   const getDatasetsList = useCallback(
     async (filters: object[], version: number) => {
@@ -99,7 +99,7 @@ const useDatasetsList = (
     setDatasets([]);
     if (
       db?.id !== undefined &&
-      (fetchAllSchemas || schema || !supportsSchemas)
+      (fetchAllSchemas || schema != null || !supportsSchemas)
     ) {
       getDatasetsList(filters, version);
     }

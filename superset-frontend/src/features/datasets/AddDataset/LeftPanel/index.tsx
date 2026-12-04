@@ -115,7 +115,6 @@ export default function LeftPanel({
     },
     [setDataset],
   );
-
   useEffect(() => {
     const previous = getItem(
       LocalStorageKeys.Database,
