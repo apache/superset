@@ -20,13 +20,23 @@ import { shallowEqual, useSelector } from 'react-redux';
 import { useIsMobile } from 'src/hooks/useIsMobile';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
 import type { RootState } from 'src/dashboard/types';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
+import { useUiConfig } from 'src/components/UiConfigContext';
+import { isDashboardHeaderHidden } from './isDashboardHeaderHidden';
 
 /**
  * Whether the user can reach "Edit properties": the header offers it in edit
- * mode, which only the "Edit dashboard" button opens.
+ * mode, which only the "Edit dashboard" button opens, so never while the page
+ * renders without its header.
  */
 export function useCanEditDashboardProperties(): boolean {
   const isMobile = useIsMobile();
+  const { hideTitle } = useUiConfig();
+  const headerHidden = isDashboardHeaderHidden(
+    hideTitle,
+    getUrlParam(URL_PARAMS.standalone),
+  );
   const isVersionPreviewActive = useSelector(
     selectIsDashboardVersionPreviewActive,
   );
@@ -43,6 +53,7 @@ export function useCanEditDashboardProperties(): boolean {
     !isManagedExternally &&
     !isVersionPreviewActive &&
     !isEmbedded &&
-    !isMobile
+    !isMobile &&
+    !headerHidden
   );
 }

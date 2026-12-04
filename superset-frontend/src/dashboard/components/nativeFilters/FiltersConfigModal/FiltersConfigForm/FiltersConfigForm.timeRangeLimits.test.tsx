@@ -283,6 +283,33 @@ async function addFilterAndReturn() {
   await userEvent.click(await screen.findByRole('tab', { name: /^Date/ }));
 }
 
+test.each([
+  ['without the title', '?standalone=2'],
+  ['for reports with filters shown', '?standalone=3&show_filters=true'],
+])(
+  'no link while the dashboard header is hidden (standalone %s)',
+  async (_name, search) => {
+    const before = window.location.href;
+    window.history.pushState({}, '', search);
+    try {
+      mockServer();
+      renderModal([timeFilter('NATIVE_FILTER-T1', 'Last quarter')], {
+        initialFilterId: 'NATIVE_FILTER-T1',
+        canEdit: true,
+      });
+
+      const message = await screen.findByText(LIMITS_ALERT);
+      expect(
+        within(message.closest('.ant-alert') as HTMLElement).queryByRole(
+          'button',
+        ),
+      ).not.toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', before);
+    }
+  },
+);
+
 test('with edit permission the limits Alert links to Dashboard properties: the modal closes and asks for the time range limits section', async () => {
   mockServer();
   const onCancel = jest.fn();

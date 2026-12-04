@@ -316,6 +316,18 @@ describe('DashboardState reducer', () => {
     expect(result.tabActivationTimes?.['TAB-1']).toEqual(expect.any(Number));
   });
 
+  test('HYDRATE_DASHBOARD drops a pending properties modal request', () => {
+    const result = typedDashboardStateReducer(
+      { propertiesModalSection: 'timeRangeLimits' },
+      {
+        type: HYDRATE_DASHBOARD,
+        data: { dashboardState: { editMode: false } },
+      },
+    );
+
+    expect(result.propertiesModalSection).toBeNull();
+  });
+
   test('SET_ACTIVE_TABS', () => {
     expect(
       typedDashboardStateReducer(

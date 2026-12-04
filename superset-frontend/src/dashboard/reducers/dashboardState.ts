@@ -182,6 +182,7 @@ export default function dashboardStateReducer(
       const hydratedState: DashboardStateShape = {
         ...state,
         ...action.data?.dashboardState,
+        propertiesModalSection: null,
       };
       // Initialize tab activation times for initially active tabs
       if (hydratedState.activeTabs && hydratedState.activeTabs.length > 0) {

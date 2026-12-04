@@ -75,6 +75,7 @@ import {
 } from 'src/dashboard/util/constants';
 import FilterBar from 'src/dashboard/components/nativeFilters/FilterBar';
 import { useUiConfig } from 'src/components/UiConfigContext';
+import { isDashboardHeaderHidden } from 'src/dashboard/util/isDashboardHeaderHidden';
 import { isMobileConsumptionEnabled, useIsMobile } from 'src/hooks/useIsMobile';
 import ResizableSidebar from 'src/components/ResizableSidebar';
 import {
@@ -676,10 +677,10 @@ const DashboardBuilder = () => {
   // report-mode default so the filter bar stays visible.
   const showFiltersUrlParam = getUrlParam(URL_PARAMS.showFilters);
   const hideFilterBar = isReport && showFiltersUrlParam !== true;
-  const hideDashboardHeader =
-    uiConfig.hideTitle ||
-    standaloneMode === DashboardStandaloneMode.HideNavAndTitle ||
-    isReport;
+  const hideDashboardHeader = isDashboardHeaderHidden(
+    uiConfig.hideTitle,
+    standaloneMode,
+  );
 
   const [barTopOffset, setBarTopOffset] = useState(0);
   // The visible bottom includes global navigation until it scrolls away.
