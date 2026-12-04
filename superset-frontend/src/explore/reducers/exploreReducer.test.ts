@@ -37,6 +37,7 @@ import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTa
 import {
   findControlItem,
   getControlConfig,
+  getControlState,
   getControlStateFromControlConfig,
   getFormDataFromControls,
 } from 'src/explore/controlUtils';
@@ -46,10 +47,12 @@ import {
 // `VizTypeControl.test.tsx` reaches the plugins themselves the same way.
 import calendarControlPanel from '../../../plugins/plugin-chart-calendar/src/controlPanel';
 import horizonControlPanel from '../../../plugins/plugin-chart-horizon/src/controlPanel';
+import boxPlotControlPanel from '../../../plugins/plugin-chart-echarts/src/BoxPlot/controlPanel';
 import roseControlPanel from '../../../plugins/plugin-chart-echarts/src/Rose/controlPanel';
 import timePivotControlPanel from '../../../plugins/plugin-chart-echarts/src/TimePivot/controlPanel';
 import pairedTTestControlPanel from '../../../plugins/plugin-chart-paired-t-test/src/controlPanel';
 import partitionControlPanel from '../../../plugins/plugin-chart-partition/src/controlPanel';
+import pivotControlPanel from '../../../plugins/plugin-chart-pivot-table/src/plugin/controlPanel';
 import tableControlPanel from '../../../plugins/plugin-chart-table/src/controlPanel';
 import exploreReducer, { ExploreState } from './exploreReducer';
 import {
@@ -375,6 +378,62 @@ test.each(CHARTS_WITH_A_TIME_RANGE_CONTROL)(
 
 type ReducerAction = Parameters<typeof exploreReducer>[1];
 
+test('switching to Box clears curve smoothness errors until Violin is selected again', () => {
+  const registry = getChartControlPanelRegistry();
+  registry.registerValue(VizType.BoxPlot, boxPlotControlPanel);
+  try {
+    const form_data = {
+      datasource: '1__table',
+      viz_type: VizType.BoxPlot,
+      distribution_style: 'violin',
+      density_bandwidth: 1,
+    };
+    const controlPanelState = { controls: {}, form_data };
+    const initialState: ExploreState = {
+      form_data,
+      controls: {
+        distribution_style: getControlState(
+          'distribution_style',
+          VizType.BoxPlot,
+          controlPanelState,
+          'violin',
+        )!,
+        density_bandwidth: getControlState(
+          'density_bandwidth',
+          VizType.BoxPlot,
+          controlPanelState,
+          1,
+        )!,
+      },
+    };
+
+    const invalidViolin = exploreReducer(
+      initialState,
+      setControlValue('density_bandwidth', '9') as ReducerAction,
+    );
+    const smoothnessError = ['Curve smoothness cannot exceed 5'];
+    expect(invalidViolin.controls.density_bandwidth.validationErrors).toEqual(
+      smoothnessError,
+    );
+
+    const box = exploreReducer(
+      invalidViolin,
+      setControlValue('distribution_style', 'box') as ReducerAction,
+    );
+    expect(box.controls.density_bandwidth.validationErrors).toEqual([]);
+
+    const violin = exploreReducer(
+      box,
+      setControlValue('distribution_style', 'violin') as ReducerAction,
+    );
+    expect(violin.controls.density_bandwidth.validationErrors).toEqual(
+      smoothnessError,
+    );
+  } finally {
+    registry.remove(VizType.BoxPlot);
+  }
+});
+
 type MirrorControlState = ControlState & { mirroredValue?: unknown };
 
 // A control whose derived props depend on another control's current value.
@@ -443,6 +502,59 @@ test('SET_FIELD_VALUE re-derives controls listed in `rerender` from the updated 
   // re-derived without the user touching it.
   expect(metricsOption(newState)?.disabled).toBe(true);
   expect(newState.controls.matrixify_mode_columns.value).toBe('disabled');
+});
+
+test('transposing a pivot refreshes both depth selectors and clears an invalid depth', () => {
+  const form_data = {
+    datasource: '1__table',
+    viz_type: VizType.PivotTable,
+    transposePivot: false,
+    defaultColExpansionDepth: 2,
+  } as QueryFormData;
+  const axes: Record<string, ControlState> = {
+    groupbyRows: { type: 'SelectControl', value: ['territory'] },
+    groupbyColumns: {
+      type: 'SelectControl',
+      value: ['year', 'quarter', 'month'],
+    },
+  };
+  const buildPivotControl = (name: string, value: unknown) => {
+    const item = findControlItem(pivotControlPanel.controlPanelSections, name);
+    if (!item || typeof item !== 'object' || !('config' in item)) {
+      throw new Error(`Control ${name} is missing`);
+    }
+    return buildControl(item.config, form_data, value, axes);
+  };
+  const initialState: ExploreState = {
+    form_data,
+    controls: {
+      ...axes,
+      transposePivot: buildPivotControl('transposePivot', false),
+      defaultRowExpansionDepth: buildPivotControl(
+        'defaultRowExpansionDepth',
+        0,
+      ),
+      defaultColExpansionDepth: buildPivotControl(
+        'defaultColExpansionDepth',
+        2,
+      ),
+    },
+  };
+
+  const state = exploreReducer(
+    initialState,
+    setControlValue('transposePivot', true) as ReducerAction,
+  );
+
+  expect(state.controls.defaultRowExpansionDepth.choices).toEqual([
+    [0, 'Fully expanded'],
+    [1, 'Expand 1 level(s)'],
+    [2, 'Expand 2 level(s)'],
+  ]);
+  expect(state.controls.defaultColExpansionDepth.choices).toEqual([
+    [0, 'Fully expanded'],
+  ]);
+  expect(state.form_data.defaultColExpansionDepth).toBeNull();
 });
 
 test('SET_FIELD_VALUE leaves controls that are not listed in `rerender` stale', () => {

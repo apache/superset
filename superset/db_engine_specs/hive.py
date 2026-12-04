@@ -140,6 +140,9 @@ class HiveEngineSpec(PrestoEngineSpec):
 
     # A numeric key does not reveal its bucket size or timezone.
     partition_value_transform_default = None
+    # Hive tables are laid out as partition directories, so mirroring a filter
+    # onto the partition column lets the engine prune them.
+    supports_partition_filter_mapping = True
     # Explicitly opt out (overriding the inherited PrestoEngineSpec value):
     # Hive/Spark's GROUPING SETS + GROUPING() marker semantics have not been
     # verified against this query pattern, so fall back to one query per
@@ -791,9 +794,9 @@ class HiveEngineSpec(PrestoEngineSpec):
         schema is used, however some dialects infer the request as schema agnostic.
 
         Note that PyHive's Hive SQLAlchemy dialect does not adhere to the specification
-        where the `get_view_names` method returns both real tables and views. Futhermore
-        the dialect wrongfully infers the request as schema agnostic when the schema is
-        omitted.
+        where the `get_view_names` method returns both real tables and views.
+        Furthermore the dialect wrongfully infers the request as schema agnostic when
+        the schema is omitted.
 
         :param database: The database to inspect
         :param inspector: The SQLAlchemy inspector
