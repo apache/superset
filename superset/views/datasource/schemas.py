@@ -100,6 +100,15 @@ class SamplesPayloadSchema(Schema):
             "example": [["my_col_1", False], ["my_col_2", True]],
         },
     )
+    url_params = fields.Dict(
+        metadata={
+            "description": "URL parameters of the dashboard or Explore view the "
+            "samples are requested from, read by the `url_param()` Jinja macro."
+        },
+        keys=fields.String(),
+        values=fields.String(),
+        allow_none=True,
+    )
 
     @pre_load
     # pylint: disable=unused-argument
