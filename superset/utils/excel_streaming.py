@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 import numbers
 import re
+import string
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
@@ -38,13 +39,14 @@ from typing import Any
 
 import xlsxwriter
 
-from superset.utils.excel import FORMULA_PREFIXES, NEUTRAL_DOCUMENT_PROPERTIES
+from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
 
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
 _INVALID_SHEET_CHARS_RE = re.compile(r"[\[\]:*?/\\]")
 # Excel reserves the sheet name "History" (case-insensitive).
 _RESERVED_SHEET_NAME = "history"
+_STRIP_SHEET_NAME_CHARS = string.whitespace + "'"
 
 # A worksheet holds at most 1,048,576 rows; one is reserved for the header.
 MAX_DATA_ROWS_PER_SHEET = 1_048_576 - 1
@@ -59,9 +61,10 @@ def _quote_if_formula(text: str) -> str:
     literal text (defense against formula injection).
 
     Headers and rows go out through ``write_row``, which picks each cell's type
-    from its value, so a string whose first character is ``=`` is stored as a
-    formula cell unless it is quoted first. Preventing that is what the quote is
-    for, and dropping it would put a formula in the workbook.
+    from its value, so a string whose first character is ``=``, or one wrapped
+    in ``{=`` and ``}``, is stored as a formula cell unless it is quoted first.
+    Preventing that is what the quote is for, and dropping it would put a
+    formula in the workbook.
 
     Leading whitespace is stripped before the prefix is read, so ``" =cmd"`` is
     quoted like ``"=cmd"``. Whitespace in front of the prefix stops XlsxWriter
@@ -72,8 +75,7 @@ def _quote_if_formula(text: str) -> str:
     records a case of that: Google Sheets ignored a leading space on import and
     evaluated the formula anyway.
     """
-    stripped = text.lstrip()
-    return f"'{text}" if stripped and stripped[0] in FORMULA_PREFIXES else text
+    return f"'{text}" if looks_like_formula(text) else text
 
 
 def _coerce_float_cell(value: Any) -> Any:
@@ -108,12 +110,14 @@ def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     :returns: A sanitized, unique sheet name no longer than 31 characters
     """
     name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "")
-    name = name.strip().strip("'").strip()
+    name = name.strip(_STRIP_SHEET_NAME_CHARS)
+    if not name:
+        name = "Sheet"
+    name = name[:MAX_SHEET_NAME_LEN].strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
     if name.lower() == _RESERVED_SHEET_NAME:
         name = f"{name}_"
-    name = name[:MAX_SHEET_NAME_LEN]
 
     if name.lower() not in used:
         used.add(name.lower())
@@ -122,7 +126,11 @@ def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     suffix = 2
     while True:
         marker = f"~{suffix}"
-        candidate = name[: MAX_SHEET_NAME_LEN - len(marker)] + marker
+        base = (
+            name[: MAX_SHEET_NAME_LEN - len(marker)].strip(_STRIP_SHEET_NAME_CHARS)
+            or "Sheet"
+        )
+        candidate = f"{base}{marker}"
         if candidate.lower() not in used:
             used.add(candidate.lower())
             return candidate

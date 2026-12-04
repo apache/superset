@@ -51,6 +51,13 @@ from superset.utils.core import (
     PostProcessingBoxplotWhiskerType,
     PostProcessingContributionOrientation,
 )
+from superset.utils.pandas_postprocessing.density import (
+    DENSITY_BANDWIDTH_DEFAULT,
+    DENSITY_BANDWIDTH_MAX,
+    DENSITY_BANDWIDTH_MIN,
+    DENSITY_POINTS_MAX,
+    DENSITY_POINTS_MIN,
+)
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
 
 if TYPE_CHECKING:
@@ -154,6 +161,15 @@ chart_get_list_schema = {
             "description": (
                 "Visualization type slugs in display-name order. Used only when "
                 "order_column is viz_type."
+            ),
+        },
+        "include_archived_dashboards": {
+            "type": "boolean",
+            "default": False,
+            "description": (
+                "Append archived dashboards the caller may enumerate to each "
+                "returned chart's dashboards, marked archived. Ignored unless "
+                "soft delete is enabled."
             ),
         },
     },
@@ -906,6 +922,26 @@ class ChartDataBoxplotOptionsSchema(ChartDataPostProcessingOperationOptionsSchem
     Boxplot operation config.
     """
 
+    density_points = fields.Integer(
+        strict=True,
+        allow_none=True,
+        validate=Range(min=DENSITY_POINTS_MIN, max=DENSITY_POINTS_MAX),
+        metadata={
+            "description": "Number of density curve points per group and metric. "
+            "Omit or use null to keep ordinary boxplot output. "
+            "Violin chart requests use 100 points.",
+            "example": 100,
+        },
+    )
+    density_bandwidth = fields.Float(
+        validate=Range(min=DENSITY_BANDWIDTH_MIN, max=DENSITY_BANDWIDTH_MAX),
+        metadata={
+            "description": "Multiplier on the automatically chosen density bandwidth. "
+            "Defaults to 1.0 and is used only when density_points is supplied.",
+            "example": DENSITY_BANDWIDTH_DEFAULT,
+        },
+    )
+
     groupby = fields.List(
         fields.String(
             metadata={"description": "Columns by which to group the query."},
@@ -1636,6 +1672,16 @@ class ChartDataQueryObjectSchema(Schema):
         metadata={"description": "Should the rowcount of the actual query be returned"},
         allow_none=True,
     )
+    is_window_totals = fields.Boolean(
+        metadata={
+            "description": "Return the sum of each metric over the first "
+            "`row_limit` rows of the query. Used as the denominator of "
+            "percentages over the row limit when the chart is paged; see the "
+            "`window_row_limit` option of the `contribution` post-processing "
+            "operation."
+        },
+        allow_none=True,
+    )
     time_offsets = fields.List(
         fields.String(),
         allow_none=True,
@@ -1699,8 +1745,13 @@ class ChartDataStopSchema(Schema):
 
 class ChartDataQueryContextSchema(Schema):
     query_context_factory: QueryContextFactory | None = None
-    datasource = fields.Nested(ChartDataDatasourceSchema)
-    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema))
+    # Both fields are required: QueryContextFactory.create() takes them as
+    # required keyword-only arguments, so a payload missing either one cannot
+    # build a QueryContext. Declaring them required makes schema.load() raise
+    # a ValidationError (HTTP 400) instead of letting the post_load hook raise
+    # a raw TypeError (HTTP 500).
+    datasource = fields.Nested(ChartDataDatasourceSchema, required=True)
+    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema), required=True)
     custom_cache_timeout = fields.Integer(
         metadata={"description": "Override the default cache timeout"},
         required=False,
