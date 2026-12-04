@@ -23,12 +23,14 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
+from cachelib import SimpleCache
 from flask import Flask
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.constants import CacheRegion
 from superset.jinja_context import ExtraCache
 from superset.mcp_service.dashboard_scope import (
     _rewrite_dataset_request,
@@ -38,7 +40,12 @@ from superset.mcp_service.dashboard_scope import (
 from superset.models.core import Database
 from superset.models.sql_lab import Query
 from superset.superset_typing import QueryObjectDict
-from superset.utils.core import DateColumn, normalize_dttm_col
+from superset.utils.core import (
+    DateColumn,
+    DTTM_ALIAS,
+    get_x_axis_label,
+    normalize_dttm_col,
+)
 from superset.utils.date_parser import (
     datetime_eval,
     get_past_or_future,
@@ -1139,6 +1146,7 @@ def _execute_review_time_comparison(
     table: SqlaTable, query: QueryObject
 ) -> tuple[pd.DataFrame, list[pd.DataFrame]]:
     """Execute generated SQL and preserve the engine's timestamp-shift metadata."""
+    axis = get_x_axis_label(query.columns) or DTTM_ALIAS
     with sqlite3.connect(":memory:") as connection:
         connection.execute("CREATE TABLE events (ts TEXT)")
         connection.executemany(
@@ -1153,7 +1161,7 @@ def _execute_review_time_comparison(
         def execute(request: QueryObjectDict) -> SimpleNamespace:
             generated = table.get_query_str_extended(request)
             frame = pd.read_sql_query(generated.sql, connection)
-            frame["__timestamp"] = pd.to_datetime(frame["__timestamp"])
+            frame[axis] = pd.to_datetime(frame[axis])
             raw_frames.append(frame.copy())
             return SimpleNamespace(
                 df=frame,
@@ -1237,6 +1245,88 @@ def test_review_inherited_day_buckets_include_sql_hour_offset(
         pd.Series([expected[value] for value in rows.value], name="value__inherit"),
         check_dtype=False,
     )
+
+
+@pytest.mark.parametrize(
+    "grain,hour_offset,time_range,gap",
+    [
+        ("P1D", 8, "2024-04-01T00:00:00+08:00 : 2024-04-07T12:00:00+08:00", 7),
+        ("P1W", 0, "2024-04-02T00:00:00+00:00 : 2024-04-04", 0),
+    ],
+)
+def test_review_inherited_buckets_use_custom_sql_axis_alias(
+    app: Flask, grain: str, hour_offset: int, time_range: str, gap: int
+) -> None:
+    """Pair the SQL buckets when the temporal axis uses a separate label."""
+    table, _ = _dataset(offset=hour_offset)
+    query = _review_comparison_query(table, grain, time_range, ["inherit"])
+    query.is_timeseries = False  # An explicit base axis replaces the legacy axis.
+    query.columns = [
+        {
+            "label": "Hour",
+            "sqlExpression": "ts",
+            "columnType": "BASE_AXIS",
+            "timeGrain": grain,
+            "isColumnReference": False,
+        }
+    ]
+    with app.app_context():
+        result, (current, previous) = _execute_review_time_comparison(table, query)
+
+    previous_values = previous.set_index("Hour")["value"]
+    expected = current.assign(
+        value__inherit=previous_values.reindex(
+            current["Hour"] - pd.Timedelta(days=gap)
+        ).to_numpy()
+    )
+    assert expected["value__inherit"].notna().any()
+    columns = ["Hour", "value", "value__inherit"]
+    result = result.assign(Hour=pd.to_datetime(result["Hour"]))
+    pd.testing.assert_frame_equal(
+        result[columns].sort_values("Hour").reset_index(drop=True),
+        expected[columns].sort_values("Hour").reset_index(drop=True),
+        check_dtype=False,
+    )
+
+
+@pytest.mark.parametrize("zone,hour_offset", [("Asia/Shanghai", 0), (None, 8)])
+def test_review_empty_day_comparison_uses_cached_placeholder(
+    app: Flask, zone: str | None, hour_offset: int
+) -> None:
+    """An empty comparison is reusable even without retained SQL time buckets."""
+    table, _ = _dataset(f'{{"timezone": "{zone}"}}' if zone else None, hour_offset)
+    query = _review_comparison_query(
+        table, "P1D", "2024-04-01 : 2024-04-04", ["1 week ago"]
+    )
+    main = pd.DataFrame({"__timestamp": pd.to_datetime(["2024-04-01"]), "value": [1.0]})
+    empty = SimpleNamespace(df=main.iloc[:0].copy(), query="SELECT no rows")
+    backend = SimpleCache()
+    cache = SimpleNamespace(cache=backend, get=backend.get, set=backend.set)
+    with (
+        app.app_context(),
+        patch.dict(
+            "superset.common.utils.query_cache_manager._cache",
+            {CacheRegion.DATA: cache},
+        ),
+        patch.object(table, "query", return_value=empty) as execute,
+    ):
+        normalized = table.normalize_df(main, query)
+        first = table.processing_time_offsets(
+            normalized.copy(),
+            query,
+            cache_key_fn=lambda *_: "comparison",
+            cache_timeout_fn=lambda: 60,
+        )["df"]
+        second = table.processing_time_offsets(
+            normalized.copy(),
+            query,
+            cache_key_fn=lambda *_: "comparison",
+            cache_timeout_fn=lambda: 60,
+        )["df"]
+
+    execute.assert_called_once()
+    assert first["value__1 week ago"].isna().all()
+    pd.testing.assert_frame_equal(first, second)
 
 
 def test_review_day_comparison_keeps_null_bucket(app: Flask) -> None:

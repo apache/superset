@@ -3363,6 +3363,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         )
         day_buckets = time_grain == TimeGrain.DAY and (dataset_timezone or self.offset)
         if retain_sql_buckets or inherited_buckets or day_buckets:
+            retained_labels = {column.col_label for column in dttm_cols}
+            dttm_cols.extend(
+                column
+                for column in self._sql_bucket_axis_columns(
+                    query_object, dataset_timezone, sql_shifted_temporal_labels
+                )
+                if column.col_label in df and column.col_label not in retained_labels
+            )
             self._retain_sql_time_columns(df, dttm_cols, sql_shifted_temporal_labels)
 
         normalize_dttm_col(
@@ -3763,6 +3771,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if cache.is_loaded and (
                 not df.attrs.get("_sql_time_columns")
                 or cache.df.attrs.get("_sql_time_columns")
+                or cache.df.attrs.get("_empty_time_comparison")
             ):
                 offset_dfs[offset] = cache.df
                 queries.append(cache.query)
@@ -3804,6 +3813,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         for col in join_keys + list(metrics_mapping.values())
                     }
                 )
+                offset_metrics_df.attrs["_empty_time_comparison"] = True
             else:
                 # 1. normalize df, set dttm column
                 normalization_options = (
@@ -4502,6 +4512,35 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if list(df.columns) != column_order:
             df = df[column_order]
         return df
+
+    def _sql_bucket_axis_columns(
+        self,
+        query_object: QueryObject,
+        dataset_timezone: str | None,
+        shifted_labels: set[str],
+    ) -> list[DateColumn]:
+        """Resolve grained SQL axes using their source expression and result label."""
+        columns = []
+        for axis in get_base_axis_columns(query_object.columns):
+            if not isinstance(axis, dict) or not axis.get("timeGrain"):
+                continue
+            label = get_column_name(axis)
+            source = axis["sqlExpression"].strip()
+            metadata = _get_temporal_physical_column_metadata(self, source)
+            if not metadata.is_temporal and label not in shifted_labels:
+                continue
+            columns.append(
+                DateColumn(
+                    col_label=label,
+                    timestamp_format=metadata.python_date_format,
+                    offset=0 if label in shifted_labels else self.offset,
+                    time_shift=query_object.time_shift,
+                    timezone=dataset_timezone,
+                    date_only=bool(dataset_timezone)
+                    and self._is_date_only_column(source),
+                )
+            )
+        return columns
 
     @staticmethod
     def _retain_sql_time_columns(
