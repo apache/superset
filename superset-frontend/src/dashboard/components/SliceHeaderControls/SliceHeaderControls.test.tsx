@@ -371,6 +371,27 @@ test('Should "export full CSV" for ag-grid table', async () => {
   expect(props.exportFullCSV).toHaveBeenCalledWith(371);
 });
 
+test.each([
+  ['Export to full .CSV', 'exportFullCSV'],
+  ['Export to full Excel', 'exportFullXLSX'],
+] as const)('Tree mode offers %s with children', async (label, exportHook) => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = createProps(VizType.TableAgGrid);
+  props.formData = {
+    ...props.formData,
+    viz_type: VizType.TableAgGrid,
+    query_mode: 'tree',
+  };
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText(label));
+  expect(props[exportHook]).toHaveBeenCalledWith(371);
+});
+
 test('Should not show export full CSV if report is not table', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
@@ -1201,4 +1222,50 @@ test('A Big Number chart offers image exports only, without CSV, Excel or PDF', 
   expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
   expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
   expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+});
+
+test('Exit fullscreen is a named button that works from the keyboard', async () => {
+  const props = { ...createProps(), isFullSize: true };
+  renderWrapper(props);
+  const exitButton = screen.getByRole('button', { name: 'Exit fullscreen' });
+  exitButton.focus();
+  expect(exitButton).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(props.handleToggleFullSize).toHaveBeenCalledTimes(1);
+});
+
+test('Download menu icons do not add to the menu item names', async () => {
+  renderWrapper(createProps());
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  expect(
+    await screen.findByRole('menuitem', { name: 'Export to .CSV' }),
+  ).toBeInTheDocument();
+});
+
+test('Exit fullscreen keeps the bare icon footprint and leaves More Options in place', () => {
+  renderWrapper({ ...createProps(), isFullSize: true });
+  const exitButton = screen.getByRole('button', { name: 'Exit fullscreen' });
+  expect(exitButton).toHaveStyle({ padding: '0px', color: 'inherit' });
+  // Superset's Button adds a left margin to a .superset-button that follows
+  // another one, which would push the More Options trigger to the right.
+  expect(exitButton).not.toHaveClass('superset-button');
+});
+
+test('menu strings the viewer reads use the displayed name', async () => {
+  // The header can show a translation or a panel title override while
+  // slice_name stays canonical for edits and download filenames, so these two
+  // strings have to follow what is on screen rather than the stored name.
+  const props = createProps();
+  renderWrapper({
+    ...props,
+    slice: { ...props.slice, display_name: 'Ventes' },
+  } as SliceHeaderControlsProps);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Edit chart'));
+  expect(await screen.findByText(/Click to edit Ventes/)).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('View as table'));
+  expect(await screen.findByText('Chart Data: Ventes')).toBeInTheDocument();
 });

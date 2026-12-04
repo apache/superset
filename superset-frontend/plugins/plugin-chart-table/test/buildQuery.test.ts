@@ -198,6 +198,47 @@ test('keeps the selected semantic grain through axis removal and re-addition', (
   expect(form.time_grain_sqla).toBe(TimeGranularity.MONTH);
 });
 
+test.each([
+  ['json', 2],
+  ['csv', 1],
+  ['xlsx', 1],
+])(
+  'show_totals with result_format %s builds %i query(ies), so a download is one file',
+  (resultFormat, expectedQueries) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      groupby: ['col1'],
+      metrics: ['aaa'],
+      query_mode: QueryMode.Aggregate,
+      show_totals: true,
+      result_format: resultFormat,
+    } as TableChartFormData);
+
+    expect(queries).toHaveLength(expectedQueries);
+  },
+);
+
+test.each([
+  ['json', 2],
+  ['csv', 2],
+  ['xlsx', 2],
+])(
+  'percent_metric_calculation all_records with result_format %s builds %i queries, keeping the percent denominator for a download',
+  (resultFormat, expectedQueries) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      groupby: ['col1'],
+      metrics: ['aaa'],
+      percent_metrics: ['aaa'],
+      percent_metric_calculation: 'all_records',
+      query_mode: QueryMode.Aggregate,
+      result_format: resultFormat,
+    } as TableChartFormData);
+
+    expect(queries).toHaveLength(expectedQueries);
+  },
+);
+
 const extraQueryFormData: TableChartFormData = {
   ...basicFormData,
   time_grain_sqla: TimeGranularity.MONTH,
@@ -262,6 +303,73 @@ test('preserves semantic reference when a filter overrides the chart grain', () 
       columnType: 'BASE_AXIS',
       sqlExpression: 'metric_time',
       label: 'metric_time',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+  ]);
+});
+
+test('applies grain to every temporal dimension and keeps the first axis first', () => {
+  const grain = TimeGranularity.MONTH;
+  const customColumn: AdhocColumn = {
+    expressionType: 'SQL',
+    sqlExpression: 'year(created_at)',
+    label: 'created_year',
+  };
+  const query = buildQueryUncached({
+    ...basicFormData,
+    groupby: ['category', customColumn, 'EndDate', 'StartDate'],
+    metrics: ['count'],
+    time_grain_sqla: grain,
+    temporal_columns_lookup: { EndDate: true, StartDate: true },
+  }).queries[0];
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: grain,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'EndDate',
+      label: 'EndDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+    'category',
+    customColumn,
+    {
+      timeGrain: grain,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'StartDate',
+      label: 'StartDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+  ]);
+});
+
+test('applies dashboard grain override to every temporal dimension', () => {
+  const query = buildQueryUncached({
+    ...basicFormData,
+    groupby: ['StartDate', 'EndDate'],
+    metrics: ['count'],
+    time_grain_sqla: TimeGranularity.DAY,
+    extra_form_data: { time_grain_sqla: TimeGranularity.MONTH },
+    temporal_columns_lookup: { StartDate: true, EndDate: true },
+  }).queries[0];
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: TimeGranularity.MONTH,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'StartDate',
+      label: 'StartDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+    {
+      timeGrain: TimeGranularity.MONTH,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'EndDate',
+      label: 'EndDate',
       expressionType: 'SQL',
       isColumnReference: true,
     },
@@ -445,6 +553,7 @@ test.each([TimeGranularity.DAY, TimeGranularity.MONTH])(
         sqlExpression: 'metric_time',
         label: 'metric_time',
         expressionType: 'SQL',
+        isColumnReference: true,
       },
     ]);
   },
@@ -581,6 +690,7 @@ describe('plugin-chart-table', () => {
         sqlExpression: 'col1',
         label: 'col1',
         expressionType: 'SQL',
+        isColumnReference: true,
       });
     });
     test('should fallback to formData.time_grain_sqla if extra_form_data.time_grain_sqla is not set', () => {
@@ -597,6 +707,7 @@ describe('plugin-chart-table', () => {
         sqlExpression: 'col1',
         label: 'col1',
         expressionType: 'SQL',
+        isColumnReference: true,
       });
     });
     test('should retain percent-metric post-processing on the summary (show_totals) query', () => {
@@ -1141,3 +1252,134 @@ test.each(['csv', 'xlsx'])(
     expect(queries[0]).toMatchObject({ row_offset: 0, row_limit: 100 });
   },
 );
+
+const pagedPercentFormData = {
+  query_mode: QueryMode.Aggregate,
+  groupby: ['state'],
+  metrics: ['count'],
+  percent_metrics: ['sum__num'],
+  show_totals: true,
+  server_pagination: true,
+  server_page_length: 10,
+  row_limit: 100,
+};
+
+test('paged row-limit percentages request the totals of the row-limit window', () => {
+  const { queries } = buildQueryUncached(
+    { ...basicFormData, ...pagedPercentFormData } as TableChartFormData,
+    {
+      ownState: {
+        currentPage: 2,
+        pageSize: 10,
+        searchText: 'C',
+        searchColumn: 'state',
+      },
+    },
+  );
+
+  // [page, row count, window totals, summary row]
+  expect(queries).toHaveLength(4);
+  const [page, rowcount, window, summary] = queries;
+  expect(page).toMatchObject({ row_offset: 20, row_limit: 10 });
+  expect(page.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+    options: { window_row_limit: 100 },
+  });
+  expect(rowcount.is_rowcount).toBe(true);
+  expect(window).toMatchObject({
+    is_window_totals: true,
+    row_limit: 100,
+    row_offset: 0,
+    post_processing: [],
+  });
+  // The window is the rows being paged through: same grouping, filters
+  // (including the search) and ordering as the page.
+  expect(window.columns).toEqual(page.columns);
+  expect(window.filters).toEqual(page.filters);
+  expect(window.orderby).toEqual(page.orderby);
+  // Only the percent metrics are summed.
+  expect(window.metrics).toEqual(['sum__num']);
+  // The summary row keeps its own denominator.
+  expect(summary.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+  });
+  expect(
+    (summary.post_processing?.[0] as { options?: object })?.options,
+  ).not.toHaveProperty('window_row_limit');
+});
+
+test.each([
+  ['unpaged', { server_pagination: false }],
+  ['all records', { percent_metric_calculation: 'all_records' }],
+  ['csv download', { result_format: 'csv' }],
+  ['no percent metrics', { percent_metrics: [] }],
+])('%s requests no window totals', (_name, overrides) => {
+  const { queries } = buildQueryUncached({
+    ...basicFormData,
+    ...pagedPercentFormData,
+    ...overrides,
+  } as TableChartFormData);
+
+  expect(queries.some(query => query.is_window_totals)).toBe(false);
+  queries.forEach(query =>
+    (query.post_processing ?? []).forEach(rule =>
+      expect(
+        (rule as { options?: object } | undefined)?.options ?? {},
+      ).not.toHaveProperty('window_row_limit'),
+    ),
+  );
+});
+
+test.each([
+  ['a row limit of 0', { row_limit: 0 }],
+  ['no row limit', { row_limit: undefined }],
+])(
+  'with %s, the page still declares the window the server resolves',
+  (_name, overrides) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      ...pagedPercentFormData,
+      ...overrides,
+    } as TableChartFormData);
+
+    // [page, row count, window totals, summary row]
+    expect(queries).toHaveLength(4);
+    const [page, , window] = queries;
+    // 0 asks for the effective row limit; the server resolves it and sets
+    // the page's window to match, so shares are never of the page alone.
+    expect(page.post_processing?.[0]).toMatchObject({
+      operation: 'contribution',
+      options: { window_row_limit: 0 },
+    });
+    expect(window).toMatchObject({ is_window_totals: true, row_limit: 0 });
+  },
+);
+
+test('the window orders by an ad hoc display metric through its definition', () => {
+  const displayCount = {
+    expressionType: 'SQL' as const,
+    sqlExpression: 'COUNT(*)',
+    label: 'Display Count',
+  };
+  const { queries } = buildQueryUncached(
+    {
+      ...basicFormData,
+      ...pagedPercentFormData,
+      metrics: [displayCount],
+    } as TableChartFormData,
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 10,
+        sortBy: [{ key: 'Display Count', desc: true }],
+      },
+    },
+  );
+
+  const window = queries.find(query => query.is_window_totals);
+  expect(queries[0].orderby).toEqual([['Display Count', false]]);
+  // The window selects only the percent metric, so the sort carries the
+  // display metric's definition rather than a label it cannot resolve.
+  expect(window?.metrics).toEqual(['sum__num']);
+  expect(window?.orderby).toEqual([[displayCount, false]]);
+});

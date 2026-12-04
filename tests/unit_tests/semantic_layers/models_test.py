@@ -635,7 +635,7 @@ def test_semantic_view_get_extra_cache_keys(
     view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
     query: QueryObject = QueryObject(
         columns=["category"],
-        filters=[{"col": "category", "op": "IN", "val": ["a", "<NULL>"]}],
+        filters=[{"col": "category", "op": "NOT IN", "val": ["a"]}],
     )
     with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
         composed_key: str = query.cache_key(
@@ -643,10 +643,13 @@ def test_semantic_view_get_extra_cache_keys(
         )
         expected: list[Hashable] = [
             view.metadata_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
         ]
         if version is not None:
             expected.append(("semantic-result-version", "fixture", version))
+        assert composed_key != query.cache_key(
+            extra_cache_keys=[expected[0], "semantic-null-filters-v1", *expected[2:]]
+        )
         assert view.get_extra_cache_keys({}) == expected
         assert composed_key != query.cache_key(extra_cache_keys=expected[1:])
         assert composed_key != query.cache_key(
@@ -658,12 +661,51 @@ def test_semantic_view_get_extra_cache_keys(
                 extra_cache_keys=[("semantic-result-version", "fixture", version)]
             )
             assert composed_key != query.cache_key(
-                extra_cache_keys=["semantic-null-filters-v1"]
+                extra_cache_keys=["semantic-null-filters-v2"]
             )
         assert composed_key == query.cache_key(
             extra_cache_keys=view.get_extra_cache_keys({})
         )
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "marked"),
+    [
+        ({}, True),
+        ({"series_limit_metric": None}, True),
+        ({"series_limit_metric": "total_sales"}, False),
+        ({"series_limit": 0}, False),
+        ({"series_columns": []}, False),
+        ({"columns": []}, False),
+        ({"metrics": []}, False),
+    ],
+)
+def test_semantic_view_cache_keys_mark_default_series_rank(
+    overrides: dict[str, Any], marked: bool, explicit_model_namespace: None
+) -> None:
+    """
+    A series limit without a Sort by metric now ranks by the first metric, so its
+    chart-data cache entries must not be shared with results ranked by name.
+    """
+    from superset.superset_typing import QueryObjectDict
+
+    query_obj: dict[str, Any] = {
+        "metrics": ["total_sales"],
+        "columns": ["category"],
+        "series_columns": ["category"],
+        "series_limit": 5,
+        **overrides,
+    }
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = None
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        keys: list[Hashable] = view.get_extra_cache_keys(
+            cast(QueryObjectDict, query_obj)
+        )
+
+    assert ("semantic-series-rank-first-metric-v1" in keys) is marked
 
 
 def test_semantic_view_perm() -> None:
@@ -3003,7 +3045,7 @@ def test_result_generation_reads_class_without_provider_construction(
         assert view.result_cache_version == version
         expected: list[Hashable] = [
             view.metadata_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
         ]
         if version is not None:
             expected.append(("semantic-result-version", "fixture", version))
