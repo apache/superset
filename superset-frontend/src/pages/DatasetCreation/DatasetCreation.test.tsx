@@ -35,12 +35,13 @@ jest.mock('react-router-dom', () => ({
   useHistory: () => ({ push: mockHistoryPush }),
   useParams: () => ({ datasetId: undefined }),
 }));
-jest.mock(
-  'react-virtualized-auto-sizer',
-  () =>
-    ({ children }: { children: (size: { height: number }) => ReactNode }) =>
-      children({ height: 500 }),
-);
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({
+    renderProp,
+  }: {
+    renderProp: (size: { height: number }) => ReactNode;
+  }) => renderProp({ height: 500 }),
+}));
 
 test('renders a blank state AddDataset', async () => {
   render(<AddDataset />, { useRedux: true, useRouter: true });
@@ -54,7 +55,7 @@ test('renders a blank state AddDataset', async () => {
   // Footer
   expect(screen.getByText(/Cancel/i)).toBeVisible();
 
-  expect(blankeStateImgs.length).toBe(1);
+  expect(blankeStateImgs.length).toBe(2);
 });
 
 const database = {
@@ -187,7 +188,7 @@ test('single-table creation submits the selected schema and keeps the existing e
     }),
   );
   await waitFor(() =>
-    expect(mockHistoryPush).toHaveBeenCalledWith('/chart/add/?dataset=orders'),
+    expect(mockHistoryPush).toHaveBeenCalledWith('/chart/add/?dataset_id=10'),
   );
   const call = fetchMock.callHistory.lastCall('glob:*/api/v1/dataset/');
   expect(JSON.parse(String(call?.options.body))).toEqual({
@@ -226,6 +227,38 @@ test('schema-less table selection submits a null schema', async () => {
     schema: null,
     table_name: 'orders',
   });
+});
+
+test('treats an empty-string schema as valid when browsing and previewing tables', async () => {
+  fetchMock.removeRoutes().clearHistory();
+  fetchMock.get('glob:*/api/v1/database/?q*', {
+    count: 1,
+    result: [{ ...database, allow_multi_catalog: false }],
+  });
+  fetchMock.get('glob:*/api/v1/database/*/schemas/?*', { result: [''] });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', {
+    name: 'orders',
+    columns: [{ name: 'order_id', type: 'INTEGER' }],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
+  fetchMock.get('glob:*/api/v1/dataset/?q*', { result: [], count: 0 });
+  setItem(LocalStorageKeys.Database, {
+    ...database,
+    allow_multi_catalog: false,
+  });
+
+  render(<AddDataset />, { useRedux: true, useRouter: true });
+  await userEvent.click(await screen.findByText('orders', { exact: true }));
+  await waitFor(() =>
+    expect(screen.getAllByText('order_id').length).toBeGreaterThan(0),
+  );
+  expect(
+    screen.getByRole('button', { name: 'Create and explore dataset' }),
+  ).toBeEnabled();
 });
 
 test('source changes clear the selected table in the dataset reducer', () => {

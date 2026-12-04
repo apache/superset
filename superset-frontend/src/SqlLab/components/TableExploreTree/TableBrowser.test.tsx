@@ -20,6 +20,7 @@ import { useState, type ReactNode } from 'react';
 import fetchMock from 'fetch-mock';
 import { Tree } from 'react-arborist';
 import {
+  createStore,
   fireEvent,
   render,
   screen,
@@ -39,14 +40,20 @@ import {
   setItem,
 } from 'src/utils/localStorageHelpers';
 
-jest.mock(
-  'react-virtualized-auto-sizer',
-  () =>
-    ({ children }: { children: (size: { height: number }) => ReactNode }) =>
-      children({ height: 500 }),
-);
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({
+    renderProp,
+  }: {
+    renderProp: (size: { height: number }) => ReactNode;
+  }) => renderProp({ height: 500 }),
+}));
+
+let metadataColumns = [{ name: 'order_id', type: 'INTEGER' }];
+let metadataShouldFail = false;
 
 beforeEach(() => {
+  metadataColumns = [{ name: 'order_id', type: 'INTEGER' }];
+  metadataShouldFail = false;
   fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
     result: ['public', 'sales'],
   });
@@ -54,10 +61,14 @@ beforeEach(() => {
     result: [{ label: 'orders', value: 'orders', type: 'table' }],
     count: 1,
   });
-  fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', {
-    name: 'orders',
-    columns: [{ name: 'order_id', type: 'INTEGER' }],
-  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', () =>
+    metadataShouldFail
+      ? 500
+      : {
+          name: 'orders',
+          columns: metadataColumns,
+        },
+  );
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
 });
 afterEach(() => fetchMock.removeRoutes().clearHistory());
@@ -436,4 +447,30 @@ test('collapses the previously previewed table when selecting a different table'
   const ordersNodes = await screen.findAllByText('orders');
   await userEvent.click(ordersNodes[ordersNodes.length - 1]);
   await waitFor(() => expect(screen.getAllByText('order_id')).toHaveLength(1));
+});
+
+test('expands and selects tables when schema is an empty string', async () => {
+  fetchMock.removeRoutes().clearHistory();
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    result: [''],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', {
+    name: 'orders',
+    columns: [{ name: 'order_id', type: 'INTEGER' }],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
+  const onPreviewTable = jest.fn();
+  render(<TableBrowser dbId={1} schema="" onPreviewTable={onPreviewTable} />, {
+    useRedux: true,
+  });
+  await userEvent.click(await screen.findByText('orders'));
+  expect(onPreviewTable).toHaveBeenCalledWith({
+    schema: '',
+    table_name: 'orders',
+  });
+  expect(await screen.findByText('order_id')).toBeVisible();
 });

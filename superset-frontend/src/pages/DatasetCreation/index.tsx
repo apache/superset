@@ -91,17 +91,23 @@ export default function AddDataset() {
 
   const { datasetId: id } = useParams<{ datasetId: string }>();
   const editPageIsVisible = !Number.isNaN(parseInt(id, 10));
-  const handleTableSelection = useCallback((table: TableReference) => {
-    const schema = table.schema || null;
-    setDataset({
-      type: DatasetActionType.SelectSchema,
-      payload: { name: 'schema', value: schema },
-    });
-    setDataset({
-      type: DatasetActionType.SelectTable,
-      payload: { name: 'table_name', value: table.table_name },
-    });
-  }, []);
+  const handleTableSelection = useCallback(
+    (table: TableReference) => {
+      const schema =
+        dataset?.db?.supports_schemas === false
+          ? table.schema || null
+          : (table.schema ?? null);
+      setDataset({
+        type: DatasetActionType.SelectSchema,
+        payload: { name: 'schema', value: schema },
+      });
+      setDataset({
+        type: DatasetActionType.SelectTable,
+        payload: { name: 'table_name', value: table.table_name },
+      });
+    },
+    [dataset?.db?.supports_schemas],
+  );
 
   const HeaderComponent = () => (
     <Header setDataset={setDataset} title={dataset?.table_name} />

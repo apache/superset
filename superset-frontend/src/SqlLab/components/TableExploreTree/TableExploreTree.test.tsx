@@ -28,7 +28,7 @@ import {
 import reducerIndex from 'spec/helpers/reducerIndex';
 import userEvent from '@testing-library/user-event';
 import { api } from 'src/hooks/apiResources/queryApi';
-import { initialState, defaultQueryEditor } from 'src/SqlLab/fixtures';
+import { initialState, defaultQueryEditor, table } from 'src/SqlLab/fixtures';
 
 import { ViewLocations } from 'src/core/viewLocations';
 import {
