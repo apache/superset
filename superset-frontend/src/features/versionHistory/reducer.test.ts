@@ -61,6 +61,23 @@ test('opening the panel records the entity type', () => {
   );
   expect(state.isPanelOpen).toBe(true);
   expect(state.entityType).toBe('dashboard');
+  expect(state.focusCloseOnOpen).toBe(false);
+});
+
+test('only a menu open requests focus on the close button', () => {
+  const menuOpen = versionHistoryReducer(
+    initial,
+    openVersionHistoryPanel('chart', { focusCloseOnOpen: true }),
+  );
+  expect(menuOpen.focusCloseOnOpen).toBe(true);
+
+  const closed = versionHistoryReducer(menuOpen, closeVersionHistoryPanel());
+  expect(closed.focusCloseOnOpen).toBe(false);
+  const urlOpen = versionHistoryReducer(
+    closed,
+    openVersionHistoryPanel('chart'),
+  );
+  expect(urlOpen.focusCloseOnOpen).toBe(false);
 });
 
 test('closing the panel also exits any active preview', () => {

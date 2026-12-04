@@ -38,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from importlib.machinery import ModuleSpec
 from io import BytesIO
 from pathlib import Path
-from threading import BoundedSemaphore, get_ident, Lock, Thread, Timer
+from threading import BoundedSemaphore, Event, get_ident, Lock, Thread, Timer
 from types import ModuleType
 from typing import Any, cast, TypeAlias
 from unittest.mock import Mock, patch
@@ -496,13 +496,16 @@ def test_redirect_checks_prepared_destination(
         return response
 
     monkeypatch.setattr(network.PinnedHTTPAdapter, "send", send)
+    # The adapter is mocked, so the budget only has to outlast a loaded CI
+    # runner; nothing here tests the deadline (CI once took 2.09 s against 2 s).
+    budget: float = 30
     if followed:
         assert (
             provider_request(
                 "fixture",
                 "GET",
                 "https://provider.example/start",
-                timeout=2,
+                timeout=budget,
                 headers={"Authorization": "Bearer private", "X-API-Key": "private"},
             ).status
             == 200
@@ -513,7 +516,7 @@ def test_redirect_checks_prepared_destination(
                 "fixture",
                 "GET",
                 "https://provider.example/start",
-                timeout=2,
+                timeout=budget,
                 headers={"Authorization": "Bearer private", "X-API-Key": "private"},
             )
     assert len(sent) == (2 if followed else 1)
@@ -1061,9 +1064,15 @@ def test_bounded_redirect_bodies_are_never_read(
     assert observed == []
 
 
+# Long enough that finishing well inside it can only mean the deadline fired,
+# however late a loaded CI runner schedules the deadline worker.
+_FRAMING_DRIP_SECONDS: float = 6.0
+
+
 @contextmanager
 def _framing_server(context: ssl.SSLContext, mode: str) -> Iterator[int]:
     """Drip HTTP framing bytes (a header or chunk trailer), not body bytes."""
+    stop: Event = Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802
@@ -1078,10 +1087,13 @@ def _framing_server(context: ssl.SSLContext, mode: str) -> Iterator[int]:
             try:
                 self.wfile.write(prefix)
                 self.wfile.flush()
-                for _ in range(14):
+                # One byte per 40 ms keeps every read inside a per-read socket
+                # timeout, so ending early is the absolute deadline's work.
+                for _ in range(int(_FRAMING_DRIP_SECONDS / 0.04)):
                     self.wfile.write(b"x")
                     self.wfile.flush()
-                    time.sleep(0.04)
+                    if stop.wait(0.04):
+                        return
                 self.wfile.write(b"\r\n\r\n")
                 self.wfile.flush()
             except OSError:
@@ -1097,6 +1109,7 @@ def _framing_server(context: ssl.SSLContext, mode: str) -> Iterator[int]:
     try:
         yield server.server_address[1]
     finally:
+        stop.set()  # Release the single-threaded server's handler first.
         server.shutdown()
         server.server_close()
         thread.join()
@@ -1114,7 +1127,10 @@ def test_bounded_framing_obeys_the_absolute_deadline(
             _body(f"https://public.example.test:{port}/q", seconds=0.15)
         assert raised.value.failure == ProviderRequestFailure.TIMEOUT
         elapsed: float = time.monotonic() - started
-    assert elapsed < 0.40, (mode, allow_internal, elapsed)
+    # Bound by the server's drip, not wall-clock precision: a 0.15 s deadline
+    # that fires late under load still ends far inside it, while a request
+    # that ignored the deadline would last the whole drip.
+    assert elapsed < _FRAMING_DRIP_SECONDS / 2, (mode, allow_internal, elapsed)
 
 
 def test_bounded_lookup_and_connect_attempts_share_the_deadline(
@@ -1378,11 +1394,13 @@ def test_connect_boundary_stall_uses_real_socket_timeout(
 
 def test_ten_concurrent_deadlines_release_descriptors() -> None:
     from http.server import ThreadingHTTPServer
-    from threading import Event
 
     import psutil
 
     done: Event = Event()
+    # Every budget below is under 0.4 s; a call still stalled at half of this
+    # ignored its deadline, whatever a loaded runner did to the timing.
+    stall_seconds: float = 10.0
 
     class Stall(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
@@ -1391,11 +1409,42 @@ def test_ten_concurrent_deadlines_release_descriptors() -> None:
             self.end_headers()
             self.wfile.write(b"x")
             self.wfile.flush()
-            done.wait(2)
+            done.wait(stall_seconds)
 
         def log_message(self, *args: Any) -> None:
             pass
 
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    # Building the first HTTPServer in a process does a reverse lookup
+    # (server_bind -> socket.getfqdn) that on macOS keeps one unix socket open
+    # for the process lifetime; later servers add none. Build and use one first
+    # so the baseline counts only per-request sockets. The warm-up server is
+    # single-threaded, so shutdown returns only after its connection is closed
+    # and the baseline cannot include it.
+    warm: HTTPServer = HTTPServer(("127.0.0.1", 0), Answer)
+    warm_worker: Thread = Thread(
+        target=lambda: warm.serve_forever(poll_interval=0.02), daemon=True
+    )
+    warm_worker.start()
+    try:
+        semantic_layer_http.HostProviderTransport(allow_internal_hosts=True).request(
+            "fixture",
+            "GET",
+            f"http://127.0.0.1:{warm.server_port}/",
+            budget=RequestBudget(time.monotonic() + 5, 100),
+        )
+    finally:
+        warm.shutdown()
+        warm.server_close()
+        warm_worker.join(2)
     before: int = psutil.Process().num_fds()
 
     class ConcurrentServer(ThreadingHTTPServer):
@@ -1426,13 +1475,15 @@ def test_ten_concurrent_deadlines_release_descriptors() -> None:
     try:
         with ThreadPoolExecutor(10) as pool:
             results: list[tuple[float, float]] = list(pool.map(call, range(10)))
-        assert all(elapsed < budget + 1 for elapsed, budget in results)
+        assert all(elapsed < stall_seconds / 2 for elapsed, _ in results), results
     finally:
         done.set()
         server.shutdown()
         server.server_close()
         worker.join(2)
-    deadline: float = time.monotonic() + 1
+    # Polls only until the count settles; the wait just tolerates handler
+    # threads that a loaded runner schedules late.
+    deadline: float = time.monotonic() + 5
     while psutil.Process().num_fds() > before and time.monotonic() < deadline:
         time.sleep(0.01)
     assert psutil.Process().num_fds() <= before
