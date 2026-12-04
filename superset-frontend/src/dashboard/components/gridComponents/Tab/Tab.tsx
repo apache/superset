@@ -33,7 +33,7 @@ import { t } from '@apache-superset/core/translation';
 import { EditableTitle, EmptyState } from '@superset-ui/core/components';
 import { setEditMode, onRefresh } from 'src/dashboard/actions/dashboardState';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
-import isChartLoading from 'src/dashboard/util/charts/isChartLoading';
+import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
 import { Typography } from '@superset-ui/core/components/Typography';
@@ -203,9 +203,9 @@ const Tab = (props: TabProps): ReactElement => {
             }
             // Use lazy load flags to avoid updating global refresh time and filters
             setTimeout(() => {
-              const { charts } = store.getState();
+              const state = store.getState();
               const idleChartIds = chartIds.filter(
-                chartId => !isChartLoading(charts[chartId]),
+                chartId => !shouldAutoRefreshSkipChart(state, chartId),
               );
               if (idleChartIds.length === 0) {
                 return;

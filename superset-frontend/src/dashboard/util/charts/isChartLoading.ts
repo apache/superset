@@ -21,12 +21,48 @@ export interface ChartLoadTimestamps {
   chartUpdateEndTime?: number | null;
 }
 
+export interface AutoRefreshSkipState {
+  charts: Record<string, ChartLoadTimestamps | undefined>;
+  dashboardInfo: {
+    common?: { conf?: { SUPERSET_WEBSERVER_TIMEOUT?: unknown } };
+  };
+  dashboardState?: { refreshFrequency?: number };
+}
+
 /**
  * True while a chart-data request for the chart is open: it has started and
- * has not yet succeeded, failed, timed out or been stopped.
+ * has not yet succeeded, failed, timed out or been stopped. With
+ * `maxLoadingMs`, a request open for longer than that no longer counts.
  */
-export default function isChartLoading(chart?: ChartLoadTimestamps): boolean {
+export default function isChartLoading(
+  chart?: ChartLoadTimestamps,
+  maxLoadingMs = Infinity,
+): boolean {
   const start = chart?.chartUpdateStartTime ?? 0;
   const end = chart?.chartUpdateEndTime ?? 0;
-  return start > end;
+  return start > end && Date.now() - start <= maxLoadingMs;
+}
+
+/**
+ * How long an automatic refresh leaves a loading chart alone: the larger of
+ * the request timeout and the refresh interval. A chart loading for longer is
+ * treated as stuck (for example a lost async-query result) and is queried again.
+ */
+export function getAutoRefreshSkipCapMs(state: AutoRefreshSkipState): number {
+  const timeout =
+    Number(state.dashboardInfo.common?.conf?.SUPERSET_WEBSERVER_TIMEOUT) || 0;
+  const refreshFrequency = Number(state.dashboardState?.refreshFrequency) || 0;
+  const capMs = Math.max(timeout, refreshFrequency) * 1000;
+  return capMs > 0 ? capMs : Infinity;
+}
+
+/**
+ * True when an automatic refresh should leave the chart out because its
+ * current request is still open and has not passed the skip cap.
+ */
+export function shouldAutoRefreshSkipChart(
+  state: AutoRefreshSkipState,
+  chartId: number,
+): boolean {
+  return isChartLoading(state.charts[chartId], getAutoRefreshSkipCapMs(state));
 }

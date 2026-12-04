@@ -28,7 +28,10 @@ import { useRealTimeDashboard } from 'src/dashboard/hooks/useRealTimeDashboard';
 import { useAutoRefreshContext } from 'src/dashboard/contexts/AutoRefreshContext';
 import { AutoRefreshStatus } from 'src/dashboard/types/autoRefresh';
 import { RootState } from 'src/dashboard/types';
-import isChartLoading from 'src/dashboard/util/charts/isChartLoading';
+import {
+  type AutoRefreshSkipState,
+  shouldAutoRefreshSkipChart,
+} from 'src/dashboard/util/charts/isChartLoading';
 
 // Fallback applied only when the backend does not provide the manual stagger
 // value at all (e.g. an older backend that predates the config key, or it is
@@ -43,7 +46,7 @@ type RefreshLogEventPayload = {
 
 type ChartCollection = Record<number, ChartState> & Record<string, ChartState>;
 
-type AutoRefreshStoreState = {
+type AutoRefreshStoreState = AutoRefreshSkipState & {
   charts: ChartCollection;
 };
 
@@ -124,11 +127,11 @@ export const useHeaderAutoRefresh = ({
   const isPeriodicRefreshStoppedRef = useRef(true);
 
   const getAutoRefreshCharts = useCallback(() => {
-    const { charts } = store.getState();
+    const state = store.getState();
     return chartIds.filter(
       chartId =>
         timedRefreshImmuneSlices.indexOf(chartId) === -1 &&
-        !isChartLoading(charts[chartId]),
+        !shouldAutoRefreshSkipChart(state, chartId),
     );
   }, [chartIds, store, timedRefreshImmuneSlices]);
 

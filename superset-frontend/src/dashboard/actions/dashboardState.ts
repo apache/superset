@@ -56,7 +56,7 @@ import {
 } from 'src/components/MessageToasts/actions';
 import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilterValues';
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
-import isChartLoading from 'src/dashboard/util/charts/isChartLoading';
+import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
@@ -843,7 +843,7 @@ export function fetchCharts(
 ): (dispatch: AppDispatch, getState: GetState) => Promise<void> {
   return (dispatch: AppDispatch, getState: GetState) => {
     const refresh = (chartKey: number): Promise<unknown> =>
-      skipLoadingCharts && isChartLoading(getState().charts[chartKey])
+      skipLoadingCharts && shouldAutoRefreshSkipChart(getState(), chartKey)
         ? Promise.resolve()
         : Promise.resolve(dispatch(refreshChart(chartKey, force, dashboardId)));
 

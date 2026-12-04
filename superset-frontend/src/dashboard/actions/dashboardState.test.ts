@@ -916,7 +916,39 @@ test('fetchCharts skips a chart that starts loading before its staggered refresh
   expect(refreshChart).toHaveBeenCalledTimes(1);
   expect((refreshChart as jest.Mock).mock.calls[0][0]).toBe(1);
 
-  charts[2] = { chartUpdateStartTime: 3, chartUpdateEndTime: null };
+  charts[2] = { chartUpdateStartTime: Date.now(), chartUpdateEndTime: null };
+  jest.runAllTimers();
+  await promise;
+  jest.useRealTimers();
+
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+});
+
+test('fetchCharts refreshes a chart that has been loading for longer than the skip cap when skipLoadingCharts is set', async () => {
+  jest.useFakeTimers();
+  (refreshChart as jest.Mock).mockClear();
+  const { getState } = setup({
+    charts: {
+      1: { chartUpdateStartTime: Date.now() - 61000, chartUpdateEndTime: null },
+      2: { chartUpdateStartTime: Date.now() - 30000, chartUpdateEndTime: null },
+    },
+    dashboardInfo: {
+      metadata: { stagger_time: 2000, stagger_refresh: true },
+      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+    },
+  });
+  const dispatch = (action: unknown): unknown => {
+    if (typeof action === 'function') {
+      return (action as Function)(dispatch, getState);
+    }
+    return action;
+  };
+  const promise = fetchCharts([1, 2], true, 2000, 10, true)(dispatch, getState);
+
+  jest.advanceTimersByTime(0);
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect((refreshChart as jest.Mock).mock.calls[0][0]).toBe(1);
+
   jest.runAllTimers();
   await promise;
   jest.useRealTimers();

@@ -232,7 +232,7 @@ type SetLoadingAction = { type: 'SET_LOADING'; chartIds: number[] };
 
 const chartWithQuery = (chartId: number, loading: boolean) => ({
   latestQueryFormData: { datasource: `${chartId}__table` },
-  chartUpdateStartTime: loading ? 2 : 1,
+  chartUpdateStartTime: loading ? Date.now() : 1,
   chartUpdateEndTime: loading ? null : 2,
 });
 
@@ -304,6 +304,49 @@ test('a periodic tick skips a chart that is still loading and refreshes the othe
     LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
     { interval: 10000, chartCount: 1 },
   );
+});
+
+test('a periodic tick refreshes a chart that has been loading for longer than the skip cap', async () => {
+  jest.useFakeTimers();
+  const store = createStore(() => ({
+    charts: {
+      1: {
+        latestQueryFormData: { datasource: '1__table' },
+        chartUpdateStartTime: Date.now() - 61000,
+        chartUpdateEndTime: null,
+      },
+      2: {
+        latestQueryFormData: { datasource: '2__table' },
+        chartUpdateStartTime: Date.now(),
+        chartUpdateEndTime: null,
+      },
+    },
+    dashboardInfo: { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } } },
+    dashboardState: { refreshFrequency: 10 },
+  }));
+  const onRefresh = jest.fn().mockResolvedValue(undefined);
+  renderHook(
+    () =>
+      useHeaderAutoRefresh({
+        chartIds: [1, 2],
+        dashboardId: 100,
+        refreshFrequency: 10,
+        timedRefreshImmuneSlices: [],
+        isLoading: true,
+        onRefresh,
+        setRefreshFrequency: jest.fn(),
+        logEvent: jest.fn(),
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <Provider store={store}>{children}</Provider>
+      ),
+    },
+  );
+
+  await advance(10000);
+
+  expect(refreshedChartIds(onRefresh)).toEqual([[1]]);
 });
 
 test('a periodic tick asks onRefresh to skip charts that start loading during the stagger', async () => {
