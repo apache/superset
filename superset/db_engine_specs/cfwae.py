@@ -23,6 +23,7 @@ from typing import Any, TYPE_CHECKING
 
 from flask_babel import gettext as _
 from sqlalchemy import types
+from sqlalchemy.sql.compiler import IdentifierPreparer
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
@@ -83,7 +84,10 @@ class CloudflareWorkersAnalyticsEngineSpec(BaseEngineSpec):
     @staticmethod
     def _mutate_label(label: str) -> str:
         """Use a stable SQL alias for display labels WAE cannot quote."""
-        if re.fullmatch(r"[A-Za-z0-9_-]+", label):
+        if (
+            re.fullmatch(r"[a-z_][a-z0-9_]*", label)
+            and label not in IdentifierPreparer.reserved_words
+        ):
             return label
         return f"_{hash_from_str(label)}"
 
