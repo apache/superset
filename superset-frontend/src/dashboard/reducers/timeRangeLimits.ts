@@ -98,8 +98,11 @@ export type TimeRangeLimitsState = {
   failedBefore: boolean;
   /** Counts the dashboard state hydrations: a load, or Try again on a link. */
   hydrations?: number;
-  /** The last hydration took its filter state from a link. */
-  filtersFromLink?: boolean;
+  /**
+   * The Time Range filters the last hydration's link set away from their
+   * default, with the value it set.
+   */
+  linkTimeFilters?: Record<string, string>;
 };
 
 const startUserApply = (state: TimeRangeLimitsState): TimeRangeLimitsState =>
@@ -126,7 +129,7 @@ export default function timeRangeLimitsReducer(
       }
     | {
         type: typeof HYDRATE_DASHBOARD;
-        data?: { filtersFromLink?: boolean };
+        data?: { linkTimeFilters?: Record<string, string> };
       }
     | {
         type:
@@ -173,7 +176,7 @@ export default function timeRangeLimitsReducer(
         : {
             ...state,
             hydrations: (state.hydrations ?? 0) + 1,
-            filtersFromLink: !!action.data?.filtersFromLink,
+            linkTimeFilters: action.data?.linkTimeFilters ?? {},
           };
     case ON_REFRESH:
     case SET_ACTIVE_TAB:
@@ -188,7 +191,7 @@ export default function timeRangeLimitsReducer(
             dashboardId: action.dashboardId,
             request: action.request,
             hydrations: state.hydrations,
-            filtersFromLink: state.filtersFromLink,
+            linkTimeFilters: state.linkTimeFilters,
           };
     case TIME_RANGE_LIMITS_LOADED:
       return action.request === state.request

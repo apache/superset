@@ -726,7 +726,6 @@ test('does not overwrite filterState when modern native_filters URL format is us
           },
         }),
       }),
-      fromLink: true,
     }),
   );
 
@@ -921,7 +920,7 @@ test('applies the saved filter state when the request resolves', async () => {
 
   await waitFor(() => {
     expect(hydrateDashboard).toHaveBeenCalledWith(
-      expect.objectContaining({ dataMask: savedMask, fromLink: true }),
+      expect.objectContaining({ dataMask: savedMask }),
     );
   });
   expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
@@ -1035,7 +1034,6 @@ test('applies a permalink state when the request resolves', async () => {
     expect(hydrateDashboard).toHaveBeenCalledWith(
       expect.objectContaining({
         dataMask: { 'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1' } },
-        fromLink: true,
       }),
     );
   });
@@ -1050,7 +1048,7 @@ test('shows the banner and hydrates with defaults when a permalink request fails
     SHARED_STATE_MAX_ATTEMPTS,
   );
   expect(hydrateDashboard).toHaveBeenCalledWith(
-    expect.objectContaining({ dataMask: {}, fromLink: false }),
+    expect.objectContaining({ dataMask: {} }),
   );
 });
 
@@ -1155,7 +1153,6 @@ test('Try again on a permalink restores tabs, chart states and anchor like the f
         dataMask: state.dataMask,
         activeTabs: state.activeTabs,
         chartStates: state.chartStates,
-        fromLink: true,
       }),
     );
   });
@@ -1336,11 +1333,14 @@ const savedFilterValue = () => {
   return raw ? JSON.parse(raw).dataMask : null;
 };
 
-const renderPersistingDashboard = ({ guest = false } = {}) => {
+const renderPersistingDashboard = ({
+  guest = false,
+  filters = [countryFilterConfig] as object[],
+} = {}) => {
   mockUseDashboard.mockReturnValue({
     result: {
       ...mockDashboard,
-      metadata: { native_filter_configuration: [countryFilterConfig] },
+      metadata: { native_filter_configuration: filters },
     },
     error: null,
   });
@@ -1389,9 +1389,6 @@ test("restores the viewer's saved filter selections when the URL has no filter s
   expect(hydratedDataMask()).toEqual({
     [savedCountryMask.id]: savedCountryMask,
   });
-  expect((hydrateDashboard as jest.Mock).mock.calls.at(-1)[0].fromLink).toBe(
-    false,
-  );
 });
 
 test('does not restore saved selections for a guest without a user id', async () => {
@@ -1517,4 +1514,103 @@ test('a version preview never saves its filters, even after it closes', async ()
       value: ['US'],
     });
   });
+});
+
+const timeFilterConfig = {
+  id: 'NATIVE_FILTER-time',
+  type: 'NATIVE_FILTER',
+  name: 'Time range',
+  filterType: 'filter_time',
+  targets: [{}],
+  defaultDataMask: {
+    filterState: { value: 'Last year' },
+    extraFormData: { time_range: 'Last year' },
+  },
+};
+const timeMask = (value: string) => ({
+  id: timeFilterConfig.id,
+  filterState: { value },
+  extraFormData: { time_range: value },
+});
+const hydratedLinkTimeFilters = () =>
+  (hydrateDashboard as jest.Mock).mock.calls.at(-1)[0].linkTimeFilters;
+const withTimeFilter = { filters: [timeFilterConfig, countryFilterConfig] };
+const withUrlParam = (name: string, value: unknown) =>
+  mockGetUrlParam.mockImplementation((param: { name: string }) =>
+    param.name === name ? value : null,
+  );
+
+test("the app's own filter key holding the Time Range filter's default names no link", async () => {
+  mockFetchFilterValue.mockResolvedValue({
+    [timeFilterConfig.id]: timeMask('Last year'),
+    [liveCountryMask.id]: liveCountryMask,
+  });
+  withUrlParam('native_filters_key', 'abc123');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
+
+test.each([
+  ['native_filters_key', 'abc123'],
+  ['permalink_key', 'perma'],
+])(
+  'a %s that sets the Time Range filter away from its default names it',
+  async (name, key) => {
+    const linkMask = { [timeFilterConfig.id]: timeMask('Last week') };
+    mockFetchFilterValue.mockResolvedValue(linkMask);
+    mockFetchPermalinkValue.mockResolvedValue({
+      state: { dataMask: linkMask },
+    });
+    withUrlParam(name, key);
+    renderPersistingDashboard(withTimeFilter);
+
+    await waitForHydration();
+    expect(hydratedLinkTimeFilters()).toEqual({
+      [timeFilterConfig.id]: 'Last week',
+    });
+  },
+);
+
+test('URL native_filters that set the Time Range filter name it', async () => {
+  withUrlParam('native_filters', {
+    [timeFilterConfig.id]: timeMask('Last week'),
+  });
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedLinkTimeFilters()).toEqual({
+    [timeFilterConfig.id]: 'Last week',
+  });
+});
+
+test('a Rison link that sets only another filter names no Time Range filter', async () => {
+  window.history.replaceState({}, '', '/?f=(country:US)');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedDataMask()[liveCountryMask.id]).toBeDefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
+
+test('a failed link names no Time Range filter; Try again names the one it sets', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue({
+      state: { dataMask: { [timeFilterConfig.id]: timeMask('Last week') } },
+    });
+  withUrlParam('permalink_key', 'perma');
+  renderPersistingDashboard(withTimeFilter);
+
+  await screen.findByText(FAILED_BANNER);
+  expect(hydratedLinkTimeFilters()).toEqual({});
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect(hydratedLinkTimeFilters()).toEqual({
+      [timeFilterConfig.id]: 'Last week',
+    }),
+  );
 });

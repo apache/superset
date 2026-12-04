@@ -243,6 +243,7 @@ function limitsDashboardState({
   global = NO_RULES,
   datasets = [],
   fromLink = false,
+  linkTimeFilters = fromLink ? { [TIME_FILTER]: value || 'No filter' } : {},
 }: {
   value?: string;
   status?: string;
@@ -251,6 +252,7 @@ function limitsDashboardState({
   global?: Record<string, unknown>;
   datasets?: Record<string, unknown>[];
   fromLink?: boolean;
+  linkTimeFilters?: Record<string, string>;
 } = {}) {
   return {
     ...mockState,
@@ -289,7 +291,7 @@ function limitsDashboardState({
             }
           : null,
       charts: holds,
-      filtersFromLink: fromLink,
+      linkTimeFilters,
     },
   };
 }
@@ -1162,6 +1164,23 @@ test('a page opened from a link names the link; once the viewer changes the valu
   expect(screen.queryByText(/This link opened/)).not.toBeInTheDocument();
 });
 
+test.each([
+  ['a link that set only another filter', { 'NATIVE_FILTER-country': 'US' }],
+  [
+    'a link that set the filter to another value',
+    { [TIME_FILTER]: 'Last week' },
+  ],
+])(
+  'a saved default after %s gets the neutral sentence',
+  async (_, linkTimeFilters) => {
+    prepareLimits();
+    renderLimitsDashboard(limitsDashboardState({ linkTimeFilters }));
+
+    expect(await screen.findByText(ALERT_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText(/This link opened/)).not.toBeInTheDocument();
+  },
+);
+
 test("a server rejection after the user's Apply filters moves focus once to the filter", async () => {
   prepareLimits();
   const title = addFilterTitle();
@@ -1590,7 +1609,7 @@ function hydrateSavedState(
         sliceEntities: state.sliceEntities,
         charts: state.charts,
         dataMask: {},
-        filtersFromLink: true,
+        linkTimeFilters: { [TIME_FILTER]: value },
       },
     });
     store.dispatch(

@@ -81,7 +81,7 @@ const hydrate = (
     user?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     charts?: unknown[];
-    fromLink?: boolean;
+    linkTimeFilters?: Record<string, string>;
   } = {},
 ) => {
   const dispatch = jest.fn((action: unknown) => action);
@@ -99,13 +99,13 @@ const hydrate = (
       dataMask: {},
       activeTabs: overrides.activeTabs ?? null,
       chartStates: null,
-      fromLink: overrides.fromLink,
+      linkTimeFilters: overrides.linkTimeFilters,
     } as any) as any
   )(dispatch, getState);
   return action;
 };
 
-test('the action says whether the filter state came from a link', () => {
+test('the action carries the Time Range filters a link set', () => {
   const positionData = {
     [DASHBOARD_ROOT_ID]: layoutItem(
       DASHBOARD_ROOT_ID,
@@ -117,10 +117,11 @@ test('the action says whether the filter state came from a link', () => {
     'TAB-1': layoutItem('TAB-1', TAB_TYPE, [], [DASHBOARD_ROOT_ID, 'TABS-1']),
   };
 
-  expect(hydrate(positionData).data.filtersFromLink).toBe(false);
-  expect(hydrate(positionData, { fromLink: true }).data.filtersFromLink).toBe(
-    true,
-  );
+  const linkTimeFilters = { 'NATIVE_FILTER-time': 'Last week' };
+  expect(hydrate(positionData).data.linkTimeFilters).toEqual({});
+  expect(
+    hydrate(positionData, { linkTimeFilters }).data.linkTimeFilters,
+  ).toEqual(linkTimeFilters);
 });
 
 test('seeds the default (first) tab path for a flat ROOT → TABS → TAB layout', () => {

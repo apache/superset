@@ -217,22 +217,23 @@ test('each dashboard state hydration is counted, also across a load of another d
   ).toBe(2);
 });
 
-test('each hydration records whether its filter state came from a link, kept across a load of another dashboard', () => {
+test('each hydration records the Time Range filters its link set, kept across a load of another dashboard', () => {
+  const linkTimeFilters = { 'NATIVE_FILTER-time': 'Last week' };
   const fromLink = reducer(loaded, {
     type: HYDRATE_DASHBOARD,
-    data: { filtersFromLink: true },
+    data: { linkTimeFilters },
   });
-  expect(fromLink.filtersFromLink).toBe(true);
+  expect(fromLink.linkTimeFilters).toEqual(linkTimeFilters);
   expect(
     reducer(fromLink, {
       type: TIME_RANGE_LIMITS_LOADING,
       dashboardId: 2,
       request: 3,
-    }).filtersFromLink,
-  ).toBe(true);
-  expect(reducer(fromLink, { type: HYDRATE_DASHBOARD }).filtersFromLink).toBe(
-    false,
-  );
+    }).linkTimeFilters,
+  ).toEqual(linkTimeFilters);
+  expect(
+    reducer(fromLink, { type: HYDRATE_DASHBOARD }).linkTimeFilters,
+  ).toEqual({});
 });
 
 test('hydration with limits off preserves the slice identity', () => {

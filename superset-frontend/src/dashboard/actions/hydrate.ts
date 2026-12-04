@@ -112,10 +112,10 @@ interface HydrateDashboardParams {
    */
   editMode?: boolean;
   /**
-   * The filters hold state a link carried: a permalink, a filter key or
-   * filters in the URL.
+   * The Time Range filters a link (a permalink, a filter key or filters in
+   * the URL) set away from their default, with the value it set.
    */
-  fromLink?: boolean;
+  linkTimeFilters?: Record<string, string>;
 }
 
 export const hydrateDashboard =
@@ -127,7 +127,7 @@ export const hydrateDashboard =
     activeTabs,
     chartStates,
     editMode: editModeOverride,
-    fromLink = false,
+    linkTimeFilters = {},
   }: HydrateDashboardParams) =>
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
     const { user, common, dashboardState } = getState();
@@ -443,7 +443,7 @@ export const hydrateDashboard =
           chartStates: chartStates || dashboardState?.chartStates || {},
         },
         dashboardLayout,
-        filtersFromLink: fromLink,
+        linkTimeFilters,
       },
     });
   };

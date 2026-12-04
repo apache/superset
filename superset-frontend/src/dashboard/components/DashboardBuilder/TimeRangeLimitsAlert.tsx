@@ -76,6 +76,7 @@ type Problem =
 type UseLast = { value: string; label: string };
 
 const HELD: ChartHold['status'][] = ['invalid', 'unbounded', 'rejected'];
+const NO_LINK_FILTERS: Record<string, string> = {};
 const FOCUS_TRIES = 50;
 
 export const LIMITS_FAILED_TEXT_ID = 'time-range-limits-failed-text';
@@ -333,8 +334,9 @@ export default function TimeRangeLimitsAlert({
   const hydrations = useSelector<RootState, number>(
     state => state.timeRangeLimits.hydrations ?? 0,
   );
-  const filtersFromLink = useSelector<RootState, boolean>(
-    state => !!state.timeRangeLimits.filtersFromLink,
+  const linkTimeFilters = useSelector<RootState, Record<string, string>>(
+    state => state.timeRangeLimits.linkTimeFilters ?? NO_LINK_FILTERS,
+    isEqual,
   );
   const loaded = useRef<{
     hydrations: number;
@@ -360,7 +362,7 @@ export default function TimeRangeLimitsAlert({
           return [];
         }
         const kept = !!loaded.current.filters[filter.id]?.kept;
-        const fromLink = filtersFromLink && kept;
+        const fromLink = kept && linkTimeFilters[filter.id] === filter.value;
         const message =
           (kept ? checkMessage(check, fromLink) : undefined) ??
           (serverMarks[filter.id]
@@ -368,7 +370,7 @@ export default function TimeRangeLimitsAlert({
             : undefined);
         return message ? [{ ...filter, check, message }] : [];
       }),
-    [checks, filterLimits, hydrations, serverMarks, filtersFromLink],
+    [checks, filterLimits, hydrations, serverMarks, linkTimeFilters],
   );
 
   const filterChecksPending = filterLimits.some(
