@@ -20,9 +20,9 @@ import {
   fireEvent,
   render,
   screen,
+  userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
-import userEvent from '@testing-library/user-event';
 import TagModal from 'src/features/tags/TagModal';
 import fetchMock from 'fetch-mock';
 import rison from 'rison';
