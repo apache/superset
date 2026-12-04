@@ -223,6 +223,38 @@ test('suppresses the loading spinner for a chart included in the in-flight auto-
   expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(true);
 });
 
+test('names the chart wrapper with its description and a figure role', () => {
+  const { container } = setup(
+    {},
+    {
+      sliceEntities: {
+        ...sliceEntities,
+        slices: {
+          [queryId]: {
+            ...sliceEntities.slices[queryId],
+            description: 'Catalogue indicator: notifiable-cases.',
+            viz_type: VizType.Table,
+          },
+        },
+      },
+    },
+  );
+  const wrapper = container.querySelector('.dashboard-chart');
+  expect(wrapper).toHaveAttribute('role', 'figure');
+  expect(wrapper).toHaveAttribute(
+    'aria-label',
+    'Catalogue indicator: notifiable-cases.',
+  );
+});
+
+test('leaves the chart wrapper without a role or aria-label when there is no description', () => {
+  const { container } = setup();
+  const wrapper = container.querySelector('.dashboard-chart');
+  expect(wrapper).toBeInTheDocument();
+  expect(wrapper).not.toHaveAttribute('role');
+  expect(wrapper).not.toHaveAttribute('aria-label');
+});
+
 test('should render a SliceHeader', () => {
   const { getByTestId, container } = setup();
   expect(getByTestId('slice-header')).toBeInTheDocument();
