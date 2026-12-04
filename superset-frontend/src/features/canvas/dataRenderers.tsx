@@ -94,8 +94,9 @@ export function MetricTileRenderer(widget: Props) {
   const value = typeof raw === 'number' ? raw : null;
   const decimals = typeof props?.decimals === 'number' ? props.decimals : 0;
   const { short, full } = formatMetric(value, decimals);
-  const prefix = text(props?.prefix);
-  const suffix = text(props?.suffix);
+  // Nothing to prefix or suffix when there is no value: `$--%` reads wrong.
+  const prefix = value === null ? '' : text(props?.prefix);
+  const suffix = value === null ? '' : text(props?.suffix);
   // The card's title is the label; only an untitled tile names it here.
   const label = title ? '' : text(props?.label) || column;
   return (

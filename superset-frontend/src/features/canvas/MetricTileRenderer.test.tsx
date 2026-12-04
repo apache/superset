@@ -83,6 +83,18 @@ test('a null metric shows a dash', () => {
   expect(screen.getByText(NO_VALUE)).toBeInTheDocument();
 });
 
+test('a null metric shows its dash bare, without prefix or suffix', () => {
+  mockRows.rows = [{ revenue: null }];
+  render(
+    <MetricTileRenderer {...tile({ prefix: '$', suffix: '%' }, 'Revenue')} />,
+    { useRedux: true },
+  );
+
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent(
+    new RegExp(`^${NO_VALUE}$`),
+  );
+});
+
 test('a loading tile shows a placeholder', () => {
   mockRows.loading = true;
   render(<MetricTileRenderer {...tile({}, 'Revenue')} />, { useRedux: true });

@@ -16,5 +16,4 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-export { Skeleton, type SkeletonProps } from 'antd';
 export { Statistic, type StatisticProps } from 'antd';

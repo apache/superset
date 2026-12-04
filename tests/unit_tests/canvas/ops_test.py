@@ -31,7 +31,7 @@ from superset.canvas.definition.ops import (
     SETTINGS_ID,
     Touch,
 )
-from superset.canvas.definition.schemas import empty_definition
+from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import DefinitionValidationError
 from tests.unit_tests.canvas.fixtures import (
     canvas_widget_types,
@@ -664,6 +664,62 @@ def test_a_container_grows_to_fit_a_child_pushed_down() -> None:
     assert result["nodes"]["a"]["layout"]["row"] == 5
     assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 8
     assert result["nodes"]["below"]["layout"]["row"] == 9
+
+
+def test_a_container_shrinks_when_its_bottom_child_is_removed() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-3",
+            id="below",
+            layout={"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band where b was: the group closes around a, and what sat
+    # below the group moves up with it.
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 5
+
+
+def test_a_container_shrinks_when_a_child_is_moved_out_of_it() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "move", "id": "b", "parent": ROOT_ID})
+
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
 
 
 def test_a_container_keeps_a_height_its_children_fit_in() -> None:
@@ -1339,12 +1395,23 @@ def test_tidy_evens_out_rows_and_closes_gaps_in_one_step() -> None:
         "n3": (1, 6, 2),
     }
     assert [entry.op for entry in applied] == [{"op": "tidy"}]
-    assert {touch.node_id for touch in applied[0].touched} == {
-        "n0",
-        "n1",
-        "n2",
-        "n3",
-    }
+    # Layout help, like compaction: nothing is touched, so nothing is strict.
+    assert applied[0].touched == []
+
+
+def test_tidy_keeps_a_child_whose_width_predates_a_raised_minimum() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", layout=_layout(7, 1, 6, 4)),
+    )
+    rules = changed_rules("chart", min_col_span=8)
+
+    result, _ = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {"n0": (1, 1, 4), "n1": (7, 1, 4)}
+    assert result["nodes"]["n0"]["layout"]["colSpan"] == 6
 
 
 def test_tidy_reaches_every_grid_or_only_the_one_named() -> None:

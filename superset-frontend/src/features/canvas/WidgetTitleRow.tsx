@@ -120,6 +120,7 @@ const DOT_COLOR: Record<DraftChange['kind'], (theme: SupersetTheme) => string> =
     new: theme => theme.colorSuccess,
     edited: theme => theme.colorInfo,
     moved: theme => theme.colorWarning,
+    // An antd preset, resolved through the theme's palette like the tag's.
     resized: () => 'purple',
     removed: theme => theme.colorError,
   };

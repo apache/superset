@@ -1132,6 +1132,21 @@ test('a canvas whose every widget is new marks none of them', () => {
   expect(container.querySelector('[data-change]')).toBeNull();
 });
 
+test('a saved canvas whose widgets were all replaced marks the new ones', () => {
+  renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    marked(
+      ...result.definition.root.children.map(
+        nodeId => ({ kind: 'new', nodeId, by: 'ai' }) as DraftChange,
+      ),
+      { kind: 'removed', nodeId: 'old', by: 'ai' },
+    ),
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark').length).toBeGreaterThan(0);
+});
+
 test('leaf widgets sit on a card, containers do not', () => {
   const { container } = renderGrid();
 

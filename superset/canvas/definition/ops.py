@@ -326,6 +326,8 @@ class _Applier:
         # in ``tidy`` have their rows evened out first.
         self.compact: set[str] = set()
         self.tidy: set[str] = set()
+        # Containers a write took content out of, shrunk back to what is left.
+        self.shrink: set[str] = set()
 
     def is_container(self, node_id: str) -> bool:
         # Placements that no longer resolve keep their stored children but
@@ -410,7 +412,9 @@ class _Applier:
         node = self.node(op.id)
         parent_id = self.parent_of(op.id)
         layout = self.grid_layout(op.id, parent_id, op.layout)
-        # Logged as asked: replaying it drops it into the same row again.
+        # Logged as asked: replaying it drops it into the same row again, and
+        # the change list reads it as a move. The row's height is layout help,
+        # like compaction, not a resize anyone asked for.
         node["layout"] = self.into_row(op.id, parent_id, node.get("layout"), layout)
         self.bring_forward(op.id, node["layout"])
         self.compact.add(parent_id)
@@ -509,6 +513,7 @@ class _Applier:
         parent_id = self.parent_of(op.id)
         self._siblings(parent_id).remove(op.id)
         self.compact.add(parent_id)
+        self.shrink.add(parent_id)
         removed = self.subtree(op.id)
         for node_id in removed:
             del self.nodes[node_id]
@@ -651,14 +656,10 @@ class _Applier:
             grids = [op.parent]
         self.compact.update(grids)
         self.tidy.update(grids)
-        return AppliedOperation(
-            logged,
-            [
-                Touch(child, FieldGroup.LAYOUT)
-                for grid in grids
-                for child in self._siblings(grid)
-            ],
-        )
+        # Touches nothing: like compaction, a tidy is layout help, so a child
+        # whose stored size predates a since-raised minimum is kept as stored
+        # rather than failing the whole tidy.
+        return AppliedOperation(logged, [])
 
     def grid_columns(self, parent_id: str) -> int | None:
         """Columns of ``parent_id``'s grid, or ``None`` if it isn't a grid."""
@@ -810,6 +811,8 @@ class _Applier:
         self._siblings(old_parent).remove(op.id)
         self.insert(new_children, op.id, op.index)
         self.compact.update({old_parent, op.parent})
+        if op.parent != old_parent:
+            self.shrink.add(old_parent)
         if op.layout is not None:
             layout = self.grid_layout(op.id, op.parent, op.layout)
             node["layout"] = self.into_row(
@@ -874,6 +877,7 @@ def apply_operations(
             props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
             compact=applier.compact,
             tidy=applier.tidy,
+            shrink=applier.shrink,
         )
     except DefinitionValidationError as ex:
         ex.operation = _culprit(ex, applied)

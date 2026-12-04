@@ -467,8 +467,11 @@ const depths = (childOrder: Record<string, string[]>, rootId: string) => {
  *
  * Mirrors the server's `_resolve_layouts` and `_fit`: a container takes its
  * children's extent plus the rows it keeps for its own chrome, and is only
- * ever grown, never shrunk. Deepest first, so a container holding a container
- * sees the inner one's height already settled.
+ * ever grown here, never shrunk. The server shrinks one when a write takes
+ * content out of it, which no drag previews: a remove has no preview, and a
+ * drag out of a container is drawn against its stored height until the write
+ * lands. Deepest first, so a container holding a container sees the inner
+ * one's height already settled.
  *
  * `undefined` when nothing needed growing, which is the ordinary case. The
  * caller then keeps the placements the server sent rather than re-deriving

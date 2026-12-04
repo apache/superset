@@ -134,10 +134,12 @@ class _Validator:
         props_nodes: Iterable[str] | None,
         compact: Iterable[str] = (),
         tidy: Iterable[str] = (),
+        shrink: Iterable[str] = (),
     ) -> None:
         self.raw = raw
         self.compact = set(compact)
         self.tidy = set(tidy)
+        self.shrink = set(shrink)
         self.widget_types = widget_types
         self.resolver = resolver
         self.strict = None if strict_nodes is None else set(strict_nodes)
@@ -368,7 +370,12 @@ class _Validator:
         return depth
 
     def _fit(self, doc: dict[str, Any], node_id: str, rows: int) -> None:
-        """Grow a container placed on its parent's grid to ``rows`` rows."""
+        """
+        Size a container placed on its parent's grid to ``rows`` rows: grown
+        whenever its content needs it, shrunk only when a write took content
+        out of it (``shrink``), so a container someone sized taller than what
+        is in it keeps that height until something leaves it.
+        """
         parent_id = self.parents.get(node_id, ROOT_ID)
         parent = self.node_types.get(parent_id)
         on_grid = parent_id == ROOT_ID or (
@@ -381,8 +388,13 @@ class _Validator:
             # that narrows the container back and let it grow in the first
             # place (a write that only adds to a container never names its
             # layout).
-            if (layout.get("rowSpan") or 1) < rows:
+            current = layout.get("rowSpan") or 1
+            if current < rows:
                 layout["rowSpan"] = min(rows, MAX_GRID_ROW_SPAN)
+            elif rows and current > rows and node_id in self.shrink:
+                layout["rowSpan"] = rows
+                # What sat below it moves up into the rows it gave back.
+                self.compact.add(parent_id)
 
     def _resolve_children(
         self,
@@ -519,6 +531,7 @@ def normalize_definition(
     props_nodes: Iterable[str] | None = None,
     compact: Iterable[str] = (),
     tidy: Iterable[str] = (),
+    shrink: Iterable[str] = (),
 ) -> dict[str, Any]:
     """
     Validate ``raw`` and return the normalized canvas to store.
@@ -526,7 +539,8 @@ def normalize_definition(
     ``strict_nodes`` limits the widget behavior checks to those placements, and
     ``props_nodes`` the props checks; ``None`` checks every placement.
     ``compact`` names the grids (``"root"`` or a container) a write changed,
-    which are compacted, and ``tidy`` those to even out first.
+    which are compacted, ``tidy`` those to even out first, and ``shrink`` the
+    containers a write took content out of, which shrink back to fit.
     Raises ``DefinitionValidationError`` listing every problem found, each
     with a JSON-pointer path into the canvas.
     """
@@ -538,4 +552,5 @@ def normalize_definition(
         props_nodes,
         compact,
         tidy,
+        shrink,
     ).run()

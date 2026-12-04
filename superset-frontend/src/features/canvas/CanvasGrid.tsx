@@ -369,9 +369,14 @@ export default function CanvasGrid({
     return byNode;
   }, [changes]);
   const rootChildren = orderOf(ROOT_NODE_ID, definition.root.children);
-  // Everything on a never-saved canvas is new, so marking it says nothing.
+  // Where nothing was there before, everything is new, so marking it says
+  // nothing. A saved canvas whose widgets were all replaced is different:
+  // the draft also lists what it removed, moved or edited, and that is
+  // what makes the new ones worth marking.
   const neverSaved =
-    rootChildren.length > 0 && rootChildren.every(id => found[id] === 'new');
+    rootChildren.length > 0 &&
+    rootChildren.every(id => found[id] === 'new') &&
+    Object.values(found).every(kind => kind === 'new');
   const marks = neverSaved ? NO_MARKS : found;
   /** Whether a node holds no other widgets, and so sits on a card. */
   const isLeaf = (nodeId: string) =>
