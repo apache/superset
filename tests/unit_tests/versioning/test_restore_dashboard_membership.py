@@ -18,12 +18,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from unittest.mock import patch
 
 from sqlalchemy import select
 from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
+from superset.connectors.sqla.models import SqlaTable
+from superset.models.core import Database
 from superset.models.dashboard import Dashboard, dashboard_slices
 from superset.models.slice import Slice
 from superset.versioning.activity.kinds import Window
@@ -95,11 +98,91 @@ def test_restore_attaches_all_snapshot_charts_for_admin(session: Session) -> Non
     db.session.add_all([member, other, dashboard])
     db.session.commit()
 
-    with (
-        patch.object(security_manager, "is_admin", return_value=True),
-        patch.object(security_manager, "can_access_chart", return_value=True),
-    ):
+    with patch.object(security_manager, "is_admin", return_value=True):
         skipped: list[int] = _restore(dashboard, [member.id, other.id])
 
     assert _stored_chart_ids(dashboard.id) == {member.id, other.id}
     assert skipped == []
+
+
+def test_restore_checks_archived_dataset_charts_against_the_dataset(
+    session: Session,
+) -> None:
+    """A chart whose dataset is archived stays a recoverable member: the real
+    chart access check judges it on the archived dataset, so a caller with
+    access to that dataset gets it back, and one without access does not."""
+    Dashboard.metadata.create_all(session.get_bind())
+    database = Database(database_name="restore_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="archived_orders",
+        database=database,
+        deleted_at=datetime(2026, 1, 1, 12, 0, 0),
+    )
+    db.session.add_all([database, dataset])
+    db.session.flush()
+    member: Slice = Slice(slice_name="member", datasource_type="table")
+    archived: Slice = Slice(
+        slice_name="on archived dataset",
+        datasource_type="table",
+        datasource_id=dataset.id,
+    )
+    dashboard: Dashboard = Dashboard(dashboard_title="dash", slices=[member])
+    db.session.add_all([member, archived, dashboard])
+    db.session.flush()
+    # Read the ids before the commit expires the charts: refreshing one
+    # outside the restore would load its (archived) dataset through the
+    # soft-delete filter first.
+    member_id, archived_id, dataset_id = member.id, archived.id, dataset.id
+    db.session.commit()
+    checked: list[int | None] = []
+
+    def can_access_datasource(datasource: SqlaTable) -> bool:
+        checked.append(datasource.id)
+        return datasource.id == dataset_id
+
+    with (
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch.object(security_manager, "is_editor", return_value=False),
+        patch.object(security_manager, "can_access_datasource", can_access_datasource),
+    ):
+        skipped: list[int] = _restore(dashboard, [member_id, archived_id])
+
+    assert checked == [dataset_id]
+    assert _stored_chart_ids(dashboard.id) == {member_id, archived_id}
+    assert skipped == []
+
+
+def test_restore_skips_archived_dataset_chart_without_dataset_access(
+    session: Session,
+) -> None:
+    """Bypassing the archive filter does not grant anything: without access to
+    the archived dataset, its chart is still skipped."""
+    Dashboard.metadata.create_all(session.get_bind())
+    database = Database(database_name="restore_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="archived_orders",
+        database=database,
+        deleted_at=datetime(2026, 1, 1, 12, 0, 0),
+    )
+    db.session.add_all([database, dataset])
+    db.session.flush()
+    archived: Slice = Slice(
+        slice_name="on archived dataset",
+        datasource_type="table",
+        datasource_id=dataset.id,
+    )
+    dashboard: Dashboard = Dashboard(dashboard_title="dash", slices=[])
+    db.session.add_all([archived, dashboard])
+    db.session.flush()
+    archived_id: int = archived.id
+    db.session.commit()
+
+    with (
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch.object(security_manager, "is_editor", return_value=False),
+        patch.object(security_manager, "can_access_datasource", return_value=False),
+    ):
+        skipped: list[int] = _restore(dashboard, [archived_id])
+
+    assert _stored_chart_ids(dashboard.id) == set()
+    assert skipped == [archived_id]

@@ -784,8 +784,8 @@ def _restore_dashboard_membership(
     ``shadow_rows_valid_at`` stays correct for parent/child shadows, whose
     ``end_transaction_id`` the validity backfill does close (sc-119907).
 
-    Returns the ids of snapshot members that no longer exist and were
-    skipped, and the ids of charts whose membership the restore changes:
+    Returns the ids of snapshot members that are no longer available and
+    were skipped, and the ids of charts whose membership the restore changes:
     those it attaches and those it unlinks. Live charts' content is never
     touched — restoring a chart's content is the chart's own restore
     endpoint's job.
@@ -796,7 +796,8 @@ def _restore_dashboard_membership(
     A chart the restore would newly attach goes through the same chart access
     check as a dashboard update (``DashboardDAO.set_dash_metadata``): one the
     caller cannot read is left unlinked and reported as skipped, the same as a
-    chart that no longer exists. Current members are kept without a check.
+    chart that no longer exists. A chart on an archived dataset is checked
+    against that dataset's permissions. Current members are kept without a check.
     """
     # pylint: disable=import-outside-toplevel
     # Local imports: models.slice transitively imports models.core, which needs
@@ -805,7 +806,8 @@ def _restore_dashboard_membership(
     # imported lazily for the same reason: it pulls the window helpers, whose
     # package transitively imports the versioning.changes listener graph, so a
     # module-top import here would re-enter that same bootstrap cycle.
-    from superset.daos.dashboard import _unreadable_new_chart_ids
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dashboard import DashboardDAO
     from superset.models.dashboard import dashboard_slices
     from superset.models.helpers import skip_visibility_filter
     from superset.models.slice import Slice
@@ -827,8 +829,10 @@ def _restore_dashboard_membership(
     # loaded through ``dashboard.slices`` misses archived members, even inside
     # the bypass, because the dashboard's own load carried the filter, so the
     # flush would keep or re-insert their rows. Read it from the association
-    # table instead and diff against that.
-    with skip_visibility_filter(db.session, Slice):
+    # table instead and diff against that. Archived datasets are bypassed too,
+    # so a chart on one is checked against the dataset it still points to
+    # instead of being treated as having none.
+    with skip_visibility_filter(db.session, Slice, SqlaTable):
         current_slices: list[Slice] = (
             db.session.query(Slice)
             .join(dashboard_slices, dashboard_slices.c.slice_id == Slice.id)
@@ -841,7 +845,9 @@ def _restore_dashboard_membership(
             else []
         )
         current_ids: set[int] = {slc.id for slc in current_slices}
-        unreadable_ids: set[int] = _unreadable_new_chart_ids(live_slices, current_ids)
+        unreadable_ids: set[int] = DashboardDAO.unreadable_new_chart_ids(
+            live_slices, current_ids
+        )
         live_slices = [slc for slc in live_slices if slc.id not in unreadable_ids]
     # Installing the baseline drops any unflushed change to the collection.
     # There is none here: the dashboard revert restores no relationships, and
