@@ -193,17 +193,34 @@ def log_provider_failure(
     view_id: int | None = None,
     layer_uuid: UUID | None = None,
 ) -> None:
-    """Keep typed failures quiet; retain unknown diagnostics in server DEBUG logs."""
-    message = f"{message} view_id={view_id} layer_uuid={layer_uuid}"
-    if isinstance(
-        error, (ProviderRequestError, SemanticBackendError, SemanticQueryRejectedError)
-    ):
-        logger.error("%s", message)
-        return
-    logger.error(
-        "%s (%s.%s)", message, type(error).__module__, type(error).__qualname__
-    )
-    logger.debug(message, exc_info=(type(error), error, error.__traceback__))
+    """Log validated diagnostics and frame locations without provider-owned text."""
+    try:
+        message = f"{message} view_id={view_id} layer_uuid={layer_uuid}"
+        transport: str = ""
+        if isinstance(error, ProviderRequestError):
+            fields: dict[str, Any] = vars(error)
+            failure: Any = fields.get("failure")
+            status: Any = fields.get("status")
+            if type(failure) is ProviderRequestFailure:
+                transport = f" failure={failure.value}"
+                if (
+                    failure is ProviderRequestFailure.HTTP_STATUS
+                    and type(status) is int
+                    and 100 <= status <= 599
+                ):
+                    transport += f" status={status}"
+        frames: traceback.StackSummary = traceback.StackSummary.extract(
+            traceback.walk_tb(error.__traceback__), lookup_lines=False
+        )
+        logger.error(
+            "%s error=%s%s\nTraceback (exception text and source omitted):\n%s",
+            message,
+            type(error).__name__,
+            transport,
+            _frame_locations(frames),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.error("Semantic provider failure diagnostics unavailable")
 
 
 @contextmanager
