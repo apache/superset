@@ -343,6 +343,90 @@ def test_abort_task_already_finished(session_with_task: Session) -> None:
     assert result is None
 
 
+def _move_status_after_lookup(
+    mocker: MockerFixture,
+    new_status: TaskStatus,
+    expected_status: TaskStatus,
+) -> None:
+    """Make the worker's status update land right after abort_task loads the task,
+    i.e. between the lookup and the status check."""
+    from superset.daos.tasks import TaskDAO
+
+    original_find = TaskDAO.find_one_or_none
+
+    def find_then_worker_update(*args, **kwargs):  # type: ignore[no-untyped-def]
+        found = original_find(*args, **kwargs)
+        assert TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=new_status,
+            expected_status=expected_status,
+        )
+        return found
+
+    mocker.patch.object(
+        TaskDAO, "find_one_or_none", side_effect=find_then_worker_update
+    )
+
+
+def _stored_status(session: Session) -> str:
+    from sqlalchemy import select
+
+    return session.execute(
+        select(Task.status).where(Task.uuid == TASK_UUID)
+    ).scalar_one()
+
+
+def test_abort_task_does_not_overwrite_concurrent_success(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A task that finishes after the cancel loaded it as PENDING is left as
+    SUCCESS instead of being rewritten to ABORTED."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="finishes-during-abort",
+        status=TaskStatus.PENDING,
+    )
+    _move_status_after_lookup(
+        mocker, new_status=TaskStatus.SUCCESS, expected_status=TaskStatus.PENDING
+    )
+
+    result = TaskDAO.abort_task(TASK_UUID, skip_base_filter=True)
+    session_with_task.flush()
+
+    assert result is None
+    assert _stored_status(session_with_task) == TaskStatus.SUCCESS.value
+
+
+def test_abort_task_uses_concurrent_in_progress_status(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A task that a worker starts after the cancel loaded it as PENDING is moved
+    to ABORTING (so its abort handler runs), not straight to ABORTED while the
+    body keeps running."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="starts-during-abort",
+        status=TaskStatus.PENDING,
+        properties={"is_abortable": True},
+    )
+    _move_status_after_lookup(
+        mocker, new_status=TaskStatus.IN_PROGRESS, expected_status=TaskStatus.PENDING
+    )
+
+    result = TaskDAO.abort_task(TASK_UUID, skip_base_filter=True)
+    session_with_task.flush()
+
+    assert result is not None
+    assert result.status == TaskStatus.ABORTING.value
+    assert _stored_status(session_with_task) == TaskStatus.ABORTING.value
+
+
 def test_add_subscriber(session_with_task: Session) -> None:
     """Test adding a subscriber to a task"""
     from superset.daos.tasks import TaskDAO
