@@ -176,20 +176,24 @@ class TestThemeDeleteVersions(SupersetTestCase):
         table = Dashboard.__table__
         worker = threading.Thread(target=delete_in_own_session, daemon=True)
         # Closing ``other`` without a commit rolls the switch back, which
-        # releases the worker if an assertion fails before the commit.
-        with db.engine.connect() as other:
-            switch = other.begin()
-            other.execute(
-                sa.update(table)
-                .where(table.c.id == self.dashboard_id)
-                .values(theme_id=self.other_theme_id)
-            )
-            worker.start()
-            # The delete reaches the dashboard row and waits on the lock
-            # held by ``other``.
-            assert _wait_for_lock_waiter(_backend_pid(other))
-            switch.commit()
-        worker.join(timeout=30)
+        # releases the worker if an assertion fails before the commit; the
+        # join then lets it finish before tearDown removes the fixtures.
+        try:
+            with db.engine.connect() as other:
+                switch = other.begin()
+                other.execute(
+                    sa.update(table)
+                    .where(table.c.id == self.dashboard_id)
+                    .values(theme_id=self.other_theme_id)
+                )
+                worker.start()
+                # The delete reaches the dashboard row and waits on the lock
+                # held by ``other``.
+                assert _wait_for_lock_waiter(_backend_pid(other))
+                switch.commit()
+        finally:
+            if worker.ident is not None:
+                worker.join(timeout=30)
 
         assert not worker.is_alive()
         assert errors == []
