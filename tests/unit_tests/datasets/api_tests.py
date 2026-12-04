@@ -927,3 +927,30 @@ def test_get_dataset_exposes_certification_metadata(
         assert item["certified_by"] == "Data Platform"
         assert item["certification_details"] == "Reviewed quarterly"
         assert item["warning_markdown"] == "This is a **warning**"
+
+
+def test_get_dataset_is_not_stored_by_browsers(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Dataset API: the show payload carries data that changes without a new
+    dataset version, such as the linked RLS rules, while its ETag only tracks
+    the version. Browsers must not store it, or a conditional request answered
+    304 hands back a stale payload, e.g. RLS rules that were already unlinked.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="test_no_store_table", database=database)
+    db.session.add(dataset)
+    db.session.flush()
+
+    response = client.get(f"/api/v1/dataset/{dataset.id}")
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"

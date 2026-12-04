@@ -2175,10 +2175,16 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 for f in detailed_rls
             ]
 
-        return set_version_etag(
+        result = set_version_etag(
             self.response(200, **response),
             entity_concurrency_token(SqlaTable, table.id, table.uuid),
         )
+        # The ETag tracks the dataset's own version, but the body also carries
+        # data that changes without a new version, such as the RLS rules
+        # linked to the dataset. Keep browsers from storing it, so that a
+        # conditional request answered 304 never brings back a stale body.
+        result.headers["Cache-Control"] = "no-store"
+        return result
 
     @expose("/<int:pk>/partition_mapping/preview/", methods=("POST",))
     @protect()
