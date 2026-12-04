@@ -63,6 +63,11 @@ export interface TrackerState {
 
 type ChartGroup = 'loaded' | 'failed' | 'waiting';
 
+// `success` (data arrived) counts as loaded, not only `rendered`: with
+// DASHBOARD_VIRTUALIZATION (on by default, also when embedded) charts below
+// the viewport fetch their data but are not drawn until scrolled into view,
+// so waiting for `rendered` would hold the dashboard at 'loading'. If drawing
+// then fails, the chart turns `failed` and the status moves to 'partial'.
 // `stopped` means the query was cancelled, which is finished but not an error.
 const LOADED_STATUSES = ['success', 'rendered', 'stopped'];
 
@@ -136,7 +141,14 @@ export function summarizeLoadState(
 ): DashboardLoadState {
   // No dashboard id means the dashboard hasn't loaded yet. Its layout is
   // still empty, which would otherwise look like "ready".
-  if (!state.dashboardInfo?.id) {
+  // Likewise, a dashboard with tabs but no open tab yet (a deep link, or a
+  // permalink saved with no active tabs) is waiting for the Tabs component
+  // to pick one; until then every chart looks hidden.
+  const hasTabs = Object.values(state.dashboardLayout?.present ?? {}).some(
+    item => item?.type === TAB_TYPE,
+  );
+  const noOpenTab = !state.dashboardState?.activeTabs?.length;
+  if (!state.dashboardInfo?.id || (hasTabs && noOpenTab)) {
     return {
       status: 'loading',
       totalCharts: 0,

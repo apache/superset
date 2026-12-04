@@ -155,6 +155,17 @@ test('summarizeLoadState is loading before the dashboard hydrates', () => {
   });
 });
 
+test('summarizeLoadState is loading while a tabbed dashboard has no open tab', () => {
+  // A deep link or a permalink with no active tabs: the Tabs component has
+  // not picked a tab yet, so every chart looks hidden. That is not 'ready'.
+  const state = makeState({
+    layout: tabbedLayout,
+    activeTabs: [],
+    charts: { 1: { status: 'success' } },
+  });
+  expect(summarizeLoadState(state).status).toBe('loading');
+});
+
 test('summarizeLoadState is ready with no visible charts', () => {
   const state = makeState({ layout: {} });
   expect(summarizeLoadState(state).status).toBe('ready');
