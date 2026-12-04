@@ -218,6 +218,7 @@ function UIFilters(
             hasValue={hasSelectValue}
             tooltipTitle={tooltipTitle}
             onClear={() => clearFilterAtIndex(index)}
+            onDismiss={() => filterRefs[index]?.current?.commit?.()}
           >
             {({ isOpen, onClose }) => (
               <CompactSelectPanel

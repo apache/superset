@@ -49,7 +49,10 @@ const ASYNC_PAGE_SIZE = 200;
 interface CompactSelectPanelProps {
   selects?: Filter['selects'];
   fetchSelects?: Filter['fetchSelects'];
-  /** Allow picking several options; the panel stays open between picks. */
+  /**
+   * Allow picking several options; the panel stays open between picks and the
+   * selection is applied through the ref's `commit` when it closes.
+   */
   multiple?: boolean;
   value?: SelectOption | SelectOption[];
   onSelect: (
@@ -156,6 +159,10 @@ function CompactSelectPanel(
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [remoteOptions, setRemoteOptions] = useState<SelectOption[]>([]);
   const [internalLoading, setInternalLoading] = useState(false);
+  // Multiple mode: picks not applied yet. Undefined while nothing changed.
+  const [draft, setDraft] = useState<SelectOption[]>();
+  const applied = Array.isArray(value) ? value : value ? [value] : [];
+  const current = draft ?? applied;
 
   const isLoading = externalLoading || internalLoading;
 
@@ -211,7 +218,16 @@ function CompactSelectPanel(
     clearFilter: () => {
       setSearch('');
       setDebouncedSearch('');
+      setDraft(undefined);
       onSelect(undefined, true);
+    },
+    commit: () => {
+      if (!draft) return;
+      setDraft(undefined);
+      const unchanged =
+        draft.length === applied.length &&
+        draft.every(d => applied.some(a => a.value === d.value));
+      if (!unchanged) onSelect(draft.length ? draft : undefined, !draft.length);
     },
   }));
 
@@ -226,11 +242,8 @@ function CompactSelectPanel(
 
   const showSearch = !!fetchSelects || selects.length > SEARCH_THRESHOLD;
 
-  const selectedValues = (
-    Array.isArray(value) ? value : value ? [value] : []
-  ).map(v => v.value);
   const isSelected = (opt: SelectOption) =>
-    selectedValues.some(v => v === opt.value);
+    current.some(v => v.value === opt.value);
 
   const handleSelect = (opt: SelectOption, displayText?: string) => {
     const isDeselect = isSelected(opt);
@@ -245,11 +258,12 @@ function CompactSelectPanel(
         : (opt.title ?? displayText ?? String(opt.value ?? ''));
     if (multiple) {
       // Toggle the option and keep the panel open so several can be picked.
-      const current = Array.isArray(value) ? value : value ? [value] : [];
-      const next = isDeselect
-        ? current.filter(v => v.value !== opt.value)
-        : [...current, { label, value: opt.value }];
-      onSelect(next.length ? next : undefined, !next.length);
+      // Applying on close refetches the list once for the whole selection.
+      setDraft(
+        isDeselect
+          ? current.filter(v => v.value !== opt.value)
+          : [...current, { label, value: opt.value }],
+      );
       return;
     }
     const next = isDeselect ? undefined : { label, value: opt.value };

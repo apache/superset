@@ -338,11 +338,13 @@ test('syncs selected state when external value prop changes', () => {
   );
 });
 
-test('multiple mode adds a clicked option to the selection and stays open', async () => {
+test('multiple mode applies the picks once, on commit, and stays open', async () => {
   const onSelect = jest.fn();
   const onClose = jest.fn();
+  const ref = createRef<FilterHandler>();
   render(
     <CompactSelectPanel
+      ref={ref}
       multiple
       selects={SMALL_SELECTS}
       value={[{ label: 'Alice', value: 1 }]}
@@ -351,20 +353,46 @@ test('multiple mode adds a clicked option to the selection and stays open', asyn
     />,
   );
   await userEvent.click(screen.getByText('Bob'));
+  await userEvent.click(screen.getByText('Charlie'));
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+
+  act(() => ref.current?.commit?.());
+  expect(onSelect).toHaveBeenCalledTimes(1);
   expect(onSelect).toHaveBeenCalledWith(
     [
       { label: 'Alice', value: 1 },
       { label: 'Bob', value: 2 },
+      { label: 'Charlie', value: 3 },
     ],
     false,
   );
-  expect(onClose).not.toHaveBeenCalled();
+});
+
+test('multiple mode applies nothing when the picks end up unchanged', async () => {
+  const onSelect = jest.fn();
+  const ref = createRef<FilterHandler>();
+  render(
+    <CompactSelectPanel
+      ref={ref}
+      multiple
+      selects={SMALL_SELECTS}
+      value={[{ label: 'Alice', value: 1 }]}
+      onSelect={onSelect}
+    />,
+  );
+  await userEvent.click(screen.getByText('Bob'));
+  await userEvent.click(screen.getByText('Bob'));
+  act(() => ref.current?.commit?.());
+  expect(onSelect).not.toHaveBeenCalled();
 });
 
 test('multiple mode removes an already selected option', async () => {
   const onSelect = jest.fn();
+  const ref = createRef<FilterHandler>();
   render(
     <CompactSelectPanel
+      ref={ref}
       multiple
       selects={SMALL_SELECTS}
       value={[
@@ -375,13 +403,16 @@ test('multiple mode removes an already selected option', async () => {
     />,
   );
   await userEvent.click(screen.getByText('Alice'));
+  act(() => ref.current?.commit?.());
   expect(onSelect).toHaveBeenCalledWith([{ label: 'Bob', value: 2 }], false);
 });
 
 test('multiple mode clears the filter when the last option is removed', async () => {
   const onSelect = jest.fn();
+  const ref = createRef<FilterHandler>();
   render(
     <CompactSelectPanel
+      ref={ref}
       multiple
       selects={SMALL_SELECTS}
       value={[{ label: 'Alice', value: 1 }]}
@@ -389,6 +420,7 @@ test('multiple mode clears the filter when the last option is removed', async ()
     />,
   );
   await userEvent.click(screen.getByText('Alice'));
+  act(() => ref.current?.commit?.());
   expect(onSelect).toHaveBeenCalledWith(undefined, true);
 });
 
