@@ -40,7 +40,7 @@ export default {
     {
       label: t('Query'),
       expanded: true,
-      controlSetRows: [['metric'], ['adhoc_filters']],
+      controlSetRows: [['metric'], ['secondary_metric'], ['adhoc_filters']],
     },
     {
       label: t('Chart Options'),
@@ -130,6 +130,14 @@ export default {
     },
   ],
   controlOverrides: {
+    secondary_metric: {
+      label: t('Secondary Metric'),
+      default: null,
+      validators: [],
+      description: t(
+        'Optional secondary metric displayed alongside the primary metric (X/Y)',
+      ),
+    },
     y_axis_format: {
       label: t('Number format'),
     },
