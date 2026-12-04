@@ -24,3 +24,5 @@ export const PROPORTION = {
   SUBHEADER: 0.125,
   TRENDLINE: 0.3,
 };
+
+export const COMPLIANCE_RATIO_COLUMN = '__ratio__';
