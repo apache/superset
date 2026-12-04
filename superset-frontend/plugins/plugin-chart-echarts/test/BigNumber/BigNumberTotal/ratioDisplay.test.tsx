@@ -16,6 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import {
+  CustomControlItem,
+  ControlPanelsContainerProps,
+} from '@superset-ui/chart-controls';
 import { DatasourceType, Metric, VizType } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { supersetTheme } from '@apache-superset/core/theme';
@@ -109,6 +113,38 @@ function createChartProps({
   };
 }
 
+function withMockedSvgGetBBox(fn: () => void) {
+  const svgProto = SVGElement.prototype as SVGElement & {
+    getBBox?: () => DOMRect;
+  };
+  const originalGetBBox = svgProto.getBBox;
+  svgProto.getBBox = function getBBox(this: SVGElement) {
+    const fontSize = parseFloat(this.style.fontSize) || 16;
+    const textLength = (this.textContent ?? '').length;
+    return {
+      x: 0,
+      y: 0,
+      width: textLength * fontSize * 0.6,
+      height: fontSize,
+      top: 0,
+      left: 0,
+      right: textLength * fontSize * 0.6,
+      bottom: fontSize,
+      toJSON: () => ({}),
+    };
+  };
+
+  try {
+    fn();
+  } finally {
+    if (originalGetBBox) {
+      svgProto.getBBox = originalGetBBox;
+    } else {
+      delete svgProto.getBBox;
+    }
+  }
+}
+
 describe('BigNumberTotal buildQuery', () => {
   test('emits a single scalar query with only primary metric when secondary_metric is unset', () => {
     const queryContext = buildQuery({
@@ -165,6 +201,47 @@ describe('BigNumberTotal controlPanel', () => {
     expect(override?.default).toBeNull();
     expect(override?.validators).toEqual([]);
     expect(override?.description).toBeTruthy();
+  });
+
+  test('exposes secondary_metric_separator in Chart Options with progressive disclosure', () => {
+    const chartOptionsSection = controlPanel.controlPanelSections.find(
+      section => section && section.label === 'Chart Options',
+    );
+    expect(chartOptionsSection).toBeDefined();
+
+    const separatorControl = chartOptionsSection!.controlSetRows
+      .flat()
+      .find(
+        (item): item is CustomControlItem =>
+          typeof item === 'object' &&
+          item !== null &&
+          'name' in item &&
+          item.name === 'secondary_metric_separator',
+      );
+
+    expect(separatorControl).toBeDefined();
+    const { config } = separatorControl!;
+    expect(config.type).toBe('TextControl');
+    expect(config.default).toBe('/');
+    expect(config.renderTrigger).toBe(true);
+    expect(config.resetOnHide).toBe(false);
+    expect(typeof config.visibility).toBe('function');
+
+    const checkVisibility = (value: unknown) =>
+      config.visibility!(
+        {
+          controls:
+            value === '__missing__' ? {} : { secondary_metric: { value } },
+        } as unknown as ControlPanelsContainerProps,
+        {},
+      );
+
+    expect(checkVisibility('__missing__')).toBe(false);
+    expect(checkVisibility(undefined)).toBe(false);
+    expect(checkVisibility(null)).toBe(false);
+    expect(checkVisibility('')).toBe(false);
+    expect(checkVisibility('total')).toBe(true);
+    expect(checkVisibility({ label: 'SUM(total)' })).toBe(true);
   });
 });
 
@@ -375,27 +452,7 @@ describe('BigNumberTotal Ratio Display integration', () => {
   });
 
   test('auto-scales header font size down for long composite X/Y strings in a narrow container', () => {
-    const svgProto = SVGElement.prototype as SVGElement & {
-      getBBox?: () => DOMRect;
-    };
-    const originalGetBBox = svgProto.getBBox;
-    svgProto.getBBox = function getBBox(this: SVGElement) {
-      const fontSize = parseFloat(this.style.fontSize) || 16;
-      const textLength = (this.textContent ?? '').length;
-      return {
-        x: 0,
-        y: 0,
-        width: textLength * fontSize * 0.6,
-        height: fontSize,
-        top: 0,
-        left: 0,
-        right: textLength * fontSize * 0.6,
-        bottom: fontSize,
-        toJSON: () => ({}),
-      };
-    };
-
-    try {
+    withMockedSvgGetBBox(() => {
       const shortVizProps = transformProps(
         createChartProps({
           data: [{ completed: 1, total: 2 }],
@@ -435,12 +492,144 @@ describe('BigNumberTotal Ratio Display integration', () => {
 
       expect(longFontSize).toBeGreaterThan(0);
       expect(longFontSize).toBeLessThan(shortFontSize);
-    } finally {
-      if (originalGetBBox) {
-        svgProto.getBBox = originalGetBBox;
-      } else {
-        delete svgProto.getBBox;
-      }
-    }
+    });
+  });
+
+  test('renders custom whitespace-padded Metric Separators in Ratio Display and combined metric name', () => {
+    const spacedSlashProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 20 }],
+        formData: {
+          secondaryMetric: 'total',
+          secondaryMetricSeparator: ' / ',
+        },
+        rawFormData: { show_metric_name: true },
+        verboseMap: { completed: 'Completed', total: 'Total' },
+      }),
+    );
+    const { container: spacedSlashContainer } = render(
+      <BigNumberVis {...spacedSlashProps} />,
+    );
+    expect(
+      spacedSlashContainer.querySelector('.header-line')?.textContent,
+    ).toBe('16 / 20');
+    expect(
+      spacedSlashContainer.querySelector('.metric-name')?.textContent,
+    ).toBe('Completed / Total');
+
+    const ofProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 20 }],
+        formData: {
+          secondaryMetric: 'total',
+          secondaryMetricSeparator: ' of ',
+        },
+        rawFormData: { show_metric_name: true },
+        verboseMap: { completed: 'Completed', total: 'Total' },
+      }),
+    );
+    const { container: ofContainer } = render(<BigNumberVis {...ofProps} />);
+    expect(ofContainer.querySelector('.header-line')?.textContent).toBe(
+      '16 of 20',
+    );
+    expect(ofContainer.querySelector('.metric-name')?.textContent).toBe(
+      'Completed of Total',
+    );
+  });
+
+  test('preserves empty string Metric Separator while defaulting undefined to slash', () => {
+    const emptySeparatorProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 20 }],
+        formData: {
+          secondaryMetric: 'total',
+          secondaryMetricSeparator: '',
+        },
+        rawFormData: { show_metric_name: true },
+        verboseMap: { completed: 'Completed', total: 'Total' },
+      }),
+    );
+    expect(emptySeparatorProps.secondaryMetric?.separator).toBe('');
+
+    const { container: emptyContainer } = render(
+      <BigNumberVis {...emptySeparatorProps} />,
+    );
+    expect(emptyContainer.querySelector('.header-line')?.textContent).toBe(
+      '1620',
+    );
+    expect(emptyContainer.querySelector('.metric-name')?.textContent).toBe(
+      'CompletedTotal',
+    );
+
+    const defaultSeparatorProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 20 }],
+        formData: {
+          secondaryMetric: 'total',
+          secondaryMetricSeparator: undefined,
+        },
+        rawFormData: { show_metric_name: true },
+        verboseMap: { completed: 'Completed', total: 'Total' },
+      }),
+    );
+    const { container: defaultContainer } = render(
+      <BigNumberVis {...defaultSeparatorProps} />,
+    );
+    expect(defaultContainer.querySelector('.header-line')?.textContent).toBe(
+      '16/20',
+    );
+    expect(defaultContainer.querySelector('.metric-name')?.textContent).toBe(
+      'Completed/Total',
+    );
+  });
+
+  test('auto-scales header font size down when a long custom Metric Separator widens the Ratio Display', () => {
+    withMockedSvgGetBBox(() => {
+      const shortSepProps = transformProps(
+        createChartProps({
+          data: [{ completed: 16, total: 20 }],
+          formData: {
+            secondaryMetric: 'total',
+            secondaryMetricSeparator: '/',
+          },
+          width: 120,
+          height: 100,
+        }),
+      );
+      const longSepProps = transformProps(
+        createChartProps({
+          data: [{ completed: 16, total: 20 }],
+          formData: {
+            secondaryMetric: 'total',
+            secondaryMetricSeparator: ' out of ',
+          },
+          width: 120,
+          height: 100,
+        }),
+      );
+
+      const { container: shortSepContainer } = render(
+        <BigNumberVis {...shortSepProps} />,
+      );
+      const { container: longSepContainer } = render(
+        <BigNumberVis {...longSepProps} />,
+      );
+
+      const shortHeader = shortSepContainer.querySelector(
+        '.header-line',
+      ) as HTMLElement;
+      const longHeader = longSepContainer.querySelector(
+        '.header-line',
+      ) as HTMLElement;
+
+      expect(shortHeader.textContent).toBe('16/20');
+      expect(longHeader.textContent).toBe('16 out of 20');
+
+      const shortFontSize = parseFloat(shortHeader.style.fontSize);
+      const longFontSize = parseFloat(longHeader.style.fontSize);
+
+      expect(longFontSize).toBeGreaterThan(0);
+      expect(longFontSize).toBeLessThan(shortFontSize);
+    });
   });
 });

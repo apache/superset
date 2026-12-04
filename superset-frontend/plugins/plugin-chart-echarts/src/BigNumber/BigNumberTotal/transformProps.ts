@@ -69,6 +69,7 @@ export default function transformProps(
     headerFontSize,
     metric = 'value',
     secondaryMetric,
+    secondaryMetricSeparator,
     subtitle,
     subtitleFontSize,
     forceTimestampFormatting,
@@ -166,6 +167,7 @@ export default function transformProps(
       value: secondaryBigNumber,
       formatter: secondaryFormatter,
       label: secondaryLabel,
+      separator: secondaryMetricSeparator ?? '/',
     };
   }
 

@@ -39,6 +39,7 @@ export type HeaderAlignment = 'left' | 'center' | 'right';
 export type BigNumberTotalFormData = QueryFormData & {
   metric?: QueryFormMetric;
   secondaryMetric?: QueryFormMetric | null;
+  secondaryMetricSeparator?: string;
   yAxisFormat?: string;
   forceTimestampFormatting?: boolean;
   headerAlignment?: HeaderAlignment;
@@ -79,6 +80,7 @@ export interface SecondaryMetricDisplay {
   value: DataRecordValue | null;
   formatter: ValueFormatter | TimeFormatter;
   label?: string;
+  separator?: string;
 }
 
 export type BigNumberVizProps = {
