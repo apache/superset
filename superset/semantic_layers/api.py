@@ -70,6 +70,7 @@ from superset.datasets.schemas import get_delete_ids_schema
 from superset.exceptions import SupersetSecurityException
 from superset.models.core import Database
 from superset.semantic_layers.access import is_semantic_layers_enabled
+from superset.semantic_layers.dimension_resolution import grain_preference
 from superset.semantic_layers.exceptions import (
     log_provider_failure,
     provider_request_message,
@@ -324,9 +325,11 @@ class SemanticViewRestApi(BaseSupersetModelRestApi):
                     "definition": dim.definition,
                     "description": dim.description,
                     "grain": dim.grain.name if dim.grain else None,
+                    "verbose_name": dim.verbose_name,
                 }
                 for dim in sorted(
-                    view.implementation.get_dimensions(), key=lambda d: d.name
+                    view.implementation.get_dimensions(),
+                    key=lambda d: (d.name, grain_preference(d)),
                 )
             ]
             metrics = [
@@ -910,7 +913,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 parsed_config, transport=build_provider_transport(), readiness=readiness
             )
         except Exception as ex:  # pylint: disable=broad-except
-            # Keep public guidance stable; unknown diagnostics require DEBUG logs.
+            # Keep public guidance stable; the server log has safe failure locations.
             warning = str(
                 t(
                     "Could not load metadata for this configuration; "
@@ -1061,11 +1064,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
-            logger.error(
-                "Error fetching semantic views for layer %s: %s",
-                uuid,
-                str(ex),
-                exc_info=True,
+            log_provider_failure(
+                "Error fetching semantic views", ex, layer_uuid=layer.uuid
             )
             return self.response_400(
                 message=t(
