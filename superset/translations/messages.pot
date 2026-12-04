@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-01 20:58-0800\n"
+"POT-Creation-Date: 2026-12-03 06:27+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1064,6 +1064,9 @@ msgstr ""
 msgid "A dictionary with column names and their data types if you need to change the defaults. Example: {\"user_id\":\"int\"}. Check Python's Pandas library for supported data types."
 msgstr ""
 
+msgid "A download reason is required"
+msgstr ""
+
 msgid "A filter value carrying a UTC offset is not mirrored: a transform is evaluated in the database's own time frame, so the mirrored predicate could ask for a partition the matching rows are not in. Write the bound without an offset to mirror this filter."
 msgstr ""
 
@@ -1158,6 +1161,9 @@ msgid "A polar coordinate chart where the circle is broken into wedges of equal 
 msgstr ""
 
 msgid "A readable URL for your dashboard"
+msgstr ""
+
+msgid "A reason is required to download data."
 msgstr ""
 
 msgid "A reference to the [Time] configuration, taking granularity into account"
@@ -3144,9 +3150,11 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr ""
 
+#, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
 msgstr ""
 
+#, python-format
 msgid "Cannot compute percentages over the row limit: the result has no %(columns)s column."
 msgstr ""
 
@@ -4575,6 +4583,7 @@ msgstr ""
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
 msgstr ""
 
+#, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
 
@@ -6097,6 +6106,9 @@ msgstr ""
 msgid "Download is on the way"
 msgstr ""
 
+msgid "Download reason"
+msgstr ""
+
 msgid "Download to CSV"
 msgstr ""
 
@@ -7104,6 +7116,9 @@ msgid "Export as Example"
 msgstr ""
 
 msgid "Export as PDF"
+msgstr ""
+
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export cancelled"
@@ -11347,12 +11362,14 @@ msgstr ""
 msgid "Percentages over the row limit do not support rollups."
 msgstr ""
 
+#, python-format
 msgid "Percentages over the row limit need the totals of the first %(row_limit)s rows, and none were computed."
 msgstr ""
 
 msgid "Percentages over the row limit of a paged table are not supported on this database."
 msgstr ""
 
+#, python-format
 msgid "Percentages over the row limit of a paged table can be computed for at most %(max_rows)s rows on this datasource. Lower the row limit, or compute percentages over all records."
 msgstr ""
 
@@ -13240,13 +13257,22 @@ msgstr ""
 msgid "Search editors"
 msgstr ""
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr ""
 
 msgid "Search metrics by key or label"
 msgstr ""
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
+msgstr ""
+
+msgid "Search users"
 msgstr ""
 
 msgid "Search viewers"
@@ -13256,6 +13282,18 @@ msgid "Search..."
 msgstr ""
 
 msgid "Searches all text fields: Name, Description, Database & Schema"
+msgstr ""
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
@@ -15685,6 +15723,14 @@ msgstr ""
 
 #, python-format
 msgid "The number of rows displayed is limited to %(rows)d by the query and limit dropdown."
+msgstr ""
+
+#, python-format
+msgid "The number of rows displayed is limited to %(rows)d due to memory constraints."
+msgstr ""
+
+#, python-format
+msgid "The number of rows displayed is limited to %(rows)d due to memory constraints. CSV downloads rerun eligible read-only queries up to the query limit. Scripts with writes, opaque control-flow blocks on any engine, and BigQuery statements that cannot be fully parsed export only stored rows, which may remain memory-capped. Without stored results, their downloads fail."
 msgstr ""
 
 msgid "The number of seconds before expiring the cache"
@@ -18654,6 +18700,9 @@ msgstr ""
 msgid "Whisker/outlier options"
 msgstr ""
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 msgid "Why do I need to create a database?"
 msgstr ""
 
@@ -18694,17 +18743,10 @@ msgstr ""
 msgid "With a subheader"
 msgstr ""
 
-msgid ""
-"With server pagination, \"Row limit\" percentages can't be combined with "
-"time comparison, so this chart will show an error. Turn off time "
-"comparison or server pagination, or calculate percentages over all "
-"records."
+msgid "With server pagination, \"Row limit\" percentages can't be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records."
 msgstr ""
 
-msgid ""
-"With server pagination, percentages are calculated over all rows within "
-"the row limit, not just the current page. Some data sources and databases"
-" can't compute this, and the chart will then show an error."
+msgid "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error."
 msgstr ""
 
 msgid "Word Cloud"

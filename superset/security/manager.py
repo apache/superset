@@ -21,6 +21,7 @@ import datetime
 import functools
 import logging
 import re
+import secrets
 import time
 from collections import defaultdict
 from collections.abc import Set as AbstractSet
@@ -32,6 +33,7 @@ from typing import (
     Callable,
     cast,
     Iterator,
+    Literal,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -64,6 +66,7 @@ from flask_appbuilder.security.sqla.models import (
     assoc_permissionview_role,
     assoc_user_group,
     assoc_user_role,
+    Group,
     Permission,
     PermissionView,
     Role,
@@ -84,7 +87,6 @@ from flask_login import AnonymousUserMixin, LoginManager
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
-    false,
     func as sa_func,
     inspect,
     or_,
@@ -136,7 +138,10 @@ from superset.utils.core import (
     RowLevelSecurityFilterType,
 )
 from superset.utils.decorators import transaction
-from superset.utils.filters import get_dataset_access_filters
+from superset.utils.filters import (
+    BaseAllTextFilter,
+    get_dataset_access_filters,
+)
 from superset.utils.urls import get_url_host
 
 if TYPE_CHECKING:
@@ -453,11 +458,22 @@ class SupersetRoleApi(RoleApi):
         _log_audit_event("RoleDeleted", {"role_name": item.name, "role_id": item.id})
 
 
+class GroupAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
+    """Global search for groups: name, label and description."""
+
+    arg_name = "group_all_text"
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [Group.name, Group.label, Group.description]
+
+
 class SupersetGroupApi(GroupApi):
     """
     Overriding the GroupApi to sync Subject rows and add audit logging.
     GroupApi delegates to post_add/post_update after successful writes.
     """
+
+    search_filters = {"name": [GroupAllTextFilter]}
 
     @expose("/", methods=["POST"])
     @protect()
@@ -552,44 +568,26 @@ class ExcludeUsersFilter(BaseFilter):  # pylint: disable=too-few-public-methods
         return query
 
 
-class UserSearchFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+class UserSearchFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
     """
-    ILIKE search across the columns a user can be recognized by.
+    Global search for users: the columns a user can be recognized by.
 
     The frontend labels user options with the full name, falling back to the
     username, so a free-text search has to match either one. The full name is
     matched as a whole so that a search such as "Jane Sm" still finds the user
-    labelled "Jane Smith". Email is included because single sign-on usernames
-    are frequently opaque identifiers.
+    labelled "Jane Smith". Both name columns are NOT NULL, so it also covers a
+    first or last name alone. Email is included because single sign-on
+    usernames are frequently opaque identifiers.
     """
 
-    name = _("All Text")
     arg_name = "user_all_text"
 
-    def apply(self, query: SqlaQuery, value: Any) -> SqlaQuery:
-        # pylint: disable=import-outside-toplevel
-        from superset.daos.base import _escape_like
-
-        # Mirror the DAO LIKE operators: ``x ILIKE NULL`` matches no rows, so
-        # a ``None`` value must never degrade into a match-everything pattern.
-        if value is None:
-            return query.filter(false())
-        # Surrounding whitespace is never meaningful in a name search, and the
-        # ListView filter path sends the raw input, so trim it here. LIKE
-        # metacharacters (percent, underscore, backslash) are escaped so they
-        # match literally instead of acting as wildcards.
-        ilike_value = f"%{_escape_like(str(value).strip())}%"
-        return query.filter(
-            or_(
-                User.username.ilike(ilike_value, escape="\\"),
-                User.first_name.ilike(ilike_value, escape="\\"),
-                User.last_name.ilike(ilike_value, escape="\\"),
-                (User.first_name + " " + User.last_name).ilike(
-                    ilike_value, escape="\\"
-                ),
-                User.email.ilike(ilike_value, escape="\\"),
-            )
-        )
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [
+            User.username,
+            User.first_name + " " + User.last_name,
+            User.email,
+        ]
 
 
 class SupersetUserApi(UserApi):
@@ -2463,6 +2461,44 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
     guest_user_cls = GuestUser
     pyjwt_for_guest_token = _jwt_global_obj
+
+    def add_user(
+        self,
+        username: str,
+        first_name: str,
+        last_name: str,
+        email: str,
+        role: Union[list[Role], Role, None] = None,
+        password: str = "",
+        hashed_password: str = "",
+        groups: Optional[list[Group]] = None,
+        commit: bool = True,
+    ) -> Union[User, Literal[False]]:
+        """Create a user, ensuring a credential-less account is never left with
+        a usable blank password.
+
+        Flask-AppBuilder provisions accounts through this method without a
+        password on the paths it owns -- most notably ``auth_user_oauth`` --
+        which would otherwise store a hash of the empty string. That hash
+        validates against a blank password, so such an account can be signed
+        into through any reachable DB login form. Substituting a high-entropy
+        value leaves the account with no usable DB credential, while every
+        caller that supplies its own password or pre-computed hash is passed
+        through untouched.
+        """
+        if not password and not hashed_password:
+            password = secrets.token_urlsafe(48)
+        return super().add_user(
+            username,
+            first_name,
+            last_name,
+            email,
+            role,
+            password,
+            hashed_password,
+            groups,
+            commit,
+        )
 
     def create_login_manager(self, app: Flask) -> LoginManager:
         lm = super().create_login_manager(app)

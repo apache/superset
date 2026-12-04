@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { isEqual } from 'lodash-es';
 import { extent as d3Extent, range as d3Range } from 'd3-array';
 import { select as d3Select } from 'd3-selection';
 import {
@@ -45,10 +46,6 @@ interface CalHeatMapInstance {
 
 const calendarInstances = new WeakMap<HTMLElement, CalHeatMapInstance[]>();
 
-export function destroyCalendarInstances(element: HTMLElement) {
-  calendarInstances.get(element)?.forEach(calendar => calendar.destroy());
-  calendarInstances.delete(element);
-}
 const CalHeatMap = CalHeatMapImport as unknown as new () => CalHeatMapInstance;
 
 interface CalendarData {
@@ -84,9 +81,41 @@ interface CalendarProps {
   colorRangeStart?: number;
 }
 
+interface CalendarRenderState {
+  props: Omit<CalendarProps, 'filterState' | 'setDataMask'>;
+  hasSetDataMask: boolean;
+  updateSelection: (
+    filterState: CalendarProps['filterState'],
+    setDataMask: CalendarProps['setDataMask'],
+  ) => void;
+}
+
+const calendarRenderStates = new WeakMap<HTMLElement, CalendarRenderState>();
+
+/** Release the rendered calendars and their selection state. */
+export function destroyCalendarInstances(element: HTMLElement) {
+  calendarInstances.get(element)?.forEach(calendar => calendar.destroy());
+  calendarInstances.delete(element);
+  calendarRenderStates.delete(element);
+}
+
 function Calendar(element: HTMLElement, props: CalendarProps) {
   const {
-    setDataMask,
+    filterState: nextFilterState,
+    setDataMask: nextSetDataMask,
+    ...renderProps
+  } = props;
+  const previousRender = calendarRenderStates.get(element);
+  if (
+    previousRender &&
+    previousRender.hasSetDataMask === Boolean(nextSetDataMask) &&
+    isEqual(previousRender.props, renderProps)
+  ) {
+    previousRender.updateSelection(nextFilterState, nextSetDataMask);
+    return;
+  }
+  const {
+    setDataMask: initialSetDataMask,
     filterState,
     emitCrossFilters,
     temporalColumn,
@@ -139,9 +168,10 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
     ['hour', 'day', 'week', 'month', 'year'] as const
   ).find(value => value === domainGranularity);
   const canCrossFilter = Boolean(
-    emitCrossFilters && setDataMask && temporalColumn && granularity,
+    emitCrossFilters && initialSetDataMask && temporalColumn && granularity,
   );
   let selection = filterState;
+  let setDataMask = initialSetDataMask;
 
   /** Find the first cell and exclusive end of the selected range. */
   const getHighlightRange = (): HighlightRange | null => {
@@ -190,6 +220,14 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       );
   };
 
+  /** Update selection styling without rebuilding cells or replaying transitions. */
+  const updateHighlights = () => {
+    const range = getHighlightRange();
+    container.classed('calendar-has-selection', range !== null);
+    instances.forEach(instance => instance.setHighlightRange(range));
+    updateDomainLabels();
+  };
+
   /** Filter the dashboard to the clicked bucket and update the highlights. */
   const onClick = (
     date: Date,
@@ -209,10 +247,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       filterState: selection,
     });
     selection = dataMask.filterState;
-    const range = getHighlightRange();
-    container.classed('calendar-has-selection', range !== null);
-    instances.forEach(instance => instance.setHighlightRange(range));
-    updateDomainLabels();
+    updateHighlights();
     setDataMask(dataMask);
   };
 
@@ -311,6 +346,16 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       afterLoadNextDomain: bindDomainLabels,
       afterLoadPreviousDomain: bindDomainLabels,
     });
+  });
+
+  calendarRenderStates.set(element, {
+    props: renderProps,
+    hasSetDataMask: Boolean(initialSetDataMask),
+    updateSelection(nextSelection, nextCallback) {
+      selection = nextSelection;
+      setDataMask = nextCallback;
+      updateHighlights();
+    },
   });
 }
 
