@@ -153,7 +153,20 @@ def test_a_cap_that_cannot_be_removed_is_refused_rather_than_truncated() -> None
 def test_a_multi_statement_script_is_refused() -> None:
     """Engines that run a whole script as one block store every statement.
     Only the last returns rows, but running it alone would drop what the
-    earlier ones set up."""
+    earlier ones set up. A read-only script gets past the shared export
+    validation, so this refusal is the one that has to catch it."""
+    command = _command(executed_sql="SELECT 1; SELECT * FROM t LIMIT 100001")
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._get_sql_and_database()  # noqa: SLF001
+
+    assert excinfo.value.status == 400
+    assert "multiple statements" in str(excinfo.value.error.message)
+
+
+def test_a_script_that_writes_is_refused_before_the_cap_is_touched() -> None:
+    """Re-running an export re-runs the script, so a write in it would repeat.
+    The shared export validation refuses that ahead of any cap removal."""
     command = _command(
         executed_sql="CREATE TEMP TABLE x AS SELECT 1; SELECT * FROM x LIMIT 100001"
     )
@@ -162,7 +175,7 @@ def test_a_multi_statement_script_is_refused() -> None:
         command._get_sql_and_database()  # noqa: SLF001
 
     assert excinfo.value.status == 400
-    assert "multiple statements" in str(excinfo.value.error.message)
+    assert "modify data or schema" in str(excinfo.value.error.message)
 
 
 def test_the_stored_sql_is_parsed_once_for_both_the_sql_and_the_limit() -> None:
@@ -339,3 +352,23 @@ def test_rls_is_refreshed_even_when_no_cap_was_removed(
     command._get_sql_and_database()  # noqa: SLF001
 
     apply.assert_called_once()
+
+
+def test_rls_resolves_the_schema_the_way_sql_lab_does(mocker: MockerFixture) -> None:
+    """On an engine without dynamic schemas the editor's selected schema is not
+    what the connection reads from, so resolving unqualified tables against
+    ``Query.schema`` would file the current rules under a schema the statement
+    never touches -- leaving those tables governed by the stored predicates
+    alone."""
+    mocker.patch(f"{MODULE}.is_feature_enabled", return_value=True)
+    schemas = mocker.patch(f"{MODULE}.get_unqualified_table_schemas", return_value={})
+    mocker.patch(f"{MODULE}.apply_rls", return_value=True)
+    command = _command()
+    query = command._query  # noqa: SLF001
+    assert query is not None
+    query.schema = "editor_selected"
+    query.database.get_default_schema_for_query.return_value = "from_the_uri"
+
+    command._get_sql_and_database()  # noqa: SLF001
+
+    assert schemas.call_args.args[2] == "from_the_uri"
