@@ -1672,10 +1672,16 @@ msgstr ""
 msgid "Adhoc metric aggregate is invalid"
 msgstr ""
 
+msgid "Adjust and copy"
+msgstr ""
+
 msgid "Adjust how this database will interact with SQL Lab."
 msgstr ""
 
 msgid "Adjust performance settings of this database."
+msgstr ""
+
+msgid "Adjust refresh settings?"
 msgstr ""
 
 msgid "Advanced"
@@ -15364,6 +15370,9 @@ msgstr ""
 msgid "The asset configuration is invalid. Review this file's fields and references. Re-export the assets from a compatible Superset version, then retry with the new file."
 msgstr ""
 
+msgid "The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties."
+msgstr ""
+
 msgid "The background color of the charts."
 msgstr ""
 
@@ -15382,6 +15391,9 @@ msgid "The canvas will be restored to %s."
 msgstr ""
 
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. Review the new list."
 msgstr ""
 
 msgid "The chart could not be loaded."
@@ -15462,6 +15474,9 @@ msgid "The columns allowed for this control are no longer in the dataset. Ask th
 msgstr ""
 
 msgid "The configuration for the map layers"
+msgstr ""
+
+msgid "The copy's refresh settings don't fit the admin's current refresh limits. Saving the copy makes these changes:"
 msgstr ""
 
 msgid "The corner radius of the chart background"
@@ -15819,6 +15834,9 @@ msgid "The number of seconds before expiring the cache"
 msgstr ""
 
 msgid "The object does not exist in the given database."
+msgstr ""
+
+msgid "The original dashboard is not changed. Adjust and copy to save the copy with these changes, or cancel to copy nothing."
 msgstr ""
 
 #, python-format
