@@ -116,6 +116,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Post-processing operators that rearrange the rows the query returned without
+# deriving anything new from them. An uncapped export streams those same rows,
+# so nothing is missing from the file -- only its layout differs from the
+# chart's. Kept apart from the computing operators so an export is not
+# reported as incomplete for pivoting, which nearly every chart does.
+RESHAPING_OPERATIONS = frozenset(
+    {
+        "flatten",
+        "pivot",
+        "rename",
+        "select",
+        "sort",
+        "sort_index",
+        "tree_rows",
+    }
+)
+
 
 class ChartDataRestApi(ChartRestApi):
     include_route_methods = {"get_data", "data", "data_full_export", "stop_data"}
@@ -494,8 +511,9 @@ class ChartDataRestApi(ChartRestApi):
         post:
           summary: Queue an uncapped export of a chart's data
           description: >-
-            Runs the query with no row limit -- neither ROW_LIMIT nor
-            SQL_MAX_ROW applies -- in the background, and delivers the result
+            Runs the query without the server's row cap -- neither ROW_LIMIT
+            nor SQL_MAX_ROW applies, though a smaller limit the chart sets for
+            itself still does -- in the background, and delivers the result
             as an expiring download link, emailed to the requester and
             resolvable through /api/v1/data_export/status/{job_id}/. Requires
             the ALLOW_UNCAPPED_DATA_EXPORT feature flag, export storage and a
@@ -504,7 +522,8 @@ class ChartDataRestApi(ChartRestApi):
           requestBody:
             description: >-
               The same query context the chart data endpoint accepts, under
-              `query_context`. Its `row_limit` is ignored.
+              `query_context`. A `row_limit` below the server cap is the
+              chart's own and still applies; the cap itself does not.
             required: true
             content:
               application/json:
@@ -566,7 +585,7 @@ class ChartDataRestApi(ChartRestApi):
         outcome = enqueue_full_export(
             kind=KIND_CHART,
             target=self._full_export_target(query_context, json_body),
-            payload=self._full_export_payload(query_context, body["format"]),
+            payload=self._full_export_payload(query_context, json_body, body["format"]),
         )
         if isinstance(outcome, EnqueueRefusal):
             return self.response(outcome.status, message=outcome.message)
@@ -614,13 +633,16 @@ class ChartDataRestApi(ChartRestApi):
         return f"datasource:{json_body.get('datasource')}"
 
     def _full_export_payload(
-        self, query_context: QueryContext, export_format: str
+        self,
+        query_context: QueryContext,
+        json_body: dict[str, Any],
+        export_format: str,
     ) -> dict[str, Any]:
         """What the worker rebuilds the export from."""
         slice_ = query_context.slice_
         payload: dict[str, Any] = {
             "format": export_format,
-            "query_context": self._uncapped_query_payload(query_context),
+            "query_context": self._uncapped_query_payload(query_context, json_body),
             "label": (
                 slice_.slice_name
                 if slice_ is not None and slice_.slice_name
@@ -634,46 +656,129 @@ class ChartDataRestApi(ChartRestApi):
 
     @staticmethod
     def _partial_note(query_context: QueryContext) -> str | None:
-        """What the file will not contain, for the email to say.
+        """How the file differs from the chart, for the email to say.
 
         The export streams the query's own rows straight from the warehouse,
         so anything the chart computes afterwards is absent. ``result_type``
         does not catch this: a forecast, a rolling window or a time comparison
         is still a FULL result, it just has work queued behind the query.
+
+        Post-processing is read operator by operator rather than treated as
+        one lump. Almost every chart has some -- a plain bar chart pivots and
+        flattens -- so "this file is missing post-processing such as forecasts"
+        would be wrong far more often than right. Reshaping leaves the query's
+        own rows intact and is described as a difference in layout; only
+        operators that compute new values are reported as missing.
         """
         query = query_context.queries[0]
+        operations = [
+            rule.get("operation")
+            for rule in (getattr(query, "post_processing", None) or [])
+            if isinstance(rule, dict)
+        ]
+        # Named individually so a chart is never told it is missing a forecast
+        # it never asked for. An operator absent from both this mapping and
+        # ``RESHAPING_OPERATIONS`` falls back to the generic phrase below.
+        computed = {
+            "prophet": _("forecast values"),
+            "rolling": _("rolling-window values"),
+            "cum": _("cumulative totals"),
+            "compare": _("comparison series"),
+            "contribution": _("contribution percentages"),
+            "diff": _("period-over-period differences"),
+            "resample": _("filled-in time points"),
+            "rank": _("rank columns"),
+        }
+
         omitted = []
         if len(query_context.queries) > 1:
             # The others are the secondary queries a chart runs alongside its
             # main one (totals, a time comparison), and there is one file.
             omitted.append(_("its secondary queries"))
-        if getattr(query, "post_processing", None):
-            omitted.append(_("post-processing such as forecasts or rolling windows"))
+        # ``dict.fromkeys`` to keep the chart's own order without repeats.
+        omitted.extend(
+            computed[operation]
+            for operation in dict.fromkeys(operations)
+            if operation in computed
+        )
+        if any(
+            operation not in computed and operation not in RESHAPING_OPERATIONS
+            for operation in operations
+        ):
+            omitted.append(_("other values the chart computes after its query"))
         if getattr(query, "time_offsets", None):
             omitted.append(_("time-comparison series"))
+
+        reshaped = any(operation in RESHAPING_OPERATIONS for operation in operations)
         if not omitted:
-            return None
-        return _(
+            if not reshaped:
+                return None
+            # Nothing is missing, but a pivot table's file is not laid out
+            # like the pivot table, which is worth saying before someone
+            # opens it expecting the grid they were looking at.
+            return _(
+                "This file holds the rows the chart's query returns, one row "
+                "per group, rather than the layout shown on screen."
+            )
+        note = _(
             "This file holds the rows the chart's query returns, without %(omitted)s.",
             # Joined with a plain comma rather than a translated conjunction:
             # assembling a sentence out of translated fragments is what
             # translators cannot work with.
             omitted=", ".join(str(item) for item in omitted),
         )
+        if reshaped:
+            note = f"{note} {_('They are laid out one row per group.')}"
+        return note
 
     @staticmethod
-    def _uncapped_query_payload(query_context: QueryContext) -> dict[str, Any]:
-        """Serialize ``query_context``'s first query with its row limit removed.
+    def _authored_row_limit(json_body: dict[str, Any]) -> int | None:
+        """The row limit the chart asks for itself, or ``None`` if only the
+        server's was in play.
+
+        Read from the request body rather than the built ``QueryObject``,
+        because by then the two cases are indistinguishable: an absent limit
+        has become ``ROW_LIMIT`` and a larger one has been clamped to the
+        server cap. A limit the chart configures is part of what the chart
+        *is* -- a "Top 10" bar chart is ten rows -- so an uncapped export
+        keeps it and takes off only the cap.
+        """
+        queries = json_body.get("queries") or [{}]
+        authored = queries[0].get("row_limit")
+        if not authored:
+            # Falsy covers both an absent limit and the explicit 0 that
+            # ``apply_max_row_limit`` reads as "the server's default".
+            return None
+        server_pagination = bool(
+            (json_body.get("form_data") or {}).get("server_pagination")
+        )
+        cap = app.config[
+            "TABLE_VIZ_MAX_ROW_SERVER" if server_pagination else "SQL_MAX_ROW"
+        ]
+        # At or above the cap it was the cap that bound the chart, so there is
+        # nothing of the chart's own to preserve.
+        return authored if authored < cap else None
+
+    @staticmethod
+    def _uncapped_query_payload(
+        query_context: QueryContext, json_body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Serialize ``query_context``'s first query with the server cap off.
 
         ``row_limit=None`` plus ``preserve_null_row_limit`` is what survives
         the broker: rebuilt in the worker, the query object keeps a null limit
         instead of falling back to ``ROW_LIMIT``, so the SQL it generates
-        carries no ``LIMIT`` clause at all.
+        carries no ``LIMIT`` clause at all. A limit the chart set for itself
+        is passed through instead, and bounds the export as it bounds the
+        chart.
         """
         serialized = serialize_query(query_context, 0)
         payload: dict[str, Any] = {
             **serialized,
-            "query": {**serialized["query"], "row_limit": None},
+            "query": {
+                **serialized["query"],
+                "row_limit": ChartDataRestApi._authored_row_limit(json_body),
+            },
             "preserve_null_row_limit": True,
         }
         return payload

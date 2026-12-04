@@ -22,6 +22,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from flask import current_app
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -88,17 +89,46 @@ def test_a_queued_export_answers_with_a_job_id_to_poll(
     assert json.loads(response.data)["job_id"] == "job-1"
 
 
-def test_the_queued_query_carries_no_row_limit(
+def _queued_query(queued: MagicMock) -> dict[str, Any]:
+    return queued.call_args.kwargs["payload"]["query_context"]
+
+
+def test_a_chart_with_no_row_limit_of_its_own_is_queued_unbounded(
     session: Session, client: Any, full_api_access: None, queued: MagicMock
 ) -> None:
     """The one thing that makes the export uncapped: a null limit plus
     ``preserve_null_row_limit``, so the worker's rebuilt query does not fall
     back to ``ROW_LIMIT`` and the SQL gets no ``LIMIT`` clause."""
-    _post(client)
+    _post(client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"]}]})
 
-    payload = queued.call_args.kwargs["payload"]["query_context"]
+    payload = _queued_query(queued)
     assert payload["query"]["row_limit"] is None
     assert payload["preserve_null_row_limit"] is True
+
+
+def test_a_row_limit_the_chart_sets_itself_is_kept(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """A "Top 10" chart is ten rows; exporting it should not quietly return
+    every group. Only the server's cap comes off."""
+    cap = current_app.config["SQL_MAX_ROW"]
+    assert 10 < cap
+
+    _post(client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"], "row_limit": 10}]})
+
+    assert _queued_query(queued)["query"]["row_limit"] == 10
+
+
+def test_a_row_limit_at_the_server_cap_is_removed(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """At the cap there is nothing of the chart's own to keep: the cap is what
+    bound it, and taking the cap off is the point of the export."""
+    cap = current_app.config["SQL_MAX_ROW"]
+
+    _post(client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"], "row_limit": cap}]})
+
+    assert _queued_query(queued)["query"]["row_limit"] is None
 
 
 def test_the_export_is_named_and_keyed_by_the_chart(
@@ -168,7 +198,44 @@ def test_a_forecast_chart_says_the_file_holds_the_raw_rows(
     _post(client)
 
     note = queued.call_args.kwargs["payload"]["partial_note"]
-    assert "forecasts" in note
+    assert "forecast values" in note
+
+
+def test_a_pivoting_chart_is_not_told_it_is_missing_a_forecast(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """Pivoting and flattening rearrange the query's own rows; nothing is
+    derived and nothing is missing. Almost every chart does it, so treating
+    post-processing as one lump told a plain bar chart it had lost a forecast
+    it never had."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [
+        _only_query(post_processing=[{"operation": "pivot"}, {"operation": "flatten"}])
+    ]
+
+    _post(client)
+
+    note = queued.call_args.kwargs["payload"]["partial_note"]
+    assert "forecast" not in note
+    assert "without" not in note
+    assert "one row per group" in note
+
+
+def test_an_unrecognised_operator_is_still_reported(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """Naming operators individually must not mean a new one goes unmentioned."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [_only_query(post_processing=[{"operation": "brand_new_thing"}])]
+
+    _post(client)
+
+    note = queued.call_args.kwargs["payload"]["partial_note"]
+    assert "other values the chart computes" in note
 
 
 def test_a_time_comparison_chart_says_so_too(
