@@ -711,6 +711,14 @@ test('Save chart', async () => {
   setSaveChartModalVisibilityMock.mockClear();
 });
 
+test('the Save button is named by its text alone', async () => {
+  setupChartHeaderCase();
+  render(<ExploreHeader {...createProps()} />, { useRedux: true });
+  expect(
+    await screen.findByRole('button', { name: 'Save' }),
+  ).toBeInTheDocument();
+});
+
 test('Save disabled', async () => {
   setupChartHeaderCase();
   const triggerManualSave = jest.fn();

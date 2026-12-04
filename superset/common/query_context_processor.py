@@ -837,6 +837,10 @@ class QueryContextProcessor:
             "semantic_filter_protocol": "semantic-null-filters-v2",
             "source_versions": metadata_versions,
         }
+        if metadata_versions:
+            # Semantic sources with an empty Sort by now rank series by the first
+            # metric; keep annotations cached before that change apart.
+            context["semantic_series_rank"] = "first-metric-v1"
         # Omit optional components when empty to preserve unaffected key bytes.
         for key, component in (
             ("semantic_result_versions", source_versions),
