@@ -576,7 +576,7 @@ class RestoreResult:
     ``skipped_slice_ids`` is only ever populated for dashboard restores:
     member charts referenced by the snapshot that no longer exist and were
     therefore not reattached (they stay deleted — restore never revives
-    entities).
+    entities), or that the restoring user cannot access.
     """
 
     entity: Any
@@ -792,6 +792,11 @@ def _restore_dashboard_membership(
 
     An archived (soft-deleted) chart still exists: it stays a recoverable
     member, so its membership follows the snapshot like any other chart's.
+
+    A chart the restore would newly attach goes through the same chart access
+    check as a dashboard update (``DashboardDAO.set_dash_metadata``): one the
+    caller cannot read is left unlinked and reported as skipped, the same as a
+    chart that no longer exists. Current members are kept without a check.
     """
     # pylint: disable=import-outside-toplevel
     # Local imports: models.slice transitively imports models.core, which needs
@@ -800,6 +805,7 @@ def _restore_dashboard_membership(
     # imported lazily for the same reason: it pulls the window helpers, whose
     # package transitively imports the versioning.changes listener graph, so a
     # module-top import here would re-enter that same bootstrap cycle.
+    from superset.daos.dashboard import _unreadable_new_chart_ids
     from superset.models.dashboard import dashboard_slices
     from superset.models.helpers import skip_visibility_filter
     from superset.models.slice import Slice
@@ -834,6 +840,9 @@ def _restore_dashboard_membership(
             if member_ids
             else []
         )
+        current_ids: set[int] = {slc.id for slc in current_slices}
+        unreadable_ids: set[int] = _unreadable_new_chart_ids(live_slices, current_ids)
+        live_slices = [slc for slc in live_slices if slc.id not in unreadable_ids]
     # Installing the baseline drops any unflushed change to the collection.
     # There is none here: the dashboard revert restores no relationships, and
     # single_flush_scope holds back autoflush until the restore is done. Fail
@@ -847,12 +856,11 @@ def _restore_dashboard_membership(
     dashboard.slices = live_slices
     live_ids = {slc.id for slc in live_slices}
     skipped = sorted(set(member_ids) - live_ids)
-    current_ids: set[int] = {slc.id for slc in current_slices}
     changed: list[int] = sorted(live_ids ^ current_ids)
     if skipped:
         logger.warning(
             "versioning: dashboard id=%s restore to tx=%s skipped %d "
-            "member chart(s) that no longer exist: %s",
+            "member chart(s) that no longer exist or are not accessible: %s",
             dashboard.id,
             transaction_id,
             len(skipped),
