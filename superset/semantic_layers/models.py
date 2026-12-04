@@ -907,28 +907,37 @@ class SemanticView(AuditMixinNullable, Model):
             and not query_obj.get("series_limit_metric")
         ):
             keys.append("semantic-series-rank-first-metric-v1")
-        if (partition := self._user_cache_partition()) is not None:
+        if (partition := self.user_cache_partition()) is not None:
             keys.append(partition)
         return keys
 
     @staticmethod
-    def _user_cache_partition() -> tuple[str, str | None] | None:
-        """Partition chart results by user when ``CACHE_QUERY_BY_USER`` is on.
+    def user_cache_partition() -> tuple[str, str | None] | None:
+        """Partition cached results by user when ``CACHE_QUERY_BY_USER`` is on.
 
-        Semantic views have no ``database``, so the per-user key that
-        ``add_impersonation_cache_key_if_needed`` adds for datasets is never
-        applied to them. The server-authenticated principal stands in for it,
-        as the username does for datasets. The identity digest is not used:
-        it rotates with ``SECRET_KEY``, which must not change semantic result
-        identity, so web and worker processes would disagree during a key
-        rotation. Guests get no partition: a guest principal cannot tell guest
-        tokens apart, semantic views refuse guest row rules, and connection
-        mode runs every guest under the same upstream account.
+        Shared by the chart-data result cache and the column-values cache so
+        both apply the same rule. Semantic views have no ``database``, so the
+        per-user key that ``add_impersonation_cache_key_if_needed`` adds for
+        datasets is never applied to them. The server-authenticated principal
+        stands in for it, as the username does for datasets. The identity
+        digest is not used: it rotates with ``SECRET_KEY``, which must not
+        change semantic result identity, so web and worker processes would
+        disagree during a key rotation.
+
+        Guests share one fixed partition rather than one per guest: a guest
+        principal cannot tell guest tokens apart, semantic views refuse guest
+        row rules, and connection mode runs every guest under the same
+        upstream account. The fixed marker keeps guest keys apart from the
+        unpartitioned keys written while the flag was off, so enabling the
+        flag does not let guests read entries that logged-in users cached
+        before it. Principal IDs are numeric, so the marker cannot collide.
         """
         if not feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER"):
             return None
         context: SemanticExecutionContext = current_host_execution_context()
-        return None if context.is_guest else ("semantic-user", context.principal_id)
+        if context.is_guest:
+            return ("semantic-user", "guest")
+        return ("semantic-user", context.principal_id)
 
     @property
     def catalog_perm(self) -> str | None:

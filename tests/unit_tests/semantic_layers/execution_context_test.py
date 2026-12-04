@@ -1197,7 +1197,7 @@ def test_chart_keys_honor_cache_query_by_user(
     )
     alice: MagicMock = MagicMock(id=7, is_anonymous=False, is_guest_user=False)
     bob: MagicMock = MagicMock(id=8, is_anonymous=False, is_guest_user=False)
-    with patch.object(SemanticView, "_user_cache_partition", return_value=None):
+    with patch.object(SemanticView, "user_cache_partition", return_value=None):
         unpartitioned_key: str = _chart_key_for(app, execution_view, alice)
     alice_key: str = _chart_key_for(app, execution_view, alice)
     bob_key: str = _chart_key_for(app, execution_view, bob)
@@ -1228,21 +1228,29 @@ def test_user_chart_keys_survive_secret_rotation_and_background_tasks(
     assert _chart_key_for(app, execution_view, alice) == web_key
 
 
-def test_chart_keys_do_not_partition_guests(
+def test_chart_keys_share_one_guest_partition(
     app: Any, execution_view: SemanticView, mocker: MockerFixture
 ) -> None:
-    """A guest principal cannot tell guest tokens apart, so it never keys results."""
+    """Guests share one fixed partition, apart from the flag-off key.
+
+    A guest principal cannot tell guest tokens apart, so guests are not keyed
+    per user; the fixed marker stops them reading entries that logged-in users
+    cached before ``CACHE_QUERY_BY_USER`` was enabled.
+    """
     guest: MagicMock = MagicMock(id=None, is_anonymous=False, is_guest_user=True)
+    other_guest: MagicMock = MagicMock(id=None, is_anonymous=False, is_guest_user=True)
     mocker.patch(
         "superset.semantic_layers.execution.security_manager.get_user_roles",
         return_value=[MagicMock(id=5)],
     )
     _cache_query_by_user(mocker, False)
-    shared_key: str = _chart_key_for(app, execution_view, guest)
+    flag_off_key: str = _chart_key_for(app, execution_view, guest)
     _cache_query_by_user(mocker, True)
-    assert _chart_key_for(app, execution_view, guest) == shared_key
+    guest_key: str = _chart_key_for(app, execution_view, guest)
+    assert guest_key != flag_off_key
+    assert _chart_key_for(app, execution_view, other_guest) == guest_key
     member: MagicMock = MagicMock(id=7, is_anonymous=False, is_guest_user=False)
     anonymous: MagicMock = MagicMock(id=None, is_anonymous=True, is_guest_user=False)
     member_key: str = _chart_key_for(app, execution_view, member)
     anonymous_key: str = _chart_key_for(app, execution_view, anonymous)
-    assert len({shared_key, member_key, anonymous_key}) == 3
+    assert len({flag_off_key, guest_key, member_key, anonymous_key}) == 4

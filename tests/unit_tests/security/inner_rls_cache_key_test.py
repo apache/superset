@@ -452,7 +452,9 @@ def test_semantic_view_column_values_key_partitioned_by_principal(
 ) -> None:
     """Semantic views have no database; the server principal partitions."""
     view = _semantic_view(mocker)
-    context = mocker.patch("superset.datasource.api.current_host_execution_context")
+    context = mocker.patch(
+        "superset.semantic_layers.models.current_host_execution_context"
+    )
 
     context.return_value = SimpleNamespace(is_guest=False, principal_id="7")
     first_key = _key(view)
@@ -466,9 +468,11 @@ def test_semantic_view_column_values_key_partitioned_by_principal(
 def test_semantic_view_column_values_key_shared_for_guests(
     mocker: MockerFixture,
 ) -> None:
-    """Guests run under one upstream account, so they keep sharing one entry."""
+    """Guests run under one upstream account, so they share one guest entry."""
     view = _semantic_view(mocker)
-    context = mocker.patch("superset.datasource.api.current_host_execution_context")
+    context = mocker.patch(
+        "superset.semantic_layers.models.current_host_execution_context"
+    )
 
     context.return_value = SimpleNamespace(is_guest=True, principal_id=None)
     first_key = _key(view)
@@ -478,12 +482,35 @@ def test_semantic_view_column_values_key_shared_for_guests(
     assert first_key == second_key
 
 
+def test_semantic_view_column_values_guest_key_differs_from_flag_off_key(
+    mocker: MockerFixture,
+) -> None:
+    """Enabling the flag must not let guests read entries cached while it was off."""
+    from superset.extensions import feature_flag_manager
+
+    view = _semantic_view(mocker)
+    context = mocker.patch(
+        "superset.semantic_layers.models.current_host_execution_context"
+    )
+    context.return_value = SimpleNamespace(is_guest=True, principal_id=None)
+    flag = mocker.patch.object(feature_flag_manager, "is_feature_enabled")
+
+    flag.side_effect = lambda feature: False
+    flag_off_key = _key(view)
+    flag.side_effect = lambda feature: feature == "CACHE_QUERY_BY_USER"
+    guest_key = _key(view)
+
+    assert guest_key != flag_off_key
+
+
 def test_semantic_view_column_values_key_shared_when_per_user_off(
     mocker: MockerFixture,
 ) -> None:
     """Default flags: semantic views keep sharing one entry across users."""
     view = _semantic_view(mocker)
-    context = mocker.patch("superset.datasource.api.current_host_execution_context")
+    context = mocker.patch(
+        "superset.semantic_layers.models.current_host_execution_context"
+    )
 
     context.return_value = SimpleNamespace(is_guest=False, principal_id="7")
     first_key = _key(view)
