@@ -38,6 +38,7 @@ import {
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { Drawer, EmptyState, Loading } from '@superset-ui/core/components';
 import { ErrorBoundary, BasicErrorAlert } from 'src/components';
 import { VisuallyHidden } from 'src/components/Accessibility';
@@ -570,7 +571,7 @@ const ELEMENT_ON_SCREEN_OPTIONS = {
 };
 
 const DashboardBuilder = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const uiConfig = useUiConfig();
   const theme = useTheme();
   // Standalone/embedded consumers (standalone=1/2/3) render their own chrome

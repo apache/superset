@@ -29,7 +29,8 @@ import {
 } from 'react';
 import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { bindActionCreators, Dispatch } from 'redux';
-import { connect, shallowEqual, useSelector } from 'react-redux';
+import { connect, useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import {
   useChangeEffect,
   useComponentDidMount,

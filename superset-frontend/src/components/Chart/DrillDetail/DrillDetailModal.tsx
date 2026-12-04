@@ -27,6 +27,7 @@ import {
 import { css, useTheme } from '@apache-superset/core/theme';
 import { Button, Modal } from '@superset-ui/core/components';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { logEvent } from 'src/logger/actions';
@@ -101,7 +102,7 @@ export default function DrillDetailModal({
 }: DrillDetailModalProps) {
   const theme = useTheme();
   const history = useHistory();
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const dashboardPageId = useContext(DashboardPageIdContext);
   const { slice_name: chartName } = useSelector(
     (state: { sliceEntities: { slices: Record<number, Slice> } }) =>
