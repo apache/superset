@@ -26,7 +26,7 @@ under the License.
 Providers can distinguish deliberately rejected query input from operational failures
 by raising `superset_core.semantic_layers.errors.SemanticQueryRejectedError`.
 Its `SemanticQueryErrorCode` accepts `UNSUPPORTED_QUERY`, `UNSUPPORTED_OFFSET`,
-`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, and `UNRELATED_FIELDS`. Unknown code strings normalize to
+`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, `UNRELATED_FIELDS`, `TIME_RANGE_REQUIRED`, `TIME_DIMENSION_REQUIRED`, and `RESULT_LIMIT_EXCEEDED`. Unknown code strings normalize to
 `INVALID_QUERY`. Do not pass provider diagnostics, SQL, or credentials as codes.
 
 Use `UNSUPPORTED_GROUP_OTHERS_METRIC` when a provider cannot combine a selected
@@ -47,6 +47,16 @@ place, such as an ambiguous time grain. Providers compatible with older SDKs
 should feature-detect the enum member and keep their own refusal when it is
 absent. The host compares this code by value, so a host paired with an older SDK
 never fails on it.
+
+Use `RESULT_LIMIT_EXCEEDED` when the requested rows lie past the most the
+provider can retrieve for one query, for example a page whose offset is beyond
+the provider's retrieval ceiling. Its guidance says the requested page is past
+the provider's result limit and suggests fewer rows, more filters, or an earlier
+page. The host text does not include the provider's configured limit. Don't use
+it for upstream timeouts or other execution failures. Providers compatible with
+older SDKs should feature-detect the enum member and keep their own refusal when
+it is absent. The host compares this code by value, so a host paired with an
+older SDK never fails on it.
 
 The host selects localized messages for these codes. Chart-data execution returns
 HTTP 400 for typed rejections, including row-count and required comparison queries.

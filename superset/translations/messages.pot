@@ -15928,6 +15928,9 @@ msgstr ""
 msgid "The report will be sent to your email at"
 msgstr ""
 
+msgid "The requested page is past this semantic provider's result limit. Narrow the query with fewer rows or more filters, or go back to an earlier page."
+msgstr ""
+
 msgid "The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or \"1\" (compatible with Python's float() function)."
 msgstr ""
 

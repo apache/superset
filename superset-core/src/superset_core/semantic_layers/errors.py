@@ -59,6 +59,10 @@ class SemanticQueryErrorCode(str, Enum):
     UNRELATED_FIELDS = "UNRELATED_FIELDS"
     TIME_RANGE_REQUIRED = "TIME_RANGE_REQUIRED"
     TIME_DIMENSION_REQUIRED = "TIME_DIMENSION_REQUIRED"
+    # The query needs result rows past the provider's retrieval limit, such as a
+    # page beyond the last row it can return; a smaller window or narrower query
+    # fixes it.
+    RESULT_LIMIT_EXCEEDED = "RESULT_LIMIT_EXCEEDED"
 
 
 class SemanticQueryRejectedError(Exception):
