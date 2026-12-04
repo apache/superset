@@ -587,7 +587,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     ]
                     rls_map = DatasetDAO.get_rls_filters_for_datasets(dataset_ids)
                     can_read_rls = security_manager.can_access(
-                        "can_read", "RowLevelSecurity"
+                        "can_read", "Row Level Security"
                     )
                     for item in payload[API_RESULT_RES_KEY]:
                         filters = rls_map.get(item.get("id"), [])
@@ -2163,7 +2163,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 return self.response(ex.status, message=str(ex))
 
         detailed_rls = DatasetDAO.get_rls_filters_for_dataset(table.id)
-        if security_manager.can_access("can_read", "RowLevelSecurity"):
+        if security_manager.can_access("can_read", "Row Level Security"):
             response[API_RESULT_RES_KEY]["rls_filters"] = detailed_rls
         else:
             response[API_RESULT_RES_KEY]["rls_filters"] = [
