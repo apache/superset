@@ -1027,6 +1027,122 @@ def test_get_group_limit_from_query_object_with_group_others(
     assert result.group_others is True
 
 
+@pytest.mark.parametrize(
+    ("order_desc", "direction"),
+    [(True, OrderDirection.DESC), (False, OrderDirection.ASC)],
+)
+def test_get_group_limit_without_sort_by_ranks_by_first_metric(
+    mock_datasource: MagicMock, order_desc: bool, direction: OrderDirection
+) -> None:
+    """
+    With no series limit metric ("Sort by" empty), the series are ranked by the
+    first chart metric, as datasets do, instead of leaving the provider to rank
+    them by name.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["order_count", "total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric=None,
+        order_desc=order_desc,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=all_dimensions,
+    )
+
+    assert result == GroupLimit(
+        top=5,
+        dimensions=[all_dimensions["category"]],
+        metric=all_metrics["order_count"],
+        direction=direction,
+        group_others=False,
+        filters=None,
+    )
+
+
+def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    An explicit "Sort by" metric still ranks the series, even when it is not the
+    first chart metric.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["order_count", "total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric="total_sales",
+        order_desc=False,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=all_dimensions,
+    )
+
+    assert result
+    assert result.metric == all_metrics["total_sales"]
+    assert result.direction == OrderDirection.ASC
+
+
+def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    With neither a "Sort by" metric nor chart metrics there is nothing to rank by,
+    so the group limit carries no metric, as before.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=[],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric=None,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=all_dimensions,
+    )
+
+    assert result
+    assert result.metric is None
+
+
 def test_get_group_limit_filters_no_inner_bounds(mock_datasource: MagicMock) -> None:
     """
     Test that None is returned when no inner bounds.
@@ -2892,7 +3008,14 @@ def test_normalize_column_adhoc_not_in_dimensions() -> None:
         "sqlExpression": "unknown_dimension",
     }
 
-    with pytest.raises(ValueError, match="Adhoc dimensions are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc dimensions are not supported in Semantic Views. Choose a "
+            "dimension defined in the semantic view, or use a dataset for custom "
+            "SQL columns."
+        ),
+    ):
         _normalize_column(adhoc_column, dimension_names)
 
 
@@ -3452,7 +3575,13 @@ def test_validate_metrics_adhoc_error(
     query_object.datasource = mock_datasource
     query_object.metrics = [{"label": "adhoc", "sqlExpression": "SUM(x)"}]
 
-    with pytest.raises(ValueError, match="Adhoc metrics are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL metrics."
+        ),
+    ):
         _validate_metrics(
             query_object,
             _ViewMetadata(
@@ -3538,7 +3667,10 @@ def test_validate_query_object_adhoc_series_column_error(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match="Adhoc dimensions are not supported in series columns",
+        match=(
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
+        ),
     ):
         validate_query_object(query_object)
 

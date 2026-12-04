@@ -161,7 +161,7 @@ def unreadable_datasets(dataset_ids: Iterable[int]) -> set[int]:
         return set()
     found = {
         dataset.id: dataset
-        for dataset in db.session.query(SqlaTable).filter(SqlaTable.id.in_(wanted))
+        for dataset in db.session.query(SqlaTable).filter(SqlaTable.id.in_(wanted))  # type: ignore[attr-defined,unused-ignore]
     }
     return {
         dataset_id
