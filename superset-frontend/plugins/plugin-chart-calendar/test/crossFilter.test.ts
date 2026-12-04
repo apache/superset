@@ -89,9 +89,9 @@ test('clicking the selected bucket again clears the filter', () => {
 });
 
 test('missing temporal column produces a clearing mask', () => {
-  expect(
-    getCrossFilterDataMask({ timestamp: 0, granularity: 'day' }),
-  ).toEqual(getClearCrossFilterDataMask());
+  expect(getCrossFilterDataMask({ timestamp: 0, granularity: 'day' })).toEqual(
+    getClearCrossFilterDataMask(),
+  );
 });
 
 test('isCellSelected matches only the selected bucket', () => {

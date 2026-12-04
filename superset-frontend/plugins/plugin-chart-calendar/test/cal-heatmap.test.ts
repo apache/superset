@@ -516,8 +516,8 @@ test.each([
     });
     const cells = calendar.getSubDomain(new Date(Date.UTC(year, 0)));
     expect(cells).toHaveLength(count);
-    expect(cells[0]).toEqual(new Date(first + 'T00:00:00Z'));
-    expect(cells[count - 1]).toEqual(new Date(last + 'T00:00:00Z'));
+    expect(cells[0]).toEqual(new Date(`${first}T00:00:00Z`));
+    expect(cells[count - 1]).toEqual(new Date(`${last}T00:00:00Z`));
   },
 );
 
