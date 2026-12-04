@@ -2241,3 +2241,57 @@ def test_flag_off_copy_keeps_a_bound_the_admin_removed(
     assert response.status_code == 200
     new = db.session.get(Dashboard, response.json["result"]["id"])
     assert new.params_dict["auto_refresh_policy"] == SIX_HOURS
+
+
+def test_version_fork_copies_with_the_adjusted_settings(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Version history's "open as new" replaces the metadata with an old
+    version's. When that version's default is under the administrator's
+    current minimum, the copy is refused with the adjusted settings, and
+    resending them copies the version within the limits."""
+    from superset.extensions import feature_flag_manager
+    from superset.models.dashboard import Dashboard
+
+    dashboard = make_dashboard({"refresh_frequency": 0})
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 300}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
+    )
+    version = {
+        "auto_refresh_policy": {"auto_refresh_allowed": True},
+        "refresh_frequency": 60,
+        "color_scheme": "supersetColors",
+        "positions": {},
+    }
+
+    def fork(metadata: dict[str, Any]) -> Any:
+        return client.post(
+            f"/api/v1/dashboard/{dashboard.id}/copy/",
+            json={
+                "dashboard_title": "Sales (copy from Dec 5)",
+                "json_metadata": json.dumps(metadata),
+                "replace_metadata": True,
+            },
+        )
+
+    response = fork(version)
+    assert response.status_code == 422
+    assert error_codes(response) == [(FREQ, "below_minimum")]
+    assert response.json["refresh_policy_adjustments"] == [
+        {"field": FREQ, "old": 60, "new": 300}
+    ]
+    settings = response.json["adjusted_refresh_settings"]
+
+    response = fork({**version, **settings})
+    assert response.status_code == 200
+    new = db.session.get(Dashboard, response.json["result"]["id"])
+    assert new.params_dict["refresh_frequency"] == 300
+    assert new.params_dict["auto_refresh_policy"] == {"auto_refresh_allowed": True}
+    assert new.params_dict["color_scheme"] == "supersetColors"
+    assert stored(dashboard) == {"refresh_frequency": 0}

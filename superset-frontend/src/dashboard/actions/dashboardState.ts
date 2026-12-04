@@ -59,6 +59,7 @@ import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilte
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import { getSaveRefusal } from 'src/dashboard/util/getSaveRefusalReason';
+import getCopyRefreshAdjustment from 'src/dashboard/util/getCopyRefreshAdjustment';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
@@ -67,7 +68,7 @@ import { navigateWithState, navigateTo } from 'src/utils/navigationUtils';
 import type { AnyAction } from 'redux';
 import type { ThunkDispatch } from 'redux-thunk';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
-import type { AgGridChartState, ClientErrorObject } from '@superset-ui/core';
+import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import { nanoid } from 'nanoid';
 // Written out rather than through `announceIfDeferred`: both save
@@ -98,13 +99,7 @@ import {
   getFreshSharedLabels,
   getDynamicLabelsColors,
 } from '../../utils/colorScheme';
-import type {
-  DashboardState,
-  GetState,
-  RefreshPolicyAdjustment,
-  RootState,
-  Slice,
-} from '../types';
+import type { DashboardState, GetState, RootState, Slice } from '../types';
 
 // Dashboard dispatch type. The base ThunkDispatch handles dashboard-specific
 // thunks. The intersection with a generic function-accepting overload allows
@@ -850,14 +845,8 @@ export function saveDashboardRequest(
     })
       .then(response => onCopySuccess(response))
       .catch(async response => {
-        const {
-          refresh_policy_adjustments: adjustments,
-          adjusted_refresh_settings: settings,
-        } = (await getClientErrorObject(response)) as ClientErrorObject & {
-          refresh_policy_adjustments?: RefreshPolicyAdjustment[];
-          adjusted_refresh_settings?: JsonObject;
-        };
-        if (!Array.isArray(adjustments) || !adjustments.length || !settings) {
+        const { adjustment } = await getCopyRefreshAdjustment(response);
+        if (!adjustment) {
           return onError(response);
         }
         dispatch(saveDashboardFinished());
@@ -865,8 +854,7 @@ export function saveDashboardRequest(
           setCopyRefreshAdjust({
             dashboardId: id,
             data,
-            adjustments,
-            settings,
+            ...adjustment,
             changed: saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
           }),
         );
