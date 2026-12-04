@@ -591,7 +591,7 @@ function DashboardList(props: DashboardListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="dashboard-row-export"
                   onClick={handleExport}
                 />
@@ -890,7 +890,7 @@ function DashboardList(props: DashboardListProps) {
           title={t('Import dashboards')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import iconSize="l" data-test="import-button" />
         </Tooltip>
       ),
       buttonStyle: 'link',

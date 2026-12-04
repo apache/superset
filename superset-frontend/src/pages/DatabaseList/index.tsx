@@ -1001,7 +1001,7 @@ function DatabaseList({
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="database-export"
                   onClick={handleExport}
                 />

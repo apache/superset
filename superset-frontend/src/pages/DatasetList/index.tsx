@@ -1227,7 +1227,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="dataset-row-export"
                   onClick={handleExport}
                 />
@@ -1464,7 +1464,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
           title={t('Import %s', datasetsLabelLower())}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconColor={theme.colorPrimary}
             data-test="import-button"
             iconSize="l"

@@ -776,7 +776,7 @@ function ChartList(props: ChartListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="chart-row-export"
                   onClick={handleExport}
                 />
@@ -1098,7 +1098,7 @@ function ChartList(props: ChartListProps) {
           title={t('Import charts')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import iconSize="l" data-test="import-button" />
         </Tooltip>
       ),
       buttonStyle: 'link',

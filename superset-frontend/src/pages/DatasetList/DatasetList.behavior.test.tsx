@@ -982,7 +982,7 @@ test('clicking export calls handleResourceExport with dataset ID', async () => {
 
   // Find and click export button
   const table = screen.getByTestId('listview-table');
-  const exportButton = await within(table).findByTestId('upload');
+  const exportButton = await within(table).findByTestId('download');
 
   await userEvent.click(exportButton);
 

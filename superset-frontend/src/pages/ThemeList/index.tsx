@@ -674,7 +674,7 @@ function ThemesList({
           title={t('Import themes')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import iconSize="l" data-test="import-button" />
         </Tooltip>
       ),
       buttonStyle: 'link',
