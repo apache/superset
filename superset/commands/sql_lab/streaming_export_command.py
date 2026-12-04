@@ -372,7 +372,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
 
         Read from the unrendered ``Query.sql``, the only copy of their text:
         Superset's cap overwrote the one in the stored SQL. Returns
-        ``_UNKNOWN_LIMIT`` when that text cannot be parsed -- Jinja can make it
+        ``_UNREADABLE_LIMIT`` when that text cannot be parsed -- Jinja can make it
         unreadable, and "no limit" and "a limit we cannot see" are not the same
         answer when the difference is how many rows leave the warehouse.
         """
@@ -398,12 +398,10 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
         sql, database, catalog, schema = super()._get_sql_and_database()
         uncapped_sql, _ = self._uncapped()
-        sql = self._with_current_rls(uncapped_sql or sql, database, catalog, schema)
+        sql = self._with_current_rls(uncapped_sql or sql, database, catalog)
         return sql, database, catalog, schema
 
-    def _with_current_rls(
-        self, sql: str, database: Any, catalog: str | None, schema: str | None
-    ) -> str:
+    def _with_current_rls(self, sql: str, database: Any, catalog: str | None) -> str:
         """Re-apply today's row-level security to the SQL about to be exported.
 
         SQL Lab writes a user's RLS predicates *into* the SQL before running it
@@ -422,18 +420,28 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         """
         if not is_feature_enabled("RLS_IN_SQLLAB"):
             return sql
+        assert self._query is not None
         script = SQLScript(sql, database.db_engine_spec.engine)
-        rls_schema = get_unqualified_table_schemas(
-            database, catalog, schema, script.statements
+        # Resolved the way SQL Lab resolves it when it applies RLS in the first
+        # place (``get_default_schema_for_query`` in ``superset.sql_lab``), not
+        # from ``Query.schema``: an engine without dynamic schemas reads
+        # unqualified tables from the schema in its URI, or the connection's
+        # default, whatever the editor had selected. Going by ``Query.schema``
+        # would file the current rules under a schema the statement never reads
+        # from, leaving unqualified tables governed by the stored predicates
+        # alone.
+        effective_schema = database.get_default_schema_for_query(self._query)
+        table_schemas = get_unqualified_table_schemas(
+            database, catalog, effective_schema, script.statements
         )
         applied = False
         for statement in script.statements:
-            applied |= apply_rls(database, catalog, rls_schema, statement)
+            applied |= apply_rls(database, catalog, table_schemas, statement)
         if not applied:
             return sql
         logger.info(
             "Re-applied row-level security to the export of query %s",
-            self._query.client_id if self._query else "?",
+            self._query.client_id,
         )
         return script.format()
 
