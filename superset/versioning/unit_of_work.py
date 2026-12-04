@@ -227,6 +227,11 @@ class CaptureUnitOfWork(UnitOfWork):
 
         A row first changed after this transaction's id exists cannot be
         ordered by the lock, so its newest version is checked instead.
+
+        The ordering guarantee assumes READ COMMITTED, which Superset
+        configures for PostgreSQL and MySQL by default. Under REPEATABLE READ,
+        baseline counting and Continuum's predecessor lookup are plain
+        snapshot reads that a waiting writer can see stale.
         """
         targets: list[Any] = _changed_versioned_rows(session)
         if not targets:
