@@ -32,7 +32,7 @@ import numbers
 import re
 import string
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from io import BytesIO
 from itertools import chain, islice
@@ -141,14 +141,49 @@ def sanitize_sheet_name(raw: str, used: set[str]) -> str:
         suffix += 1
 
 
+# How each kind of temporal cell is displayed. Excel stores all three as
+# numbers, so without a format they show up as serial numbers.
+_TEMPORAL_NUM_FORMATS = {
+    "datetime": "yyyy-mm-dd hh:mm:ss",
+    "date": "yyyy-mm-dd",
+    "time": "hh:mm:ss",
+}
+
+
+def _as_naive_temporal(value: Any) -> tuple[str, Any] | None:
+    """``(kind, value)`` for a cell Excel can hold as a real date, else ``None``.
+
+    A timezone is dropped rather than rendered, because the xlsx format has no
+    way to carry one; this is what the buffered Excel export does with its
+    frame as well (``_drop_timezone`` in ``superset.utils.excel``), so the two
+    exports of the same data agree.
+    """
+    # bool is a subclass of int, not of date, but check it first so the
+    # ordering of these branches never has to be reasoned about again.
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, datetime):
+        return "datetime", value.replace(tzinfo=None) if value.tzinfo else value
+    # datetime is a subclass of date, so this is reached only by plain dates.
+    if isinstance(value, date):
+        return "date", value
+    if isinstance(value, time):
+        return "time", value.replace(tzinfo=None) if value.tzinfo else value
+    return None
+
+
 def _sanitize_cell(value: Any) -> Any:
     """
     Coerce a single cell value into something safe for ``xlsxwriter``.
 
     Quotes formula-like strings (defense against formula injection), stringifies
-    integers/floats Excel cannot represent precisely, renders temporal values as
-    ISO strings (timezones are not natively supported), and blanks out ``None``
+    integers/floats Excel cannot represent precisely, and blanks out ``None``
     and non-finite floats.
+
+    Temporal values are not handled here: they are written as real dates by
+    :meth:`StreamingXlsxWriter._write_cell`, which can attach the number
+    format they need. Reaching this function with one means a caller wrote it
+    outside that path, and an ISO string is the safe answer.
     """
     if value is None:
         return ""
@@ -157,7 +192,7 @@ def _sanitize_cell(value: Any) -> Any:
         return value
     if isinstance(value, str):
         return _quote_if_formula(value)
-    if isinstance(value, (datetime, date)):
+    if isinstance(value, (datetime, date, time)):
         return value.isoformat()
     if isinstance(value, Decimal):
         return _coerce_float_cell(value)
@@ -196,6 +231,7 @@ class StreamingXlsxWriter:
         # Reset document properties so the file carries no identifying details.
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
         self._used_sheet_names: set[str] = set()
+        self._temporal_formats: dict[str, Any] = {}
         self.sheet_count = 0
 
     def add_sheet(
@@ -278,8 +314,33 @@ class StreamingXlsxWriter:
         self.sheet_count += 1
         return worksheet
 
-    @staticmethod
+    def _temporal_format(self, kind: str) -> Any:
+        """The cached cell format for ``kind``, created on first use.
+
+        ``xlsxwriter`` formats belong to the workbook, so one per kind is made
+        once and reused for every cell rather than per row.
+        """
+        if kind not in self._temporal_formats:
+            self._temporal_formats[kind] = self._workbook.add_format(
+                {"num_format": _TEMPORAL_NUM_FORMATS[kind]}
+            )
+        return self._temporal_formats[kind]
+
+    def _write_cell(self, worksheet: Any, row: int, col: int, value: Any) -> None:
+        """Write one cell, keeping dates and times as dates and times.
+
+        Writing them as text is what makes a column of timestamps unsortable
+        and unfilterable in Excel, and it is the one difference a spreadsheet
+        user notices immediately against the buffered export.
+        """
+        if (temporal := _as_naive_temporal(value)) is not None:
+            kind, naive = temporal
+            worksheet.write_datetime(row, col, naive, self._temporal_format(kind))
+            return
+        worksheet.write(row, col, _sanitize_cell(value))
+
     def _write_rows(
+        self,
         worksheet: Any,
         rows: Iterable[Sequence[Any]],
         row_cap: int,
@@ -295,7 +356,8 @@ class StreamingXlsxWriter:
         """
         written = 0
         for row in islice(rows, row_cap):
-            worksheet.write_row(written + 1, 0, [_sanitize_cell(cell) for cell in row])
+            for col, cell in enumerate(row):
+                self._write_cell(worksheet, written + 1, col, cell)
             written += 1
         return written
 
