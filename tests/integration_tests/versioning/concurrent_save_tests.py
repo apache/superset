@@ -28,6 +28,7 @@ while this session's transaction is open.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -83,7 +84,12 @@ def _open_versions(model: type[Any], row_id: int) -> list[dict[str, Any]]:
 def _save_in_thread(
     username: str, change: Callable[[Session], None]
 ) -> tuple[threading.Thread, list[BaseException]]:
-    """Run *change* in its own session and transaction, as another request."""
+    """Run *change* in the app's session for this thread, as another request.
+
+    ``db.session`` is scoped per thread, so the worker gets its own session
+    and transaction with the same listeners as a request: the baseline
+    listener, change records and Continuum.
+    """
     errors: list[BaseException] = []
 
     def run() -> None:
@@ -93,19 +99,38 @@ def _save_in_thread(
                 from superset import security_manager
 
                 user: Any = security_manager.find_user(username)
-                session: Session = Session(bind=db.engine)
                 try:
                     with override_user(user):
-                        change(session)
-                        session.commit()
+                        change(db.session())
+                        db.session.commit()
                 finally:
-                    session.close()
+                    db.session.remove()
         except BaseException as error:  # pylint: disable=broad-except
             errors.append(error)
 
     thread: threading.Thread = threading.Thread(target=run, daemon=True)
     thread.start()
     return thread, errors
+
+
+def _wait_until_blocked_on_a_lock(thread: threading.Thread) -> None:
+    """Fail unless another backend is waiting on a lock while *thread* runs."""
+    deadline: float = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with db.engine.connect() as connection:
+            waiting: int = connection.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
+            ).scalar_one()
+        if waiting:
+            assert thread.is_alive()
+            return
+        if not thread.is_alive():
+            break
+        time.sleep(0.1)
+    raise AssertionError("the second save never waited on a row lock")
 
 
 class TestConcurrentSaveVersions(SupersetTestCase):
@@ -260,8 +285,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 other.slice_name = "Second editor"
 
             thread, errors = _save_in_thread("admin", rename)
-            thread.join(timeout=2)
-            assert thread.is_alive(), "the second save must wait for the lock"
+            _wait_until_blocked_on_a_lock(thread)
             db.session.commit()
         thread.join(timeout=30)
         assert not thread.is_alive()
@@ -269,6 +293,8 @@ class TestConcurrentSaveVersions(SupersetTestCase):
 
         versions: list[dict[str, Any]] = _versions(Slice, self.chart_id)
         assert _open_versions(Slice, self.chart_id) == [versions[-1]]
+        if unversioned:
+            assert [v["operation_type"] for v in versions].count(0) == 1
         latest: dict[str, Any] = versions[-1]
         assert latest["slice_name"] == "Second editor"
         assert latest["description"] == "First editor"
@@ -314,6 +340,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
 
             thread, errors = _save_in_thread("admin", create)
             thread.join(timeout=30)
+            assert not thread.is_alive()
             assert errors == []
             new_chart: Slice | None = db.session.get(Slice, created["id"])
             assert new_chart is not None
@@ -340,6 +367,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
 
             thread, errors = _save_in_thread("admin", attach)
             thread.join(timeout=30)
+            assert not thread.is_alive()
             assert errors == []
             dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
             assert dashboard is not None
@@ -367,6 +395,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
 
             thread, errors = _save_in_thread("admin", rename)
             thread.join(timeout=30)
+            assert not thread.is_alive()
             assert errors == []
             chart.viz_type = chart.viz_type
             other.description = "Second flush"

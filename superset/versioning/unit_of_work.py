@@ -67,24 +67,33 @@ class VersionOrderConflictError(SQLAlchemyError):
     """
 
 
-_TABLE_RANKS: dict[int, dict[str, int]] = {}
+_TABLE_RANKS: dict[int, dict[str, float]] = {}
+
+# Dependencies the foreign keys don't declare: a chart's datasource is a
+# polymorphic reference, and chart restore locks the dataset before the chart.
+_LOCK_AFTER: dict[str, str] = {"slices": "tables"}
 
 
-def _table_rank(table: sa.Table) -> int:
+def _table_rank(table: sa.Table) -> float:
     """Rank tables parents first: the order the ORM writes them and the order
-    the existing explicit locks (conditional dataset saves, restore) take."""
+    the existing explicit locks take (conditional dataset saves lock the
+    dataset before its columns; chart restore locks the dataset before the
+    chart)."""
     metadata: sa.MetaData = table.metadata
-    ranks: dict[str, int] | None = _TABLE_RANKS.get(id(metadata))
+    ranks: dict[str, float] | None = _TABLE_RANKS.get(id(metadata))
     if ranks is None or table.name not in ranks:
         ranks = {
-            sorted_table.name: rank
+            sorted_table.name: float(rank)
             for rank, sorted_table in enumerate(metadata.sorted_tables)
         }
+        for child, parent in _LOCK_AFTER.items():
+            if child in ranks and parent in ranks:
+                ranks[child] = max(ranks[child], ranks[parent] + 0.5)
         _TABLE_RANKS[id(metadata)] = ranks
-    return ranks.get(table.name, len(ranks))
+    return ranks.get(table.name, float(len(ranks)))
 
 
-def _lock_key(target: Any) -> tuple[int, str, tuple[Any, ...]]:
+def _lock_key(target: Any) -> tuple[float, str, tuple[Any, ...]]:
     """Order row locks by table dependency, then primary key."""
     state: Any = sa.inspect(target)
     table: sa.Table = state.mapper.local_table
@@ -224,23 +233,27 @@ class CaptureUnitOfWork(UnitOfWork):
             return
         connection: Connection = session.connection()
         deleted: set[Any] = set(session.deleted)
-        groups: dict[tuple[Any, bool], list[Any]] = defaultdict(list)
+        # One statement per table, rows in key order, so every writer takes
+        # locks in the same global order. A table with any delete takes the
+        # full lock for all its rows rather than splitting the key order.
+        groups: dict[Any, list[Any]] = defaultdict(list)
         for target in targets:
             lock_id: tuple[Any, ...] = (_lock_key(target), target in deleted)
             if lock_id in self._locked:
                 continue
             self._locked.add(lock_id)
-            groups[(sa.inspect(target).mapper, target in deleted)].append(target)
-        for mapper, deleting in sorted(
-            groups,
-            key=lambda group: (_lock_key(groups[group][0])[:2], group[1]),
-        ):
+            groups[sa.inspect(target).mapper].append(target)
+        for mapper in sorted(groups, key=lambda item: _lock_key(groups[item][0])[:2]):
+            rows: list[Any] = groups[mapper]
             identities: list[tuple[Any, ...]] = [
-                tuple(sa.inspect(target).identity)
-                for target in groups[(mapper, deleting)]
+                tuple(sa.inspect(target).identity) for target in rows
             ]
             connection.execute(
-                lock_statement(mapper, identities, deleting=deleting)
+                lock_statement(
+                    mapper,
+                    identities,
+                    deleting=any(target in deleted for target in rows),
+                )
             ).all()
         if self.current_transaction is not None:
             self._refuse_newer_versions(connection, targets)
