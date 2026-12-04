@@ -5308,6 +5308,10 @@ msgid "Dataset"
 msgstr ""
 
 #, python-format
+msgid "Dataset \"%(name)s\" already exists in Recently Archived. Restore it to use the existing dataset, or delete it permanently before creating a new dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr ""
 

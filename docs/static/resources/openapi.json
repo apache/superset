@@ -32874,6 +32874,7 @@
       "delete": {
         "parameters": [
           {
+            "description": "The rule id",
             "in": "path",
             "name": "pk",
             "required": true,
@@ -32896,7 +32897,13 @@
                 }
               }
             },
-            "description": "Item deleted"
+            "description": "Rule deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "404": {
             "$ref": "#/components/responses/404"
