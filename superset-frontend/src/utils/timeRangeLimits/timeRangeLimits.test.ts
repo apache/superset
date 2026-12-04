@@ -42,6 +42,7 @@ import {
   describeLimits,
   describeRuleValue,
   describeSpanLength,
+  disabledDayReason,
   EffectiveLimits,
   effectiveConstraints,
   effectiveLimits,
@@ -907,6 +908,74 @@ test('calendar availability does not imply a valid range span', () => {
     check('2025-02-27T00:00:00', '2025-05-29T00:00:00', limits),
   ).not.toHaveLength(0);
   expect(endDay('2025-06-02', limits)).toBe('disabled');
+});
+
+test('disabledDayReason says why a day is greyed, and null for an allowed day', () => {
+  const limits = limitsFor([
+    {
+      source: 'global',
+      policy: policy({
+        max_look_back: rule(13, 'P1M'),
+        max_look_forward: rule(0, 'P1D'),
+      }),
+    },
+  ]);
+  const reasons = (day: string, calendar: 'start' | 'end') => {
+    const results = cells(day).map(cell =>
+      disabledDayReason(cell, limits, calendar),
+    );
+    expect(new Set(results).size).toBe(1);
+    return results[0];
+  };
+
+  expect(reasons('2024-04-29', 'start')).toBe(
+    'Before the earliest start allowed (Apr 30, 2024)',
+  );
+  expect(reasons('2024-04-29', 'end')).toBe(
+    'Before the earliest start allowed (Apr 30, 2024)',
+  );
+  expect(reasons('2024-04-30', 'start')).toBeNull();
+  expect(reasons('2025-05-31', 'start')).toBeNull();
+  expect(reasons('2025-06-01', 'start')).toBe('After today');
+  expect(reasons('2025-06-01', 'end')).toBeNull();
+  expect(reasons('2025-06-02', 'end')).toBe('After today');
+});
+
+test('disabledDayReason names the latest end and sub-day bounds', () => {
+  const ahead = limitsFor([
+    {
+      source: 'dashboard',
+      policy: policy({ max_look_forward: rule(2, 'P1W') }),
+    },
+  ]);
+  expect(disabledDayReason(date('2025-06-16T00:00:00'), ahead, 'end')).toBe(
+    'After the latest end allowed (Jun 14, 2025)',
+  );
+  expect(
+    disabledDayReason(date('2025-06-15T00:00:00'), ahead, 'end'),
+  ).toBeNull();
+  expect(disabledDayReason(date('2025-06-15T00:00:00'), ahead, 'start')).toBe(
+    'After the latest end allowed (Jun 14, 2025)',
+  );
+  expect(
+    disabledDayReason(date('2025-06-14T00:00:00'), ahead, 'start'),
+  ).toBeNull();
+
+  const hours = limitsFor([
+    {
+      source: 'dashboard',
+      policy: policy({ max_look_back: rule(36, 'PT1H') }),
+    },
+  ]);
+  expect(disabledDayReason(date('2025-05-29T00:00:00'), hours, 'start')).toBe(
+    'Before the earliest start allowed (May 30, 2025 02:30)',
+  );
+  expect(
+    disabledDayReason(date('2025-05-30T00:00:00'), hours, 'start'),
+  ).toBeNull();
+  expect(
+    disabledDayReason(date('2020-01-01T00:00:00'), NO_LIMITS, 'start'),
+  ).toBeNull();
 });
 
 test('dashboardLimitLevels: global, each dataset with a policy, then dashboard', () => {

@@ -91,6 +91,7 @@ import { RunQueryButton } from './RunQueryButton';
 import { CONTROL_SECTIONS_ID, Operators } from '../constants';
 import { Clauses } from './controls/FilterControl/types';
 import { presetOptions } from './controls/DateFilterControl/components/limitFields';
+import { EffectiveLimits, parseServerDate } from 'src/utils/timeRangeLimits';
 import { useDefaultTimeFilter } from './controls/DateFilterControl/utils';
 import StashFormDataContainer from './StashFormDataContainer';
 
@@ -605,6 +606,18 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     return result;
   }, [optionReasons, timeCompare, timeCompareB]);
 
+  const earliestStart = props.exploreState.timeRangeCheck?.earliestStart;
+  const offsetDayLimits = useMemo((): EffectiveLimits | undefined => {
+    const value = earliestStart ? parseServerDate(earliestStart.value) : null;
+    return earliestStart && value
+      ? {
+          maxSpan: [],
+          earliestStart: { value, limit: earliestStart.limit },
+          latestEnd: null,
+        }
+      : undefined;
+  }, [earliestStart]);
+
   // Time range limits: focus the first control a blocked run marked, on the
   // Data tab, opening its section through the controlled Collapse.
   const dispatch = useDispatch();
@@ -804,6 +817,9 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
           {...(timeCompareOptions[name] && {
             options: timeCompareOptions[name],
           })}
+          {...(name === 'start_date_offset' &&
+            limitsOn &&
+            offsetDayLimits && { dayLimits: offsetDayLimits })}
         />
       </StashFormDataContainer>
     );

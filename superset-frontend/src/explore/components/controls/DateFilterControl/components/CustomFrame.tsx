@@ -48,7 +48,7 @@ import {
 } from 'src/explore/components/controls/DateFilterControl/types';
 import { Dayjs } from 'dayjs';
 import { useLocale } from 'src/hooks/useLocale';
-import { fieldAria, fieldSlot } from './limitFields';
+import { disabledDayCells, fieldAria, fieldSlot } from './limitFields';
 
 type Calendar = 'start' | 'end' | 'anchor';
 
@@ -62,6 +62,7 @@ type SpecificPickerProps = {
   limits: FrameLimits | undefined;
   error: FieldError | undefined;
   disabledDate: ((current: Dayjs) => boolean) | undefined;
+  dayReason: ((current: Dayjs) => string | null) | undefined;
   ariaLabel: string;
   calendarProps: { onOpenChange?: (open: boolean) => void };
 };
@@ -73,6 +74,7 @@ function SpecificPicker({
   limits,
   error,
   disabledDate,
+  dayReason,
   ariaLabel,
   calendarProps,
 }: SpecificPickerProps) {
@@ -132,6 +134,7 @@ function SpecificPicker({
       allowClear={false}
       getPopupContainer={() => document.body}
       disabledDate={disabledDate}
+      cellRender={disabledDayCells(dayReason)}
       aria-label={limits ? ariaLabel : undefined}
       {...valueProps}
       {...calendarProps}
@@ -262,6 +265,7 @@ export function CustomFrame(props: FrameComponentProps) {
                       limits={limits}
                       error={limits?.start}
                       disabledDate={limits?.disabledStartDate}
+                      dayReason={limits?.startDayReason}
                       ariaLabel={t('Start (inclusive)')}
                       calendarProps={calendarProps('start')}
                     />
@@ -329,6 +333,7 @@ export function CustomFrame(props: FrameComponentProps) {
                       limits={limits}
                       error={limits?.end}
                       disabledDate={limits?.disabledEndDate}
+                      dayReason={limits?.endDayReason}
                       ariaLabel={t('End (exclusive)')}
                       calendarProps={calendarProps('end')}
                     />

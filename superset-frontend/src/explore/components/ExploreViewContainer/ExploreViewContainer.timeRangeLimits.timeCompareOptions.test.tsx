@@ -38,6 +38,7 @@ import {
   resetServer,
   server,
   settle,
+  SPAN_30,
   state,
 } from './ExploreViewContainer.timeRangeLimits.testHelpers';
 
@@ -208,6 +209,50 @@ test('one call carries the main entry first and one entry per fixed choice, neve
       '2 years ago': expect.stringContaining('Time comparison "2 years ago"'),
     },
   });
+});
+
+test('the check carries the earliest start for the custom date', async () => {
+  answerWith(optionAnswers(() => false));
+  const lookBack = optionState({}, 'Last week', {
+    limits: {
+      status: 'loaded',
+      timezone: 'UTC',
+      datasetId: 1,
+      levels: [
+        {
+          source: 'global',
+          policy: {
+            ...SPAN_30,
+            max_look_back: { quantity: 13, time_grain: 'P1M' },
+          },
+        },
+        { source: 'dataset', policy: null },
+      ],
+    },
+  });
+  const { store } = renderExplore(lookBack);
+  await checked();
+  await waitFor(() =>
+    expect(store.getState().explore.timeRangeCheck?.status).toBe('valid'),
+  );
+  expect(store.getState().explore.timeRangeCheck?.earliestStart).toEqual({
+    value: '2024-04-30T00:00:00',
+    limit: expect.objectContaining({
+      source: 'global',
+      quantity: 13,
+      time_grain: 'P1M',
+    }),
+  });
+});
+
+test('a check without a look-back carries no earliest start', async () => {
+  answerWith(optionAnswers(() => false));
+  const { store } = renderExplore(optionState());
+  await checked();
+  await waitFor(() =>
+    expect(store.getState().explore.timeRangeCheck?.status).toBe('valid'),
+  );
+  expect(store.getState().explore.timeRangeCheck?.earliestStart).toBeNull();
 });
 
 test('an inherit option is judged like the others', async () => {

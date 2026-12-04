@@ -2994,6 +2994,42 @@ test('while start is after end the Start calendar still greys the look-back days
   expect(startCell('2024-04-30')).not.toHaveClass('ant-picker-cell-disabled');
 }, 30000);
 
+const cellInner = (day: string) =>
+  Array.from(document.querySelectorAll(`td[title="${day}"]`))
+    .pop()
+    ?.querySelector('.ant-picker-cell-inner') as HTMLElement;
+
+test('a greyed Start day says why in a tooltip; an allowed day has none', async () => {
+  renderPicker('2024-05-01T00:00:00 : 2024-07-31T00:00:00', limitsOn());
+  await openPicker();
+  await waitForCheck();
+
+  const [startDate] = screen.getAllByPlaceholderText('Select date');
+  await userEvent.click(startDate);
+  await waitFor(() => expect(cellInner('2024-04-29')).toBeInTheDocument());
+  const tooltips = () => screen.queryAllByRole('tooltip').length;
+  const before = tooltips();
+  await userEvent.hover(cellInner('2024-04-30'));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  expect(tooltips()).toBe(before);
+  await userEvent.hover(cellInner('2024-04-29'));
+  expect(
+    await screen.findByText('Before the earliest start allowed (Apr 30, 2024)'),
+  ).toBeInTheDocument();
+}, 30000);
+
+test('a greyed End day says why in a tooltip', async () => {
+  renderPicker('2025-03-01T00:00:00 : 2025-05-31T00:00:00', limitsOn());
+  await openPicker();
+  await waitForCheck();
+
+  const [, endDate] = screen.getAllByPlaceholderText('Select date');
+  await userEvent.click(endDate);
+  await waitFor(() => expect(cellInner('2025-06-02')).toBeInTheDocument());
+  await userEvent.hover(cellInner('2025-06-02'));
+  expect(await screen.findByText('After today')).toBeInTheDocument();
+}, 30000);
+
 test('a typed End the calendar greys is kept after Escape closes the calendar and Tab', async () => {
   renderPicker('2025-03-01T00:00:00 : 2025-05-31T00:00:00', limitsOn());
   await openPicker();

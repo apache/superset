@@ -624,17 +624,46 @@ const cellDay = (current: Dayjs) =>
 const wholeDayBefore = (day: Dayjs, bound: Dayjs) =>
   !day.add(1, 'day').isAfter(bound);
 
+/**
+ * Why a Start or End calendar day is outside the absolute limits, e.g.
+ * "Before the earliest start allowed (Sep 9, 2025)"; `null` when it can be
+ * chosen. Accounts for partial days.
+ */
+export function disabledDayReason(
+  current: Dayjs,
+  limits: EffectiveLimits,
+  calendar: 'start' | 'end',
+): string | null {
+  const day = cellDay(current);
+  const { earliestStart, latestEnd } = limits;
+  if (earliestStart !== null && wholeDayBefore(day, earliestStart.value)) {
+    return t('Before the earliest start allowed (%(date)s)', {
+      date: formatBound(earliestStart.value, earliestStart.limit),
+    });
+  }
+  if (
+    latestEnd !== null &&
+    (calendar === 'start'
+      ? !day.isBefore(latestEnd.value)
+      : day.isAfter(latestEnd.value))
+  ) {
+    const { value, limit } = latestEnd;
+    if (limit.quantity === 0) {
+      return t('After today');
+    }
+    return t('After the latest end allowed (%(date)s)', {
+      date: formatBound(limit.subDay ? value : value.subtract(1, 'day'), limit),
+    });
+  }
+  return null;
+}
+
 /** Start days outside the absolute limits, accounting for partial days. */
 export function isStartDayDisabled(
   current: Dayjs,
   limits: EffectiveLimits,
 ): boolean {
-  const day = cellDay(current);
-  const { earliestStart, latestEnd } = limits;
-  return (
-    (earliestStart !== null && wholeDayBefore(day, earliestStart.value)) ||
-    (latestEnd !== null && !day.isBefore(latestEnd.value))
-  );
+  return disabledDayReason(current, limits, 'start') !== null;
 }
 
 /** End days outside the absolute limits, accounting for partial days. */
@@ -642,12 +671,7 @@ export function isEndDayDisabled(
   current: Dayjs,
   limits: EffectiveLimits,
 ): boolean {
-  const day = cellDay(current);
-  const { earliestStart, latestEnd } = limits;
-  return (
-    (earliestStart !== null && wholeDayBefore(day, earliestStart.value)) ||
-    (latestEnd !== null && day.isAfter(latestEnd.value))
-  );
+  return disabledDayReason(current, limits, 'end') !== null;
 }
 
 export type DatasetLimits = {

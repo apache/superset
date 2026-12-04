@@ -40,6 +40,8 @@ import {
   INVALID_DATE,
 } from '@superset-ui/chart-controls';
 import { Dayjs } from 'dayjs';
+import { disabledDayReason, EffectiveLimits } from 'src/utils/timeRangeLimits';
+import { disabledDayCells } from './DateFilterControl/components/limitFields';
 
 export interface TimeOffsetControlsProps {
   label?: ReactNode;
@@ -48,6 +50,7 @@ export interface TimeOffsetControlsProps {
   hovered?: boolean;
   value?: Dayjs;
   onChange: (datetime: string) => void;
+  dayLimits?: EffectiveLimits;
 }
 const DAYJS_FORMAT = 'YYYY-MM-DD';
 
@@ -60,6 +63,7 @@ const isStartDateEqual = (left: string, right: string) => isEqual(left, right);
 
 export default function TimeOffsetControls({
   onChange,
+  dayLimits,
   ...props
 }: TimeOffsetControlsProps) {
   const [startDate, setStartDate] = useState<string>('');
@@ -211,7 +215,14 @@ export default function TimeOffsetControls({
     }
   }, [formatedFilterDate, formatedDate, customStartDateInFilter]);
 
+  const dayReason = dayLimits
+    ? (current: Dayjs) => disabledDayReason(current, dayLimits, 'start')
+    : undefined;
+
   const disabledDate: RangePickerProps['disabledDate'] = current => {
+    if (current && dayReason?.(current)) {
+      return true;
+    }
     if (!customStartDateInFilter) {
       return formatedFilterDate
         ? current && current > formatedFilterDate
@@ -231,6 +242,7 @@ export default function TimeOffsetControls({
           startDate ? extendedDayjs(formatedDate).subtract(1, 'day') : undefined
         }
         disabledDate={disabledDate}
+        cellRender={disabledDayCells(dayReason)}
         defaultValue={extendedDayjs(formatedDate)}
         value={isDateSelected ? extendedDayjs(formatedDate) : null}
       />

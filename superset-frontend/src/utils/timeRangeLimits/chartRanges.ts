@@ -21,6 +21,7 @@ import type { Dayjs } from '@superset-ui/core/utils/dates';
 import {
   allFailures,
   type DatasetLimits,
+  type EffectiveLimits,
   effectiveLimits,
   type LimitFailure,
   parseServerDate,
@@ -149,8 +150,25 @@ export const isNonTemporalAnswer = (answer: ChartRangesAnswer | undefined) =>
   Array.isArray(answer.ranges) &&
   answer.ranges.length === 0;
 
+type OkAnswer = Extract<ChartRangesAnswer, { status: 'ok' }>;
+
+const chartLevels = (
+  answer: OkAnswer,
+  levels: ChartRangesLevels,
+  dataset: DatasetLimits | undefined,
+): Level[] => [
+  { source: 'global', policy: levels.global },
+  { source: 'dataset', policy: dataset?.policy ?? null },
+  ...(answer.dashboard_id !== null
+    ? [{ source: 'dashboard' as const, policy: levels.dashboard ?? null }]
+    : []),
+];
+
+const answerDataset = (answer: OkAnswer, levels: ChartRangesLevels) =>
+  levels.datasets?.find(item => item.id === answer.dataset_id);
+
 function judgeAnswer(
-  answer: Extract<ChartRangesAnswer, { status: 'ok' }>,
+  answer: OkAnswer,
   levels: ChartRangesLevels,
   today: Dayjs,
   now: Dayjs,
@@ -159,18 +177,15 @@ function judgeAnswer(
   if (isNonTemporalAnswer(answer)) {
     return { status: 'valid', nonTemporal: true };
   }
-  const dataset = levels.datasets?.find(item => item.id === answer.dataset_id);
+  const dataset = answerDataset(answer, levels);
   if (dataset?.error) {
     return { status: 'unavailable' };
   }
-  const chartLevels: Level[] = [
-    { source: 'global', policy: levels.global },
-    { source: 'dataset', policy: dataset?.policy ?? null },
-    ...(answer.dashboard_id !== null
-      ? [{ source: 'dashboard' as const, policy: levels.dashboard ?? null }]
-      : []),
-  ];
-  const limits = effectiveLimits(chartLevels, today, now);
+  const limits = effectiveLimits(
+    chartLevels(answer, levels, dataset),
+    today,
+    now,
+  );
   if (limits === null) {
     return { status: 'valid' };
   }
@@ -255,4 +270,35 @@ export function judgeChartRanges(
     });
   });
   return judgements;
+}
+
+/**
+ * The limits `judgeChartRanges` judges the chart `key` of `calls` with;
+ * `null` when no level sets a rule or the chart can't be judged.
+ */
+export function chartRangesLimits(
+  calls: ChartRangesCall[],
+  levels: ChartRangesLevels,
+  key: string,
+): EffectiveLimits | null {
+  const call = calls.find(item => item.keys.includes(key));
+  if (!call || !('result' in call)) {
+    return null;
+  }
+  const answer = call.result.charts.find(item => item.key === key);
+  const today = parseServerDate(call.result.today);
+  const now = parseServerDate(call.result.now);
+  if (answer?.status !== 'ok' || !today || !now) {
+    return null;
+  }
+  const dataset = answerDataset(answer, levels);
+  if (dataset?.error) {
+    return null;
+  }
+  const limits = effectiveLimits(
+    chartLevels(answer, levels, dataset),
+    today,
+    now,
+  );
+  return limits && !('unavailable' in limits) ? limits : null;
 }

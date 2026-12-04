@@ -1915,6 +1915,13 @@ msgstr ""
 msgid "After making the changes, copy the query and paste in the virtual dataset SQL snippet settings."
 msgstr ""
 
+#, python-format
+msgid "After the latest end allowed (%(date)s)"
+msgstr ""
+
+msgid "After today"
+msgstr ""
+
 msgid "Aggregate"
 msgstr ""
 
@@ -3060,6 +3067,10 @@ msgid "Be careful."
 msgstr ""
 
 msgid "Before"
+msgstr ""
+
+#, python-format
+msgid "Before the earliest start allowed (%(date)s)"
 msgstr ""
 
 msgid "Big Number"

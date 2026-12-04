@@ -33,6 +33,7 @@ import {
   allFailures,
   ChartRangeFailure,
   ChartRangeSource,
+  Constraint,
   DashboardLimitsPayload,
   describeFailure,
   exploreLimitLevels,
@@ -89,6 +90,9 @@ export type ExploreTimeRangeCheck = {
   // Why each fixed choice of a time comparison control breaks a limit, by
   // control and option; the options are disabled with it.
   optionReasons: Record<string, Record<string, string>>;
+  // The chart's earliest allowed start, with its date as the server sent it;
+  // the time comparison's custom date greys the days before it.
+  earliestStart?: { value: string; limit: Constraint } | null;
 };
 
 /** The run a guard held back: the page-open run, or `onQuery`. */

@@ -59,6 +59,7 @@ import {
   getControlStateFromControlConfig,
   getFormDataFromControls,
 } from 'src/explore/controlUtils';
+import type { EffectiveLimits } from 'src/utils/timeRangeLimits';
 import {
   ControlPanelsContainer,
   ControlPanelsContainerProps,
@@ -1686,6 +1687,70 @@ describe('ControlPanelsContainer', () => {
     options.forEach(option =>
       expect(option).not.toHaveClass('ant-select-item-option-disabled'),
     );
+  });
+
+  const OffsetProbe = ({ dayLimits }: { dayLimits?: EffectiveLimits }) => (
+    <div data-test="offset-probe">
+      {dayLimits?.earliestStart?.value.format('YYYY-MM-DD') ?? 'none'}
+    </div>
+  );
+
+  const offsetProps = () => {
+    getChartControlPanelRegistry().remove('table');
+    getChartControlPanelRegistry().registerValue('table', {
+      controlPanelSections: [
+        {
+          label: t('Compare'),
+          expanded: true,
+          controlSetRows: [
+            [
+              {
+                name: 'start_date_offset',
+                config: { type: OffsetProbe, label: t('Shift start date') },
+              },
+            ],
+          ],
+        },
+      ],
+    });
+    const props = getDefaultProps();
+    props.controls = {
+      ...props.controls,
+      start_date_offset: { type: OffsetProbe, value: '' },
+    } as unknown as ControlPanelsContainerProps['controls'];
+    props.exploreState = {
+      timeRangeCheck: {
+        optionReasons: {},
+        earliestStart: {
+          value: '2024-04-30T00:00:00',
+          limit: {
+            source: 'global',
+            quantity: 13,
+            time_grain: 'P1M',
+            count: 1,
+            unit: 'month',
+            subDay: false,
+          },
+        },
+      },
+    } as unknown as ControlPanelsContainerProps['exploreState'];
+    return props;
+  };
+
+  test('time comparison custom date: gets the earliest start of the check', async () => {
+    mockIsFeatureEnabled.mockImplementation(
+      flag => flag === FeatureFlag.TimeRangeLimits,
+    );
+    render(<ControlPanelsContainer {...offsetProps()} />, { useRedux: true });
+    expect(await screen.findByTestId('offset-probe')).toHaveTextContent(
+      '2024-04-30',
+    );
+  });
+
+  test('time comparison custom date: gets no limits with the flag off', async () => {
+    mockIsFeatureEnabled.mockImplementation(() => false);
+    render(<ControlPanelsContainer {...offsetProps()} />, { useRedux: true });
+    expect(await screen.findByTestId('offset-probe')).toHaveTextContent('none');
   });
 
   test('time comparison options: disables nothing when the check has no reasons', async () => {

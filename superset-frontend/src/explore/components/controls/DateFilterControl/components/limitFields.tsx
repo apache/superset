@@ -18,8 +18,15 @@
  */
 import { ReactNode } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { FormItem, Tooltip, Typography } from '@superset-ui/core/components';
+import {
+  FormItem,
+  Tooltip,
+  Typography,
+  type DatePickerProps,
+} from '@superset-ui/core/components';
 import type { CheckboxOptionType } from '@superset-ui/core/components/Radio';
+import { extendedDayjs } from '@superset-ui/core/utils/dates';
+import { Dayjs } from 'dayjs';
 import {
   FieldError,
   FrameLimits,
@@ -62,6 +69,29 @@ export function fieldAria(
   return {
     'aria-invalid': error || limits.rowInvalid ? true : undefined,
     'aria-describedby': describedBy.length ? describedBy.join(' ') : undefined,
+  };
+}
+
+/**
+ * A calendar `cellRender` that wraps each day the limits rule out in a
+ * tooltip saying why; every other cell renders as before.
+ */
+export function disabledDayCells(
+  reason: ((day: Dayjs) => string | null) | undefined,
+): DatePickerProps['cellRender'] {
+  if (!reason) {
+    return undefined;
+  }
+  return (current, info) => {
+    const why =
+      info.type === 'date' && extendedDayjs.isDayjs(current)
+        ? reason(current)
+        : null;
+    return why ? (
+      <Tooltip title={why}>{info.originNode}</Tooltip>
+    ) : (
+      info.originNode
+    );
   };
 }
 

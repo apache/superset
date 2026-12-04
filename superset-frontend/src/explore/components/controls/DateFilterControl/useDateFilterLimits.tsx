@@ -39,6 +39,7 @@ import {
   describeFailure,
   describeFirstFailure,
   describeLimits,
+  disabledDayReason,
   hasLimits,
   isEndDayDisabled,
   isStartDayDisabled,
@@ -435,6 +436,12 @@ export function useDateFilterLimitsView({
           : undefined,
         disabledEndDate: dayLimits
           ? current => isEndDayDisabled(current, dayLimits)
+          : undefined,
+        startDayReason: dayLimits
+          ? current => disabledDayReason(current, dayLimits, 'start')
+          : undefined,
+        endDayReason: dayLimits
+          ? current => disabledDayReason(current, dayLimits, 'end')
           : undefined,
         presets,
         groupLabelId: ids.groupLabel,

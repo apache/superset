@@ -25,6 +25,7 @@ import {
   ChartRangesCall,
   ChartRangesEntry,
   ChartRangesJudgement,
+  chartRangesLimits,
   describeFailure,
   fetchChartRanges,
   hasLimits,
@@ -44,6 +45,8 @@ import {
 } from 'src/explore/actions/timeRangeLimitsActions';
 
 export const CHECK_DEBOUNCE_MS = 300;
+
+const SERVER_DATE_FORMAT = 'YYYY-MM-DDTHH:mm:ss';
 
 const ENTRY_KEY = 'explore';
 
@@ -200,7 +203,10 @@ export default function useExploreTimeRangeCheck({
   useEffect(() => {
     if (!enabled) {
       const last = lastCheck.current;
-      if (last && Object.keys(last.controlErrors).length) {
+      if (
+        last &&
+        (Object.keys(last.controlErrors).length || last.earliestStart)
+      ) {
         dispatch(setTimeRangeCheck({ key: last.key, status: 'valid' }));
       }
       return undefined;
@@ -211,6 +217,7 @@ export default function useExploreTimeRangeCheck({
         key: checkKey,
         status: 'pending',
         optionReasons: levels ? lastReasons.current : {},
+        earliestStart: levels ? lastCheck.current?.earliestStart : null,
       }),
     );
     if (waitingForDashboard && dashboardId !== undefined) {
@@ -341,7 +348,7 @@ export default function useExploreTimeRangeCheck({
         }
       }
     }
-    const judgements = judgeChartRanges(answer.calls, {
+    const chartLevels = {
       global: policy.levels[0]?.policy ?? null,
       datasets:
         policy.datasetId === null
@@ -358,7 +365,16 @@ export default function useExploreTimeRangeCheck({
               },
             ],
       dashboard: dashboard?.status === 'loaded' ? dashboard.policy : null,
-    });
+    };
+    const judgements = judgeChartRanges(answer.calls, chartLevels);
+    const bound = chartRangesLimits(
+      answer.calls,
+      chartLevels,
+      ENTRY_KEY,
+    )?.earliestStart;
+    const earliestStart = bound
+      ? { value: bound.value.format(SERVER_DATE_FORMAT), limit: bound.limit }
+      : null;
     const judgement = judgements[ENTRY_KEY] ?? {
       status: 'unavailable' as const,
     };
@@ -375,6 +391,7 @@ export default function useExploreTimeRangeCheck({
           key: checkKey,
           status: judgement.status,
           optionReasons,
+          earliestStart,
           // Dates as the server sent them, so the store stays serializable.
           failures: judgement.failures.map(
             ({ bound: _bound, ...rest }) => rest,
@@ -391,7 +408,7 @@ export default function useExploreTimeRangeCheck({
       setTimeRangeCheck({
         key: checkKey,
         status: judgement.status,
-        ...(judgement.status === 'valid' && { optionReasons }),
+        ...(judgement.status === 'valid' && { optionReasons, earliestStart }),
       }),
     );
   }, [

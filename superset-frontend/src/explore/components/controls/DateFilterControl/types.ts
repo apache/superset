@@ -124,6 +124,9 @@ export type FrameLimits = {
   pending?: boolean;
   disabledStartDate?: (current: Dayjs) => boolean;
   disabledEndDate?: (current: Dayjs) => boolean;
+  // Why a Start or End day is disabled, shown in its tooltip.
+  startDayReason?: (current: Dayjs) => string | null;
+  endDayReason?: (current: Dayjs) => string | null;
   // Why each preset can't be applied; undefined until the list is resolved.
   presets?: Record<string, ReactNode | undefined>;
   // Ids of the preset group's title and of its "options disabled" line.
