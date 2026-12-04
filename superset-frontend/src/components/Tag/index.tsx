@@ -42,6 +42,16 @@ const NameTag = styled(StyledTag)`
   align-items: center;
   max-width: 100%;
   vertical-align: top;
+
+  /* antd hides a closed chip with this class, which 'display' above ties. */
+  &.ant-tag-hidden {
+    display: none;
+  }
+
+  /* Draw the focus ring inside the box that clips the name. */
+  a:focus-visible {
+    outline-offset: -2px;
+  }
 `;
 
 // Long names are shortened by CSS only when the chip runs out of room, so

@@ -76,6 +76,13 @@ test('should keep the close icon of a long editable tag outside the ellipsis', a
   expect(onDelete).toHaveBeenCalledWith(0);
 });
 
+test('should hide a closable name chip once it is closed', async () => {
+  setup({ ...mockedProps, closable: true });
+
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.getByTestId('tag')).not.toBeVisible();
+});
+
 test('should leave a chip with custom children unwrapped', () => {
   render(
     <Tag editable>
