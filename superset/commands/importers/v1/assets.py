@@ -30,6 +30,7 @@ from superset.commands.chart.importers.v1.utils import import_charts
 from superset.commands.dashboard.importers.v1.utils import (
     find_chart_uuids,
     import_dashboard,
+    update_component_theme_refs,
     update_id_refs,
 )
 from superset.commands.database.importers.v1.utils import import_database
@@ -237,6 +238,7 @@ class ImportAssetsCommand(BaseCommand):
                     config.get("metadata") or {}, semantic_info
                 )
                 config = update_id_refs(config, chart_ids, dataset_info)
+                update_component_theme_refs(config.get("position") or {})
                 dashboard = import_dashboard(
                     config, overwrite=overwrite, default_viewers=default_viewers
                 )

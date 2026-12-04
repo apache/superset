@@ -16,14 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import rison from 'rison';
 import { useDispatch } from 'react-redux';
 import { SupersetClient } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { Button, Modal, Select } from '@superset-ui/core/components';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
-import { useEffectiveThemeId } from 'src/dashboard/components/ComponentThemeProvider';
+import { useOwnThemeId } from 'src/dashboard/components/ComponentThemeProvider';
 import { previewThemeStore } from 'src/dashboard/components/ComponentThemeProvider/previewThemeStore';
 import { setComponentThemeId } from 'src/dashboard/actions/setComponentThemeId';
 
@@ -55,24 +55,21 @@ export default function ThemeSelectorModal({
 }: ThemeSelectorModalProps) {
   const dispatch = useDispatch();
   const { addDangerToast } = useToasts();
-  const currentThemeId = useEffectiveThemeId(layoutId);
+  // The override saved on this component itself. Inherited themes are not
+  // preselected: applying one would pin the parent's current theme as an
+  // explicit override that no longer follows later changes to the parent.
+  const ownThemeId = useOwnThemeId(layoutId);
 
-  // Modal-local draft of the selection. Synced from the resolved id when
+  // Modal-local draft of the selection. Synced from the saved override when
   // the modal opens; live-previewed via the previewThemeStore as the user
   // picks options; only committed to Redux on Apply.
-  const [selectedId, setSelectedId] = useState<number | null>(currentThemeId);
+  const [selectedId, setSelectedId] = useState<number | null>(ownThemeId);
   const [themes, setThemes] = useState<ThemeOption[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Snapshot the resolved id at open-time so we can revert correctly when
-  // the user cancels — `currentThemeId` itself is reactive (and would
-  // already reflect the in-flight preview), so we can't use it directly.
-  const initialIdRef = useRef<number | null>(currentThemeId);
-
   useEffect(() => {
     if (show) {
-      initialIdRef.current = currentThemeId;
-      setSelectedId(currentThemeId);
+      setSelectedId(ownThemeId);
     }
     // No `show` cleanup here — the close handlers below clear the preview
     // explicitly so we don't fight with the Apply path (which keeps the
@@ -138,7 +135,7 @@ export default function ThemeSelectorModal({
       title={t('Apply theme')}
       footer={
         <>
-          {currentThemeId !== null && (
+          {ownThemeId !== null && (
             <Button
               data-test="component-theme-clear"
               buttonStyle="secondary"

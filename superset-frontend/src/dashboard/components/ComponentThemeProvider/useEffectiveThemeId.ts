@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { useSelector } from 'react-redux';
 import type {
   DashboardLayout,
@@ -27,6 +27,15 @@ import { DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
 import { previewThemeStore } from './previewThemeStore';
 
 /**
+ * Optional lookup for transient (not yet saved) theme selections. Returns
+ * `undefined` when no preview is active for `layoutId`, otherwise the
+ * previewed value (`null` previews a cleared override).
+ */
+export type ThemePreviewLookup = (
+  layoutId: string,
+) => number | null | undefined;
+
+/**
  * Walks up the dashboard layout tree from `layoutId` and returns the first
  * `themeId` it finds, or `null` if no ancestor sets one.
  *
@@ -35,14 +44,16 @@ import { previewThemeStore } from './previewThemeStore';
  *   from dashboard CRUD theme or instance theme, applied by CrudThemeProvider
  *   higher in the tree).
  *
- * `themeId: null` on a node means "explicitly clear my override" — we treat
- * the property as absent (and continue walking) iff it is undefined; a literal
- * `null` is also treated as "no override" since the dashboard-level theme is
- * applied by a different provider.
+ * A missing or `null` `themeId` on a node both mean "no override here": the
+ * walk continues to the parent. When `getPreview` is supplied, a preview
+ * registered for a node takes the place of that node's saved `themeId`, so
+ * previewing a theme on a container also previews it for every descendant
+ * that inherits from it.
  */
 export function pickEffectiveThemeId(
   layoutId: string | undefined,
   layout: DashboardLayout,
+  getPreview?: ThemePreviewLookup,
 ): number | null {
   if (!layoutId || !layout) return null;
   let cursorId: string | undefined = layoutId;
@@ -52,7 +63,8 @@ export function pickEffectiveThemeId(
   while (cursorId && cursorId !== DASHBOARD_ROOT_ID && hops < 32) {
     const node: LayoutItem | undefined = layout[cursorId];
     if (!node) return null;
-    const themeId = node.meta?.themeId;
+    const preview = getPreview?.(cursorId);
+    const themeId = preview === undefined ? node.meta?.themeId : preview;
     if (typeof themeId === 'number') return themeId;
     cursorId = node.parents?.[node.parents.length - 1];
     hops += 1;
@@ -61,25 +73,44 @@ export function pickEffectiveThemeId(
 }
 
 /**
- * Redux hook variant of `pickEffectiveThemeId`. Memoizes on the layout
- * reference; consumers that only care about the resolved id (not the layout
- * map itself) won't re-render when sibling components change their meta.
+ * Redux hook variant of `pickEffectiveThemeId`. The selector returns a
+ * primitive, so consumers only re-render when the resolved id changes.
  *
- * If `ThemeSelectorModal` has registered a preview override for this
- * `layoutId` via `previewThemeStore`, the preview wins — that's how the
- * modal applies a draft selection visually without committing to Redux.
+ * Previews registered by `ThemeSelectorModal` via `previewThemeStore` win
+ * over saved values for the previewed node, and propagate to descendants
+ * that inherit from it, without committing anything to Redux.
  */
 export function useEffectiveThemeId(
   layoutId: string | undefined,
 ): number | null {
-  const reduxResolved = useSelector<RootState, number | null>(state =>
-    pickEffectiveThemeId(layoutId, state.dashboardLayout?.present),
-  );
-  const preview = useSyncExternalStore(
+  const previewVersion = useSyncExternalStore(
     previewThemeStore.subscribe,
-    () =>
-      layoutId === undefined ? undefined : previewThemeStore.get(layoutId),
-    () => undefined,
+    previewThemeStore.getVersion,
+    previewThemeStore.getVersion,
   );
-  return preview === undefined ? reduxResolved : preview;
+  const selector = useCallback(
+    (state: RootState) =>
+      pickEffectiveThemeId(
+        layoutId,
+        state.dashboardLayout?.present,
+        previewThemeStore.get,
+      ),
+    // `previewVersion` forces a fresh selector (and so a re-resolve) whenever
+    // any preview changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layoutId, previewVersion],
+  );
+  return useSelector<RootState, number | null>(selector);
+}
+
+/**
+ * The theme id saved on `layoutId` itself (not inherited, not previewed), or
+ * `null` when the component has no override of its own.
+ */
+export function useOwnThemeId(layoutId: string | undefined): number | null {
+  return useSelector<RootState, number | null>(state => {
+    if (!layoutId) return null;
+    const themeId = state.dashboardLayout?.present?.[layoutId]?.meta?.themeId;
+    return typeof themeId === 'number' ? themeId : null;
+  });
 }

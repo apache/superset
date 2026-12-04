@@ -68,3 +68,12 @@ test('multiple layoutIds are tracked independently', () => {
   expect(previewThemeStore.get('CHART-a')).toBeUndefined();
   expect(previewThemeStore.get('CHART-b')).toBe(2);
 });
+
+test('getVersion changes on every effective change only', () => {
+  const start = previewThemeStore.getVersion();
+  previewThemeStore.set('CHART-a', 3);
+  previewThemeStore.set('CHART-a', 3); // no-op
+  expect(previewThemeStore.getVersion()).toBe(start + 1);
+  previewThemeStore.clear('CHART-a');
+  expect(previewThemeStore.getVersion()).toBe(start + 2);
+});

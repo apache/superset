@@ -53,10 +53,14 @@ export default function ComponentThemeProvider({
   // — e.g. isolated component tests, storybook, embedded contexts that
   // skip the dashboard ThemeProvider — we behave as a pass-through.
   const themeContext = useContext(ThemeContext);
+  // An explicit theme config override (e.g. set by the Embedded SDK) takes
+  // precedence over CRUD themes, so component themes are skipped just like
+  // the dashboard-level theme in CrudThemeProvider.
+  const hasThemeConfigOverride = themeContext?.hasThemeConfigOverride ?? false;
   const [componentTheme, setComponentTheme] = useState<Theme | null>(null);
 
   useEffect(() => {
-    if (effectiveThemeId == null || !themeContext) {
+    if (effectiveThemeId == null || !themeContext || hasThemeConfigOverride) {
       setComponentTheme(null);
       return undefined;
     }
@@ -71,14 +75,16 @@ export default function ComponentThemeProvider({
     return () => {
       cancelled = true;
     };
-  }, [effectiveThemeId, themeContext]);
+  }, [effectiveThemeId, themeContext, hasThemeConfigOverride]);
 
   if (!componentTheme) {
     return <>{children}</>;
   }
 
   return (
-    <componentTheme.SupersetThemeProvider>
+    // Scoped provider: tokens apply to this subtree only, so the page-wide
+    // global styles (body background, fonts, links) must not be re-injected.
+    <componentTheme.SupersetThemeProvider withGlobalStyles={false}>
       {children}
     </componentTheme.SupersetThemeProvider>
   );
@@ -86,5 +92,6 @@ export default function ComponentThemeProvider({
 
 export {
   useEffectiveThemeId,
+  useOwnThemeId,
   pickEffectiveThemeId,
 } from './useEffectiveThemeId';

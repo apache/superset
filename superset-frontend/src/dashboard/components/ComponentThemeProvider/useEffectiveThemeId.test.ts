@@ -119,3 +119,34 @@ test('ignores other meta keys', () => {
   });
   expect(pickEffectiveThemeId('CHART-1', layout)).toBeNull();
 });
+
+test('a preview replaces the saved themeId of the previewed node', () => {
+  const layout = buildLayout({
+    'CHART-1': { parents: [DASHBOARD_ROOT_ID, 'ROW-1'], themeId: 42 },
+    'ROW-1': { parents: [DASHBOARD_ROOT_ID], themeId: 7 },
+  });
+  const previews: Record<string, number | null> = { 'CHART-1': 5 };
+  expect(pickEffectiveThemeId('CHART-1', layout, id => previews[id])).toBe(5);
+});
+
+test('a null preview clears the node override and falls back to the parent', () => {
+  const layout = buildLayout({
+    'CHART-1': { parents: [DASHBOARD_ROOT_ID, 'ROW-1'], themeId: 42 },
+    'ROW-1': { parents: [DASHBOARD_ROOT_ID], themeId: 7 },
+  });
+  const previews: Record<string, number | null> = { 'CHART-1': null };
+  expect(pickEffectiveThemeId('CHART-1', layout, id => previews[id])).toBe(7);
+});
+
+test('a preview on a container propagates to descendants that inherit', () => {
+  const layout = buildLayout({
+    'CHART-1': { parents: [DASHBOARD_ROOT_ID, 'ROW-1'] },
+    'CHART-2': { parents: [DASHBOARD_ROOT_ID, 'ROW-1'], themeId: 42 },
+    'ROW-1': { parents: [DASHBOARD_ROOT_ID], themeId: 7 },
+  });
+  const previews: Record<string, number | null> = { 'ROW-1': 9 };
+  const getPreview = (id: string) => previews[id];
+  expect(pickEffectiveThemeId('CHART-1', layout, getPreview)).toBe(9);
+  // A child's own override still wins over the container preview
+  expect(pickEffectiveThemeId('CHART-2', layout, getPreview)).toBe(42);
+});

@@ -35,8 +35,13 @@ type Listener = () => void;
 
 const previewMap = new Map<string, PreviewValue>();
 const listeners = new Set<Listener>();
+// Bumped on every change so `useSyncExternalStore` consumers that resolve
+// previews across several layout ids (a component and its ancestors) can
+// subscribe to "anything changed" with a cheap primitive snapshot.
+let version = 0;
 
 const emit = (): void => {
+  version += 1;
   listeners.forEach(l => l());
 };
 
@@ -63,6 +68,11 @@ export const previewThemeStore = {
    */
   get(layoutId: string): PreviewValue | undefined {
     return previewMap.has(layoutId) ? previewMap.get(layoutId) : undefined;
+  },
+
+  /** Monotonic change counter, usable as a `useSyncExternalStore` snapshot. */
+  getVersion(): number {
+    return version;
   },
 
   subscribe(listener: Listener): () => void {
