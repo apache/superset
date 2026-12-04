@@ -544,3 +544,29 @@ def test_fetch_arrow_result_skips_a_limited_table_only_fetch(
     assert truncated is False
     assert table is not None
     assert table.column("a").to_pylist() == [1, 2, 3]
+
+
+class _CappedArrowSpec(_ArrowSpec):
+    @classmethod
+    def has_fetch_memory_cap(cls) -> bool:
+        return True
+
+
+def test_fetch_arrow_result_keeps_the_row_path_for_memory_capped_engines(
+    mocker: MockerFixture,
+) -> None:
+    from superset.result_set import fetch_arrow_result
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    cursor = _ReaderCursor([1, 2, 3])
+    assert fetch_arrow_result(_CappedArrowSpec, cursor, 2) == (None, False)
+    assert cursor.reads == 0
+
+    with fetch_memory_cap_disabled():
+        table, truncated = fetch_arrow_result(
+            _CappedArrowSpec, _ReaderCursor([1, 2, 3]), 2
+        )
+    assert truncated is True
+    assert table is not None
+    assert table.column("a").to_pylist() == [1, 2]
