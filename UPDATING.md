@@ -456,8 +456,13 @@ assists people when migrating to a new version.
   are positive whole seconds or null. Policy dashboards
   use configured standard intervals only; invalid defaults must be corrected when
   changing refresh settings. Unrelated saves preserve outdated settings, except
-  that no save is accepted while the policy prohibits auto-refresh and the default
-  refresh frequency is positive. A PUT that
+  that no save is accepted while the policy prohibits auto-refresh or is malformed
+  and the default refresh frequency is not 0, or while the policy allows
+  auto-refresh and a positive default is below
+  `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` (raising that limit can block
+  saves of existing policy dashboards). A copy is checked as a new dashboard;
+  when only the administrator's limits are broken, the copy endpoint returns
+  `adjusted_refresh_settings` to copy within them. A PUT that
   omits `auto_refresh_policy` keeps the stored policy; send
   `null` (or turn the policy off in Properties) to remove it. Disabling the flag
   restores ordinary refresh behavior and retains stored policies for re-enabling.
