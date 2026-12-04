@@ -17,72 +17,119 @@
  * under the License.
  */
 
-import { getCategoricalSchemeRegistry } from '@superset-ui/core';
+import {
+  CategoricalScheme,
+  ColorSchemeGroup as HostColorSchemeGroup,
+  ColorSchemeRegistry,
+  getCategoricalSchemeRegistry,
+} from '@superset-ui/core';
+import { ColorSchemeGroup } from '@apache-superset/core/theme';
 import { theme } from './colors';
 
 jest.mock('@superset-ui/core', () => ({
+  ...jest.requireActual('@superset-ui/core'),
   getCategoricalSchemeRegistry: jest.fn(),
 }));
 
 const mockGetRegistry = getCategoricalSchemeRegistry as jest.Mock;
 
-const supersetScheme = { id: 'supersetColors', colors: ['#111', '#222'] };
-const airbnbScheme = { id: 'airbnb', colors: ['#333', '#444'] };
-
-beforeEach(() => {
-  jest.clearAllMocks();
+const supersetScheme = new CategoricalScheme({
+  id: 'supersetColors',
+  label: 'Superset Colors',
+  colors: ['#111111', '#222222'],
+  group: HostColorSchemeGroup.Featured,
+});
+const airbnbScheme = new CategoricalScheme({
+  id: 'airbnb',
+  colors: ['#333333', '#444444'],
 });
 
-test('getCategoricalSchemeNames returns an empty array when there is no registry', () => {
-  mockGetRegistry.mockReturnValue(null);
-  expect(theme.getCategoricalSchemeNames()).toEqual([]);
+/**
+ * Mirrors how the host populates the registry: the singleton constructor
+ * aliases a scheme as SUPERSET_DEFAULT, then setupColors registers every
+ * scheme under its own id and picks the default key.
+ */
+const createRegistry = (defaultKey = 'supersetColors') => {
+  const registry = new ColorSchemeRegistry<CategoricalScheme>();
+  registry.registerValue('SUPERSET_DEFAULT', airbnbScheme);
+  registry.registerValue(supersetScheme.id, supersetScheme);
+  registry.registerValue(airbnbScheme.id, airbnbScheme);
+  registry.setDefaultKey(defaultKey);
+  return registry;
+};
+
+beforeEach(() => {
+  mockGetRegistry.mockReturnValue(createRegistry());
 });
 
 test('getCategoricalSchemeNames returns registered names sorted alphabetically', () => {
-  mockGetRegistry.mockReturnValue({
-    keys: () => ['supersetColors', 'airbnb'],
-    get: jest.fn(),
-  });
   expect(theme.getCategoricalSchemeNames()).toEqual([
     'airbnb',
     'supersetColors',
   ]);
 });
 
-test('getSchemeColors returns null when there is no registry', () => {
-  mockGetRegistry.mockReturnValue(null);
-  expect(theme.getSchemeColors('airbnb')).toBeNull();
-});
-
-test('getSchemeColors returns null when the scheme is not found', () => {
-  mockGetRegistry.mockReturnValue({ keys: () => [], get: () => undefined });
-  expect(theme.getSchemeColors('unknown')).toBeNull();
+test('getCategoricalSchemeNames returns an empty array for an empty registry', () => {
+  mockGetRegistry.mockReturnValue(new ColorSchemeRegistry());
+  expect(theme.getCategoricalSchemeNames()).toEqual([]);
 });
 
 test('getSchemeColors returns the colors for a registered scheme', () => {
-  mockGetRegistry.mockReturnValue({
-    keys: () => ['airbnb'],
-    get: (name: string) => (name === 'airbnb' ? airbnbScheme : undefined),
-  });
-  expect(theme.getSchemeColors('airbnb')).toEqual(airbnbScheme.colors);
+  expect(theme.getSchemeColors('airbnb')).toEqual(['#333333', '#444444']);
 });
 
-test('getCategoricalSchemes returns full scheme metadata sorted by name', () => {
-  mockGetRegistry.mockReturnValue({
-    keys: () => ['supersetColors', 'airbnb'],
-    get: (name: string) => {
-      if (name === 'supersetColors') return supersetScheme;
-      if (name === 'airbnb') return airbnbScheme;
-      return undefined;
+test('getSchemeColors returns null for an unknown scheme instead of the default', () => {
+  expect(theme.getSchemeColors('unknown')).toBeNull();
+});
+
+test('getSchemeColors returns null for the SUPERSET_DEFAULT alias', () => {
+  expect(theme.getSchemeColors('SUPERSET_DEFAULT')).toBeNull();
+});
+
+test('getSchemeColors returns a copy that does not mutate the registry', () => {
+  const colors = theme.getSchemeColors('airbnb');
+  colors?.push('#ffffff');
+  expect(airbnbScheme.colors).toEqual(['#333333', '#444444']);
+});
+
+test('getCategoricalSchemes returns plain scheme objects sorted by id', () => {
+  expect(theme.getCategoricalSchemes()).toEqual([
+    {
+      id: 'airbnb',
+      label: 'airbnb',
+      colors: ['#333333', '#444444'],
+      description: '',
+      isDefault: false,
+      group: undefined,
     },
-  });
-  expect(theme.getCategoricalSchemes()).toEqual([airbnbScheme, supersetScheme]);
+    {
+      id: 'supersetColors',
+      label: 'Superset Colors',
+      colors: ['#111111', '#222222'],
+      description: '',
+      isDefault: true,
+      group: ColorSchemeGroup.Featured,
+    },
+  ]);
 });
 
-test('getCategoricalSchemes filters out names the registry cannot resolve', () => {
-  mockGetRegistry.mockReturnValue({
-    keys: () => ['airbnb', 'missing'],
-    get: (name: string) => (name === 'airbnb' ? airbnbScheme : undefined),
-  });
-  expect(theme.getCategoricalSchemes()).toEqual([airbnbScheme]);
+test('getCategoricalSchemes flags the registry default scheme', () => {
+  mockGetRegistry.mockReturnValue(createRegistry('airbnb'));
+  const defaults = theme
+    .getCategoricalSchemes()
+    .filter(scheme => scheme.isDefault)
+    .map(scheme => scheme.id);
+  expect(defaults).toEqual(['airbnb']);
+});
+
+test('getCategoricalSchemes returns copies that do not mutate the registry', () => {
+  const [airbnb] = theme.getCategoricalSchemes();
+  airbnb.colors.push('#ffffff');
+  airbnb.label = 'changed';
+  expect(airbnbScheme.colors).toEqual(['#333333', '#444444']);
+  expect(airbnbScheme.label).toBe('airbnb');
+});
+
+test('theme keeps the contract namespace exports alongside the color API', () => {
+  expect(theme.ColorSchemeGroup).toBe(ColorSchemeGroup);
 });

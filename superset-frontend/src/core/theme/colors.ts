@@ -17,27 +17,64 @@
  * under the License.
  */
 import { theme as themeApi } from '@apache-superset/core';
-import { getCategoricalSchemeRegistry } from '@superset-ui/core';
+import {
+  getCategoricalSchemeRegistry,
+  type CategoricalScheme as HostCategoricalScheme,
+} from '@superset-ui/core';
 import type {
   CategoricalScheme,
-  CategoricalSchemeRegistryLike,
+  ColorSchemeGroup,
 } from '@apache-superset/core/theme';
 
-const getRegistry = () =>
-  getCategoricalSchemeRegistry() as CategoricalSchemeRegistryLike | null;
+/**
+ * Registry key under which @superset-ui/core aliases the default scheme. It
+ * points at a scheme that is also registered under its own id, so it is not a
+ * scheme name in its own right and is left out of the extension API.
+ */
+const DEFAULT_SCHEME_ALIAS = 'SUPERSET_DEFAULT';
+
+/**
+ * Copies a registered scheme into a plain contract object, so extensions
+ * cannot mutate the host's palettes through the returned value.
+ */
+const toContractScheme = (
+  scheme: HostCategoricalScheme,
+  defaultId: string | undefined,
+): CategoricalScheme => ({
+  id: scheme.id,
+  label: scheme.label,
+  colors: [...scheme.colors],
+  description: scheme.description,
+  isDefault: scheme.id === defaultId,
+  // Both enums carry the same string values; they are distinct nominal types
+  // only because the contract package does not depend on @superset-ui/core.
+  group: scheme.group as string | undefined as ColorSchemeGroup | undefined,
+});
 
 const getCategoricalSchemeNames: typeof themeApi.getCategoricalSchemeNames =
-  () => (getRegistry()?.keys() ?? []).sort();
+  () =>
+    getCategoricalSchemeRegistry()
+      .keys()
+      .filter(name => name !== DEFAULT_SCHEME_ALIAS)
+      .sort();
 
 const getCategoricalSchemes: typeof themeApi.getCategoricalSchemes = () => {
-  const registry = getRegistry();
+  const registry = getCategoricalSchemeRegistry();
+  // With no key, the registry resolves its default scheme.
+  const defaultId = registry.get()?.id;
   return getCategoricalSchemeNames()
-    .map(name => registry?.get(name))
-    .filter((scheme): scheme is CategoricalScheme => scheme != null);
+    .map(name => registry.get(name, true))
+    .filter((scheme): scheme is HostCategoricalScheme => scheme != null)
+    .map(scheme => toContractScheme(scheme, defaultId));
 };
 
-const getSchemeColors: typeof themeApi.getSchemeColors = schemeName =>
-  getRegistry()?.get(schemeName)?.colors ?? null;
+const getSchemeColors: typeof themeApi.getSchemeColors = schemeName => {
+  if (schemeName === DEFAULT_SCHEME_ALIAS) return null;
+  // `strict` disables the registry's fallback to the default scheme, so an
+  // unknown name yields null rather than the default palette.
+  const scheme = getCategoricalSchemeRegistry().get(schemeName, true);
+  return scheme ? [...scheme.colors] : null;
+};
 
 /**
  * Host implementation of the @apache-superset/core/theme color API.

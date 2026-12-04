@@ -30,12 +30,16 @@ export enum ColorSchemeGroup {
   Other = 'other',
 }
 
-/** Plain configuration object for a categorical color scheme. */
+/** Plain object describing a categorical color scheme. */
 export interface CategoricalScheme {
+  /** Unique scheme name, as used in a chart's `color_scheme` form data. */
   id: string;
+  /** Human-readable name shown in the scheme picker. */
   label?: string;
+  /** Ordered list of CSS color strings. */
   colors: string[];
   description?: string;
+  /** True for the scheme Superset applies when none is selected. */
   isDefault?: boolean;
   group?: ColorSchemeGroup;
 }
@@ -49,33 +53,23 @@ export interface SequentialScheme extends CategoricalScheme {
 }
 
 /**
- * Minimal interface for the categorical color scheme registry.
- * Mirrors the public surface of @superset-ui/core's ColorSchemeRegistry.
- */
-export interface CategoricalSchemeRegistryLike {
-  keys(): string[];
-  get(name: string): CategoricalScheme | null | undefined;
-}
-
-/**
- * Returns an alphabetically sorted list of all registered categorical color
- * scheme names. The host app provides the implementation via
+ * Returns the names of all registered categorical color schemes, sorted
+ * alphabetically. The host app provides the implementation via
  * window.superset.theme.
  */
 export declare function getCategoricalSchemeNames(): string[];
 
 /**
- * Returns the full list of registered categorical color schemes (id, colors,
- * and any other available metadata), sorted alphabetically by id. Prefer
- * this over `getCategoricalSchemeNames` when scheme metadata (label,
- * description, etc.) is needed, since extracting just the names would
- * require a second round-trip through `getSchemeColors` per scheme.
+ * Returns all registered categorical color schemes with their metadata,
+ * sorted alphabetically by id. The returned objects are copies, so changing
+ * them does not affect the host's palettes.
  * The host app provides the implementation via window.superset.theme.
  */
 export declare function getCategoricalSchemes(): CategoricalScheme[];
 
 /**
- * Returns the color array for a named scheme, or null if not found.
+ * Returns a copy of the color array for a named categorical scheme, or null
+ * if no scheme with that name is registered.
  * The host app provides the implementation via window.superset.theme.
  */
 export declare function getSchemeColors(schemeName: string): string[] | null;
