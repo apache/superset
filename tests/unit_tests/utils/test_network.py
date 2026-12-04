@@ -15,6 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import ipaddress
+import subprocess
+import sys
+import textwrap
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -771,6 +774,92 @@ def test_resolver_lock_is_not_held_while_submitting(
             "8.8.8.8"
         ]
     assert held == [False]
+
+
+def test_fork_reset_leaves_resolver_slots_to_first_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    gunicorn forks, then the gevent worker monkey-patches threading.
+
+    Slots built in the fork hook would predate the patch, so the hook leaves
+    them unset and the first lookup builds them.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    built: list[int] = []
+
+    class Probe(BoundedSemaphore):
+        def __init__(self, value: int) -> None:
+            built.append(value)
+            super().__init__(value)
+
+    for name in ("_RESOLVER", "_RESOLVER_LOCK", "_RESOLVER_SLOTS"):
+        monkeypatch.setattr(network, name, getattr(network, name))
+    monkeypatch.setattr(network, "BoundedSemaphore", Probe)
+    network._reset_resolver_after_fork()
+    assert network._RESOLVER_SLOTS is None
+    assert built == []
+
+    monkeypatch.setattr(network.socket, "getaddrinfo", lambda *args: _PUBLIC_ANSWER)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        assert network.resolve_public_addresses("fixture.test", 443, timeout=5) == [
+            "8.8.8.8"
+        ]
+    assert built == [network._RESOLVER_LIMIT]
+    assert isinstance(network._RESOLVER_SLOTS, Probe)
+
+
+def test_full_resolver_yields_to_slot_holders_under_gevent() -> None:
+    """
+    A lookup waiting for a slot must not block the gevent worker's OS thread.
+
+    The module is imported and the fork hook runs before monkey-patching, as
+    under gunicorn; the greenlet holding the last slot must still get to
+    release it while another lookup waits for one. A native lock here would
+    block until the deadline instead.
+    """
+    pytest.importorskip("gevent")
+    script: str = textwrap.dedent("""
+        from superset.utils import network
+
+        network._reset_resolver_after_fork()
+
+        from gevent import monkey
+
+        monkey.patch_all()
+
+        import gevent
+
+        assert network._resolve_addresses(
+            "127.0.0.1", 443, 1, public_only=False
+        ) == ["127.0.0.1"]
+        slots = network._RESOLVER_SLOTS
+        for _ in range(network._RESOLVER_LIMIT):
+            assert slots.acquire(blocking=False)
+
+        def release_later():
+            gevent.sleep(0.1)
+            slots.release()
+
+        gevent.spawn(release_later)
+        assert network._resolve_addresses(
+            "127.0.0.1", 443, 3, public_only=False
+        ) == ["127.0.0.1"]
+    """)
+    result: subprocess.CompletedProcess[str] = subprocess.run(  # noqa: S603 -- fixed local test script, no external input
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_queued_lookup_past_its_deadline_never_resolves(
