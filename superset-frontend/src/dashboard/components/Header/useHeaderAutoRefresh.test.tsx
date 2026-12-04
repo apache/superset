@@ -20,12 +20,16 @@ import { renderHook, act } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { createStore } from 'redux';
 import { ReactNode } from 'react';
-import { LOG_ACTIONS_FORCE_REFRESH_DASHBOARD } from 'src/logger/LogUtils';
+import {
+  LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
+  LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
+} from 'src/logger/LogUtils';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 
 const mockStartAutoRefresh = jest.fn();
 const mockEndAutoRefresh = jest.fn();
 const mockSetRefreshInFlight = jest.fn();
+let mockIsPaused = false;
 
 jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
   useAutoRefreshContext: () => ({
@@ -37,7 +41,7 @@ jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
 
 jest.mock('src/dashboard/hooks/useRealTimeDashboard', () => ({
   useRealTimeDashboard: () => ({
-    isPaused: false,
+    isPaused: mockIsPaused,
     setStatus: jest.fn(),
     setPaused: jest.fn(),
     setPausedByTab: jest.fn(),
@@ -201,4 +205,152 @@ test('a silent refresh excludes charts with no previous query data from both sta
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
   const [refreshedChartIds] = props.onRefresh.mock.calls[0];
   expect(refreshedChartIds).toEqual([1]);
+});
+
+type SetLoadingAction = { type: 'SET_LOADING'; chartIds: number[] };
+
+const chartWithQuery = (chartId: number, loading: boolean) => ({
+  latestQueryFormData: { datasource: `${chartId}__table` },
+  chartUpdateStartTime: loading ? 2 : 1,
+  chartUpdateEndTime: loading ? null : 2,
+});
+
+const buildChartsState = (loadingChartIds: number[]) => ({
+  charts: {
+    1: chartWithQuery(1, loadingChartIds.includes(1)),
+    2: chartWithQuery(2, loadingChartIds.includes(2)),
+  },
+  dashboardInfo: {},
+});
+
+const createChartsStore = (loadingChartIds: number[]) =>
+  createStore(
+    (
+      state: ReturnType<typeof buildChartsState> | undefined,
+      action: SetLoadingAction | { type: string },
+    ) => {
+      if (action.type === 'SET_LOADING') {
+        return buildChartsState((action as SetLoadingAction).chartIds);
+      }
+      return state ?? buildChartsState(loadingChartIds);
+    },
+  );
+
+const renderWithChartsStore = (
+  loadingChartIds: number[],
+  overrides: Record<string, unknown> = {},
+) => {
+  const store = createChartsStore(loadingChartIds);
+  const props = {
+    chartIds: [1, 2],
+    dashboardId: 100,
+    refreshFrequency: 0,
+    timedRefreshImmuneSlices: [],
+    isLoading: loadingChartIds.length > 0,
+    onRefresh: jest.fn().mockResolvedValue(undefined),
+    setRefreshFrequency: jest.fn(),
+    logEvent: jest.fn(),
+    ...overrides,
+  };
+  const { result } = renderHook(() => useHeaderAutoRefresh(props), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <Provider store={store}>{children}</Provider>
+    ),
+  });
+  const setLoading = (chartIds: number[]) =>
+    act(() => {
+      store.dispatch({ type: 'SET_LOADING', chartIds });
+    });
+  return { result, props, setLoading };
+};
+
+afterEach(() => {
+  jest.useRealTimers();
+  mockIsPaused = false;
+});
+
+const advance = (ms: number) =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+
+const refreshedChartIds = (onRefresh: jest.Mock) =>
+  onRefresh.mock.calls.map(([chartIds]) => chartIds);
+
+test('a periodic tick skips a chart that is still loading and refreshes the others', async () => {
+  jest.useFakeTimers();
+  const { props } = renderWithChartsStore([2], { refreshFrequency: 10 });
+
+  await advance(10000);
+
+  expect(refreshedChartIds(props.onRefresh)).toEqual([[1]]);
+  expect(props.logEvent).toHaveBeenCalledWith(
+    LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
+    { interval: 10000, chartCount: 1 },
+  );
+});
+
+test('the tick after a skipped chart finished loading refreshes it', async () => {
+  jest.useFakeTimers();
+  const { props, setLoading } = renderWithChartsStore([2], {
+    refreshFrequency: 10,
+  });
+
+  await advance(10000);
+  setLoading([]);
+  await advance(10100);
+
+  expect(refreshedChartIds(props.onRefresh)).toEqual([[1], [1, 2]]);
+});
+
+test('a tick with every chart loading refreshes nothing and the next tick still runs', async () => {
+  jest.useFakeTimers();
+  mockStartAutoRefresh.mockClear();
+  const { props, setLoading } = renderWithChartsStore([1, 2], {
+    refreshFrequency: 10,
+  });
+
+  await advance(10000);
+  expect(props.onRefresh).not.toHaveBeenCalled();
+  expect(props.logEvent).not.toHaveBeenCalled();
+  expect(mockStartAutoRefresh).not.toHaveBeenCalled();
+
+  setLoading([]);
+  await advance(10000);
+
+  expect(refreshedChartIds(props.onRefresh)).toEqual([[1, 2]]);
+});
+
+test('the browser-tab visibility refresh skips a loading chart and refreshes the others', async () => {
+  mockUseAutoRefreshTabPause.mockClear();
+  const { props } = renderWithChartsStore([2]);
+
+  const { onRefresh: handleTabVisibilityRefresh } =
+    mockUseAutoRefreshTabPause.mock.calls[0][0];
+  await act(async () => {
+    await handleTabVisibilityRefresh();
+  });
+
+  expect(refreshedChartIds(props.onRefresh)).toEqual([[1]]);
+});
+
+test('resuming a paused auto-refresh skips a loading chart', async () => {
+  mockIsPaused = true;
+  const { result, props } = renderWithChartsStore([2]);
+
+  await act(async () => {
+    result.current.handlePauseToggle();
+  });
+
+  expect(refreshedChartIds(props.onRefresh)).toEqual([[1]]);
+});
+
+test('a manual dashboard refresh does not apply the loading-chart filter', async () => {
+  const { result, props } = renderWithChartsStore([2], { isLoading: false });
+
+  await act(async () => {
+    await result.current.forceRefresh();
+  });
+
+  expect(refreshedChartIds(props.onRefresh)).toEqual([[1, 2]]);
 });
