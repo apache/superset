@@ -187,5 +187,9 @@ test('getHistogramCrossFilterDataMask stores bigint group values as strings', ()
     op: 'IN',
     val: ['10'],
   });
+  // The selection key wraps bigint, so it does not match the decimal string.
+  expect(dataMask.filterState.selectedValues).toEqual([
+    '[0,5,{"bigint":"10"}]',
+  ]);
   expect(() => JSON.stringify(dataMask)).not.toThrow();
 });
