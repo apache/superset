@@ -700,7 +700,7 @@ def test_runtime_schema_exception(
     mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Keep provider details in DEBUG server logs, not the runtime-schema response."""
+    """Log safe failure locations without provider text or response changes."""
     caplog.set_level("DEBUG", logger="superset.semantic_layers.exceptions")
     test_uuid: str = str(uuid_lib.uuid4())
     mock_layer: MagicMock = MagicMock()
@@ -727,7 +727,9 @@ def test_runtime_schema_exception(
     assert response.status_code == 400
     assert response.json["message"] == "Unable to fetch semantic layer runtime schema."
     assert "provider-private-detail" not in response.get_data(as_text=True)
-    assert "ValueError: provider-private-detail" in caplog.text
+    assert "error=ValueError" in caplog.text
+    assert "in runtime_schema" in caplog.text
+    assert "provider-private-detail" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -3013,13 +3015,14 @@ def test_get_views_exception(
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test POST /<uuid>/views returns 400 when implementation raises."""
     test_uuid = str(uuid_lib.uuid4())
     mock_layer = MagicMock()
     mock_layer.uuid = uuid_lib.uuid4()
     mock_layer.implementation.get_semantic_views.side_effect = ValueError(
-        "Connection failed"
+        "password=views-secret"
     )
 
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -3032,6 +3035,17 @@ def test_get_views_exception(
 
     assert response.status_code == 400
     assert "Unable to fetch semantic views" in response.json["message"]
+    assert "password=views-secret" not in caplog.text
+    records: list[logging.LogRecord] = [
+        record
+        for record in caplog.records
+        if record.name == "superset.semantic_layers.exceptions"
+        and "Error fetching semantic views" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert f"layer_uuid={mock_layer.uuid}" in records[0].getMessage()
+    assert "in views" in records[0].getMessage()
+    assert records[0].exc_info is None
 
 
 @SEMANTIC_LAYERS_APP
@@ -3241,7 +3255,7 @@ def test_get_semantic_view_structure_implementation_error(
     caplog: pytest.LogCaptureFixture,
     method: str,
 ) -> None:
-    """Keep provider details in DEBUG server logs, not the structure response."""
+    """Log safe failure locations without provider text or response changes."""
     caplog.set_level("DEBUG", logger="superset.semantic_layers.exceptions")
     mock_view: MagicMock = MagicMock()
     getattr(mock_view.implementation, method).side_effect = RuntimeError(
@@ -3258,7 +3272,9 @@ def test_get_semantic_view_structure_implementation_error(
     assert response.status_code == 422
     assert response.json["message"] == "Unable to fetch semantic view structure."
     assert "provider-private-detail" not in response.get_data(as_text=True)
-    assert "RuntimeError: provider-private-detail" in caplog.text
+    assert "error=RuntimeError" in caplog.text
+    assert "in structure" in caplog.text
+    assert "provider-private-detail" not in caplog.text
 
 
 @SEMANTIC_LAYERS_APP
