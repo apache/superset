@@ -37,9 +37,9 @@ const mockedProps = {
 
 const fetchEditFetchObjects = `glob:*/api/v1/tag/get_objects/?tags=*`;
 
-fetchMock.get('glob:*/api/v1/chart/?q=*', {
-  count: 1,
-  result: [{ id: 1, slice_name: 'Sales chart' }],
+afterEach(() => {
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
 });
 
 test('should render', () => {
@@ -64,6 +64,10 @@ test('description input has an accessible name', async () => {
 test.each(['Cancel', 'Save', 'Close'])(
   'reopening the create form after %s clears the name and chart',
   async action => {
+    fetchMock.get('glob:*/api/v1/chart/?q=*', {
+      count: 1,
+      result: [{ id: 1, slice_name: 'Sales chart' }],
+    });
     if (action === 'Save') {
       fetchMock.post('glob:*/api/v1/tag/', { id: 1 });
     }
