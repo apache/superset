@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import type { ReactNode } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { Link } from 'react-router-dom';
 import type { TagType } from 'src/types/TagType';
@@ -27,18 +28,30 @@ import {
 } from '@superset-ui/core/components/Tag';
 import { Tooltip } from '@superset-ui/core/components/Tooltip';
 
-// Long names are shortened by CSS only when the chip runs out of room, so
-// wide cells show full names; the tooltip always carries the full name.
 const StyledTag = styled(AntdTag)`
   ${({ theme }) => `
   margin-top: ${theme.sizeUnit}px;
   margin-bottom: ${theme.sizeUnit}px;
+  `};
+`;
+
+// A chip that shows a name lays out as flex, so only the name shrinks and the
+// close icon stays visible. Chips with custom children keep the default layout.
+const NameTag = styled(StyledTag)`
+  display: inline-flex;
+  align-items: center;
   max-width: 100%;
+  vertical-align: top;
+`;
+
+// Long names are shortened by CSS only when the chip runs out of room, so
+// wide cells show full names; the tooltip always carries the full name.
+// Not a span: antd widens the gap before the close icon after a sibling span.
+const TagName = styled.bdi`
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: top;
-  `};
 `;
 
 const SupersetTag = ({
@@ -52,7 +65,10 @@ const SupersetTag = ({
   children,
   ...rest
 }: TagType) => {
-  const tagDisplay = name || null;
+  const Chip = children ? StyledTag : NameTag;
+  const label = children || name || null;
+  const wrapName = (node: ReactNode) =>
+    children ? node : <TagName>{node}</TagName>;
 
   const handleClose = () => (index !== undefined ? onDelete?.(index) : null);
 
@@ -62,19 +78,19 @@ const SupersetTag = ({
     <>
       {editable ? (
         <Tooltip title={toolTipTitle} key={toolTipTitle}>
-          <StyledTag
+          <Chip
             key={id}
             closable={editable}
             onClose={handleClose}
             closeIcon={editable}
             {...rest}
           >
-            {children || tagDisplay}
-          </StyledTag>
+            {wrapName(label)}
+          </Chip>
         </Tooltip>
       ) : (
         <Tooltip title={toolTipTitle} key={toolTipTitle}>
-          <StyledTag
+          <Chip
             data-test="tag"
             key={id}
             onClick={onClick}
@@ -82,18 +98,20 @@ const SupersetTag = ({
             {...rest}
           >
             {' '}
-            {id ? (
-              <Link
-                to={`/all_entities/?id=${id}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {children || tagDisplay}
-              </Link>
-            ) : (
-              children || tagDisplay
+            {wrapName(
+              id ? (
+                <Link
+                  to={`/all_entities/?id=${id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {label}
+                </Link>
+              ) : (
+                label
+              ),
             )}
-          </StyledTag>
+          </Chip>
         </Tooltip>
       )}
     </>
