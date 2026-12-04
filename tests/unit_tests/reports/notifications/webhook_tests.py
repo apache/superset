@@ -754,3 +754,18 @@ def test_send_refused_connection_is_retried(monkeypatch, mock_header_data) -> No
     )
     calls = _count_posts_raising(monkeypatch, mock_header_data, refused)
     assert calls > 1
+
+
+def test_send_truncated_response_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A response body cut off while it was read means the target already accepted
+    the POST, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ChunkedEncodingError(
+            ProtocolError("Response ended prematurely")
+        ),
+    )
+    assert calls == 1

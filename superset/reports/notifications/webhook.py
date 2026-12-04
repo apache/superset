@@ -64,11 +64,15 @@ def _delivery_may_have_happened(ex: Exception) -> bool:
     """
     Give up instead of retrying when the POST may already have reached the target:
     the request was sent but the reply was lost (read timeout, connection dropped
-    mid-request). Retrying then re-posts the same report. A reply from the target
-    (5xx, 429) and a connection that was never opened are retried as before.
+    mid-request, or a response body cut off while it was being read). Retrying then
+    re-posts the same report. A reply from the target (5xx, 429) and a connection
+    that was never opened are retried as before.
     """
     cause = ex.__cause__
-    if isinstance(cause, requests.exceptions.ReadTimeout):
+    if isinstance(
+        cause,
+        (requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError),
+    ):
         return True
     if isinstance(cause, requests.exceptions.ConnectTimeout):
         return False
