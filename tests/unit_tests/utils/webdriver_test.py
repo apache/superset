@@ -2809,7 +2809,8 @@ class TestWebDriverPlaywrightScreenshotLock:
         cleanup.join(timeout=5)
         assert not cleanup.is_alive()
         assert manager._browser is None
-        assert manager._playwright is None
+        # Another thread started Playwright, so the driver is kept for reuse.
+        manager._playwright.stop.assert_not_called()
 
     def test_cleanup_at_exit_gives_up_on_a_held_lock(self):
         """Interpreter shutdown must not hang on a lock an abandoned task

@@ -145,6 +145,8 @@ class _PlaywrightBrowserManager:
         self._playwright: Any = None
         self._browser: Any = None
         self._lock = threading.RLock()
+        # Greenlet that started Playwright: only it can stop it (see _cleanup).
+        self._owner: Any = None
 
     def exclusive(self) -> threading.RLock:
         """Lock to hold around any use of the browser or of Playwright."""
@@ -157,7 +159,17 @@ class _PlaywrightBrowserManager:
                 return self._browser
 
             self._cleanup()
+            if self._playwright is not None:
+                # Kept by a cleanup from another greenlet; reuse the driver.
+                try:
+                    self._browser = self._playwright.chromium.launch(args=browser_args)
+                    return self._browser
+                except Exception:  # noqa: BLE001
+                    self._playwright = None
+            from greenlet import getcurrent
+
             self._playwright = sync_playwright().start()
+            self._owner = getcurrent()
             self._browser = self._playwright.chromium.launch(args=browser_args)
             return self._browser
 
@@ -170,11 +182,20 @@ class _PlaywrightBrowserManager:
                     pass
                 self._browser = None
             if self._playwright is not None:
-                try:
-                    self._playwright.stop()
-                except Exception:  # noqa: S110
-                    pass
-                self._playwright = None
+                from greenlet import getcurrent
+
+                # stop() returns through the greenlet that started Playwright.
+                # On green-thread pools that is usually a finished task, so a
+                # stop() from any other greenlet never returns and this lock
+                # stays held. Only the starting greenlet stops the driver;
+                # get_browser reuses a kept one.
+                if self._owner is getcurrent():
+                    try:
+                        self._playwright.stop()
+                    except Exception:  # noqa: S110
+                        pass
+                    self._playwright = None
+                    self._owner = None
 
     def _cleanup_at_exit(self, timeout: float = 30) -> None:
         """Cleanup for interpreter shutdown: never hang on a lock that an
@@ -1054,13 +1075,18 @@ class WebDriverPlaywright(WebDriverProxy):
         report_execution_context: ReportExecutionContext | None = None,
     ) -> bytes | None:
         # One screenshot at a time per browser manager; see the manager's doc.
-        waited_from = time.monotonic()
-        with self._browser_manager.exclusive():
-            waited = time.monotonic() - waited_from
-            if waited >= 1:
+        # The clock is only read when the lock is contended, so an uncontended
+        # capture (the prefork pool) runs exactly as before.
+        lock = self._browser_manager.exclusive()
+        waited_from: float | None = None
+        if not lock.acquire(blocking=False):
+            waited_from = time.monotonic()
+            lock.acquire()
+        try:
+            if waited_from is not None:
                 logger.info(
                     "Waited %.1fs for another screenshot in this process to finish%s",
-                    waited,
+                    time.monotonic() - waited_from,
                     f" [{log_context}]" if log_context else "",
                 )
             return self._get_screenshot_locked(
@@ -1070,6 +1096,8 @@ class WebDriverPlaywright(WebDriverProxy):
                 log_context=log_context,
                 report_execution_context=report_execution_context,
             )
+        finally:
+            lock.release()
 
     def _get_screenshot_locked(  # pylint: disable=too-many-locals, too-many-statements  # noqa: C901
         self,
