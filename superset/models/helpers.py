@@ -158,7 +158,6 @@ from superset.jinja_context import (
 )
 from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
-    has_aggregate,
     is_constant_expression,
     sanitize_clause,
     SQLScript,
@@ -754,6 +753,7 @@ SQLA_QUERY_KEYS = {
     "inner_to_dttm",
     "is_rowcount",
     "is_timeseries",
+    "is_window_totals",
     "metrics",
     "orderby",
     "order_desc",
@@ -3869,16 +3869,47 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return None
 
     def _process_date_range_offset(
-        self, offset_df: pd.DataFrame, join_keys: list[str]
+        self,
+        offset_df: pd.DataFrame,
+        join_keys: list[str],
+        x_axis_label: str | None = None,
+        x_axis_is_temporal: bool = False,
     ) -> tuple[pd.DataFrame, list[str]]:
         """Process date range offset data and return modified DataFrame and keys."""
         temporal_cols = ["ds", "__timestamp", "dttm"]
+        if (
+            x_axis_label in join_keys
+            and x_axis_label in offset_df
+            and (
+                x_axis_is_temporal
+                or dataframe_utils.is_datetime_series(offset_df[x_axis_label])
+            )
+        ):
+            temporal_cols.append(cast(str, x_axis_label))
         non_temporal_join_keys = [key for key in join_keys if key not in temporal_cols]
+        metric_columns = [
+            col
+            for col in offset_df.columns
+            if col not in temporal_cols and col not in non_temporal_join_keys
+        ]
 
         if non_temporal_join_keys:
+            # The offset window spans many rows per series, so total it per series
+            # to keep a single comparison value for each row of the main frame.
+            if metric_columns:
+                offset_df = offset_df.groupby(
+                    non_temporal_join_keys, as_index=False, dropna=False
+                ).agg(
+                    {
+                        col: (
+                            (lambda values: values.sum(min_count=1))
+                            if pd.api.types.is_numeric_dtype(offset_df[col])
+                            else "first"
+                        )
+                        for col in metric_columns
+                    }
+                )
             return offset_df, non_temporal_join_keys
-
-        metric_columns = [col for col in offset_df.columns if col not in temporal_cols]
 
         if metric_columns:
             aggregated_values = {}
@@ -3971,7 +4002,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return offset_df, [column_name, *join_keys[1:]]
 
         elif is_date_range_offset:
-            return self._process_date_range_offset(offset_df, join_keys)
+            return self._process_date_range_offset(
+                offset_df, join_keys, x_axis_label, x_axis_is_temporal
+            )
 
         else:
             return self._align_offset_without_time_grain(
@@ -4245,10 +4278,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 df, offset, time_grain, join_keys, is_date_range_offset
             )
 
-            if not time_grain and not is_date_range_offset:
-                # The grain-less join indexes on the synthetic key plus the
-                # non-temporal join keys, which reset_index moves to the front;
-                # restore the original column order.
+            if not time_grain or is_date_range_offset:
+                # The grain-less and date-range joins index on the non-temporal
+                # join keys, which reset_index moves to the front; restore the
+                # original column order so the next offset's join column is still
+                # built from the time column.
                 df = df[
                     [col for col in original_columns if col in df.columns]
                     + [col for col in df.columns if col not in original_columns]
@@ -6982,6 +7016,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         inner_to_dttm: Optional[datetime] = None,
         is_rowcount: bool = False,
         is_timeseries: bool = True,
+        is_window_totals: bool = False,
         metrics: Optional[list[Metric]] = None,
         orderby: Optional[list[OrderBy]] = None,
         order_desc: bool = True,
@@ -7408,36 +7443,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             dttm_col.column_name,
                             inner_from_dttm or from_dttm,
                             inner_to_dttm or to_dttm,
-                        )
-
-        # Gate on `groupby_all_columns` rather than the raw dimensions: it is the
-        # real GROUP BY signal and also captures the timeseries time bucket. A
-        # non-aggregate Custom SQL metric under a GROUP BY is invalid SQL, so
-        # raise a clear error instead of a raw database one (#38913). Templated
-        # expressions may render to an aggregate at runtime, so leave them alone.
-        if groupby_all_columns:
-            for metric in metrics:
-                if (
-                    utils.is_adhoc_metric(metric)
-                    and metric.get("expressionType")
-                    == utils.AdhocMetricExpressionType.SQL
-                ):
-                    expression = metric.get("sqlExpression")
-                    if (
-                        isinstance(expression, str)
-                        and "{{" not in expression
-                        and "{%" not in expression
-                        and not has_aggregate(expression, self.database.backend)
-                    ):
-                        raise QueryObjectValidationError(
-                            _(
-                                'The Custom SQL metric "%(metric)s" is not an '
-                                "aggregate and can't be combined with a GROUP BY. "
-                                "Wrap it in an aggregate function, e.g. "
-                                "%(example)s.",
-                                metric=utils.get_metric_name(metric),
-                                example="MAX(%s)" % expression,
-                            )
                         )
 
         # Always remove duplicates by column name, as sometimes `metrics_exprs`
@@ -8563,6 +8568,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             col = self.make_sqla_column_compatible(literal_column("COUNT(*)"), label)
             qry = sa.select(col).select_from(qry.alias("rowcount_qry"))
             labels_expected = [label]
+        elif is_window_totals:
+            # The denominators of "Row limit" percentages on a paged chart: each
+            # metric summed over the same ordered, limited rows the pages are
+            # cut from. SUM skips NULLs, as the unpaged sum treats them as 0.
+            # The SUM keeps the engine's result type: on SQL Server an INT total
+            # above 2**31 - 1 raises an overflow error rather than a wrong value.
+            if not db_engine_spec.allows_subqueries:
+                raise QueryObjectValidationError(
+                    _("Database does not support subqueries")
+                )
+            if not db_engine_spec.get_allows_alias_in_select(self.database):
+                # The outer SUMs reference the inner metrics by their alias.
+                raise QueryObjectValidationError(
+                    _(
+                        "Percentages over the row limit of a paged table are "
+                        "not supported on this database."
+                    )
+                )
+            # Reference the inner metrics by their (engine-adjusted) alias, not
+            # through the derived table's column collection: engines that add
+            # ORDER BY expressions to SELECT can select a dimension twice under
+            # one name, which that collection refuses to build. A column bound
+            # to the derived table is quoted and escaped once by the compiler.
+            window = qry.alias("window_qry")
+            sums = [
+                self.make_sqla_column_compatible(
+                    sa.func.sum(sa.column(metric.name, _selectable=window)),
+                    metric.key,
+                )
+                for metric in metrics_exprs
+            ]
+            qry = sa.select(*sums).select_from(window)
+            labels_expected = [metric.key for metric in metrics_exprs]
 
         filter_columns = [flt.get("col") for flt in filter] if filter else []
         rejected_filter_columns = [

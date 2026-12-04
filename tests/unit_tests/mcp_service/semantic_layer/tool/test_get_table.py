@@ -264,6 +264,16 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             rejection_message(SemanticQueryErrorCode.INVALID_FILTER),
         ),
         (
+            # A provider's UNRELATED_FIELDS rejection, as execute_semantic_query
+            # converts it, reaches MCP with the host's guidance.
+            SemanticLayerQueryRejectedError(SemanticQueryErrorCode.UNRELATED_FIELDS),
+            "UNRELATED_FIELDS",
+            "QueryValidationError",
+            "The selected metrics, dimensions and filters can't be combined in one "
+            "query because the semantic view doesn't relate them. Remove a field "
+            "or filter, or chart the metrics separately, then try again.",
+        ),
+        (
             QueryObjectValidationError("The selected column is invalid."),
             "INVALID_QUERY",
             "ValidationError",
