@@ -895,7 +895,11 @@ const Chart = (props: ChartProps) => {
 
       <ChartWrapper
         className={cx('dashboard-chart')}
-        aria-label={slice.description}
+        // `aria-label` is not allowed on a generic div, so name the wrapper
+        // only when there is a description, and give it a role that can be named.
+        {...(slice.description
+          ? { role: 'figure', 'aria-label': slice.description }
+          : {})}
       >
         {isLoading && !suppressLoadingSpinner && (
           <ChartOverlay
