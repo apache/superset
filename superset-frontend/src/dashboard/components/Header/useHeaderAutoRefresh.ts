@@ -363,6 +363,7 @@ export const useHeaderAutoRefresh = ({
     if (isPaused) {
       setPaused(false);
       setPausedByTab(false);
+      setStatus(AutoRefreshStatus.Idle);
       executeRefresh(getAutoRefreshCharts(), true, true, 0, null, true).finally(
         () => {
           startPeriodicRender(refreshFrequency * 1000);
@@ -389,8 +390,9 @@ export const useHeaderAutoRefresh = ({
     if (refreshInFlightRef.current && refreshPromiseRef.current) {
       return refreshPromiseRef.current;
     }
+    setStatus(AutoRefreshStatus.Idle);
     return executeRefresh(getAutoRefreshCharts(), true, true, 0, null, true);
-  }, [executeRefresh, getAutoRefreshCharts]);
+  }, [executeRefresh, getAutoRefreshCharts, setStatus]);
 
   const handleRestartTimer = useCallback(() => {
     startPeriodicRender(refreshFrequency * 1000);

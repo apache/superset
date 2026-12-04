@@ -18,12 +18,16 @@
  */
 import { renderHook, act } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { createStore } from 'redux';
+import { combineReducers, createStore } from 'redux';
 import { ReactNode } from 'react';
 import {
   LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
   LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
 } from 'src/logger/LogUtils';
+import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
+import { setAutoRefreshPausedByTab } from 'src/dashboard/actions/autoRefresh';
+import { selectEffectiveRefreshStatus } from 'src/dashboard/hooks/useRealTimeDashboard';
+import { AutoRefreshStatus } from 'src/dashboard/types/autoRefresh';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 
 const mockStartAutoRefresh = jest.fn();
@@ -39,19 +43,30 @@ jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
   }),
 }));
 
-jest.mock('src/dashboard/hooks/useRealTimeDashboard', () => ({
-  useRealTimeDashboard: () => ({
-    isPaused: mockIsPaused,
-    setStatus: jest.fn(),
-    setPaused: jest.fn(),
-    setPausedByTab: jest.fn(),
-    recordSuccess: jest.fn(),
-    recordError: jest.fn(),
-    setFetchStartTime: jest.fn(),
-    autoRefreshPauseOnInactiveTab: false,
-    setPauseOnInactiveTab: jest.fn(),
-  }),
-}));
+let mockUseRealDashboardState = false;
+
+jest.mock('src/dashboard/hooks/useRealTimeDashboard', () => {
+  const actual = jest.requireActual<
+    typeof import('src/dashboard/hooks/useRealTimeDashboard')
+  >('src/dashboard/hooks/useRealTimeDashboard');
+  return {
+    ...actual,
+    useRealTimeDashboard: () =>
+      mockUseRealDashboardState
+        ? actual.useRealTimeDashboard()
+        : {
+            isPaused: mockIsPaused,
+            setStatus: jest.fn(),
+            setPaused: jest.fn(),
+            setPausedByTab: jest.fn(),
+            recordSuccess: jest.fn(),
+            recordError: jest.fn(),
+            setFetchStartTime: jest.fn(),
+            autoRefreshPauseOnInactiveTab: false,
+            setPauseOnInactiveTab: jest.fn(),
+          },
+  };
+});
 
 const mockUseAutoRefreshTabPause = jest.fn();
 jest.mock('src/dashboard/hooks/useAutoRefreshTabPause', () => ({
@@ -267,6 +282,7 @@ const renderWithChartsStore = (
 afterEach(() => {
   jest.useRealTimers();
   mockIsPaused = false;
+  mockUseRealDashboardState = false;
 });
 
 const advance = (ms: number) =>
@@ -353,4 +369,97 @@ test('a manual dashboard refresh does not apply the loading-chart filter', async
   });
 
   expect(refreshedChartIds(props.onRefresh)).toEqual([[1, 2]]);
+});
+
+const renderPausedWithEveryChartLoading = (pause: {
+  autoRefreshPaused: boolean;
+  autoRefreshPausedByTab: boolean;
+}) => {
+  mockUseRealDashboardState = true;
+  const store = createStore(
+    combineReducers({
+      dashboardState: dashboardStateReducer,
+      charts: (state = buildChartsState([1, 2]).charts) => state,
+      dashboardInfo: (state = {}) => state,
+    }),
+    {
+      dashboardState: {
+        refreshFrequency: 10,
+        autoRefreshStatus: AutoRefreshStatus.Paused,
+        ...pause,
+      },
+    },
+  );
+  mockUseAutoRefreshTabPause.mockClear();
+  const onRefresh = jest.fn().mockResolvedValue(undefined);
+  const { result } = renderHook(
+    () =>
+      useHeaderAutoRefresh({
+        chartIds: [1, 2],
+        dashboardId: 100,
+        refreshFrequency: 10,
+        timedRefreshImmuneSlices: [],
+        isLoading: true,
+        onRefresh,
+        setRefreshFrequency: jest.fn(),
+        logEvent: jest.fn(),
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <Provider store={store}>{children}</Provider>
+      ),
+    },
+  );
+  const effectiveStatus = () => {
+    const {
+      refreshFrequency,
+      autoRefreshPaused,
+      autoRefreshPausedByTab,
+      autoRefreshStatus,
+      refreshErrorCount,
+    } = store.getState().dashboardState;
+    return selectEffectiveRefreshStatus({
+      dashboardState: {
+        refreshFrequency,
+        autoRefreshPaused,
+        autoRefreshPausedByTab,
+        autoRefreshStatus,
+        refreshErrorCount,
+      },
+    });
+  };
+  return { result, store, onRefresh, effectiveStatus };
+};
+
+test('resuming while every chart is loading clears the paused status', async () => {
+  const { result, onRefresh, effectiveStatus } =
+    renderPausedWithEveryChartLoading({
+      autoRefreshPaused: true,
+      autoRefreshPausedByTab: false,
+    });
+
+  await act(async () => {
+    result.current.handlePauseToggle();
+  });
+
+  expect(onRefresh).not.toHaveBeenCalled();
+  expect(effectiveStatus()).not.toBe(AutoRefreshStatus.Paused);
+});
+
+test('coming back to the browser tab while every chart is loading clears the paused status', async () => {
+  const { store, onRefresh, effectiveStatus } =
+    renderPausedWithEveryChartLoading({
+      autoRefreshPaused: false,
+      autoRefreshPausedByTab: true,
+    });
+  const { onRefresh: handleTabVisibilityRefresh } =
+    mockUseAutoRefreshTabPause.mock.calls[0][0];
+
+  await act(async () => {
+    store.dispatch(setAutoRefreshPausedByTab(false));
+    await handleTabVisibilityRefresh();
+  });
+
+  expect(onRefresh).not.toHaveBeenCalled();
+  expect(effectiveStatus()).not.toBe(AutoRefreshStatus.Paused);
 });
