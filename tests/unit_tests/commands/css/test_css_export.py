@@ -129,7 +129,7 @@ def test_export_zip_numbered_name_does_not_collide_with_id_fallback(
     """A name with no usable characters falls back to its id, which can match
     another template's name; the second one must be numbered, not overwritten."""
     CssTemplate.metadata.create_all(session.get_bind())  # pylint: disable=no-member
-    unnamed = CssTemplate(template_name="日本", css=".unnamed {}")
+    unnamed = CssTemplate(template_name="???", css=".unnamed {}")
     session.add(unnamed)
     session.flush()
     clashing = CssTemplate(template_name=str(unnamed.id), css=".clashing {}")

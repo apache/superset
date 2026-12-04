@@ -60,7 +60,5 @@ class ImportV1CssTemplateSchema(Schema):
             error="Template name must be between {min} and {max} characters.",
         ),
     )
-    css = fields.String(
-        required=True,
-        validate=[Length(min=1, error="CSS file is empty."), validate_css],
-    )
+
+    css = fields.String(required=True, validate=validate_css)

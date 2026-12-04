@@ -41,11 +41,15 @@ from superset.css_templates.schemas import (
     get_export_ids_schema,
     openapi_spec_methods_override,
 )
-from superset.css_templates.utils import CSS_IMPORT_MAX_FILES, read_css_file
+from superset.css_templates.utils import (
+    CSS_FILE_EXTENSION,
+    CSS_IMPORT_MAX_FILES,
+    get_export_file_name,
+    read_css_file,
+)
 from superset.extensions import event_logger
 from superset.models.core import CssTemplate
 from superset.utils.core import send_export_zip, write_zip_entry
-from superset.utils.file import get_filename
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
@@ -231,9 +235,7 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
 
         if len(models) == 1:
             model = models[0]
-            file_name = (
-                get_filename(model.template_name or "", model.id, skip_id=True) + ".css"
-            )
+            file_name = get_export_file_name(model.template_name or "", model.id)
             response = send_file(
                 BytesIO((model.css or "").encode()),
                 mimetype="text/css",
@@ -260,10 +262,9 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
             used_names: set[str] = set()
             seen_counts: dict[str, int] = defaultdict(int)
             for model in models:
-                base_name = get_filename(
-                    model.template_name or "", model.id, skip_id=True
-                )
-                candidate = f"{base_name}.css"
+                file_name = get_export_file_name(model.template_name or "", model.id)
+                base_name = file_name.removesuffix(CSS_FILE_EXTENSION)
+                candidate = file_name
                 while candidate.casefold() in used_names:
                     seen_counts[base_name] += 1
                     candidate = f"{base_name} ({seen_counts[base_name]}).css"

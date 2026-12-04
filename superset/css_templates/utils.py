@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
 from pathlib import PureWindowsPath
 
 from werkzeug.datastructures import FileStorage
@@ -53,6 +54,43 @@ def is_css_file(file_name: str) -> bool:
     :returns: Whether the file name ends with ``.css``
     """
     return get_base_name(file_name).lower().endswith(CSS_FILE_EXTENSION)
+
+
+# Characters that are path separators, reserved on Windows, or control
+# characters. Everything else, including spaces and non-ASCII letters, is kept so
+# a template name survives an export/import round trip.
+_UNSAFE_FILE_NAME_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f/\\<>:"|?*]')
+
+# Names Windows refuses to create as files, with or without an extension.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+_MAX_FILE_STEM_BYTES = 200
+
+
+def get_export_file_name(template_name: str, template_id: int) -> str:
+    """
+    Build the ``.css`` file name a template is exported under.
+
+    Keeps the template name as written, replacing only characters that cannot
+    appear in a file name, so that importing the file restores the original
+    name. Names that leave nothing usable fall back to the template id.
+
+    :param template_name: The template's name
+    :param template_id: The template's id, used when the name is unusable
+    :returns: The file name, including the ``.css`` extension
+    """
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", template_name)
+    stem = stem.strip(". ")
+    stem = stem.encode()[:_MAX_FILE_STEM_BYTES].decode(errors="ignore").rstrip(". ")
+    if not stem.strip("_"):
+        stem = str(template_id)
+    if stem.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"
+    return f"{stem}{CSS_FILE_EXTENSION}"
 
 
 def get_template_name(file_name: str) -> str:

@@ -140,15 +140,15 @@ def test_import_requires_at_least_one_file(
         ImportCssTemplatesCommand([]).run()
 
 
-def test_import_rejects_empty_css(
+def test_import_accepts_empty_css(
     session_with_schema: Session, can_write: None
 ) -> None:
-    with pytest.raises(CssTemplateInvalidError) as excinfo:
-        ImportCssTemplatesCommand([("empty.css", "")]).run()
+    """An empty template exports as a 0-byte file, so it must import back."""
+    ImportCssTemplatesCommand([("empty.css", "")]).run()
 
-    assert excinfo.value.normalized_messages() == {
-        "empty.css": {"css": ["CSS file is empty."]}
-    }
+    saved = session_with_schema.query(CssTemplate).one()
+    assert saved.template_name == "empty"
+    assert saved.css == ""
 
 
 @pytest.mark.parametrize(
@@ -199,11 +199,11 @@ def test_import_is_all_or_nothing(
             [
                 ("valid.css", "h1 { color: red; }"),
                 ("evil.css", "div { width: expression(alert(1)); }"),
-                ("empty.css", ""),
+                ("", "h1 { color: red; }"),
             ]
         ).run()
 
-    assert set(excinfo.value.normalized_messages()) == {"evil.css", "empty.css"}
+    assert set(excinfo.value.normalized_messages()) == {"evil.css", ""}
     assert session_with_schema.query(CssTemplate).count() == 0
 
 
