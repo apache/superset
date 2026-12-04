@@ -1071,7 +1071,9 @@ const PropertiesModal = ({
                           (timeRangeLimits.state === 'failed' &&
                             timeRangeLimits.failure?.source !== 'dashboard')
                             ? undefined
-                            : !validationStatus.timeRangeLimits?.hasErrors
+                            : !validationStatus.timeRangeLimits?.hasErrors &&
+                              (!timeRangeLimits.unitGone ||
+                                timeRangeLimits.removing)
                         }
                         testId="time-range-limits-section"
                       />

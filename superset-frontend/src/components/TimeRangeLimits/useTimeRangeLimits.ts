@@ -44,18 +44,21 @@ import {
   ExtraForResult,
   failureOf,
   fieldErrorsOf,
+  goneUnits,
   isBlank,
   loadFailureText,
   MetadataKey,
   NO_POLICY,
   parseObject,
   policyPayload,
+  ruleChanged,
   ruleSaveChanged,
   sameDraft,
   TimeRangeLimitsFailure,
   TimeRangeLimitsState,
   toDraft,
   typedKeyText,
+  unitGoneFieldText,
   unitGoneText,
   validateTimeRangeLimits,
 } from './policyDraft';
@@ -86,6 +89,11 @@ type CommonResult = {
   state: TimeRangeLimitsState;
   pending: boolean;
   failure?: TimeRangeLimitsFailure;
+  /**
+   * The dashboard's policy failed only on a unit that is no longer
+   * available: its rules are shown so the owner can fix them.
+   */
+  unitGone: boolean;
   global: Policy | null;
   needsReview: NeedsReview[];
   eligibleTimeGrains: TimeGrain[];
@@ -201,20 +209,37 @@ function useTimeRangeLimits(
         }
       })
       .catch(async response => {
-        const failure = await failureOf(response);
+        const { repair, ...failure } = await failureOf(response);
         if (!isCurrent()) {
           return;
         }
+        const showsRules =
+          level === 'dashboard' &&
+          repair !== undefined &&
+          failure.source === 'dashboard' &&
+          failure.unitValue !== undefined;
         setLoaded(previous => ({
-          state: 'failed',
+          state: showsRules
+            ? repair.eligible_time_grains.length
+              ? 'ready'
+              : 'noUnits'
+            : 'failed',
           pending: false,
+          payload: showsRules
+            ? { ...repair, needs_review: [], datasets: [] }
+            : undefined,
           failure: {
             attempt: (previous.failure?.attempt ?? 0) + 1,
             ...failure,
           },
         }));
+        if (showsRules) {
+          setStored(repair.dashboard);
+          setValue(toDraft(repair.dashboard));
+          setServerErrors({});
+        }
       });
-  }, [endpoint, applyPayload]);
+  }, [endpoint, level, applyPayload]);
 
   const retry = useCallback(() => {
     setLoaded(previous => ({ ...previous, pending: true }));
@@ -232,7 +257,13 @@ function useTimeRangeLimits(
 
   const { state, pending, payload, failure } = loaded;
   const global = payload?.global ?? null;
-  const levelFailure = state === 'failed' && failure?.source === level;
+  const eligibleTimeGrains = useMemo(
+    () => payload?.eligible_time_grains ?? [],
+    [payload],
+  );
+  // The rules are shown although the dashboard's policy failed on a unit.
+  const unitGone = state !== 'failed' && failure !== undefined;
+  const levelFailure = failure?.source === level;
   // The dashboard header opener applied a removal the page hasn't saved yet.
   const removing =
     levelFailure &&
@@ -240,6 +271,13 @@ function useTimeRangeLimits(
 
   const changed = RULE_NAMES.some(rule =>
     ruleSaveChanged(value[rule], stored?.[rule] ?? null),
+  );
+  const touched = RULE_NAMES.some(rule =>
+    ruleChanged(value[rule], stored?.[rule] ?? null),
+  );
+  const gone = useMemo(
+    () => goneUnits(value, eligibleTimeGrains),
+    [value, eligibleTimeGrains],
   );
 
   const errors = useMemo(
@@ -252,9 +290,15 @@ function useTimeRangeLimits(
               value,
               stored,
             }),
+            ...Object.fromEntries(
+              Object.keys(gone).map(rule => [
+                `${rule}.time_grain`,
+                unitGoneFieldText(),
+              ]),
+            ),
           }
         : {},
-    [state, noTimeColumn, serverErrors, global, value, stored],
+    [state, noTimeColumn, serverErrors, global, value, stored, gone],
   );
 
   const datasets =
@@ -308,23 +352,45 @@ function useTimeRangeLimits(
     if (!enabled) {
       return [];
     }
-    if (levelFailure && !removing) {
+    if (levelFailure && !removing && !unitGone) {
       return [unitValue ? unitGoneText(unitValue) : loadFailureText()];
+    }
+    if (unitGone && (removing || !touched)) {
+      return [];
     }
     if (noSourceFailure) {
       return [loadFailureText()];
     }
-    return [...new Set(Object.values(errors))];
-  }, [enabled, levelFailure, removing, unitValue, noSourceFailure, errors]);
+    return [
+      ...new Set(
+        Object.entries(errors).map(([field, message]) => {
+          const [rule, part] = field.split('.') as [RuleName, string];
+          const grain = gone[rule];
+          return part === 'time_grain' && grain ? unitGoneText(grain) : message;
+        }),
+      ),
+    ];
+  }, [
+    enabled,
+    levelFailure,
+    removing,
+    unitGone,
+    touched,
+    unitValue,
+    noSourceFailure,
+    errors,
+    gone,
+  ]);
 
   const common: CommonResult = {
     enabled,
     state,
     pending,
     failure,
+    unitGone,
     global,
     needsReview: payload?.needs_review ?? [],
-    eligibleTimeGrains: payload?.eligible_time_grains ?? [],
+    eligibleTimeGrains,
     timeGrainLabels: payload?.time_grain_labels,
     stored: stored ?? NO_POLICY,
     value,
@@ -395,7 +461,9 @@ function useTimeRangeLimits(
       }
       const policy =
         saved ??
-        (state === 'ready' || state === 'noUnits' ? stored : undefined);
+        ((state === 'ready' || state === 'noUnits') && !unitGone
+          ? stored
+          : undefined);
       if (policy !== undefined) {
         return policy === null || isBlank(policy)
           ? { remove: true }

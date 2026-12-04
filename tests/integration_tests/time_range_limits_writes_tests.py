@@ -1226,6 +1226,108 @@ class TestLimitsApi(LimitsTestCase):
         assert entry["error"]["extra"]["value"] == "P1W-old"
 
     @with_feature_flags(**FLAG_ON)
+    def test_dashboard_get_gives_editors_the_rules_of_a_removed_unit(self) -> None:
+        """Only an editor gets what it needs to fix a removed unit; charts stay
+        paused until the fix is saved."""
+        repair_keys = {
+            "global",
+            "dashboard",
+            "eligible_time_grains",
+            "time_grain_labels",
+        }
+        bad = {**span_policy(7), "max_span": {"quantity": 2, "time_grain": "P1W-old"}}
+        dashboard = self.dashboard(bad)
+        url = f"/api/v1/dashboard/{dashboard.id}/time_range_limits/"
+        with patch.dict(app.config, GLOBAL_14_DAYS):
+            self.login(ALPHA_USERNAME)
+            viewer = self.client.get(url)
+            self.logout()
+            self.login(ADMIN_USERNAME)
+            editor = self.client.get(url)
+            charts = self.client.get(f"{url}charts/")
+        with patch.dict(app.config, INVALID_GLOBAL):
+            bad_global = self.client.get(url)
+        self.assert_unavailable(viewer)
+        self.assert_unavailable(editor)
+        self.assert_unavailable(charts)
+        self.assert_unavailable(bad_global)
+        assert not repair_keys & set(viewer.json["errors"][0]["extra"])
+        assert not repair_keys & set(charts.json["errors"][0]["extra"])
+        assert not repair_keys & set(bad_global.json["errors"][0]["extra"])
+        extra = editor.json["errors"][0]["extra"]
+        assert extra["field"] == "max_span.time_grain"
+        assert extra["value"] == "P1W-old"
+        assert extra["global"] == {
+            "max_span": {"quantity": 14, "time_grain": "P1D"},
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+        assert extra["dashboard"] == {
+            "max_span": {"quantity": 2, "time_grain": "P1W-old"},
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+        assert {"value": "P1D", "label": "Day"} in extra["eligible_time_grains"]
+        assert "P1W-old" not in {
+            grain["value"] for grain in extra["eligible_time_grains"]
+        }
+        assert extra["time_grain_labels"]["P1W"] == "Week"
+
+        dashboard.json_metadata = metadata(
+            {**span_policy(7), "max_span": {"quantity": 0, "time_grain": "P1D"}}
+        )
+        db.session.commit()
+        with patch.dict(app.config, GLOBAL_14_DAYS):
+            quantity = self.client.get(url)
+            dashboard.json_metadata = metadata(bad)
+            db.session.commit()
+            fixed = self.client.put(url, json={"policy": span_policy(7)})
+            loaded = self.client.get(url)
+        self.assert_unavailable(quantity)
+        assert not repair_keys & set(quantity.json["errors"][0]["extra"])
+        assert fixed.status_code == 200, fixed.json
+        assert loaded.status_code == 200, loaded.json
+        assert loaded.json["result"]["dashboard"]["max_span"] == {
+            "quantity": 7,
+            "time_grain": "P1D",
+        }
+
+    @pytest.mark.usefixtures("public_role_like_gamma_scoped")
+    @with_feature_flags(**{**FLAG_ON, "EMBEDDED_SUPERSET": True})
+    def test_guest_never_gets_the_rules_of_a_removed_unit(self) -> None:
+        from superset.daos.dashboard import EmbeddedDashboardDAO
+        from superset.security.guest_token import GuestTokenResourceType
+
+        bad = {**span_policy(7), "max_span": {"quantity": 2, "time_grain": "P1W-old"}}
+        dashboard = self.dashboard(bad)
+        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        db.session.commit()
+        dashboard_id = dashboard.id
+        token = security_manager.create_guest_access_token(
+            {"username": "limits_guest"},
+            [{"type": GuestTokenResourceType.DASHBOARD, "id": str(embedded.uuid)}],
+            [],
+        )
+        headers = {
+            app.config["GUEST_TOKEN_HEADER_NAME"]: token.decode("utf-8")
+            if isinstance(token, bytes)
+            else token
+        }
+        with app.app_context(), patch.dict(app.config, GLOBAL_14_DAYS):
+            response = app.test_client().get(
+                f"/api/v1/dashboard/{dashboard_id}/time_range_limits/",
+                headers=headers,
+            )
+        self.assert_unavailable(response)
+        assert set(response.json["errors"][0]["extra"]) == {
+            "reason_code",
+            "source",
+            "issue_codes",
+        }
+        db.session.get(Dashboard, dashboard_id).embedded = []
+        db.session.commit()
+
+    @with_feature_flags(**FLAG_ON)
     def test_dashboard_dataset_error_is_isolated_and_private(self) -> None:
         """Readers keep healthy policies while stored values stay editor-only."""
         dashboard = self.dashboard(span_policy(14))

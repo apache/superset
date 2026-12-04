@@ -227,6 +227,43 @@ def _edits_level(extra: dict[str, Any], dashboard: Dashboard | None) -> bool:
     return True
 
 
+def with_unit_repair_details(
+    error: SupersetError, dashboard: Dashboard
+) -> SupersetError:
+    """
+    ``error`` with what the dashboard's editor needs to show its rules when the
+    dashboard policy fails only on a unit that is no longer available: the
+    global policy, the stored dashboard policy and the time grains. Only an
+    editor of the dashboard gets them; ``error`` is returned as is otherwise.
+    """
+    extra = error.extra or {}
+    field = extra.get("field")
+    if (
+        extra.get("source") != "dashboard"
+        or not isinstance(field, str)
+        or not field.endswith(".time_grain")
+        or not _edits_level(extra, dashboard)
+    ):
+        return error
+    try:
+        global_limits = load_global()
+        dashboard_limits = parse_time_range_limits(
+            stored_limits(dashboard.json_metadata), check_units=False
+        )
+    except TimeRangeLimitsInvalidError:
+        return error
+    return dataclasses.replace(
+        error,
+        extra={
+            **extra,
+            "global": policy_as_dict(global_limits),
+            "dashboard": policy_as_dict(dashboard_limits),
+            "eligible_time_grains": eligible_time_grain_options(),
+            "time_grain_labels": time_grain_labels(),
+        },
+    )
+
+
 @dataclass(frozen=True)
 class Rule:
     """One rule of a policy: ``quantity`` times the duration of ``time_grain``."""
@@ -374,6 +411,13 @@ def get_eligible_time_grains() -> list[tuple[str, str]]:
         )
     )
     return [(str(grain), str(label)) for grain, label in grains]
+
+
+def eligible_time_grain_options() -> list[dict[str, str]]:
+    """``get_eligible_time_grains()`` as the API returns it."""
+    return [
+        {"value": value, "label": label} for value, label in get_eligible_time_grains()
+    ]
 
 
 def _invalid(field: str, message: str) -> TimeRangeLimitsInvalidError:
@@ -1622,10 +1666,7 @@ def global_limits_payload() -> dict[str, Any]:
         "revision": 0,
         "policy": policy_as_dict(global_limits),
         "display_labels": display_labels,
-        "eligible_time_grains": [
-            {"value": value, "label": label}
-            for value, label in get_eligible_time_grains()
-        ],
+        "eligible_time_grains": eligible_time_grain_options(),
     }
 
 
@@ -1764,10 +1805,7 @@ def dashboard_limits_payload(
         "needs_review": needs_review(global_limits, dashboard_limits),
         "datasets": datasets,
         "timezone": server_timezone(now),
-        "eligible_time_grains": [
-            {"value": value, "label": label}
-            for value, label in get_eligible_time_grains()
-        ],
+        "eligible_time_grains": eligible_time_grain_options(),
         "time_grain_labels": time_grain_labels(),
         "editor_notice": editor_notice(dashboard, global_limits),
     }
@@ -1786,10 +1824,7 @@ def dataset_limits_payload(table: SqlaTable) -> dict[str, Any]:
         "global": policy_as_dict(global_limits),
         "dataset": policy_as_dict(dataset_limits),
         "needs_review": needs_review(global_limits, dataset_limits),
-        "eligible_time_grains": [
-            {"value": value, "label": label}
-            for value, label in get_eligible_time_grains()
-        ],
+        "eligible_time_grains": eligible_time_grain_options(),
         "time_grain_labels": time_grain_labels(),
     }
 

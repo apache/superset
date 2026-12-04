@@ -665,7 +665,7 @@ export default function TimeRangeLimitsSection({
       ? stricterDatasets(datasets, global, edited)
       : [];
 
-  const showRows = state !== 'failed';
+  const showRows = state !== 'failed' && !removing;
   const check =
     saveCheck && saveCheck.state !== 'idle' && !Object.keys(errors).length
       ? saveCheck
@@ -693,10 +693,10 @@ export default function TimeRangeLimitsSection({
             )}
           </Typography.Text>
         )}
-        {state === 'failed' && failure && removing && (
+        {failure && removing && (
           <Typography.Text>{copy.removing}</Typography.Text>
         )}
-        {state === 'failed' && failure && !removing && (
+        {failure && !removing && (
           <Alert
             key={failure.attempt}
             type="error"

@@ -551,6 +551,56 @@ test('a global load failure offers no removal', () => {
   ).toEqual(['Retry']);
 });
 
+test('a removed unit keeps the rules editable under the failure, until removing', () => {
+  const stored = policy({ max_span: rule(3, 'P2W') });
+  const failure = {
+    attempt: 1,
+    source: 'dashboard' as const,
+    unitValue: 'P2W',
+  };
+  const { rerender } = render(
+    <Harness
+      stored={stored}
+      failure={failure}
+      timeGrainLabels={{ P2W: '2 weeks' }}
+      errors={{ 'max_span.time_grain': 'This unit is no longer available.' }}
+      onRemove={jest.fn()}
+    />,
+  );
+
+  const alert = screen.getAllByRole('alert')[0];
+  expect(alert).toHaveTextContent(
+    'Configured time grain P2W is no longer available. Select a supported unit.',
+  );
+  expect(
+    within(alert)
+      .getAllByRole('button')
+      .map(button => button.textContent),
+  ).toEqual(['Retry', 'Remove dashboard limits']);
+  expect(quantity('Longest range')).toHaveValue('3');
+  expect(quantity('Longest range')).toBeEnabled();
+  expect(unit('Longest range')).toBeEnabled();
+  expect(within(row(/Longest range/)).getByText('2 weeks')).toBeInTheDocument();
+  expectErrorUnderField(
+    unit('Longest range'),
+    screen.getByText('This unit is no longer available.'),
+  );
+
+  rerender(
+    <Harness
+      stored={stored}
+      failure={failure}
+      errors={{}}
+      onRemove={jest.fn()}
+      removing
+    />,
+  );
+  expect(
+    screen.getByText('Dashboard limits will be removed when you save.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+});
+
 test('a failed save keeps the values and offers Retry', async () => {
   const onRetrySave = jest.fn();
   render(

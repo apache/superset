@@ -20,6 +20,7 @@ import { t } from '@apache-superset/core/translation';
 import { getClientErrorObject } from '@superset-ui/core';
 import {
   completeRule,
+  DashboardLimitsPayload,
   dashboardLimitLevels,
   DatasetLimits,
   DraftPolicy,
@@ -33,15 +34,27 @@ import {
   RuleName,
   ruleShapeErrors,
   Source,
+  TimeGrain,
   zeroWindowError,
 } from 'src/utils/timeRangeLimits';
 
 export type TimeRangeLimitsState = 'loading' | 'ready' | 'failed' | 'noUnits';
 
+/**
+ * What the dashboard GET's error adds for an editor when only the dashboard
+ * policy fails on a unit that is no longer available, so its rules can still
+ * be shown and fixed.
+ */
+export type UnitRepair = Pick<
+  DashboardLimitsPayload,
+  'global' | 'dashboard' | 'eligible_time_grains' | 'time_grain_labels'
+>;
+
 export type TimeRangeLimitsFailure = {
   attempt: number;
   unitValue?: string;
   source?: Source;
+  repair?: UnitRepair;
 };
 
 /** What the dashboard save puts in `json_metadata.time_range_limits`. */
@@ -64,6 +77,10 @@ export function unitGoneText(value: string): string {
     'Configured time grain %(value)s is no longer available. Select a supported unit.',
     { value },
   );
+}
+
+export function unitGoneFieldText(): string {
+  return t('This unit is no longer available.');
 }
 
 export function toDraft(policy: Policy | null): DraftPolicy {
@@ -174,7 +191,35 @@ export async function failureOf(
         : undefined,
     source:
       typeof extra?.source === 'string' ? (extra.source as Source) : undefined,
+    repair:
+      extra?.dashboard &&
+      typeof extra.dashboard === 'object' &&
+      Array.isArray(extra.eligible_time_grains)
+        ? {
+            global: (extra.global as Policy | undefined) ?? null,
+            dashboard: extra.dashboard as Policy,
+            eligible_time_grains: extra.eligible_time_grains,
+            time_grain_labels: extra.time_grain_labels as
+              | Record<string, string>
+              | undefined,
+          }
+        : undefined,
   };
+}
+
+/** The rules whose unit isn't an eligible time grain, with that unit. */
+export function goneUnits(
+  value: DraftPolicy,
+  eligible: TimeGrain[],
+): Partial<Record<RuleName, string>> {
+  return Object.fromEntries(
+    RULE_NAMES.flatMap(rule => {
+      const grain = value[rule].time_grain;
+      return grain && !eligible.some(item => item.value === grain)
+        ? [[rule, grain]]
+        : [];
+    }),
+  );
 }
 
 /** Field messages keyed `<prefix><rule>.<field>`, with the prefix stripped. */

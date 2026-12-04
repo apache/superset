@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import dataclasses
 import io
 from typing import Any, Iterator, TYPE_CHECKING
 from unittest.mock import patch
@@ -314,6 +315,30 @@ def test_unverifiable_time_range_limits_keep_only_reason_and_source_for_guests(
     assert sanitized.message == error.message
     assert set(sanitized.extra or {}) == {"reason_code", "source", "issue_codes"}
     assert (sanitized.extra or {})["reason_code"] == "POLICY_UNAVAILABLE"
+
+
+def test_the_rules_of_a_removed_unit_are_never_kept_for_guests(
+    app: SupersetApp, guest: None
+) -> None:
+    from superset.time_range_limits.policy import unavailable_error
+
+    error = unavailable_error(
+        source="dashboard", field="max_span.time_grain", value="P1W-old"
+    )
+    error = dataclasses.replace(
+        error,
+        extra={
+            **(error.extra or {}),
+            "global": {"max_span": None},
+            "dashboard": {"max_span": {"quantity": 2, "time_grain": "P1W-old"}},
+            "eligible_time_grains": [{"value": "P1D", "label": "Day"}],
+            "time_grain_labels": {"P1D": "Day"},
+        },
+    )
+
+    sanitized = sanitize_superset_error(error)
+
+    assert set(sanitized.extra or {}) == {"reason_code", "source", "issue_codes"}
 
 
 def test_limit_extra_keys_are_not_kept_for_other_types(

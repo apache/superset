@@ -3998,6 +3998,67 @@ def test_dashboard_payload_isolates_invalid_dataset(mocker: MockerFixture) -> No
     assert "value" not in datasets[8]["error"]["extra"]
 
 
+REPAIR_KEYS = {"global", "dashboard", "eligible_time_grains", "time_grain_labels"}
+
+
+@pytest.mark.parametrize(
+    ("stored", "global_policy", "editor", "repaired"),
+    [
+        (policy((2, "P1W-old")), policy((90, "P1D")), True, True),
+        (policy((2, "P1W-old")), policy((90, "P1D")), False, False),
+        (policy((0, "P1D")), policy((90, "P1D")), True, False),
+        (policy((2, "P1W-old"), (0, "BAD")), policy((90, "P1D")), True, True),
+        (policy((2, "P1W-old"), (-1, "P1D")), policy((90, "P1D")), True, False),
+        (policy((2, "P1W-old")), {"schema_version": 1}, True, False),
+    ],
+    ids=[
+        "editor",
+        "viewer",
+        "quantity",
+        "two-units",
+        "other-bad-field",
+        "bad-global",
+    ],
+)
+def test_unit_repair_details_only_for_an_editor_of_a_unit_failure(
+    mocker: MockerFixture,
+    stored: dict[str, Any],
+    global_policy: Any,
+    editor: bool,
+    repaired: bool,
+) -> None:
+    from superset.time_range_limits.policy import (
+        checked_policy,
+        load_level,
+        stored_limits,
+        TimeRangeLimitsUnavailableError,
+        with_unit_repair_details,
+    )
+
+    dashboard = dashboard_on(stored, mocker=mocker)
+    set_global(mocker, global_policy)
+    mocker.patch("superset.time_range_limits.policy._edits_level", return_value=editor)
+    raw = stored_limits(dashboard.json_metadata)
+    with pytest.raises(TimeRangeLimitsUnavailableError) as raised:
+        checked_policy(
+            "dashboard",
+            raw,
+            lambda: load_level(dashboard.json_metadata, "Dashboard json_metadata"),
+        )
+
+    extra = with_unit_repair_details(raised.value.error, dashboard).extra or {}
+
+    assert bool(REPAIR_KEYS & set(extra)) is repaired
+    if repaired:
+        assert extra["dashboard"]["max_span"] == {
+            "quantity": 2,
+            "time_grain": "P1W-old",
+        }
+        assert extra["global"]["max_span"] == {"quantity": 90, "time_grain": "P1D"}
+        assert {"value": "P1D", "label": "Day"} in extra["eligible_time_grains"]
+        assert extra["time_grain_labels"]["P1W"] == "Week"
+
+
 GUEST_KEYS = {"schema_version", "global", "dashboard", "datasets", "timezone"}
 
 

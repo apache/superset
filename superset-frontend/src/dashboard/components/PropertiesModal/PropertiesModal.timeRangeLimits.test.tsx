@@ -686,6 +686,126 @@ test('stale unit is removed in the same save', async () => {
   expect(appliedKey(reopened.onSubmit)).toBeNull();
 });
 
+const sectionIcon = (name: string) =>
+  within(screen.getByTestId('time-range-limits-section')).queryByRole('img', {
+    name,
+  });
+
+const HOURS_KEY = storedKey({ max_span: { quantity: 3, time_grain: 'PT1H' } });
+const HOUR_GONE =
+  'Configured time grain PT1H is no longer available. Select a supported unit.';
+const HOUR_GONE_FIELD = 'This unit is no longer available.';
+const hourGone = () => ({
+  status: 503,
+  body: {
+    errors: [
+      {
+        message: 'Time range limits could not be verified. Retry the request.',
+        error_type: 'TIME_RANGE_LIMIT_ERROR',
+        level: 'error',
+        extra: {
+          reason_code: 'POLICY_UNAVAILABLE',
+          source: 'dashboard',
+          field: 'max_span.time_grain',
+          value: 'PT1H',
+          global: limits({ max_span: weeks(12) }),
+          dashboard: limits({ max_span: { quantity: 3, time_grain: 'PT1H' } }),
+          eligible_time_grains: GRAINS,
+          time_grain_labels: { PT1H: 'Hour' },
+        },
+      },
+    ],
+  },
+});
+
+test('a removed unit shows the rules marked invalid, and other edits keep the key as read', async () => {
+  limitsOn();
+  routes({ metadata: metadataWith(HOURS_KEY), get: hourGone() });
+  const props = renderList();
+  const region = await openLimits();
+
+  await rowsReady();
+  expect(within(region).getAllByRole('alert')[0]).toHaveTextContent(HOUR_GONE);
+  expect(spanQuantity()).toHaveValue('3');
+  expect(within(region).getByText('Hour')).toBeInTheDocument();
+  expect(spanUnit()).toHaveAttribute('aria-invalid', 'true');
+  expect(within(region).getByText(HOUR_GONE_FIELD)).toBeInTheDocument();
+  expect(sectionIcon('exclamation-circle')).toBeInTheDocument();
+
+  await setTitle('Other edit');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
+  expect(dashboardPuts()[0].dashboard_title).toBe('Other edit');
+  expect(sentKey()).toEqual(HOURS_KEY);
+  expect(limitsPuts()).toEqual([]);
+});
+
+test('a removed unit blocks Save once the section is touched, until a supported unit is picked', async () => {
+  limitsOn();
+  routes({ metadata: metadataWith(HOURS_KEY), get: hourGone() });
+  const props = renderList();
+  await openLimits();
+  await rowsReady();
+
+  await setSpan('4');
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  await userEvent.hover(saveButton());
+  expect(
+    await screen.findByText(`Time range limits: ${HOUR_GONE}`, {
+      exact: false,
+    }),
+  ).toBeInTheDocument();
+
+  await setSpan('4', 'Week');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(screen.queryByText(HOUR_GONE_FIELD)).not.toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
+  expect(sentKey()).toEqual(storedKey({ max_span: weeks(4) }));
+});
+
+test('a removed unit replaced in the header is saved with its own PUT', async () => {
+  limitsOn();
+  routes({
+    get: hourGone(),
+    put: limitsResponse({ dashboard: limits({ max_span: weeks(3) }) }),
+  });
+  const header = renderHeader(metadataWith(HOURS_KEY));
+  await openLimits();
+  await rowsReady();
+
+  await setSpan('3', 'Week');
+  await waitFor(() => expect(saveButton('Apply')).toBeEnabled());
+  await userEvent.click(saveButton('Apply'));
+  await waitFor(() => expect(header.onSubmit).toHaveBeenCalled());
+  expect(limitsPuts()).toEqual([{ policy: storedKey({ max_span: weeks(3) }) }]);
+  expect(appliedKey(header.onSubmit)).toEqual(
+    storedKey({ max_span: weeks(3) }),
+  );
+});
+
+test('a removed unit can still be removed with the whole dashboard policy', async () => {
+  limitsOn();
+  routes({ metadata: metadataWith(HOURS_KEY), get: hourGone() });
+  const props = renderList();
+  await openLimits();
+  await rowsReady();
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Remove dashboard limits' }),
+  );
+  expect(
+    await screen.findByText('Dashboard limits will be removed when you save.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
+  expect(sentKey()).toBeNull();
+  expect(limitsPuts()).toEqual([]);
+});
+
 test('global load failure keeps other edits', async () => {
   limitsOn();
   routes({
@@ -1565,11 +1685,6 @@ test('section header: warning icon with the save check warning, error icon with 
   );
   expect(within(label).queryByTestId('warning')).not.toBeInTheDocument();
 });
-
-const sectionIcon = (name: string) =>
-  within(screen.getByTestId('time-range-limits-section')).queryByRole('img', {
-    name,
-  });
 
 test('no header icon while the limits load', async () => {
   limitsOn();

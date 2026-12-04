@@ -224,6 +224,7 @@ from superset.time_range_limits.policy import (
     dashboard_limits_payload,
     FEATURE_FLAG,
     TimeRangeLimitsUnavailableError,
+    with_unit_repair_details,
     without_stored_value,
 )
 from superset.time_range_limits.save_check import (
@@ -1633,8 +1634,11 @@ class DashboardRestApi(
         except TimeRangeLimitsUnavailableError as ex:
             return json_error_response(
                 [
-                    without_stored_value(
-                        ex.error, keep_for_level_editor=True, dashboard=dash
+                    with_unit_repair_details(
+                        without_stored_value(
+                            ex.error, keep_for_level_editor=True, dashboard=dash
+                        ),
+                        dash,
                     )
                 ],
                 status=ex.status,
