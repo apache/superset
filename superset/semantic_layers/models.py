@@ -960,3 +960,158 @@ class SemanticView(AuditMixinNullable, Model):
         ):
             keys.append("semantic-series-rank-first-metric-v1")
         keys.append(("semantic_layer_user", get_user_id()))
+        return keys
+
+    @property
+    def catalog_perm(self) -> str | None:
+        return None
+
+    @property
+    def schema_perm(self) -> str | None:
+        return None
+
+    @property
+    def schema(self) -> str | None:
+        return None
+
+    @property
+    def url(self) -> str:
+        return f"/semantic_view/{self.uuid}/"
+
+    @property
+    def explore_url(self) -> str:
+        return f"/explore/?datasource_type=semantic_view&datasource_id={self.id}"
+
+    @property
+    def offset(self) -> int:
+        # always return datetime as UTC
+        return 0
+
+    def get_time_grains(self) -> list[TimeGrainDict]:
+        # Return the union of grains across all time dimensions, deduped by
+        # ISO duration so the explore-time-grain dropdown shows each grain
+        # once even when multiple time columns expose the same set.
+        seen: dict[str, TimeGrainDict] = {}
+        for dimension in self._provider_dimensions():
+            if not dimension.grain:
+                continue
+            seen.setdefault(
+                dimension.grain.representation,
+                {
+                    "name": dimension.grain.name,
+                    "function": "",
+                    "duration": dimension.grain.representation,
+                },
+            )
+        return list(seen.values())
+
+    def has_drill_by_columns(self, column_names: list[str]) -> bool:
+        dimension_names = {dimension.name for dimension in self._provider_dimensions()}
+        return all(column_name in dimension_names for column_name in column_names)
+
+    @property
+    def is_rls_supported(self) -> bool:
+        return False
+
+    def raise_for_access(self) -> None:
+        """Check that the user has access to this semantic view."""
+        from superset import security_manager
+        from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+        from superset.exceptions import SupersetSecurityException
+
+        security_manager.raise_for_unsupported_guest_rls(self)
+
+        if security_manager.can_access_all_datasources():
+            return
+
+        if self.perm and security_manager.can_access("datasource_access", self.perm):
+            return
+
+        layer_perm = self.semantic_layer.perm if self.semantic_layer else ""
+        if layer_perm and security_manager.can_access("datasource_access", layer_perm):
+            return
+
+        raise SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message=str(_("You don't have access to this semantic view.")),
+                level=ErrorLevel.ERROR,
+            )
+        )
+
+    @property
+    def query_language(self) -> str | None:
+        return None
+
+    def _compat_selection(
+        self,
+        selected_metrics: list[str],
+        selected_dimensions: list[str],
+    ) -> tuple[set[Metric], set[Dimension]]:
+        """Resolve both compatibility projections through one selection policy."""
+        metric_map: dict[str, Metric] = {
+            metric.name: metric for metric in self._provider_metrics()
+        }
+        dim_map: dict[str, Dimension] = resolve_dimensions(
+            self._provider_dimensions(), usage=DimensionUsage.COMPATIBILITY
+        )
+        return (
+            {metric_map[name] for name in selected_metrics if name in metric_map},
+            {dim_map[name] for name in selected_dimensions if name in dim_map},
+        )
+
+    def get_compatible_metrics(
+        self,
+        selected_metrics: list[str],
+        selected_dimensions: list[str],
+    ) -> list[str]:
+        """
+        Return metric names compatible with the current selection.
+
+        Translates string names to semantic-layer objects, delegates to the
+        view implementation, and translates the result back to names.
+        """
+        sel_metrics: set[Metric]
+        sel_dims: set[Dimension]
+        sel_metrics, sel_dims = self._compat_selection(
+            selected_metrics, selected_dimensions
+        )
+        compatible: set[Metric] = self.implementation.get_compatible_metrics(
+            sel_metrics, sel_dims
+        )
+        return [m.name for m in compatible]
+
+    def get_compatible_dimensions(
+        self,
+        selected_metrics: list[str],
+        selected_dimensions: list[str],
+    ) -> list[str]:
+        """
+        Return dimension names compatible with the current selection.
+
+        Translates string names to semantic-layer objects, delegates to the
+        view implementation, and translates the result back to names.
+        Collapse grain variants into sorted unique names, also bounding
+        the shared list_metrics projection.
+        """
+        sel_metrics: set[Metric]
+        sel_dims: set[Dimension]
+        sel_metrics, sel_dims = self._compat_selection(
+            selected_metrics, selected_dimensions
+        )
+        implementation: SemanticViewABC = self.implementation
+        with provider_code():
+            compatible: set[Dimension] = implementation.get_compatible_dimensions(
+                sel_metrics, sel_dims
+            )
+        return sorted({d.name for d in compatible})
+
+
+sa.event.listen(SemanticLayer, "after_insert", SemanticLayer.after_insert)
+sa.event.listen(SemanticLayer, "before_update", SemanticLayer.before_update)
+sa.event.listen(SemanticLayer, "before_delete", SemanticLayer.before_delete)
+sa.event.listen(SemanticLayer, "after_delete", SemanticLayer.after_delete)
+
+sa.event.listen(SemanticView, "after_insert", SemanticView.after_insert)
+sa.event.listen(SemanticView, "before_update", SemanticView.before_update)
+sa.event.listen(SemanticView, "after_delete", SemanticView.after_delete)
