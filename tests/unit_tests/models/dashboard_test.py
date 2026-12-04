@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from datetime import datetime
 from typing import Any
 from unittest.mock import Mock, patch, PropertyMock
 
@@ -928,3 +929,33 @@ def test_copy_dashboard_rebinds_subjects_in_isolated_session(
     cloned_dashboard = added_objects[0]
     assert cloned_dashboard.editors == [rebound_subject]
     assert cloned_dashboard.viewers == [rebound_subject]
+
+
+def test_update_thumbnail_skips_trashed_dashboard(app_context: None) -> None:
+    """A dashboard in the trash queues no thumbnail job.
+
+    The thumbnail task loads the dashboard through the soft-delete filter and
+    finds nothing, so a job queued for a trashed dashboard can only fail.
+    """
+    dash = Dashboard()
+    dash.id = 1
+    dash.deleted_at = datetime(2026, 1, 1)
+
+    with patch("superset.models.dashboard.cache_dashboard_thumbnail") as task:
+        dash.update_thumbnail()
+
+    task.delay.assert_not_called()
+
+
+def test_update_thumbnail_queues_active_dashboard(app_context: None) -> None:
+    """An active dashboard still queues its thumbnail job."""
+    dash = Dashboard()
+    dash.id = 1
+
+    with (
+        patch("superset.models.dashboard.cache_dashboard_thumbnail") as task,
+        patch("superset.models.dashboard.get_current_user", return_value="admin"),
+    ):
+        dash.update_thumbnail()
+
+    task.delay.assert_called_once_with(current_user="admin", dashboard_id=1, force=True)
