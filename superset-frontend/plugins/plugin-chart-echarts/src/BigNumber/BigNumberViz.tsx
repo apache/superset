@@ -19,20 +19,54 @@
 import { useState, useEffect, useRef, MouseEvent } from 'react';
 import { t } from '@apache-superset/core/translation';
 import {
+  DataRecordValue,
   getNumberFormatter,
   getTimeFormatter,
   SMART_DATE_VERBOSE_ID,
+  TimeFormatter,
+  ValueFormatter,
   computeMaxFontSize,
   BinaryQueryObjectFilterClause,
   DTTM_ALIAS,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import Echart from '../components/Echart';
-import { BigNumberVizProps, HeaderAlignment } from './types';
+import {
+  BigNumberVizProps,
+  HeaderAlignment,
+  SecondaryMetricDisplay,
+} from './types';
 import { PROPORTION } from './constants';
 import { EventHandlers } from '../types';
 
 const defaultNumberFormatter = getNumberFormatter();
+const DEFAULT_METRIC_SEPARATOR = '/';
+
+const isRatioNoData = (
+  bigNumber: DataRecordValue | undefined,
+  secondaryMetric?: SecondaryMetricDisplay,
+): boolean =>
+  secondaryMetric !== undefined &&
+  (bigNumber === null || bigNumber === undefined) &&
+  (secondaryMetric.value === null || secondaryMetric.value === undefined);
+
+const formatBigNumberValue = (
+  value: DataRecordValue | undefined,
+  formatter: ValueFormatter | TimeFormatter,
+  emptyLabel: string,
+): string => {
+  if (value === null || value === undefined) {
+    return emptyLabel;
+  }
+  if (typeof value === 'number') {
+    return formatter(value);
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  const numValue = Number(value);
+  return Number.isNaN(numValue) ? String(value) : formatter(numValue);
+};
 
 const ALIGN_ITEMS: Record<HeaderAlignment, string> = {
   left: 'flex-start',
@@ -117,10 +151,12 @@ function BigNumberVis({
   };
 
   const renderMetricName = (maxHeight: number) => {
-    const { metricName, width } = props;
+    const { metricName, secondaryMetric, width } = props;
     if (!showMetricName || !metricName) return null;
 
-    const text = metricName;
+    const text = secondaryMetric?.label
+      ? `${metricName}${DEFAULT_METRIC_SEPARATOR}${secondaryMetric.label}`
+      : metricName;
 
     const container = createTemporaryContainer();
     document.body.append(container);
@@ -188,21 +224,20 @@ function BigNumberVis({
   };
 
   const renderHeader = (maxHeight: number) => {
-    const { bigNumber, width, colorThresholdFormatters, onContextMenu } = props;
-    // Format bigNumber based on its type: null/undefined -> "No data", number -> format, else -> string
+    const {
+      bigNumber,
+      secondaryMetric,
+      width,
+      colorThresholdFormatters,
+      onContextMenu,
+    } = props;
     let text: string;
-    if (bigNumber === null || bigNumber === undefined) {
-      text = t('No data');
-    } else if (typeof bigNumber === 'number') {
-      text = headerFormatter(bigNumber);
-    } else if (typeof bigNumber === 'string') {
-      text = bigNumber;
+    if (secondaryMetric) {
+      text = isRatioNoData(bigNumber, secondaryMetric)
+        ? t('No data')
+        : `${formatBigNumberValue(bigNumber, headerFormatter, t('N/A'))}${DEFAULT_METRIC_SEPARATOR}${formatBigNumberValue(secondaryMetric.value, secondaryMetric.formatter, t('N/A'))}`;
     } else {
-      // For boolean/Date values, convert to number if possible, else show as string
-      const numValue = Number(bigNumber);
-      text = Number.isNaN(numValue)
-        ? String(bigNumber)
-        : headerFormatter(numValue);
+      text = formatBigNumberValue(bigNumber, headerFormatter, t('No data'));
     }
 
     const hasThresholdColorFormatter =
@@ -299,7 +334,8 @@ function BigNumberVis({
   };
 
   const renderSubtitle = (maxHeight: number) => {
-    const { subtitle, width, bigNumber, bigNumberFallback } = props;
+    const { subtitle, width, bigNumber, secondaryMetric, bigNumberFallback } =
+      props;
     let fontSize = 0;
 
     const NO_DATA_OR_HASNT_LANDED = t(
@@ -309,8 +345,12 @@ function BigNumberVis({
       'Try applying different filters or ensuring your datasource has data',
     );
 
+    const isNoData = secondaryMetric
+      ? isRatioNoData(bigNumber, secondaryMetric)
+      : bigNumber === null;
+
     let text = subtitle;
-    if (bigNumber === null) {
+    if (isNoData) {
       text =
         subtitle || (bigNumberFallback ? NO_DATA : NO_DATA_OR_HASNT_LANDED);
     }
