@@ -964,6 +964,29 @@ export function exploreJSON(
       }
     }
 
+    // Both requests of a multi-dataset chart share one signal that follows the
+    // chart's controller and is also aborted when either request fails, so a
+    // failed run does not leave its sibling (or the sibling's async tasks)
+    // running for a result that will be discarded. Promise.all reports the
+    // first failure, so the sibling's resulting AbortError is never surfaced.
+    const pairController = new AbortController();
+    const abortPair = () => pairController.abort();
+    const pairRequestParams: RequestParams = {
+      ...requestParams,
+      signal: pairController.signal,
+    };
+    const abortPairAndRethrow = (error: unknown): never => {
+      abortPair();
+      throw error;
+    };
+    if (multiDatasetRequests) {
+      if (controller.signal.aborted) {
+        abortPair();
+      } else {
+        controller.signal.addEventListener('abort', abortPair, { once: true });
+      }
+    }
+
     const chartDataRequest: Promise<QueryData[]> = multiDatasetRequests
       ? Promise.all([
           requestChartDataResolved(
@@ -973,32 +996,36 @@ export function exploreJSON(
               resultFormat: 'json',
               resultType: 'full',
               force,
-              requestParams,
+              requestParams: pairRequestParams,
               ownState,
               clientId,
             },
-            controller.signal,
-          ),
+            pairController.signal,
+          ).catch(abortPairAndRethrow),
           requestChartDataResolved(
             {
               formData: multiDatasetRequests.requestB,
               resultFormat: 'json',
               resultType: 'full',
               force,
-              requestParams,
+              requestParams: pairRequestParams,
               ownState,
               clientId,
             },
-            controller.signal,
-          ),
-        ]).then(([responseA, responseB]) =>
-          new MixedTimeseriesResponseAdapter(
-            formData as QueryFormData,
-          ).combineResponses(
-            responseA as ChartDataResponseResult[],
-            responseB as ChartDataResponseResult[],
-          ),
-        )
+            pairController.signal,
+          ).catch(abortPairAndRethrow),
+        ])
+          .finally(() =>
+            controller.signal.removeEventListener('abort', abortPair),
+          )
+          .then(([responseA, responseB]) =>
+            new MixedTimeseriesResponseAdapter(
+              formData as QueryFormData,
+            ).combineResponses(
+              responseA as ChartDataResponseResult[],
+              responseB as ChartDataResponseResult[],
+            ),
+          )
       : requestChartDataResolved(
           {
             setDataMask,

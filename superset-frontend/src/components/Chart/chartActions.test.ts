@@ -1182,3 +1182,244 @@ test('exploreJSON preserves the legacy single request when multi-dataset mode is
     buildPayloadSpy.mockRestore();
   }
 });
+
+// Dual-request behaviour: failure, abort and async execution of the A and B
+// requests that a multi-dataset chart sends together.
+const multiDatasetResult = (
+  colnames: string[],
+  row: Record<string, unknown>,
+) => ({
+  data: [row],
+  colnames,
+  coltypes: [2, 0],
+  error: null,
+  is_cached: false,
+  rowcount: 1,
+});
+
+/** Resolves once `count` chart-data requests have reached the network layer. */
+const waitForChartDataRequests = async (count: number): Promise<void> => {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (
+      fetchMock.callHistory
+        .calls()
+        .filter(request => request.url.includes(MOCK_URL)).length >= count
+    ) {
+      return;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(resolve => {
+      setTimeout(resolve, 5);
+    });
+  }
+  throw new Error(`Expected ${count} chart data requests`);
+};
+
+const stubMultiDatasetRequests = (): void => {
+  mockedPrepareMultiDatasetRequests.mockResolvedValueOnce({
+    requestA: { ...multiDatasetFormData, _mixed_target: 'A' },
+    requestB: { ...multiDatasetFormData, _mixed_target: 'B' },
+    datasetB: {},
+  } as unknown as Awaited<ReturnType<typeof prepareMultiDatasetRequests>>);
+  buildV1ChartDataPayloadStub.mockImplementation(async ({ formData }) => ({
+    target: (formData as QueryFormData & { _mixed_target?: string })
+      ._mixed_target,
+    result_format: 'json',
+    result_type: 'full',
+  }));
+};
+
+const dispatchedTypes = (dispatchMock: jest.Mock): string[] =>
+  dispatchMock.mock.calls.map(([action]) => action?.type);
+
+test('exploreJSON aborts the sibling request and reports the error when one dataset request fails', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      stubMultiDatasetRequests();
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { target } = JSON.parse(String(options.body));
+          // B never answers on its own: only an abort can end it.
+          return target === 'A'
+            ? {
+                status: 500,
+                body: { errors: [{ message: 'Dataset A failed' }] },
+              }
+            : new Promise<never>(() => {});
+        },
+        { name: MOCK_URL },
+      );
+      const dispatchMock = jest.fn();
+
+      await runMultiDatasetExploreJSON(dispatchMock);
+
+      const requests = fetchMock.callHistory
+        .calls()
+        .filter(request => request.url.includes(MOCK_URL));
+      expect(requests).toHaveLength(2);
+      expect(requests[0].options.signal?.aborted).toBe(true);
+      expect(requests[1].options.signal?.aborted).toBe(true);
+      const types = dispatchedTypes(dispatchMock);
+      expect(types).toContain(actions.CHART_UPDATE_FAILED);
+      expect(types).not.toContain(actions.CHART_UPDATE_SUCCEEDED);
+      expect(types).not.toContain(actions.CHART_UPDATE_STOPPED);
+    },
+    { v1: true },
+  );
+});
+
+test('exploreJSON cancels both dataset requests when the chart run is stopped', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      stubMultiDatasetRequests();
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(`glob:*${MOCK_URL}*`, () => new Promise<never>(() => {}), {
+        name: MOCK_URL,
+      });
+      const dispatchMock = jest.fn();
+
+      const run = runMultiDatasetExploreJSON(dispatchMock);
+      await waitForChartDataRequests(2);
+      const started = dispatchMock.mock.calls
+        .map(([action]) => action)
+        .find(action => action?.type === actions.CHART_UPDATE_STARTED);
+      started.queryController.abort();
+      // fetch-retry retries a rejected fetch (3 retries, 1s apart) before the
+      // abort error surfaces, so the run settles after about 3s.
+      await run;
+
+      const requests = fetchMock.callHistory
+        .calls()
+        .filter(request => request.url.includes(MOCK_URL));
+      expect(requests[0].options.signal?.aborted).toBe(true);
+      expect(requests[1].options.signal?.aborted).toBe(true);
+      const types = dispatchedTypes(dispatchMock);
+      expect(types).toContain(actions.CHART_UPDATE_STOPPED);
+      expect(types).not.toContain(actions.CHART_UPDATE_FAILED);
+      expect(types).not.toContain(actions.CHART_UPDATE_SUCCEEDED);
+    },
+    { v1: true },
+  );
+});
+
+test('exploreJSON runs both dataset requests through the async task flow and combines them', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      stubMultiDatasetRequests();
+      const calls: Record<string, number> = { A: 0, B: 0 };
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { target } = JSON.parse(String(options.body));
+          calls[target] += 1;
+          // First call is the async submit (202), second the sync read-back.
+          if (calls[target] === 1) {
+            return { status: 202, body: { task_ids: [`task-${target}`] } };
+          }
+          return {
+            status: 200,
+            body: {
+              result: [
+                target === 'A'
+                  ? multiDatasetResult(['ds', 'revenue'], {
+                      ds: '2026-01-01',
+                      revenue: 10,
+                    })
+                  : multiDatasetResult(['order_date', 'spend'], {
+                      order_date: '2026-01-01',
+                      spend: 5,
+                    }),
+              ],
+            },
+          };
+        },
+        { name: MOCK_URL },
+      );
+      (
+        global as unknown as { featureFlags: Record<string, boolean> }
+      ).featureFlags = { [FeatureFlag.GlobalAsyncQueries]: true };
+      const dispatchMock = jest.fn();
+
+      await runMultiDatasetExploreJSON(dispatchMock);
+
+      // One task chain per dataset, both awaited under the shared pair signal.
+      expect(calls).toEqual({ A: 2, B: 2 });
+      expect(waitForAsyncDataStub).toHaveBeenCalledTimes(2);
+      const jobs = waitForAsyncDataStub.mock.calls.map(([job]) => job);
+      expect(jobs).toEqual([
+        { task_ids: ['task-A'] },
+        { task_ids: ['task-B'] },
+      ]);
+      expect(waitForAsyncDataStub.mock.calls[0][2]).toBe(
+        waitForAsyncDataStub.mock.calls[1][2],
+      );
+      const success = dispatchMock.mock.calls
+        .map(([action]) => action)
+        .find(action => action?.type === actions.CHART_UPDATE_SUCCEEDED);
+      expect(success).toBeDefined();
+      expect(success.queriesResponse[0].data).toEqual([
+        { ds: '2026-01-01', revenue: 10 },
+      ]);
+      expect(success.queriesResponse[1].data).toEqual([
+        { ds: '2026-01-01', spend: 5 },
+      ]);
+    },
+    { v1: true },
+  );
+});
+
+test('exploreJSON aborts the other async task chain when one fails', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      stubMultiDatasetRequests();
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { target } = JSON.parse(String(options.body));
+          return { status: 202, body: { task_ids: [`task-${target}`] } };
+        },
+        { name: MOCK_URL },
+      );
+      (
+        global as unknown as { featureFlags: Record<string, boolean> }
+      ).featureFlags = { [FeatureFlag.GlobalAsyncQueries]: true };
+      let waitSignal: AbortSignal | undefined;
+      waitForAsyncDataStub.mockImplementation(
+        (job: unknown, _refetch: unknown, signal?: AbortSignal) => {
+          waitSignal = signal;
+          const { task_ids: taskIds } = job as asyncEvent.AsyncJob;
+          return taskIds[0] === 'task-A'
+            ? Promise.reject({ error: 'Task A failed', errors: [] })
+            : new Promise<never>((_resolve, reject) => {
+                signal?.addEventListener('abort', () =>
+                  reject(
+                    Object.assign(new Error('aborted'), { name: 'AbortError' }),
+                  ),
+                );
+              });
+        },
+      );
+      const dispatchMock = jest.fn();
+
+      await runMultiDatasetExploreJSON(dispatchMock);
+
+      expect(waitSignal?.aborted).toBe(true);
+      const failure = dispatchMock.mock.calls
+        .map(([action]) => action)
+        .find(action => action?.type === actions.CHART_UPDATE_FAILED);
+      expect(failure.queriesResponse[0].error).toBe('Task A failed');
+      expect(dispatchedTypes(dispatchMock)).not.toContain(
+        actions.CHART_UPDATE_STOPPED,
+      );
+    },
+    { v1: true },
+  );
+});
