@@ -22,7 +22,7 @@ import enum
 import logging
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from string import ascii_lowercase, ascii_uppercase
@@ -32,6 +32,7 @@ import sqlglot
 from flask import current_app, has_app_context
 from jinja2 import nodes, Template
 from sqlglot import exp
+from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.dialect import (
     Dialect,
     Dialects,
@@ -71,6 +72,73 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+class _BigQueryScriptTokenizer(BigQuery.Tokenizer):
+    """Expose scripting bodies instead of swallowing them as command strings."""
+
+    COMMANDS: set[TokenType] = set()
+
+    def statement_heads(  # noqa: C901
+        self, sql: str, at_statement_start: bool = True
+    ) -> Iterator[Token]:
+        """Yield possible statement heads, not CASE-expression branch values.
+
+        This is a mutation hint for opaque bodies, not proof that SQL is safe
+        to replay. Export safety must still reject bodies without a full AST.
+        CASE at a statement boundary has statement lists in its branches;
+        elsewhere it is an expression, including in control-flow predicates.
+        """
+        tokens = self.tokenize(sql)
+        expression_cases: list[bool] = []
+        expression_depth = 0
+        skip_next = False
+        for index, token in enumerate(tokens):
+            word = token.text.upper()
+            if skip_next:
+                skip_next = False
+                continue
+            if (
+                at_statement_start
+                and index + 1 < len(tokens)
+                and tokens[index + 1].token_type == TokenType.COLON
+            ):
+                # Labels prefix blocks/loops; they are not statements themselves.
+                skip_next = True
+                continue
+            if token.token_type in {TokenType.STRING, TokenType.IDENTIFIER} or (
+                index > 0 and tokens[index - 1].token_type == TokenType.DOT
+            ):
+                at_statement_start = False
+                continue
+            if word == "END":
+                suffix = tokens[index + 1] if index + 1 < len(tokens) else None
+                skip_next = bool(
+                    suffix
+                    and suffix.token_type
+                    not in {TokenType.STRING, TokenType.IDENTIFIER}
+                    and suffix.text.upper()
+                    in {"IF", "LOOP", "WHILE", "REPEAT", "FOR", "CASE"}
+                )
+                if expression_cases and (
+                    not skip_next or (suffix and suffix.text.upper() == "CASE")
+                ):
+                    expression_depth -= expression_cases.pop()
+                at_statement_start = False
+            elif word == "CASE":
+                expression_cases.append(not at_statement_start)
+                expression_depth += not at_statement_start
+                at_statement_start = False
+            elif token.token_type == TokenType.SEMICOLON:
+                at_statement_start = True
+            elif expression_depth == 0 and word in {"THEN", "ELSE", "DO"}:
+                at_statement_start = True
+            elif at_statement_start and word in {"BEGIN", "LOOP", "REPEAT"}:
+                continue
+            else:
+                if at_statement_start:
+                    yield token
+                at_statement_start = False
 
 
 def _check_script_length(script: str, engine: str | None) -> None:
@@ -772,7 +840,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -2197,7 +2265,67 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except SupersetParseError:
             return True
 
-    def is_mutating(self) -> bool:
+    # Control-flow commands can carry an unparsed body that hides writes.
+    # Keep this separate from mutation detection: an opaque read-only block
+    # is not a detected mutation, but still cannot safely be rerun for export.
+    _SCRIPTING_COMMAND_NAMES: frozenset[str] = frozenset(
+        {
+            "BEGIN",
+            "IF",
+            "ELSEIF",
+            "ELSE",
+            "WHILE",
+            "LOOP",
+            "REPEAT",
+            "FOR",
+            "EXCEPTION",
+        }
+    )
+
+    def has_opaque_scripting_body(self) -> bool:
+        """Check for control-flow bodies the AST cannot fully represent."""
+        return any(
+            command.name.upper() in self._SCRIPTING_COMMAND_NAMES
+            for command in self._parsed.find_all(exp.Command)
+        )
+
+    def _has_mutating_bigquery_script_body(self) -> bool:
+        """Inspect opaque control-flow bodies without mistaking quoted text for SQL."""
+        if self._dialect != Dialects.BIGQUERY:
+            return False
+        for command in self._parsed.find_all(exp.Command):
+            if command.name.upper() not in self._SCRIPTING_COMMAND_NAMES:
+                continue
+            body = command.expression
+            text = body.name if isinstance(body, exp.Literal) else str(body or "")
+            if self._bigquery_body_has_mutation(
+                text,
+                at_statement_start=command.name.upper()
+                not in {"IF", "ELSEIF", "WHILE", "FOR"},
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _bigquery_body_has_mutation(
+        cls, sql: str, at_statement_start: bool = True
+    ) -> bool:
+        """Detect write heads without interpreting branch expressions as SQL."""
+        mutating_names = cls._MUTATING_COMMAND_NAMES | {
+            "INSERT",
+            "UPDATE",
+            "MERGE",
+            "TRUNCATE",
+            "COMMIT",
+        }
+        return any(
+            token.text.upper() in mutating_names
+            for token in _BigQueryScriptTokenizer().statement_heads(
+                sql, at_statement_start
+            )
+        )
+
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -2216,6 +2344,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # PostgreSQL and other dialects; without them an opaque exp.Command
             # check would still miss the structured-parse path.
             exp.Copy,  # COPY <table> FROM/TO (server-side file ingest)
+            exp.LoadData,  # LOAD DATA INTO/OVERWRITE ingests external files
             exp.Grant,
             exp.Revoke,
             # COMMENT ON TABLE/COLUMN/etc. writes to system catalog pg_description.
@@ -2248,10 +2377,34 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # nodes on SQLite, so the exp.Command fallback never sees them.
             exp.Attach,
             exp.Detach,
+            # `LOAD DATA ... INTO TABLE` (Hive/Spark) writes rows into a table
+            # from a file. Structured as its own node, so the exp.Command
+            # fallback below never sees it.
+            exp.LoadData,
         )
 
         if self._parsed.find(*mutating_nodes):
             return True
+
+        if self._has_mutating_bigquery_script_body():
+            return True
+        # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
+        # scripts written by `EXPORT DATABASE`, writing those tables into the
+        # current database. `PRAGMA copy_database(src, dst)` likewise copies the
+        # tables and data of one attached database into another. sqlglot models
+        # both as an `exp.Pragma` wrapping a function-call body (`exp.Anonymous`)
+        # rather than a structured write node, so they are matched by name here.
+        # The name is what matters, not the node type: argument-taking read-only
+        # pragmas such as `table_info('t')` parse to the same `exp.Anonymous`
+        # shape and must be left untouched, while bare read-only pragmas such as
+        # `database_list` parse their body as an `exp.Column` instead.
+        if isinstance(self._parsed, exp.Pragma):
+            pragma_body = self._parsed.this
+            if isinstance(pragma_body, exp.Anonymous) and pragma_body.name.upper() in {
+                "IMPORT_DATABASE",
+                "COPY_DATABASE",
+            }:
+                return True
 
         # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an
         # `into` arg (Postgres-style CTAS variant). It creates a new table and
@@ -3470,7 +3623,7 @@ class KustoKQLStatement(BaseSQLStatement[str]):
         """
         return not self._parsed.startswith(".")
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -3625,6 +3778,13 @@ class SQLScript:
         statement_class = self.special_engines.get(engine, SQLStatement)
         self.engine = engine
         self.statements = statement_class.split_script(script, engine)
+        # BigQuery's AST can silently omit ELSE branches and trailing writes.
+        # Preserve the source for mutation hints, never for proving replay safe.
+        self._opaque_bigquery_source = (
+            script
+            if engine == "bigquery" and self.has_opaque_scripting_body()
+            else None
+        )
 
     def format(self, comments: bool = True) -> str:
         """
@@ -3666,6 +3826,14 @@ class SQLScript:
                 return True
         return False
 
+    def has_opaque_scripting_body(self) -> bool:
+        """Check for opaque SQL control flow, excluding metadata and KQL reads."""
+        return any(
+            isinstance(statement, SQLStatement)
+            and statement.has_opaque_scripting_body()
+            for statement in self.statements
+        )
+
     def get_settings(self) -> dict[str, str | bool]:
         """
         Return the settings for the SQL script.
@@ -3687,7 +3855,10 @@ class SQLScript:
 
         :return: True if the script contains mutating statements
         """
-        return any(statement.is_mutating() for statement in self.statements)
+        return any(statement.is_mutating() for statement in self.statements) or bool(
+            self._opaque_bigquery_source
+            and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
+        )
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """
@@ -3910,6 +4081,11 @@ def _find_table_sources(
     if isinstance(statement, exp.Describe):
         # A `DESCRIBE` query has no sources in sqlglot, so we need to explicitly
         # query for all tables.
+        return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.LoadData):
+        # `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its
+        # target table but builds no SELECT scope for scope traversal to walk,
+        # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
