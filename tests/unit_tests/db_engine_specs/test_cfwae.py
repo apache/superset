@@ -20,7 +20,7 @@ from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import column, select
+from sqlalchemy import column, create_engine, select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.constants import PASSWORD_MASK, TimeGrain
@@ -68,11 +68,30 @@ def test_existing_dataset_count_metric() -> None:
 def test_metric_labels_are_valid_wae_aliases() -> None:
     """Chart display names can contain spaces, punctuation, or non-ASCII text."""
     compatible = CloudflareWorkersAnalyticsEngineSpec.make_label_compatible
-    assert compatible("requests-per_hour") == "requests-per_hour"
-    labels = ["Estimated requests", "Estimated_requests", "SUM(double1)", "Durée"]
+    assert compatible("requests_per_hour") == "requests_per_hour"
+    labels = [
+        "Revenue",
+        "2xx",
+        "requests-per_hour",
+        "select",
+        "Estimated requests",
+        "SUM(double1)",
+        "Durée",
+    ]
     aliases = [compatible(label) for label in labels]
-    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", alias) for alias in aliases)
+    assert all(re.fullmatch(r"[a-z_][a-z0-9_]*", alias) for alias in aliases)
+    assert all(alias != label for alias, label in zip(aliases, labels, strict=True))
     assert len(set(aliases)) == len(labels)
+
+
+def test_metric_labels_compile_unquoted() -> None:
+    """Use aliases the WAE dialect emits without identifier quotes."""
+    pytest.importorskip("sqlalchemy_cf_analytics_engine")
+    dialect = create_engine("cfwae://").dialect
+    for label in ("requests_per_hour", "Revenue", "2xx", "requests-per_hour", "select"):
+        alias = CloudflareWorkersAnalyticsEngineSpec.make_label_compatible(label)
+        sql = select(column("double1").label(alias)).compile(dialect=dialect)
+        assert str(sql) == f"SELECT double1 AS {alias}"
 
 
 def test_sql_lab_limit_before_format_json() -> None:
