@@ -91,7 +91,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-         docker load --input docker-image.tar.zst
+          docker load --input docker-image.tar.zst
 
       - name: npm run test with coverage
         run: |
@@ -172,7 +172,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-         docker load --input docker-image.tar.zst
+          docker load --input docker-image.tar.zst
 
       - name: Validate dependency tree
         run: |
@@ -247,7 +247,7 @@ jobs:
       - name: Load Docker Image
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
         run: |
-         docker load --input docker-image.tar.zst
+          docker load --input docker-image.tar.zst
       - name: Build Storybook
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
         run: |
@@ -308,7 +308,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-         docker load --input docker-image.tar.zst
+          docker load --input docker-image.tar.zst
 
       # webpack's persistent filesystem cache (superset-frontend/webpack.config.js)
       # turns a warm production build into ~20s instead of several minutes,
