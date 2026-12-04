@@ -18,8 +18,15 @@ name: "Wiki Labeler"
 # - a status-only pass for a label added or removed on a commit this
 #   workflow already labeled, which only recomputes the hold status. Running
 #   the labelers there would put back a `hold:audit-*` label a reviewer just
-#   removed. Only this workflow can write the status, so the event name the
-#   PR's copy of the trigger reports cannot skip the labeling on its own.
+#   removed.
+# "Already labeled" means the commit's latest `check-hold-label` status
+# starts with "Wiki labels applied", which only the hold step writes, and
+# only after the wiki path labels were applied on that commit (or, in a
+# status-only pass, after an earlier pass did). Every other status this
+# workflow writes (pending, a failed PR lookup, a failed labeling pass, the
+# backfill) leaves that prefix out, so the next event on the commit gets a
+# full pass. The event name in the trigger's run name only picks between
+# the two once that marker is there.
 
 on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for a writable
   # token on fork PRs; this never checks out or runs PR code, reads the PR
@@ -30,14 +37,17 @@ on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for a writable
     types: [completed]
   issues:
     types: [opened]
-  # Sets the hold status on every open PR from the labels already on it,
-  # for rollout or after an outage. Wiki path labels land on each PR's next
-  # push.
+  # Sets the hold status on open PRs that have none yet, from the labels
+  # already on them, for rollout or after an outage. The wiki path labels
+  # are applied by each PR's next event, which gets a full pass.
   workflow_dispatch:
 
-# Runs for one commit queue rather than cancel each other, so a status-only
-# pass never cuts short a labeling pass, and each run reads the labels after
-# the one before it finished.
+# Runs for one commit never overlap and never cut each other short, so a
+# status-only pass can't cancel a labeling pass that is running. GitHub keeps
+# at most one pending run per group, though: a newer run cancels an older
+# pending one. Holds stay right, because each run picks its pass and reads
+# the labels when it starts, but review requests from a replaced
+# `ready_for_review` pass wait for the next full pass.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.event.issue.number || github.run_id }}
   cancel-in-progress: false
@@ -74,21 +84,25 @@ jobs:
             return;
           }
           const [, action, number] = match;
-          let pr;
-          try {
-            ({ data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) }));
-          } catch (error) {
-            // Fail closed: a commit whose PR could not be checked must not
-            // keep an earlier green status.
+          // Fail closed: a commit whose PR could not be checked must not
+          // keep an earlier green status. The description leaves out the
+          // "Wiki labels applied" marker, so the next event gets a full pass.
+          const failClosed = async (description, error) => {
             await github.rest.repos.createCommitStatus({
               ...context.repo,
               sha: run.head_sha,
               state: 'failure',
               context: 'check-hold-label',
-              description: 'Could not look up the pull request; re-run the Wiki Labeler',
+              description,
               target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
             });
-            core.setFailed(`Could not look up PR #${number}: ${error.message}`);
+            core.setFailed(`PR #${number}: ${error.message}`);
+          };
+          let pr;
+          try {
+            ({ data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) }));
+          } catch (error) {
+            await failClosed('Not evaluated: could not look up the pull request; re-run the Wiki Labeler', error);
             return;
           }
           if (pr.state !== 'open' || pr.head.sha !== run.head_sha) {
@@ -97,31 +111,40 @@ jobs:
           }
 
           // A label event on a commit this workflow already labeled only
-          // needs the status recomputed. "Labeled" means the last status
-          // it wrote is final and did not report a failed labeling pass.
+          // needs the status recomputed. "Labeled" means the commit's latest
+          // check-hold-label status carries the marker that only the hold
+          // step writes after a labeling pass.
           let mode = 'full';
           if (['labeled', 'unlabeled'].includes(action)) {
-            const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({
-              ...context.repo,
-              ref: pr.head.sha,
-              per_page: 100,
-            });
-            const last = statuses.find(status => status.context === 'check-hold-label');
-            const labeled = last
-              && ['success', 'failure'].includes(last.state)
-              && !last.description?.startsWith('Not evaluated:');
-            if (labeled) mode = 'status';
+            try {
+              const { data: combined } = await github.rest.repos.getCombinedStatusForRef({
+                ...context.repo,
+                ref: pr.head.sha,
+                per_page: 100,
+              });
+              const last = combined.statuses.find(status => status.context === 'check-hold-label');
+              const labeled = last
+                && ['success', 'failure'].includes(last.state)
+                && last.description?.startsWith('Wiki labels applied');
+              if (labeled) mode = 'status';
+            } catch (error) {
+              await failClosed('Not evaluated: could not read the hold status; re-run the Wiki Labeler', error);
+              return;
+            }
           }
           core.info(`PR #${pr.number}, ${action} on ${pr.head.sha}: ${mode} pass`);
           core.setOutput('number', String(pr.number));
           core.setOutput('sha', pr.head.sha);
           core.setOutput('mode', mode);
 
+    # Both passes, so a run that dies before the hold step leaves the
+    # commit blocked rather than on its earlier status.
     - name: Mark the hold check as pending
-      if: steps.pr.outputs.mode == 'full'
+      if: steps.pr.outputs.number
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        MODE: ${{ steps.pr.outputs.mode }}
       with:
         script: |
           await github.rest.repos.createCommitStatus({
@@ -129,7 +152,7 @@ jobs:
             sha: process.env.HEAD_SHA,
             state: 'pending',
             context: 'check-hold-label',
-            description: 'Applying the wiki labels',
+            description: process.env.MODE === 'full' ? 'Applying the wiki labels' : 'Rechecking the hold labels',
             target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
           });
 
@@ -146,9 +169,11 @@ jobs:
 
     # https://github.com/apache/superset/wiki/Label-Rosters
     # Runs on every full pass rather than only on `opened`, so a roster
-    # label still lands when the opening event's run was skipped.
+    # label still lands when the opening event's run was skipped. Roster
+    # labels never gate a merge, so a failure here only warns.
     - name: Label if the author is on a wiki roster
       if: github.event_name == 'issues' || steps.pr.outputs.mode == 'full'
+      continue-on-error: true
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -226,42 +251,7 @@ jobs:
         script: |
           const sha = process.env.HEAD_SHA;
           const number = Number(process.env.PR_NUMBER);
-          // The labeler read the PR's files at whatever head it had then.
-          // If the head moved, the run for the new commit sets its status.
-          const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
-          if (pr.head.sha !== sha) {
-            core.notice(`PR #${number} moved past ${sha} while labeling; leaving its status to the newer run.`);
-            return;
-          }
-          // Statuses belong to a commit, not a PR, so a commit that heads
-          // more than one open PR is held if any of them is.
-          const { data: sharing } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
-            ...context.repo,
-            commit_sha: sha,
-          });
-          const others = sharing.filter(other =>
-            other.number !== number && other.state === 'open' && other.head.sha === sha);
-          const held = [];
-          for (const each of [pr, ...others]) {
-            const { data: labels } = await github.rest.issues.listLabelsOnIssue({
-              ...context.repo,
-              issue_number: each.number,
-              per_page: 100,
-            });
-            for (const { name } of labels) {
-              if (name.includes('hold')) held.push(each.number === number ? name : `${name} on #${each.number}`);
-            }
-          }
-          let state = 'success';
-          let description = 'No hold label';
-          if (process.env.LABELED !== 'yes') {
-            state = 'failure';
-            description = 'Not evaluated: the wiki hold labels were not applied; re-run the Wiki Labeler';
-          } else if (held.length) {
-            state = 'failure';
-            description = `Hold label present (${held.join(', ')}), merge is blocked`;
-          }
-          await github.rest.repos.createCommitStatus({
+          const setStatus = (state, description) => github.rest.repos.createCommitStatus({
             ...context.repo,
             sha,
             state,
@@ -269,10 +259,62 @@ jobs:
             description: description.slice(0, 140),
             target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
           });
-          if (state !== 'success') core.setFailed(description);
+          try {
+            // The labeler read the PR's files at whatever head it had then.
+            // If the head moved, the run for the new commit sets its status.
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            if (pr.head.sha !== sha) {
+              core.notice(`PR #${number} moved past ${sha} while labeling; leaving its status to the newer run.`);
+              return;
+            }
+            // Statuses belong to a commit, not a PR, so a commit that heads
+            // more than one open PR is held if any of them is. Listed from
+            // the open PRs, since the commit-to-PR lookup misses fork heads.
+            const open = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const others = open.filter(other => other.number !== number && other.head.sha === sha);
+            const held = [];
+            for (const each of [pr, ...others]) {
+              const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+                ...context.repo,
+                issue_number: each.number,
+                per_page: 100,
+              });
+              for (const { name } of labels) {
+                if (name.toLowerCase().includes('hold')) {
+                  held.push(each.number === number ? name : `${name} on #${each.number}`);
+                }
+              }
+            }
+            // Only this step writes "Wiki labels applied", and only once
+            // the wiki path labels are on the commit: the "Find the pull
+            // request" step keys the status-only pass on that prefix.
+            let state = 'success';
+            let description = 'Wiki labels applied, no hold label';
+            if (process.env.LABELED !== 'yes') {
+              state = 'failure';
+              description = 'Not evaluated: the wiki hold labels were not applied; re-run the Wiki Labeler';
+            } else if (held.length) {
+              state = 'failure';
+              description = `Wiki labels applied, hold label present (${held.join(', ')}), merge is blocked`;
+            }
+            await setStatus(state, description);
+            if (state !== 'success') core.setFailed(description);
+          } catch (error) {
+            // Fail closed, without the marker, so the next event labels again.
+            await setStatus('failure', 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler');
+            core.setFailed(`Could not set the hold check: ${error.message}`);
+          }
 
-  # workflow_dispatch: set the hold status on every open PR from the labels
-  # already on it. This does not apply wiki path labels.
+  # workflow_dispatch: set the hold status on open PRs from the labels
+  # already on them. This does not apply wiki path labels, so its success
+  # leaves out the "Wiki labels applied" marker and the PR's next event gets
+  # a full pass. It never overwrites a pending or failing status, nor a
+  # success from a labeling pass, except to turn it into a failure for a
+  # hold label, so it is safe to re-run.
   backfill-hold-status:
     name: backfill-hold-status
     if: github.event_name == 'workflow_dispatch'
@@ -293,19 +335,55 @@ jobs:
           // Group by head commit, since a status belongs to the commit.
           const bySha = new Map();
           for (const pr of prs) {
-            const held = pr.labels.map(label => label.name).filter(name => name.includes('hold'));
-            bySha.set(pr.head.sha, [...(bySha.get(pr.head.sha) ?? []), ...held]);
+            bySha.set(pr.head.sha, [...(bySha.get(pr.head.sha) ?? []), pr.number]);
           }
-          for (const [sha, held] of bySha) {
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha,
-              state: held.length ? 'failure' : 'success',
-              context: 'check-hold-label',
-              description: (held.length
-                ? `Hold label present (${held.join(', ')}), merge is blocked`
-                : 'No hold label (backfilled; wiki path labels apply on the next push)').slice(0, 140),
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-            });
+          let written = 0;
+          let failed = 0;
+          for (const [sha, numbers] of bySha) {
+            try {
+              // Read the status and the labels just before writing, so a
+              // labeling run that finished meanwhile is not overwritten.
+              const { data: combined } = await github.rest.repos.getCombinedStatusForRef({
+                ...context.repo,
+                ref: sha,
+                per_page: 100,
+              });
+              const current = combined.statuses.find(status => status.context === 'check-hold-label');
+              const held = [];
+              for (const number of numbers) {
+                const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+                  ...context.repo,
+                  issue_number: number,
+                  per_page: 100,
+                });
+                for (const { name } of labels) {
+                  if (name.toLowerCase().includes('hold')) held.push(numbers.length > 1 ? `${name} on #${number}` : name);
+                }
+              }
+              let state;
+              let description;
+              if (held.length && current?.state !== 'failure' && current?.state !== 'pending') {
+                state = 'failure';
+                description = `Hold label present (${held.join(', ')}), merge is blocked`;
+              } else if (!held.length && !current) {
+                state = 'success';
+                description = 'No hold label (backfilled; the next PR event applies the wiki path labels)';
+              } else {
+                continue;
+              }
+              await github.rest.repos.createCommitStatus({
+                ...context.repo,
+                sha,
+                state,
+                context: 'check-hold-label',
+                description: description.slice(0, 140),
+                target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              });
+              written += 1;
+            } catch (error) {
+              failed += 1;
+              core.warning(`Could not backfill check-hold-label on ${sha} (#${numbers.join(', #')}): ${error.message}`);
+            }
           }
-          core.info(`Set check-hold-label on ${bySha.size} commit(s) across ${prs.length} open PR(s).`);
+          core.info(`Set check-hold-label on ${written} of ${bySha.size} commit(s) across ${prs.length} open PR(s).`);
+          if (failed) core.setFailed(`${failed} commit(s) could not be backfilled; re-run to retry them.`);
