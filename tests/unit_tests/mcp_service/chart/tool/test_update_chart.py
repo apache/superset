@@ -58,6 +58,7 @@ from superset.mcp_service.chart.tool.update_chart import (
 )
 from superset.utils import json
 from superset.utils.core import DatasourceType
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 # The __init__.py re-exports the update_chart *function*, so a plain
 # `from ... import update_chart` gives the function, not the module.
@@ -1024,7 +1025,7 @@ def mcp_server():
 def mock_auth():
     """Mock authentication for all tests."""
     with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
@@ -1275,6 +1276,25 @@ class TestBuildUpdatePayload:
             assert form_data["y_axis_format"] == ",.2f"
             assert form_data["metrics"][0]["column"] == {"column_name": "revenue"}
             assert form_data["metrics_b"][0]["column"] == {"column_name": "profit"}
+
+    def test_add_columns_rejected_for_non_table_chart(self):
+        """add_columns on a non-table chart points the caller at config."""
+        request = UpdateChartRequest(
+            identifier=1, add_columns=[ColumnRef(name="region")]
+        )
+        chart = Mock()
+        chart.slice_name = "Existing"
+        chart.params = json.dumps({"viz_type": "pie", "metric": "count"})
+
+        result = _build_update_payload(request, chart)
+
+        assert isinstance(result, GenerateChartResponse)
+        assert result.success is False
+        assert result.error is not None
+        assert result.error.message == (
+            "'add_columns' is only supported for table charts."
+        )
+        assert "omitted settings keep their saved values" in result.error.details
 
     def test_add_columns_preserves_existing_columns_and_metrics(self):
         """An additive update does not require reconstructing the table."""
