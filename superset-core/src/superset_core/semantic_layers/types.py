@@ -69,7 +69,7 @@ class Grain:
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
-        representation: The grain identity, an ISO 8601 duration today
+        representation: The grain identity, an ISO 8601 duration
             (e.g., "PT1S", "P1D", "P1M")
     """
 

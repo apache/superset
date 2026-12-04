@@ -249,7 +249,7 @@ async def test_obsolete_configuration_has_actionable_mcp_error(tool_name: str) -
         data: dict[str, object] = json.loads(result.content[0].text)
     assert data["success"] is False
     assert data["error_type"] == "SemanticViewConfigurationError"
-    assert "re-select" in str(data["error"])
+    assert "Re-select fields" in str(data["error"])
 
 
 @pytest.mark.usefixtures("semantic_layers_enabled")

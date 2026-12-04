@@ -3674,8 +3674,8 @@ def test_post_semantic_view_provider_validation(
 ) -> None:
     """Keep lookup and duplicate errors distinct without exposing provider secrets."""
     layer: MagicMock = MagicMock()
-    layer.implementation.prepare_view_configuration.side_effect = (
-        lambda name, config: config
+    layer.implementation.prepare_view_configuration.side_effect = lambda name, config: (
+        config
     )
     layer.implementation.get_semantic_view.return_value = lookup_result
     layer.implementation.get_semantic_view.side_effect = lookup_error
@@ -3796,5 +3796,6 @@ def test_old_view_configuration_returns_actionable_structure_error(
     response: TestResponse = client.get("/api/v1/semantic_view/1/structure")
     assert response.status_code == 422
     assert response.json["error_type"] == "SemanticViewConfigurationError"
-    assert "re-select" in response.json["message"]
-    assert "re-add" in response.json["message"]
+    assert "Re-select fields" in response.json["message"]
+    assert "owner" in response.json["message"]
+    assert "re-add" not in response.json["message"]

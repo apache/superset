@@ -964,8 +964,9 @@ async def test_list_metrics_configuration_failure_preserves_recovery(
     if scoped:
         assert data["success"] is False
         assert data["error_type"] == "SemanticViewConfigurationError"
-        assert "re-select" in data["error"]
-        assert "re-add" in data["error"]
+        assert "Re-select fields" in data["error"]
+        assert "owner" in data["error"]
+        assert "re-add" not in data["error"]
         assert "metrics" not in data
         warning.assert_not_awaited()
         view.raise_for_access.assert_called_once()
@@ -982,8 +983,9 @@ async def test_list_metrics_configuration_failure_preserves_recovery(
         assert warning.await_args is not None
         warning_text: str = warning.await_args.args[0]
         assert "view 5 (view_5)" in warning_text
-        assert "re-select" in warning_text
-        assert "re-add" in warning_text
+        assert "Re-select fields" in warning_text
+        assert "owner" in warning_text
+        assert "re-add" not in warning_text
         view.raise_for_access.assert_not_called()
 
 

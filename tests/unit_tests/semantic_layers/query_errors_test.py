@@ -1279,7 +1279,9 @@ def test_async_completeness_does_not_publish_success(
                 "whole days or months. Choose a time range that starts and ends on "
                 "those period boundaries, for example a calendar range such as "
                 '"previous calendar month" or "previous calendar year", or remove '
-                "the time range."
+                "the time range. A filter with <= or > on a date or time must use "
+                ">= and < on period starts instead, for example < 2024-02-01 "
+                "rather than <= 2024-01-31."
             ),
         ),
         (
@@ -1625,7 +1627,7 @@ def test_old_configuration_discovery_is_actionable_not_backend_failure() -> None
     from superset.semantic_layers.exceptions import discover_dimensions, DiscoveryTarget
 
     bind: MagicMock = MagicMock(side_effect=SemanticViewConfigurationError())
-    with pytest.raises(QueryObjectValidationError, match="re-select"):
+    with pytest.raises(QueryObjectValidationError, match="Re-select fields"):
         discover_dimensions(bind, DiscoveryTarget(view_id=7, layer_uuid=None))
 
 
@@ -1646,8 +1648,8 @@ def test_old_configuration_chart_request_returns_recovery_without_execution(
         },
     )
     assert response.status_code == 400
-    assert "re-select" in response.get_data(as_text=True)
-    assert "re-add" in response.get_data(as_text=True)
+    assert "Re-select fields" in response.get_data(as_text=True)
+    assert "re-add" not in response.get_data(as_text=True)
     date_view.get_table.assert_not_called()
 
 

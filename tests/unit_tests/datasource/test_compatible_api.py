@@ -259,7 +259,7 @@ def test_compatible_reports_recovery_and_selection_errors(
     if failure == "metadata":
         assert response.json["error_type"] == "SemanticViewConfigurationError"
         assert response.json["recovery"]["id"] == 73
-        assert "re-select" in response.json["message"]
+        assert "Re-select fields" in response.json["message"]
     else:
         assert "provider-private-detail" not in response.get_data(as_text=True)
     cache.set.assert_not_called()

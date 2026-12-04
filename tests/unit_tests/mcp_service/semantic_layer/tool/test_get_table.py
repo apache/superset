@@ -285,7 +285,9 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "days or months. Choose a time range that starts and ends on those "
             "period boundaries, for example a calendar range such as "
             '"previous calendar month" or "previous calendar year", or remove the '
-            "time range.",
+            "time range. A filter with <= or > on a date or time must use >= and "
+            "< on period starts instead, for example < 2024-02-01 rather than "
+            "<= 2024-01-31.",
         ),
         (
             QueryObjectValidationError("The selected column is invalid."),
@@ -3373,7 +3375,7 @@ async def test_old_configuration_mcp_request_returns_recovery_without_execution(
     assert result["success"] is False
     assert result["error_type"] == "SemanticViewConfigurationError"
     assert result["error_code"] == "INVALID_QUERY"
-    assert "re-select" in result["error"]
+    assert "Re-select fields" in result["error"]
     execute.assert_not_called()
 
 

@@ -103,7 +103,9 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
             "whole days or months. Choose a time range that starts and ends on "
             "those period boundaries, for example a calendar range such as "
             '"previous calendar month" or "previous calendar year", or remove '
-            "the time range."
+            "the time range. A filter with <= or > on a date or time must use "
+            ">= and < on period starts instead, for example < 2024-02-01 "
+            "rather than <= 2024-01-31."
         )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(
@@ -136,9 +138,8 @@ def configuration_recovery_message() -> str:
     """Return fixed guidance; never display provider-supplied exception text."""
     return _(
         "This semantic view configuration version or its selected fields "
-        "are no longer supported. "
-        "Re-open the view, re-select its fields, and save. If field editing "
-        "is unavailable, delete the view and re-add it."
+        "are no longer supported. Ask the semantic view's owner to open it, "
+        "click Re-select fields and save."
     )
 
 

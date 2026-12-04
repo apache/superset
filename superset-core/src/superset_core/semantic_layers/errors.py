@@ -111,6 +111,6 @@ class SemanticViewConfigurationError(ValueError):
     def __init__(self) -> None:
         super().__init__(
             "This semantic view configuration version is no longer supported. "
-            "Re-open the view, re-select its fields, and save. If field editing "
-            "is unavailable, delete the view and re-add it."
+            "Ask the semantic view's owner to open it, click Re-select fields "
+            "and save."
         )
