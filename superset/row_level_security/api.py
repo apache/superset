@@ -38,6 +38,7 @@ from superset.commands.security.update import UpdateRLSRuleCommand
 from superset.connectors.sqla.models import RowLevelSecurityFilter
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.extensions import event_logger
+from superset.row_level_security.filters import RLSAllTextFilter
 from superset.row_level_security.schemas import (
     get_delete_ids_schema,
     openapi_spec_methods_override,
@@ -137,6 +138,7 @@ class RLSRestApi(BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
     )
+    search_filters = {"name": [RLSAllTextFilter]}
     edit_columns = add_columns
 
     show_model_schema = RLSShowSchema()

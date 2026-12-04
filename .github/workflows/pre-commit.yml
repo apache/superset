@@ -166,8 +166,10 @@ jobs:
       # installing/running `pre-commit` locally exactly as documented; nothing
       # here changes that.
       - name: Install prek
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/j178/prek/releases/download/v0.4.11/prek-installer.sh | sh
+        # From PyPI via Setup Python's uv: the curl|sh release installer had no
+        # retry, and a failed fetch left this step green so the next step died
+        # with `prek: command not found`. uv retries and fails loudly here.
+        run: uv pip install --system prek==0.4.11
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
