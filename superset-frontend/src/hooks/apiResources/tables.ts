@@ -188,7 +188,12 @@ export function useTables(options: Params) {
   );
 
   const enabled = supportsSchemas
-    ? Boolean(dbId && schema && !isFetching && schemaOptionsMap.has(schema))
+    ? Boolean(
+        dbId &&
+        schema !== undefined &&
+        !isFetching &&
+        schemaOptionsMap.has(schema),
+      )
     : Boolean(dbId);
 
   const result = useTablesQuery(
