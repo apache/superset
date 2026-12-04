@@ -132,8 +132,11 @@ export default function downloadAsPdf(
       filename: `${generateFileStem(description)}.pdf`,
       image: { type: 'jpeg', quality: 1 },
       html2canvas: { scale: 2 },
-      excludeClassNames: ['header-controls', ...MAP_CONTROL_CLASS_NAMES],
-      excludeClassNames: ['header-controls', UNEXPORTABLE_CANVAS_CLASS],
+      excludeClassNames: [
+        'header-controls',
+        UNEXPORTABLE_CANVAS_CLASS,
+        ...MAP_CONTROL_CLASS_NAMES,
+      ],
     };
     return domToPdf(elementToPrint, options)
       .then(() => {
