@@ -30,6 +30,7 @@ import {
 import { HIGHLIGHT_COLOR_ARRAY, TRANSPARENT_COLOR_ARRAY } from '../../utils';
 
 interface ArcDataItem {
+  width?: number;
   sourceColor?: number[];
   targetColor?: number[];
   color?: number[];
@@ -46,6 +47,44 @@ export function getPoints(data: JsonObject[]) {
   });
 
   return points;
+}
+
+const DEFAULT_ARC_WIDTH = 3;
+const MIN_ARC_WIDTH = 1;
+const DEFAULT_MAX_ARC_WIDTH = 10;
+
+/**
+ * Width accessor for the arcs. With a width metric, each arc's value is scaled
+ * linearly between MIN_ARC_WIDTH and the Stroke Width (used as the maximum);
+ * otherwise every arc uses the fixed Stroke Width.
+ */
+export function getArcWidth(
+  formData: QueryFormData,
+  data: ArcDataItem[],
+): number | ((d: ArcDataItem) => number) {
+  const strokeWidth = Number(formData.stroke_width);
+  const widths = formData.width_metric
+    ? data
+        .map(d => d.width)
+        .filter((w): w is number => typeof w === 'number' && Number.isFinite(w))
+    : [];
+  if (!widths.length) {
+    return strokeWidth || DEFAULT_ARC_WIDTH;
+  }
+  const maxWidth = strokeWidth || DEFAULT_MAX_ARC_WIDTH;
+  const min = Math.min(...widths);
+  const range = Math.max(...widths) - min;
+  return (d: ArcDataItem) => {
+    if (typeof d.width !== 'number' || !Number.isFinite(d.width)) {
+      return MIN_ARC_WIDTH;
+    }
+    if (range === 0) {
+      return maxWidth;
+    }
+    return (
+      MIN_ARC_WIDTH + ((d.width - min) / range) * (maxWidth - MIN_ARC_WIDTH)
+    );
+  };
 }
 
 function setTooltipContent(formData: QueryFormData) {
@@ -105,7 +144,7 @@ export const getLayer: GetLayerType<ArcLayer> = function ({
       ];
     },
     id: `path-layer-${fd.slice_id}` as const,
-    getWidth: fd.stroke_width ? fd.stroke_width : 3,
+    getWidth: getArcWidth(fd, data),
     ...commonLayerProps({
       formData: fd,
       setTooltip,
@@ -153,7 +192,7 @@ export const getHighlightLayer: GetLayerType<ArcLayer> = function ({
     getSourceColor: getColor,
     getTargetColor: getColor,
     id: `path-hihglight-layer-${fd.slice_id}` as const,
-    getWidth: fd.stroke_width ? fd.stroke_width : 3,
+    getWidth: getArcWidth(fd, data),
   });
 };
 

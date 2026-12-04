@@ -16,7 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ControlPanelConfig } from '@superset-ui/chart-controls';
+import {
+  ControlPanelConfig,
+  sharedControls,
+} from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import { validateNonEmpty, legacyValidateInteger } from '@superset-ui/core';
 import timeGrainSqlaAnimationOverrides, {
@@ -155,6 +158,23 @@ const config: ControlPanelConfig = {
               default: null,
               renderTrigger: true,
               choices: formatSelectOptions([1, 2, 3, 4, 5]),
+              description: t(
+                'Width of the arcs in pixels. With a width metric, this is the maximum width (defaults to 10).',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'width_metric',
+            config: {
+              ...sharedControls.metric,
+              label: t('Width metric'),
+              description: t(
+                'Optional metric that scales each arc between 1 pixel and the stroke width. Rows are aggregated per start/end point pair.',
+              ),
+              clearable: true,
+              validators: [],
             },
           },
         ],
