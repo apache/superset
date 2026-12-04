@@ -122,6 +122,15 @@ test('getCategoricalSchemes flags the registry default scheme', () => {
   expect(defaults).toEqual(['airbnb']);
 });
 
+test('getCategoricalSchemes resolves a SUPERSET_DEFAULT default key to the aliased scheme', () => {
+  mockGetRegistry.mockReturnValue(createRegistry('SUPERSET_DEFAULT'));
+  const defaults = theme
+    .getCategoricalSchemes()
+    .filter(scheme => scheme.isDefault)
+    .map(scheme => scheme.id);
+  expect(defaults).toEqual(['airbnb']);
+});
+
 test('getCategoricalSchemes returns copies that do not mutate the registry', () => {
   const [airbnb] = theme.getCategoricalSchemes();
   airbnb.colors.push('#ffffff');
