@@ -136,6 +136,7 @@ beforeEach(() => {
         result: {
           name: 'Layer 1',
           type: 'example',
+          credential_generation: '22222222-2222-2222-2222-222222222222',
           configuration: { warehouse: 'wh0' },
         },
       },
@@ -171,6 +172,7 @@ test('posts configuration schema refresh after debounce', async () => {
       jsonPayload: {
         type: 'example',
         configuration: { warehouse: 'wh0' },
+        semantic_layer_uuid: props.semanticLayerUuid,
       },
     });
   });
@@ -183,6 +185,7 @@ test('posts configuration schema refresh after debounce', async () => {
       jsonPayload: {
         type: 'example',
         configuration: { warehouse: 'wh1' },
+        semantic_layer_uuid: props.semanticLayerUuid,
       },
     });
   });
@@ -206,6 +209,34 @@ test('cancels pending schema refresh when dependencies become unsatisfied', asyn
 
   // No additional POST should have fired; the cancelled timer must not land.
   expect(mockedPost).toHaveBeenCalledTimes(1);
+});
+
+test('Save waits for debounced schema discovery and reconciled fields', async () => {
+  mockJsonFormsChangeTriggered = true;
+  render(<SemanticLayerModal {...props} />);
+  const save = await screen.findByRole('button', { name: 'Save' });
+  await waitFor(() => expect(save).toBeEnabled());
+  let finishSchema!: (value: { json: { result: JsonSchema } }) => void;
+  mockedPost.mockReturnValueOnce(
+    new Promise(resolve => {
+      finishSchema = resolve;
+    }),
+  );
+
+  act(() => {
+    capturedOnChange!({ data: { warehouse: 'wh2' }, errors: [] });
+  });
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
+  expect(SupersetClient.put).not.toHaveBeenCalled();
+
+  act(() => jest.advanceTimersByTime(501));
+  await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(2));
+  expect(save).toBeDisabled();
+  await act(async () =>
+    finishSchema({ json: { result: { type: 'object', properties: {} } } }),
+  );
+  await waitFor(() => expect(save).toBeEnabled());
 });
 
 test.each([
@@ -440,7 +471,7 @@ test('debounces edits without interpreting provider credentials', async () => {
   );
 });
 
-test('passes masked credentials to the provider for edit schema and preserves them on Save', async () => {
+test('identifies the saved connection for edit schema and omits unchanged configuration on Save', async () => {
   const configuration = {
     ...completeCredentials,
     credentials: {
@@ -452,15 +483,21 @@ test('passes masked credentials to the provider for edit schema and preserves th
   expect(mockedPost.mock.calls[0][0].jsonPayload.configuration).toEqual(
     configuration,
   );
+  expect(mockedPost.mock.calls[0][0].jsonPayload.semantic_layer_uuid).toBe(
+    props.semanticLayerUuid,
+  );
   await act(async () => {
     capturedOnChange!({ data: configuration, errors: [] });
   });
   (SupersetClient.put as jest.Mock).mockResolvedValueOnce({ json: {} });
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
     expect(SupersetClient.put).toHaveBeenCalledWith(
       expect.objectContaining({
-        jsonPayload: { name: 'Example', configuration },
+        jsonPayload: { name: 'Example' },
       }),
     ),
   );
@@ -534,6 +571,13 @@ test.each([
     await waitFor(() => expect(capturedOnChange).not.toBeNull());
     act(() => capturedOnChange!({ data: {}, errors: [] }));
   }
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', {
+        name: mode === 'update' ? 'Save' : 'Create',
+      }),
+    ).toBeEnabled(),
+  );
   jest
     .mocked(getClientErrorObject)
     .mockImplementationOnce(
@@ -565,6 +609,9 @@ test.each([
 
 test('Save falls back when the normalized error has no message', async () => {
   await setupExampleProvider(completeCredentials);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
+  );
   (SupersetClient.put as jest.Mock).mockRejectedValueOnce(
     new Error('SECRET <root>: value_error'),
   );
@@ -580,6 +627,9 @@ test('save failure without credential fields uses neutral operation wording', as
   props.addDangerToast.mockClear();
   render(<SemanticLayerModal {...props} />);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
+  );
   (SupersetClient.put as jest.Mock).mockRejectedValueOnce(new Error('SECRET'));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
@@ -779,6 +829,100 @@ test('a successful create after Cancel refreshes with the latest list filter', a
   expect(refreshFilterB).toHaveBeenCalledTimes(1);
   expect(refreshFilterA).not.toHaveBeenCalled();
   expect(props.addSuccessToast).not.toHaveBeenCalled();
+});
+
+test('an obsolete Create completion preserves a newly connected draft', async () => {
+  mockJsonFormsChangeTriggered = true;
+  let finishCreate!: (value: { json: object }) => void;
+  let creates = 0;
+  mockedGet.mockReset().mockResolvedValue({
+    json: { result: [{ id: 'example', name: 'Example' }] },
+  });
+  mockedPost.mockReset().mockImplementation(({ endpoint }) => {
+    if (endpoint === '/api/v1/semantic_layer/') {
+      creates += 1;
+      return creates === 1
+        ? new Promise(resolve => {
+            finishCreate = resolve;
+          })
+        : Promise.resolve({ json: {} });
+    }
+    if (endpoint === '/api/v1/semantic_layer/drafts') {
+      return Promise.resolve({ json: { result: { uuid: 'draft-b' } } });
+    }
+    if (endpoint.endsWith('/actions/oauth2')) {
+      return Promise.resolve({
+        json: {
+          result: {
+            redirect_url: 'https://auth.example/authorize',
+            tab_id: 'attempt-b',
+          },
+        },
+      });
+    }
+    return Promise.resolve({
+      json: {
+        result: { type: 'object', properties: {} },
+        actions: [
+          {
+            id: 'oauth2',
+            label: 'Connect account',
+            status: 'required',
+            required: false,
+          },
+        ],
+      },
+    });
+  });
+  jest
+    .mocked(SupersetClient.put)
+    .mockResolvedValue({ json: { result: { uuid: 'draft-b' } } } as never);
+  jest.spyOn(SupersetClient, 'delete').mockResolvedValue({ json: {} } as never);
+  const popup = {
+    close: jest.fn(),
+    location: { replace: jest.fn() },
+  } as unknown as Window;
+  const open = jest.spyOn(window, 'open').mockReturnValue(popup);
+  const modalProps = {
+    ...props,
+    semanticLayerUuid: undefined,
+    onCreated: jest.fn(),
+  };
+  const { rerender } = render(<SemanticLayerModal {...modalProps} />);
+
+  const chooseType = async () => {
+    fireEvent.mouseDown(
+      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    );
+    fireEvent.click(await screen.findByText('Example'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await screen.findByRole('button', { name: 'Create' });
+    await act(async () => {
+      capturedOnChange!({ data: {}, errors: [] });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled(),
+    );
+  };
+  await chooseType();
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() => expect(creates).toBe(1));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  rerender(<SemanticLayerModal {...modalProps} show={false} />);
+  rerender(<SemanticLayerModal {...modalProps} />);
+  await chooseType();
+  fireEvent.click(screen.getByRole('button', { name: 'Connect account' }));
+  await waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+  await act(async () => finishCreate({ json: {} }));
+  expect(modalProps.onCreated).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() =>
+    expect(mockedPost).toHaveBeenCalledWith({
+      endpoint: '/api/v1/semantic_layer/',
+      jsonPayload: expect.objectContaining({ draft_uuid: 'draft-b' }),
+    }),
+  );
+  open.mockRestore();
 });
 
 test('a failed create after Cancel does not show a stale danger toast', async () => {
@@ -1227,4 +1371,183 @@ test('canceling schema loading does not leave a reopened type picker spinning', 
   expect(
     screen.queryByRole('button', { name: 'Create' }),
   ).not.toBeInTheDocument();
+});
+
+test('allows a name-only edit without OAuth but requires OAuth for configuration changes', async () => {
+  mockJsonFormsChangeTriggered = true;
+  mockedPost.mockResolvedValue({
+    json: {
+      result: { type: 'object', properties: { warehouse: { type: 'string' } } },
+      actions: [
+        {
+          id: 'oauth2',
+          label: 'Connect account',
+          status: 'required',
+          required: true,
+        },
+      ],
+    },
+  });
+  const put = jest
+    .mocked(SupersetClient.put)
+    .mockResolvedValue({ json: {} } as never);
+  render(<SemanticLayerModal {...props} />);
+  const name = await screen.findByDisplayValue('Layer 1');
+  fireEvent.change(name, { target: { value: 'Renamed layer' } });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await act(async () => {
+    capturedOnChange!({ data: { warehouse: 'changed' }, errors: [] });
+  });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await act(async () => {
+    capturedOnChange!({
+      data: { warehouse: 'wh0' },
+      errors: [{ message: 'Provider schema is unavailable' }],
+    });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith({
+      endpoint: `/api/v1/semantic_layer/${props.semanticLayerUuid}`,
+      jsonPayload: { name: 'Renamed layer' },
+    }),
+  );
+  expect(mockedPost).toHaveBeenCalledTimes(1);
+});
+
+test('starts a required semantic layer configuration action', async () => {
+  jest.spyOn(SupersetClient, 'put').mockResolvedValue({
+    json: { result: { uuid: 'private-draft' } },
+  } as never);
+  mockedPost
+    .mockResolvedValueOnce({
+      json: {
+        result: exampleSchema,
+        actions: [
+          {
+            id: 'oauth2',
+            label: 'Connect to Quiver',
+            status: 'required',
+            required: true,
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({ json: { result: { uuid: 'private-draft' } } })
+    .mockResolvedValueOnce({
+      json: {
+        result: {
+          redirect_url: 'https://auth.example.test/authorize',
+          tab_id: 'oauth-tab',
+        },
+      },
+    });
+  const popup = {
+    close: jest.fn(),
+    location: { replace: jest.fn() },
+  } as unknown as Window;
+  const open = jest.spyOn(window, 'open').mockReturnValue(popup);
+
+  render(<SemanticLayerModal {...props} />);
+
+  const connect = await screen.findByRole('button', {
+    name: 'Connect to Quiver',
+  });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.click(connect);
+
+  await waitFor(() => {
+    expect(mockedPost).toHaveBeenNthCalledWith(2, {
+      endpoint: '/api/v1/semantic_layer/drafts',
+      jsonPayload: {
+        type: 'example',
+        configuration: expect.any(Object),
+        semantic_layer_uuid: props.semanticLayerUuid,
+        base_generation: '22222222-2222-2222-2222-222222222222',
+      },
+    });
+    expect(mockedPost).toHaveBeenNthCalledWith(3, {
+      endpoint: '/api/v1/semantic_layer/drafts/private-draft/actions/oauth2',
+      jsonPayload: {},
+    });
+    expect(open).toHaveBeenCalledWith('', '_blank');
+    expect(popup.opener).toBeNull();
+    expect(popup.location.replace).toHaveBeenCalledWith(
+      'https://auth.example.test/authorize',
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  const callsBeforeCompletion = mockedPost.mock.calls.length;
+  fireEvent.focus(window);
+  expect(mockedPost).toHaveBeenCalledTimes(callsBeforeCompletion);
+  fireEvent(
+    window,
+    new StorageEvent('storage', {
+      key: 'oauth2_auth_complete',
+      newValue: JSON.stringify({ tabId: 'unrelated-flow' }),
+    }),
+  );
+  expect(mockedPost).toHaveBeenCalledTimes(callsBeforeCompletion);
+  fireEvent(
+    window,
+    new StorageEvent('storage', {
+      key: 'oauth2_auth_complete',
+      newValue: JSON.stringify({ tabId: 'oauth-tab' }),
+    }),
+  );
+  await waitFor(() =>
+    expect(mockedPost).toHaveBeenCalledTimes(callsBeforeCompletion + 1),
+  );
+  open.mockRestore();
+});
+
+test('allows another connection attempt after the popup is cancelled', async () => {
+  mockedPost
+    .mockResolvedValueOnce({
+      json: {
+        result: exampleSchema,
+        actions: [
+          {
+            id: 'oauth2',
+            label: 'Connect',
+            status: 'required',
+            required: true,
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({ json: { result: { uuid: 'private-draft' } } })
+    .mockResolvedValueOnce({
+      json: {
+        result: {
+          redirect_url: 'https://auth.example.test/authorize',
+          tab_id: 'cancelled-flow',
+        },
+      },
+    });
+  const popup = {
+    close: jest.fn(),
+    closed: false,
+    location: { replace: jest.fn() },
+  };
+  const open = jest
+    .spyOn(window, 'open')
+    .mockReturnValue(popup as unknown as Window);
+  render(<SemanticLayerModal {...props} />);
+  const connect = await screen.findByRole('button', { name: 'Connect' });
+  fireEvent.click(connect);
+  await waitFor(() =>
+    expect(popup.location.replace).toHaveBeenCalledWith(
+      'https://auth.example.test/authorize',
+    ),
+  );
+  expect(connect).toBeDisabled();
+  popup.closed = true;
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(connect).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  open.mockRestore();
 });

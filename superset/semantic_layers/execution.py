@@ -44,6 +44,7 @@ from superset_core.semantic_layers.view import SemanticView as ProviderView
 from superset import db, security_manager
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
+from superset.extensions.storage.connection import credential_bind
 from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import (
     JsonKeyValueCodec,
@@ -51,7 +52,7 @@ from superset.key_value.types import (
     SEMANTIC_INSTALL_ID_KEY,
 )
 from superset.semantic_layers.exceptions import provider_code
-from superset.semantic_layers.registry import registry
+from superset.semantic_layers.registry import registry, semantic_layer_context
 from superset.semantic_layers.transport import build_provider_transport
 from superset.utils import json
 
@@ -237,7 +238,14 @@ MethodResolution: TypeAlias = ExecutionMethod | Refused
 def resolve_method(
     layer: SemanticLayer, context: SemanticExecutionContext
 ) -> MethodResolution:
-    """Connection credentials are the sole enabled policy in this delivery."""
+    """Resolve declared personal OAuth without falling back to shared credentials."""
+    from superset.semantic_layers.oauth2_client import oauth_config
+
+    config = oauth_config(registry[layer.type], json.loads(layer.configuration))
+    if config is not None:
+        if context.is_guest or context.principal_id is None:
+            return Refused("personal_authorization_required")
+        return ExecutionMethod.PERSONAL_OAUTH2
     return ExecutionMethod.CONNECTION
 
 
@@ -292,12 +300,57 @@ def _binding_owner(layer: SemanticLayer) -> object:
     return layer.uuid or id(layer)
 
 
+def personal_authorization_epoch(layer: SemanticLayer) -> str | None:
+    """Pin a fresh, non-secret grant identity for one operation's cache and I/O."""
+    if (
+        layer.type not in registry
+        or ExecutionMethod.PERSONAL_OAUTH2
+        not in registry[layer.type].supported_execution_methods
+    ):
+        return None
+    context = current_host_execution_context()
+    if resolve_method(layer, context) is not ExecutionMethod.PERSONAL_OAUTH2:
+        return None
+    from superset.extensions.storage.secret_model import ExtensionSecret
+    from superset.semantic_layers.oauth2_client import TOKEN_KEY
+    from superset.utils.core import get_user_id
+
+    session = object_session(layer) or db.session
+    snapshots = session.info.setdefault("semantic_authorization_epochs", {})
+    key = (layer.uuid, str(layer.credential_generation), get_user_id())
+    if key not in snapshots:
+        with Session(bind=credential_bind(session, ExtensionSecret)) as reader:
+            epoch = reader.scalar(
+                select(ExtensionSecret.authorization_epoch).where(
+                    ExtensionSecret.resource == str(layer.uuid),
+                    ExtensionSecret.generation == str(layer.credential_generation),
+                    ExtensionSecret.user_fk == get_user_id(),
+                    ExtensionSecret.key == TOKEN_KEY,
+                )
+            )
+        snapshots[key] = str(epoch) if epoch is not None else "unconnected"
+    return cast(str, snapshots[key])
+
+
+def personal_cache_identity(layer: SemanticLayer) -> str | None:
+    """Partition every personal cache by the operation's authorization snapshot."""
+    epoch = personal_authorization_epoch(layer)
+    if epoch is None:
+        return None
+    context = current_host_execution_context()
+    return hashlib.sha256(
+        json.dumps(
+            [str(layer.credential_generation), context.identity_digest, epoch]
+        ).encode()
+    ).hexdigest()
+
+
 @dataclass
 class SemanticBindingMemo:
     """One session's identity-bound layers and their views, cleared with the session."""
 
     bindings: dict[
-        tuple[object, SemanticExecutionContext, ExecutionMethod],
+        tuple[object, SemanticExecutionContext, ExecutionMethod, str | None],
         tuple[ProviderLayer[Any, Any], dict[tuple[str, str], ProviderView]],
     ] = field(default_factory=dict)
 
@@ -312,33 +365,58 @@ class SemanticBindingMemo:
 
     def forget(self, layer: SemanticLayer) -> None:
         """Invalidate every identity-bound instance for this connection."""
-        key: tuple[object, SemanticExecutionContext, ExecutionMethod]
+        key: tuple[object, SemanticExecutionContext, ExecutionMethod, str | None]
         for key in list(self.bindings):
             if key[0] == _binding_owner(layer):
                 del self.bindings[key]
 
     def bind(
-        self, layer: SemanticLayer
+        self, layer: SemanticLayer, view_uuid: str | None = None
     ) -> tuple[ProviderLayer[Any, Any], dict[tuple[str, str], ProviderView]]:
         """Construct once after policy validation, including on a warm memo hit."""
         context: SemanticExecutionContext = current_host_execution_context()
         method: ExecutionMethod = check_execution_allowed(layer, context)
-        key: tuple[object, SemanticExecutionContext, ExecutionMethod] = (
+        authorization_identity = personal_cache_identity(layer)
+        key: tuple[object, SemanticExecutionContext, ExecutionMethod, str | None] = (
             _binding_owner(layer),
             context,
             method,
+            authorization_identity,
         )
         if key not in self.bindings:
             provider: type[ProviderLayer[Any, Any]] = registry[layer.type]
             configuration: dict[str, Any] = json.loads(layer.configuration)
             cache_token: str = layer.metadata_generation
-            with provider_code():
+            with (
+                provider_code(),
+                semantic_layer_context(layer.type, str(layer.uuid), view_uuid),
+            ):
+                credentials = None
+                if method is ExecutionMethod.PERSONAL_OAUTH2:
+                    from superset.semantic_layers.oauth2_client import (
+                        resolve_credentials,
+                    )
+
+                    credentials = resolve_credentials(
+                        provider,
+                        configuration,
+                        expected_epoch=personal_authorization_epoch(layer),
+                    )
+                    cache_token = (
+                        f"{cache_token}:personal:{layer.credential_generation}:"
+                        f"{context.identity_digest}:{authorization_identity}"
+                    )
                 bound: ProviderLayer[Any, Any] = provider.from_configuration(
                     configuration,
                     cache_token=cache_token,
                     context=context,
-                    credentials=None,
+                    credentials=credentials,
                     transport=build_provider_transport(),
                 )
+            setattr(  # noqa: B010 -- host marker, outside the provider SDK contract
+                bound,
+                "_superset_personal_oauth",
+                method is ExecutionMethod.PERSONAL_OAUTH2,
+            )
             self.bindings[key] = (bound, {})
         return self.bindings[key]

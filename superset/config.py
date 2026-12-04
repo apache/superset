@@ -1703,6 +1703,9 @@ EXTENSIONS_EPHEMERAL_STORAGE: CacheConfig = {
 # Extension Tier 3: Persistent State - Database storage.
 # Durable KV storage backed by a dedicated database table (`extension_storage`).
 # Survives server restarts, cache evictions, and browser clears.
+# Secrets have a separate table and limits; persistent-storage quota does not apply.
+EXTENSIONS_SECRETS_STORAGE: dict[str, Any] = {"MAX_VALUE_SIZE": 65536}
+
 EXTENSIONS_PERSISTENT_STORAGE: dict[str, Any] = {
     # Maximum storage quota per extension in bytes (default: 100 MB)
     "QUOTA_PER_EXTENSION": 100 * 1024 * 1024,

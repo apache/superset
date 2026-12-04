@@ -37,8 +37,8 @@ from superset.commands.semantic_layer.exceptions import (
 from superset.commands.semantic_layer.utils import validate_configuration
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
-from superset.exceptions import SupersetSecurityException
-from superset.semantic_layers.registry import registry
+from superset.exceptions import OAuth2RedirectError, SupersetSecurityException
+from superset.semantic_layers.registry import registry, semantic_layer_context
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 class CreateSemanticLayerCommand(BaseCommand):
     def __init__(self, data: dict[str, Any]):
         self._properties = data.copy()
+        self._draft_uuid = self._properties.pop("draft_uuid", None)
 
     @transaction(
         on_error=partial(
@@ -62,6 +63,21 @@ class CreateSemanticLayerCommand(BaseCommand):
             self._properties["configuration"] = json.dumps(
                 self._properties["configuration"]
             )
+        if self._draft_uuid is not None:
+            from superset import db
+            from superset.semantic_layers.drafts import promote_draft
+            from superset.semantic_layers.models import SemanticLayer
+
+            model = SemanticLayer(**self._properties)
+            promote_draft(
+                str(self._draft_uuid),
+                model,
+                json.loads(self._properties["configuration"]),
+                creating=True,
+            )
+            db.session.add(model)
+            db.session.flush()
+            return model
         return SemanticLayerDAO.create(attributes=self._properties)
 
     def validate(self) -> None:
@@ -75,7 +91,10 @@ class CreateSemanticLayerCommand(BaseCommand):
 
         # Validate configuration against the plugin
         cls = registry[sl_type]
-        validate_configuration(cls, self._properties["configuration"])
+        with semantic_layer_context(
+            sl_type, str(self._draft_uuid) if self._draft_uuid else None
+        ):
+            validate_configuration(cls, self._properties["configuration"])
 
 
 class CreateSemanticViewCommand(BaseCommand):
@@ -133,6 +152,8 @@ class CreateSemanticViewCommand(BaseCommand):
             view: SemanticViewABC | None = layer.implementation.get_semantic_view(
                 name, configuration
             )
+        except OAuth2RedirectError:
+            raise
         except Exception as ex:  # pylint: disable=broad-except
             logger.warning(
                 "Semantic view lookup failed for layer %s, view %s: %s",
