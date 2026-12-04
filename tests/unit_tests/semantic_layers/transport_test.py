@@ -67,6 +67,19 @@ from superset.utils import network
 # explicitly exercised by the reference cases below.
 
 
+def test_transport_rejects_ambiguous_form_and_json_payload() -> None:
+    """OAuth form exchanges cannot accidentally send a second JSON request body."""
+    with pytest.raises(ValueError, match="either form or JSON"):
+        semantic_layer_http.HostProviderTransport().request(
+            "OAuth provider",
+            "POST",
+            "https://issuer.example/token",
+            budget=RequestBudget(deadline=time.monotonic() + 1, max_bytes=1024),
+            form={"code": "authorization"},
+            json={},
+        )
+
+
 def provider_request(
     provider: str, method: str, url: str, *, timeout: float, **kwargs: Any
 ) -> ProviderResponse:

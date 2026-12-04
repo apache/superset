@@ -144,6 +144,18 @@ def _datasource() -> MagicMock:
     return datasource
 
 
+def test_personal_global_cache_requires_an_execution_context(
+    mocker: MockerFixture,
+) -> None:
+    """A personal provider cannot use global containment reuse without a principal."""
+    datasource = _datasource()
+    datasource.semantic_layer.implementation._superset_personal_oauth = True
+    mocker.patch(
+        "superset.semantic_layers.cache_host._execution_context", return_value=None
+    )
+    assert build_cache_configuration(datasource) is None
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
