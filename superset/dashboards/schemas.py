@@ -119,7 +119,7 @@ openapi_spec_methods_override = {
 
 def validate_dashboard_title(value: str) -> None:
     """Reject whitespace-only titles while preserving untitled dashboard support."""
-    if value and not value.strip():
+    if value and not value.replace("\ufeff", "").strip():
         raise ValidationError([_("Name cannot consist of whitespace only.")])
 
 

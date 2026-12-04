@@ -81,7 +81,7 @@ def test_dashboard_dataset_non_guest_keeps_fields(mocker: MockerFixture) -> None
     assert "database" in result
 
 
-@pytest.mark.parametrize("title", ["   ", "\t\n", "\u00a0"])
+@pytest.mark.parametrize("title", ["   ", "\t\n", "\u00a0", "\ufeff\t"])
 def test_dashboard_schema_rejects_whitespace_only_title(title: str) -> None:
     """Reject titles that bypass the untitled-dashboard fallback."""
     with pytest.raises(ValidationError) as exc_info:
