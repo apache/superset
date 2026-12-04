@@ -1424,3 +1424,34 @@ def test_dashboard_datasets_zero_caps_as_strings_have_honest_size_advice(
     assert "get_dataset_info" in error
     assert "'max_columns'" not in error
     assert "'max_metrics'" not in error
+
+
+@pytest.mark.parametrize(
+    "tool_name", ["execute_sql", "get_chart_data", "query_dataset"]
+)
+def test_zero_row_note_has_byte_limit_and_column_advice(tool_name: str) -> None:
+    """A row wider than the budget needs column advice, not only a row limit."""
+    field = "data" if tool_name == "query_dataset" else "rows"
+    result, truncated, notes = truncate_query_result(
+        {field: [{"value": "x" * 10_000}], "row_count": 1},
+        1000,
+        tool_name=tool_name,
+    )
+    assert truncated
+    assert isinstance(result, dict)
+    assert result[field] == []
+    assert "(limit ~1,000 bytes)" in notes[0]
+    assert "No single row fits; select fewer columns." in notes[0]
+
+
+def test_multi_query_zero_row_note_has_column_advice() -> None:
+    """Multi-query chart rows share the same zero-row recovery advice."""
+    result, truncated, notes = truncate_query_result(
+        {"data": [], "query_results": [{"data": [{"value": "x" * 10_000}]}]},
+        1000,
+        tool_name="get_chart_data",
+    )
+    assert isinstance(result, dict)
+    assert truncated
+    assert result["query_results"][0]["data"] == []
+    assert "No single row fits; select fewer columns." in notes[0]

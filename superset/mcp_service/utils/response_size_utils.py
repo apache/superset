@@ -1237,7 +1237,9 @@ def _truncate_rows_field(
         """Measure exactly the metadata that will accompany this row prefix."""
         data["_response_truncated"] = True
         data["_truncation_notes"] = [
-            f"Result truncated: {kept} of {original_count} rows returned. {advice}"
+            f"Result truncated: {kept} of {original_count} rows returned "
+            f"(limit ~{max_bytes:,} bytes). {advice}"
+            + (" No single row fits; select fewer columns." if kept == 0 else "")
         ]
         if query_dataset:
             data["total_rows"] = None
@@ -1306,6 +1308,7 @@ def _truncate_chart_query_results(
         data["_truncation_notes"] = [
             f"Result truncated: {kept_count} of {original_count} rows returned "
             f"across multiple queries (limit ~{max_bytes:,} bytes). {advice}"
+            + (" No single row fits; select fewer columns." if kept_count == 0 else "")
         ]
         return kept_count
 

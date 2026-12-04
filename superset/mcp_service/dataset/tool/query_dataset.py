@@ -78,6 +78,7 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.utils.core import apply_max_row_limit
+from superset.utils.date_parser import is_no_time_range
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,9 @@ def _filter_status(
     for filter_ in filters:
         status, reason = FILTER_APPLIED, None
         if filter_.op == "TEMPORAL_RANGE" and filter_.col == time_column:
-            status, reason = _time_range_status(effective_time_column, query_result)
+            # "No filter" is unbounded: there is no predicate to confirm.
+            if not (isinstance(filter_.val, str) and is_no_time_range(filter_.val)):
+                status, reason = _time_range_status(effective_time_column, query_result)
         elif filter_.col in rejected:
             status, reason = FILTER_REJECTED, rejected[filter_.col]
         elif filter_.col in template:
@@ -190,6 +193,23 @@ def _effective_time_column(column: str | None, dataset: Any) -> str | None:
     if column is not None and column not in _dttm_cols(dataset):
         return getattr(dataset, "main_dttm_col", None)
     return column
+
+
+def _drop_probe_row(result: Any, row_limit: int) -> bool:
+    """Trim rows past ``row_limit`` before validation; True if any came back.
+
+    The probe row is never returned, so its content must not fail the result.
+    """
+    if type(result) is not dict:
+        return False
+    queries = dict.get(result, "queries")
+    if type(queries) is not list or not queries or type(queries[0]) is not dict:
+        return False
+    rows = dict.get(queries[0], "data")
+    if type(rows) is not list or len(rows) <= row_limit:
+        return False
+    dict.__setitem__(queries[0], "data", rows[:row_limit])
+    return True
 
 
 def _describe_unapplied(statuses: list[QueryDatasetFilterStatus]) -> list[str]:
@@ -539,6 +559,7 @@ async def _query_dataset(  # noqa: C901
 
         query_duration_ms = int((time.time() - start_time) * 1000)
 
+        more_rows_matched = _drop_probe_row(result, row_limit)
         if result_error := validate_query_result_envelope(result):
             await ctx.warning("Query returned an invalid result envelope")
             return DatasetError.create(
@@ -596,8 +617,7 @@ async def _query_dataset(  # noqa: C901
 
         data = query_result.get("data", [])
         truncated: bool | None = False
-        if len(data) > row_limit:
-            data = data[:row_limit]
+        if more_rows_matched:
             truncated = True
         elif probe_limit <= row_limit and len(data) >= row_limit:
             truncated = None

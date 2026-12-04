@@ -1981,7 +1981,8 @@ explicit comparison filters for additional column constraints.
 Tool calls that fail return an error schema with an `error_type`. When response
 caching is enabled, these failed results are never cached, so a transient
 failure such as a warehouse timeout is not replayed after it clears. Dashboard
-results where every chart reports an error are also excluded from caching.
+results where every chart reports an error are also excluded from caching,
+unless every error is `NoData` (the chart's query ran and matched no rows).
 
 ### Overriding a saved chart's time grain
 

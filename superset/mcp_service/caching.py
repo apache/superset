@@ -139,8 +139,12 @@ def is_failed_tool_result(result: Any) -> bool:
         )
 
     structured = getattr(result, "structured_content", None)
-    if failed_payload(structured):
-        return True
+    if isinstance(structured, dict):
+        # FastMCP wraps non-object return types (e.g. a ``Response | Error``
+        # union) as ``{"result": ...}``; the text content is the same payload.
+        if set(structured) == {"result"}:
+            structured = structured["result"]
+        return failed_payload(structured)
     content = getattr(result, "content", None) or []
     if len(content) != 1 or not isinstance(getattr(content[0], "text", None), str):
         return False

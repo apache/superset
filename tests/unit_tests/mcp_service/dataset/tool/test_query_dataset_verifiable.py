@@ -844,3 +844,37 @@ async def test_probe_row_respects_response_validation_row_cap(app: Any) -> None:
     assert captured[0]["row_limit"] == MAX_QUERY_RESULT_ROWS_PER_QUERY
     assert payload.get("error_type") is None
     assert payload["truncated"] is False
+
+
+@pytest.mark.asyncio
+async def test_probe_row_content_does_not_fail_the_result() -> None:
+    """The probe row is never returned, so it is not validated either."""
+    rows = [
+        {"region": "east", "count": 1},
+        {"region": "west", "count": 2},
+        {"region": "x" * 70_000, "count": 3},
+    ]
+    with _engine(_engine_result(rows)):
+        payload, _ = await _call({"columns": ["region"], "row_limit": 2})
+
+    assert payload.get("error_type") is None, payload
+    assert payload["row_count"] == 2
+    assert payload["truncated"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+async def test_no_filter_time_range_is_not_unresolved(strict: bool) -> None:
+    """An explicitly unbounded range needs no engine predicate confirmation."""
+    with _engine(_engine_result(ROWS)):
+        payload, _ = await _call(
+            {
+                "columns": ["region"],
+                "time_column": "order_date",
+                "time_range": "No filter",
+                "strict_filters": strict,
+            }
+        )
+    assert payload.get("error_type") is None, payload
+    assert _statuses(payload)["order_date"] == "applied"
+    assert not payload["warnings"]

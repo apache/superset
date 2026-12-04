@@ -767,3 +767,36 @@ async def test_all_empty_dashboard_is_cached() -> None:
         await client.call_tool("get_dashboard_data", {})
         await client.call_tool("get_dashboard_data", {})
     assert calls == 1
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("failed", [False, True])
+def test_structured_results_do_not_parse_text(wrapped: bool, failed: bool) -> None:
+    """Structured union errors and successes need no duplicate JSON decoding."""
+    from fastmcp.tools import ToolResult
+    from mcp.types import TextContent
+
+    from superset.mcp_service.caching import is_failed_tool_result
+
+    payload: dict[str, Any] = {"error_type": "DatasetError"} if failed else {"data": []}
+    structured = {"result": payload} if wrapped else payload
+    result = ToolResult(
+        content=[TextContent(type="text", text=json.dumps(payload))],
+        structured_content=structured,
+    )
+    with patch("superset.utils.json.loads", side_effect=AssertionError("text parsed")):
+        assert is_failed_tool_result(result) is failed
+
+
+def test_cache_documentation_preserves_no_data_exception() -> None:
+    """The caching contract must not describe empty dashboards as failures."""
+    from pathlib import Path
+
+    docs = (
+        Path(__file__).resolve().parents[3]
+        / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text()
+    paragraph = docs.split("Tool calls that fail return an error schema", 1)[1].split(
+        "\n\n", 1
+    )[0]
+    assert "unless every error is `NoData`" in paragraph
