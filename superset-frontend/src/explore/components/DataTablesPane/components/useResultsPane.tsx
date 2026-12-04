@@ -64,6 +64,8 @@ const StyledDiv = styled.div`
 
 const cache = new WeakMap();
 
+const NO_ORDERBY: [string, boolean][] = [];
+
 // The grid identifies columns by result label, so turn a query `orderby` into
 // `[[label, isAscending]]`.
 const toLabelledOrderby = (
@@ -106,7 +108,15 @@ export const useResultsPane = ({
 
   const chartRowLimit = Number(queryFormData?.row_limit) || 10000;
   const [rowLimit, setRowLimit] = useState(1000);
-  const [orderby, setOrderby] = useState<[string, boolean][]>([]);
+  // A server-side sort belongs to the query it was applied to: once the chart
+  // query changes, its columns may no longer exist, so the sort is dropped
+  // rather than carried into the new query.
+  const [serverSort, setServerSort] = useState<{
+    formData: ResultsPaneProps['queryFormData'];
+    orderby: [string, boolean][];
+  }>({ formData: queryFormData, orderby: NO_ORDERBY });
+  const orderby =
+    serverSort.formData === queryFormData ? serverSort.orderby : NO_ORDERBY;
   // Server-side sort is only valid when the displayed columns map directly to
   // the SQL result. When the query has post-processing (e.g. pivot/cum/rolling),
   // `orderby` + `row_limit` are applied to the raw SQL *before* post-processing,
@@ -163,9 +173,12 @@ export const useResultsPane = ({
     [cappedFormData],
   );
 
-  const handleServerSort = useCallback((nextOrderby: [string, boolean][]) => {
-    setOrderby(nextOrderby);
-  }, []);
+  const handleServerSort = useCallback(
+    (nextOrderby: [string, boolean][]) => {
+      setServerSort({ formData: queryFormData, orderby: nextOrderby });
+    },
+    [queryFormData],
+  );
 
   useEffect(() => {
     // it's an invalid formData when gets a errorMessage

@@ -308,3 +308,66 @@ test('preserves multiline formatting in results errors', async () => {
   );
   expect(errorDescription).toHaveStyle({ whiteSpace: 'pre-wrap' });
 });
+
+test('drops a server-side sort once the chart query changes', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue({
+    json: {
+      result: [
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Western' }, { genre: 'Thriller' }],
+          rowcount: 2,
+        },
+      ],
+    },
+  });
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 210,
+    rowLimit: 2,
+    queriesResponse: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Comedy' }],
+        rowcount: 3,
+      },
+    ],
+  });
+
+  const { container, rerender } = render(
+    <ResultsPaneOnDashboard {...props} />,
+    { useRedux: true },
+  );
+
+  expect(await screen.findByText('Action')).toBeVisible();
+  const header = await waitFor(() => {
+    const label = container.querySelector('.ag-header-cell-label');
+    expect(label).toBeInTheDocument();
+    return label as HTMLElement;
+  });
+  await userEvent.click(header);
+  expect(await screen.findByText('Western')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+
+  // The chart is re-run with a different query; its fresh result is reused
+  // as is, without the previous query's sort.
+  rerender(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{ ...props.queryFormData, row_limit: 3 }}
+      queriesResponse={[
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Drama' }, { genre: 'Mystery' }],
+          rowcount: 2,
+        },
+      ]}
+    />,
+  );
+
+  expect(await screen.findByText('Drama')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+});
