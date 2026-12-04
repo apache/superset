@@ -96,27 +96,39 @@ def _table_ids(rule_id: int) -> set[int]:
 
 @pytest.mark.parametrize("tables", [["live"], ["replacement"]])
 @with_feature_flags(SOFT_DELETE=True)
-def test_put_replaces_archived_bindings(
+def test_put_replaces_visible_bindings_preserving_archived(
     tables: list[str],
     mocker: MockerFixture,
     client: Any,
     full_api_access: None,
     rule_ids: dict[str, int],
 ) -> None:
-    """Replacing tables removes every omitted binding, including archived ones."""
+    """A modal-style rename or visible-table change preserves hidden bindings."""
+    from superset import db
+    from superset.daos.security import RLSDAO
+
     mocker.patch(
         "superset.commands.security.utils.security_manager.can_access_datasource",
         return_value=True,
     )
+    db.session.expire_all()
+    shown = client.get(f"/api/v1/rowlevelsecurity/{rule_ids['rule']}")
+    assert shown.status_code == 200
+    assert {table["id"] for table in shown.json["result"]["tables"]} == {
+        rule_ids["live"]
+    }
     requested = [rule_ids[table] for table in tables]
 
     response = client.put(
         f"/api/v1/rowlevelsecurity/{rule_ids['rule']}",
-        json={"tables": requested},
+        json={"name": "renamed", "tables": requested},
     )
 
     assert response.status_code == 200
-    assert _table_ids(rule_ids["rule"]) == set(requested)
+    assert _table_ids(rule_ids["rule"]) == set(requested) | {rule_ids["archived"]}
+    rule = RLSDAO.find_by_id(rule_ids["rule"])
+    assert rule is not None
+    assert rule.name == "renamed"
 
 
 @with_feature_flags(SOFT_DELETE=True)
@@ -141,18 +153,24 @@ def test_put_preserves_archived_bindings_without_tables(
     assert _table_ids(rule_ids["rule"]) == {rule_ids["live"], rule_ids["archived"]}
 
 
+@pytest.mark.parametrize("include_tables", [False, True])
 @with_feature_flags(SOFT_DELETE=True)
 def test_put_forbidden_without_access_to_archived_dataset(
+    include_tables: bool,
     client: Any,
     full_api_access: None,
     rule_ids: dict[str, int],
 ) -> None:
+    payload: dict[str, Any] = {"name": "renamed"}
+    if include_tables:
+        payload["tables"] = [rule_ids["live"]]
     response = client.put(
         f"/api/v1/rowlevelsecurity/{rule_ids['rule']}",
-        json={"name": "renamed"},
+        json=payload,
     )
 
     assert response.status_code == 403
+    assert _table_ids(rule_ids["rule"]) == {rule_ids["live"], rule_ids["archived"]}
 
 
 @with_feature_flags(SOFT_DELETE=True)

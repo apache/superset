@@ -85,7 +85,17 @@ class UpdateRLSRuleCommand(BaseCommand):
             if len(tables) != len(self._tables):
                 raise DatasourceNotFoundValidationError()
             raise_for_datasource_access(tables)
-            self._properties["tables"] = tables
+            visible_tables = (
+                db.session.query(SqlaTable)
+                .filter(SqlaTable.id.in_([table.id for table in current_tables]))
+                .all()
+            )
+            visible_ids = {table.id for table in visible_tables}
+            # The edit form only receives visible datasets. Preserve hidden
+            # bindings so saving its selection cannot silently remove them.
+            self._properties["tables"] = tables + [
+                table for table in current_tables if table.id not in visible_ids
+            ]
             # Compare replacements with every stored binding, not just visible ones.
             set_committed_value(self._model, "tables", current_tables)
 

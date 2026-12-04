@@ -128,11 +128,11 @@ def test_delete_rls_rule_checks_access_on_archived_datasets(
 
 @pytest.mark.parametrize("clear", [False, True])
 @with_feature_flags(SOFT_DELETE=True)
-def test_update_rls_rule_replaces_all_bindings(
+def test_update_rls_rule_preserves_hidden_bindings(
     clear: bool,
     rule_ids: dict[str, int],
 ) -> None:
-    """Replacing a preloaded, filtered relationship removes archived links too."""
+    """Replacing visible bindings preserves a preloaded, hidden binding."""
     from superset import db
     from superset.commands.security.update import UpdateRLSRuleCommand
     from superset.connectors.sqla.models import RLSFilterTables
@@ -146,7 +146,9 @@ def test_update_rls_rule_replaces_all_bindings(
         "superset.commands.security.utils.security_manager.can_access_datasource",
         return_value=True,
     ):
-        UpdateRLSRuleCommand(rule_ids["rule"], {"tables": requested}).run()
+        UpdateRLSRuleCommand(
+            rule_ids["rule"], {"name": "renamed", "tables": requested}
+        ).run()
 
     stored = {
         row.table_id
@@ -154,4 +156,5 @@ def test_update_rls_rule_replaces_all_bindings(
             RLSFilterTables.c.rls_filter_id == rule_ids["rule"]
         )
     }
-    assert stored == set(requested)
+    assert stored == set(requested) | {rule_ids["archived"]}
+    assert rule.name == "renamed"

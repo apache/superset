@@ -645,8 +645,9 @@ RLS clauses also support **Jinja templating** when `ENABLE_TEMPLATE_PROCESSING` 
 
 Updating or deleting a rule requires access to every dataset bound to it, including
 archived datasets. Deleting a rule removes all of its dataset bindings. When updating
-a rule through the API, providing `tables` replaces the complete set of bindings,
-including archived ones; omitting `tables` preserves the existing bindings.
+a rule through the API, providing `tables` replaces only the visible dataset bindings.
+Archived bindings hidden from the edit form are preserved, including when saving an
+unrelated field; omitting `tables` preserves all existing bindings.
 
 #### Filter Types
 
