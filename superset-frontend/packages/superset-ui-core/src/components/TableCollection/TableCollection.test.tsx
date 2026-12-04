@@ -20,6 +20,7 @@ import { render, screen, fireEvent, within } from '@superset-ui/core/spec';
 import { renderHook } from '@testing-library/react';
 import { TableInstance, useTable } from 'react-table';
 import TableCollection, { getColumnSpec } from '.';
+import { MAX_RESIZE_WIDTH } from './ColumnResizeHandle';
 import { mapColumns, type ListViewColumn } from './utils';
 
 let defaultProps: any;
@@ -1212,16 +1213,43 @@ test('using a resize handle does not sort the column', () => {
   expect(setSortBy).not.toHaveBeenCalled();
 });
 
-test('resizing every flexible column still fills the container', () => {
+test('a column still shrinks once every flexible column has a user width', () => {
   const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
   const [title, text] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.keyDown(title, { key: 'ArrowLeft' });
+  const before = pxWidths(table);
+  fireEvent.keyDown(text, { key: 'ArrowLeft' });
   fireEvent.keyDown(text, { key: 'ArrowLeft' });
   const widths = pxWidths(table);
-  // Fixed columns keep their width; the resized ones absorb the spare room.
+
+  expect(widths[2]).toBe(before[2] - 32);
+  expect(widths[1]).toBe(before[1]);
+  // Fixed columns keep their width and the table just does not fill.
   expect([widths[0], widths[3], widths[4]]).toEqual([48, 100, 120]);
-  expect(widths.reduce((a, b) => a + b, 0)).toBe(1000);
+  expect(widths.reduce((a, b) => a + b, 0)).toBeLessThan(1000);
+  expect(table.closest('[data-underfilled]')).toBeInTheDocument();
+
+  fireEvent.keyDown(text, { key: 'Escape' });
+  expect(table.closest('[data-underfilled]')).not.toBeInTheDocument();
+});
+
+test('Space on a resize handle does not scroll the page', () => {
+  renderLayoutTable(1000, { managedColumnWidths: true });
+  const [handle] = screen.getAllByTestId('column-resize-handle');
+  // fireEvent returns false when the default action was prevented.
+  expect(fireEvent.keyDown(handle, { key: ' ' })).toBe(false);
+});
+
+test('a column wider than the resize maximum shrinks one step at a time', () => {
+  const { table } = renderLayoutTable(6000, { managedColumnWidths: true });
+  const before = pxWidths(table)[1];
+  const [title] = screen.getAllByTestId('column-resize-handle');
+  expect(before).toBeGreaterThan(MAX_RESIZE_WIDTH);
+  expect(title).toHaveAttribute('aria-valuemax', String(before));
+
+  fireEvent.keyDown(title, { key: 'ArrowLeft' });
+  expect(pxWidths(table)[1]).toBe(before - 16);
 });
 
 test('moving the pointer without a pressed button does not resize', () => {

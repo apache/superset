@@ -31,8 +31,13 @@ export const MAX_RESIZE_WIDTH = 1600;
 /** Width change per arrow key press. */
 export const RESIZE_KEYBOARD_STEP = 16;
 
-export const clampResizeWidth = (width: number) =>
-  Math.round(Math.min(MAX_RESIZE_WIDTH, Math.max(MIN_RESIZE_WIDTH, width)));
+// An automatic width can already exceed the maximum on a very wide table. Such
+// a column can shrink step by step from where it is instead of jumping.
+const maxResizeWidth = (from: number) =>
+  Math.round(Math.max(MAX_RESIZE_WIDTH, from));
+
+export const clampResizeWidth = (width: number, from = 0) =>
+  Math.round(Math.min(maxResizeWidth(from), Math.max(MIN_RESIZE_WIDTH, width)));
 
 export interface ColumnResizeHandleProps {
   /** The column's rendered width when the resize starts. */
@@ -113,7 +118,7 @@ export function ColumnResizeHandle({
     if (!drag.current || event.buttons === 0) return;
     const { startX, startWidth, rtl } = drag.current;
     const delta = (event.clientX - startX) * (rtl ? -1 : 1);
-    onResize(clampResizeWidth(startWidth + delta));
+    onResize(clampResizeWidth(startWidth + delta, startWidth));
   };
 
   const endDrag = (event: PointerEvent<HTMLSpanElement>) => {
@@ -141,12 +146,14 @@ export function ColumnResizeHandle({
       event.stopPropagation();
       const step =
         event.key === grow ? RESIZE_KEYBOARD_STEP : -RESIZE_KEYBOARD_STEP;
-      onResize(clampResizeWidth(width + step));
+      onResize(clampResizeWidth(width + step, width));
     } else if (event.key === 'Escape') {
       event.stopPropagation();
       reset(event.currentTarget);
     } else if (event.key === 'Enter' || event.key === ' ') {
-      // Don't let the header cell treat the key as a sort toggle.
+      // Don't let the header cell treat the key as a sort toggle, or Space
+      // scroll the page.
+      event.preventDefault();
       event.stopPropagation();
     }
   };
@@ -161,7 +168,7 @@ export function ColumnResizeHandle({
       aria-label={t('Resize column')}
       aria-valuenow={Math.round(width)}
       aria-valuemin={MIN_RESIZE_WIDTH}
-      aria-valuemax={MAX_RESIZE_WIDTH}
+      aria-valuemax={maxResizeWidth(width)}
       tabIndex={0}
       data-test="column-resize-handle"
       onPointerDown={handlePointerDown}

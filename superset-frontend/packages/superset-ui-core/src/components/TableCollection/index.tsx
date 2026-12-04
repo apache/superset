@@ -233,6 +233,12 @@ const ManagedTableWrapper = styled.div`
     mask-image: ${scrollFadeMask};
   }
 
+  /* antd sets an inline min-width of 100%, which would stretch the columns
+     past the widths the user chose. */
+  &[data-underfilled] .ant-table table {
+    min-width: 0 !important;
+  }
+
   /* The fade replaces antd's edge shadows. */
   & .ant-table-wrapper .ant-table .ant-table-container::before,
   & .ant-table-wrapper .ant-table .ant-table-container::after {
@@ -416,14 +422,8 @@ function TableCollection<T extends object>({
       ...columnSpecs.map((spec, index) => {
         const resized = resizedWidths[getColumnId(visibleColumns[index])];
         if (!resized || spec.weight === 0) return spec;
-        // Once every flexible column has a user width, they share any spare
-        // width so the table still fills its container instead of the
-        // browser stretching the fixed columns.
-        return {
-          min: resized,
-          max: resized,
-          weight: allFlexibleResized ? 1 : 0,
-        };
+        // A user width is final: the column takes no share of spare width.
+        return { min: resized, max: resized, weight: 0 };
       }),
     ];
     const { widths, totalWidth, scrolls } = resolveColumnWidths(
@@ -478,6 +478,9 @@ function TableCollection<T extends object>({
         .reduce((total, width) => total + width, 0),
       pinnedEndWidth,
       resizableColumns,
+      // With no column left to take the spare width, the table stays narrower
+      // than its container.
+      underfilled: allFlexibleResized && totalWidth < containerWidth,
     };
   }, [
     managedColumnWidths,
@@ -775,6 +778,7 @@ function TableCollection<T extends object>({
     <ManagedTableWrapper
       ref={containerRef}
       onFocus={handleFocus}
+      data-underfilled={columnLayout?.underfilled || undefined}
       data-overflow-start={overflowStart || undefined}
       data-overflow-end={overflowEnd || undefined}
       style={
