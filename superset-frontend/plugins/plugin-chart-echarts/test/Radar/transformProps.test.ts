@@ -25,6 +25,7 @@ import {
   EchartsRadarFormData,
 } from '../../src/Radar/types';
 import { LabelPositionEnum, LegendOrientation } from '../../src/types';
+import { NULL_STRING } from '../../src/constants';
 
 interface RadarIndicator {
   name: string;
@@ -491,4 +492,61 @@ describe('label position configuration', () => {
 
     expect((series[0].data as any)[0].label.show).toBe(false);
   });
+});
+
+// #43547: a SQL NULL dimension must be labelled <NULL> (NULL_STRING) in the
+// legend, the on-chart labels and the tooltip title, like the other ECharts
+// plugins.
+test('renders a NULL dimension as <NULL> in the legend, labels and tooltip', () => {
+  const props = new ChartProps({
+    formData: {
+      ...formData,
+      groupby: ['category'],
+      metrics: ['SUM(jp_sales)', 'SUM(eu_sales)'],
+      columnConfig: {},
+      labelType: 'key_value',
+    },
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [
+          { category: 'alpha', 'SUM(jp_sales)': 10, 'SUM(eu_sales)': 20 },
+          { category: null, 'SUM(jp_sales)': 12, 'SUM(eu_sales)': 22 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+  });
+  const result = transformProps(props as EchartsRadarChartProps);
+  const series = result.echartOptions.series as RadarSeriesOption[];
+  const nullSeries = (series[0].data as RadarSeriesData[])[1];
+  const legend = result.echartOptions.legend as { data: string[] };
+
+  expect(nullSeries.name).toBe(NULL_STRING);
+  expect(legend.data).toEqual(['alpha', NULL_STRING]);
+
+  const label = nullSeries.label?.formatter({
+    name: nullSeries.name,
+    value: nullSeries.value[0],
+    dimensionIndex: 0,
+  });
+  expect(label).toBe(`${NULL_STRING}: 12`);
+
+  const { formatter } = result.echartOptions.tooltip as {
+    formatter: (params: {
+      color: string;
+      name: string;
+      value: number[];
+    }) => string;
+  };
+  const tooltip = document.createElement('div');
+  tooltip.innerHTML = formatter({
+    color: 'red',
+    name: nullSeries.name,
+    value: nullSeries.value,
+  });
+  expect(tooltip.firstElementChild?.textContent).toBe(NULL_STRING);
+  expect(tooltip.textContent).toContain('12');
+  expect(tooltip.textContent).toContain('22');
 });
