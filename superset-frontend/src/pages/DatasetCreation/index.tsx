@@ -121,10 +121,10 @@ export default function AddDataset() {
 
   const { datasets } = useDatasetsList(
     dataset?.db,
-    activePreview?.schema ?? dataset?.schema,
+    undefined,
     registrationVersion,
     dataset?.catalog,
-    isMultiSelect,
+    true,
   );
 
   const { datasetId: id } = useParams<{ datasetId: string }>();
@@ -151,6 +151,7 @@ export default function AddDataset() {
       setDataset={setDataset}
       dataset={dataset}
       disabled={creatingDatasets}
+      datasets={datasets}
       datasetNames={previewDatasetNames}
       onPreviewTable={setPreviewTable}
     />

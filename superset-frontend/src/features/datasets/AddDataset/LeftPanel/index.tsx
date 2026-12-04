@@ -50,6 +50,7 @@ import {
 interface LeftPanelProps {
   setDataset: Dispatch<DSReducerActionType>;
   dataset?: Partial<DatasetObject> | null;
+  datasets?: Pick<DatasetObject, 'schema' | 'table_name'>[];
   datasetNames?: (string | null | undefined)[];
   onPreviewTable: (table: TableReference) => void;
   disabled?: boolean;
@@ -58,6 +59,7 @@ interface LeftPanelProps {
 export default function LeftPanel({
   setDataset,
   dataset,
+  datasets,
   datasetNames,
   onPreviewTable,
   disabled = false,
@@ -65,22 +67,48 @@ export default function LeftPanel({
   const theme = useTheme();
   const { addDangerToast } = useToasts();
   const [multiSelect, setMultiSelect] = useState(false);
-  const existingTableKeys = useMemo(
-    () =>
-      new Set(
-        (datasetNames ?? [])
-          .filter((name): name is string => Boolean(name))
-          .map(name =>
+  const existingTableKeys = useMemo(() => {
+    if (datasets) {
+      return new Set(
+        datasets
+          .filter(
+            (
+              item,
+            ): item is Pick<DatasetObject, 'schema'> & { table_name: string } =>
+              Boolean(item.table_name),
+          )
+          .map(item =>
             getTableKey(
               dataset?.db?.id,
               dataset?.catalog,
-              dataset?.schema ?? '',
-              name,
+              dataset?.db?.supports_schemas === false
+                ? ''
+                : (item.schema ?? ''),
+              item.table_name,
             ),
           ),
-      ),
-    [dataset?.db?.id, dataset?.catalog, dataset?.schema, datasetNames],
-  );
+      );
+    }
+    return new Set(
+      (datasetNames ?? [])
+        .filter((name): name is string => Boolean(name))
+        .map(name =>
+          getTableKey(
+            dataset?.db?.id,
+            dataset?.catalog,
+            dataset?.schema ?? '',
+            name,
+          ),
+        ),
+    );
+  }, [
+    dataset?.db?.id,
+    dataset?.db?.supports_schemas,
+    dataset?.catalog,
+    dataset?.schema,
+    datasets,
+    datasetNames,
+  ]);
   const setDatabase = useCallback(
     (db: DatabaseObject) => {
       setDataset({ type: DatasetActionType.SelectDatabase, payload: { db } });

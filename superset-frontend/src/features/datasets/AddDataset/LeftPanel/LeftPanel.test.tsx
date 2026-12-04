@@ -178,3 +178,21 @@ test('passes existingTableKeys for datasetNames to TableBrowser', () => {
     '1:main:public:orders',
   );
 });
+
+test('keys existing datasets by each dataset own schema across multiple schemas', () => {
+  render(
+    <LeftPanel
+      {...props}
+      datasets={[
+        { schema: 'public', table_name: 'orders' },
+        { schema: 'sales', table_name: 'invoices' },
+      ]}
+    />,
+    {
+      useRedux: true,
+    },
+  );
+  expect(screen.getByTestId('existing-keys')).toHaveTextContent(
+    '1:main:public:orders,1:main:sales:invoices',
+  );
+});
