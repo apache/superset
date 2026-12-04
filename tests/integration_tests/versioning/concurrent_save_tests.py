@@ -146,8 +146,10 @@ class _Worker:
     def wait_until_blocked_on_a_lock(self) -> None:
         """Fail unless this worker's own connection waits on a lock."""
         dialect: str = db.engine.dialect.name
-        if dialect not in _IS_LOCK_WAITING or self.backend is None:
+        if dialect not in _IS_LOCK_WAITING:
             pytest.skip(f"no lock-wait probe for {dialect}")
+        assert self.errors == [], "the worker failed before its save"
+        assert self.backend is not None, "the worker never started its save"
         deadline: float = time.monotonic() + 10
         while time.monotonic() < deadline and self.thread.is_alive():
             with db.engine.connect() as connection:
@@ -312,8 +314,14 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 other.slice_name = "Second editor"
 
             worker: _Worker = _Worker("admin", rename)
-            worker.wait_until_blocked_on_a_lock()
-            db.session.commit()
+            try:
+                worker.wait_until_blocked_on_a_lock()
+                db.session.commit()
+            finally:
+                # Release this session's lock and let the worker finish before
+                # anything, teardown included, touches the fixtures.
+                db.session.rollback()
+                worker.thread.join(timeout=30)
         worker.join()
 
         versions: list[dict[str, Any]] = _versions(Slice, self.chart_id)
