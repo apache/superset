@@ -1559,6 +1559,21 @@
       },
       "ChartDataBoxplotOptionsSchema": {
         "properties": {
+          "density_bandwidth": {
+            "description": "Multiplier on the automatically chosen density bandwidth. Defaults to 1.0 and is used only when density_points is supplied.",
+            "example": 1.0,
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "type": "number"
+          },
+          "density_points": {
+            "description": "Number of density curve points per group and metric. Omit or use null to keep ordinary boxplot output. Violin chart requests use 100 points.",
+            "example": 100,
+            "maximum": 500,
+            "minimum": 20,
+            "nullable": true,
+            "type": "integer"
+          },
           "groupby": {
             "items": {
               "description": "Columns by which to group the query.",
@@ -2068,6 +2083,10 @@
             "type": "string"
           }
         },
+        "required": [
+          "datasource",
+          "queries"
+        ],
         "type": "object"
       },
       "ChartDataQueryObject": {
@@ -2176,6 +2195,11 @@
           },
           "is_timeseries": {
             "description": "Is the `query_object` a timeseries.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "is_window_totals": {
+            "description": "Return the sum of each metric over the first `row_limit` rows of the query. Used as the denominator of percentages over the row limit when the chart is paged; see the `window_row_limit` option of the `contribution` post-processing operation.",
             "nullable": true,
             "type": "boolean"
           },
@@ -4569,7 +4593,7 @@
               },
               "type": "object"
             },
-            "description": "Display labels keyed by member chart ID, then by the raw column or metric ID that chart uses. Only charts the caller can access and labels configured for their saved dimensions and metrics are included; omitted for semantic views, when there are none, or when the caller has datasource access and already receives verbose_map.",
+            "description": "Display labels keyed by member chart ID, then by the raw column or metric ID that chart uses. Only charts the caller can access and labels configured for their saved dimensions and metrics are included. Semantic views get them only for embedded guests. Omitted when there are none, or when the caller has datasource access and already receives verbose_map.",
             "type": "object"
           },
           "column_formats": {
@@ -13815,18 +13839,42 @@
       },
       "SupersetUserApi.get.User": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get.User1": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get_list": {
@@ -13946,18 +13994,42 @@
       },
       "SupersetUserApi.get_list.User": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.get_list.User1": {
         "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
           "id": {
             "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
           }
         },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SupersetUserApi.post": {
@@ -18591,6 +18663,18 @@
                 "properties": {
                   "runtime_filters": {
                     "items": {
+                      "oneOf": [
+                        {
+                          "required": [
+                            "values"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "timeRange"
+                          ]
+                        }
+                      ],
                       "properties": {
                         "column": {
                           "type": "string"
@@ -18598,11 +18682,18 @@
                         "datasetId": {
                           "type": "integer"
                         },
+                        "timeRange": {
+                          "type": "string"
+                        },
                         "values": {
                           "items": {},
                           "type": "array"
                         }
                       },
+                      "required": [
+                        "datasetId",
+                        "column"
+                      ],
                       "type": "object"
                     },
                     "type": "array"
@@ -19417,6 +19508,16 @@
     "/api/v1/chart/data": {
       "post": {
         "description": "Takes a query context constructed in the client and returns payload data response for the given query.",
+        "parameters": [
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -20179,6 +20280,14 @@
             "name": "filters_dashboard_id",
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23258,6 +23367,14 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -29075,6 +29192,9 @@
           "200": {
             "description": "Combined list of datasets and semantic views"
           },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
           "401": {
             "$ref": "#/components/responses/401"
           },
@@ -32754,6 +32874,7 @@
       "delete": {
         "parameters": [
           {
+            "description": "The rule id",
             "in": "path",
             "name": "pk",
             "required": true,
@@ -32776,7 +32897,13 @@
                 }
               }
             },
-            "description": "Item deleted"
+            "description": "Rule deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "404": {
             "$ref": "#/components/responses/404"
@@ -38957,6 +39084,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -39002,6 +39137,16 @@
     },
     "/api/v1/sqllab/export_streaming/": {
       "post": {
+        "parameters": [
+          {
+            "description": "Why the data is being downloaded. Required when the REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the event log.",
+            "in": "query",
+            "name": "download_reason",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
