@@ -19,14 +19,17 @@
 import {
   ChartDataResponseResult,
   ChartProps,
+  ExtraFormData,
   QueryFormColumn,
   QueryFormData,
   QueryFormMetric,
   RgbaColor,
+  TimeGranularity,
 } from '@superset-ui/core';
 import type { BarDataItemOption } from 'echarts/types/src/chart/bar/BarSeries';
 import type { CallbackDataParams } from 'echarts/types/src/util/types';
 import { BaseTransformedProps, LegendFormData } from '../types';
+import { WaterfallCategory } from './crossFilter';
 
 export type WaterfallFormXTicksLayout =
   | '45°'
@@ -54,9 +57,13 @@ export type EchartsWaterfallFormData = QueryFormData &
     xAxis: QueryFormColumn;
     xAxisLabel: string;
     xAxisTimeFormat?: string;
+    timeGrainSqla?: TimeGranularity;
+    extraFormData?: ExtraFormData;
     xTicksLayout?: WaterfallFormXTicksLayout;
+    showXAxis: boolean;
     yAxisLabel: string;
     yAxisFormat: string;
+    showYAxis: boolean;
     increaseLabel?: string;
     decreaseLabel?: string;
     totalLabel?: string;
@@ -65,6 +72,8 @@ export type EchartsWaterfallFormData = QueryFormData &
 
 export const DEFAULT_FORM_DATA: Partial<EchartsWaterfallFormData> = {
   showLegend: true,
+  showXAxis: true,
+  showYAxis: true,
 };
 
 export interface EchartsWaterfallChartProps extends ChartProps {
@@ -73,4 +82,7 @@ export interface EchartsWaterfallChartProps extends ChartProps {
 }
 
 export type WaterfallChartTransformedProps =
-  BaseTransformedProps<EchartsWaterfallFormData>;
+  BaseTransformedProps<EchartsWaterfallFormData> & {
+    /** One entry per X category, aligned with every stacked series. */
+    categories: WaterfallCategory[];
+  };

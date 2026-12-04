@@ -14,6 +14,11 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import warnings
+
+import numpy as np
+from pandas import DataFrame
+
 from superset.utils.pandas_postprocessing import aggregate
 from tests.unit_tests.fixtures.dataframes import categories_df
 from tests.unit_tests.pandas_postprocessing.utils import series_to_list
@@ -56,6 +61,23 @@ def test_aggregate_string_operators():
     assert series_to_list(df["asc min"])[0] == 0
 
 
+def test_aggregate_callable_operator_avoids_future_warning():
+    """A bare numpy callable operator (e.g. np.median) that pandas maps to its own
+    GroupBy method must be swapped for the string form so GroupBy.agg does not raise
+    a FutureWarning, while producing the same result as the string operator."""
+    aggregates = {
+        "asc median": {"column": "asc_idx", "operator": np.median},
+        "asc mean": {"column": "asc_idx", "operator": np.mean},
+        "asc sum": {"column": "asc_idx", "operator": np.sum},
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        df = aggregate(df=categories_df, groupby=["constant"], aggregates=aggregates)
+    assert series_to_list(df["asc median"])[0] == 50.0
+    assert series_to_list(df["asc mean"])[0] == 50.0
+    assert series_to_list(df["asc sum"])[0] == 5050
+
+
 def test_aggregate_count_includes_nulls():
     """'count' operator uses np.ma.count, which counts all rows including NaN.
     It is intentionally excluded from _PANDAS_STRING_AGGREGATORS to preserve this
@@ -66,3 +88,21 @@ def test_aggregate_count_includes_nulls():
     df = aggregate(df=categories_df, groupby=["constant"], aggregates=aggregates)
     # idx_nulls has 101 rows total; np.ma.count returns all 101 (NaN included)
     assert series_to_list(df["null_count"])[0] == 101
+
+
+def test_aggregate_preserves_null_groupby_values():
+    df = DataFrame(
+        {
+            "category": ["alpha", None, None],
+            "value": [1, 2, 3],
+        }
+    )
+
+    result = aggregate(
+        df=df,
+        groupby=["category"],
+        aggregates={"total": {"column": "value", "operator": "sum"}},
+    )
+
+    assert series_to_list(result["category"]) == ["alpha", None]
+    assert series_to_list(result["total"]) == [1, 5]

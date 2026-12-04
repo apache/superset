@@ -16,10 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef } from 'react';
+import { getExtensionsRegistry } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
+import { ErrorBoundary } from 'src/components';
 import {
   Button,
   EmptyState,
@@ -37,12 +39,19 @@ import type {
 } from './types';
 import type { UseVersionActivityResult } from './useVersionActivity';
 import { relatedEntryKey } from './grouping';
-import { formatVersionDateTime } from './display';
+import {
+  formatVersionDateTime,
+  selectHighlightedTransactionId,
+} from './display';
 import SaveGroupItem from './SaveGroupItem';
 import RelatedUpdateRow from './RelatedUpdateRow';
-import CurrentVersionSection from './CurrentVersionSection';
-
-const VERSION_HISTORY_PANEL_WIDTH = 320;
+import CurrentVersionSection, {
+  hasCurrentVersionContent,
+} from './CurrentVersionSection';
+import {
+  VERSION_HISTORY_PANEL_WIDTH,
+  VERSION_HISTORY_TRIGGER_IDS,
+} from './constants';
 
 const Panel = styled.aside`
   ${({ theme }) => `
@@ -74,16 +83,17 @@ const PanelTitle = styled.span`
   `}
 `;
 
+// Search and scope filter are stacked, each the panel's full content width.
+// Half of the 320px panel is too narrow for the scope labels ("This
+// dashboard only", "Related items only") in the control and in its option
+// list, which takes the control's width.
 const Controls = styled.div`
   ${({ theme }) => `
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    align-items: stretch;
     gap: ${theme.sizeUnit * 2}px;
     padding: ${theme.sizeUnit * 4}px ${theme.sizeUnit * 6}px;
-    > * {
-      flex: 1 1 0;
-      min-width: 0;
-    }
   `}
 `;
 
@@ -140,6 +150,7 @@ export interface VersionHistoryPanelProps {
    * than gain an unguarded one.
    */
   canRestore?: boolean;
+  focusCloseOnOpen?: boolean;
   onIncludeChange: (include: ActivityInclude) => void;
   /**
    * Free-text search is controlled by the container, which debounces it
@@ -165,6 +176,7 @@ export default function VersionHistoryPanel({
   activity,
   include,
   canRestore = false,
+  focusCloseOnOpen = false,
   onIncludeChange,
   searchTerm,
   onSearchChange,
@@ -177,6 +189,39 @@ export default function VersionHistoryPanel({
   onOpenRelated,
   sessionEntries = [],
 }: VersionHistoryPanelProps) {
+  const closeButtonRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (focusCloseOnOpen) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusCloseOnOpen]);
+
+  const closePanel = () => {
+    onClose();
+    document
+      .getElementById(VERSION_HISTORY_TRIGGER_IDS[entityType])
+      ?.focus({ preventScroll: true });
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Portalled controls and open popups handle their own Escape first.
+    const { currentTarget, target } = event;
+    if (
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      target instanceof Element &&
+      currentTarget.contains(target) &&
+      !target.closest('[aria-haspopup][aria-expanded="true"]')
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel();
+    }
+  };
+
+  const FooterExtension = getExtensionsRegistry().get(
+    'versionHistory.panel.footer',
+  );
   const {
     timeline,
     newestGroup,
@@ -205,10 +250,10 @@ export default function VersionHistoryPanel({
 
   const hasSearch = searchTerm.trim().length > 0;
 
-  // The newest self save IS the live state: it gets a "Current" tag,
-  // no preview affordances, and no restore action. The newest save
-  // being a restore additionally means the live entity matches an
-  // older version; surface that in the "Current version" section.
+  // The newest self save IS the live state: no preview affordances and no
+  // restore action, only Open as new. The newest save being a restore
+  // additionally means the live entity matches an older version; surface
+  // that in the "Current version" section.
   // newestGroup comes from the hook's last unfiltered fetch — the visible
   // timeline is search-filtered, so its first group may be an older save.
   const currentTransactionId = newestGroup?.transactionId ?? null;
@@ -217,23 +262,33 @@ export default function VersionHistoryPanel({
     newestGroup?.actionKind === 'restore'
       ? t('Restored version · %s', formatVersionDateTime(newestGroup.issuedAt))
       : null;
+  const currentShownInSection = hasCurrentVersionContent({
+    entries: sessionEntries,
+    restoreNotice,
+  });
+  const highlightedTransactionId = selectHighlightedTransactionId({
+    previewedTransactionId,
+    currentTransactionId,
+    currentShownInSection,
+  });
 
   const isInitialLoading = isLoading && timeline.length === 0;
 
   return (
-    <Panel aria-label={t('Version history')}>
+    <Panel aria-label={t('Version history')} onKeyDown={handleKeyDown}>
       <PanelHeader>
         <PanelTitle>{t('Version history')}</PanelTitle>
         <CloseButton
+          ref={closeButtonRef}
           buttonSize="xsmall"
           buttonStyle="link"
           aria-label={t('Close version history')}
-          onClick={onClose}
+          onClick={closePanel}
         >
           <Icons.CloseOutlined iconSize="xl" />
         </CloseButton>
       </PanelHeader>
-      <Controls>
+      <Controls data-test="version-history-controls">
         <Input
           allowClear
           placeholder={t('Search actions')}
@@ -294,10 +349,12 @@ export default function VersionHistoryPanel({
               entityType={entityType}
               group={entry}
               isCurrent={entry.transactionId === currentTransactionId}
+              currentKnown={currentVersionStatus === 'known'}
               canRestore={canRestoreKnownVersion}
-              isPreviewed={
-                entry.transactionId === previewedTransactionId &&
-                entry.transactionId !== currentTransactionId
+              isHighlighted={entry.transactionId === highlightedTransactionId}
+              marksCurrentState={
+                entry.transactionId === currentTransactionId &&
+                !currentShownInSection
               }
               onPreview={onPreview}
               onExitPreview={onExitPreview}
@@ -312,6 +369,7 @@ export default function VersionHistoryPanel({
                   : `related-${relatedEntryKey(entry.record)}`
               }
               record={entry.record}
+              records={entry.records}
               rollupEntityNames={entry.rollupEntityNames}
               onOpen={onOpenRelated}
             />
@@ -328,15 +386,20 @@ export default function VersionHistoryPanel({
             </Button>
           </Footer>
         )}
-        {!hasMore &&
-          truncated &&
-          timeline.length > 0 && (
-            // The server clips very long histories at a fetch ceiling; without
-            // saying so, the last loaded page reads as the beginning of time.
-            <TruncationNotice role="note">
-              {t('Older history exists but is beyond what can be shown here.')}
-            </TruncationNotice>
-          )}
+        {!hasMore && truncated && timeline.length > 0 && (
+          // The server clips very long histories at a fetch ceiling; without
+          // saying so, the last loaded page reads as the beginning of time.
+          <TruncationNotice role="note">
+            {t('Older history exists but is beyond what can be shown here.')}
+          </TruncationNotice>
+        )}
+        {FooterExtension && (
+          <ErrorBoundary showMessage={false}>
+            <Footer>
+              <FooterExtension entityType={entityType} />
+            </Footer>
+          </ErrorBoundary>
+        )}
       </Body>
     </Panel>
   );

@@ -130,7 +130,7 @@ test('calls the getEdited batch call when edited tab is clicked', async () => {
   const { rerender } = renderActivityTable(activityProps);
   const editedButton = screen.getByText(/edited/i);
   expect(editedButton).toBeInTheDocument();
-  userEvent.click(editedButton);
+  await userEvent.click(editedButton);
   expect(mockSetActiveChild).toHaveBeenCalledWith(TableTab.Edited);
   rerender(<ActivityTable {...activityEditedTabProps} />);
   // simulate the render after getEditedObjects has been called
@@ -138,6 +138,18 @@ test('calls the getEdited batch call when edited tab is clicked', async () => {
     expect(screen.getByText(/chartychart/i)).toBeInTheDocument();
     expect(screen.getByText(/dashboard_test/i)).toBeInTheDocument();
   });
+});
+test('refetches the Edited tab when refreshKey changes', async () => {
+  const editedCalls = () =>
+    fetchMock.callHistory.calls(dashboardsEndpoint).length;
+  const { rerender } = renderActivityTable({
+    ...activityEditedTabProps,
+    refreshKey: 0,
+  });
+  await waitFor(() => expect(editedCalls()).toBeGreaterThan(0));
+  const before = editedCalls();
+  rerender(<ActivityTable {...activityEditedTabProps} refreshKey={1} />);
+  await waitFor(() => expect(editedCalls()).toBeGreaterThan(before));
 });
 test('show empty state if there is no data', () => {
   renderActivityTable(emptyActivityProps);

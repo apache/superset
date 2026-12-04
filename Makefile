@@ -32,6 +32,9 @@ superset:
 	# Install Superset in editable (development) mode
 	uv pip install -e .
 
+	# Initialize the database
+	superset db upgrade
+
 	# Create an admin user in your metadata database
 	superset fab create-admin \
                     --username admin \
@@ -39,9 +42,6 @@ superset:
                     --lastname Strator \
                     --email admin@superset.io \
                     --password general
-
-	# Initialize the database
-	superset db upgrade
 
 	# Create default roles and permissions
 	superset init
@@ -102,14 +102,6 @@ flask-app:
 
 node-app:
 	cd superset-frontend; npm run dev-server
-
-build-cypress:
-	cd superset-frontend; npm run build-instrumented
-	cd superset-frontend/cypress-base; npm ci
-
-open-cypress:
-	if ! [ $(port) ]; then cd superset-frontend/cypress-base; CYPRESS_BASE_URL=http://localhost:9000 npm run cypress open; fi
-	cd superset-frontend/cypress-base; CYPRESS_BASE_URL=http://localhost:$(port) npm run cypress open
 
 report-celery-worker:
 	celery --app=superset.tasks.celery_app:app worker

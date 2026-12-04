@@ -284,7 +284,7 @@ test('filter card with dependency', () => {
   expect(screen.getByText('Native filter 2')).toBeVisible();
 });
 
-test('focus filter on filter card dependency click', () => {
+test('focus filter on filter card dependency click', async () => {
   const useDispatchMock = jest.spyOn(reactRedux, 'useDispatch');
   const dummyDispatch = jest.fn();
   useDispatchMock.mockReturnValue(dummyDispatch);
@@ -295,7 +295,7 @@ test('focus filter on filter card dependency click', () => {
   };
   renderContent(filter);
 
-  userEvent.click(screen.getByText('Native filter 2'));
+  await userEvent.click(screen.getByText('Native filter 2'));
   expect(dummyDispatch).toHaveBeenCalledWith({
     type: SET_DIRECT_PATH,
     path: ['NATIVE_FILTER-2'],
@@ -316,6 +316,27 @@ test('edit filter button for dashboard editor', () => {
   expect(screen.getByRole('img', { name: /edit/i })).toBeVisible();
 });
 
+test('shows multi-select guidance beside the edit icon in the filter card', () => {
+  renderContent(
+    { ...baseFilter, controlValues: { multiSelect: true } },
+    { ...baseInitialState, dashboardInfo: { dash_edit_perm: true } },
+  );
+
+  const editIcon = screen.getByRole('img', { name: /edit/i });
+  const helpIcon = screen.getByRole('button', { name: /info-circle/i });
+
+  expect(editIcon.compareDocumentPosition(helpIcon)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+});
+
+test('does not show multi-select guidance for a single-select filter', () => {
+  renderContent(baseFilter);
+  expect(
+    screen.queryByRole('button', { name: /info-circle/i }),
+  ).not.toBeInTheDocument();
+});
+
 test('open modal on edit filter button click', async () => {
   renderContent(baseFilter, {
     ...baseInitialState,
@@ -329,7 +350,7 @@ test('open modal on edit filter button click', async () => {
       name: /add or edit display controls/i,
     }),
   ).not.toBeInTheDocument();
-  userEvent.click(editButton);
+  await userEvent.click(editButton);
   expect(
     await screen.findByRole('dialog', {
       name: /add or edit display controls/i,

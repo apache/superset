@@ -25,10 +25,12 @@ import {
   FeatureFlag,
   getLabelsColorMap,
   SupersetClient,
+  getErrorText,
   getClientErrorObject,
   getCategoricalSchemeRegistry,
   promiseTimeout,
   JsonObject,
+  DatasourceType,
 } from '@superset-ui/core';
 import {
   addChart,
@@ -65,11 +67,20 @@ import type { ThunkDispatch } from 'redux-thunk';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
+import { nanoid } from 'nanoid';
+// Written out rather than through `announceIfDeferred`: both save
+// handlers below settle editor state first, and the announce has to
+// come after that, so the order is worth keeping visible here.
+import {
+  announceDeferred,
+  read as readDeferredWrite,
+} from 'src/core/deferredWrites';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from './dashboardLayout';
 import {
-  saveChartConfiguration,
   dashboardInfoChanged,
   SAVE_CHART_CONFIG_COMPLETE,
+  provenSemanticDatasets,
+  replaceDashboardSemanticDatasets,
 } from './dashboardInfo';
 import { fetchDatasourceMetadata, setDatasources } from './datasources';
 import { updateDirectPathToFilter } from './dashboardFilters';
@@ -255,11 +266,20 @@ export function savePublished(
         published: isPublished,
       }),
     })
-      .then(() => {
+      .then((response: JsonObject) => {
         // Only update state if this is still the current dashboard
         // This prevents stale responses from affecting the UI after navigation
         const currentId = getState().dashboardInfo?.id;
         if (currentId === id) {
+          // Held, so the dashboard is still as published as it was. Saying
+          // otherwise would be wrong twice: the sentence, and a toggle moved
+          // to a state the server did not accept.
+          const deferred = readDeferredWrite(response);
+          if (deferred) {
+            dispatch(addSuccessToast(deferred.message));
+            announceDeferred(deferred);
+            return;
+          }
           dispatch(
             addSuccessToast(
               isPublished
@@ -270,13 +290,16 @@ export function savePublished(
           dispatch(togglePublished(isPublished));
         }
       })
-      .catch(() => {
+      .catch(async (response: Response) => {
+        const { error } = await getClientErrorObject(response);
         // Only show error if this is still the current dashboard
         const currentId = getState().dashboardInfo?.id;
         if (currentId === id) {
           dispatch(
             addDangerToast(
-              t('You do not have permissions to edit this dashboard.'),
+              error && error !== 'Forbidden'
+                ? error
+                : t('You do not have permissions to edit this dashboard.'),
             ),
           );
         }
@@ -564,19 +587,21 @@ export function saveDashboardRequest(
     };
 
     const onCopySuccess = (response: JsonObject): JsonObject => {
+      // Nothing was copied, so there is no new dashboard to go to. The
+      // optional chaining below keeps this from throwing, which is why it
+      // reads as a success: the redirect just builds `/dashboard/undefined/`.
+      const heldCopy = readDeferredWrite(response);
+      if (heldCopy) {
+        dispatch(saveDashboardFinished());
+        dispatch(addSuccessToast(heldCopy.message));
+        announceDeferred(heldCopy);
+        return response;
+      }
       const lastModifiedTime = (response.json as JsonObject).result
         ?.last_modified_time as number;
       if (lastModifiedTime) {
         dispatch(saveDashboardRequestSuccess(lastModifiedTime));
       }
-      const { chartConfiguration, globalChartConfiguration } =
-        handleChartConfiguration();
-      dispatch(
-        saveChartConfiguration({
-          chartConfiguration,
-          globalChartConfiguration,
-        }),
-      );
       dispatch(saveDashboardFinished());
       navigateTo(`/dashboard/${(response.json as JsonObject).result?.id}/`);
       dispatch(addSuccessToast(t('This dashboard was saved successfully.')));
@@ -584,10 +609,60 @@ export function saveDashboardRequest(
     };
 
     const onUpdateSuccess = (response: JsonObject): JsonObject => {
+      // A write the server accepted without applying. The body carries no
+      // updated dashboard to sync local state from, and what viewers see is
+      // unchanged. `Response.ok` is true for a 202, so without this the
+      // success path below reads a `result` that is not there.
+      const deferred = readDeferredWrite(response);
+      if (deferred) {
+        dispatch(saveDashboardFinished());
+        // Held, not lost: whoever deferred the write has the work. Leaving
+        // the dashboard dirty invites a second save, which is a second held
+        // write for the same edit.
+        dispatch(setUnsavedChanges(false));
+        // The holder's own sentence. Only they know what happens next.
+        dispatch(addSuccessToast(deferred.message));
+        dispatch(setOverrideConfirm(undefined));
+        // Said last, once the state above is settled: a listener reads the
+        // store, so announcing mid-sequence publishes a half-applied state.
+        announceDeferred(deferred);
+        return response;
+      }
       const updatedDashboard = (response.json as JsonObject)
         .result as JsonObject;
       const lastModifiedTime = (response.json as JsonObject)
         .last_modified_time as number;
+      // A successful save can change the source schema. Until its response
+      // arrives, the previous snapshot cannot prove an axis is non-temporal.
+      const requestId = nanoid();
+      dispatch(replaceDashboardSemanticDatasets(id, null, requestId, true));
+      SupersetClient.get({
+        endpoint: `/api/v1/dashboard/${id}/datasets`,
+        headers: { 'Content-Type': 'application/json' },
+      })
+        .then(({ json }: { json: JsonObject }) => {
+          const datasources = json?.result;
+          dispatch(
+            replaceDashboardSemanticDatasets(
+              id,
+              provenSemanticDatasets(datasources),
+              requestId,
+            ),
+          );
+          if (Array.isArray(datasources) && datasources.length) {
+            dispatch(
+              setDatasources(
+                datasources as Parameters<typeof setDatasources>[0],
+              ),
+            );
+          }
+        })
+        .catch((error: Error) => {
+          // A settled failure has no proven columns, but must release queries
+          // waiting for this refresh. Keep the request-id guard for late replies.
+          dispatch(replaceDashboardSemanticDatasets(id, [], requestId));
+          logging.error('Error fetching dashboard datasets:', error);
+        });
       // syncing with the backend transformations of the metadata
       if (updatedDashboard.json_metadata) {
         const parsedMetadata: JsonObject = JSON.parse(
@@ -606,25 +681,6 @@ export function saveDashboardRequest(
             filterConfig: parsedMetadata.native_filter_configuration,
           });
         }
-
-        // fetch datasets to make sure they are up to date
-        SupersetClient.get({
-          endpoint: `/api/v1/dashboard/${id}/datasets`,
-          headers: { 'Content-Type': 'application/json' },
-        })
-          .then(({ json }: { json: JsonObject }) => {
-            const datasources = json?.result ?? [];
-            if ((datasources as JsonObject[]).length) {
-              dispatch(
-                setDatasources(
-                  datasources as Parameters<typeof setDatasources>[0],
-                ),
-              );
-            }
-          })
-          .catch((error: Error) => {
-            logging.error('Error fetching dashboard datasets:', error);
-          });
       }
       if (lastModifiedTime) {
         dispatch(saveDashboardRequestSuccess(lastModifiedTime));
@@ -647,18 +703,7 @@ export function saveDashboardRequest(
 
     const onError = async (response: Response): Promise<void> => {
       logging.error(response);
-      const { error, message } = await getClientErrorObject(response);
-      let errorText = t('Sorry, an unknown error occurred');
-
-      if (error) {
-        errorText = t(
-          'Sorry, there was an error saving this dashboard: %s',
-          error,
-        );
-      }
-      if (typeof message === 'string' && message === 'Forbidden') {
-        errorText = t('You do not have permission to edit this dashboard');
-      }
+      const errorText = await getErrorText(response, 'dashboard');
       dispatch(saveDashboardFinished());
       dispatch(addDangerToast(errorText));
     };
@@ -759,6 +804,15 @@ export function saveDashboardRequest(
     (cleanedData.metadata as JsonObject).default_filters =
       safeStringify(serializedFilters);
     (cleanedData.metadata as JsonObject).filter_scopes = serializedFilterScopes;
+    // Send the cross-filter configuration with the copy itself. Saving it
+    // after the copy would write to the source dashboard, since that is
+    // still the one held in dashboardInfo, and bump its changed_on/changed_by.
+    const { chartConfiguration, globalChartConfiguration } =
+      handleChartConfiguration();
+    (cleanedData.metadata as JsonObject).chart_configuration =
+      chartConfiguration;
+    (cleanedData.metadata as JsonObject).global_chart_configuration =
+      globalChartConfiguration;
     const copyPayload = {
       dashboard_title: cleanedData.dashboard_title,
       css: cleanedData.css,
@@ -944,7 +998,16 @@ export function addSliceToDashboard(
 
     return Promise.all([
       dispatch(addChart(newChart, id)),
-      dispatch(fetchDatasourceMetadata(form_data.datasource as string)),
+      dispatch(
+        fetchDatasourceMetadata(
+          form_data.datasource as string,
+          (form_data.datasource as string).endsWith(
+            `__${DatasourceType.SemanticView}`,
+          )
+            ? getState().dashboardInfo.id
+            : undefined,
+        ),
+      ),
     ]).then(() => {
       dispatch(addSlice(selectedSlice as Slice));
     });

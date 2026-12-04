@@ -18,7 +18,11 @@
  */
 import { ChartProps } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
-import { HeatmapChartProps, HeatmapFormData } from '../../src/Heatmap/types';
+import {
+  HeatmapChartProps,
+  HeatmapFormData,
+  SORT_Y_AXIS_NONE,
+} from '../../src/Heatmap/types';
 import transformProps from '../../src/Heatmap/transformProps';
 
 describe('Heatmap transformProps', () => {
@@ -57,11 +61,12 @@ describe('Heatmap transformProps', () => {
   const createChartProps = (
     formDataOverrides: Partial<HeatmapFormData> = {},
     data: Record<string, any>[] = sparseData,
+    dimensions: { width: number; height: number } = { width: 800, height: 600 },
   ) =>
     new ChartProps({
       formData: { ...baseFormData, ...formDataOverrides },
-      width: 800,
-      height: 600,
+      width: dimensions.width,
+      height: dimensions.height,
       queriesData: [
         {
           data,
@@ -158,7 +163,9 @@ describe('Heatmap transformProps', () => {
     const xAxisData = (result.echartOptions.xAxis as any).data;
     const yAxisData = (result.echartOptions.yAxis as any).data;
 
-    // Should maintain order of first appearance
+    // X-axis has no default sort applied; it maintains order of first
+    // appearance since it is often already ordered by the backend query
+    // (e.g. chronologically for a temporal axis).
     expect(xAxisData).toEqual([
       'Monday',
       'Wednesday',
@@ -166,7 +173,62 @@ describe('Heatmap transformProps', () => {
       'Tuesday',
       'Thursday',
     ]);
-    expect(yAxisData).toEqual([9, 14, 11, 16, 10, 15]);
+    // Y-axis has no natural backend ordering to fall back on, so it
+    // defaults to ascending sort when no explicit sort option is chosen.
+    expect(yAxisData).toEqual([9, 10, 11, 14, 15, 16]);
+  });
+
+  test('should default to sorting the Y axis alphabetically when it holds unsorted string values and no sort option is chosen', () => {
+    // Reproduces the reported bug: creating a heatmap with a string Y-axis
+    // (e.g. customer_name) and clicking "Update Chart" without touching the
+    // "Sort Y Axis" control left the axis in arbitrary query order.
+    const customerData = [
+      { quarter: 'Q1', customer_name: 'Zoe Diaz', count: 3 },
+      { quarter: 'Q1', customer_name: 'Amir Cole', count: 5 },
+      { quarter: 'Q2', customer_name: 'Mia Chen', count: 2 },
+      { quarter: 'Q3', customer_name: 'Amir Cole', count: 1 },
+    ];
+
+    const chartProps = createChartProps(
+      { xAxis: 'quarter', groupby: ['customer_name'] },
+      customerData,
+    );
+    (chartProps as any).queriesData[0].colnames = [
+      'quarter',
+      'customer_name',
+      'count',
+    ];
+
+    const result = transformProps(chartProps as HeatmapChartProps);
+    const yAxisData = (result.echartOptions.yAxis as any).data;
+
+    expect(yAxisData).toEqual(['Amir Cole', 'Mia Chen', 'Zoe Diaz']);
+  });
+
+  test('should preserve original data order for Y-axis when sort_y_axis is set to SORT_Y_AXIS_NONE', () => {
+    // SORT_Y_AXIS_NONE is the explicit opt-out from the alpha_asc default — it
+    // lets users who have ordinal/custom-ordered Y-axis values (e.g.
+    // Low/Medium/High) keep their original backend query order rather than
+    // having alpha sort applied.
+    // Data arrives in ordinal order: Medium < High < Low (non-alphabetical).
+    const ordinalData = [
+      { severity: 'Medium', day: 'Mon', count: 2 },
+      { severity: 'High', day: 'Mon', count: 3 },
+      { severity: 'Low', day: 'Tue', count: 1 },
+    ];
+
+    const chartProps = createChartProps(
+      { xAxis: 'day', groupby: ['severity'], sortYAxis: SORT_Y_AXIS_NONE },
+      ordinalData,
+    );
+    (chartProps as any).queriesData[0].colnames = ['day', 'severity', 'count'];
+
+    const result = transformProps(chartProps as HeatmapChartProps);
+    const yAxisData = (result.echartOptions.yAxis as any).data;
+
+    // With SORT_Y_AXIS_NONE, order of first appearance is preserved — not
+    // alphabetical. (Alpha ascending would give ['High', 'Low', 'Medium'].)
+    expect(yAxisData).toEqual(['Medium', 'High', 'Low']);
   });
 
   test('should aggregate metric values for value-based sorting', () => {
@@ -523,5 +585,45 @@ describe('Heatmap transformProps', () => {
     const tooltipHtml = tooltipFormatter(mockParams);
 
     expect(tooltipHtml).toContain('2021 (2)');
+  });
+
+  test('should enable hideOverlap on both axis labels to prevent collisions', () => {
+    const chartProps = createChartProps({});
+    const result = transformProps(chartProps as HeatmapChartProps);
+
+    expect((result.echartOptions.xAxis as any).axisLabel.hideOverlap).toBe(
+      true,
+    );
+    expect((result.echartOptions.yAxis as any).axisLabel.hideOverlap).toBe(
+      true,
+    );
+  });
+
+  test('should shrink value label font to fit the cell without exceeding the max', () => {
+    const chartProps = createChartProps({ showValues: true });
+    const result = transformProps(chartProps as HeatmapChartProps);
+
+    const { label } = (result.echartOptions.series as any)[0];
+    // Roomy 800x600 tile: labels are shown and capped at the max font size.
+    expect(label.show).toBe(true);
+    expect(label.fontSize).toBeGreaterThan(0);
+    expect(label.fontSize).toBeLessThanOrEqual(12);
+  });
+
+  test('should hide value labels when cells are too small to render them legibly', () => {
+    const chartProps = createChartProps({ showValues: true }, sparseData, {
+      width: 20,
+      height: 20,
+    });
+    const result = transformProps(chartProps as HeatmapChartProps);
+
+    expect((result.echartOptions.series as any)[0].label.show).toBe(false);
+  });
+
+  test('should keep value labels hidden when showValues is false regardless of cell size', () => {
+    const chartProps = createChartProps({ showValues: false });
+    const result = transformProps(chartProps as HeatmapChartProps);
+
+    expect((result.echartOptions.series as any)[0].label.show).toBe(false);
   });
 });

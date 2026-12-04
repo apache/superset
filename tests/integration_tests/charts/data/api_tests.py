@@ -34,8 +34,10 @@ import pytest
 from flask import g, Response
 from flask.ctx import AppContext
 
+from superset import security_manager
 from superset.charts.data.api import ChartDataRestApi
 from superset.commands.chart.data.get_data_command import ChartDataCommand
+from superset.commands.chart.query_context_builder import build_query_context_config
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     ChartDataExecutionResult,
@@ -45,7 +47,7 @@ from superset.common.chart_data_timing import (
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.errors import SupersetErrorType
-from superset.extensions import async_query_manager_factory, db
+from superset.extensions import db
 from superset.models.annotations import AnnotationLayer
 from superset.models.slice import Slice
 from superset.models.sql_lab import Query
@@ -64,7 +66,7 @@ from tests.conftest import with_config
 from tests.integration_tests.annotation_layers.fixtures import (
     create_annotation_layers,  # noqa: F401
 )
-from tests.integration_tests.base_tests import SupersetTestCase, test_client
+from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.conftest import with_feature_flags
 from tests.integration_tests.constants import (
     ADMIN_USERNAME,
@@ -96,6 +98,25 @@ INCOMPATIBLE_ADHOC_COLUMN_FIXTURE: AdhocColumn = {
     "label": "exciting_or_boring",
     "sqlExpression": "case when genre = 'Action' then 'Exciting' else 'Boring' end",
 }
+
+
+def _override_view_query_permission(granted: bool) -> Any:
+    """
+    Answer ("can_view_query", "Dashboard") with ``granted`` and let every other
+    permission check fall through to the real security manager, so the rest of
+    the request keeps its normal access rules.
+    """
+    real_can_access = security_manager.can_access
+
+    def can_access(permission_name: str, view_name: str) -> bool:
+        if (permission_name, view_name) == ("can_view_query", "Dashboard"):
+            return granted
+        return real_can_access(permission_name, view_name)
+
+    return mock.patch(
+        "superset.charts.data.api.security_manager.can_access",
+        side_effect=can_access,
+    )
 
 
 def _query_timing() -> QueryTiming:
@@ -360,6 +381,15 @@ class TestPostChartDataApi(BaseTestChartDataApi):
 
     def test_with_incorrect_result_format__400(self):
         self.query_context_payload["result_format"] = "qwerty"
+        rv = self.post_assert_metric(CHART_DATA_URI, self.query_context_payload, "data")
+        assert rv.status_code == 400
+
+    def test_with_reversed_time_range__400(self):
+        # A reversed custom date range (since > until) makes get_since_until
+        # raise a ValueError; the API must convert it to a 400, not a 500.
+        self.query_context_payload["queries"][0]["time_range"] = (
+            "2024-01-01T00:00:00 : 2020-01-01T00:00:00"
+        )
         rv = self.post_assert_metric(CHART_DATA_URI, self.query_context_payload, "data")
         assert rv.status_code == 400
 
@@ -762,20 +792,20 @@ class TestPostChartDataApi(BaseTestChartDataApi):
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_chart_data_async(self):
         self.logout()
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
         self.login(ADMIN_USERNAME)
         # Introducing time.sleep to make test less flaky with MySQL
         time.sleep(1)
+        # Async is opt-in per request; an absent async_mode runs synchronously.
+        self.query_context_payload["async_mode"] = True
         rv = self.post_assert_metric(CHART_DATA_URI, self.query_context_payload, "data")
         time.sleep(1)
         assert rv.status_code == 202
         time.sleep(1)
         data = json.loads(rv.data.decode("utf-8"))
-        keys = list(data.keys())
-        self.assertCountEqual(  # noqa: PT009
-            keys, ["channel_id", "job_id", "user_id", "status", "errors", "result_url"]
-        )
+        # The async response is the GTF job: the per-QueryObject task uuids the
+        # client polls via /api/v1/task/status_changes, plus a pre-task cursor.
+        assert set(data.keys()) == {"task_ids", "cursor"}
+        assert isinstance(data["task_ids"], list)
 
     @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
@@ -785,8 +815,6 @@ class TestPostChartDataApi(BaseTestChartDataApi):
         Chart data API: Test chart data query returns results synchronously
         when results are already cached, and that is_cached is logged.
         """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
 
         class QueryContext:
             result_format = ChartDataResultFormat.JSON
@@ -806,6 +834,7 @@ class TestPostChartDataApi(BaseTestChartDataApi):
             ChartDataCommand, "execute", return_value=cmd_execute_val
         ) as patched_execute:
             self.query_context_payload["result_type"] = ChartDataResultType.FULL
+            self.query_context_payload["async_mode"] = True
             rv = self.post_assert_metric(
                 CHART_DATA_URI, self.query_context_payload, "data"
             )
@@ -869,8 +898,6 @@ class TestPostChartDataApi(BaseTestChartDataApi):
         """
         Chart data API: Test that force=true skips cache and triggers async job
         """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
 
         # Mock the command execution to return cached data
         class QueryContext:
@@ -889,6 +916,7 @@ class TestPostChartDataApi(BaseTestChartDataApi):
 
         # Test without force - should return cached data synchronously
         self.query_context_payload["result_type"] = ChartDataResultType.FULL
+        self.query_context_payload["async_mode"] = True
         rv = self.post_assert_metric(CHART_DATA_URI, self.query_context_payload, "data")
         assert rv.status_code == 200
         mock_execute.assert_called_once_with(force_cached=True)
@@ -904,10 +932,7 @@ class TestPostChartDataApi(BaseTestChartDataApi):
         # since we skip the cache check entirely
         mock_execute.assert_not_called()
         data = json.loads(rv.data.decode("utf-8"))
-        keys = list(data.keys())
-        self.assertCountEqual(  # noqa: PT009
-            keys, ["channel_id", "job_id", "user_id", "status", "errors", "result_url"]
-        )
+        assert set(data.keys()) == {"task_ids", "cursor"}
 
     @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
@@ -915,25 +940,11 @@ class TestPostChartDataApi(BaseTestChartDataApi):
         """
         Chart data API: Test chart data query non-JSON format (async)
         """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
+        # Even with async requested, a non-FULL result type runs synchronously.
+        self.query_context_payload["async_mode"] = True
         self.query_context_payload["result_type"] = "results"
         rv = self.post_assert_metric(CHART_DATA_URI, self.query_context_payload, "data")
         assert rv.status_code == 200
-
-    @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
-    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
-    def test_chart_data_async_invalid_token(self):
-        """
-        Chart data API: Test chart data query (async)
-        """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
-        test_client.set_cookie(
-            app.config["GLOBAL_ASYNC_QUERIES_JWT_COOKIE_NAME"], "foo"
-        )
-        rv = test_client.post(CHART_DATA_URI, json=self.query_context_payload)
-        assert rv.status_code == 401
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_chart_data_rowcount(self):
@@ -1437,92 +1448,6 @@ class TestGetChartDataApi(BaseTestChartDataApi):
         assert records[0]["is_cached"] == [True]
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
-    @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
-    @mock.patch("superset.charts.data.api.QueryContextCacheLoader")
-    def test_chart_data_cache(self, cache_loader):
-        """
-        Chart data cache API: Test chart data async cache request
-        """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
-        cache_loader.load.return_value = self.query_context_payload
-        orig_execute = ChartDataCommand.execute
-
-        def mock_execute(self, **kwargs):
-            assert kwargs["force_cached"] is True  # noqa: E712
-            # override force_cached to get result from DB
-            return orig_execute(self, force_cached=False)
-
-        with mock.patch.object(ChartDataCommand, "execute", new=mock_execute):
-            rv = self.get_assert_metric(
-                f"{CHART_DATA_URI}/test-cache-key", "data_from_cache"
-            )
-            data = json.loads(rv.data.decode("utf-8"))
-
-        expected_row_count = self.get_expected_row_count("client_id_3")
-        assert rv.status_code == 200
-        assert data["result"][0]["rowcount"] == expected_row_count
-
-    @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
-    @mock.patch("superset.charts.data.api.QueryContextCacheLoader")
-    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
-    def test_chart_data_cache_run_failed(self, cache_loader):
-        """
-        Chart data cache API: Test chart data async cache request with run failure
-        """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
-        cache_loader.load.return_value = self.query_context_payload
-        rv = self.get_assert_metric(
-            f"{CHART_DATA_URI}/test-cache-key", "data_from_cache"
-        )
-        data = json.loads(rv.data.decode("utf-8"))
-
-        assert rv.status_code == 422
-        assert data["message"] == "Error loading data from cache"
-
-    @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
-    @mock.patch("superset.charts.data.api.QueryContextCacheLoader")
-    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
-    def test_chart_data_cache_no_login(self, cache_loader):
-        """
-        Chart data cache API: Test chart data async cache request (no login)
-        """
-        if get_example_database().backend == "presto":
-            return
-
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
-        self.logout()
-        cache_loader.load.return_value = self.query_context_payload
-        orig_execute = ChartDataCommand.execute
-
-        def mock_execute(self, **kwargs):
-            assert kwargs["force_cached"] is True  # noqa: E712
-            # override force_cached to get result from DB
-            return orig_execute(self, force_cached=False)
-
-        with mock.patch.object(ChartDataCommand, "execute", new=mock_execute):
-            rv = self.client.get(
-                f"{CHART_DATA_URI}/test-cache-key",
-            )
-
-        assert rv.status_code == 401
-
-    @with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
-    def test_chart_data_cache_key_error(self):
-        """
-        Chart data cache API: Test chart data async cache request with invalid cache key
-        """
-        app._got_first_request = False
-        async_query_manager_factory.init_app(app)
-        rv = self.get_assert_metric(
-            f"{CHART_DATA_URI}/test-cache-key", "data_from_cache"
-        )
-
-        assert rv.status_code == 404
-
-    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_chart_data_with_adhoc_column(self):
         """
         Chart data API: Test query with adhoc column in both select and where clause
@@ -1572,18 +1497,39 @@ class TestGetChartDataApi(BaseTestChartDataApi):
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_chart_data_as_guest_user(self, is_guest_user, has_guest_access):
         """
-        Chart data API: Test response does not inlcude the SQL query for embedded
-        users.
+        Chart data API: Test response does not include the SQL query for embedded
+        users whose role lacks "can view query on Dashboard".
         """
         g.user.rls = []
         is_guest_user.return_value = True
         has_guest_access.return_value = True
 
-        rv = self.client.post(CHART_DATA_URI, json=self.query_context_payload)
+        with _override_view_query_permission(granted=False):
+            rv = self.client.post(CHART_DATA_URI, json=self.query_context_payload)
         data = json.loads(rv.data.decode("utf-8"))
         result = data["result"]
         excluded_key = "query"
         assert all([excluded_key not in query for query in result])  # noqa: C419
+
+    @mock.patch("superset.security.manager.SupersetSecurityManager.has_guest_access")
+    @mock.patch("superset.security.manager.SupersetSecurityManager.is_guest_user")
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_chart_data_as_guest_user_allowed_to_view_query(
+        self, is_guest_user, has_guest_access
+    ):
+        """
+        Chart data API: Test response includes the SQL query for embedded users
+        whose role carries "can view query on Dashboard".
+        """
+        g.user.rls = []
+        is_guest_user.return_value = True
+        has_guest_access.return_value = True
+
+        with _override_view_query_permission(granted=True):
+            rv = self.client.post(CHART_DATA_URI, json=self.query_context_payload)
+        data = json.loads(rv.data.decode("utf-8"))
+        result = data["result"]
+        assert all("query" in query for query in result)
 
     def test_chart_data_table_chart_with_time_grain_filter(self):
         """
@@ -2244,3 +2190,241 @@ class TestGetChartDataWithDashboardFilter(BaseTestChartDataApi):
         assert rv.status_code == 400
         data = json.loads(rv.data.decode("utf-8"))
         assert "not on dashboard" in data["message"]
+
+
+@pytest.mark.chart_data_flow
+class TestGetChartDataSynthesizedContextApi(BaseTestChartDataApi):
+    """#33615 synthesized query_context read-path verification.
+
+    Kept in its own non-skipped class (``TestGetChartDataApi`` carries a
+    pre-existing class-level skip for the DuckDB/birth_names fixture) so these
+    GET ``/data/`` assertions actually run. They exercise the REAL read/authz/RLS
+    path (get_data -> ChartDataCommand.validate() -> raise_for_access) on a chart
+    whose query_context was produced by ``build_query_context_config`` -- the
+    same helper the importer runs; the verifier is NOT mocked. They
+    are the api-side counterpart of the importer round-trip,
+    baseline-equivalence, and security tasks.
+    """
+
+    #: params equivalent to the "Genders" chart's saved viz form-data.
+    _GENDERS_PARAMS = {
+        "metrics": ["sum__num"],
+        "groupby": ["gender"],
+        "time_range": "1900-01-01T00:00:00 : 2000-01-01T00:00:00",
+        "granularity_sqla": "ds",
+        "row_limit": 50000,
+        "order_desc": True,
+    }
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_synthesized_query_context_returns_data(self):
+        """
+        A chart whose query_context was synthesized
+        from its params returns HTTP 200 with rows on first `/data/` read —
+        NOT the legacy 400 "no query context saved".
+        """
+        chart = db.session.query(Slice).filter_by(slice_name="Genders").one()
+        synthesized = build_query_context_config(
+            self._GENDERS_PARAMS, "table", chart.table.id, "table"
+        )
+        assert synthesized is not None
+        chart.query_context = json.dumps(synthesized)
+        db.session.flush()
+
+        rv = self.get_assert_metric(f"api/v1/chart/{chart.id}/data/", "get_data")
+
+        # --- synthesized context yields 200 + rows ---
+        assert rv.status_code == 200
+        data = json.loads(rv.data.decode("utf-8"))
+        assert "message" not in data  # legacy 400 body absent
+        assert data["result"][0]["status"] == "success"
+        assert data["result"][0]["rowcount"] == 2
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_synthesized_context_matches_resaved_baseline(self):
+        """
+        The synthesized context yields a `/data/`
+        payload equivalent to a hand-saved (Explore-style) baseline context for
+        the same chart.
+        """
+        chart = db.session.query(Slice).filter_by(slice_name="Genders").one()
+
+        # Baseline: an Explore-shaped saved context (mirrors test_chart_data_get).
+        baseline_context = {
+            "datasource": {"id": chart.table.id, "type": "table"},
+            "force": False,
+            "queries": [
+                {
+                    "time_range": "1900-01-01T00:00:00 : 2000-01-01T00:00:00",
+                    "granularity": "ds",
+                    "filters": [],
+                    "extras": {"having": "", "where": ""},
+                    "applied_time_extras": {},
+                    "columns": ["gender"],
+                    "metrics": ["sum__num"],
+                    "orderby": [],
+                    "annotation_layers": [],
+                    "row_limit": 50000,
+                    "timeseries_limit": 0,
+                    "order_desc": True,
+                    "url_params": {},
+                    "custom_params": {},
+                    "custom_form_data": {},
+                }
+            ],
+            "result_format": "json",
+            "result_type": "full",
+        }
+        chart.query_context = json.dumps(baseline_context)
+        db.session.flush()
+        baseline = json.loads(
+            self.get_assert_metric(
+                f"api/v1/chart/{chart.id}/data/", "get_data"
+            ).data.decode("utf-8")
+        )
+
+        # Imported: the synthesized context from the same definition.
+        synthesized = build_query_context_config(
+            self._GENDERS_PARAMS, "table", chart.table.id, "table"
+        )
+        chart.query_context = json.dumps(synthesized)
+        db.session.flush()
+        imported = json.loads(
+            self.get_assert_metric(
+                f"api/v1/chart/{chart.id}/data/", "get_data"
+            ).data.decode("utf-8")
+        )
+
+        # --- equivalent row data to the saved baseline ---
+        # Compared order-insensitively: the synthesized context sorts by the
+        # metric (order_desc), while the hand-saved baseline leaves orderby
+        # empty, so the two return the same rows in a different order. The check is
+        # about row-data equivalence, not row ordering, so the per-row sums must
+        # still match exactly.
+        imported_rows = sorted(
+            imported["result"][0]["data"], key=lambda row: row["gender"]
+        )
+        baseline_rows = sorted(
+            baseline["result"][0]["data"], key=lambda row: row["gender"]
+        )
+        assert imported_rows == baseline_rows
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_synthesized_context_datasource_fidelity(self):
+        """
+        The synthesized context names the
+        chart's resolved datasource id/type — never one inferred from params.
+        """
+        chart = db.session.query(Slice).filter_by(slice_name="Genders").one()
+        # A stale/wrong datasource in params must NOT leak into the context.
+        params = {**self._GENDERS_PARAMS, "datasource": "99999__table"}
+        synthesized = build_query_context_config(
+            params, "table", chart.table.id, "table"
+        )
+
+        # --- datasource = resolved id/type only ---
+        assert synthesized is not None
+        assert synthesized["datasource"] == {"id": chart.table.id, "type": "table"}
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_synthesized_context_denies_unauthorized_datasource(self):
+        """
+        A user WITHOUT access to the synthesized
+        context's datasource is denied by the real `raise_for_access` path — no
+        data is returned. The synthesized context does not relax authz.
+        """
+        chart = db.session.query(Slice).filter_by(slice_name="Genders").one()
+        synthesized = build_query_context_config(
+            self._GENDERS_PARAMS, "table", chart.table.id, "table"
+        )
+        chart.query_context = json.dumps(synthesized)
+        db.session.commit()
+
+        self.logout()
+        self.login(GAMMA_USERNAME)
+        rv = self.get_assert_metric(f"api/v1/chart/{chart.id}/data/", "get_data")
+
+        # --- a restricted user is DENIED — no data reachable via the
+        # synthesized context. Gamma cannot read the "Genders" chart,
+        # so the GET-by-pk path denies at the chart-access gate (404) before it
+        # reaches the datasource-access gate (403); either way the user is denied
+        # and no query result is returned. The synthesized context never relaxes
+        # authz — datasource fidelity is asserted separately in
+        # test_synthesized_context_datasource_fidelity.
+        assert rv.status_code in (403, 404)
+        assert rv.status_code != 200
+        if rv.status_code == 403:
+            assert (
+                rv.json["errors"][0]["error_type"]
+                == SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR
+            )
+
+
+def test_first_n_per_group_returns_capped_rows_and_sql_rowcount(
+    test_client, login_as_admin, physical_query_context
+):
+    physical_query_context["result_type"] = ChartDataResultType.RESULTS
+    physical_query_context["queries"][0] = {
+        "columns": [
+            {
+                "label": "parent",
+                "sqlExpression": "CASE WHEN col1 < 5 THEN 'x' ELSE 'y' END",
+                "expressionType": "SQL",
+            },
+            "col1",
+        ],
+        "metrics": [],
+        "orderby": [["col1", True]],
+        "post_processing": [
+            {
+                "operation": "first_n_per_group",
+                "options": {"groupby": ["parent"], "n": 2},
+            }
+        ],
+    }
+    rv = test_client.post(CHART_DATA_URI, json=physical_query_context)
+
+    assert rv.status_code == 200
+    result = rv.json["result"][0]
+    assert result["data"] == [
+        {"parent": "x", "col1": 0},
+        {"parent": "x", "col1": 1},
+        {"parent": "y", "col1": 5},
+        {"parent": "y", "col1": 6},
+    ]
+    assert result["rowcount"] == 4
+    assert result["sql_rowcount"] == 10
+
+
+@with_feature_flags(GLOBAL_ASYNC_QUERIES=True)
+def test_chart_data_results_type_is_sync_with_async_queries(
+    test_client, login_as_admin, physical_query_context
+):
+    physical_query_context["async_mode"] = True
+    with mock.patch.object(
+        ChartDataRestApi, "_run_async", return_value=Response(status=202)
+    ) as run_async:
+        rv = test_client.post(CHART_DATA_URI, json=physical_query_context)
+        assert rv.status_code == 202
+        run_async.assert_called_once()
+        run_async.reset_mock()
+
+        physical_query_context["result_type"] = ChartDataResultType.RESULTS
+        rv = test_client.post(CHART_DATA_URI, json=physical_query_context)
+        assert rv.status_code == 200
+        run_async.assert_not_called()
+        assert len(rv.json["result"][0]["data"]) == 10
+
+
+@with_feature_flags(GLOBAL_ASYNC_QUERIES=False)
+def test_chart_data_results_type_is_sync_without_async_queries(
+    test_client, login_as_admin, physical_query_context
+):
+    physical_query_context["async_mode"] = True
+    with mock.patch.object(ChartDataRestApi, "_run_async") as run_async:
+        for result_type in (ChartDataResultType.FULL, ChartDataResultType.RESULTS):
+            physical_query_context["result_type"] = result_type
+            rv = test_client.post(CHART_DATA_URI, json=physical_query_context)
+            assert rv.status_code == 200
+            assert len(rv.json["result"][0]["data"]) == 10
+        run_async.assert_not_called()

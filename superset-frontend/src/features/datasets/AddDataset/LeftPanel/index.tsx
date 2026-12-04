@@ -140,8 +140,9 @@ export default function LeftPanel({
       });
     }
   };
-  const setSchema = (schema: string) => {
-    if (schema) {
+  const setSchema = (schema?: string) => {
+    // An empty string is a valid schema (e.g. Spanner's default schema)
+    if (schema !== undefined) {
       setDataset({
         type: DatasetActionType.SelectSchema,
         payload: { name: 'schema', value: schema },
@@ -213,7 +214,7 @@ export default function LeftPanel({
         onTableSelectChange={setTable}
         customTableOptionLabelRenderer={customTableOptionLabelRenderer}
         {...(dataset?.catalog && { catalog: dataset.catalog })}
-        {...(dataset?.schema && { schema: dataset.schema })}
+        {...(dataset?.schema != null && { schema: dataset.schema })}
       />
     </LeftPanelStyle>
   );

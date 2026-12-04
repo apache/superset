@@ -99,9 +99,13 @@ const headerStyles = (theme: SupersetTheme) => css`
   }
 `;
 
-const buttonsStyles = (theme: SupersetTheme) => css`
+// Exported only so PageHeaderWithActions.test.tsx can assert on the
+// `overflow: hidden` declaration directly; not part of the component's
+// public API.
+export const buttonsStyles = (theme: SupersetTheme) => css`
   display: flex;
   align-items: center;
+  overflow: hidden;
   padding-left: ${theme.sizeUnit * 2}px;
 
   & .anticon-star {
@@ -128,6 +132,7 @@ export type PageHeaderWithActionsProps = {
   titlePanelAdditionalItems: ReactNode;
   rightPanelAdditionalItems: ReactNode;
   additionalActionsMenu: ReactElement;
+  actionsTriggerId?: string;
   menuDropdownProps: Omit<DropdownProps, 'overlay'>;
   tooltipProps?: {
     text?: string;
@@ -146,6 +151,7 @@ export const PageHeaderWithActions = memo(
     titlePanelAdditionalItems,
     rightPanelAdditionalItems,
     additionalActionsMenu,
+    actionsTriggerId,
     menuDropdownProps,
     showMenuDropdown = true,
     tooltipProps,
@@ -177,6 +183,7 @@ export const PageHeaderWithActions = memo(
               >
                 <span>
                   <Button
+                    id={actionsTriggerId}
                     css={menuTriggerStyles}
                     buttonStyle="tertiary"
                     aria-label={t('Menu actions trigger')}

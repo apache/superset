@@ -16,7 +16,7 @@
 # under the License.
 always_filter_main_dttm: false
 cache_timeout: null
-catalog: examples
+catalog: null
 columns:
 - advanced_data_type: null
   column_name: start_time
@@ -27,7 +27,7 @@ columns:
   groupby: true
   is_active: true
   is_dttm: true
-  python_date_format: null
+  python_date_format: epoch_ms
   type: LONGINTEGER
   verbose_name: null
 - advanced_data_type: null
@@ -39,7 +39,7 @@ columns:
   groupby: true
   is_active: true
   is_dttm: true
-  python_date_format: null
+  python_date_format: epoch_ms
   type: LONGINTEGER
   verbose_name: null
 - advanced_data_type: null
