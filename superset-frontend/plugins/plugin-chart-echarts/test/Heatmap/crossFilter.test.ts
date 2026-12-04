@@ -451,7 +451,7 @@ describe('getHeatmapCrossFilterDataMask', () => {
     expect(result.dataMask.extraFormData).not.toHaveProperty('time_range');
   });
 
-  test('cross-filter on temporal axis without timeGrain falls back to op: IN and does not set time_range', () => {
+  test('cross-filter on physical temporal axis without timeGrain emits exact equality with epoch ms and does not set time_range', () => {
     const result = getHeatmapCrossFilterDataMask({
       xColumn: 'order_date',
       yColumn: 'channel',
@@ -463,11 +463,148 @@ describe('getHeatmapCrossFilterDataMask', () => {
 
     expect(result.dataMask.extraFormData).toEqual({
       filters: [
-        { col: 'order_date', op: 'IN', val: ['2024-01-01T00:00:00'] },
+        {
+          col: 'order_date',
+          op: '==',
+          val: Date.parse('2024-01-01T00:00:00.000Z'),
+        },
         { col: 'channel', op: 'IN', val: ['web'] },
       ],
     });
     expect(result.dataMask.extraFormData).not.toHaveProperty('time_range');
+  });
+
+  test('cross-filter on ad-hoc temporal X axis with timeGrain uses grained equality with naive ISO datetime instead of TEMPORAL_RANGE', () => {
+    const adhocX = {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'CAST(order_date AS TIMESTAMP)',
+      label: 'order_ts',
+    };
+    const result = getHeatmapCrossFilterDataMask({
+      xColumn: adhocX,
+      yColumn: 'channel',
+      xValue: Date.parse('2024-01-01T00:00:00.000Z'),
+      yValue: 'web',
+      selectedKeys: [],
+      coltypeMapping: { order_ts: GenericDataType.Temporal },
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    expect(result.dataMask.extraFormData).toEqual({
+      filters: [
+        {
+          col: adhocX,
+          op: '==',
+          val: '2024-01-01T00:00:00',
+          grain: TimeGranularity.MONTH,
+        },
+        { col: 'channel', op: 'IN', val: ['web'] },
+      ],
+    });
+    expect(result.dataMask.extraFormData).not.toHaveProperty('time_range');
+  });
+
+  test('cross-filter on ad-hoc temporal Y axis uses naive ISO datetime without grain', () => {
+    const adhocY = {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'CAST(ship_date AS TIMESTAMP)',
+      label: 'ship_ts',
+    };
+    const result = getHeatmapCrossFilterDataMask({
+      xColumn: 'order_date',
+      yColumn: adhocY,
+      xValue: '2024-01-01T00:00:00',
+      yValue: Date.parse('2024-03-15T12:30:00.000Z'),
+      selectedKeys: [],
+      coltypeMapping: {
+        order_date: GenericDataType.Temporal,
+        ship_ts: GenericDataType.Temporal,
+      },
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    const expectedRange = '2024-01-01T00:00:00 : 2024-02-01T00:00:00';
+    expect(result.dataMask.extraFormData.filters).toEqual([
+      { col: 'order_date', op: 'TEMPORAL_RANGE', val: expectedRange },
+      { col: adhocY, op: '==', val: '2024-03-15T12:30:00' },
+    ]);
+    expect(result.dataMask.extraFormData.time_range).toBe(expectedRange);
+  });
+
+  test('cross-filter on temporal X with unknown grain falls back to grained equality preserving grain', () => {
+    const result = getHeatmapCrossFilterDataMask({
+      xColumn: 'order_date',
+      yColumn: 'channel',
+      xValue: '2024-01-01T00:00:00',
+      yValue: 'web',
+      selectedKeys: [],
+      coltypeMapping: { order_date: GenericDataType.Temporal },
+      timeGrain: 'P2W' as TimeGranularity,
+    });
+
+    expect(result.dataMask.extraFormData).toEqual({
+      filters: [
+        {
+          col: 'order_date',
+          op: '==',
+          val: Date.parse('2024-01-01T00:00:00.000Z'),
+          grain: 'P2W',
+        },
+        { col: 'channel', op: 'IN', val: ['web'] },
+      ],
+    });
+    expect(result.dataMask.extraFormData).not.toHaveProperty('time_range');
+  });
+
+  test('same temporal column on both axes with same value keeps exact Y match instead of widening to X bucket', () => {
+    const ts = '2024-01-15T08:00:00';
+    const result = getHeatmapCrossFilterDataMask({
+      xColumn: 'order_date',
+      yColumn: 'order_date',
+      xValue: ts,
+      yValue: ts,
+      selectedKeys: [],
+      coltypeMapping: { order_date: GenericDataType.Temporal },
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    expect(result.dataMask.extraFormData).toEqual({
+      filters: [
+        {
+          col: 'order_date',
+          op: '==',
+          val: Date.parse('2024-01-15T08:00:00.000Z'),
+        },
+      ],
+    });
+    expect(result.dataMask.extraFormData).not.toHaveProperty('time_range');
+  });
+
+  test('cross-filter on DTTM_ALIAS on Y resolves to granularitySqla and emits exact equality without grain', () => {
+    const result = getHeatmapCrossFilterDataMask({
+      xColumn: 'channel',
+      yColumn: DTTM_ALIAS,
+      xValue: 'web',
+      yValue: '2024-03-15T12:30:00',
+      selectedKeys: [],
+      granularitySqla: 'order_date',
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    expect(result.dataMask.extraFormData).toEqual({
+      filters: [
+        { col: 'channel', op: 'IN', val: ['web'] },
+        {
+          col: 'order_date',
+          op: '==',
+          val: Date.parse('2024-03-15T12:30:00.000Z'),
+        },
+      ],
+    });
+    const expectedYLabel = getTimeFormatter()(
+      new Date('2024-03-15T12:30:00.000Z'),
+    );
+    expect(result.dataMask.filterState.label).toBe(`web (${expectedYLabel})`);
   });
 
   test('cross-filter on DTTM_ALIAS resolves to granularitySqla', () => {
@@ -773,7 +910,7 @@ describe('getHeatmapDrillFilters', () => {
     });
   });
 
-  test('drill to detail on temporal axis without timeGrain emits equality filter with naive ISO datetime in val', () => {
+  test('drill to detail on physical temporal axis without timeGrain emits equality filter with epoch ms in val', () => {
     const epoch = Date.parse('2024-01-01T00:00:00.000Z');
     const filters = getHeatmapDrillFilters({
       xColumn: 'order_date',
@@ -786,7 +923,7 @@ describe('getHeatmapDrillFilters', () => {
     expect(filters[0]).toEqual({
       col: 'order_date',
       op: '==',
-      val: '2024-01-01T00:00:00',
+      val: epoch,
       formattedVal: expect.any(String),
     });
   });
@@ -834,9 +971,54 @@ describe('getHeatmapDrillFilters', () => {
     expect(filters[1]).toEqual({
       col: 'ship_date',
       op: '==',
+      val: yEpoch,
+      formattedVal: expect.any(String),
+    });
+  });
+
+  test('drill to detail on ad-hoc temporal Y uses naive ISO datetime without grain', () => {
+    const adhocY = {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'CAST(ship_date AS TIMESTAMP)',
+      label: 'ship_ts',
+    };
+    const yEpoch = Date.parse('2024-03-15T12:30:00.000Z');
+    const filters = getHeatmapDrillFilters({
+      xColumn: 'channel',
+      yColumn: adhocY,
+      xValue: 'web',
+      yValue: yEpoch,
+      coltypeMapping: { ship_ts: GenericDataType.Temporal },
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    expect(filters[1]).toEqual({
+      col: adhocY,
+      op: '==',
       val: '2024-03-15T12:30:00',
       formattedVal: expect.any(String),
     });
+  });
+
+  test('drill to detail on same temporal column with same value keeps exact ungrained match', () => {
+    const epoch = Date.parse('2024-03-15T12:30:00.000Z');
+    const filters = getHeatmapDrillFilters({
+      xColumn: 'order_date',
+      yColumn: 'order_date',
+      xValue: epoch,
+      yValue: epoch,
+      coltypeMapping: { order_date: GenericDataType.Temporal },
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    expect(filters).toEqual([
+      {
+        col: 'order_date',
+        op: '==',
+        val: epoch,
+        formattedVal: expect.any(String),
+      },
+    ]);
   });
 });
 
@@ -1046,7 +1228,7 @@ describe('getHeatmapDrillByFilters', () => {
     });
   });
 
-  test('drill by on temporal axis without timeGrain uses getTemporalBucketDrillByFilter with naive datetime', () => {
+  test('drill by on physical temporal axis without timeGrain emits equality filter with epoch ms', () => {
     const epoch = Date.parse('2024-01-01T00:00:00.000Z');
     const drillBy = getHeatmapDrillByFilters({
       xColumn: 'order_date',
@@ -1059,7 +1241,7 @@ describe('getHeatmapDrillByFilters', () => {
     expect(drillBy.xAxisFilters[0]).toEqual({
       col: 'order_date',
       op: '==',
-      val: '2024-01-01T00:00:00',
+      val: epoch,
       formattedVal: expect.any(String),
     });
   });
@@ -1107,7 +1289,7 @@ describe('getHeatmapDrillByFilters', () => {
     expect(drillBy.filters[0]).toEqual({
       col: 'ship_date',
       op: '==',
-      val: '2024-03-15T12:30:00',
+      val: yEpoch,
       formattedVal: expect.any(String),
     });
   });

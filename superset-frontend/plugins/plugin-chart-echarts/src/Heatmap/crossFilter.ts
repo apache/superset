@@ -31,7 +31,6 @@ import { NULL_STRING } from '../constants';
 import { formatSeriesName } from '../utils/series';
 import {
   formatNaiveDateTime,
-  getTemporalBucketDrillByFilter,
   getTimeBucketRange,
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
@@ -147,6 +146,23 @@ export function isTemporalColumn(
 }
 
 /**
+ * Exact temporal value for filters the backend receives as written. A physical
+ * column gets epoch milliseconds so the backend compiles it via convert_dttm;
+ * an ad-hoc SQL expression has no native column type, so it gets a naive ISO
+ * datetime string instead.
+ */
+function getHeatmapTemporalValue(
+  col: QueryFormColumn,
+  value: Exclude<DataRecordValue, null>,
+): Exclude<DataRecordValue, null | bigint> {
+  const date = parseTemporalValue(value);
+  if (!date) {
+    return toJsonSafeFilterValue(value);
+  }
+  return isPhysicalColumn(col) ? date.getTime() : formatNaiveDateTime(date);
+}
+
+/**
  * Formats a dimension value for display on the cross-filter chip or drill filter.
  */
 export function formatHeatmapValue(
@@ -166,9 +182,7 @@ export function formatHeatmapValue(
   const rawColtype = column
     ? coltypeMapping?.[getColumnLabel(column)]
     : undefined;
-  const isTemporal =
-    isTemporalColumn(column, coltypeMapping, granularitySqla) ||
-    rawColtype === GenericDataType.Temporal;
+  const isTemporal = isTemporalColumn(column, coltypeMapping, granularitySqla);
   const coltype = isTemporal ? GenericDataType.Temporal : rawColtype;
   return formatSeriesName(value, {
     timeFormatter: isTemporal
@@ -272,7 +286,7 @@ export function getHeatmapCrossFilterDataMask({
     const isTemporal = isTemporalColumn(col, coltypeMapping, granularitySqla);
     if (isTemporal) {
       const bucketLabel = parseTemporalValue(value);
-      if (isXAxis && effectiveTimeGrain) {
+      if (isXAxis && effectiveTimeGrain && isPhysicalColumn(col)) {
         const range = bucketLabel
           ? getTimeBucketRange(bucketLabel, effectiveTimeGrain)
           : undefined;
@@ -283,17 +297,17 @@ export function getHeatmapCrossFilterDataMask({
             timeRange: val,
           };
         }
-      } else if (!isXAxis && bucketLabel) {
-        // Only the x axis is bucketed by the time grain, and the backend
-        // rewrites every TEMPORAL_RANGE filter with the query time_range.
-        // Match the raw y value directly with equality.
+      }
+      if (bucketLabel) {
+        // Ad-hoc columns cannot use TEMPORAL_RANGE in the backend, unknown
+        // grains fall back to grained equality on X, and only X is bucketed
+        // by timeGrain so Y always matches its exact raw value.
         return {
           filter: {
             col,
             op: '==',
-            val: isPhysicalColumn(col)
-              ? bucketLabel.getTime()
-              : formatNaiveDateTime(bucketLabel),
+            val: getHeatmapTemporalValue(col, value),
+            ...(isXAxis && effectiveTimeGrain && { grain: effectiveTimeGrain }),
           },
         };
       }
@@ -314,11 +328,20 @@ export function getHeatmapCrossFilterDataMask({
     resolvedXColumn &&
     resolvedYColumn &&
     getColumnLabel(resolvedXColumn) === getColumnLabel(resolvedYColumn);
-  const isSameValue = xValue === yValue || (xValue == null && yValue == null);
+  const isSameValue = heatmapValueId(xValue) === heatmapValueId(yValue);
 
   if (isSameColumn && isSameValue) {
     if (resolvedXColumn) {
-      const clause = buildCrossFilterClause(resolvedXColumn, xValue, true);
+      // When both axes share a temporal column with a time grain, Y is the
+      // exact raw timestamp while X is the wider bucket; keep the exact match.
+      const keepExact =
+        Boolean(effectiveTimeGrain) &&
+        isTemporalColumn(resolvedXColumn, coltypeMapping, granularitySqla);
+      const clause = buildCrossFilterClause(
+        resolvedXColumn,
+        xValue,
+        !keepExact,
+      );
       filters.push(clause.filter);
       if (clause.timeRange) {
         timeRange = clause.timeRange;
@@ -387,14 +410,15 @@ function buildHeatmapDrillFilterClause(
     granularitySqla,
   );
   if (isTemporal) {
-    const temporalFilter = getTemporalBucketDrillByFilter(
-      resolvedCol,
-      value,
-      effectiveTimeGrain,
-      formattedVal,
-    );
-    if (temporalFilter) {
-      return temporalFilter;
+    const bucket = parseTemporalValue(value);
+    if (bucket) {
+      return {
+        col: resolvedCol,
+        op: '==',
+        val: getHeatmapTemporalValue(resolvedCol, value),
+        formattedVal,
+        ...(effectiveTimeGrain && { grain: effectiveTimeGrain }),
+      };
     }
   }
   return {
@@ -435,16 +459,19 @@ export function getHeatmapDrillFilters({
     resolvedXColumn &&
     resolvedYColumn &&
     getColumnLabel(resolvedXColumn) === getColumnLabel(resolvedYColumn);
-  const isSameValue = xValue === yValue || (xValue == null && yValue == null);
+  const isSameValue = heatmapValueId(xValue) === heatmapValueId(yValue);
 
   if (isSameColumn && isSameValue) {
     if (resolvedXColumn) {
+      const keepExact =
+        Boolean(effectiveTimeGrain) &&
+        isTemporalColumn(resolvedXColumn, coltypeMapping, granularitySqla);
       filters.push(
         buildHeatmapDrillFilterClause(
           resolvedXColumn,
           xValue,
           coltypeMapping,
-          effectiveTimeGrain,
+          keepExact ? undefined : effectiveTimeGrain,
           granularitySqla,
         ),
       );
