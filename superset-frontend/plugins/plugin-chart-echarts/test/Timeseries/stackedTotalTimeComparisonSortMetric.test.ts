@@ -20,7 +20,7 @@ import {
   ChartDataResponseResult,
   DataRecord,
   isPostProcessingPivot,
-  PostProcessingRename,
+  isPostProcessingRename,
   QueryObject,
 } from '@superset-ui/core';
 import buildQuery from '../../src/Timeseries/buildQuery';
@@ -92,10 +92,8 @@ function getPivot(query: QueryObject) {
   return pivot.options;
 }
 
-function getRename(query: QueryObject): PostProcessingRename | undefined {
-  return query.post_processing!.find(op => op?.operation === 'rename') as
-    | PostProcessingRename
-    | undefined;
+function getRename(query: QueryObject) {
+  return query.post_processing?.find(isPostProcessingRename);
 }
 
 // Applies the query's own pivot and rename to raw rows the way the backend
