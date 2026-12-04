@@ -123,6 +123,9 @@ class QueryContext:
         # Whether the limits check gave a value list a window of its own, which
         # depends on the clock, so the request runs synchronously.
         self.limit_value_list_window = False
+        # Set for downloads (e.g. exported files) whose result is not rendered
+        # in the browser, so engine fetch memory caps do not apply.
+        self.is_download = False
         # Normalize the contribution totals query before any cache key is
         # computed. The return value is unused here; we only need the side
         # effect on the totals query's row_limit.

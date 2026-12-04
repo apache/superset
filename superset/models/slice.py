@@ -502,13 +502,19 @@ class Slice(  # pylint: disable=too-many-public-methods
 
     def get_query_context(
         self,
-        query_overrides: dict[str, Any] | None = None,
-        *,
-        time_range_override: str | None = None,
+        dashboard_overrides: dict[str, Any] | None = None,
+        dashboard_filters: list[Any] | None = None,
     ) -> QueryContext | None:
         """
-        Build the saved query context with any dashboard overrides before the
-        factory derives each query's time bounds.
+        Build the chart's QueryContext from its saved query context.
+
+        Dashboard context is applied before the factory derives each query's time
+        bounds and time column, as the dashboard's first load sends it.
+
+        :param dashboard_overrides: A dashboard's native overrides, such as its
+            Time Range, Time Grain and Time Column defaults
+        :param dashboard_filters: A dashboard's default filter clauses, placed
+            ahead of the chart's saved filters
         """
         if self.query_context:
             try:
@@ -529,26 +535,21 @@ class Slice(  # pylint: disable=too-many-public-methods
                     self.id,
                 )
                 return None
-            time_range = (
-                query_overrides.get("time_range", time_range_override)
-                if query_overrides
-                else time_range_override
-            )
-            if time_range:
+            if dashboard_overrides or dashboard_filters:
                 # pylint: disable=import-outside-toplevel
                 # Deferred to avoid a circular import:
                 # superset.charts.data.dashboard_filter_context imports
                 # superset.models.dashboard, which imports this module.
                 from superset.charts.data.dashboard_filter_context import (
-                    apply_time_range_override,
+                    apply_dashboard_warm_up_context,
                 )
 
-                apply_time_range_override(query_context_payload, time_range)
-            if query_overrides:
-                query_context_payload["queries"] = [
-                    {**query, **query_overrides}
-                    for query in query_context_payload["queries"]
-                ]
+                apply_dashboard_warm_up_context(
+                    query_context_payload,
+                    dashboard_filters or [],
+                    dashboard_overrides or {},
+                    viz_type=self.viz_type,
+                )
             return self.get_query_context_factory().create(
                 **{**query_context_payload, "current_slice": self}
             )

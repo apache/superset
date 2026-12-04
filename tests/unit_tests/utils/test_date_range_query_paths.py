@@ -639,8 +639,8 @@ def warm_up(
     from superset.commands.chart.warm_up_cache import ChartWarmUpCacheCommand
 
     mocker.patch(
-        "superset.commands.chart.warm_up_cache.get_dashboard_extra_filters_and_time_range",
-        return_value=([], None),
+        "superset.commands.chart.warm_up_cache.get_dashboard_extra_filters_and_overrides",
+        return_value=([], {}),
     )
     return ChartWarmUpCacheCommand(chart, dashboard_id, None).run()
 

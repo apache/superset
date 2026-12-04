@@ -2141,12 +2141,7 @@ def chart_query_context(
     The saved query context of ``chart``, with the dashboard's ``time_extras``, as
     the dashboard and warm-up build it, or ``None`` when it has none. Runs no SQL.
     """
-    if time_extras:
-        query_context = chart.get_query_context(_query_overrides(time_extras))
-        if query_context is not None:
-            _set_time_grain(query_context, time_extras)
-        return query_context
-    return chart.get_query_context()
+    return chart.get_query_context(dashboard_overrides=time_extras)
 
 
 def _chart_dataset(chart: Slice) -> Explorable:
@@ -2161,21 +2156,6 @@ def _query_overrides(time_extras: dict[str, Any]) -> dict[str, Any]:
         for key, value in time_extras.items()
         if key in ("time_range", "granularity_sqla")
     }
-
-
-def _set_time_grain(query_context: QueryContext, time_extras: dict[str, Any]) -> None:
-    """
-    Set the grain of the dashboard's Time Grain filter on the queries of
-    ``query_context`` as the browser's ``buildQuery`` sets it: in ``extras`` and
-    on the x-axis column.
-    """
-    if not (grain := time_extras.get("time_grain_sqla")):
-        return
-    for query in query_context.queries:
-        query.extras["time_grain_sqla"] = grain
-        for column in query.columns:
-            if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
-                column["timeGrain"] = grain
 
 
 def _form_data_query_context(
