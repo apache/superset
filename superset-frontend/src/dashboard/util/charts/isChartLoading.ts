@@ -16,15 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ChartState } from 'src/explore/types';
+export interface ChartLoadTimestamps {
+  chartUpdateStartTime?: number;
+  chartUpdateEndTime?: number | null;
+}
 
 /**
  * True while a chart-data request for the chart is open: it has started and
  * has not yet succeeded, failed, timed out or been stopped.
  */
-export default function isChartLoading(
-  chart?: Pick<ChartState, 'chartUpdateStartTime' | 'chartUpdateEndTime'>,
-): boolean {
+export default function isChartLoading(chart?: ChartLoadTimestamps): boolean {
   const start = chart?.chartUpdateStartTime ?? 0;
   const end = chart?.chartUpdateEndTime ?? 0;
   return start > end;
