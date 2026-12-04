@@ -1352,6 +1352,8 @@ export function setDatasetsStatus(
 // Color persistence
 // ---------------------------------------------------------------------------
 
+const LOCKED_SAVE_CODES = new Set(['auto_refresh_prohibited', 'below_minimum']);
+
 const storeDashboardColorConfig = async (
   id: number,
   metadata: JsonObject,
@@ -1391,7 +1393,7 @@ export const persistDashboardLabelsColor =
         await storeDashboardColorConfig(id, metadata);
       } catch (error) {
         const refusal = await getSaveRefusal(error);
-        if (refusal?.code !== 'auto_refresh_prohibited') {
+        if (!refusal?.code || !LOCKED_SAVE_CODES.has(refusal.code)) {
           throw error;
         }
         logging.warn('Skipped saving dashboard label colors:', refusal.reason);
