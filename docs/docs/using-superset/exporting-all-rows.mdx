@@ -101,17 +101,27 @@ Requesting an export needs the same export permission as a normal CSV download
 
 ## What the file contains
 
-The rows are the query's own, straight from the warehouse. Nothing between
-the database and the file bounds them: `ROW_LIMIT` and `SQL_MAX_ROW` are not
-applied, and there is no row or byte ceiling.
+The rows are the query's own, straight from the warehouse. The server's caps
+do not bound them: `ROW_LIMIT` and `SQL_MAX_ROW` are not applied, and there is
+no row or byte ceiling.
+
+A row limit you set yourself is a different matter, and still applies. A chart
+with its **Row limit** set to 10 is a ten-row chart, so its export is ten rows;
+likewise a `LIMIT` you wrote in SQL Lab. Only the cap comes off. To export
+everything, raise or clear that limit before exporting.
 
 A few things are therefore *not* included, and the export says so rather than
 leaving you to notice:
 
-- **Post-processed results.** A pivot table, a forecast or a totals row is
-  computed from the whole result set in memory, which is the one thing an
-  uncapped export cannot do. Such a request is refused with an explanation;
-  the chart's raw rows are still exportable.
+- **Values computed after the query.** A forecast, a rolling window, a
+  cumulative total or a contribution percentage is calculated from the whole
+  result set in memory, which is the one thing an uncapped export cannot do.
+  The file holds the rows the query returned, and the email names what was
+  left out.
+- **The chart's layout.** A pivot table, and in fact most charts, pivot and
+  flatten their rows for display. The export is not refused for this — nothing
+  is missing — but the file is one row per group rather than the grid on
+  screen, and the email says so.
 - **A chart's secondary queries.** Some charts run more than one query — a
   table with totals, a time comparison. The file holds the chart's main result
   set, and the email says so.
