@@ -14488,7 +14488,7 @@ msgstr "검색"
 #, python-format
 msgid "Search %s record"
 msgid_plural "Search %s records"
-msgstr[0] "%s 레코드 검색"
+msgstr[0] "레코드 %s개에서 검색"
 
 msgid "Search / Filter"
 msgstr "검색 / 필터"
