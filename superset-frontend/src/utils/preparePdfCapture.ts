@@ -71,6 +71,7 @@ const hasOwnBackground = (cell: HTMLElement) => {
   return (
     backgroundColor !== '' &&
     backgroundColor !== 'transparent' &&
+    // eslint-disable-next-line theme-colors/no-literal-colors
     backgroundColor !== 'rgba(0, 0, 0, 0)'
   );
 };
