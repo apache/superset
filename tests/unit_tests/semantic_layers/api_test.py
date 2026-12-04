@@ -850,7 +850,9 @@ def test_private_draft_crud_success(
     from types import SimpleNamespace
 
     identifier = str(uuid_lib.uuid4())
-    draft = SimpleNamespace(uuid=identifier, expires_on=datetime(2026, 1, 1))
+    draft = SimpleNamespace(
+        uuid=identifier, expires_on=datetime(2026, 1, 1), base_generation=None
+    )
     save = mocker.patch(
         "superset.semantic_layers.drafts.save_draft", return_value=draft
     )
@@ -983,19 +985,28 @@ def test_host_oauth_callback_routes(
         consume.side_effect = ValueError("Invalid state")
     elif case == "transport":
         finish.side_effect = ProviderRequestError(ProviderRequestFailure.TIMEOUT)
-    params = {"state": "one-use", "code": "code"}
+    code = "private-code-sentinel"
+    provider_error = "private-provider-error-sentinel"
+    params = {"state": "one-use", "code": code}
     if case == "error":
-        params["error"] = "access_denied"
+        params["error"] = provider_error
     elif case == "no-code":
         del params["code"]
     response = client.get("/api/v1/semantic_layer/oauth2/callback", query_string=params)
+    consume.assert_called_once_with("one-use")
+    if case in {"denied", "invalid-state", "error", "no-code"}:
+        finish.assert_not_called()
+    else:
+        finish.assert_called_once()
+        assert finish.call_args.args[-1] == code
     assert response.status_code == (
         302 if case in {"draft", "saved"} else 403 if case == "denied" else 400
     )
     if response.status_code == 302:
         assert response.location.endswith(f"/oauth2/complete/{tab_id}")
     else:
-        assert "code" not in response.text
+        assert code not in response.text
+        assert provider_error not in response.text
 
 
 @SEMANTIC_LAYERS_APP

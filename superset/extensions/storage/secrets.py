@@ -31,9 +31,11 @@ from flask import current_app
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 from superset_core.extensions.storage.secrets import SecretsState as CoreSecretsState
 
 from superset import db
+from superset.extensions.storage.connection import credential_bind
 from superset.extensions.storage.persistent_dao import (
     EncryptedBytesType,
     MAX_KEY_LENGTH,
@@ -111,17 +113,28 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
     from superset.semantic_layers.resource_lock import lock_resource
 
     statement = select(SemanticLayer).where(SemanticLayer.uuid == UUID(resource))
-    if lock:
-        lock_resource(session.connection(), SemanticLayer.__table__, UUID(resource))
-        statement = statement.with_for_update()
-    if (layer := session.scalar(statement)) is not None:
+    layer = session.scalar(statement)
+    if layer is not None and lock:
+        # Drafts have no saved-layer row. Avoid locking that missing primary
+        # key: InnoDB gap locks could block unrelated connection creation.
+        lock_resource(
+            session.connection(), SemanticLayer.__table__, UUID(resource), shared=True
+        )
+        layer = session.scalar(
+            statement.with_for_update(read=True).execution_options(
+                populate_existing=True
+            )
+        )
+    if layer is not None:
         from superset.semantic_layers.registry import _extension_manifests
 
         manifest = _extension_manifests.get(layer.type)
         if manifest is None or manifest.id != extension_id:
             raise ValueError("Credential resource does not belong to this extension")
         if layer.credential_generation is None:
-            # Older application writers omit this additive, nullable column.
+            # Release shared locks before acquiring an exclusive initialization
+            # lock. These sessions contain only independent credential work.
+            session.rollback()  # pylint: disable=consider-using-transaction
             lock_resource(session.connection(), SemanticLayer.__table__, UUID(resource))
             session.execute(
                 update(SemanticLayer)
@@ -131,7 +144,8 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
                 )
                 .values(credential_generation=uuid4())
             )
-            session.refresh(layer, ["credential_generation"])
+            session.commit()  # pylint: disable=consider-using-transaction
+            return _scope(session, lock=lock)
         return SecretScope(
             extension_id, user_id, resource, str(layer.credential_generation)
         )
@@ -176,7 +190,7 @@ def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretSc
     """
     if not key or len(key) > MAX_KEY_LENGTH:
         raise ValueError("Invalid secret key")
-    engine = db.session.get_bind(mapper=ExtensionSecret)
+    engine = credential_bind(db.session, ExtensionSecret)
     for attempt in range(3):
         session = Session(bind=engine)
         try:
@@ -184,15 +198,13 @@ def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretSc
                 session.execute(text("BEGIN IMMEDIATE"))
             scope = _scope(session, lock=True)
             entry = session.scalar(
-                select(ExtensionSecret)
-                .filter_by(
+                select(ExtensionSecret).filter_by(
                     extension_id=scope.extension_id,
                     user_fk=scope.user_fk,
                     resource=scope.resource,
                     generation=scope.generation,
                     key=key,
                 )
-                .with_for_update()
             )
             if entry is None:
                 entry = ExtensionSecret(
@@ -205,7 +217,19 @@ def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretSc
                 )
                 session.add(entry)
                 session.flush()
-        except IntegrityError:
+            else:
+                # Lock only an existing primary key. A locking lookup of a
+                # missing scoped key takes an InnoDB gap lock and can block
+                # unrelated users' first inserts into the same index range.
+                entry = session.scalar(
+                    select(ExtensionSecret)
+                    .where(ExtensionSecret.uuid == entry.uuid)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if entry is None:
+                    raise StaleDataError("Credential changed during lookup")
+        except (IntegrityError, StaleDataError):
             # This retry owns a fresh session, independent of the request transaction.
             session.rollback()  # pylint: disable=consider-using-transaction
             session.close()
@@ -233,7 +257,7 @@ class SecretsState(CoreSecretsState):
     @staticmethod
     def get(key: str) -> Any:
         """Read the latest committed secret using a fresh identity map."""
-        with Session(bind=db.session.get_bind(mapper=ExtensionSecret)) as session:
+        with Session(bind=credential_bind(db.session, ExtensionSecret)) as session:
             scope = _scope(session)
             entry = session.scalar(
                 select(ExtensionSecret).filter_by(

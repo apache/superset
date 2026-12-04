@@ -44,6 +44,7 @@ from superset_core.semantic_layers.view import SemanticView as ProviderView
 from superset import db, security_manager
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
+from superset.extensions.storage.connection import credential_bind
 from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import (
     JsonKeyValueCodec,
@@ -318,7 +319,7 @@ def personal_authorization_epoch(layer: SemanticLayer) -> str | None:
     snapshots = session.info.setdefault("semantic_authorization_epochs", {})
     key = (layer.uuid, str(layer.credential_generation), get_user_id())
     if key not in snapshots:
-        with Session(bind=session.get_bind(mapper=ExtensionSecret)) as reader:
+        with Session(bind=credential_bind(session, ExtensionSecret)) as reader:
             epoch = reader.scalar(
                 select(ExtensionSecret.authorization_epoch).where(
                     ExtensionSecret.resource == str(layer.uuid),

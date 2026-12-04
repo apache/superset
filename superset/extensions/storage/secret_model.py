@@ -49,7 +49,7 @@ class ExtensionSecret(AuditMixinNullable, Model):
     resource: Mapped[str] = Column(String(36), nullable=False, index=True)
     generation: Mapped[str] = Column(String(36), nullable=False)
     key: Mapped[str] = Column(String(255), nullable=False)
-    value: Mapped[bytes] = Column(LargeBinary, nullable=False)
+    value: Mapped[bytes] = Column(LargeBinary(length=2**24 - 1), nullable=False)
     authorization_epoch: Mapped[UUID] = Column(
         UUIDType(binary=True), nullable=False, default=uuid4
     )

@@ -23,6 +23,7 @@ class SemanticLayerDraftSchema(Schema):
     type = fields.String()
     configuration = fields.Dict(required=True)
     semantic_layer_uuid = fields.UUID()
+    base_generation = fields.UUID(allow_none=True)
 
 
 class SemanticViewPutSchema(Schema):
@@ -41,6 +42,7 @@ class SemanticLayerPostSchema(Schema):
 
 class SemanticLayerPutSchema(Schema):
     draft_uuid = fields.UUID()
+    base_generation = fields.UUID(allow_none=True)
     name = fields.String()
     description = fields.String(allow_none=True)
     configuration = fields.Dict()

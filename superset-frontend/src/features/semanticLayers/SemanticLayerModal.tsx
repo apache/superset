@@ -143,6 +143,7 @@ export default function SemanticLayerModal({
   );
   const typeRequestRef = useRef(0);
   const saveRequestRef = useRef(0);
+  const baseGenerationRef = useRef<string | null>(null);
   const onCreatedRef = useRef(onCreated);
   const onUpdatedRef = useRef(onUpdated);
   useLayoutEffect(() => {
@@ -276,7 +277,10 @@ export default function SemanticLayerModal({
               type,
               configuration,
               ...(semanticLayerUuid
-                ? { semantic_layer_uuid: semanticLayerUuid }
+                ? {
+                    semantic_layer_uuid: semanticLayerUuid,
+                    base_generation: baseGenerationRef.current,
+                  }
                 : {}),
             },
           };
@@ -291,6 +295,11 @@ export default function SemanticLayerModal({
               endpoint: `/api/v1/semantic_layer/drafts/${draft}`,
             }).catch(() => undefined);
             throw new Error('Dialog closed');
+          }
+          if (semanticLayerUuid && !identifier) {
+            const baseline: unknown = json.result?.base_generation;
+            if (typeof baseline === 'string')
+              baseGenerationRef.current = baseline;
           }
           draftRef.current = draft;
           return draft;
@@ -359,6 +368,7 @@ export default function SemanticLayerModal({
         });
         if (request !== schemaRequestRef.current) return;
         const layer = json.result;
+        baseGenerationRef.current = layer.credential_generation ?? null;
         setName(layer.name ?? '');
         setSelectedType(layer.type);
         setFormData(layer.configuration ?? {});
@@ -542,7 +552,12 @@ export default function SemanticLayerModal({
           endpoint: `/api/v1/semantic_layer/${semanticLayerUuid}`,
           jsonPayload: {
             name,
-            ...(configurationDirty ? { configuration: formData } : {}),
+            ...(configurationDirty
+              ? {
+                  configuration: formData,
+                  base_generation: baseGenerationRef.current,
+                }
+              : {}),
             ...(draft ? { draft_uuid: draft } : {}),
           },
         });
