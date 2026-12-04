@@ -244,7 +244,7 @@ test.each([
       });
 
       expect(refreshChart).toHaveBeenCalledWith(1, force, 100);
-      expect(dispatch).toHaveBeenCalledWith(onFiltersRefresh());
+      expect(dispatch).toHaveBeenCalledWith(onFiltersRefresh(force));
     } finally {
       jest.useRealTimers();
     }

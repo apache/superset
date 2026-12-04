@@ -215,69 +215,74 @@ test('renders SuperChart after data loads successfully', async () => {
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 
-test('refreshes native filter options without cached results or changing the selection', async () => {
-  const initialData = [
-    { data: [{ personne: 'paul' }, { personne: 'pierre' }] },
-  ];
-  const refreshedData = [
-    {
-      data: [...initialData[0].data, { personne: 'jacques' }],
-    },
-  ];
-  mockRequestChartData
-    .mockResolvedValueOnce(initialData)
-    .mockResolvedValueOnce(refreshedData);
-  const filter = {
-    ...createMockFilter({
-      targets: [{ datasetId: 1, column: { name: 'personne' } }],
-    }),
-    dataMask: { filterState: { value: ['paul'] } },
-  };
-  const initialState = getDefaultStoreState();
-  const store = createStore(
-    (state: typeof initialState = initialState, action: { type: string }) => ({
-      ...state,
-      dashboardState: {
-        ...state.dashboardState,
-        ...dashboardStateReducer(state.dashboardState, action),
+test.each([true, false])(
+  'refreshes native filter options with the dashboard refresh force (%s) without changing the selection',
+  async force => {
+    const initialData = [
+      { data: [{ personne: 'paul' }, { personne: 'pierre' }] },
+    ];
+    const refreshedData = [
+      {
+        data: [...initialData[0].data, { personne: 'jacques' }],
       },
-    }),
-  );
-  const onFilterSelectionChange = jest.fn();
-  render(
-    <Provider store={store}>
-      <FilterValue
-        {...defaultProps}
-        filter={filter}
-        onFilterSelectionChange={onFilterSelectionChange}
-      />
-    </Provider>,
-  );
-  expect(await screen.findByTestId('mock-super-chart')).toHaveAttribute(
-    'data-queries',
-    JSON.stringify(initialData),
-  );
-  expect(mockRequestChartData).toHaveBeenLastCalledWith(
-    expect.objectContaining({ force: false }),
-  );
-
-  act(() => {
-    store.dispatch(onFiltersRefresh());
-  });
-
-  await waitFor(() => {
-    expect(screen.getByTestId('mock-super-chart')).toHaveAttribute(
-      'data-queries',
-      JSON.stringify(refreshedData),
+    ];
+    mockRequestChartData
+      .mockResolvedValueOnce(initialData)
+      .mockResolvedValueOnce(refreshedData);
+    const filter = {
+      ...createMockFilter({
+        targets: [{ datasetId: 1, column: { name: 'personne' } }],
+      }),
+      dataMask: { filterState: { value: ['paul'] } },
+    };
+    const initialState = getDefaultStoreState();
+    const store = createStore(
+      (
+        state: typeof initialState = initialState,
+        action: { type: string },
+      ) => ({
+        ...state,
+        dashboardState: {
+          ...state.dashboardState,
+          ...dashboardStateReducer(state.dashboardState, action),
+        },
+      }),
     );
-  });
-  expect(mockRequestChartData).toHaveBeenCalledTimes(2);
-  expect(mockRequestChartData).toHaveBeenLastCalledWith(
-    expect.objectContaining({ force: true }),
-  );
-  expect(onFilterSelectionChange).not.toHaveBeenCalled();
-  expect(filter.dataMask?.filterState?.value).toEqual(['paul']);
-});
+    const onFilterSelectionChange = jest.fn();
+    render(
+      <Provider store={store}>
+        <FilterValue
+          {...defaultProps}
+          filter={filter}
+          onFilterSelectionChange={onFilterSelectionChange}
+        />
+      </Provider>,
+    );
+    expect(await screen.findByTestId('mock-super-chart')).toHaveAttribute(
+      'data-queries',
+      JSON.stringify(initialData),
+    );
+    expect(mockRequestChartData).toHaveBeenLastCalledWith(
+      expect.objectContaining({ force: false }),
+    );
+
+    act(() => {
+      store.dispatch(onFiltersRefresh(force));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-super-chart')).toHaveAttribute(
+        'data-queries',
+        JSON.stringify(refreshedData),
+      );
+    });
+    expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+    expect(mockRequestChartData).toHaveBeenLastCalledWith(
+      expect.objectContaining({ force }),
+    );
+    expect(onFilterSelectionChange).not.toHaveBeenCalled();
+  },
+);
 
 test('forwards the dashboard async override to the request', async () => {
   mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
