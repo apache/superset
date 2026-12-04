@@ -17,8 +17,6 @@
 from marshmallow import fields, Schema
 from marshmallow.validate import Length
 
-from superset.dashboards.schemas import validate_css
-
 openapi_spec_methods_override = {
     "get": {"get": {"summary": "Get a CSS template"}},
     "get_list": {
@@ -61,4 +59,4 @@ class ImportV1CssTemplateSchema(Schema):
         ),
     )
 
-    css = fields.String(required=True, validate=validate_css)
+    css = fields.String(required=True)

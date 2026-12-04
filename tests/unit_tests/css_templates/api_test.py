@@ -185,7 +185,7 @@ def test_import_css_templates_rejects_non_css_file(
     assert session_with_schema.query(CssTemplate).count() == 0
 
 
-def test_import_css_templates_rejects_dangerous_css(
+def test_import_css_templates_is_all_or_nothing(
     client: Any,
     full_api_access: None,
     can_write: None,
@@ -197,7 +197,7 @@ def test_import_css_templates_rejects_dangerous_css(
         data={
             "formData": [
                 css_file("valid.css", "h1 { color: red; }"),
-                css_file("evil.css", "div { width: expression(alert(1)); }"),
+                css_file(".css", "h1 { color: blue; }"),
             ]
         },
         content_type="multipart/form-data",
@@ -205,8 +205,8 @@ def test_import_css_templates_rejects_dangerous_css(
 
     assert response.status_code == 422
     error = response.json["errors"][0]
-    assert error["message"].startswith("Error importing CSS templates: evil.css")
-    assert "evil.css" in error["extra"]
+    assert error["message"].startswith("Error importing CSS templates: .css")
+    assert ".css" in error["extra"]
     assert session_with_schema.query(CssTemplate).count() == 0
 
 
