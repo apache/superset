@@ -23,12 +23,24 @@ import pytest
 from sqlalchemy import column, select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
-from superset.constants import TimeGrain
+from superset.constants import PASSWORD_MASK, TimeGrain
 from superset.db_engine_specs.cfwae import CloudflareWorkersAnalyticsEngineSpec
 from superset.exceptions import QueryObjectValidationError
 from superset.models.core import Database
 from superset.sql.parse import SQLStatement, Table
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
+
+
+def test_connection_uri_round_trip() -> None:
+    """Editing the masked, hostless URI preserves the token and engine selection."""
+    database = Database(database_name="wae")
+    uri = "cfwae://account-id:test-token@"
+    database.set_sqlalchemy_uri(uri)
+    masked = database.safe_sqlalchemy_uri()
+    assert masked == f"cfwae://account-id:{PASSWORD_MASK}@"
+    database.set_sqlalchemy_uri(masked)
+    assert database.sqlalchemy_uri_decrypted == uri
+    assert database.db_engine_spec is CloudflareWorkersAnalyticsEngineSpec
 
 
 def test_dataset_count_metric() -> None:
@@ -99,6 +111,24 @@ def test_timestamp_filter(
         column_type,
         expected,
         datetime.fromisoformat(boundary),
+    )
+
+
+def test_dataset_time_filter() -> None:
+    """Explore compares the raw timestamp against half-open UTC bounds."""
+    dataset = SqlaTable(
+        table_name="events",
+        database=Database(database_name="wae", sqlalchemy_uri="cfwae://"),
+    )
+    timestamp = TableColumn(column_name="timestamp", type="DATETIME", table=dataset)
+    predicate = dataset.get_time_filter(
+        timestamp,
+        datetime.fromisoformat("2026-12-02T00:00:00+02:00"),
+        datetime.fromisoformat("2026-12-03T00:00:00+02:00"),
+    )
+    assert str(predicate) == (
+        "timestamp >= toDateTime('2026-12-01 22:00:00') AND "
+        "timestamp < toDateTime('2026-12-02 22:00:00')"
     )
 
 
