@@ -29,15 +29,25 @@ test('renders SQL NULL distinctly in chord labels and tooltips', () => {
   const quotedNull = '"<NULL>"';
   const nestedQuotedNull = JSON.stringify(quotedNull);
   const escapedNestedNull = JSON.stringify(nestedQuotedNull);
+  const unmatchedQuote = '"North';
   const data = {
-    nodes: [null, 'North', '<NULL>', quotedNull, nestedQuotedNull, 0],
+    nodes: [
+      null,
+      'North',
+      '<NULL>',
+      quotedNull,
+      nestedQuotedNull,
+      0,
+      unmatchedQuote,
+    ],
     matrix: [
-      [0, 4, 0, 0, 0, 0],
-      [3, 0, 2, 1, 1, 0],
-      [0, 1, 0, 0, 0, 1],
-      [0, 1, 0, 0, 0, 0],
-      [0, 1, 0, 0, 0, 0],
-      [0, 0, 1, 0, 0, 0],
+      [0, 4, 0, 0, 0, 0, 0],
+      [3, 0, 2, 1, 1, 0, 1],
+      [0, 1, 0, 0, 0, 1, 0],
+      [0, 1, 0, 0, 0, 0, 0],
+      [0, 1, 0, 0, 0, 0, 0],
+      [0, 0, 1, 0, 0, 0, 0],
+      [0, 1, 0, 0, 0, 0, 0],
     ],
   };
 
@@ -65,14 +75,16 @@ test('renders SQL NULL distinctly in chord labels and tooltips', () => {
     nestedQuotedNull,
     escapedNestedNull,
     '0',
+    unmatchedQuote,
   ]);
   expect(text('.group title')).toEqual([
     '<NULL>: 4',
-    'North: 7',
+    'North: 8',
     `${quotedNull}: 2`,
     `${nestedQuotedNull}: 1`,
     `${escapedNestedNull}: 1`,
     '0: 1',
+    `${unmatchedQuote}: 1`,
   ]);
   const connectionTitles = text('.chord title');
   expect(connectionTitles).toContain('<NULL> → North: 3\nNorth → <NULL>: 4');
@@ -86,5 +98,6 @@ test('renders SQL NULL distinctly in chord labels and tooltips', () => {
     quotedNull,
     nestedQuotedNull,
     0,
+    unmatchedQuote,
   ]);
 });
