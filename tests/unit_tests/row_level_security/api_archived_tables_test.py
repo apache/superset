@@ -45,9 +45,11 @@ def rule_ids(mocker: MockerFixture, session: Session) -> dict[str, int]:
     from superset.utils.core import RowLevelSecurityFilterType
 
     mocker.patch.object(RLSRestApi.datamodel, "_session", session)
+    session.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
     SqlaTable.metadata.create_all(session.get_bind())
     database = Database(database_name="d", sqlalchemy_uri="sqlite://")
     live = SqlaTable(table_name="live", database=database)
+    replacement = SqlaTable(table_name="replacement", database=database)
     archived = SqlaTable(table_name="archived", database=database, deleted_at=ARCHIVED)
     rule = RowLevelSecurityFilter(
         name="rule",
@@ -55,9 +57,14 @@ def rule_ids(mocker: MockerFixture, session: Session) -> dict[str, int]:
         clause="1 = 1",
         tables=[live, archived],
     )
-    db.session.add_all([live, archived, rule])
+    db.session.add_all([live, archived, replacement, rule])
     db.session.commit()
-    ids = {"rule": rule.id, "live": live.id, "archived": archived.id}
+    ids = {
+        "rule": rule.id,
+        "live": live.id,
+        "archived": archived.id,
+        "replacement": replacement.id,
+    }
 
     mocker.patch(
         "superset.commands.security.utils.security_manager.can_access_datasource",
@@ -72,6 +79,66 @@ def _rule_exists(rule_id: int) -> bool:
 
     db.session.expire_all()
     return db.session.get(RowLevelSecurityFilter, rule_id) is not None
+
+
+def _table_ids(rule_id: int) -> set[int]:
+    """Read stored bindings directly, without dataset visibility filtering."""
+    from superset import db
+    from superset.connectors.sqla.models import RLSFilterTables
+
+    return {
+        row.table_id
+        for row in db.session.query(RLSFilterTables).filter(
+            RLSFilterTables.c.rls_filter_id == rule_id
+        )
+    }
+
+
+@pytest.mark.parametrize("tables", [["live"], ["replacement"]])
+@with_feature_flags(SOFT_DELETE=True)
+def test_put_replaces_archived_bindings(
+    tables: list[str],
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    rule_ids: dict[str, int],
+) -> None:
+    """Replacing tables removes every omitted binding, including archived ones."""
+    mocker.patch(
+        "superset.commands.security.utils.security_manager.can_access_datasource",
+        return_value=True,
+    )
+    requested = [rule_ids[table] for table in tables]
+
+    response = client.put(
+        f"/api/v1/rowlevelsecurity/{rule_ids['rule']}",
+        json={"tables": requested},
+    )
+
+    assert response.status_code == 200
+    assert _table_ids(rule_ids["rule"]) == set(requested)
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_put_preserves_archived_bindings_without_tables(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    rule_ids: dict[str, int],
+) -> None:
+    """A partial update keeps both live and archived bindings."""
+    mocker.patch(
+        "superset.commands.security.utils.security_manager.can_access_datasource",
+        return_value=True,
+    )
+
+    response = client.put(
+        f"/api/v1/rowlevelsecurity/{rule_ids['rule']}",
+        json={"name": "renamed"},
+    )
+
+    assert response.status_code == 200
+    assert _table_ids(rule_ids["rule"]) == {rule_ids["live"], rule_ids["archived"]}
 
 
 @with_feature_flags(SOFT_DELETE=True)
@@ -138,6 +205,7 @@ def test_delete_allowed_with_access_to_every_dataset(
     assert response.status_code == 200
     assert response.json == {"message": "Deleted 1 rules" if bulk else "OK"}
     assert not _rule_exists(rule_ids["rule"])
+    assert _table_ids(rule_ids["rule"]) == set()
 
 
 @pytest.mark.parametrize("bulk", [False, True])
@@ -181,3 +249,4 @@ def test_delete_failure_rolls_back(
     assert response.status_code == 422
     assert response.json == {"message": "RLS rules could not be deleted."}
     assert _rule_exists(rule_ids["rule"])
+    assert _table_ids(rule_ids["rule"]) == {rule_ids["live"], rule_ids["archived"]}

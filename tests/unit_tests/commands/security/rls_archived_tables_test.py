@@ -41,6 +41,7 @@ def rule_ids(session: Session) -> dict[str, int]:
     )
     from superset.utils.core import RowLevelSecurityFilterType
 
+    session.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
     SqlaTable.metadata.create_all(session.get_bind())
     database = Database(database_name="d", sqlalchemy_uri="sqlite://")
     live = SqlaTable(table_name="live", database=database)
@@ -123,3 +124,34 @@ def test_delete_rls_rule_checks_access_on_archived_datasets(
         command = DeleteRLSRuleCommand([rule_ids["rule"]])
         with pytest.raises(RLSDatasourceForbiddenError):
             command.validate()
+
+
+@pytest.mark.parametrize("clear", [False, True])
+@with_feature_flags(SOFT_DELETE=True)
+def test_update_rls_rule_replaces_all_bindings(
+    clear: bool,
+    rule_ids: dict[str, int],
+) -> None:
+    """Replacing a preloaded, filtered relationship removes archived links too."""
+    from superset import db
+    from superset.commands.security.update import UpdateRLSRuleCommand
+    from superset.connectors.sqla.models import RLSFilterTables
+    from superset.daos.security import RLSDAO
+
+    rule = RLSDAO.find_by_id(rule_ids["rule"])
+    assert rule is not None
+    assert {table.id for table in rule.tables} == {rule_ids["live"]}
+    requested = [] if clear else [rule_ids["live"]]
+    with patch(
+        "superset.commands.security.utils.security_manager.can_access_datasource",
+        return_value=True,
+    ):
+        UpdateRLSRuleCommand(rule_ids["rule"], {"tables": requested}).run()
+
+    stored = {
+        row.table_id
+        for row in db.session.query(RLSFilterTables).filter(
+            RLSFilterTables.c.rls_filter_id == rule_ids["rule"]
+        )
+    }
+    assert stored == set(requested)

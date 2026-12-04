@@ -18,6 +18,8 @@
 import logging
 from functools import partial
 
+from sqlalchemy.orm.attributes import set_committed_value
+
 from superset.commands.base import BaseCommand
 from superset.commands.security.exceptions import (
     RLSRuleNotFoundError,
@@ -49,4 +51,7 @@ class DeleteRLSRuleCommand(BaseCommand):
         # Apply the same datasource access check as create/update: a caller may
         # only delete a rule if they can access every datasource it references.
         for rule in self._models:
-            raise_for_datasource_access(RLSDAO.get_tables(rule))
+            tables = RLSDAO.get_tables(rule)
+            raise_for_datasource_access(tables)
+            # Track every stored binding so deletion removes archived links too.
+            set_committed_value(rule, "tables", tables)

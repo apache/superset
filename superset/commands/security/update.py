@@ -22,6 +22,7 @@ from typing import Any, Optional
 from flask_babel import gettext as _
 from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import set_committed_value
 
 from superset.commands.base import BaseCommand
 from superset.commands.exceptions import DatasourceNotFoundValidationError
@@ -73,7 +74,8 @@ class UpdateRLSRuleCommand(BaseCommand):
         # tables, which lifts the filter from the tables it leaves. The caller
         # must therefore access the rule's current tables, archived ones
         # included, and the new ones when ``tables`` is present.
-        raise_for_datasource_access(RLSDAO.get_tables(self._model))
+        current_tables = RLSDAO.get_tables(self._model)
+        raise_for_datasource_access(current_tables)
         if "tables" in self._properties:
             tables = (
                 db.session.query(SqlaTable)
@@ -84,6 +86,8 @@ class UpdateRLSRuleCommand(BaseCommand):
                 raise DatasourceNotFoundValidationError()
             raise_for_datasource_access(tables)
             self._properties["tables"] = tables
+            # Compare replacements with every stored binding, not just visible ones.
+            set_committed_value(self._model, "tables", current_tables)
 
         name = self._properties.get("name")
         if name and not RLSDAO.validate_uniqueness(name, self._model.id):

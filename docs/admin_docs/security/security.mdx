@@ -643,6 +643,11 @@ multiple conditions: `client_id = 6` AND `advertiser="foo"`, etc.
 RLS clauses also support **Jinja templating** when `ENABLE_TEMPLATE_PROCESSING` is enabled, so you can write dynamic filters such as
 `user_id = '{{ current_username() }}'` to restrict rows based on the logged-in user.
 
+Updating or deleting a rule requires access to every dataset bound to it, including
+archived datasets. Deleting a rule removes all of its dataset bindings. When updating
+a rule through the API, providing `tables` replaces the complete set of bindings,
+including archived ones; omitting `tables` preserves the existing bindings.
+
 #### Filter Types
 
 There are two types of RLS filters:
