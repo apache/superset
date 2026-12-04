@@ -14,12 +14,16 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from datetime import datetime
+from unittest.mock import MagicMock
+
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
 from superset.utils.core import DatasourceType
+from tests.unit_tests.conftest import with_feature_flags
 
 
 @pytest.fixture
@@ -422,3 +426,84 @@ def test_update_command_empty_objects_to_tag_only_removes_accessible(
     }
     assert (ObjectType.dashboard, dashboard.id) in remaining
     assert (ObjectType.chart, chart.id) not in remaining
+
+
+@pytest.mark.parametrize("already_tagged", [False, True])
+@with_feature_flags(SOFT_DELETE=True)
+def test_update_command_archived_object(
+    session_with_data: Session, mocker: MockerFixture, already_tagged: bool
+) -> None:
+    """An archived object is hidden from normal lookups, so the access check
+    cannot run on it. Updating a tag must not start a new association with
+    it, but must keep one that already exists."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.models.dashboard import Dashboard
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    can_modify: MagicMock = mocker.patch(
+        "superset.commands.tag.update.current_user_can_modify_object",
+        return_value=False,
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    dashboard: Dashboard = db.session.query(Dashboard).filter_by(id=100).one()
+    if already_tagged:
+        db.session.add(
+            TaggedObject(
+                object_id=dashboard.id, object_type=ObjectType.dashboard, tag=tag
+            )
+        )
+    dashboard.deleted_at = datetime(2026, 1, 1)
+    db.session.commit()
+
+    UpdateTagCommand(
+        tag.id,
+        {
+            "name": "test_name",
+            "description": "test_description",
+            "objects_to_tag": [(ObjectType.dashboard.name, 100)],
+        },
+    ).run()
+
+    can_modify.assert_not_called()
+    remaining: set[tuple[ObjectType, int]] = {
+        (obj.object_type, obj.object_id)
+        for obj in db.session.query(TaggedObject).filter_by(tag_id=tag.id).all()
+    }
+    assert ((ObjectType.dashboard, 100) in remaining) is already_tagged
+
+
+def test_update_command_drops_association_on_missing_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """A row on an ID with no object behind it (not even an archived one) is
+    stale. Updating the tag drops it even when the request lists it, so an
+    object created later with that ID does not inherit the tag."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    db.session.add(
+        TaggedObject(object_id=9999, object_type=ObjectType.dashboard, tag=tag)
+    )
+    db.session.commit()
+
+    UpdateTagCommand(
+        tag.id,
+        {
+            "name": "test_name",
+            "description": "test_description",
+            "objects_to_tag": [(ObjectType.dashboard.name, 9999)],
+        },
+    ).run()
+
+    assert (
+        db.session.query(TaggedObject)
+        .filter_by(object_type=ObjectType.dashboard, object_id=9999)
+        .count()
+        == 0
+    )
