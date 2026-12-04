@@ -27,6 +27,8 @@ while this session's transaction is open.
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -42,6 +44,7 @@ from superset.subjects.utils import get_user_subject
 from superset.utils.core import override_user
 from superset.versioning.unit_of_work import VersionOrderConflictError
 from tests.integration_tests.base_tests import SupersetTestCase
+from tests.integration_tests.test_app import app
 
 
 def _commit_out_of_band(table: sa.Table, row_id: int, **values: Any) -> None:
@@ -70,6 +73,39 @@ def _versions(model: type[Any], row_id: int) -> list[dict[str, Any]]:
                 .order_by(table.c.transaction_id)
             ).mappings()
         ]
+
+
+def _open_versions(model: type[Any], row_id: int) -> list[dict[str, Any]]:
+    """Return the object's version rows whose validity is still open."""
+    return [v for v in _versions(model, row_id) if v["end_transaction_id"] is None]
+
+
+def _save_in_thread(
+    username: str, change: Callable[[Session], None]
+) -> tuple[threading.Thread, list[BaseException]]:
+    """Run *change* in its own session and transaction, as another request."""
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            with app.app_context():
+                # pylint: disable=import-outside-toplevel
+                from superset import security_manager
+
+                user: Any = security_manager.find_user(username)
+                session: Session = Session(bind=db.engine)
+                try:
+                    with override_user(user):
+                        change(session)
+                        session.commit()
+                finally:
+                    session.close()
+        except BaseException as error:  # pylint: disable=broad-except
+            errors.append(error)
+
+    thread: threading.Thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, errors
 
 
 class TestConcurrentSaveVersions(SupersetTestCase):
@@ -108,6 +144,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
         self.chart_id: int = chart.id
         self.other_id: int = other.id
         self.dashboard_id: int = dashboard.id
+        self.created_chart_ids: list[int] = []
 
     def tearDown(self) -> None:
         db.session.rollback()
@@ -115,6 +152,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
             (Slice, self.chart_id),
             (Slice, self.other_id),
             (Dashboard, self.dashboard_id),
+            *((Slice, created) for created in self.created_chart_ids),
         ):
             row: Any = db.session.get(model, row_id)
             if row is not None:
@@ -199,3 +237,138 @@ class TestConcurrentSaveVersions(SupersetTestCase):
             versions[-1]
         ]
         assert versions[-1]["slice_name"] == "Concurrent save renamed"
+
+    def _waiting_save_merges_both_changes(self, *, unversioned: bool) -> None:
+        if unversioned:
+            # A chart saved before version tracking began has no history; the
+            # first save mints its baseline.
+            with db.engine.begin() as connection:
+                connection.execute(
+                    sa.text("DELETE FROM slices_version WHERE id = :id"),
+                    {"id": self.chart_id},
+                )
+        db.session.expire_all()
+        chart: Slice | None = db.session.get(Slice, self.chart_id)
+        assert chart is not None
+        with override_user(self.admin):
+            chart.description = "First editor"
+            db.session.flush()  # holds the row lock until commit
+
+            def rename(session: Session) -> None:
+                other: Slice | None = session.get(Slice, self.chart_id)
+                assert other is not None
+                other.slice_name = "Second editor"
+
+            thread, errors = _save_in_thread("admin", rename)
+            thread.join(timeout=2)
+            assert thread.is_alive(), "the second save must wait for the lock"
+            db.session.commit()
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+        assert errors == []
+
+        versions: list[dict[str, Any]] = _versions(Slice, self.chart_id)
+        assert _open_versions(Slice, self.chart_id) == [versions[-1]]
+        latest: dict[str, Any] = versions[-1]
+        assert latest["slice_name"] == "Second editor"
+        assert latest["description"] == "First editor"
+        first: dict[str, Any] = next(
+            v
+            for v in versions
+            if v["description"] == "First editor" and v["slice_name"] != "Second editor"
+        )
+        assert first["transaction_id"] < latest["transaction_id"]
+
+    def test_waiting_save_is_ordered_after_and_merges_both_changes(self) -> None:
+        """A second save of the same chart waits for the first, takes a later
+        history id, and its version holds both editors' changes."""
+        self._waiting_save_merges_both_changes(unversioned=False)
+
+    def test_waiting_first_saves_of_an_unversioned_chart_mint_one_baseline(
+        self,
+    ) -> None:
+        """Two first saves of a chart with no history leave one open version."""
+        self._waiting_save_merges_both_changes(unversioned=True)
+
+    def test_edit_after_a_concurrent_creation_is_refused(self) -> None:
+        """A chart created by another save after this transaction's id cannot
+        get an earlier version from this transaction."""
+        other: Slice | None = db.session.get(Slice, self.other_id)
+        assert other is not None
+        created: dict[str, int] = {}
+        with override_user(self.admin):
+            other.description = "First flush"
+            db.session.flush()
+
+            def create(session: Session) -> None:
+                chart: Slice = Slice(
+                    slice_name="Concurrent save created",
+                    viz_type="table",
+                    datasource_type="table",
+                    params="{}",
+                )
+                session.add(chart)
+                session.flush()
+                created["id"] = chart.id
+                self.created_chart_ids.append(chart.id)
+
+            thread, errors = _save_in_thread("admin", create)
+            thread.join(timeout=30)
+            assert errors == []
+            new_chart: Slice | None = db.session.get(Slice, created["id"])
+            assert new_chart is not None
+            new_chart.description = "Edited after creation"
+            with pytest.raises(VersionOrderConflictError):
+                db.session.flush()
+        db.session.rollback()
+
+    def test_membership_change_after_a_concurrent_one_is_refused(self) -> None:
+        """Membership history is checked too: a detach cannot be recorded
+        before an attach another save committed after this transaction's id."""
+        other: Slice | None = db.session.get(Slice, self.other_id)
+        assert other is not None
+        with override_user(self.admin):
+            other.description = "First flush"
+            db.session.flush()
+
+            def attach(session: Session) -> None:
+                dashboard: Dashboard | None = session.get(Dashboard, self.dashboard_id)
+                chart: Slice | None = session.get(Slice, self.chart_id)
+                assert dashboard is not None
+                assert chart is not None
+                dashboard.slices.append(chart)
+
+            thread, errors = _save_in_thread("admin", attach)
+            thread.join(timeout=30)
+            assert errors == []
+            dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
+            assert dashboard is not None
+            db.session.refresh(dashboard)
+            dashboard.slices = []
+            with pytest.raises(VersionOrderConflictError):
+                db.session.flush()
+        db.session.rollback()
+
+    def test_unchanged_assignment_does_not_refuse(self) -> None:
+        """An object assigned its current value is not versioned, so a newer
+        concurrent version of it does not refuse this save."""
+        chart: Slice | None = db.session.get(Slice, self.chart_id)
+        other: Slice | None = db.session.get(Slice, self.other_id)
+        assert chart is not None
+        assert other is not None
+        with override_user(self.admin):
+            other.description = "First flush"
+            db.session.flush()
+
+            def rename(session: Session) -> None:
+                concurrent: Slice | None = session.get(Slice, self.chart_id)
+                assert concurrent is not None
+                concurrent.slice_name = "Concurrent save renamed"
+
+            thread, errors = _save_in_thread("admin", rename)
+            thread.join(timeout=30)
+            assert errors == []
+            chart.viz_type = chart.viz_type
+            other.description = "Second flush"
+            db.session.commit()
+        assert _versions(Slice, self.other_id)[-1]["description"] == "Second flush"

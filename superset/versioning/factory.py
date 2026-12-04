@@ -275,10 +275,10 @@ class SkipUnmodifiedPlugin(Plugin):
             return False
         if not is_modified(target):
             return True
-        return cls._matches_previous_version(target, session)
+        return cls._matches_previous_version(target, session, uow)
 
     @staticmethod
-    def _matches_previous_version(target: Any, session: Any) -> bool:
+    def _matches_previous_version(target: Any, session: Any, uow: Any) -> bool:
         """Return ``True`` when every non-excluded versioned column on
         *target* matches the value stored in its previous live version row
         (i.e., the row with ``end_transaction_id IS NULL``).
@@ -313,7 +313,11 @@ class SkipUnmodifiedPlugin(Plugin):
             return False  # no previous version → let Continuum create one
         # Compare with the row as written, which may hold a concurrent change
         # to a column this session did not touch.
-        written: dict[str, Any] | None = written_row(target, session.connection())
+        written: dict[str, Any] | None = (
+            uow.written_row(target, session)
+            if hasattr(uow, "written_row")
+            else written_row(target, session.connection())
+        )
         if written is None:
             return False
 

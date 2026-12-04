@@ -32,8 +32,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy_continuum import version_class
 
 from superset.app import SupersetApp
+from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.models.slice import Slice
-from superset.versioning.unit_of_work import lock_statement
+from superset.versioning.unit_of_work import _table_rank, lock_statement
 
 pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
     "app", [{"SQLALCHEMY_DATABASE_URI": "sqlite://"}], indirect=True
@@ -116,20 +117,36 @@ def test_rows_are_locked_before_the_history_transaction(
 
 
 @pytest.mark.parametrize(
-    ("dialect", "clause"),
+    ("dialect", "deleting", "clause"),
     [
-        (postgresql.dialect(), "FOR NO KEY UPDATE"),
-        (mysql.dialect(), "FOR UPDATE"),
-        (sqlite.dialect(), None),
+        (postgresql.dialect(), False, "FOR NO KEY UPDATE"),
+        (postgresql.dialect(), True, "FOR UPDATE"),
+        (mysql.dialect(), False, "FOR UPDATE"),
+        (sqlite.dialect(), False, None),
     ],
-    ids=["postgresql", "mysql", "sqlite"],
+    ids=["postgresql", "postgresql-delete", "mysql", "sqlite"],
 )
-def test_lock_statement_rendering(app: SupersetApp, dialect: Any, clause: Any) -> None:
+def test_lock_statement_rendering(
+    app: SupersetApp, dialect: Any, deleting: bool, clause: Any
+) -> None:
+    """Updates use the weaker PostgreSQL lock; deletes take the full lock."""
     sql: str = str(
-        lock_statement(sa.inspect(Slice), [(2,), (1,)]).compile(dialect=dialect)
+        lock_statement(sa.inspect(Slice), [(2,), (1,)], deleting=deleting).compile(
+            dialect=dialect
+        )
     )
+    if clause == "FOR UPDATE":
+        assert "NO KEY" not in sql
     assert "ORDER BY slices.id" in sql
     if clause is None:
         assert "FOR " not in sql
     else:
         assert sql.rstrip().endswith(clause)
+
+
+def test_locks_parents_before_children(app: SupersetApp) -> None:
+    """Datasets lock before their columns and metrics, as the ORM writes them
+    and as conditional dataset saves and restore lock them."""
+    parent: int = _table_rank(SqlaTable.__table__)
+    assert parent < _table_rank(TableColumn.__table__)
+    assert parent < _table_rank(SqlMetric.__table__)
