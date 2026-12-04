@@ -966,6 +966,7 @@ const Chart = (props: ChartProps) => {
               hold.releasedTriggerQuery && !waitingForTemporalMetadata
             }
             vizType={slice.viz_type}
+            sliceName={displayName || undefined}
             setControlValue={props.setControlValue ?? NOOP}
             datasetsStatus={
               datasetsStatus as 'loading' | 'error' | 'complete' | undefined

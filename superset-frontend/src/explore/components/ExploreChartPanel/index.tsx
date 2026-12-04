@@ -156,6 +156,7 @@ const EMPTY_OBJECT: Record<string, never> = {};
 const ExploreChartPanel = ({
   chart,
   slice,
+  sliceName,
   vizType,
   ownState,
   triggerRender,
@@ -337,6 +338,7 @@ const ExploreChartPanel = ({
           chart.chartStatus !== 'loading' && <Loading />}
         {chartShown && chartPanelWidth && chartPanelHeight && (
           <ChartContainer
+            sliceName={sliceName}
             width={Math.floor(chartPanelWidth)}
             height={chartPanelHeight}
             ownState={mergedOwnState}

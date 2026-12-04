@@ -402,7 +402,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
             aria-describedby={saveDescribedBy}
             data-test="query-save-button"
             css={saveButtonStyles}
-            icon={<Icons.SaveOutlined />}
+            icon={<Icons.SaveOutlined aria-hidden />}
           >
             {t('Save')}
           </Button>
