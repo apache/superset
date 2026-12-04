@@ -6508,6 +6508,30 @@ def test_compatible_dimension_rejection_is_classified(mocker: MockerFixture) -> 
     assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
 
 
+def test_query_rejection_logs_code_view_and_provider(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Operators can list refusals by code; the line carries no filter values."""
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.name = "orders_view"
+    datasource.semantic_layer.type = "metricflow"
+    query: MagicMock = mocker.MagicMock(name="query-2024-01-31-secret")
+    dispatcher: Mock = mocker.Mock(
+        side_effect=SemanticQueryRejectedError("UNALIGNED_TIME_RANGE")
+    )
+
+    with caplog.at_level("WARNING"), pytest.raises(SemanticLayerQueryRejectedError):
+        mapper._dispatch_semantic_query(datasource, dispatcher, query, row_count=True)
+
+    (record,) = [r for r in caplog.records if r.name == mapper.logger.name]
+    assert record.levelname == "WARNING"
+    assert record.getMessage() == (
+        "Semantic query rejected: code=UNALIGNED_TIME_RANGE "
+        "view=orders_view provider=metricflow"
+    )
+
+
 def test_missing_range_value_reported_before_grain(mocker: MockerFixture) -> None:
     """A range sent without a value names the missing value, not the grain."""
     event_time: Dimension = Dimension(

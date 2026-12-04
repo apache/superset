@@ -24,23 +24,43 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Cube semantic views refuse grained equality and membership filters, which
-  Cube cannot compare by bucket, instead of comparing raw timestamps; grained
-  range filters compare raw values. When a custom granularity shares its duration with a built-in grain
-  (for example a fiscal year) or with another custom granularity, that duration
-  is omitted from the dimension and logged, so charts saved on it are refused
-  instead of silently switching between fiscal and calendar buckets.
+- Semantic-layer providers may now refuse a grained query they cannot answer
+  exactly instead of approximating it: for example an equality or membership
+  filter the backend cannot compare by bucket, a time range that does not start
+  and end on the metric's period boundaries (`UNALIGNED_TIME_RANGE`), or a grain
+  the provider no longer offers. Charts saved on such a query show an error and
+  must be edited. Each refusal the provider returns while running a chart
+  query is logged at WARNING as
+  `Semantic query rejected: code=<code> view=<name> provider=<type>`, with no
+  filter values, so operators can list them by code.
 - The semantic provider SDK replaces per-grain `Dimension` variants with one
   catalog dimension declaring `grains` and explicit omission defaults. Query
   operands use composed `DimensionSelection(dimension, grain)` values, including
   filters, order/group limits, value lookups and compatibility inputs. This is a
-  breaking SDK contract: upgrade the host and every provider together. A
-  provider that saved per-grain field IDs in a semantic view's configuration
-  must refuse or convert them; for example, a MetricFlow view saved with a
-  curated field list must be re-saved (edit and re-select fields), while views
-  with no field list keep working. Semantic result caches rebuild on first use
-  with no action. Range filters, such as dashboard time ranges, compare raw
-  values even on a field that offers only grains.
+  breaking SDK contract: upgrade the host and every provider together, and have
+  providers require the first `apache-superset-core` release after 0.2.0 (see
+  `superset-core/CHANGELOG.md`). A provider that saved per-grain field IDs in a
+  semantic view's configuration must refuse or convert them; for example, a view
+  saved with a curated list of per-grain fields must be re-saved (edit and
+  re-select fields), while views with no field list keep working. Semantic
+  result caches rebuild on first use with no action. Range filters, such as
+  dashboard time ranges, compare raw values even on a field that offers only
+  grains.
+- Semantic-layer API changes for API and MCP clients:
+  - `GET /api/v1/semantic_view/<pk>/structure` no longer returns
+    `dimensions[].grain` (one entry per grain variant). Each dimension appears
+    once with its support fields (`grains`, `allows_default_grain`,
+    `omitted_grain`, `ungrained_filter`), and the response adds `time_grains`.
+    A view whose saved configuration no longer loads returns HTTP 422 with
+    `error_type` `SemanticViewConfigurationError`.
+  - `POST /api/v1/datasource/<type>/<id>/compatible` accepts
+    `dimension_grains` and, for semantic views, returns `dimension_support`.
+  - Chart data requests accept `extras.dimension_grains` (dimension name to
+    grain, or null for the native value).
+  - The MCP `get_table` tool refuses a grain on a filter whose operator is `>`,
+    `>=`, `<`, `<=` or `TEMPORAL_RANGE`, because range filters compare raw
+    values; use an equality or membership filter on the grained value, or drop
+    the grain.
 - Semantic-view charts now check each query against the provider's
   `get_compatible_dimensions` answer for the chart's metrics and dimensions. A
   chart that groups, orders or filters on a view dimension missing from that

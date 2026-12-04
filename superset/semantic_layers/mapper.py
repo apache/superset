@@ -93,6 +93,7 @@ from superset.semantic_layers.exceptions import (
     DiscoveryTarget,
     execute_semantic_query,
     normalize_provider_request_errors,
+    SemanticLayerQueryRejectedError,
 )
 from superset.semantic_layers.members import members_by_key
 from superset.semantic_layers.ordering import with_default_order
@@ -211,10 +212,21 @@ def _dispatch_semantic_query(
     # change a row count, so count dispatches skip the default order, and they
     # never reach the cache, whose descriptors assume the default was applied.
     def normalized_dispatcher(dispatched_query: SemanticQuery) -> SemanticResult:
-        result: SemanticResult = execute_semantic_query(
-            dispatcher,
-            dispatched_query if row_count else with_default_order(dispatched_query),
-        )
+        try:
+            result: SemanticResult = execute_semantic_query(
+                dispatcher,
+                dispatched_query if row_count else with_default_order(dispatched_query),
+            )
+        except SemanticLayerQueryRejectedError as ex:
+            # Operators list refusals (such as UNALIGNED_TIME_RANGE) by code.
+            # Name the view and provider only, never filter values.
+            logger.warning(
+                "Semantic query rejected: code=%s view=%s provider=%s",
+                ex.code.value,
+                getattr(datasource, "name", None),
+                getattr(getattr(datasource, "semantic_layer", None), "type", None),
+            )
+            raise
         return _coerce_empty_result(result, dispatched_query)
 
     if (
