@@ -12664,6 +12664,9 @@ msgstr ""
 msgid "Remove sheet"
 msgstr ""
 
+msgid "Remove the time_range_limits key. Set the limits in the Time range limits section."
+msgstr ""
+
 msgid "Remove widget"
 msgstr ""
 
