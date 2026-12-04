@@ -292,13 +292,13 @@ async function readOptionalPage(kind, { context, core }) {
 // actions/github-script provides.
 // ---------------------------------------------------------------------------
 
-/** wiki-labeler.yml: label a new PR or issue whose author is on a roster. */
 // github-script's context is a class instance whose repo is a getter, so an
 // object spread drops it. Swap in a payload with repo carried over explicitly.
 function withPayload(context, payload) {
   return { ...context, repo: context.repo, payload };
 }
 
+/** wiki-labeler.yml: label a new PR or issue whose author is on a roster. */
 async function labelRosterAuthor({ github, context, core }) {
   const target = context.payload.pull_request ?? context.payload.issue;
   const { rules } = await readOptionalPage('rosters', { context, core });
