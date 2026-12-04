@@ -172,6 +172,15 @@ class SemanticCacheIdentityFactory:
         )
 
     @staticmethod
+    def dimension(dimension: DimensionSelection) -> str:
+        """Serialize a selection by what its rows depend on.
+
+        Context-narrowed grain support and omission defaults are left out: they
+        decide which selections are allowed, not the rows a selection returns.
+        """
+        return _canonical_json(_canonical_dimension(dimension))
+
+    @staticmethod
     def filters(filters: set[FilterExpression] | None) -> str:
         """Serialize a predicate set with type-sensitive, order-independent groups."""
         return _canonical_json(_canonical_filters(filters))
