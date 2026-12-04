@@ -28,7 +28,12 @@ const bigIntReplacer = (_key: string, value: unknown) =>
  * data masks, chart state and row data. Plain `JSON.stringify` throws
  * "Do not know how to serialize a BigInt" on them; this writes them as
  * decimal strings, keeping their full precision.
+ *
+ * `space` is passed through to `JSON.stringify` for indented output.
  */
-export default function stringifyWithBigInt(value: unknown): string {
-  return JSON.stringify(value, bigIntReplacer);
+export default function stringifyWithBigInt(
+  value: unknown,
+  space?: string | number,
+): string {
+  return JSON.stringify(value, bigIntReplacer, space);
 }
