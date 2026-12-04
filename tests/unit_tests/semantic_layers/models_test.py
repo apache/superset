@@ -669,6 +669,45 @@ def test_semantic_view_get_extra_cache_keys(
     provider.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("overrides", "marked"),
+    [
+        ({}, True),
+        ({"series_limit_metric": None}, True),
+        ({"series_limit_metric": "total_sales"}, False),
+        ({"series_limit": 0}, False),
+        ({"series_columns": []}, False),
+        ({"columns": []}, False),
+        ({"metrics": []}, False),
+    ],
+)
+def test_semantic_view_cache_keys_mark_default_series_rank(
+    overrides: dict[str, Any], marked: bool, explicit_model_namespace: None
+) -> None:
+    """
+    A series limit without a Sort by metric now ranks by the first metric, so its
+    chart-data cache entries must not be shared with results ranked by name.
+    """
+    from superset.superset_typing import QueryObjectDict
+
+    query_obj: dict[str, Any] = {
+        "metrics": ["total_sales"],
+        "columns": ["category"],
+        "series_columns": ["category"],
+        "series_limit": 5,
+        **overrides,
+    }
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = None
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        keys: list[Hashable] = view.get_extra_cache_keys(
+            cast(QueryObjectDict, query_obj)
+        )
+
+    assert ("semantic-series-rank-first-metric-v1" in keys) is marked
+
+
 def test_semantic_view_perm() -> None:
     """Test SemanticView perm stores the view-level permission string."""
     view = SemanticView()

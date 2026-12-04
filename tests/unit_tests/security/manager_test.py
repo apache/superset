@@ -6931,3 +6931,59 @@ def test_user_view_menu_names_resolves_direct_and_group_roles(
     mocker.patch("superset.security.manager.get_user_id", return_value=users[username])
 
     assert sm.user_view_menu_names("schema_access") == expected
+
+
+def test_add_user_substitutes_random_password_when_none_given(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """A credential-less provisioning call (e.g. ``auth_user_oauth``) must not
+    leave the account with a hash of the empty string, which would validate
+    against a blank password on any reachable DB login form. The override
+    substitutes a high-entropy value before delegating to FAB."""
+    base_add_user = mocker.patch(
+        "flask_appbuilder.security.sqla.manager.SecurityManager.add_user",
+        return_value=MagicMock(spec=User),
+    )
+    sm = SupersetSecurityManager(appbuilder)
+
+    sm.add_user("alice", "Alice", "A", "alice@example.com", role=None)
+
+    forwarded_password = base_add_user.call_args.args[5]
+    assert forwarded_password
+    assert forwarded_password != ""
+
+
+def test_add_user_preserves_caller_supplied_password(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """A caller that supplies its own password or pre-hashed value is passed
+    through untouched -- the substitution only fills a genuinely empty
+    credential."""
+    base_add_user = mocker.patch(
+        "flask_appbuilder.security.sqla.manager.SecurityManager.add_user",
+        return_value=MagicMock(spec=User),
+    )
+    sm = SupersetSecurityManager(appbuilder)
+
+    sm.add_user(
+        "bob",
+        "Bob",
+        "B",
+        "bob@example.com",
+        role=None,
+        password="s3cret",  # noqa: S106
+    )
+    assert base_add_user.call_args.args[5] == "s3cret"
+
+    base_add_user.reset_mock()
+    sm.add_user(
+        "carol",
+        "Carol",
+        "C",
+        "carol@example.com",
+        role=None,
+        hashed_password="pre-hashed",  # noqa: S106
+    )
+    # Password stays empty; the pre-hashed value is honored by FAB.
+    assert base_add_user.call_args.args[5] == ""
+    assert base_add_user.call_args.args[6] == "pre-hashed"
