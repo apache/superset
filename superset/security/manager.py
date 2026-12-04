@@ -969,6 +969,79 @@ def _denormalize_base_axis_column(value: Any) -> Any:
     return {k: v for k, v in value.items() if k not in BASE_AXIS_SYNTHETIC_KEYS}
 
 
+def _column_member_name(value: Any, *, collapse_base_axis: bool) -> str | None:
+    """Return the member name a stored column value admits as a plain request.
+
+    Only a value whose comparison identity is a plain member name counts: a
+    string, or, with ``collapse_base_axis`` (as the guest check applies to
+    stored query values), a synthesized ``BASE_AXIS`` column reference that
+    collapses to one. Other dicts and adhoc expressions name no member.
+    """
+    if collapse_base_axis:
+        value = _denormalize_base_axis_column(value)
+    return value if isinstance(value, str) and value else None
+
+
+def _guest_check_admits(
+    chart: "Slice", *, column: str | None = None, metric: str | None = None
+) -> bool:
+    """Whether the guest chart-data check admits a request for one member.
+
+    Replays ``query_context_modified`` for ``chart`` with a single query that
+    names only ``column`` or ``metric``. A rejection or any error while
+    checking counts as not admitted.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.common.query_object import QueryObject
+
+    probe: Any = SimpleNamespace(
+        form_data={"slice_id": chart.id},
+        slice_=chart,
+        queries=[
+            QueryObject(
+                columns=[column] if column else [],
+                metrics=[metric] if metric else [],
+            )
+        ],
+        result_type=ChartDataResultType.FULL,
+        datasource=None,
+    )
+    try:
+        return not query_context_modified(probe)
+    except Exception:  # noqa: BLE001 pylint: disable=broad-except
+        return False
+
+
+def _stored_guest_queries(chart: "Slice") -> list[dict[str, Any]] | None:
+    """Return the chart's stored queries, or ``None`` if the guest check fails.
+
+    The guest chart-data check refuses requests when the stored query context
+    does not parse, or when it, its ``queries`` or any query has a shape the
+    check cannot read. A query's ``columns``, ``groupby`` or ``metrics`` that is
+    set but not a list is treated the same way, failing closed even where the
+    check would iterate it, so such a chart admits no member.
+    """
+    if not chart.query_context:
+        return []
+    try:
+        stored: Any = json.loads(chart.query_context)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(stored, dict):
+        return None
+    queries: Any = stored.get("queries") or []
+    if not isinstance(queries, list) or not all(
+        isinstance(query, dict)
+        and all(
+            not query.get(key) or isinstance(query.get(key), list)
+            for key in ("columns", "groupby", "metrics")
+        )
+        for query in queries
+    ):
+        return None
+    return queries
+
+
 def _payload_value_identity(value: Any, *, is_metric: bool) -> str:
     """
     Comparison identity for a column or metric in the guest anti-tamper check.
@@ -3161,18 +3234,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         need only the chart's prefetched editors and viewers. Custom checks and
         configured access bypasses retain the full chart authorization path.
 
+        Semantic-view charts are authorized for guests only, and only while the
+        guest could query the view (see ``_guest_may_query_semantic_chart``). A
+        non-guest reaching this check holds no grant to query the view; a
+        promiscuous dashboard viewer is given datasource access by the endpoint
+        and gets the full verbose map instead. Callers must still limit the
+        labels to ``guest_queryable_chart_members``.
+
         :param dashboard: The dashboard whose member chart supplies the labels
-        :param chart: A member chart on its matching SQLAlchemy dataset
+        :param chart: A member chart on its matching dataset or semantic view
         :param guest_dashboard_access: Request-local result of has_guest_access;
             callers may supply it to reuse the same dashboard decision
         :param datasource_access: Request-local result of can_access_datasource
             for this chart's dataset; False avoids repeating a failed check
         :returns: Whether the caller may receive the chart's display labels
         """
-        if (
-            chart.datasource_type != DatasourceType.TABLE
-            or chart not in dashboard.slices
-        ):
+        is_table: bool = chart.datasource_type == DatasourceType.TABLE
+        is_semantic: bool = chart.datasource_type == DatasourceType.SEMANTIC_VIEW
+        if not (is_table or is_semantic) or chart not in dashboard.slices:
             return False
 
         stock_chart_access = (
@@ -3181,6 +3260,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             is STOCK_RAISE_FOR_ACCESS
         )
         if not self.is_guest_user():
+            if is_semantic:
+                return False
             if (
                 datasource_access is False
                 and stock_chart_access
@@ -3195,14 +3276,95 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         if guest_dashboard_access is None:
             guest_dashboard_access = self.has_guest_access(dashboard)
-        if not guest_dashboard_access or not self._guest_token_allows_dataset(
-            chart.datasource_id
+        if not guest_dashboard_access or not (
+            self._guest_may_query_semantic_chart(chart)
+            if is_semantic
+            else self._guest_token_allows_dataset(chart.datasource_id)
         ):
             return False
 
         if stock_chart_access:
             return True
         return self.can_access_chart(chart)
+
+    def _guest_may_query_semantic_chart(self, chart: "Slice") -> bool:
+        """Whether a guest's token and row rules let it query ``chart``'s view.
+
+        A token with a dataset allowlist (dataset-id space) cannot reach a
+        semantic chart, and a guest row rule on the view makes semantic queries
+        refuse (``raise_for_unsupported_guest_rls``).
+        """
+        if self._guest_token_has_dataset_allowlist():
+            return False
+        view: "BaseDatasource | Explorable | None" = chart.resolved_datasource
+        return view is not None and not self.get_guest_rls_filters(view)
+
+    @staticmethod
+    def guest_queryable_chart_members(
+        chart: "Slice",
+    ) -> tuple[set[str], set[str]]:
+        """Return the column and metric member names a guest may request.
+
+        Mirrors ``_columns_metrics_modified``, never exceeding it: the guest
+        chart-data check admits columns saved under the column params, metrics
+        saved under the metric params, and the list-valued columns/group-bys
+        and metrics of the chart's stored query context, each in its own role.
+        A label for any other name, or for a name in the other role, would
+        describe a member the guest cannot query. Only values the check admits
+        as a plain member name count (see ``_column_member_name``): stored
+        params are compared without ``BASE_AXIS`` collapsing, so a saved dict
+        names nothing here, while stored query values are collapsed, as the
+        check does. A stored query context that does not parse or has an
+        unexpected shape, including a set ``columns``/``groupby``/``metrics``
+        that is not a list, admits nothing (see ``_stored_guest_queries``).
+
+        :param chart: A saved chart
+        :returns: Requestable column names, then requestable metric names
+        """
+        stored_queries: list[dict[str, Any]] | None = _stored_guest_queries(chart)
+        if stored_queries is None:
+            return set(), set()
+        is_tree_mode: bool = _is_tree_mode_chart(chart)
+        params: dict[str, Any] = chart.params_dict
+
+        def listed(query: dict[str, Any], key: str) -> list[Any]:
+            value: Any = query.get(key)
+            return value if isinstance(value, list) else []
+
+        columns: set[str] = {
+            name
+            for key in _STORED_COLUMN_PARAMS
+            + (("tree_columns",) if is_tree_mode else ())
+            for item in _ensure_list(params.get(key))
+            if (name := _column_member_name(item, collapse_base_axis=False))
+        }
+        columns.update(
+            name
+            for query in stored_queries
+            for key in ("columns", "groupby")
+            for item in listed(query, key)
+            if (name := _column_member_name(item, collapse_base_axis=True))
+        )
+        metrics: set[str] = {
+            item
+            for key in _STORED_METRIC_PARAMS
+            + (("tree_metrics",) if is_tree_mode else ())
+            for item in _ensure_list(params.get(key))
+            if isinstance(item, str)
+        }
+        metrics.update(
+            item
+            for query in stored_queries
+            for item in listed(query, "metrics")
+            if isinstance(item, str)
+        )
+        # Keep only names the real guest check admits for a request naming
+        # just that member, so any stored state that makes it refuse or fail
+        # withholds the label too.
+        return (
+            {name for name in columns if _guest_check_admits(chart, column=name)},
+            {name for name in metrics if _guest_check_admits(chart, metric=name)},
+        )
 
     def get_dashboard_access_error_object(  # pylint: disable=invalid-name
         self,
@@ -7515,6 +7677,17 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         if isinstance(user, GuestUser):
             return user
         return None
+
+    def _guest_token_has_dataset_allowlist(self) -> bool:
+        """Return whether the current guest token carries a ``datasets`` list.
+
+        The allowlist holds dataset ids only, so a token that carries one can
+        reach no semantic view.
+        """
+        guest_user = self.get_current_guest_user_if_guest()
+        if guest_user is None:
+            return False
+        return guest_user.guest_token.get("datasets") is not None
 
     def _guest_token_allows_dataset(self, datasource_id: Optional[int]) -> bool:
         """Return whether the current guest token permits this dataset.
