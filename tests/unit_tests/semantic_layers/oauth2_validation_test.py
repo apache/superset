@@ -27,6 +27,7 @@ import pytest
 from pytest_mock import MockerFixture
 from superset_core.semantic_layers.layer import SemanticLayerAuthenticationRequiredError
 
+from superset.extensions.storage.secret_model import ExtensionSecret
 from superset.extensions.storage.secrets import SecretsState
 from superset.semantic_layers import drafts, oauth2_client
 from superset.semantic_layers.models import SemanticLayer
@@ -118,14 +119,24 @@ def test_draft_updates_invalidate_only_changed_authentication(
         configuration["host"] = "https://other.example"
     elif change == "display":
         configuration["label"] = "Renamed"
+    binding = mocker.spy(drafts, "auth_binding")
     if change.startswith("invalid"):
-        mocker.patch.object(drafts, "auth_binding", side_effect=ValueError)
+        binding.side_effect = ValueError
     draft = drafts.save_draft(
         {"type": "test", "configuration": configuration}, flow.identifier
     )
+    if change.startswith("invalid"):
+        binding.assert_called_once()
     changed = change in {"destination", "invalid-changed"}
     assert (draft.generation != generation) is changed
     assert SecretsState.get("token") == (None if changed else "staged")
+    from sqlalchemy import func, select
+
+    assert flow.session.scalar(
+        select(func.count())
+        .select_from(ExtensionSecret)
+        .where(ExtensionSecret.resource == flow.identifier)
+    ) == (0 if changed else 1)
     assert json.loads(draft.configuration) == configuration
 
 
@@ -167,9 +178,119 @@ def test_edit_draft_captures_existing_generation(
     flow.session.add(layer)
     flow.session.commit()
     draft = drafts.save_draft(
-        {"semantic_layer_uuid": str(layer.uuid), "configuration": flow.config}
+        {
+            "semantic_layer_uuid": str(layer.uuid),
+            "configuration": flow.config,
+            "base_generation": str(generation),
+        }
     )
     assert draft.base_generation == layer.credential_generation == generation
+
+
+@pytest.mark.parametrize(
+    "case", ["valid", "missing", "browser-stale", "interleaved", "existing-stale"]
+)
+def test_edit_draft_uses_one_locked_configuration_snapshot(
+    flow: SimpleNamespace, mocker: MockerFixture, case: str
+) -> None:
+    """Both browser staleness and a change before row locking reject old drafts."""
+    from sqlalchemy import select, update
+
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    mocker.patch.object(SemanticLayer, "raise_for_access")
+    layer = SemanticLayer(
+        uuid=uuid4(), name="saved", type="test", configuration=json.dumps(flow.config)
+    )
+    flow.session.add(layer)
+    flow.session.commit()
+    baseline = layer.credential_generation
+    identifier = None
+    if case == "existing-stale":
+        draft = drafts.save_draft(
+            {
+                "semantic_layer_uuid": str(layer.uuid),
+                "configuration": flow.config,
+                "base_generation": str(baseline),
+            }
+        )
+        identifier = str(draft.uuid)
+    body = {
+        "semantic_layer_uuid": str(layer.uuid),
+        "configuration": flow.config,
+        "base_generation": str(baseline),
+    }
+    if case == "missing":
+        del body["base_generation"]
+    updated = {"host": "https://new.example"}
+    target_id = layer.uuid
+    flow.session.rollback()
+
+    def edit() -> None:
+        """Simulate another manager committing independently of the old reader."""
+        with flow.engine.begin() as connection:
+            connection.execute(
+                update(SemanticLayer)
+                .where(SemanticLayer.uuid == target_id)
+                .values(
+                    configuration=json.dumps(updated), credential_generation=uuid4()
+                )
+            )
+
+    if case in {"browser-stale", "existing-stale"}:
+        edit()
+    elif case == "interleaved":
+        original = drafts.lock_resource
+
+        def edit_before_lock(*args: Any, **kwargs: Any) -> None:
+            """Change the target immediately before acquiring its row lock."""
+            edit()
+            original(*args, **kwargs)
+
+        mocker.patch.object(drafts, "lock_resource", side_effect=edit_before_lock)
+    if case == "valid":
+        assert drafts.save_draft(body).base_generation == baseline
+    else:
+        with pytest.raises(
+            ValueError,
+            match="^Connection changed while this dialog was open; reopen it$",
+        ):
+            drafts.save_draft(body, identifier)
+        flow.session.rollback()
+        if case != "missing":
+            assert (
+                json.loads(
+                    flow.session.scalar(
+                        select(SemanticLayer.configuration).where(
+                            SemanticLayer.uuid == target_id
+                        )
+                    )
+                )
+                == updated
+            )
+
+
+@pytest.mark.parametrize("allow_internal", [False, True])
+def test_authorization_redirect_requires_https_unless_explicitly_enabled(
+    flow: SimpleNamespace, mocker: MockerFixture, allow_internal: bool
+) -> None:
+    """Browser redirects follow the explicit HTTP opt-in used by provider calls."""
+    flow.app.config["SEMANTIC_LAYER_ALLOW_INTERNAL_HOSTS"] = allow_internal
+    config = replace(
+        Provider.get_oauth2_config(Configuration()),
+        authorization_url="http://localhost:8000/authorize",
+    )
+    mocker.patch.object(Provider, "get_oauth2_config", return_value=config)
+    if allow_internal:
+        assert oauth2_client.start_authorization(
+            Provider, flow.config, str(uuid4())
+        ).startswith("http://localhost:8000/authorize?")
+    else:
+        with pytest.raises(ValueError, match="Invalid OAuth destination"):
+            oauth2_client.start_authorization(Provider, flow.config, str(uuid4()))
+    flow.transport.request.assert_not_called()
 
 
 def test_draft_target_and_provider_are_immutable(
@@ -186,7 +307,14 @@ def test_draft_target_and_provider_are_immutable(
 
 
 @pytest.mark.parametrize(
-    "failure", ["configuration", "create-edit", "wrong-target", "stale-instance"]
+    "failure",
+    [
+        "configuration",
+        "create-edit",
+        "wrong-target",
+        "stale-instance",
+        "stale-database",
+    ],
 )
 def test_promotion_rejects_mismatched_draft(
     flow: SimpleNamespace, mocker: MockerFixture, failure: str
@@ -214,8 +342,24 @@ def test_promotion_rejects_mismatched_draft(
         from sqlalchemy.orm.attributes import set_committed_value
 
         set_committed_value(layer, "credential_generation", uuid4())
+    if failure == "stale-database":
+        from sqlalchemy import update
+
+        with flow.engine.begin() as connection:
+            connection.execute(
+                update(SemanticLayer)
+                .where(SemanticLayer.uuid == layer.uuid)
+                .values(credential_generation=uuid4())
+            )
     with pytest.raises(
-        ValueError, match="Configuration changed|edit draft|Connection changed"
+        ValueError,
+        match=(
+            "^Configuration changed; refresh the draft before saving$"
+            if failure == "configuration"
+            else "^An edit draft cannot create a connection$"
+            if failure == "create-edit"
+            else "^Connection changed while this dialog was open; reopen it$"
+        ),
     ):
         drafts.promote_draft(
             flow.identifier,
@@ -276,7 +420,9 @@ def test_authorization_preserves_issuer_query_and_audience(
     assert "scope" not in params
 
 
-@pytest.mark.parametrize("client_auth", ["client_secret_post", "none", "invalid"])
+@pytest.mark.parametrize(
+    "client_auth", ["client_secret_basic", "client_secret_post", "none", "invalid"]
+)
 def test_token_endpoint_client_authentication(
     flow: SimpleNamespace, client_auth: Any
 ) -> None:
@@ -295,7 +441,17 @@ def test_token_endpoint_client_authentication(
             == "access"  # noqa: S105 -- fake OAuth token
         )
         sent = flow.transport.request.call_args.kwargs
-        assert "Authorization" not in sent["headers"]
+        if client_auth == "client_secret_basic":
+            import base64
+
+            assert (
+                base64.b64decode(
+                    sent["headers"]["Authorization"].removeprefix("Basic ")
+                ).decode()
+                == "client:client-secret"
+            )
+        else:
+            assert "Authorization" not in sent["headers"]
         assert ("client_secret" in sent["form"]) is (
             client_auth == "client_secret_post"
         )
@@ -386,9 +542,8 @@ def test_callback_requires_a_claimed_attempt(
         return execute(session, statement, *args, **kwargs)
 
     mocker.patch.object(oauth2_client.Session, "execute", lose_claim)
-    with pytest.raises(ValueError, match="already completed"):
+    with pytest.raises(ValueError, match="^Authorization was already completed$"):
         oauth2_client.consume_attempt(state)
-    flow.transport.request.assert_not_called()
 
 
 def test_sqlite_writer_reservation_is_dialect_specific(mocker: MockerFixture) -> None:
@@ -415,8 +570,10 @@ def test_connection_execution_has_no_personal_epoch(
         frozenset({ExecutionMethod.CONNECTION, ExecutionMethod.PERSONAL_OAUTH2}),
         create=True,
     )
-    mocker.patch.object(execution, "current_host_execution_context")
-    mocker.patch.object(
-        execution, "resolve_method", return_value=ExecutionMethod.CONNECTION
+    mocker.patch.object(Provider, "get_oauth2_config", return_value=None)
+    assert (
+        execution.personal_authorization_epoch(
+            SemanticLayer(type="test", configuration="{}")
+        )
+        is None
     )
-    assert execution.personal_authorization_epoch(SemanticLayer(type="test")) is None

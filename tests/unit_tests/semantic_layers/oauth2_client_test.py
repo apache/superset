@@ -64,6 +64,7 @@ class Configuration(BaseModel):
     """A provider with explicit protected destination identity."""
 
     host: str = "https://data.example"
+    label: str = ""
     client_secret: SecretStr = SecretStr("client-secret")
 
 
@@ -501,6 +502,82 @@ def test_cleanup_waits_for_promotion_and_preserves_saved_credentials(
         sessions.remove()
 
 
+@pytest.mark.parametrize("size", [37000, 65534])
+def test_allowed_secret_sizes_survive_encryption_expansion(
+    flow: SimpleNamespace, size: int
+) -> None:
+    """The plaintext limit must remain writable after encryption exceeds 64 KiB."""
+    value = "x" * size
+    SecretsState.set("large", value)
+    assert SecretsState.get("large") == value
+    with Session(flow.engine) as reader:
+        entry = reader.scalar(
+            select(ExtensionSecret).where(ExtensionSecret.key == "large")
+        )
+        assert entry is not None
+        assert len(entry.value) > 65535
+
+
+def test_one_users_slow_refresh_does_not_lock_out_other_users(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Shared resource locks allow independent users to obtain their own secrets."""
+    from threading import Event
+
+    from sqlalchemy.orm import scoped_session, sessionmaker
+
+    from superset.extensions.storage.secrets import encode_secret, locked_secret
+
+    if flow.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite serializes writers instead of supporting shared row locks")
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    layer = SemanticLayer(
+        uuid=uuid4(), name="shared", type="test", configuration=json.dumps(flow.config)
+    )
+    flow.session.add(layer)
+    flow.session.commit()
+    identifier = str(layer.uuid)
+    flow.session.close()
+    sessions = scoped_session(sessionmaker(bind=flow.engine))
+    mocker.patch(
+        "superset.extensions.storage.secrets.db", SimpleNamespace(session=sessions)
+    )
+    held, release = Event(), Event()
+
+    def refresh(user: int) -> None:
+        """Hold one user's exchange while another user writes independently."""
+        with flow.app.test_request_context(), use_context(create_context()):
+            set_user(user)
+            resource = semantic_secret_resource.set(identifier)
+            try:
+                with locked_secret(TOKEN_KEY) as (session, entry, scope):
+                    entry.value = encode_secret(
+                        {"access_token": str(user)}, scope, session
+                    )
+                    if user == 42:
+                        held.set()
+                        assert release.wait(10)
+            finally:
+                semantic_secret_resource.reset(resource)
+                sessions.remove()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(refresh, 42)
+        try:
+            assert held.wait(10)
+            pool.submit(refresh, 43).result(timeout=5)
+        finally:
+            release.set()
+        first.result(timeout=10)
+    with Session(flow.engine) as reader:
+        assert {
+            row.user_fk
+            for row in reader.scalars(
+                select(ExtensionSecret).where(ExtensionSecret.resource == identifier)
+            )
+        } == {42, 43}
+
+
 def response(access: str, refresh: str | None = "rotated") -> ProviderResponse:
     """Build a bounded token response returned by the host transport."""
     payload = {"access_token": access, "expires_in": 3600, "token_type": "Bearer"}
@@ -853,7 +930,11 @@ def test_old_writer_edit_promotes_reachable_credentials(
     flow.session.commit()
     if draft_state == "new":
         draft = save_draft(
-            {"semantic_layer_uuid": str(layer.uuid), "configuration": flow.config}
+            {
+                "semantic_layer_uuid": str(layer.uuid),
+                "configuration": flow.config,
+                "base_generation": None,
+            }
         )
         assert draft.base_generation == layer.credential_generation
         assert draft.base_generation is not None

@@ -30,8 +30,9 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
-from flask import url_for
+from flask import current_app, url_for
 from flask_appbuilder import Model
+from flask_babel import gettext as _
 from sqlalchemy import Column, DateTime, delete, ForeignKey, Integer, select, String
 from sqlalchemy.orm import Mapped, Session
 from sqlalchemy_utils import UUIDType
@@ -45,6 +46,7 @@ from superset_core.semantic_layers.transport import ProviderRequestError, Reques
 
 from superset import db, security_manager
 from superset.extensions import encrypted_field_factory
+from superset.extensions.storage.connection import credential_bind
 from superset.extensions.storage.secrets import (
     _scope,
     decode_secret,
@@ -89,7 +91,7 @@ def _authenticated_user() -> int:
     """Personal OAuth cannot offer an interactive flow to guests or anonymous users."""
     user = get_user_id()
     if user is None or security_manager.is_guest_user():
-        raise ValueError("Personal authorization requires a signed-in user")
+        raise ValueError(_("Personal authorization requires a signed-in user."))
     return user
 
 
@@ -100,7 +102,13 @@ def _binding(config: OAuth2Config) -> str:
     for value in (config.authorization_url, config.token_url, *config.resource_origins):
         parts = urlsplit(value)
         if (
-            parts.scheme not in {"http", "https"}
+            parts.scheme
+            not in (
+                {"http", "https"}
+                if current_app.config.get("SEMANTIC_LAYER_ALLOW_INTERNAL_HOSTS", False)
+                is True
+                else {"https"}
+            )
             or not parts.hostname
             or parts.username
             or parts.password
@@ -127,7 +135,7 @@ def start_authorization(
     verifier = generate_code_verifier()
     nonce = secrets.token_urlsafe(32)
     callback = url_for("SemanticLayerRestApi.oauth2_callback", _external=True)
-    with Session(bind=db.session.get_bind(mapper=OAuth2Attempt)) as session:
+    with Session(bind=credential_bind(db.session, OAuth2Attempt)) as session:
         scope = _scope(session, lock=True)
         payload = {
             "namespace": metadata_namespace(session.connection()),
@@ -176,7 +184,7 @@ def consume_attempt(state: str) -> dict[str, Any]:
     user = _authenticated_user()
     if not state or len(state) > 256:
         raise ValueError("Invalid authorization state")
-    with Session(bind=db.session.get_bind(mapper=OAuth2Attempt)) as session:
+    with Session(bind=credential_bind(db.session, OAuth2Attempt)) as session:
         attempt = session.scalar(
             select(OAuth2Attempt)
             .where(
@@ -366,7 +374,7 @@ def configuration_actions(
     return [
         SemanticLayerAction(
             id="oauth2",
-            label="Connect account",
+            label=_("Connect account"),
             status="connected" if connected else "required",
             required=True,
         )

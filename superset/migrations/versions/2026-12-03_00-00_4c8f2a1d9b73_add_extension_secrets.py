@@ -61,7 +61,7 @@ def upgrade() -> None:
         sa.Column("resource", sa.String(36), nullable=False),
         sa.Column("generation", sa.String(36), nullable=False),
         sa.Column("key", sa.String(255), nullable=False),
-        sa.Column("value", sa.LargeBinary, nullable=False),
+        sa.Column("value", sa.LargeBinary(length=2**24 - 1), nullable=False),
         sa.Column("authorization_epoch", UUIDType(binary=True), nullable=False),
         sa.Column("is_encrypted", sa.Boolean, server_default=sa.true(), nullable=False),
         *_audit_columns(),

@@ -57,6 +57,12 @@ A name-only edit that omits configuration does not require that schema.
 The connection editor preserves your personal OAuth connection when reopening
 unchanged settings. Renaming a connection does not require reconnecting your
 account or changing its settings.
+The editor checks the configuration version loaded when you opened it. If another
+manager changes the connection before you finish, reopen the dialog to load their
+changes before saving your own.
+API clients can use the returned `credential_generation` as `base_generation`
+when updating configuration. Edit drafts require this baseline, including an
+explicit `null` for a connection whose generation has not been initialized.
 Changing connection dependencies can clear
 dependent selections, so check those fields before saving.
 

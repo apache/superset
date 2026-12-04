@@ -23,6 +23,7 @@ from typing import Iterator
 from uuid import uuid4
 
 from flask import current_app, has_request_context, url_for
+from flask_babel import gettext as _
 from superset_core.semantic_layers.layer import SemanticLayerAuthenticationRequiredError
 
 from superset.exceptions import OAuth2RedirectError
@@ -52,7 +53,7 @@ def check_for_oauth2(
 
             raise SupersetSecurityException(
                 SupersetError(
-                    message="Personal authorization requires a signed-in user.",
+                    message=_("Personal authorization requires a signed-in user."),
                     error_type=SupersetErrorType.SEMANTIC_EXECUTION_REFUSED_ERROR,
                     level=ErrorLevel.ERROR,
                 )

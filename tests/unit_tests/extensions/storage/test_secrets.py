@@ -27,11 +27,14 @@ from unittest.mock import patch
 
 import pytest
 from flask import Flask
+from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import QueuePool
 
 from superset.extensions.context import use_context
+from superset.extensions.storage.connection import credential_bind
 from superset.extensions.storage.secret_model import ExtensionSecret
 from superset.extensions.storage.secrets import SecretsState
 from tests.unit_tests.extensions.storage.conftest import create_context, set_user
@@ -58,6 +61,81 @@ def test_secrets_require_extension_and_user(app: Flask, secret_engine: Engine) -
         with use_context(create_context()):
             with pytest.raises(RuntimeError, match="authenticated user"):
                 SecretsState.get("token")
+
+
+def test_credentials_progress_with_an_exhausted_request_pool(
+    app: Flask, secret_engine: Engine
+) -> None:
+    """Credential commits need no second slot in the caller's full request pool."""
+    engine = create_engine(
+        secret_engine.url,
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.1,
+    )
+    app.config["SECRET_KEY"] = "test-secret"
+    with (
+        app.test_request_context(),
+        use_context(create_context()),
+        Session(engine) as outer,
+        patch("superset.extensions.storage.secrets.db", SimpleNamespace(session=outer)),
+    ):
+        set_user(42)
+        outer.connection()
+        isolated = credential_bind(outer, ExtensionSecret)
+        assert isolated.pool is not engine.pool
+        assert isolated.pool.size() == engine.pool.size() == 1
+        assert isolated is credential_bind(outer, ExtensionSecret)
+        SecretsState.set("token", "committed")
+        assert SecretsState.get("token") == "committed"
+        # Exceptions in an independent write return its pool slot and leave
+        # the caller's connection and transaction usable.
+        with pytest.raises(ValueError, match="size limit"):
+            SecretsState.set("token", "x" * 65537)
+        assert isolated.pool.checkedout() == 0
+        assert engine.pool.checkedout() == 1
+        outer.rollback()
+        assert SecretsState.get("token") == "committed"
+        isolated.dispose()
+    engine.dispose()
+
+
+def test_secret_storage_has_room_for_encryption_overhead() -> None:
+    """MySQL must use MEDIUMBLOB rather than the smaller default BLOB."""
+    from sqlalchemy.dialects import mysql
+    from sqlalchemy.schema import CreateTable
+
+    ddl = str(CreateTable(ExtensionSecret.__table__).compile(dialect=mysql.dialect()))
+    assert "value BLOB(16777215)" in ddl
+
+
+def test_credential_pool_discards_inherited_connections(
+    app: Flask, secret_engine: Engine, mocker: MockerFixture
+) -> None:
+    """A worker must recreate its credential pool without closing parent sockets."""
+    import os
+
+    with app.app_context(), Session(secret_engine) as caller:
+        parent = credential_bind(caller, ExtensionSecret)
+        dispose = mocker.spy(parent, "dispose")
+        mocker.patch(
+            "superset.extensions.storage.connection.os.getpid",
+            return_value=os.getpid() + 1,
+        )
+        child = credential_bind(caller, ExtensionSecret)
+        assert child is not parent
+        assert child.pool is not parent.pool
+        dispose.assert_called_once_with(close=False)
+        child.dispose()
+
+
+def test_in_memory_credentials_keep_the_same_database(app: Flask) -> None:
+    """Recreating a SQLite memory pool would silently open a different database."""
+    engine = create_engine("sqlite:///:memory:")
+    with app.app_context(), Session(engine) as caller:
+        assert credential_bind(caller, ExtensionSecret) is engine
+    engine.dispose()
 
 
 def test_fresh_reads_and_durable_writes(app: Flask, secret_engine: Engine) -> None:
