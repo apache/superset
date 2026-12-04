@@ -42,7 +42,7 @@ dependencies = [
     # ``google-auth`` 2.53+ dropped it, so Superset must declare it
     # explicitly to keep fresh ``pip install apache-superset`` working
     # without the ``base.txt`` lock file (#40962).
-    "cachetools>=8.0.0, <9",
+    "cachetools>=8.0.2, <9",
     "celery>=5.7.0, <6.0.0",
     "click>=8.5.1",
     "click-option-group",
@@ -94,7 +94,7 @@ dependencies = [
     "parsedatetime",
     "paramiko>=5.1.0, <6.0",
     "Pillow>=13.0.0, <14", # raise floor to match resolved pin
-    "pydantic>=2.14.2",
+    "pydantic>=2.14.4",
     "pyparsing>=3.3.3, <4",
     "python-dateutil",
     "python-dotenv", # optional dependencies for Flask but required for Superset, see https://flask.palletsprojects.com/en/stable/installation/#optional-dependencies

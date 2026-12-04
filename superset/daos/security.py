@@ -17,6 +17,8 @@
 
 from typing import Optional
 
+from sqlalchemy import delete, select
+
 from superset.connectors.sqla.models import (
     RLSFilterTables,
     RowLevelSecurityFilter,
@@ -45,29 +47,54 @@ class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
         return not db.session.query(query.exists()).scalar()
 
     @staticmethod
-    def get_tables(rule: RowLevelSecurityFilter) -> list[SqlaTable]:
+    def find_tables(rule_ids: list[int]) -> list[SqlaTable]:
         """
-        Return every dataset bound to the RLS rule, including archived ones.
+        Return every dataset the given rules reference, archived ones included.
 
-        ``RowLevelSecurityFilter.tables`` is loaded through the soft-delete
-        visibility filter, so it omits archived datasets that are still bound
-        to the rule. Access checks on the rule must cover those datasets too,
-        since the rule applies to them again once they are restored.
+        ``RowLevelSecurityFilter.tables`` hides soft-deleted datasets, so it
+        cannot be used for checks that must cover everything a rule names.
 
-        :param rule: the RLS rule
-        :return: the datasets bound to the rule, archived or not
+        :param rule_ids: RLS rule ids
+        :return: the referenced datasets
         """
-        # avoid app-init regression: a module-top import of
-        # ``superset.models.helpers`` eagerly loads model classes that raise
-        # "App not initialized yet" outside an app context (PR #40573).
         from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
             skip_visibility_filter,
         )
 
+        referenced = select(RLSFilterTables.c.table_id).where(
+            RLSFilterTables.c.rls_filter_id.in_(rule_ids)
+        )
         with skip_visibility_filter(db.session, SqlaTable):
             return (
-                db.session.query(SqlaTable)
-                .join(RLSFilterTables, RLSFilterTables.c.table_id == SqlaTable.id)
-                .filter(RLSFilterTables.c.rls_filter_id == rule.id)
-                .all()
+                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()
             )
+
+    @staticmethod
+    def get_tables(rule: RowLevelSecurityFilter) -> list[SqlaTable]:
+        """Return every dataset bound to the rule, including archived ones."""
+        return RLSDAO.find_tables([rule.id])
+
+    @classmethod
+    def hard_delete(cls, items: list[RowLevelSecurityFilter]) -> None:
+        """
+        Delete the rules together with all of their dataset associations.
+
+        ``RowLevelSecurityFilter.tables`` hides soft-deleted datasets, so the
+        ORM would leave their ``rls_filter_tables`` rows behind and the foreign
+        key would refuse the delete. Remove every association row directly,
+        then expire the collection so the ORM does not try to delete the same
+        rows again.
+
+        :param items: The rules to delete
+        """
+        if rule_ids := [item.id for item in items]:
+            db.session.execute(
+                delete(RLSFilterTables).where(
+                    RLSFilterTables.c.rls_filter_id.in_(rule_ids)
+                )
+            )
+        # Required: a still-loaded collection would make the flush delete the
+        # live association rows a second time and raise StaleDataError.
+        for item in items:
+            db.session.expire(item, ["tables"])
+        super().hard_delete(items)

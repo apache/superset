@@ -380,7 +380,7 @@ class RLSRestApi(BaseSupersetModelRestApi):
             schema:
               type: integer
             name: pk
-            description: The Rule pk
+            description: The rule id
           responses:
             200:
               description: Rule deleted
@@ -464,18 +464,9 @@ class RLSRestApi(BaseSupersetModelRestApi):
             return self.response(200, message=message)
         except RLSRuleNotFoundError:
             return self.response_404()
-        except RLSDatasourceForbiddenError as ex:
-            logger.warning(
-                "Forbidden datasource while deleting RLS rules %s: %s",
-                self.__class__.__name__,
-                str(ex),
-            )
+        except RLSDatasourceForbiddenError:
             return self.response_403()
         except RuleDeleteFailedError as ex:
-            logger.error(
-                "Error deleting RLS rules %s: %s",
-                self.__class__.__name__,
-                str(ex),
-                exc_info=True,
-            )
+            # The message is generic; the database error is only logged.
+            logger.error("Error deleting RLS rules: %s", ex, exc_info=True)
             return self.response_422(message=str(ex))
