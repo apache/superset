@@ -17,13 +17,16 @@
 import logging
 
 from flask import current_app as app, session
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from superset.commands.base import BaseCommand
 from superset.commands.explore.form_data.parameters import CommandParameters
 from superset.commands.explore.form_data.state import TemporaryExploreState
 from superset.commands.explore.form_data.utils import check_access
-from superset.commands.temporary_cache.exceptions import TemporaryCacheCreateFailedError
+from superset.commands.temporary_cache.exceptions import (
+    TemporaryCacheCreateFailedError,
+    TemporaryCacheDatabaseTimeoutError,
+)
 from superset.extensions import cache_manager
 from superset.key_value.utils import random_key
 from superset.temporary_cache.utils import cache_key
@@ -75,6 +78,17 @@ class CreateFormDataCommand(BaseCommand):
                     contextual_key, key, timeout=timeout
                 )
             return key
+        except OperationalError as ex:
+            # A statement timeout or connection-level failure while looking up
+            # the chart/dataset (e.g. via check_access -> DAO.find_by_id) in
+            # Superset's own metadata database. This is a transient
+            # availability issue, not a Superset bug, so it must not log at
+            # error/exception level or surface as the generic 500 used for
+            # other create failures.
+            logger.warning(
+                "Database error while creating form_data cache entry: %s", ex
+            )
+            raise TemporaryCacheDatabaseTimeoutError() from ex
         except SQLAlchemyError as ex:
             logger.exception("Error running create command")
             raise TemporaryCacheCreateFailedError() from ex
