@@ -445,27 +445,21 @@ def test_get_since_until_sub_day_next_with_explicit_relative_bounds() -> None:
     `now`; pin that this still produces a correctly-ordered range.
     """
     with freezegun.freeze_time("2026-09-14 17:16:40"):
-        result = get_since_until(
-            "Next second", relative_start="today", relative_end="today"
-        )
+        kwargs = {"relative_start": "today", "relative_end": "today"}
+
+        result = get_since_until("Next second", **kwargs)
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 0, 0, 1))
         assert result == expected
 
-        result = get_since_until(
-            "Next minute", relative_start="today", relative_end="today"
-        )
+        result = get_since_until("Next minute", **kwargs)
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 0, 1))
         assert result == expected
 
-        result = get_since_until(
-            "Next hour", relative_start="today", relative_end="today"
-        )
+        result = get_since_until("Next hour", **kwargs)
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 1, 0))
         assert result == expected
 
-        result = get_since_until(
-            "Next 2 hours", relative_start="today", relative_end="today"
-        )
+        result = get_since_until("Next 2 hours", **kwargs)
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 2, 0))
         assert result == expected
 
@@ -538,20 +532,6 @@ def test_get_since_until_rejects_reversed_mixed_quarter_bounds(
         get_since_until(f"DATETRUNC(DATETIME('{start}'), QUARTER) : DATETIME('{end}')")
 
 
-@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
-def test_get_since_until_inherited_comparison_with_mixed_quarter_bounds() -> None:
-    """Inherited duration accepts the same mixed bounds as range validation."""
-    with freezegun.freeze_time("2024-06-01 12:00:00"):
-        result = get_since_until(
-            "DATETRUNC(DATETIME('2024-05-31T12:00:00+08:00'), QUARTER) : now",
-            instant_time_comparison_range="r",
-        )
-    assert result == (
-        datetime(2024, 1, 29, 20, tzinfo=timezone.utc),
-        datetime(2024, 3, 31, 16, tzinfo=timezone.utc),
-    )
-
-
 def test_get_since_until_compares_aware_quarter_bounds_as_instants() -> None:
     """Two explicit offsets are ordered by instant rather than wall time."""
     result = get_since_until(
@@ -567,6 +547,16 @@ def test_get_since_until_compares_aware_quarter_bounds_as_instants() -> None:
             "DATETRUNC(DATETIME('2024-05-31T12:00:00-05:30'), QUARTER) : "
             "DATETIME('2024-04-01T00:00:00+00:00')"
         )
+
+
+@pytest.mark.parametrize("unit", ["", ", DAY"])
+def test_datediff_with_mixed_quarter_bounds(unit: str) -> None:
+    """DATEDIFF can still subtract a naive endpoint from an aware quarter."""
+    result = datetime_eval(
+        "DATEDIFF(DATETRUNC(DATETIME('2024-05-31T12:00:00+08:00'), QUARTER), "
+        f"DATETIME('2024-06-01'){unit})"
+    )
+    assert result == 61
 
 
 @patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)

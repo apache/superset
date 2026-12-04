@@ -19,8 +19,7 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from functools import lru_cache
 from time import struct_time
 
@@ -48,7 +47,6 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.constants import InstantTimeComparison, LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
-from superset.utils.dates import normalize_time_bound
 
 ParserElement.enable_packrat()
 
@@ -155,9 +153,7 @@ def get_past_or_future(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
-    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0]).replace(
-        tzinfo=source_time.tzinfo if source_time else None
-    )
+    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0])
 
 
 def is_parseable_human_timedelta(human_readable: str | None) -> bool:
@@ -212,9 +208,7 @@ def parse_human_timedelta(
     source_dttm = dttm_from_timetuple(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
-    return get_past_or_future(human_readable, source_time) - source_dttm.replace(
-        tzinfo=source_time.tzinfo if source_time else None
-    )
+    return get_past_or_future(human_readable, source_time) - source_dttm
 
 
 def parse_past_timedelta(
@@ -519,8 +513,6 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     relative_start: str | None = None,
     relative_end: str | None = None,
     instant_time_comparison_range: str | None = None,
-    time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
-    | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Return `since` and `until` date time tuple from string representations of
     time_range, since, until and time_shift.
@@ -758,29 +750,6 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 time_unit = "WEEK"
             elif instant_time_comparison_range == InstantTimeComparison.INHERITED:
                 if _since and _until:
-                    if _since.utcoffset() is not None or _until.utcoffset() is not None:
-                        _since, _until = (
-                            time_range_normalizer(_since, _until)
-                            if time_range_normalizer
-                            else (
-                                normalize_time_bound(_since).replace(
-                                    tzinfo=timezone.utc
-                                ),
-                                normalize_time_bound(_until).replace(
-                                    tzinfo=timezone.utc
-                                ),
-                            )
-                        )
-                        duration = _until - _since
-                        if duration < timedelta(0):
-                            raise ValueError(
-                                _("From date cannot be larger than to date")
-                            )
-                        _since, _until = _since - duration, _since
-                        time_unit = ""
-                        # Explicit ranges use exact SQL instants, including sub-day
-                        # spans. The calendar/day fallback below is for naive input.
-                        return _since, _until
                     since_comparison, until_comparison = get_comparable_bounds(
                         _since, _until
                     )
@@ -788,16 +757,20 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 time_unit = "DAY"
 
             if time_unit:
-                iso_since = _since.isoformat() if _since else relative_start
-                iso_until = _until.isoformat() if _until else relative_end
+                strtfime_since = (
+                    _since.strftime("%Y-%m-%dT%H:%M:%S") if _since else relative_start
+                )
+                strtfime_until = (
+                    _until.strftime("%Y-%m-%dT%H:%M:%S") if _until else relative_end
+                )
 
                 since_and_until = [
                     (
-                        f"DATEADD(DATETIME('{iso_since}'), "
+                        f"DATEADD(DATETIME('{strtfime_since}'), "
                         f"-{delta_in_days or 1}, {time_unit})"
                     ),
                     (
-                        f"DATEADD(DATETIME('{iso_until}'), "
+                        f"DATEADD(DATETIME('{strtfime_until}'), "
                         f"-{delta_in_days or 1}, {time_unit})"
                     ),
                 ]
@@ -865,13 +838,13 @@ class EvalDateDiffFunc:  # pylint: disable=too-few-public-methods
 
     def eval(self) -> int:
         if len(self.value) in (2, 3):
-            dttm_from, dttm_to = get_comparable_bounds(
+            since, until = get_comparable_bounds(
                 self.value[0].eval(), self.value[1].eval()
             )
             if len(self.value) == 2 or self.value[2] == "day":
-                return (dttm_to - dttm_from).days
+                return (until - since).days
             if self.value[2] == "year":
-                return dttm_to.year - dttm_from.year
+                return until.year - since.year
         raise ValueError(_("Unable to calculate such a date delta"))
 
 
