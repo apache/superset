@@ -27,6 +27,7 @@ from superset.commands.theme.exceptions import (
     ThemeForbiddenError,
     ThemeNotFoundError,
 )
+from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.daos.theme import ThemeDAO
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
@@ -82,24 +83,24 @@ class DeleteThemeCommand(BaseCommand):
         if not theme_ids:
             return
 
-        # Get count of affected dashboards for logging
-        affected_count = (
+        # Load the dashboards through the ORM, including soft-deleted ones
+        # (they still reference the theme), so each change is flushed and
+        # recorded as a dashboard version. A bulk UPDATE would skip that.
+        dashboards = (
             db.session.query(Dashboard)
+            .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
             .filter(Dashboard.theme_id.in_(theme_ids))
-            .count()
+            .all()
         )
 
-        if affected_count > 0:
+        if dashboards:
             logger.info(
                 "Dissociating %d dashboards from %d themes before deletion",
-                affected_count,
+                len(dashboards),
                 len(theme_ids),
             )
-
-            # Set theme_id to NULL for all dashboards using these themes
-            db.session.query(Dashboard).filter(
-                Dashboard.theme_id.in_(theme_ids)
-            ).update({Dashboard.theme_id: None}, synchronize_session=False)
+            for dashboard in dashboards:
+                dashboard.theme_id = None
 
     def _get_dashboard_usage(self) -> dict[int, list[str]]:
         """Get dashboard names that use these themes."""
