@@ -17,14 +17,28 @@
  * under the License.
  */
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import {
+  createStore,
+  render,
+  screen,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import reducerIndex from 'spec/helpers/reducerIndex';
+import getBootstrapData from 'src/utils/getBootstrapData';
 import { initialState } from 'src/SqlLab/fixtures';
 import { Store } from 'redux';
 import { RootState } from 'src/views/store';
 
 import PopEditorTab from '.';
 import { LocationProvider } from 'src/pages/SqlLab/LocationContext';
+
+jest.mock('src/utils/getBootstrapData', () => {
+  const actual = jest.requireActual('src/utils/getBootstrapData');
+  return { __esModule: true, ...actual, default: jest.fn(actual.default) };
+});
+const actualGetBootstrapData = jest.requireActual('src/utils/getBootstrapData')
+  .default as typeof getBootstrapData;
 
 const setup = (
   url = '/sqllab',
@@ -58,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
+  (getBootstrapData as jest.Mock).mockImplementation(actualGetBootstrapData);
 });
 
 let replaceState = jest.spyOn(window.history, 'replaceState');
@@ -128,6 +143,33 @@ test('should handle sql', () => {
     expect.anything(),
     '/sqllab',
   );
+});
+test('should flag the query editor as a dataset when isDataset is in the querystring', () => {
+  const store = createStore(initialState, reducerIndex);
+  setup('/sqllab?sql=1&dbid=1&isDataset=true', store);
+  const editors = store.getState().sqlLab.queryEditors;
+  expect(editors[editors.length - 1].isDataset).toBe(true);
+  expect(replaceState).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    '/sqllab',
+  );
+});
+test('should not flag the query editor as a dataset by default', () => {
+  const store = createStore(initialState, reducerIndex);
+  setup('/sqllab?sql=1&dbid=1', store);
+  const editors = store.getState().sqlLab.queryEditors;
+  expect(editors[editors.length - 1].isDataset).toBe(false);
+});
+test('should flag the query editor as a dataset for a POSTed request', () => {
+  (getBootstrapData as jest.Mock).mockImplementation(() => ({
+    ...actualGetBootstrapData(),
+    requested_query: { sql: '1', dbid: 1, isDataset: true },
+  }));
+  const store = createStore(initialState, reducerIndex);
+  setup('/sqllab', store);
+  const editors = store.getState().sqlLab.queryEditors;
+  expect(editors[editors.length - 1].isDataset).toBe(true);
 });
 test('should handle custom url params', () => {
   setup('/sqllab?sql=1&dbid=1&custom_value=str&extra_attr1=true');

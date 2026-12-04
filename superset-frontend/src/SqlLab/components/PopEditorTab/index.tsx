@@ -71,6 +71,7 @@ const PopEditorTab: React.FC<{ children?: React.ReactNode }> = ({
       catalog = undefined,
       schema = undefined,
       autorun = false,
+      isDataset = false,
       permalink = undefined,
       new: isNewQuery = undefined,
       ...restUrlParams
@@ -103,6 +104,8 @@ const PopEditorTab: React.FC<{ children?: React.ReactNode }> = ({
             schema,
             autorun,
             sql,
+            // Querystring values arrive as strings, POSTed `form_data` as booleans.
+            isDataset: String(isDataset) === 'true',
           };
           dispatch(addQueryEditor(newQueryEditor));
         }
