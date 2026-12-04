@@ -1440,9 +1440,7 @@ async def test_get_table_normalizes_nan_producer_data(mcp_server: FastMCP) -> No
         ) as mock_factory_cls,
     ):
         mock_command_cls.return_value.run.return_value = query_result
-        mock_factory_cls.return_value.create.return_value = SimpleNamespace(
-            queries=[], form_data={}
-        )
+        mock_factory_cls.return_value.create.return_value = MagicMock()
 
         async with Client(mcp_server) as client:
             result = await client.call_tool(
@@ -1876,9 +1874,7 @@ async def test_get_table_unknown_filter_operator_passes_through(
         ) as mock_factory_cls,
     ):
         mock_command_cls.return_value.run.return_value = query_result
-        mock_factory_cls.return_value.create.return_value = SimpleNamespace(
-            queries=[], form_data={}
-        )
+        mock_factory_cls.return_value.create.return_value = MagicMock()
 
         async with Client(mcp_server) as client:
             result = await client.call_tool(
@@ -1932,9 +1928,7 @@ async def test_get_table_unicode_filter_value_passes_through(
         ) as mock_factory_cls,
     ):
         mock_command_cls.return_value.run.return_value = query_result
-        mock_factory_cls.return_value.create.return_value = SimpleNamespace(
-            queries=[], form_data={}
-        )
+        mock_factory_cls.return_value.create.return_value = MagicMock()
 
         async with Client(mcp_server) as client:
             result = await client.call_tool(

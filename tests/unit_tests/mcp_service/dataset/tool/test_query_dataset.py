@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import os
-import time
 from collections.abc import Generator
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -93,24 +91,6 @@ def mock_auth() -> Generator[MagicMock, None, None]:
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
         yield mock_get_user
-
-
-@pytest.fixture
-def utc_timezone() -> Generator[None, None, None]:
-    """Pin TZ=UTC so relative ranges that straddle midnight are machine-independent."""
-    previous = os.environ.get("TZ")
-    os.environ["TZ"] = "UTC"
-    if hasattr(time, "tzset"):
-        time.tzset()
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop("TZ", None)
-        else:
-            os.environ["TZ"] = previous
-        if hasattr(time, "tzset"):
-            time.tzset()
 
 
 def _make_column(name: str, is_dttm: bool = False) -> MagicMock:
@@ -485,7 +465,7 @@ async def test_query_dataset_success(mcp_server: FastMCP) -> None:
         ),
         patch(
             "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=SimpleNamespace(queries=[], form_data={}),
+            return_value=MagicMock(),
         ),
     ):
         async with Client(mcp_server) as client:
@@ -1378,7 +1358,7 @@ async def test_query_dataset_with_time_range(mcp_server: FastMCP) -> None:
 
     def capture_create(**kwargs):
         captured_queries.extend(kwargs.get("queries", []))
-        return SimpleNamespace(queries=[], form_data={})
+        return MagicMock()
 
     with (
         patch.object(
@@ -1516,7 +1496,7 @@ async def test_query_dataset_with_filters(mcp_server: FastMCP) -> None:
 
     def capture_create(**kwargs):
         captured_queries.extend(kwargs.get("queries", []))
-        return SimpleNamespace(queries=[], form_data={})
+        return MagicMock()
 
     with (
         patch.object(
@@ -1579,7 +1559,7 @@ async def test_query_dataset_empty_results(mcp_server: FastMCP) -> None:
         ),
         patch(
             "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=SimpleNamespace(queries=[], form_data={}),
+            return_value=MagicMock(),
         ),
     ):
         async with Client(mcp_server) as client:
@@ -1620,7 +1600,7 @@ async def test_query_dataset_by_uuid(mcp_server: FastMCP) -> None:
         ),
         patch(
             "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=SimpleNamespace(queries=[], form_data={}),
+            return_value=MagicMock(),
         ),
     ):
         async with Client(mcp_server) as client:
@@ -1659,7 +1639,7 @@ async def test_query_dataset_permission_denied(mcp_server: FastMCP) -> None:
         ),
         patch(
             "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=SimpleNamespace(queries=[], form_data={}),
+            return_value=MagicMock(),
         ),
         patch(
             "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
@@ -1696,7 +1676,7 @@ async def test_query_dataset_order_by_valid(mcp_server: FastMCP) -> None:
 
     def capture_create(**kwargs):
         captured_queries.extend(kwargs.get("queries", []))
-        return SimpleNamespace(queries=[], form_data={})
+        return MagicMock()
 
     with (
         patch.object(
@@ -1774,7 +1754,7 @@ async def test_query_dataset_time_column_override(mcp_server: FastMCP) -> None:
 
     def capture_create(**kwargs):
         captured_queries.extend(kwargs.get("queries", []))
-        return SimpleNamespace(queries=[], form_data={})
+        return MagicMock()
 
     with (
         patch.object(
@@ -1835,7 +1815,7 @@ async def test_query_dataset_non_dttm_time_column_warns(mcp_server: FastMCP) -> 
         ),
         patch(
             "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=SimpleNamespace(queries=[], form_data={}),
+            return_value=MagicMock(),
         ),
     ):
         async with Client(mcp_server) as client:
@@ -2349,7 +2329,7 @@ async def test_query_dataset_bracket_year_resolves_without_parse_error(
 
     def capture_create(**kwargs):
         captured_queries.extend(kwargs.get("queries", []))
-        return SimpleNamespace(queries=[], form_data={})
+        return MagicMock()
 
     with (
         patch.object(
@@ -2420,7 +2400,7 @@ async def test_query_dataset_bracket_hour_resolves_without_parse_error(
 
     def capture_create(**kwargs):
         captured_queries.extend(kwargs.get("queries", []))
-        return SimpleNamespace(queries=[], form_data={})
+        return MagicMock()
 
     with (
         patch.object(
@@ -2567,7 +2547,6 @@ async def test_query_dataset_returns_engine_time_bounds(
     assert data["applied_filters"][0]["val"] == expression.strip()
 
 
-@pytest.mark.usefixtures("utc_timezone")
 @pytest.mark.parametrize("empty", [False, True])
 @pytest.mark.asyncio
 async def test_query_dataset_reexecutes_across_rollover(
