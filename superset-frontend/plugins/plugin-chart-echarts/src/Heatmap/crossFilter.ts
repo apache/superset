@@ -22,6 +22,7 @@ import {
   DTTM_ALIAS,
   getColumnLabel,
   getTimeFormatter,
+  isPhysicalColumn,
   QueryFormColumn,
   QueryObjectFilterClause,
   TimeGranularity,
@@ -321,9 +322,24 @@ export function getHeatmapCrossFilterDataMask({
     }
     if (resolvedYColumn) {
       const clauseY = buildCrossFilterClause(resolvedYColumn, yValue);
-      filters.push(clauseY.filter);
-      if (clauseY.timeRange) {
-        timeRange = timeRange ?? clauseY.timeRange;
+      const yBucket = parseTemporalValue(yValue);
+      if (timeRange && clauseY.timeRange && yBucket) {
+        // The backend rewrites every TEMPORAL_RANGE filter with the query
+        // time_range, which already holds the x bucket. Match the y bucket on
+        // the grained column instead: equality survives that override.
+        filters.push({
+          col: resolvedYColumn,
+          op: '==',
+          val: isPhysicalColumn(resolvedYColumn)
+            ? yBucket.getTime()
+            : formatNaiveDateTime(yBucket),
+          grain: effectiveTimeGrain,
+        });
+      } else {
+        filters.push(clauseY.filter);
+        if (clauseY.timeRange) {
+          timeRange = timeRange ?? clauseY.timeRange;
+        }
       }
     }
   }

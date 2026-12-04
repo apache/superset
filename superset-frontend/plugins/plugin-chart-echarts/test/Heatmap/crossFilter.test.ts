@@ -532,6 +532,33 @@ describe('getHeatmapCrossFilterDataMask', () => {
     ]);
     expect(result.dataMask.extraFormData.time_range).toBe(expectedRange);
   });
+
+  test('both axes temporal at a time grain: X gets TEMPORAL_RANGE and time_range, Y gets grained equality', () => {
+    const result = getHeatmapCrossFilterDataMask({
+      xColumn: 'order_date',
+      yColumn: 'ship_date',
+      xValue: '2024-01-01T00:00:00',
+      yValue: '2024-03-01T00:00:00',
+      selectedKeys: [],
+      coltypeMapping: {
+        order_date: GenericDataType.Temporal,
+        ship_date: GenericDataType.Temporal,
+      },
+      timeGrain: TimeGranularity.MONTH,
+    });
+
+    const expectedRange = '2024-01-01T00:00:00 : 2024-02-01T00:00:00';
+    expect(result.dataMask.extraFormData.filters).toEqual([
+      { col: 'order_date', op: 'TEMPORAL_RANGE', val: expectedRange },
+      {
+        col: 'ship_date',
+        op: '==',
+        val: Date.parse('2024-03-01T00:00:00.000Z'),
+        grain: TimeGranularity.MONTH,
+      },
+    ]);
+    expect(result.dataMask.extraFormData.time_range).toBe(expectedRange);
+  });
 });
 
 describe('getHeatmapDrillFilters', () => {
