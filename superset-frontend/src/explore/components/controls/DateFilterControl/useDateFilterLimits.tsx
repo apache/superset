@@ -578,6 +578,7 @@ export function useDateFilterLimitsView({
     frameLimits,
     afterOpenChange,
     draftValid,
+    summaryShown: !draftPending && failures.length > 1,
     appliedOpenEnded,
     onContentKeyDown,
     openEndedLabel,

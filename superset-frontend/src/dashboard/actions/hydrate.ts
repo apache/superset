@@ -111,6 +111,11 @@ interface HydrateDashboardParams {
    * live Save toolbar over a historical snapshot.
    */
   editMode?: boolean;
+  /**
+   * The filters hold state a link carried: a permalink, a filter key or
+   * filters in the URL.
+   */
+  fromLink?: boolean;
 }
 
 export const hydrateDashboard =
@@ -122,6 +127,7 @@ export const hydrateDashboard =
     activeTabs,
     chartStates,
     editMode: editModeOverride,
+    fromLink = false,
   }: HydrateDashboardParams) =>
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
     const { user, common, dashboardState } = getState();
@@ -437,6 +443,7 @@ export const hydrateDashboard =
           chartStates: chartStates || dashboardState?.chartStates || {},
         },
         dashboardLayout,
+        filtersFromLink: fromLink,
       },
     });
   };

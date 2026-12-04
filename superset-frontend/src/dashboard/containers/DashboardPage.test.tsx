@@ -726,6 +726,7 @@ test('does not overwrite filterState when modern native_filters URL format is us
           },
         }),
       }),
+      fromLink: true,
     }),
   );
 
@@ -920,7 +921,7 @@ test('applies the saved filter state when the request resolves', async () => {
 
   await waitFor(() => {
     expect(hydrateDashboard).toHaveBeenCalledWith(
-      expect.objectContaining({ dataMask: savedMask }),
+      expect.objectContaining({ dataMask: savedMask, fromLink: true }),
     );
   });
   expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
@@ -1034,6 +1035,7 @@ test('applies a permalink state when the request resolves', async () => {
     expect(hydrateDashboard).toHaveBeenCalledWith(
       expect.objectContaining({
         dataMask: { 'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1' } },
+        fromLink: true,
       }),
     );
   });
@@ -1048,7 +1050,7 @@ test('shows the banner and hydrates with defaults when a permalink request fails
     SHARED_STATE_MAX_ATTEMPTS,
   );
   expect(hydrateDashboard).toHaveBeenCalledWith(
-    expect.objectContaining({ dataMask: {} }),
+    expect.objectContaining({ dataMask: {}, fromLink: false }),
   );
 });
 
@@ -1153,6 +1155,7 @@ test('Try again on a permalink restores tabs, chart states and anchor like the f
         dataMask: state.dataMask,
         activeTabs: state.activeTabs,
         chartStates: state.chartStates,
+        fromLink: true,
       }),
     );
   });
@@ -1386,6 +1389,9 @@ test("restores the viewer's saved filter selections when the URL has no filter s
   expect(hydratedDataMask()).toEqual({
     [savedCountryMask.id]: savedCountryMask,
   });
+  expect((hydrateDashboard as jest.Mock).mock.calls.at(-1)[0].fromLink).toBe(
+    false,
+  );
 });
 
 test('does not restore saved selections for a guest without a user id', async () => {

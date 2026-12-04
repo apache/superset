@@ -88,27 +88,50 @@ const describeBound = (limit: NonNullable<LimitFailure['limit']>) => {
   return isSubDay(limit.time_grain) ? t('now') : t('today');
 };
 
-/** The alert's sentence for a range's first failure. */
-export function limitAlertMessage(failure: LimitFailure): string {
+/**
+ * The alert's sentence for a range's first failure. Only a value the page
+ * was opened with from a link names the link.
+ */
+export function limitAlertMessage(
+  failure: LimitFailure,
+  fromLink: boolean,
+): string {
   const limit = failure.limit ? describeBound(failure.limit) : '';
   switch (failure.reason) {
     case 'MAX_SPAN_EXCEEDED':
-      return t(
-        'This link opened a time range longer than this dashboard allows (%(limit)s).',
-        { limit },
-      );
+      return fromLink
+        ? t(
+            'This link opened a time range longer than this dashboard allows (%(limit)s).',
+            { limit },
+          )
+        : t(
+            'The time range is longer than this dashboard allows (%(limit)s).',
+            { limit },
+          );
     case 'UNBOUNDED_RANGE':
-      return t('This link opened a time range with no start or end date.');
+      return fromLink
+        ? t('This link opened a time range with no start or end date.')
+        : t('The time range has no start or end date.');
     case 'MAX_LOOK_BACK_EXCEEDED':
-      return t(
-        'This link opened a time range that starts earlier than this dashboard allows (%(limit)s).',
-        { limit },
-      );
+      return fromLink
+        ? t(
+            'This link opened a time range that starts earlier than this dashboard allows (%(limit)s).',
+            { limit },
+          )
+        : t(
+            'The time range starts earlier than this dashboard allows (%(limit)s).',
+            { limit },
+          );
     case 'MAX_LOOK_FORWARD_EXCEEDED':
-      return t(
-        'This link opened a time range that ends later than this dashboard allows (%(limit)s).',
-        { limit },
-      );
+      return fromLink
+        ? t(
+            'This link opened a time range that ends later than this dashboard allows (%(limit)s).',
+            { limit },
+          )
+        : t(
+            'The time range ends later than this dashboard allows (%(limit)s).',
+            { limit },
+          );
     default:
       return failure.message;
   }
@@ -142,7 +165,10 @@ export function chartAlertMessage(failure: LimitFailure): string {
   }
 }
 
-const checkMessage = (check: LimitCheck): string | undefined => {
+const checkMessage = (
+  check: LimitCheck,
+  fromLink: boolean,
+): string | undefined => {
   if (check.status === 'error') {
     return check.message;
   }
@@ -150,7 +176,7 @@ const checkMessage = (check: LimitCheck): string | undefined => {
     return undefined;
   }
   const [failure] = check.failures;
-  return failure ? limitAlertMessage(failure) : undefined;
+  return failure ? limitAlertMessage(failure, fromLink) : undefined;
 };
 
 /**
@@ -307,6 +333,9 @@ export default function TimeRangeLimitsAlert({
   const hydrations = useSelector<RootState, number>(
     state => state.timeRangeLimits.hydrations ?? 0,
   );
+  const filtersFromLink = useSelector<RootState, boolean>(
+    state => !!state.timeRangeLimits.filtersFromLink,
+  );
   const loaded = useRef<{
     hydrations: number;
     filters: Record<string, { value: string; kept: boolean }>;
@@ -330,16 +359,16 @@ export default function TimeRangeLimitsAlert({
         if (!check || check.timeRange !== filter.value) {
           return [];
         }
+        const kept = !!loaded.current.filters[filter.id]?.kept;
+        const fromLink = filtersFromLink && kept;
         const message =
-          (loaded.current.filters[filter.id]?.kept
-            ? checkMessage(check)
-            : undefined) ??
+          (kept ? checkMessage(check, fromLink) : undefined) ??
           (serverMarks[filter.id]
-            ? limitAlertMessage(serverMarks[filter.id].failure)
+            ? limitAlertMessage(serverMarks[filter.id].failure, fromLink)
             : undefined);
         return message ? [{ ...filter, check, message }] : [];
       }),
-    [checks, filterLimits, hydrations, serverMarks],
+    [checks, filterLimits, hydrations, serverMarks, filtersFromLink],
   );
 
   const filterChecksPending = filterLimits.some(

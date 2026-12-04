@@ -153,6 +153,7 @@ type SharedState = {
   activeTabs?: string[] | null;
   chartStates?: DashboardChartStates | null;
   anchor?: string;
+  fromLink?: boolean;
 };
 
 const toSharedState = (
@@ -339,6 +340,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     activeTabs,
     chartStates,
     anchor,
+    fromLink,
   }: SharedState) => {
     if (!isDashboardHydrated.current) {
       isDashboardHydrated.current = true;
@@ -351,6 +353,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         activeTabs: activeTabs ?? null,
         dataMask,
         chartStates: chartStates ?? null,
+        fromLink,
       } as unknown as Parameters<typeof hydrateDashboard>[0]),
     );
     dispatch(clearDashboardHistory());
@@ -509,7 +512,15 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
       if (readyToRender) {
         setFilterPersistence({ dashboardId: id, suspended: true });
-        hydrateWithState({ dataMask, activeTabs, chartStates, anchor });
+        hydrateWithState({
+          dataMask,
+          activeTabs,
+          chartStates,
+          anchor,
+          fromLink: Boolean(
+            (source && !notice) || isOldRison || risonFilterParam,
+          ),
+        });
       }
       return null;
     }
@@ -579,7 +590,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       setSharedStateNotice(result.status === 'expired' ? 'expired' : 'failed');
       return;
     }
-    hydrateWithStateRef.current(toSharedState(source, result.value));
+    hydrateWithStateRef.current({
+      ...toSharedState(source, result.value),
+      fromLink: true,
+    });
     // The saved state is applied now, so the link's key may be updated again.
     resetFilterKeyHold();
     setSharedStateNotice(null);

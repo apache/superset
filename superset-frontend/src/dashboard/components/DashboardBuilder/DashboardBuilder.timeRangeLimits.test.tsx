@@ -223,6 +223,8 @@ const SPAN_FAILURE = {
   },
 };
 const ALERT_TEXT =
+  'The time range is longer than this dashboard allows (90 days).';
+const LINK_ALERT_TEXT =
   'This link opened a time range longer than this dashboard allows (90 days).';
 const CHART_ALERT_TEXT =
   'A chart on this dashboard uses a time range longer than this dashboard allows (90 days).';
@@ -240,6 +242,7 @@ function limitsDashboardState({
   holds = {},
   global = NO_RULES,
   datasets = [],
+  fromLink = false,
 }: {
   value?: string;
   status?: string;
@@ -247,6 +250,7 @@ function limitsDashboardState({
   holds?: Record<string, unknown>;
   global?: Record<string, unknown>;
   datasets?: Record<string, unknown>[];
+  fromLink?: boolean;
 } = {}) {
   return {
     ...mockState,
@@ -285,6 +289,7 @@ function limitsDashboardState({
             }
           : null,
       charts: holds,
+      filtersFromLink: fromLink,
     },
   };
 }
@@ -732,33 +737,60 @@ test('"Use last 90 days" is hidden when that value breaks another rule', async (
   {
     value: 'Next week',
     rules: { max_look_forward: { quantity: 0, time_grain: 'P1D' } },
+    fromLink: false,
+    text: 'The time range ends later than this dashboard allows (today).',
+  },
+  {
+    value: 'Next week',
+    rules: { max_look_forward: { quantity: 0, time_grain: 'P1D' } },
+    fromLink: true,
     text: 'This link opened a time range that ends later than this dashboard allows (today).',
   },
   {
     value: 'Last year',
     rules: { max_look_back: { quantity: 0, time_grain: 'P1D' } },
+    fromLink: false,
+    text: 'The time range starts earlier than this dashboard allows (today).',
+  },
+  {
+    value: 'Last year',
+    rules: { max_look_back: { quantity: 0, time_grain: 'P1D' } },
+    fromLink: true,
     text: 'This link opened a time range that starts earlier than this dashboard allows (today).',
   },
   {
     value: 'Last year',
     rules: { max_look_back: { quantity: 0, time_grain: 'PT1H' } },
-    text: 'This link opened a time range that starts earlier than this dashboard allows (now).',
+    fromLink: false,
+    text: 'The time range starts earlier than this dashboard allows (now).',
   },
   {
     value: 'Last year',
     rules: { max_look_back: { quantity: 30, time_grain: 'P1D' } },
+    fromLink: true,
     text: 'This link opened a time range that starts earlier than this dashboard allows (30 days).',
   },
   {
     value: '',
     rules: { max_look_back: { quantity: 30, time_grain: 'P1D' } },
+    fromLink: false,
+    text: 'The time range has no start or end date.',
+  },
+  {
+    value: '',
+    rules: { max_look_back: { quantity: 30, time_grain: 'P1D' } },
+    fromLink: true,
     text: 'This link opened a time range with no start or end date.',
   },
-].forEach(({ value, rules, text }) =>
-  test(`another reason has its own sentence: ${text}`, async () => {
+].forEach(({ value, rules, fromLink, text }) =>
+  test(`each reason has its own sentence, ${fromLink ? 'from a link' : 'from a saved default'}: ${text}`, async () => {
     prepareLimits();
     renderLimitsDashboard(
-      limitsDashboardState({ value, dashboard: { ...NO_RULES, ...rules } }),
+      limitsDashboardState({
+        value,
+        dashboard: { ...NO_RULES, ...rules },
+        fromLink,
+      }),
     );
 
     expect(await screen.findByText(text)).toBeInTheDocument();
@@ -1106,6 +1138,30 @@ function rejectAfterApply(
   });
 }
 
+test('a page opened from a link names the link; once the viewer changes the value and the server rejects it, the sentence is neutral', async () => {
+  prepareLimits();
+  const store = renderLimitsDashboard(limitsDashboardState({ fromLink: true }));
+
+  expect(await screen.findByText(LINK_ALERT_TEXT)).toBeInTheDocument();
+  expect(screen.queryByText(ALERT_TEXT)).not.toBeInTheDocument();
+
+  act(() => {
+    store.dispatch(
+      dataMaskActions.updateDataMask(TIME_FILTER, {
+        extraFormData: { time_range: 'Last week' },
+        filterState: { value: 'Last week' },
+      }),
+    );
+  });
+  await waitFor(() =>
+    expect(screen.queryByText(LINK_ALERT_TEXT)).not.toBeInTheDocument(),
+  );
+  rejectAfterApply(store, 'Last week');
+
+  expect(await screen.findByText(ALERT_TEXT)).toBeInTheDocument();
+  expect(screen.queryByText(/This link opened/)).not.toBeInTheDocument();
+});
+
 test("a server rejection after the user's Apply filters moves focus once to the filter", async () => {
   prepareLimits();
   const title = addFilterTitle();
@@ -1177,7 +1233,7 @@ test.each(['ON_REFRESH', 'SET_ACTIVE_TAB', 'SET_ACTIVE_TABS'])(
       });
       rejectAfterApply(store, 'Last week');
 
-      expect(await screen.findByText(/This link opened/)).toBeInTheDocument();
+      expect(await screen.findByText(ALERT_TEXT)).toBeInTheDocument();
       await pause();
       expect(setDirectPathToChild).not.toHaveBeenCalled();
     } finally {
@@ -1207,7 +1263,7 @@ test("once the Apply's charts settle with no problem, a later rejection does not
       store.dispatch(holdChart(markedHold('Last week')));
     });
 
-    expect(await screen.findByText(/This link opened/)).toBeInTheDocument();
+    expect(await screen.findByText(ALERT_TEXT)).toBeInTheDocument();
     await pause();
     expect(setDirectPathToChild).not.toHaveBeenCalled();
   } finally {
@@ -1399,7 +1455,7 @@ test('after a Retry that loads the limits, focus goes to the first time range fi
 test('a value emptied after load (a dashboard settings save) gets no link sentence; a held chart keeps its own', async () => {
   prepareLimits();
   const store = renderLimitsDashboard(
-    limitsDashboardState({ value: 'Last week' }),
+    limitsDashboardState({ value: 'Last week', fromLink: true }),
   );
   await loadSettled();
 
@@ -1477,7 +1533,7 @@ test("a failed range lookup for the filter's value raises no dashboard alert whi
 test('a value cleared after the loaded value was changed gets no link sentence, even when it matches the loaded value', async () => {
   prepareLimits();
   const store = renderLimitsDashboard(
-    limitsDashboardState({ value: 'No filter' }),
+    limitsDashboardState({ value: 'No filter', fromLink: true }),
   );
   expect(
     await screen.findByText(
@@ -1534,6 +1590,7 @@ function hydrateSavedState(
         sliceEntities: state.sliceEntities,
         charts: state.charts,
         dataMask: {},
+        filtersFromLink: true,
       },
     });
     store.dispatch(
@@ -1553,13 +1610,13 @@ test.each(['permalink', 'native_filters_key'])(
       limitsDashboardState({ value: 'Last week' }),
     );
     await loadSettled();
-    expect(screen.queryByText(ALERT_TEXT)).not.toBeInTheDocument();
+    expect(screen.queryByText(LINK_ALERT_TEXT)).not.toBeInTheDocument();
 
     hydrateSavedState(store, 'Last year');
 
     expect(store.getState().dataMask[TIME_FILTER].filterState?.value).toBe(
       'Last year',
     );
-    expect(await screen.findByText(ALERT_TEXT)).toBeInTheDocument();
+    expect(await screen.findByText(LINK_ALERT_TEXT)).toBeInTheDocument();
   },
 );

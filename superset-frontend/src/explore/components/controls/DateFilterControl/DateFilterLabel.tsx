@@ -110,6 +110,10 @@ const ContentStyleWrapper = styled.div`
       width: 217px;
     }
 
+    .summary {
+      margin-bottom: ${theme.sizeUnit * 2}px;
+    }
+
     .footer {
       text-align: right;
     }
@@ -493,6 +497,19 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       <Divider />
       {actualTimeRangeRow}
       <Divider />
+      {pickerView.summaryShown && (
+        <div role="alert" className="summary">
+          <IconWrapper className="warning">
+            <Icons.ExclamationCircleOutlined
+              iconColor={theme.colorError}
+              aria-hidden
+            />
+            <span className="text error">
+              {t('Range not applied. Correct the highlighted dates.')}
+            </span>
+          </IconWrapper>
+        </div>
+      )}
       <div className="footer">
         <Button
           buttonStyle="secondary"

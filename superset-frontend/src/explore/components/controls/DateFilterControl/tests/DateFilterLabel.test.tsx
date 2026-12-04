@@ -1232,7 +1232,7 @@ test('a field is not marked invalid while the check of its new value is pending'
   expect(end).not.toHaveAttribute('aria-describedby');
 });
 
-test('two failures, the span in the row and the look-back under Start, with no summary line', async () => {
+test('two failures, the span in the row and the look-back under Start, with the summary line', async () => {
   renderPicker('2024-02-28 : 2024-05-31', limitsOn());
   await openPicker();
 
@@ -1241,12 +1241,40 @@ test('two failures, the span in the row and the look-back under Start, with no s
       /^Range can't be longer than 3 months\. This one is 4 months\.$/,
     ),
   );
-  expect(screen.queryByText(/Range not applied/)).not.toBeInTheDocument();
+  const summary = screen
+    .getAllByRole('alert')
+    .find(alert =>
+      alert.textContent?.includes(
+        'Range not applied. Correct the highlighted dates.',
+      ),
+    );
+  expect(summary).toHaveTextContent(
+    /^Range not applied\. Correct the highlighted dates\.$/,
+  );
+  expect(row()).not.toContainElement(summary!);
+  expect(
+    summary!.compareDocumentPosition(
+      screen.getByTestId(DateFilterTestKey.CancelButton),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   const [start] = textboxes();
   expect(start).toHaveAttribute('aria-invalid', 'true');
   expect(describedText(start)).toBe(
     "Start can't be earlier than Apr 30, 2024 (13 months ago). | Range can't be longer than 3 months. This one is 4 months.",
   );
+});
+
+test('one failure shows no summary line', async () => {
+  renderPicker('2025-01-01 : 2025-05-31', limitsOn());
+  await openPicker();
+
+  await waitFor(() =>
+    expect(rowAlert()).toHaveTextContent(
+      /^Range can't be longer than 3 months\. This one is 5 months\.$/,
+    ),
+  );
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.queryByText(/Range not applied/)).not.toBeInTheDocument();
 });
 
 test.each(['dashboard', 'dataset', 'global'] as Source[])(

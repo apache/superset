@@ -81,6 +81,7 @@ const hydrate = (
     user?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     charts?: unknown[];
+    fromLink?: boolean;
   } = {},
 ) => {
   const dispatch = jest.fn((action: unknown) => action);
@@ -98,10 +99,29 @@ const hydrate = (
       dataMask: {},
       activeTabs: overrides.activeTabs ?? null,
       chartStates: null,
+      fromLink: overrides.fromLink,
     } as any) as any
   )(dispatch, getState);
   return action;
 };
+
+test('the action says whether the filter state came from a link', () => {
+  const positionData = {
+    [DASHBOARD_ROOT_ID]: layoutItem(
+      DASHBOARD_ROOT_ID,
+      DASHBOARD_ROOT_TYPE,
+      ['TABS-1'],
+      [],
+    ),
+    'TABS-1': layoutItem('TABS-1', TABS_TYPE, ['TAB-1'], [DASHBOARD_ROOT_ID]),
+    'TAB-1': layoutItem('TAB-1', TAB_TYPE, [], [DASHBOARD_ROOT_ID, 'TABS-1']),
+  };
+
+  expect(hydrate(positionData).data.filtersFromLink).toBe(false);
+  expect(hydrate(positionData, { fromLink: true }).data.filtersFromLink).toBe(
+    true,
+  );
+});
 
 test('seeds the default (first) tab path for a flat ROOT → TABS → TAB layout', () => {
   const positionData = {

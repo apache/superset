@@ -12405,6 +12405,9 @@ msgstr ""
 msgid "Range labels"
 msgstr ""
 
+msgid "Range not applied. Correct the highlighted dates."
+msgstr ""
+
 msgid "Range type"
 msgstr ""
 
@@ -16528,13 +16531,28 @@ msgstr ""
 msgid "The time range changes you agreed to are no longer needed. To continue without changes, send the request again with the new time_range_adjustments_fingerprint."
 msgstr ""
 
+#, python-format
+msgid "The time range ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
 msgid "The time range for the visualization. All relative times, e.g. \"Last month\", \"Last 7 days\", \"now\", etc. are evaluated on the server using the server's local time (sans timezone). All tooltips and placeholder times are expressed in UTC (sans timezone). The timestamps are then evaluated by the database using the engine's local timezone. Note one can explicitly set the timezone per the ISO 8601 format if specifying either the start and/or end time."
+msgstr ""
+
+msgid "The time range has no start or end date."
+msgstr ""
+
+#, python-format
+msgid "The time range is longer than this dashboard allows (%(limit)s)."
 msgstr ""
 
 msgid "The time range is outside the allowed limits"
 msgstr ""
 
 msgid "The time range is outside the allowed limits, or the limits can't be verified."
+msgstr ""
+
+#, python-format
+msgid "The time range starts earlier than this dashboard allows (%(limit)s)."
 msgstr ""
 
 msgid "The time ranges in this file don't fit the time range limits. Importing it makes these changes:"
