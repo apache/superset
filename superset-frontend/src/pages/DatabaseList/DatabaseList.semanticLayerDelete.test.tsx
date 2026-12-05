@@ -37,10 +37,11 @@ jest.mock('src/components/MessageToasts/withToasts', () => ({
 }));
 
 /**
- * Deleting a semantic layer cascade-deletes its semantic views (SC-108418).
- * These tests pin the delete confirmation's cascade warning: the dependent
- * views are counted and named before the user confirms, and a failed lookup
- * still opens the modal with an uncounted warning rather than blocking.
+ * A semantic layer cannot be deleted while it contains semantic views, as a
+ * database cannot while it has datasets. These tests pin the delete
+ * confirmation: the layer's views are counted and named, the delete is blocked
+ * while any remain, and a failed lookup still opens the modal so the server
+ * can decide.
  */
 
 const SL_UUID = '6a000000-0000-4000-8000-000000000001';
@@ -137,12 +138,7 @@ const setupMocks = ({
   }
   fetchMock.delete(
     DELETE_ROUTE,
-    deleteError
-      ? {
-          status: 409,
-          body: { message: deleteError, total: 25, archived_count: 3 },
-        }
-      : {},
+    deleteError ? { status: 422, body: { message: deleteError } } : {},
   );
 };
 
@@ -196,7 +192,7 @@ afterEach(() => {
   fetchMock.removeRoutes();
 });
 
-test('delete confirmation warns about cascade-deleting dependent views by count and name', async () => {
+test('delete confirmation names the layer views and blocks the delete', async () => {
   setupMocks({
     dependents: [
       dependentView(1, 'marketing'),
@@ -211,12 +207,15 @@ test('delete confirmation warns about cascade-deleting dependent views by count 
 
   expect(
     within(dialog).getByText(
-      'This will also permanently delete its 3 semantic views. This cannot be undone.',
+      'This semantic layer cannot be deleted because it still contains 3 semantic views. Delete them first.',
     ),
   ).toBeInTheDocument();
   expect(
-    within(dialog).getByText('Affected semantic views'),
+    within(dialog).getByText('Semantic views in this layer'),
   ).toBeInTheDocument();
+  expect(within(dialog).getByTestId('delete-modal-input')).toBeDisabled();
+  expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled();
+  expect(dialog).not.toHaveTextContent('Are you sure you want to delete');
   expect(within(dialog).getByText('marketing')).toBeInTheDocument();
   expect(within(dialog).getByText('sales')).toBeInTheDocument();
   expect(within(dialog).getByText('orders')).toBeInTheDocument();
@@ -238,7 +237,7 @@ test('a single dependent view is announced in the singular', async () => {
 
   expect(
     within(dialog).getByText(
-      'This will also permanently delete its 1 semantic view. This cannot be undone.',
+      'This semantic layer cannot be deleted because it still contains 1 semantic view. Delete it first.',
     ),
   ).toBeInTheDocument();
 });
@@ -256,7 +255,7 @@ test('a genuinely empty layer says so instead of warning about nonexistent views
 
   expect(
     within(dialog).getByText(
-      'This semantic layer has no dependent semantic views. This cannot be undone.',
+      'This semantic layer contains no semantic views. This cannot be undone.',
     ),
   ).toBeInTheDocument();
   expect(
@@ -265,8 +264,9 @@ test('a genuinely empty layer says so instead of warning about nonexistent views
     ),
   ).not.toBeInTheDocument();
   expect(
-    within(dialog).queryByText('Affected semantic views'),
+    within(dialog).queryByText('Semantic views in this layer'),
   ).not.toBeInTheDocument();
+  expect(within(dialog).getByTestId('delete-modal-input')).toBeEnabled();
 });
 
 test('a counted response with an empty name page keeps the count but omits the list', async () => {
@@ -283,15 +283,41 @@ test('a counted response with an empty name page keeps the count but omits the l
 
   expect(
     within(dialog).getByText(
-      'This will also permanently delete its 3 semantic views. This cannot be undone.',
+      'This semantic layer cannot be deleted because it still contains 3 semantic views. Delete them first.',
     ),
   ).toBeInTheDocument();
   expect(
-    within(dialog).queryByText('Affected semantic views'),
+    within(dialog).queryByText('Semantic views in this layer'),
   ).not.toBeInTheDocument();
 });
 
-test('a failed dependent lookup still opens the modal with an uncounted warning', async () => {
+test('archived views also block the delete and point at Recently Archived', async () => {
+  window.featureFlags = { SEMANTIC_LAYERS: true, SOFT_DELETE: true } as never;
+  setupMocks({ dependents: [] });
+  const archivedRoute = 'glob:*/api/v1/semantic_view/?q=*';
+  fetchMock.get(archivedRoute, { result: [], count: 2 });
+  renderDatabaseList();
+
+  const dialog = await openDeleteModal();
+
+  expect(
+    await within(dialog).findByText(
+      'This semantic layer cannot be deleted because it still contains 2 archived semantic views. Open Recently Archived and delete them permanently first.',
+    ),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByTestId('delete-modal-input')).toBeDisabled();
+  const q = new URL(
+    fetchMock.callHistory.calls(archivedRoute)[0].url,
+  ).searchParams.get('q') as string;
+  expect(rison.decode(q)).toMatchObject({
+    filters: [
+      { col: 'semantic_layer_uuid', opr: 'eq', value: SL_UUID },
+      { col: 'id', opr: 'semantic_view_deleted_state', value: 'only' },
+    ],
+  });
+});
+
+test('a failed view lookup still opens the modal and leaves the decision to the server', async () => {
   setupMocks({ dependents: [], dependentsError: true });
   renderDatabaseList();
 
@@ -299,9 +325,10 @@ test('a failed dependent lookup still opens the modal with an uncounted warning'
 
   expect(
     within(dialog).getByText(
-      'Deleting this semantic layer also permanently deletes any semantic views it contains. This cannot be undone. The affected views could not be listed.',
+      'A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed.',
     ),
   ).toBeInTheDocument();
+  expect(within(dialog).getByTestId('delete-modal-input')).toBeEnabled();
 });
 
 test('the overflow footer reports dependent views beyond the listed page', async () => {
@@ -324,7 +351,7 @@ test('the overflow footer reports dependent views beyond the listed page', async
 
   expect(
     within(dialog).getByText(
-      'This will also permanently delete its 12 semantic views. This cannot be undone.',
+      'This semantic layer cannot be deleted because it still contains 12 semantic views. Delete them first.',
     ),
   ).toBeInTheDocument();
   expect(within(dialog).getByText('view_10')).toBeInTheDocument();
@@ -449,10 +476,12 @@ test("a stale lookup resolving late cannot replace a newer row's modal", async (
   expect(screen.queryByText('stale_view')).not.toBeInTheDocument();
 });
 
-test('layer delete displays the counted dependency conflict', async () => {
-  const reason =
-    'Semantic source is used by 25 dependent assets and cannot be deleted. 3 dependent assets are archived. Go to Recently Archived to restore and repoint archived assets, or delete them permanently, or ask an admin for help.';
-  setupMocks({ dependents: [], deleteError: reason });
+test('a server refusal is reported without closing the dialog', async () => {
+  setupMocks({
+    dependents: [],
+    deleteError:
+      'This semantic layer still contains 1 semantic view. Delete it before deleting the semantic layer.',
+  });
   const addDangerToast = jest.fn();
   renderDatabaseList(mockUser, addDangerToast);
   const dialog = await openDeleteModal();
@@ -461,28 +490,20 @@ test('layer delete displays the counted dependency conflict', async () => {
     'DELETE',
   );
   await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-  const alert = await within(dialog).findByRole('alert');
-  expect(alert).toHaveTextContent('25 dependent assets');
-  expect(alert).toHaveTextContent('3 archived');
-  expect(
-    within(alert).getByRole('link', { name: 'Recently Archived' }),
-  ).toHaveAttribute('href', '/archived/');
-  expect(within(dialog).getByTestId('delete-modal-input')).toHaveValue(
-    'DELETE',
-  );
-  expect(addDangerToast).not.toHaveBeenCalled();
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-  await openDeleteModal();
-  expect(
-    within(screen.getByRole('dialog')).queryByRole('alert'),
-  ).not.toBeInTheDocument();
-  expect(
-    within(screen.getByRole('dialog')).getByTestId('delete-modal-input'),
-  ).toHaveValue('');
+  await waitFor(() => {
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'There was an issue deleting Demo Semantic Layer: This semantic layer still contains 1 semantic view. Delete it before deleting the semantic layer.',
+    );
+  });
+  // The dialog recounts the layer's views after the refusal.
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls(DATASOURCE_ROUTE)).toHaveLength(2);
+  });
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
 
-test('confirming the modal deletes the semantic layer', async () => {
-  setupMocks({ dependents: [dependentView(1, 'marketing')] });
+test('confirming the modal deletes an empty semantic layer', async () => {
+  setupMocks({ dependents: [] });
   renderDatabaseList();
 
   const dialog = await openDeleteModal();
