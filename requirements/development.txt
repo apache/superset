@@ -14,7 +14,7 @@ aiofile==3.12.3
     # via py-key-value-aio
 aiohappyeyeballs==2.7.1
     # via aiohttp
-aiohttp==3.14.3
+aiohttp==3.14.5
     # via ydb
 aiosignal==1.4.0
     # via aiohttp
@@ -54,7 +54,7 @@ apsw==3.50.1.0
     #   shillelagh
 asn1crypto==1.5.1
     # via snowflake-connector-python
-astroid==3.3.10
+astroid==4.4.0
     # via pylint
 asyncmy2==0.2.21
     # via starrocks
@@ -253,9 +253,9 @@ deprecation==2.1.0
     #   apache-superset
 dill==0.4.0
     # via pylint
-distlib==0.3.8
+distlib==0.4.4
     # via virtualenv
-dnspython==2.7.0
+dnspython==2.9.2
     # via
     #   -c requirements/base-constraint.txt
     #   email-validator
@@ -299,9 +299,10 @@ fastmcp==4.2.4
     # via apache-superset
 fastmcp-slim==4.2.4
     # via fastmcp
-filelock==3.20.3
+filelock==3.32.7
     # via
     #   -c requirements/base-constraint.txt
+    #   python-discovery
     #   snowflake-connector-python
     #   virtualenv
 firebird-base==2.0.3
@@ -580,7 +581,7 @@ lark==1.3.1
     # via starrocks
 lazy-object-proxy==1.10.0
     # via openapi-spec-validator
-limits==5.1.0
+limits==5.8.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-limiter
@@ -660,7 +661,7 @@ msgspec==0.19.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-session
-multidict==6.7.1
+multidict==6.9.1
     # via
     #   aiohttp
     #   yarl
@@ -684,7 +685,7 @@ numpy==2.4.6
     #   pandas
     #   pandas-gbq
     #   prophet
-oauthlib==3.2.2
+oauthlib==4.0.1
     # via requests-oauthlib
 odfpy==1.4.1
     # via
@@ -723,7 +724,7 @@ orjson==3.11.9
     # via
     #   crate
     #   trino
-packaging==25.0
+packaging==26.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -742,6 +743,7 @@ packaging==25.0
     #   snowflake-connector-python
     #   sqlalchemy-bigquery
     #   sqlalchemy-firebird
+    #   virtualenv
     #   ydb
 pandas==3.1.1
     # via
@@ -773,7 +775,7 @@ pillow==13.0.0
     #   matplotlib
 pip==26.2.1
     # via apache-superset
-platformdirs==4.3.8
+platformdirs==4.14.9
     # via
     #   -c requirements/base-constraint.txt
     #   fastmcp-slim
@@ -891,13 +893,13 @@ pyjwt==2.15.1
     #   microsoft-teams-apps
     #   msal
     #   snowflake-connector-python
-pylint==3.3.7
+pylint==4.1.5
     # via apache-superset
 pymonetdb==1.9.1
     # via
     #   apache-superset
     #   sqlalchemy-monetdb
-pymongo==4.17.0
+pymongo==4.20.2
     # via
     #   pymongosql
     #   testcontainers
@@ -970,6 +972,8 @@ python-dateutil==2.9.0.post0
     #   pyhive
     #   shillelagh
     #   trino
+python-discovery==1.9.10
+    # via virtualenv
 python-dotenv==1.2.2
     # via
     #   -c requirements/base-constraint.txt
@@ -1068,7 +1072,7 @@ s3transfer==0.16.0
     # via boto3
 semver==3.2.0
     # via apache-superset-extensions-cli
-setuptools==84.0.0
+setuptools==84.2.1
     # via
     #   -c requirements/base-constraint.txt
     #   nodeenv
@@ -1283,7 +1287,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==20.36.1
+virtualenv==21.15.14
     # via pre-commit
 watchdog==7.1.0
     # via
@@ -1331,7 +1335,7 @@ xlsxwriter==3.3.1
     #   -c requirements/base-constraint.txt
     #   apache-superset
     #   pandas
-yarl==1.24.5
+yarl==1.25.1
     # via aiohttp
 ydb==3.31.4
     # via
