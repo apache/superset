@@ -1662,7 +1662,8 @@
           }
         },
         "required": [
-          "id"
+          "id",
+          "type"
         ],
         "type": "object"
       },
