@@ -794,9 +794,11 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         self._source_sql: str | None = source if source is not None else statement
         # Verbatim SQL to return from ``format()``. Set by string-rewriting
         # operations (e.g. splice-mode RLS) that produce a final SQL string and
-        # need to bypass the dialect generator. Cleared by AST-mutating methods
-        # since those invalidate this cached text.
+        # need to bypass the dialect generator. ``_parsed`` is kept parsed from
+        # the same text, and ``_raw_sql_key`` records what it rendered to then:
+        # once the tree changes the text no longer describes it and is ignored.
         self._raw_sql: str | None = None
+        self._raw_sql_key: str | None = None
 
     @classmethod
     def split_script(
@@ -2606,16 +2608,61 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Pretty-format the SQL statement.
 
         When a string-rewriting operation (e.g. splice-mode RLS) has cached a
-        verbatim result in ``_raw_sql``, return it as-is — the whole point of
-        those operations is to avoid the dialect generator round-trip.
+        verbatim result in ``_raw_sql``, and the parsed tree hasn't changed
+        since, return it as-is — the whole point of those operations is to
+        avoid the dialect generator round-trip. Without comments, the cached
+        text is returned with its comments stripped.
         """
-        if self._raw_sql is not None:
-            return self._raw_sql
+        if (raw_sql := self._verbatim_sql()) is not None:
+            if comments:
+                return raw_sql
+            if (stripped := strip_comments(raw_sql, self.engine)) is not None:
+                return stripped
         return _normalized_generator(
             self._dialect,
             pretty=True,
             comments=comments,
         ).generate(self._parsed, copy=True)
+
+    def _tree_key(self) -> str:
+        """
+        What the parsed tree renders to, to tell when it has changed.
+        """
+        return self._parsed.sql(dialect=self._dialect, comments=False)
+
+    def _set_verbatim_sql(self, sql: str) -> None:
+        """
+        Parse ``sql`` into the statement's tree and keep the text for ``format()``.
+        """
+        self._parsed = self._parse_statement(sql, self.engine)
+        self._source_sql = sql
+        self._raw_sql = sql
+        self._raw_sql_key = self._tree_key()
+
+    def _source_matches_tree(self) -> bool:
+        """
+        Does the source SQL still parse to the statement's tree?
+
+        Not once the tree has been changed (by ``set_limit_value``, say).
+        """
+        if self._source_sql is None:
+            return False
+        try:
+            source_tree = self._parse_statement(self._source_sql, self.engine)
+        except SupersetParseError:
+            return False
+        return (
+            source_tree.sql(dialect=self._dialect, comments=False) == self._tree_key()
+        )
+
+    def _verbatim_sql(self) -> str | None:
+        """
+        The cached verbatim SQL, if the parsed tree still matches it.
+        """
+        if self._raw_sql is not None and self._raw_sql_key != self._tree_key():
+            self._raw_sql = None
+            self._raw_sql_key = None
+        return self._raw_sql
 
     def format_select_clause(
         self, *, orderby: bool = False, apply_dialect: bool = True
@@ -3182,26 +3229,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         # `LIMIT n BY x LIMIT m` with "Found multiple 'LIMIT' clauses" -- so it
         # goes on a wrapping query instead, exactly as `WRAP_SQL` does.
         if method == LimitMethod.FORCE_LIMIT and not self._has_limit_by():
-            # AST mutation invalidates any cached verbatim SQL (e.g. from splice).
-            # If we already have a rewritten SQL string, re-parse it first so
-            # further AST mutations (like LIMIT injection) preserve prior
-            # text-based rewrites.
-            if self._raw_sql is not None:
-                self._parsed = self._parse_statement(self._raw_sql, self.engine)
-                self._source_sql = self._raw_sql
-                self._raw_sql = None
             self._parsed.args["limit"] = exp.Limit(
                 expression=exp.Literal(this=str(limit), is_string=False)
             )
         elif method in {LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL}:
-            # AST mutation invalidates any cached verbatim SQL (e.g. from splice).
-            # If we already have a rewritten SQL string, re-parse it first so
-            # further AST mutations (like LIMIT injection) preserve prior
-            # text-based rewrites.
-            if self._raw_sql is not None:
-                self._parsed = self._parse_statement(self._raw_sql, self.engine)
-                self._source_sql = self._raw_sql
-                self._raw_sql = None
             inner = self._parsed.copy()
             wrapper = exp.Select(
                 expressions=[exp.Star()],
@@ -3548,7 +3579,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             ),
             dialect=self._dialect,
         )
-        self._raw_sql = spliced
+        if applied:
+            # Every reader of the statement -- ``format()``, ``as_create_table()``,
+            # ``format_select_clause()``, ... -- sees the spliced predicates.
+            self._set_verbatim_sql(spliced)
+        elif self._source_matches_tree():
+            # Nothing to filter: keep the statement as written.
+            self._raw_sql = self._source_sql
+            self._raw_sql_key = self._tree_key()
         return applied
 
 

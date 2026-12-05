@@ -4561,33 +4561,23 @@ def test_set_limit_value_limits_non_select_query_expressions(sql: str) -> None:
     assert "LIMIT 1000" in statement.format()
 
 
-def test_set_limit_value_after_splice_reparses_from_raw_sql() -> None:
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+def test_set_limit_value_after_splice_keeps_predicate(method: LimitMethod) -> None:
     """
-    When a statement has cached verbatim SQL from splice-mode rewrites, setting
-    limit should reparse that SQL before mutating the AST.
-    """
-    statement = SQLStatement("SELECT * FROM some_table", "postgresql")
-    statement._raw_sql = "SELECT * FROM some_table WHERE tenant_id = 42"
-
-    statement.set_limit_value(10, LimitMethod.FORCE_LIMIT)
-    formatted = statement.format()
-
-    assert "tenant_id = 42" in formatted
-    assert "LIMIT 10" in formatted
-
-
-def test_set_limit_value_wrap_sql_after_splice_reparses_from_raw_sql() -> None:
-    """
-    `WRAP_SQL` takes the same "reparse cached splice SQL before mutating" path
-    as `FORCE_LIMIT`, but it's a separate branch and needs its own coverage.
+    Setting a limit after splice-mode RLS builds on the spliced statement.
     """
     statement = SQLStatement("SELECT * FROM some_table", "postgresql")
-    statement._raw_sql = "SELECT * FROM some_table WHERE tenant_id = 42"
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
 
-    statement.set_limit_value(10, LimitMethod.WRAP_SQL)
+    statement.set_limit_value(10, method)
     formatted = statement.format()
 
-    assert "tenant_id = 42" in formatted
+    assert "some_table.tenant_id = 42" in formatted
     assert "LIMIT 10" in formatted
 
 
@@ -6161,6 +6151,102 @@ def test_splice_accepts_parsed_predicates() -> None:
         RLSMethod.AS_PREDICATE_SPLICE,
     )
     assert statement.format() == "SELECT * FROM secret WHERE secret.tenant_id = 42"
+
+
+def test_splice_ctas_uses_spliced_sql() -> None:
+    """
+    ``as_create_table()`` after splice-mode RLS keeps the predicates.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret", {Table("secret", "public"): ["tenant_id = 42"]}
+    )
+    assert applied
+    ctas = statement.as_create_table(Table("tmp", "public"), CTASMethod.TABLE)
+    assert ctas.format() == (
+        'CREATE TABLE "public"."tmp" AS\n'
+        "SELECT\n"
+        "  *\n"
+        "FROM secret\n"
+        "WHERE\n"
+        "  secret.tenant_id = 42"
+    )
+
+
+def test_splice_as_cte_uses_spliced_sql() -> None:
+    """
+    ``as_cte()`` after splice-mode RLS keeps the predicates.
+    """
+    statement, applied = _splice(
+        "WITH c AS (SELECT * FROM secret) SELECT * FROM c",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert "secret.tenant_id = 42" in statement.as_cte().format()
+
+
+def test_splice_format_select_clause_uses_spliced_sql() -> None:
+    """
+    ``format_select_clause()`` (ad-hoc expressions) keeps the predicates.
+    """
+    statement, applied = _splice(
+        "SELECT MAX((SELECT max(v) FROM secret))",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert statement.format_select_clause() == (
+        "MAX((SELECT MAX(v) FROM secret WHERE secret.tenant_id = 42))"
+    )
+
+
+def test_splice_format_without_comments() -> None:
+    """
+    ``format(comments=False)`` drops comments from spliced SQL too.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret -- a comment\nWHERE x = 1 /* block */",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM secret -- a comment\n"
+        "WHERE secret.tenant_id = 42 AND (x = 1) /* block */"
+    )
+    assert statement.format(comments=False) == (
+        "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1)"
+    )
+
+
+def test_splice_format_without_comments_falls_back_to_generator(
+    mocker: MockerFixture,
+) -> None:
+    """
+    When the comments can't be stripped from the spliced text, the parsed tree
+    (which carries the predicates) is rendered instead.
+    """
+    statement, _ = _splice(
+        "SELECT * FROM secret -- a comment\nWHERE x = 1",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    mocker.patch("superset.sql.parse.strip_comments", return_value=None)
+    assert statement.format(comments=False) == (
+        "SELECT\n  *\nFROM secret\nWHERE\n  secret.tenant_id = 42 AND (\n    x = 1\n  )"
+    )
+
+
+def test_splice_format_follows_later_tree_changes() -> None:
+    """
+    Once the parsed tree changes after a splice, ``format()`` renders the tree,
+    so the change isn't lost and the predicates stay.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret ORDER BY id",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert statement.remove_unbounded_top_level_order_by()
+    assert statement.format() == (
+        "SELECT\n  *\nFROM secret\nWHERE\n  secret.tenant_id = 42"
+    )
 
 
 @pytest.mark.parametrize(
