@@ -61,7 +61,7 @@ Known limitations:
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import sqlglot
@@ -87,7 +87,10 @@ _CLAUSE_ENDS = {
     TokenType.WINDOW,
     TokenType.QUALIFY,
     TokenType.LIMIT,
+    TokenType.OFFSET,
     TokenType.FETCH,
+    TokenType.FOR,
+    TokenType.LOCK,
     TokenType.CLUSTER_BY,
     TokenType.DISTRIBUTE_BY,
     TokenType.SORT_BY,
@@ -102,6 +105,45 @@ _JOIN_STARTS = {
     TokenType.JOIN,
     TokenType.STRAIGHT_JOIN,
     TokenType.JOIN_MARKER,
+}
+
+# Token types that can open a join (``LEFT JOIN``, ``CROSS APPLY``, ...). Some
+# of them also name a function (``LEFT(x, 2)``), so they only start a join when
+# no ``(`` follows.
+_JOIN_MODIFIERS = {
+    TokenType.LEFT,
+    TokenType.RIGHT,
+    TokenType.FULL,
+    TokenType.INNER,
+    TokenType.OUTER,
+    TokenType.CROSS,
+    TokenType.NATURAL,
+    TokenType.SEMI,
+    TokenType.ANTI,
+    TokenType.ASOF,
+    TokenType.APPLY,
+}
+
+# ``SELECT`` arguments that are written before its ``WHERE``, or in it. Any
+# other one is a clause written after the ``FROM`` section.
+_LEADING_SELECT_ARGS = {
+    "with_",
+    "kind",
+    "expressions",
+    "hint",
+    "distinct",
+    "into",
+    "from_",
+    "operation_modifiers",
+    "exclude",
+    "laterals",
+    "joins",
+    "prewhere",
+    "where",
+    "sample",
+    # a ``TOP`` limit is written before ``FROM``; a trailing ``LIMIT`` is a
+    # clause end, which the scan stops at
+    "limit",
 }
 
 
@@ -305,7 +347,7 @@ def _splices_for_reads(
     :raises RLSSpliceError: For a read with no condition to extend.
     """
     # FROM reads, grouped by the SELECT whose WHERE they extend.
-    where_groups: dict[int, tuple[list[int], list[exp.Expression]]] = {}
+    where_groups: dict[int, tuple[exp.Select, list[int], list[exp.Expression]]] = {}
     splices: list[tuple[int, str]] = []
 
     for source, predicate in reads:
@@ -315,8 +357,9 @@ def _splices_for_reads(
 
         parent = source.parent
         select = parent.parent if parent else None
+        _check_read_shape(source, select)
         if isinstance(parent, exp.From) and isinstance(select, exp.Select):
-            ends, predicates = where_groups.setdefault(id(select), ([], []))
+            _, ends, predicates = where_groups.setdefault(id(select), (select, [], []))
             ends.append(table_end)
             predicates.append(predicate)
         elif (
@@ -329,10 +372,16 @@ def _splices_for_reads(
             # inner one, the ``WHERE`` filters the same rows.
             if not _is_inner_join(parent):
                 raise RLSSpliceError(f"No condition to extend for table {source.name}")
-            ends, predicates = where_groups.setdefault(id(select), ([], []))
+            _, ends, predicates = where_groups.setdefault(id(select), (select, [], []))
             ends.append(table_end)
             predicates.append(predicate)
         elif isinstance(parent, exp.Join) and isinstance(select, exp.Select):
+            if not _on_restricts_table(parent):
+                # The table is on the preserved side of an outer join: an ``ON``
+                # condition keeps its rows either way.
+                raise RLSSpliceError(
+                    f"Table {source.name} is on the preserved side of an outer join"
+                )
             splices.extend(
                 _find_join_splice(
                     sql, tokens, table_end, _predicate_sql([predicate], dialect)
@@ -342,13 +391,55 @@ def _splices_for_reads(
             # e.g. a parenthesised read, ``FROM (t)``: no WHERE or ON of its own
             raise RLSSpliceError(f"No condition to extend for table {source.name}")
 
-    for ends, predicates in where_groups.values():
+    for select, ends, predicates in where_groups.values():
         splices.extend(
             _find_where_splice(
-                sql, tokens, max(ends), _predicate_sql(predicates, dialect)
+                sql,
+                tokens,
+                max(ends),
+                _predicate_sql(predicates, dialect),
+                trailing_clauses=_has_trailing_clauses(select),
             )
         )
     return splices
+
+
+def _check_read_shape(source: exp.Table, select: exp.Expression | None) -> None:
+    """
+    Refuse reads whose rows a condition next to them doesn't describe.
+
+    ``PIVOT``, ``UNPIVOT``, ``TABLESAMPLE`` and ``MATCH_RECOGNIZE`` change the
+    rows the ``WHERE`` (or ``ON``) sees.
+
+    :raises RLSSpliceError: For such a read.
+    """
+    if (
+        source.args.get("pivots")
+        or source.args.get("sample")
+        or (isinstance(select, exp.Select) and select.args.get("match"))
+    ):
+        raise RLSSpliceError(f"No condition to extend for table {source.name}")
+
+
+def _has_trailing_clauses(select: exp.Select) -> bool:
+    """
+    Does ``select`` have a clause written after its ``FROM`` section?
+    """
+    return any(
+        value for key, value in select.args.items() if key not in _LEADING_SELECT_ARGS
+    )
+
+
+def _on_restricts_table(join: exp.Join) -> bool:
+    """
+    Does a condition in the ``ON`` of ``join`` restrict the rows of its table?
+
+    It does for an inner join and for the right-hand (null-supplying) side of a
+    ``LEFT`` join; the table of a ``RIGHT`` or ``FULL`` join is on the preserved
+    side, so its rows are kept whether the ``ON`` matches or not.
+    """
+    side = join.side
+    return side in {"", "LEFT"} and bool(side or join.kind != "OUTER")
 
 
 def _join_takes_no_condition(
@@ -389,11 +480,18 @@ def verify_rls_splice(
     Check that the spliced statement filters every read the original has.
 
     ``after`` (the spliced SQL, parsed) must read the same tables with the same
-    predicates as ``before``, and each of its reads must have its predicate
-    ``AND``-ed into the condition that filters the read.
+    predicates as ``before``, each of its reads must have its predicate
+    ``AND``-ed into the condition that filters the read, and with the spliced
+    predicates taken out again it must be the same statement as ``before``.
 
     :raises RLSSpliceError: When it doesn't.
     """
+
+    def leaf_sql(condition: exp.Expression) -> set[str]:
+        return {
+            leaf.sql(dialect=dialect, comments=False)
+            for leaf in _flatten_and(condition)
+        }
 
     def signature(
         reads: list[tuple[exp.Table, exp.Expression]],
@@ -408,23 +506,58 @@ def verify_rls_splice(
             for node, predicate in reads
         )
 
-    after_reads = find_rls_reads(after, rules, dialect)
+    # work on a copy, which has the spliced predicates taken out at the end
+    stripped = after.copy()
+    after_reads = find_rls_reads(stripped, rules, dialect)
     if signature(after_reads) != signature(find_rls_reads(before, rules, dialect)):
         raise RLSSpliceError("The spliced statement reads different tables")
 
+    # the predicate leaves spliced into each condition
+    conditions: dict[int, tuple[exp.Expression, set[str]]] = {}
     for node, predicate in after_reads:
         condition = _filtering_condition(node)
         if condition is None:
             raise RLSSpliceError(f"Table {node.name} is not filtered")
-        conjuncts = {
-            leaf.sql(dialect=dialect, comments=False)
-            for leaf in _flatten_and(condition)
-        }
-        if any(
-            leaf.sql(dialect=dialect, comments=False) not in conjuncts
-            for leaf in _flatten_and(predicate)
-        ):
+        predicate_leaves = leaf_sql(predicate)
+        if not predicate_leaves <= leaf_sql(condition):
             raise RLSSpliceError(f"Table {node.name} is not filtered")
+        _, leaves = conditions.setdefault(id(condition), (condition, set()))
+        leaves.update(predicate_leaves)
+
+    # with the spliced predicates taken out, the rest must be untouched
+    for condition, leaves in conditions.values():
+        _remove_spliced_predicate(condition, leaves, leaf_sql)
+    if stripped.copy() != before.copy():
+        raise RLSSpliceError("The spliced statement changed the original")
+
+
+def _remove_spliced_predicate(
+    condition: exp.Expression,
+    leaves: set[str],
+    leaf_sql: Callable[[exp.Expression], set[str]],
+) -> None:
+    """
+    Take the spliced predicate, with conjuncts ``leaves``, out of ``condition``.
+
+    A splice writes ``pred`` as a new ``WHERE``/``ON`` condition, or
+    ``pred AND (existing)`` in front of an existing one; this undoes either.
+
+    :raises RLSSpliceError: For a condition of any other shape.
+    """
+    if (
+        isinstance(condition, exp.And)
+        and isinstance(condition.expression, exp.Paren)
+        and leaf_sql(condition.this) == leaves
+    ):
+        condition.replace(condition.expression.this)
+    elif leaf_sql(condition) == leaves:
+        holder = condition.parent
+        if isinstance(holder, exp.Where):
+            holder.pop()
+        else:
+            condition.pop()
+    else:
+        raise RLSSpliceError("The spliced condition has an unexpected shape")
 
 
 def _filtering_condition(node: exp.Table) -> exp.Expression | None:
@@ -441,7 +574,7 @@ def _filtering_condition(node: exp.Table) -> exp.Expression | None:
     if isinstance(parent, exp.Join) and (
         parent.args.get("on") is not None or not _is_inner_join(parent)
     ):
-        return parent.args.get("on")
+        return parent.args.get("on") if _on_restricts_table(parent) else None
     if isinstance(parent, (exp.From, exp.Join)) and (where := select.args.get("where")):
         return where.this
     return None
@@ -508,7 +641,8 @@ def _find_condition_end(
     """
     depth = 0
     prev_end = tokens[start_index].end
-    for tok in tokens[start_index + 1 :]:
+    for index in range(start_index + 1, len(tokens)):
+        tok = tokens[index]
         if tok.token_type == TokenType.L_PAREN:
             depth += 1
         elif tok.token_type == TokenType.R_PAREN:
@@ -516,13 +650,42 @@ def _find_condition_end(
                 return prev_end + 1
             depth -= 1
         elif depth == 0 and (
-            (stop_at_join and tok.token_type == TokenType.WHERE)
-            or tok.token_type in _CLAUSE_ENDS
-            or (stop_at_join and tok.token_type in _JOIN_STARTS)
+            tok.token_type in _CLAUSE_ENDS
+            or (stop_at_join and _ends_join_condition(tokens, index))
         ):
             return prev_end + 1
         prev_end = tok.end
     return prev_end + 1
+
+
+def _starts_join(tokens: list[Token], index: int) -> bool:
+    """
+    Does the token at ``index`` start a join (``JOIN``, ``LEFT JOIN``, ...)?
+
+    A join modifier followed by ``(`` is a function call, ``LEFT(x, 2)``.
+    """
+    token_type = tokens[index].token_type
+    if token_type in _JOIN_STARTS:
+        return True
+    following = tokens[index + 1] if index + 1 < len(tokens) else None
+    return (
+        token_type in _JOIN_MODIFIERS
+        and following is not None
+        and following.token_type != TokenType.L_PAREN
+    )
+
+
+def _ends_join_condition(tokens: list[Token], index: int) -> bool:
+    """
+    Does the token at ``index`` (at the join's depth) end its ``ON`` condition?
+
+    That is a ``WHERE``, the start of the next join, or the comma before the
+    next ``FROM`` item.
+    """
+    return tokens[index].token_type in {
+        TokenType.WHERE,
+        TokenType.COMMA,
+    } or _starts_join(tokens, index)
 
 
 def _find_where_splice(
@@ -530,12 +693,23 @@ def _find_where_splice(
     tokens: list[Token],
     anchor: int,
     pred_sql: str,
+    *,
+    trailing_clauses: bool = False,
 ) -> list[tuple[int, str]]:
     """
     Build splices for adding predicate semantics to the SELECT WHERE clause:
     ``pred`` when absent, ``pred AND (existing)`` when present.
+
+    :param trailing_clauses: Whether the ``SELECT`` has clauses after its
+        ``FROM`` section. A new ``WHERE`` goes before the first of them, so
+        reaching the end of the ``SELECT`` instead means one wasn't recognised.
+    :raises RLSSpliceError: When a new ``WHERE`` can't be placed.
     """
     kind, idx = _scan_until_scope_boundary(tokens, anchor, stop_at_join=False)
+    if trailing_clauses and (
+        idx is None or tokens[idx].token_type == TokenType.R_PAREN
+    ):
+        raise RLSSpliceError("No position for the WHERE clause")
     if kind == "where" and idx is not None:
         if idx + 1 >= len(tokens):
             return [(tokens[idx].end + 1, f" {pred_sql}")]
@@ -613,11 +787,7 @@ def _scan_join_clause(
             on_index = i
             continue
 
-        if tok.token_type == TokenType.WHERE:
-            boundary_index = i
-            break
-
-        if tok.token_type in _JOIN_STARTS or tok.token_type in _CLAUSE_ENDS:
+        if tok.token_type in _CLAUSE_ENDS or _ends_join_condition(tokens, i):
             boundary_index = i
             break
 

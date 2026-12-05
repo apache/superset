@@ -10772,3 +10772,223 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM a RIGHT JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a RIGHT OUTER JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a FULL JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a FULL OUTER JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a JOIN b ON a.id = b.id RIGHT JOIN secret ON b.id = secret.id",
+    ],
+)
+def test_splice_outer_join_preserved_side_uses_subquery(sql: str) -> None:
+    """
+    An ``ON`` condition doesn't remove rows from the preserved side of an outer
+    join, so a table there is filtered with the sub-query method.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM a LEFT JOIN secret ON a.id = secret.id",
+            "SELECT * FROM a LEFT JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id)",
+        ),
+        (
+            "SELECT * FROM secret LEFT JOIN a ON a.id = secret.id",
+            "SELECT * FROM secret LEFT JOIN a ON a.id = secret.id "
+            "WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id",
+            "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id "
+            "WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM secret FULL JOIN a ON a.id = secret.id",
+            "SELECT * FROM secret FULL JOIN a ON a.id = secret.id "
+            "WHERE secret.tenant_id = 42",
+        ),
+    ],
+)
+def test_splice_outer_join_predicate_placement(sql: str, expected: str) -> None:
+    """
+    A table on the null-supplying side of a ``LEFT`` join takes its predicate in
+    the ``ON``; a ``FROM`` table takes it in the ``WHERE``.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id "
+            "LEFT JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) LEFT JOIN c ON c.id = a.id",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id "
+            "RIGHT OUTER JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) RIGHT OUTER JOIN c ON c.id = a.id",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id FULL JOIN c ON 1 = 1",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) FULL JOIN c ON 1 = 1",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id INNER JOIN c ON 1 = 1",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) INNER JOIN c ON 1 = 1",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id CROSS JOIN c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) CROSS JOIN c",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id NATURAL JOIN c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) NATURAL JOIN c",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id, c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id), c",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON LEFT(a.id, 2) = secret.id JOIN c ON 1 = 1",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (LEFT(a.id, 2) = secret.id) JOIN c ON 1 = 1",
+        ),
+        (
+            "SELECT * FROM a JOIN secret LEFT JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "LEFT JOIN c ON c.id = a.id",
+        ),
+    ],
+)
+def test_splice_join_condition_ends_before_next_join(sql: str, expected: str) -> None:
+    """
+    A join's ``ON`` condition ends where the next join, or the next ``FROM``
+    item, starts.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        (
+            "SELECT * FROM secret OFFSET 5",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 OFFSET 5",
+        ),
+        (
+            "SELECT * FROM secret WHERE x = 1 OFFSET 5",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1) OFFSET 5",
+        ),
+        (
+            "SELECT * FROM secret FOR UPDATE",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 FOR UPDATE",
+        ),
+        (
+            "SELECT * FROM secret WHERE x = 1 FOR SHARE",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1) FOR SHARE",
+        ),
+        (
+            "SELECT * FROM secret LOCK IN SHARE MODE",
+            "mysql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 LOCK IN SHARE MODE",
+        ),
+        (
+            "SELECT * FROM (SELECT * FROM secret OFFSET 5) AS s",
+            "postgresql",
+            "SELECT * FROM (SELECT * FROM secret WHERE secret.tenant_id = 42 "
+            "OFFSET 5) AS s",
+        ),
+        (
+            "SELECT TOP 5 * FROM secret",
+            "mssql",
+            "SELECT TOP 5 * FROM secret WHERE secret.tenant_id = 42",
+        ),
+    ],
+)
+def test_splice_where_before_trailing_clause(
+    sql: str, engine: str, expected: str
+) -> None:
+    """
+    A new ``WHERE`` goes before the clauses that follow the ``FROM`` section.
+    """
+    statement, applied = _splice(
+        sql, {Table("secret", "public"): ["tenant_id = 42"]}, engine
+    )
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("SELECT * FROM secret TABLESAMPLE SYSTEM (10)", "postgresql"),
+        ("SELECT * FROM secret PIVOT (SUM(v) FOR k IN ('a', 'b'))", "snowflake"),
+        ("SELECT * FROM secret UNPIVOT (v FOR k IN (a, b))", "snowflake"),
+        (
+            "SELECT * FROM secret MATCH_RECOGNIZE (PARTITION BY a ORDER BY b "
+            "PATTERN (x) DEFINE x AS TRUE)",
+            "snowflake",
+        ),
+        ("SELECT * FROM secret SETTINGS max_threads = 1", "clickhouse"),
+        (
+            "SELECT * FROM (SELECT * FROM secret SETTINGS max_threads = 1) AS s",
+            "clickhouse",
+        ),
+    ],
+)
+def test_splice_unplaceable_where_uses_subquery(sql: str, engine: str) -> None:
+    """
+    Reads whose rows a ``WHERE`` can't be placed to filter (sampled or pivoted
+    tables, or a ``SELECT`` with a trailing clause the scan doesn't know) are
+    filtered with the sub-query method.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules, engine)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules, engine)
+
+
+def test_splice_damaging_the_statement_uses_subquery(mocker: MockerFixture) -> None:
+    """
+    A splice that changes the statement beyond adding the predicate (here, by
+    turning the ``LIMIT`` into a comment) is rejected, and the sub-query method
+    is used instead.
+    """
+    sql = "SELECT * FROM secret LIMIT 5"
+    mocker.patch(
+        "superset.sql.rls_splice._splices_for_reads",
+        return_value=[(len("SELECT * FROM secret"), " WHERE secret.tenant_id = 42 --")],
+    )
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+    assert "LIMIT 5" in statement.format()

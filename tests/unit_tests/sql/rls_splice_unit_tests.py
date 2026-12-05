@@ -27,9 +27,11 @@ from superset.sql.rls_splice import (
     _find_join_splice,
     _find_where_splice,
     _join_takes_no_condition,
+    _on_restricts_table,
     _scan_join_clause,
     _scan_until_scope_boundary,
     _splices_for_reads,
+    _starts_join,
     _table_end,
     apply_rls_splice,
     RLSRules,
@@ -201,7 +203,11 @@ _IN = "SELECT * FROM a WHERE x IN (SELECT 1 FROM secret)"
     "before, after, error",
     [
         (_SELECT, "SELECT * FROM secret WHERE secret.tenant_id = 42", None),
-        (_SELECT, "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x)", None),
+        (
+            "SELECT * FROM secret WHERE x",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x)",
+            None,
+        ),
         (_SELECT, "SELECT * FROM secret", "not filtered"),
         (_SELECT, "SELECT * FROM secret WHERE secret.tenant_id = 7", "not filtered"),
         (
@@ -225,6 +231,67 @@ _IN = "SELECT * FROM a WHERE x IN (SELECT 1 FROM secret)"
             "SELECT * FROM a NATURAL LEFT JOIN secret WHERE secret.tenant_id = 42",
             "not filtered",
         ),
+        (
+            "SELECT * FROM a LEFT JOIN secret ON a.id = secret.id",
+            "SELECT * FROM a LEFT JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id)",
+            None,
+        ),
+        (
+            "SELECT * FROM a RIGHT JOIN secret ON a.id = secret.id",
+            "SELECT * FROM a RIGHT JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id)",
+            "not filtered",
+        ),
+        (
+            "SELECT * FROM a FULL JOIN secret ON a.id = secret.id",
+            "SELECT * FROM a FULL JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id)",
+            "not filtered",
+        ),
+        # the condition doesn't end where the original's did
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id "
+            "LEFT JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id LEFT) JOIN c ON c.id = a.id",
+            "changed the original",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id, c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id, c)",
+            "unexpected shape",
+        ),
+        # a clause of the original is gone
+        (
+            "SELECT * FROM secret LIMIT 5",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42",
+            "changed the original",
+        ),
+        # the predicate isn't in front of the original condition
+        (
+            "SELECT * FROM secret WHERE x = 1",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND x = 1",
+            "unexpected shape",
+        ),
+        (
+            "SELECT * FROM secret WHERE x = 1 OR y = 2",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1) OR y = 2",
+            "not filtered",
+        ),
+        # an original condition equal to the predicate is kept
+        (
+            "SELECT * FROM secret WHERE secret.tenant_id = 42",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 "
+            "AND (secret.tenant_id = 42)",
+            None,
+        ),
+        (
+            "SELECT * FROM secret WHERE secret.tenant_id = 42",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42",
+            "changed the original",
+        ),
     ],
 )
 def test_verify_rls_splice(before: str, after: str, error: str | None) -> None:
@@ -246,3 +313,36 @@ def test_join_takes_no_condition_without_table_metadata() -> None:
 
 def test_end_of_statement_without_tokens() -> None:
     assert _end_of_statement(" ;", _tokenize(" ;")) == 2
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT * FROM a JOIN b ON 1 = 1", True),
+        ("SELECT * FROM a INNER JOIN b ON 1 = 1", True),
+        ("SELECT * FROM a LEFT JOIN b ON 1 = 1", True),
+        ("SELECT * FROM a LEFT OUTER JOIN b ON 1 = 1", True),
+        ("SELECT * FROM a RIGHT JOIN b ON 1 = 1", False),
+        ("SELECT * FROM a FULL OUTER JOIN b ON 1 = 1", False),
+        ("SELECT * FROM a OUTER JOIN b ON 1 = 1", False),
+    ],
+)
+def test_on_restricts_table(sql: str, expected: bool) -> None:
+    (join,) = sqlglot.parse_one(sql).args["joins"]
+    assert _on_restricts_table(join) is expected
+
+
+@pytest.mark.parametrize(
+    "sql, text, expected",
+    [
+        ("SELECT * FROM a LEFT JOIN b", "LEFT", True),
+        ("SELECT * FROM a JOIN b", "JOIN", True),
+        ("SELECT LEFT(x, 2) FROM a", "LEFT", False),
+        ("SELECT * FROM a WHERE x = 1 AND y", "AND", False),
+        ("SELECT * FROM a JOIN b ON x LEFT", "LEFT", False),
+    ],
+)
+def test_starts_join(sql: str, text: str, expected: bool) -> None:
+    tokens = _tokenize(sql)
+    index = next(i for i, token in enumerate(tokens) if token.text == text)
+    assert _starts_join(tokens, index) is expected
