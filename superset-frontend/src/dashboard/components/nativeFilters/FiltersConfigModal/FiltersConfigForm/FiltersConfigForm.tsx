@@ -543,7 +543,11 @@ const FiltersConfigForm = (
     [],
   );
 
-  const { controlItems = {}, mainControlItems = {} } = formFilter
+  const {
+    controlItems = {},
+    mainControlItems = {},
+    defaultControlValues = {},
+  } = formFilter
     ? getControlItemsMap({
         expanded,
         datasetId,
@@ -692,6 +696,61 @@ const FiltersConfigForm = (
     formFilter.semantic_selection_version !==
       (filterToEdit ?? customizationToEdit)?.targets?.[0]
         ?.semantic_selection_version;
+  // A control must not be saved against a versioned semantic view without the
+  // view's current selection version. This applies only when the editor
+  // changed the control in this session: a new control, a changed type,
+  // datasource or column, or a version that no longer matches the saved one (a
+  // datasource change clears it, even if the editor then returns to the saved
+  // binding). An untouched saved control is left to load as it always has, so
+  // opening it never blocks unrelated saves.
+  const initialTarget = (filterToEdit ?? customizationToEdit)?.targets?.[0];
+  const bindingEdited =
+    !initialTarget ||
+    // A type change clears the column and starts new member selections.
+    itemTypeField !== (filterToEdit ?? customizationToEdit)?.filterType ||
+    initialTarget.datasetId !== datasetId ||
+    (initialTarget.datasourceType || DatasourceType.Table) !== datasourceType ||
+    // Only a different chosen column counts. The column select clears a saved
+    // column the view no longer offers; an empty column is not a new selection
+    // (and a control that needs one is held by its required rule).
+    (formFilter?.column != null &&
+      formFilter.column !== initialTarget.column?.name) ||
+    (formFilter?.semantic_selection_version ?? undefined) !==
+      (initialTarget.semantic_selection_version ?? undefined);
+  const selectionVersionStale =
+    !!datasetDetails?.semantic_selection_version &&
+    formFilter?.semantic_selection_version !==
+      datasetDetails.semantic_selection_version;
+  // Until the view's structure loads, its version is unknown, so an edited
+  // binding waits rather than saving without one.
+  const selectionVersionBlocksSave =
+    !isRemoved &&
+    hasDataset &&
+    datasourceType === DatasourceType.SemanticView &&
+    bindingEdited &&
+    (!datasetDetails || selectionVersionStale);
+  // A save attempt leaves the rejection on the hidden field, and the modal keeps
+  // Save disabled while any field of this control has an error. Once Start, a
+  // datasource change or the saved column lifts the block, clear that error and
+  // re-enable Save unless another field of this control still has one.
+  useEffect(() => {
+    const versionPath: ['filters', string, 'semantic_selection_version'] = [
+      'filters',
+      filterId,
+      'semantic_selection_version',
+    ];
+    if (selectionVersionBlocksSave || !form.getFieldError(versionPath).length) {
+      return;
+    }
+    form.setFields([{ name: versionPath, errors: [] }]);
+    const otherErrors = form
+      .getFieldsError()
+      .some(field => field.name[1] === filterId && field.errors.length > 0);
+    if (!otherErrors) {
+      setErroredFilters(prev => prev.filter(id => id !== filterId));
+    }
+  }, [selectionVersionBlocksSave, filterId, form, setErroredFilters]);
+
   const [hasDefaultValue, isRequired, defaultValueTooltip, setHasDefaultValue] =
     useDefaultValue(
       formFilter,
@@ -1273,66 +1332,82 @@ const FiltersConfigForm = (
               <FormItem
                 hidden
                 name={['filters', filterId, 'semantic_selection_version']}
+                rules={[
+                  {
+                    validator: () =>
+                      selectionVersionBlocksSave
+                        ? Promise.reject(
+                            new Error(
+                              t('Choose current semantic filter fields'),
+                            ),
+                          )
+                        : Promise.resolve(),
+                  },
+                ]}
                 initialValue={
                   (filterToEdit ?? customizationToEdit)?.targets?.[0]
                     ?.semantic_selection_version
                 }
               />
-              {datasetDetails?.semantic_selection_version &&
-                formFilter?.semantic_selection_version !==
-                  datasetDetails.semantic_selection_version && (
-                  <Alert
-                    type="warning"
-                    styles={{
-                      root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
-                      section: { flex: '1 1 0%', minWidth: 0 },
-                      actions: {
-                        marginInlineStart: 0,
-                        minWidth: 0,
-                        maxWidth: '100%',
-                        flexBasis: '100%',
-                        order: 1,
-                      },
-                    }}
-                    message={t('Choose current semantic filter fields')}
-                    description={t(
-                      'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
-                    )}
-                    action={
-                      <StartFieldSelectionButton
-                        onClick={() => {
-                          setNativeFilterFieldValues(form, filterId, {
-                            semantic_selection_version:
-                              datasetDetails.semantic_selection_version,
-                            column: undefined,
-                            adhoc_filters: [],
-                            time_range: undefined,
-                            time_grains: [],
-                            preFilter: false,
-                            preFilterTimegrain: false,
-                            granularity_sqla: undefined,
-                            sortMetric: null,
-                            defaultDataMask: {},
-                            dependencies: [],
-                            defaultValue: undefined,
-                            controlValues:
-                              itemTypeField === 'filter_select'
-                                ? {
-                                    operatorType:
-                                      SelectFilterOperatorType.Exact,
-                                  }
-                                : {},
-                          });
-                          setHasDefaultValue(false);
-                          forceUpdate();
-                          formChanged();
-                        }}
-                      >
-                        {t('Start field selection')}
-                      </StartFieldSelectionButton>
-                    }
-                  />
-                )}
+              {selectionVersionStale && (
+                <Alert
+                  type="warning"
+                  styles={{
+                    root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
+                    section: { flex: '1 1 0%', minWidth: 0 },
+                    actions: {
+                      marginInlineStart: 0,
+                      minWidth: 0,
+                      maxWidth: '100%',
+                      flexBasis: '100%',
+                      order: 1,
+                    },
+                  }}
+                  message={t('Choose current semantic filter fields')}
+                  description={
+                    <>
+                      {selectionVersionBlocksSave && (
+                        <>
+                          {t(
+                            'This filter cannot be saved until you start field selection.',
+                          )}{' '}
+                        </>
+                      )}
+                      {t(
+                        'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
+                      )}
+                    </>
+                  }
+                  action={
+                    <StartFieldSelectionButton
+                      onClick={() => {
+                        setNativeFilterFieldValues(form, filterId, {
+                          semantic_selection_version:
+                            datasetDetails.semantic_selection_version,
+                          column: undefined,
+                          adhoc_filters: [],
+                          time_range: undefined,
+                          time_grains: [],
+                          preFilter: false,
+                          preFilterTimegrain: false,
+                          granularity_sqla: undefined,
+                          sortMetric: null,
+                          defaultDataMask: {},
+                          dependencies: [],
+                          defaultValue: undefined,
+                          // Plugin defaults, not blanks, for the mounted controls.
+                          controlValues: defaultControlValues,
+                        });
+                        setHasDefaultValue(false);
+                        forceUpdate();
+                        formChanged();
+                      }}
+                    >
+                      {t('Start field selection')}
+                    </StartFieldSelectionButton>
+                  }
+                />
+              )}
               <StyledSettings>
                 <StyledContainer>
                   <StyledFormItem
