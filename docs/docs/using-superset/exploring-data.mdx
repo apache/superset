@@ -248,6 +248,13 @@ see some data!
 You should see months in the rows and Department and Travel Class in the columns. Publish this chart
 to your existing Tutorial Dashboard you created earlier.
 
+To choose how much detail the chart shows when it opens, enable subtotals and set
+**Default row expansion depth** or **Default column expansion depth**. The controls appear on axes
+with at least two grouping fields and follow the displayed axes when you transpose the pivot.
+**Fully expanded** shows every level. Depth **1** shows the first grouping level, including when
+metrics are displayed before the groups. **Collapse rows by default** takes precedence over row depth.
+Combining metrics can omit the intermediate subtotals needed to collapse groups on the metric axis.
+
 :::note
 Row and column totals/subtotals for the Pivot Table are correct even for non-additive metrics,
 such as ratios (`SUM(a)/SUM(b)`), `COUNT_DISTINCT`, `AVG`, and percentiles, not just additive ones
@@ -521,6 +528,7 @@ The **Custom** time range picker accepts natural language expressions alongside 
 - **Relative**: `Last 7 days`, `Last month`, `Last quarter`, `Last year`
 - **Anchored**: `previous calendar week`, `previous calendar month`
 - **"First of" expressions**: `first day of this week`, `first day of this month`, `first day of this quarter`, `first day of this year`, `first week of this year`
+- **"Last of" expressions**: `last day of this week`, `last day of this month`, `last day of this quarter`, `last day of this year`, `last of the month`
 - **Offsets**: `30 days ago`, `1 year ago`, `next week`
 
 These expressions are evaluated at query time, so saved charts always display data relative to the current date.
