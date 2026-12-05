@@ -17,6 +17,7 @@
  * under the License.
  */
 import { render, screen } from '@superset-ui/core/spec';
+import { Constants } from '@superset-ui/core/components';
 import FormattedNumber from './FormattedNumber';
 
 test('should render number without format', () => {
@@ -39,14 +40,19 @@ test('should render with thousands separator', () => {
   expect(screen.getByText('1,234,567')).toBeInTheDocument();
 });
 
-test('should render zero when num is undefined', () => {
+test('should render N/A when num is undefined', () => {
   render(<FormattedNumber format=".2f" />);
-  expect(screen.getByText('0.00')).toBeInTheDocument();
+  expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
 });
 
-test('should render zero without format when num is undefined', () => {
+test('should render N/A without format when num is undefined', () => {
   render(<FormattedNumber />);
-  expect(screen.getByText('0')).toBeInTheDocument();
+  expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
+});
+
+test('should render zero when num is 0', () => {
+  render(<FormattedNumber num={0} format=".2f" />);
+  expect(screen.getByText('0.00')).toBeInTheDocument();
 });
 
 test('should have title attribute with original number when formatted', () => {
@@ -87,10 +93,10 @@ test('should handle very large numbers', () => {
 
 test('should handle invalid string numbers with format', () => {
   render(<FormattedNumber num="invalid" format=".2f" />);
-  expect(screen.getByText('0.00')).toBeInTheDocument();
+  expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
 });
 
 test('should handle null values', () => {
   render(<FormattedNumber num={null} />);
-  expect(screen.getByText('0')).toBeInTheDocument();
+  expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
 });
