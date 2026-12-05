@@ -144,6 +144,7 @@ class TestEditorNotice(LimitsTestCase):
             **kwargs,
         )
         db.session.commit()
+        assert user
         self.user_ids.append(user.id)
         return user
 
