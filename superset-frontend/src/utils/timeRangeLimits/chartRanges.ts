@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { SupersetClient, type Level, type Policy } from '@superset-ui/core';
+import {
+  SupersetClient,
+  type Level,
+  type Policy,
+  type QueryContext,
+} from '@superset-ui/core';
 import type { Dayjs } from '@superset-ui/core/utils/dates';
 import {
   allFailures,
@@ -64,7 +69,7 @@ export type ChartRangesError = {
 /** The body the chart sends to `/api/v1/chart/data`. */
 export type ChartRangesEntry = {
   key: string;
-  query_context: Record<string, unknown>;
+  query_context: QueryContext;
 };
 
 export type ChartRangesAnswer =

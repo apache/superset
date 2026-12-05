@@ -20,7 +20,7 @@ import { readFileSync } from 'fs';
 import fetchMock from 'fetch-mock';
 import path from 'path';
 import 'dayjs/locale/fr';
-import { SupersetClient } from '@superset-ui/core';
+import { DatasourceType, SupersetClient } from '@superset-ui/core';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import {
   allFailures,
@@ -1866,7 +1866,13 @@ const CHART_RANGES_URL = 'glob:*/api/v1/time_range_limits/chart_ranges/';
 const entries = (count: number): ChartRangesEntry[] =>
   Array.from({ length: count }, (_, index) => ({
     key: `c${index}`,
-    query_context: { datasource: { id: 7, type: 'table' }, queries: [] },
+    query_context: {
+      datasource: { id: 7, type: DatasourceType.Table },
+      force: false,
+      result_type: 'full',
+      result_format: 'json',
+      queries: [],
+    },
   }));
 
 const withClient = async (run: () => Promise<void>) => {

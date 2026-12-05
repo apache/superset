@@ -19,7 +19,11 @@
 import { useEffect, useState } from 'react';
 import rison from 'rison';
 import { SupersetClient } from '@superset-ui/core';
-import { Policy, SaveCheckResult } from 'src/utils/timeRangeLimits';
+import {
+  LIMIT_REQUEST_OPTIONS,
+  Policy,
+  SaveCheckResult,
+} from 'src/utils/timeRangeLimits';
 
 export type SaveCheckState = 'idle' | 'checking' | 'done' | 'failed';
 
@@ -79,8 +83,7 @@ export default function useSaveCheck({
       setCheck(previous => ({ ...previous, state: 'checking' }));
       SupersetClient.get({
         endpoint: `${endpoint}?q=${rison.encode({ policy: checkedPolicy })}`,
-        timeout: 10000,
-        fetchRetryOptions: { retries: 0 },
+        ...LIMIT_REQUEST_OPTIONS,
         signal: controller.signal,
       })
         .then(({ json }) => {

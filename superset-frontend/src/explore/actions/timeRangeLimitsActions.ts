@@ -38,6 +38,7 @@ import {
   describeFailure,
   exploreLimitLevels,
   hasLimits,
+  LIMIT_REQUEST_OPTIONS,
   NO_LIMITS,
   parseServerDate,
 } from 'src/utils/timeRangeLimits';
@@ -114,8 +115,6 @@ export type LimitsRootState = {
   explore: LimitsExploreState;
   dataMask?: Record<number, { ownState?: JsonObject }>;
 };
-
-const REQUEST = { timeout: 10000, fetchRetryOptions: { retries: 0 } };
 
 /**
  * The Explore policy state for the load payload: nothing with the flag off or
@@ -448,7 +447,7 @@ async function loadDashboardLimits(
   try {
     const { json } = await SupersetClient.get({
       endpoint: `/api/v1/dashboard/${id}/time_range_limits/`,
-      ...REQUEST,
+      ...LIMIT_REQUEST_OPTIONS,
     });
     return {
       id,
@@ -514,7 +513,7 @@ export function refreshExploreTimeRangeLimits() {
     const [payload, dashboard] = await Promise.all([
       SupersetClient.get({
         endpoint: `/api/v1/explore/?datasource_id=${id}&datasource_type=${type}`,
-        ...REQUEST,
+        ...LIMIT_REQUEST_OPTIONS,
       })
         .then(
           ({ json }) =>

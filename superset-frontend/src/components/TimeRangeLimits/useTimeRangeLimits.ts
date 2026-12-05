@@ -35,6 +35,7 @@ import {
   RULE_NAMES,
   RuleName,
   TimeGrain,
+  LIMIT_REQUEST_OPTIONS,
 } from 'src/utils/timeRangeLimits';
 import {
   dashboardSaveCheckEnabled,
@@ -136,8 +137,6 @@ type Loaded = {
   failure?: TimeRangeLimitsFailure;
 };
 
-const LIMITS_REQUEST = { timeout: 10000, fetchRetryOptions: { retries: 0 } };
-
 /**
  * Loads a dashboard's or a dataset's time range limits for its editor, and
  * holds the edited value. A dashboard's are saved with their own PUT
@@ -202,7 +201,7 @@ function useTimeRangeLimits(
     const requestId = loadRequest.current;
     const isCurrent = () =>
       mounted.current && requestId === loadRequest.current;
-    SupersetClient.get({ endpoint, ...LIMITS_REQUEST })
+    SupersetClient.get({ endpoint, ...LIMIT_REQUEST_OPTIONS })
       .then(({ json }) => {
         if (isCurrent()) {
           applyPayload((json as { result: Payload }).result);
@@ -424,7 +423,7 @@ function useTimeRangeLimits(
         const { json } = await SupersetClient.put({
           endpoint,
           jsonPayload: { policy: policyPayload(value) },
-          ...LIMITS_REQUEST,
+          ...LIMIT_REQUEST_OPTIONS,
         });
         const { result } = json as { result: DashboardLimitsPayload };
         applyPayload(result);

@@ -18,6 +18,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AnyAction } from 'redux';
+import type { ThunkDispatch } from 'redux-thunk';
 import { ControlStateMapping } from '@superset-ui/chart-controls';
 import { JsonObject, QueryFormData } from '@superset-ui/core';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
@@ -70,10 +72,7 @@ export async function chartRangesEntry(
     ownState: ownState ?? {},
     cachedChanges: {},
   });
-  return {
-    key,
-    query_context: queryContext as unknown as Record<string, unknown>,
-  };
+  return { key, query_context: queryContext };
 }
 
 const OFFSET_CONTROLS = ['time_compare', 'time_compare_b'];
@@ -170,7 +169,8 @@ export default function useExploreTimeRangeCheck({
   limits: ExploreTimeRangeLimits | undefined;
   datasetName: string;
 }) {
-  const dispatch = useDispatch();
+  const dispatch =
+    useDispatch<ThunkDispatch<LimitsRootState, undefined, AnyAction>>();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [attempt, setAttempt] = useState(0);
   const latest = useRef({ checkKey, formData, ownState, force, controls });
@@ -222,7 +222,7 @@ export default function useExploreTimeRangeCheck({
     );
     if (waitingForDashboard && dashboardId !== undefined) {
       if (dashboard?.id !== dashboardId) {
-        dispatch(fetchExploreDashboardLimits(dashboardId) as never);
+        dispatch(fetchExploreDashboardLimits(dashboardId));
       }
     }
     let current = true;
@@ -312,7 +312,7 @@ export default function useExploreTimeRangeCheck({
         // Right after a dataset switch: wait for its limits, read once.
         if (refreshedFor.current !== checkKey) {
           refreshedFor.current = checkKey;
-          dispatch(refreshExploreTimeRangeLimits() as never);
+          dispatch(refreshExploreTimeRangeLimits());
         } else {
           dispatch(setTimeRangeCheck({ key: checkKey, status: 'unavailable' }));
         }
@@ -333,7 +333,7 @@ export default function useExploreTimeRangeCheck({
       }
       if (chart.dashboard_id !== null) {
         if (dashboard?.id !== chart.dashboard_id) {
-          dispatch(fetchExploreDashboardLimits(chart.dashboard_id) as never);
+          dispatch(fetchExploreDashboardLimits(chart.dashboard_id));
           return;
         }
         if (dashboard.status === 'loading' || dashboard.status === 'failed') {

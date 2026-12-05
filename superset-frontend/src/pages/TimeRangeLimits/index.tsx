@@ -38,6 +38,7 @@ import {
   RuleName,
   RuleValue,
   ruleLabels as ruleLabelsFor,
+  LIMIT_REQUEST_OPTIONS,
 } from 'src/utils/timeRangeLimits';
 
 interface LimitsPayload {
@@ -92,8 +93,7 @@ export default function TimeRangeLimits() {
     setState(previous => ({ ...previous, pending: true }));
     SupersetClient.get({
       endpoint: '/api/v1/time_range_limits/',
-      timeout: 10000,
-      fetchRetryOptions: { retries: 0 },
+      ...LIMIT_REQUEST_OPTIONS,
     })
       .then(({ json }) =>
         setState({

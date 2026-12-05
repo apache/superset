@@ -46,6 +46,7 @@ import {
   type ChartRangesEntry,
   type ChartRangesLevels,
   type DashboardLimitsPayload,
+  LIMIT_REQUEST_OPTIONS,
 } from 'src/utils/timeRangeLimits';
 import { getAllActiveFilters } from 'src/dashboard/util/activeAllDashboardFilters';
 import type { RootState } from 'src/dashboard/types';
@@ -121,8 +122,7 @@ export function fetchTimeRangeLimits(dashboardId: number) {
     dispatch({ type: TIME_RANGE_LIMITS_LOADING, dashboardId, request });
     return SupersetClient.get({
       endpoint: `/api/v1/dashboard/${dashboardId}/time_range_limits/`,
-      timeout: 10000,
-      fetchRetryOptions: { retries: 0 },
+      ...LIMIT_REQUEST_OPTIONS,
     })
       .then(({ json }) => {
         dispatch({
@@ -278,7 +278,7 @@ async function chartRangesEntry(
     ownState,
     cachedChanges: {},
   });
-  return { key, query_context: queryContext as unknown as JsonObject };
+  return { key, query_context: queryContext };
 }
 
 /**

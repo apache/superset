@@ -498,13 +498,14 @@ test('should navigate to the new dashboard after Save As', async () => {
 
   postStub.mockRestore();
   postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
     json: {
       result: {
         ...mockDashboardData,
         id: newDashboardId,
       },
     },
-  } as any);
+  });
 
   const thunk = saveDashboardRequest(
     newDashboardData,
