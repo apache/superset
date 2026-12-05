@@ -17,6 +17,7 @@
 # pylint: disable=import-outside-toplevel, invalid-name, unused-argument, too-many-locals
 
 import json  # noqa: TID251
+import time
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -43,6 +44,7 @@ from superset.sql.parse import SQLStatement, Table
 from superset.sql_lab import (
     _serialize_and_expand_data,
     _serialize_payload,
+    apply_ctas,
     execute_query,
     execute_sql_statements,
     get_query,
@@ -96,6 +98,46 @@ def test_sql_lab_and_view_json_normalize_decimal_nonfinite() -> None:
     assert "Infinity" not in serialized
     assert _deserialize_results_payload(serialized, MagicMock()) == (
         superset_json.loads(serialized)
+    )
+
+
+@pytest.mark.parametrize("tmp_table_name", [None, ""])
+@pytest.mark.parametrize(
+    "start_time",
+    [Decimal("1773585045123.456"), 1773585045123.456],
+    ids=["decimal", "float"],
+)
+def test_apply_ctas_names_the_table_after_the_start_time(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_table_name: str | None,
+    start_time: Decimal | float,
+) -> None:
+    """
+    CTAS without a target name names the table after the query's start time.
+
+    ``start_time`` is epoch milliseconds, and the metadata database returns it
+    as a ``Decimal``. The process timezone is set off UTC so the name is
+    checked in UTC, not in the server's local time.
+    """
+    query = MagicMock()
+    query.tmp_table_name = tmp_table_name
+    query.start_time = start_time
+    query.user_id = 1
+    query.ctas_method = "TABLE"
+    query.tmp_schema_name = None
+    query.database.db_engine_spec.supports_cross_catalog_queries = False
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "Asia/Tokyo")
+            time.tzset()
+            statement = apply_ctas(query, SQLStatement("SELECT 1 AS a", "sqlite"))
+    finally:
+        time.tzset()
+
+    assert query.tmp_table_name == "tmp_1_table_2026_03_15_14_30_45"
+    assert statement.format() == (
+        'CREATE TABLE "tmp_1_table_2026_03_15_14_30_45" AS\nSELECT\n  1 AS a'
     )
 
 
