@@ -28,6 +28,7 @@ from pytest_mock import MockerFixture
 from sqlglot import Dialect, Dialects, exp, parse_one
 from sqlglot.tokens import Token, TokenType
 
+from superset.config import DISALLOWED_SQL_FUNCTIONS
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
 from superset.jinja_context import JinjaTemplateProcessor
 from superset.sql.parse import (
@@ -2964,6 +2965,33 @@ def test_check_functions_present_session_parameter(
     `SELECT @@version` / `SELECT @@hostname` in MySQL.
     """
     assert SQLScript(sql, engine).check_functions_present(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, benign",
+    [
+        # PostgreSQL: reads an arbitrary server-side file's metadata.
+        ("SELECT pg_stat_file('/etc/passwd')", "postgresql", "SELECT 1"),
+        # MySQL: user-defined functions that run operating-system commands.
+        ("SELECT sys_exec('id')", "mysql", "SELECT 1"),
+        ("SELECT sys_eval('id')", "mysql", "SELECT 1"),
+        # SQL Server: row-set providers that read arbitrary files or reach
+        # another data source over the network.
+        ("SELECT * FROM OPENROWSET('a', 'b', 'c')", "mssql", "SELECT 1"),
+        ("SELECT * FROM OPENDATASOURCE('a', 'b')", "mssql", "SELECT 1"),
+    ],
+)
+def test_default_disallowed_file_network_functions(
+    sql: str, engine: str, benign: str
+) -> None:
+    """
+    The default ``DISALLOWED_SQL_FUNCTIONS`` set for each engine catches the
+    file / network / cross-database / command functions added for it, while
+    leaving a benign ``SELECT`` untouched.
+    """
+    default_set = DISALLOWED_SQL_FUNCTIONS[engine]
+    assert SQLScript(sql, engine).check_functions_present(default_set) is True
+    assert SQLScript(benign, engine).check_functions_present(default_set) is False
 
 
 @pytest.mark.parametrize(

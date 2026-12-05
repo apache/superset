@@ -2652,10 +2652,12 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "inet_client_port",
         "inet_server_addr",
         "inet_server_port",
-        # File system functions
+        # File system functions that read server-side files or list
+        # directories off the database host.
         "pg_read_file",
         "pg_ls_dir",
         "pg_read_binary_file",
+        "pg_stat_file",
         # PostgreSQL large-object functions: writers can plant arbitrary
         # bytes on the server filesystem (lo_export, lo_from_bytea, lowrite,
         # lo_put, lo_create, lo_creat, lo_import), readers can pull bytes back
@@ -2735,6 +2737,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "sleep",
         "benchmark",
         "kill",
+        # UDFs that run operating-system commands off the database host.
+        "sys_exec",
+        "sys_eval",
     },
     # SQLite functions that could reveal sensitive information
     "sqlite": {
@@ -2765,6 +2770,10 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "has_dbaccess",
         "fn_virtualfilestats",
         "fn_servershareddrives",
+        # Row-set providers that read arbitrary files or reach other data
+        # sources over the network from the database host.
+        "openrowset",
+        "opendatasource",
     },
     # Clickhouse functions
     "clickhouse": {
