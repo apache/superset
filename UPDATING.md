@@ -24,15 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
-- MCP `query_dataset` reports `total_rows=null` unless the result is known to be
-  complete. It previously copied the number of returned rows, so a result cut at
-  `row_limit` looked complete. New `truncated` (`true`, `false`, or `null` when a
-  server row cap leaves completeness unknown), `row_limit` and `filter_status`
-  fields report truncation and whether the engine applied each filter, and
-  `strict_filters: true` returns `FilterNotApplied` instead of rows when any
-  filter is not confirmed. The tool asks for `row_limit + 1` rows to detect
-  truncation, so cached chart-data results for these queries miss once after
-  upgrading.
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
 - With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
   archives it, like a dataset: it is hidden everywhere, listed in Recently
   Archived as a "Semantic view", and can be restored by an admin or its
@@ -632,6 +632,16 @@ assists people when migrating to a new version.
   row-collapsing post-processing leaves input coverage unverified, not only when
   truncation is observed. Output row counts do not prove complete input coverage.
   `fetch_row_limit` reports the executed query limit, including server caps.
+
+- MCP `query_dataset` reports `total_rows=null` unless the result is known to be
+  complete. It previously copied the number of returned rows, so a result cut at
+  `row_limit` looked complete. New `truncated` (`true`, `false`, or `null` when a
+  server row cap leaves completeness unknown), `row_limit` and `filter_status`
+  fields report truncation and whether the engine applied each filter, and
+  `strict_filters: true` returns `FilterNotApplied` instead of rows when any
+  filter is not confirmed. The tool asks for `row_limit + 1` rows to detect
+  truncation, so cached chart-data results for these queries miss once after
+  upgrading.
 
 - MCP `duplicate_dashboard` deep-copies charts by default. Callers that intentionally
   share charts with the source dashboard must pass `duplicate_slices=false`.
