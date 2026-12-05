@@ -48,9 +48,13 @@ import {
 } from '../types';
 import Echart from '../components/Echart';
 import ChartLegendControls, {
+  getMinimumChartLegendControlsWidth,
   LEGEND_CONTROLS_GAP,
   LEGEND_CONTROLS_INSET,
+  LEGEND_CONTROLS_LEGEND_TOP,
+  LEGEND_CONTROLS_VERTICAL_GAP,
   LEGEND_CONTROLS_VERTICAL_OFFSET,
+  LEGEND_ITEM_ROW_HEIGHT,
   useChartLegendControlsWidth,
 } from '../components/ChartLegendControls';
 import {
@@ -90,12 +94,26 @@ const MIN_TIMESERIES_PLOT_HEIGHT = 80;
 // Maximum fraction of chart width that a Left/Right HTML legend may occupy.
 const MAX_CUSTOM_LEGEND_WIDTH_RATIO = 0.4;
 
-const ScrollLegendControlsOverlay = styled.div`
-  position: absolute;
-  right: ${LEGEND_CONTROLS_INSET}px;
-  top: 0;
-  width: max-content;
-  z-index: 2;
+const ScrollLegendControlsOverlay = styled.div<{
+  controlBottomOffset: number;
+  orientation: LegendOrientation;
+}>`
+  ${({ controlBottomOffset, orientation }) => {
+    const positions = {
+      [LegendOrientation.Top]: `right: ${LEGEND_CONTROLS_INSET}px; top: 0;`,
+      [LegendOrientation.Bottom]: `right: ${LEGEND_CONTROLS_INSET}px; bottom: -4px;`,
+      [LegendOrientation.Left]: `left: ${LEGEND_CONTROLS_INSET}px; bottom: ${
+        controlBottomOffset
+      }px;`,
+      [LegendOrientation.Right]: `right: ${LEGEND_CONTROLS_INSET}px; top: 0;`,
+    };
+    return `
+      position: absolute;
+      ${positions[orientation]}
+      width: max-content;
+      z-index: 2;
+    `;
+  }}
 `;
 
 // Bound the legend after accounting for the fixed ECharts grid reservations,
@@ -958,14 +976,28 @@ export default function EchartsTimeseries({
     height > TIMESERIES_CONSTANTS.compactChartHeight &&
     formData.showLegend &&
     formData.legendType === LegendType.Scroll &&
-    formData.legendOrientation === LegendOrientation.Top &&
     !(formData.colorByPrimaryAxis && ensureIsArray(groupby).length === 0);
   const showSelectorControls = formData.showSelectorLegend !== false;
+  const hasLegendControls = showSelectorControls || showHighlight;
+  const nativeLegendOption = Array.isArray(echartOptions.legend)
+    ? echartOptions.legend[0]
+    : echartOptions.legend;
+  const leftLegendHeight = Math.min(
+    (nativeLegendOption?.data?.length ?? 0) * LEGEND_ITEM_ROW_HEIGHT,
+    Math.max(chartBodyHeight - 40, 0),
+  );
   const { ref: scrollLegendControlsRef, width: scrollLegendControlsWidth } =
     useChartLegendControlsWidth(
       shouldRenderScrollLegendControls,
       `${showSelectorControls}:${showHighlight}`,
     );
+  const legendControlsWidth = Math.max(
+    scrollLegendControlsWidth,
+    getMinimumChartLegendControlsWidth(showSelectorControls, showHighlight),
+  );
+  const legendControlsReservedWidth =
+    legendControlsWidth + LEGEND_CONTROLS_INSET + LEGEND_CONTROLS_GAP;
+  const scrollLegendWidth = Math.max(width - legendControlsReservedWidth, 0);
   const chartEchartOptions = useMemo(() => {
     const options = getViableTimeseriesEchartOptions(
       echartOptions,
@@ -974,19 +1006,32 @@ export default function EchartsTimeseries({
     );
     const optionsWithLegendPadding =
       shouldRenderScrollLegendControls &&
-      formData.showSelectorLegend !== false &&
-      scrollLegendControlsWidth > 0 &&
+      hasLegendControls &&
       options.legend &&
       !Array.isArray(options.legend)
         ? {
             ...options,
             legend: {
               ...options.legend,
-              top: LEGEND_CONTROLS_VERTICAL_OFFSET,
-              right:
-                scrollLegendControlsWidth +
-                LEGEND_CONTROLS_INSET +
-                LEGEND_CONTROLS_GAP,
+              ...(formData.legendOrientation === LegendOrientation.Bottom
+                ? {
+                    bottom: LEGEND_CONTROLS_VERTICAL_OFFSET,
+                    left: 0,
+                    right: legendControlsReservedWidth,
+                    width: scrollLegendWidth,
+                  }
+                : formData.legendOrientation === LegendOrientation.Left
+                  ? { bottom: 0, height: leftLegendHeight }
+                  : formData.legendOrientation === LegendOrientation.Right
+                    ? {
+                        top: LEGEND_CONTROLS_LEGEND_TOP,
+                      }
+                    : {
+                        top: LEGEND_CONTROLS_VERTICAL_OFFSET,
+                        left: 0,
+                        right: legendControlsReservedWidth,
+                        width: scrollLegendWidth,
+                      }),
             },
           }
         : options;
@@ -1021,9 +1066,14 @@ export default function EchartsTimeseries({
     echartOptions,
     formData.zoomable,
     highlightActive,
+    leftLegendHeight,
     deselectedOpacity,
     deselectedSeries,
     scrollLegendControlsWidth,
+    legendControlsWidth,
+    legendControlsReservedWidth,
+    scrollLegendWidth,
+    width,
     shouldRenderScrollLegendControls,
     formData.showSelectorLegend,
   ]);
@@ -1081,9 +1131,18 @@ export default function EchartsTimeseries({
         />
       ) : shouldRenderScrollLegendControls ? (
         <div style={{ position: 'relative', height: chartBodyHeight, width }}>
-          <ScrollLegendControlsOverlay ref={scrollLegendControlsRef}>
+          <ScrollLegendControlsOverlay
+            ref={scrollLegendControlsRef}
+            controlBottomOffset={
+              formData.legendOrientation === LegendOrientation.Left
+                ? leftLegendHeight + LEGEND_CONTROLS_VERTICAL_GAP
+                : 0
+            }
+            orientation={formData.legendOrientation ?? LegendOrientation.Top}
+          >
             <ChartLegendControls
               highlightMode={highlightActive}
+              orientation={formData.legendOrientation ?? LegendOrientation.Top}
               onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
               onHighlightToggle={toggleHighlightMode}
               onInverse={() =>

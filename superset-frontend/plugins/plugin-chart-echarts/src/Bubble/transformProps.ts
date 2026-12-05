@@ -43,7 +43,7 @@ import {
   sanitizeHtml,
 } from '../utils/series';
 import { resolveLegendLayout } from '../utils/legendLayout';
-import { LegendOrientation, LegendType, Refs } from '../types';
+import { LegendType, Refs } from '../types';
 import { parseAxisBound } from '../utils/controls';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPadding } from '../Timeseries/transformers';
@@ -326,9 +326,7 @@ export default function transformProps(
         false,
         legendState,
       ),
-      ...(nativeLegendVisible &&
-      effectiveLegendType === LegendType.Scroll &&
-      legendOrientation === LegendOrientation.Top
+      ...(nativeLegendVisible && effectiveLegendType === LegendType.Scroll
         ? { selector: false }
         : {}),
       scrollDataIndex: getLegendScrollDataIndex(legendIndex, legendData.length),

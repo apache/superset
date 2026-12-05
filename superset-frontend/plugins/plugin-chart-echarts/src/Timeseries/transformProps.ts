@@ -2146,7 +2146,6 @@ export default function transformProps(
         : {}),
       ...(nativeLegendVisible &&
       effectiveLegendType === LegendType.Scroll &&
-      legendOrientation === LegendOrientation.Top &&
       !usesPrimaryAxisLegend
         ? { selector: false }
         : {}),

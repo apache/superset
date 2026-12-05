@@ -88,6 +88,7 @@ function setup(
     series?: string;
     highlight?: boolean;
     showLegend?: boolean;
+    legendOrientation?: LegendOrientation;
   } = {},
 ) {
   const onContextMenu = jest.fn();
@@ -101,7 +102,8 @@ function setup(
           ? {
               showLegend: overrides.showLegend,
               legendType: LegendType.Scroll,
-              legendOrientation: LegendOrientation.Top,
+              legendOrientation:
+                overrides.legendOrientation ?? LegendOrientation.Top,
             }
           : {}),
         ...(overrides.highlight
@@ -164,6 +166,42 @@ test('highlight applies author-selected opacity and restores the original chart'
 
   await user.click(screen.getByRole('button', { name: 'Highlight' }));
   expect(getLatestEchartProps().echartOptions.series).toEqual(originalSeries);
+});
+
+test('bottom scroll legend uses the shared controls instead of native selectors', () => {
+  setup({
+    highlight: true,
+    showLegend: true,
+    legendOrientation: LegendOrientation.Bottom,
+  });
+
+  expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Inverse' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Highlight' })).toBeInTheDocument();
+  const { legend } = getLatestEchartProps().echartOptions;
+  expect(legend).toEqual(
+    expect.objectContaining({
+      bottom: 2,
+      left: 0,
+      selector: false,
+      width: expect.any(Number),
+    }),
+  );
+  expect(legend).toEqual(
+    expect.objectContaining({ right: expect.any(Number) }),
+  );
+});
+
+test('left scroll legend is bottom-anchored beneath the controls', () => {
+  setup({
+    highlight: true,
+    showLegend: true,
+    legendOrientation: LegendOrientation.Left,
+  });
+
+  expect(getLatestEchartProps().echartOptions.legend).toEqual(
+    expect.objectContaining({ bottom: 0, height: 40 }),
+  );
 });
 
 test('click emits a cross-filter on the bubble entity', () => {

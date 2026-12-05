@@ -20,11 +20,23 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Icons, Tooltip } from '@superset-ui/core/components';
+import { LegendOrientation } from '../types';
 
 export const LEGEND_CONTROLS_VERTICAL_OFFSET = 2;
+export const LEGEND_CONTROLS_LEGEND_TOP = 36;
 
 export const LEGEND_CONTROLS_INSET = 8;
-export const LEGEND_CONTROLS_GAP = 8;
+export const LEGEND_CONTROLS_GAP = 12;
+export const LEGEND_CONTROLS_VERTICAL_GAP = 8;
+export const LEGEND_ITEM_ROW_HEIGHT = 20;
+
+export function getMinimumChartLegendControlsWidth(
+  showSelectors: boolean,
+  showHighlight: boolean,
+) {
+  const buttonCount = (showSelectors ? 2 : 0) + (showHighlight ? 1 : 0);
+  return buttonCount * 28 + Math.max(buttonCount - 1, 0) * 4;
+}
 
 export function useChartLegendControlsWidth(
   enabled: boolean,
@@ -105,6 +117,7 @@ const ControlButton = styled.button`
 
 export type ChartLegendControlsProps = {
   highlightMode?: boolean;
+  orientation?: LegendOrientation;
   onAll: () => void;
   onHighlightToggle?: () => void;
   onInverse: () => void;
@@ -115,6 +128,7 @@ export type ChartLegendControlsProps = {
 
 export default function ChartLegendControls({
   highlightMode = false,
+  orientation,
   onAll,
   onHighlightToggle,
   onInverse,
@@ -125,17 +139,19 @@ export default function ChartLegendControls({
   if (!showSelectors && !showHighlight) {
     return null;
   }
+  const tooltipPlacement =
+    orientation === LegendOrientation.Bottom ? 'top' : 'bottom';
 
   return (
     <ControlsRow overlay={overlay}>
       {showSelectors && (
         <>
-          <Tooltip placement="bottom" title={t('All')}>
+          <Tooltip placement={tooltipPlacement} title={t('All')}>
             <ControlButton type="button" aria-label={t('All')} onClick={onAll}>
               <Icons.AppstoreOutlined iconSize="m" aria-hidden />
             </ControlButton>
           </Tooltip>
-          <Tooltip placement="bottom" title={t('Inverse')}>
+          <Tooltip placement={tooltipPlacement} title={t('Inverse')}>
             <ControlButton
               type="button"
               aria-label={t('Inverse')}
@@ -147,7 +163,7 @@ export default function ChartLegendControls({
         </>
       )}
       {showHighlight && (
-        <Tooltip placement="bottom" title={t('Highlight')}>
+        <Tooltip placement={tooltipPlacement} title={t('Highlight')}>
           <ControlButton
             type="button"
             aria-label={t('Highlight')}

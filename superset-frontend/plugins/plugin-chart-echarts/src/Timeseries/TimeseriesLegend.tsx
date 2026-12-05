@@ -142,6 +142,7 @@ function TimeseriesLegend({
     >
       <ChartLegendControls
         highlightMode={highlightMode}
+        orientation={orientation}
         onAll={onAll}
         onHighlightToggle={onHighlightToggle}
         onInverse={onInverse}
