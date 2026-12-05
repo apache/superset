@@ -181,6 +181,46 @@ test('loads layers on open and adds selected semantic views', async () => {
   expect(props.onHide).toHaveBeenCalled();
 });
 
+test('labels a view whose archived twin holds its slot', async () => {
+  mockedGet.mockResolvedValue({
+    json: { result: [{ uuid: 'layer-1', name: 'Snowflake SL' }] },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) => {
+    if (endpoint === '/api/v1/semantic_layer/layer-1/schema/runtime') {
+      return Promise.resolve({ json: { result: { properties: {} } } });
+    }
+    if (endpoint === '/api/v1/semantic_layer/layer-1/views') {
+      return Promise.resolve({
+        json: {
+          result: [
+            { name: 'orders', already_added: true, archived: true },
+            { name: 'customers', already_added: true },
+          ],
+        },
+      });
+    }
+    return Promise.reject(new Error(`Unexpected endpoint: ${endpoint}`));
+  });
+
+  render(<AddSemanticViewModal {...createProps()} />);
+
+  await selectOption('Semantic layer', 'Snowflake SL');
+  await waitFor(() => {
+    expect(
+      screen.getByRole('combobox', { name: 'Semantic views' }),
+    ).toBeEnabled();
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Semantic views' }),
+  );
+  expect(
+    await screen.findByRole('option', { name: 'orders (archived)' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+  expect(
+    screen.getByRole('option', { name: 'customers (already added)' }),
+  ).toBeInTheDocument();
+});
+
 test('shows partial success feedback when only some semantic views are created', async () => {
   mockedGet.mockResolvedValue({
     json: {

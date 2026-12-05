@@ -74,7 +74,7 @@ dependencies = [
     "holidays>=0.108, <1",
     "humanize",
     "isodate",
-    "jsonpath-ng>=1.11.0, <2",
+    "jsonpath-ng>=1.16.0, <2",
     "Mako>=1.4.3",
     "markdown>=3.11.3",
     # marshmallow 4 compatibility: see superset/marshmallow_compatibility.py for a
@@ -82,7 +82,7 @@ dependencies = [
     # https://github.com/apache/superset/issues/33162
     "marshmallow>=4.4.0, <5",
     "marshmallow-union>=0.1.15.post1",
-    "msgpack>=1.2.3, <1.3",
+    "msgpack>=1.2.4, <1.3",
     "nh3>=0.3.7, <0.4",
     "numpy>=1.23.5, <2.5",
     "packaging",
@@ -145,7 +145,7 @@ bigquery = [
     "sqlalchemy-bigquery>=1.18.0",
     "google-cloud-bigquery>=3.47.0",
 ]
-clickhouse = ["clickhouse-connect>=1.11.0, <2.0"]
+clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # The `cockroachdb` PyPI package (last released 2021) is abandoned and its
 # SQLAlchemy dialect cannot even import under SQLAlchemy 2.0 (it references
 # sqlalchemy.dialects.postgresql.psycopg2.PGCompiler_psycopg2, removed in
@@ -210,7 +210,7 @@ excel-export = ["boto3"]
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
 excel-export-gcs = ["google-cloud-storage>=3.17.1"]
 fastmcp = [
-    "fastmcp>=4.2.0,<5.0",
+    "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped
     # authlib from its dependencies (#46566). authlib.jose is deprecated in
     # favour of joserfc, so stay below the next major in case it is removed.
@@ -279,7 +279,7 @@ ocient = [
     "geojson",
 ]
 openobserve = ["sqlalchemy-openobserve>=0.1.1, <0.2"]
-opteryx = ["opteryx-sqlalchemy>=0.0.13, <0.1"]
+opteryx = ["opteryx-sqlalchemy>=0.0.16, <0.1"]
 oracle = ["oracledb>=26.0.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
