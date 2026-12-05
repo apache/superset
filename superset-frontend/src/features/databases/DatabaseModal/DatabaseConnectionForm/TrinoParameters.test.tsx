@@ -178,3 +178,40 @@ test('explains how to set a schema in the catalog field', () => {
   renderForm('trino', 'Catalog name');
   expect(screen.getByText(/catalog\/schema/)).toBeInTheDocument();
 });
+
+test('turning SSL off clears the saved root certificate', async () => {
+  const onChange = jest.fn();
+  const onParametersChange = jest.fn();
+  const props = {
+    dbModel: basicParametersModel('trino', 'Catalog name'),
+    db: {
+      engine: 'trino',
+      configuration_method: ConfigurationMethod.DynamicForm,
+      parameters: { encryption: true },
+      server_cert: '-----BEGIN CERTIFICATE-----\nabc',
+    },
+    sslForced: false,
+    isValidating: false,
+    onParametersChange,
+    onChange,
+    onQueryChange: jest.fn(),
+    onExtraInputChange: jest.fn(),
+    onEncryptedExtraInputChange: jest.fn(),
+    onClearEncryptedExtraKey: jest.fn(),
+    onAddTableCatalog: jest.fn(),
+    onRemoveTableCatalog: jest.fn(),
+    validationErrors: null,
+    getValidation: jest.fn(),
+    clearValidationErrors: jest.fn(),
+  } as unknown as DatabaseConnectionFormProps;
+  render(<DatabaseConnectionForm {...props} />);
+
+  await userEvent.click(screen.getByRole('switch'));
+
+  expect(onParametersChange).toHaveBeenCalledWith({
+    target: { type: 'toggle', name: 'encryption', checked: true, value: false },
+  });
+  expect(onChange).toHaveBeenCalledWith({
+    target: { name: 'server_cert', value: '' },
+  });
+});

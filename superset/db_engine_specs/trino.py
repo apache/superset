@@ -78,7 +78,7 @@ except ImportError:
 
 # Trino reports bad credentials as ``error 401: b'Access Denied: ...'`` (or an
 # ``Authentication failed`` message from some authenticators).
-ACCESS_DENIED_REGEX = re.compile(r"error 401|Access Denied|Authentication failed")
+ACCESS_DENIED_REGEX = re.compile(r"error 401|Authentication failed")
 # Password authentication is only accepted over HTTPS. Depending on the trino
 # client version this surfaces from the client or from the coordinator.
 TLS_REQUIRED_REGEX = re.compile(
@@ -93,9 +93,10 @@ CERTIFICATE_VERIFY_REGEX = re.compile(
     re.IGNORECASE,
 )
 CATALOG_NOT_FOUND_REGEX = re.compile(
-    r"Catalog '(?P<catalog>[^']*)' (?:does not exist|not found)" r"|CATALOG_NOT_FOUND",
+    r"Catalog '(?P<catalog>[^']*)' (?:does not exist|not found)",
     re.IGNORECASE,
 )
+CATALOG_NOT_FOUND_CODE_REGEX = re.compile(r"CATALOG_NOT_FOUND")
 
 
 class TrinoParametersSchema(BasicParametersSchema):
@@ -263,6 +264,14 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             {"invalid": ["encryption"]},
         ),
         CATALOG_NOT_FOUND_REGEX: (
+            _(
+                "The catalog '%(catalog)s' does not exist on this Trino server. "
+                "Check the Catalog name."
+            ),
+            SupersetErrorType.CONNECTION_UNKNOWN_DATABASE_ERROR,
+            {"invalid": ["database"]},
+        ),
+        CATALOG_NOT_FOUND_CODE_REGEX: (
             _(
                 "The catalog does not exist on this Trino server. Check the "
                 "Catalog name."

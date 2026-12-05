@@ -2508,6 +2508,32 @@ def test_trino_connection_errors_highlight_fields(
     assert errors[0].extra["invalid"] == invalid
 
 
+def test_trino_authorization_errors_are_not_masked() -> None:
+    """
+    Query-time authorization failures (not 401s) keep Trino's own message
+    instead of being rewritten as a credentials problem.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+    from superset.errors import SupersetErrorType
+
+    message = "Access Denied: Cannot select from table hive.secret.t"
+    errors = TrinoEngineSpec.extract_errors(Exception(message))
+
+    assert errors[0].error_type == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    assert errors[0].message == message
+
+
+def test_trino_catalog_not_found_keeps_catalog_name() -> None:
+    """
+    The mapped message names the missing catalog.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    errors = TrinoEngineSpec.extract_errors(Exception("Catalog 'typo' not found"))
+
+    assert "'typo'" in errors[0].message
+
+
 def test_trino_unknown_errors_stay_generic() -> None:
     """
     Errors without a dedicated pattern surface as a generic engine error

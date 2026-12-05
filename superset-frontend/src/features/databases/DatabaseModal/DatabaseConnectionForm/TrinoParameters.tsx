@@ -111,6 +111,13 @@ export const trinoEncryptionField = ({
                 value: changed,
               },
             });
+            // The backend forces HTTPS whenever a root certificate is saved,
+            // so turning SSL off must also drop the stored certificate.
+            if (!changed && db?.server_cert) {
+              changeMethods.onChange({
+                target: { name: 'server_cert', value: '' },
+              });
+            }
           }}
         />
         <span css={toggleStyle}>{t('SSL')}</span>
