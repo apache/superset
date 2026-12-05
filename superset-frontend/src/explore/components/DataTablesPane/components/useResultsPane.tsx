@@ -34,6 +34,7 @@ import { PreformattedErrorDescription } from 'src/components/ErrorMessage/Prefor
 import { ResultsPaneProps, QueryResultInterface } from '../types';
 import { SingleQueryResultPane } from './SingleQueryResultPane';
 import { TableControls, ROW_LIMIT_OPTIONS } from './DataTableControls';
+import { TableDataWithLabelMap, transformTableData } from '../utils';
 
 const ErrorAlertWrapper = styled.div`
   margin-top: ${({ theme }) => `${theme.sizeUnit * 4}px`};
@@ -120,8 +121,9 @@ export const useResultsPane = ({
     // match what a dedicated results query would return — slice locally to keep
     // the row-limit dropdown working without a duplicate query.
     if (queriesResponse?.length && queriesResponse.every(isV1QueryResult)) {
-      const mapped = queriesResponse.map(q => {
-        const result = q as ChartDataResponseResult;
+      const mapped = queriesResponse.map((q): TableDataWithLabelMap => {
+        const result = q as ChartDataResponseResult &
+          Pick<TableDataWithLabelMap, 'label_map'>;
         const limitedData = ensureIsArray(result.data).slice(
           0,
           effectiveRowLimit,
@@ -131,9 +133,10 @@ export const useResultsPane = ({
           coltypes: result.coltypes,
           data: limitedData,
           rowcount: limitedData.length,
+          label_map: result.label_map,
         };
-      }) as unknown as QueryResultInterface[];
-      setResultResp(mapped);
+      });
+      setResultResp(transformTableData(mapped));
       setResponseError('');
       if (queryForce) {
         setForceQuery?.(false);
@@ -161,13 +164,16 @@ export const useResultsPane = ({
       formData: cappedFormData,
       force: queryForce,
       resultFormat: 'json',
-      resultType: 'results',
+      resultType: 'full',
       ownState,
     })
       .then(({ json }) => {
-        setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
+        const transformedResult = transformTableData(
+          ensureIsArray(json.result) as TableDataWithLabelMap[],
+        );
+        setResultResp(transformedResult);
         setResponseError('');
-        cache.set(cappedFormData, json.result);
+        cache.set(cappedFormData, transformedResult);
         if (queryForce) {
           setForceQuery?.(false);
         }
