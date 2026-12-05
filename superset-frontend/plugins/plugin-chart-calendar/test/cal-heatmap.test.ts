@@ -18,6 +18,9 @@
  */
 
 import CalHeatMapImport from '../src/vendor/cal-heatmap';
+import transformData from '../src/transformData';
+import { convertUTCTimestampToLocal } from '../src/utils';
+import withTimeZone from './withTimeZone';
 
 type DateFormatter = (date: Date, format: string) => string;
 type FunctionalDateFormat = (date: Date) => string;
@@ -30,12 +33,14 @@ interface CalHeatMapInstance {
     domain: string;
     subDomain: string;
     weekStartOnMonday: boolean;
+    range: number;
   };
   formatDate(date: Date, format: string | FunctionalDateFormat): string;
   tip: { html(): (d: { t: number; v: number }) => string };
   legendTip: { html(): (d: number) => string };
   positionSubDomainX(d: { t: number; i: number }): number;
   getSubDomain(date: Date): Date[];
+  getDomain(date: Date | number): Date[];
 }
 
 const CalHeatMap = CalHeatMapImport as unknown as new () => CalHeatMapInstance;
@@ -128,4 +133,30 @@ test('Month/Week domain gives every cell in a block a distinct, non-negative pos
   // the block instead of resolving to a negative position.
   const junePositions = positionsForMonthBlock(calendar, new Date(2026, 5, 1));
   expect(Math.min(...junePositions)).toBeGreaterThanOrEqual(0);
+});
+
+test('month domain draws every month of a range starting on a DST-start day', () => {
+  withTimeZone('Australia/Sydney', () => {
+    const from = Date.UTC(2023, 9, 1);
+    const { range } = transformData(
+      [],
+      ['m'],
+      from,
+      Date.UTC(2024, 0, 1),
+      'month',
+      'day',
+    );
+    const calendar = new CalHeatMap();
+    calendar.options.domain = 'month';
+    calendar.options.range = range;
+    // Mirrors Calendar.ts, which anchors cal-heatmap at the converted start.
+    const months = calendar.getDomain(convertUTCTimestampToLocal(from));
+
+    expect(range).toBe(3);
+    expect(months.map(date => [date.getFullYear(), date.getMonth()])).toEqual([
+      [2023, 9],
+      [2023, 10],
+      [2023, 11],
+    ]);
+  });
 });

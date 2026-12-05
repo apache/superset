@@ -22,6 +22,7 @@ import {
   convertUTCTimestampToLocal,
   escapeHtml,
 } from '../src/utils';
+import withTimeZone from './withTimeZone';
 
 test('getFormattedUTCTime formats local timestamp for display as UTC date', () => {
   const utcTimestamp = 1420070400000; // 2015-01-01 00:00:00 UTC
@@ -109,4 +110,65 @@ test('escapeHtml neutralizes markup smuggled through a time format string', () =
 test('escapeHtml stringifies non-string formatter output safely', () => {
   expect(escapeHtml(1234)).toEqual('1234');
   expect(escapeHtml('a & b < c')).toEqual('a &amp; b &lt; c');
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test.each([
+  ['Australia/Sydney'],
+  ['Pacific/Auckland'],
+  ['Australia/Lord_Howe'],
+  ['Pacific/Apia'],
+])(
+  'convertUTCTimestampToLocal lands on local midnight of the UTC date in %s, including DST-start days',
+  timeZone => {
+    const failures = withTimeZone(timeZone, () => {
+      const bad: string[] = [];
+      for (
+        let utc = Date.UTC(2020, 0, 1);
+        utc <= Date.UTC(2025, 11, 31);
+        utc += DAY_MS
+      ) {
+        const utcDate = new Date(utc);
+        const year = utcDate.getUTCFullYear();
+        const month = utcDate.getUTCMonth();
+        const day = utcDate.getUTCDate();
+        // A zone whose DST transition skips local midnight has no 00:00 that day.
+        const midnight = new Date(year, month, day);
+        if (midnight.getDate() === day && midnight.getHours() === 0) {
+          const local = new Date(convertUTCTimestampToLocal(utc));
+          if (
+            local.getFullYear() !== year ||
+            local.getMonth() !== month ||
+            local.getDate() !== day ||
+            local.getHours() !== 0 ||
+            local.getMinutes() !== 0
+          ) {
+            bad.push(`${utcDate.toISOString()} -> ${local.toString()}`);
+          }
+        }
+      }
+      return bad;
+    });
+    expect(failures).toEqual([]);
+  },
+);
+
+test('convertUTCTimestampToLocal anchors a DST-start day to local midnight', () => {
+  withTimeZone('Australia/Sydney', () => {
+    // 2023-10-01 is the local DST-start day in Sydney.
+    const oct1 = new Date(convertUTCTimestampToLocal(Date.UTC(2023, 9, 1)));
+    expect([oct1.getFullYear(), oct1.getMonth(), oct1.getDate()]).toEqual([
+      2023, 9, 1,
+    ]);
+    expect([oct1.getHours(), oct1.getMinutes()]).toEqual([0, 0]);
+
+    // 2020-04-05 is the local DST-end day: the unshifted offset used to leave
+    // the anchor at 01:00.
+    const apr5 = new Date(convertUTCTimestampToLocal(Date.UTC(2020, 3, 5)));
+    expect([apr5.getFullYear(), apr5.getMonth(), apr5.getDate()]).toEqual([
+      2020, 3, 5,
+    ]);
+    expect([apr5.getHours(), apr5.getMinutes()]).toEqual([0, 0]);
+  });
 });

@@ -32,11 +32,18 @@ export const getFormattedUTCTime = (
 };
 
 // The vendor library interprets timestamps as local time but the backend sends UTC timestamps.
-// That's why we need to add the offset
+// That's why we need to add the offset.
+//
+// The offset is read at the shifted instant, not at the UTC one: on a local
+// DST-transition day the two instants can sit on different sides of the
+// transition, and the UTC instant's offset would land the anchor an hour (or
+// half an hour) off local midnight, in the neighbouring period. Zones whose
+// transition skips local midnight itself (e.g. America/Santiago, Asia/Tehran)
+// have no local 00:00 on those days and are not handled.
 export const convertUTCTimestampToLocal = (utcTimestamp: number): number => {
-  const date = new Date(utcTimestamp);
-  const offsetMs = date.getTimezoneOffset() * 60 * 1000;
-  return utcTimestamp + offsetMs;
+  const shifted =
+    utcTimestamp + new Date(utcTimestamp).getTimezoneOffset() * 60 * 1000;
+  return utcTimestamp + new Date(shifted).getTimezoneOffset() * 60 * 1000;
 };
 
 // Escapes HTML special characters before formatter output reaches an
