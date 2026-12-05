@@ -16,7 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen } from '../../../../spec/helpers/testing-library';
+import {
+  render,
+  screen,
+  userEvent,
+} from '../../../../spec/helpers/testing-library';
 import TimeseriesLegend from '../../src/Timeseries/TimeseriesLegend';
 import { LegendOrientation } from '../../src/types';
 
@@ -32,9 +36,11 @@ const baseProps = {
   items: baseItems,
   maxHeight: 200,
   onAll: jest.fn(),
-  onHover: jest.fn(),
+  onHighlightToggle: jest.fn(),
   onInverse: jest.fn(),
   onToggle: jest.fn(),
+  highlightMode: false,
+  showHighlight: false,
   showSelectors: false,
 };
 
@@ -146,4 +152,32 @@ test('titles truncated vertical labels and leaves wrapping labels untitled', () 
   );
 
   expect(screen.getByText('Alpha')).not.toHaveAttribute('title');
+});
+
+test('the Highlight control toggles highlight mode without an opacity slider', async () => {
+  const user = userEvent.setup();
+  const onHighlightToggle = jest.fn();
+  const onToggle = jest.fn();
+
+  render(
+    <TimeseriesLegend
+      {...baseProps}
+      highlightMode
+      onHighlightToggle={onHighlightToggle}
+      onToggle={onToggle}
+      orientation={LegendOrientation.Top}
+      showHighlight
+    />,
+  );
+
+  const highlightButton = screen.getByRole('button', { name: 'Highlight' });
+  expect(highlightButton).toHaveAttribute('aria-pressed', 'true');
+  await user.click(highlightButton);
+  await user.click(screen.getByRole('button', { name: 'Alpha' }));
+
+  expect(onHighlightToggle).toHaveBeenCalledTimes(1);
+  expect(onToggle).toHaveBeenCalledWith('Alpha');
+  expect(
+    screen.queryByRole('slider', { name: 'Other series opacity' }),
+  ).not.toBeInTheDocument();
 });

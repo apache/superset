@@ -18,6 +18,8 @@
  */
 import {
   render,
+  screen,
+  userEvent,
   waitFor,
   cleanup,
 } from '../../../../spec/helpers/testing-library';
@@ -27,6 +29,7 @@ import {
   DTTM_ALIAS,
   getTimeFormatter,
   TimeGranularity,
+  VizType,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
@@ -1723,6 +1726,47 @@ const makeVerticalLegend = (orientation: LegendOrientation) =>
     orientation,
     showSelectors: true,
   }) as never;
+
+test.each([VizType.Bar, VizType.Scatter])(
+  'uses the author-side selection and opacity for %s highlights',
+  async vizType => {
+    const user = userEvent.setup();
+    render(
+      <EchartsTimeseries
+        {...defaultProps}
+        echartOptions={
+          {
+            series: [
+              { name: 'Alpha', type: 'line' },
+              { name: 'Beta', type: 'line' },
+            ],
+          } as EChartsCoreOption
+        }
+        formData={{
+          ...defaultFormData,
+          vizType,
+          showLegend: true,
+          legendType: LegendType.Scroll,
+          legendOrientation: LegendOrientation.Top,
+          showHighlightLegend: true,
+          highlightDeselectedSeries: ['Beta'],
+          highlightOpacity: 0.25,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Highlight' }));
+
+    const { echartOptions } = getLatestEchartProps();
+    expect(echartOptions.series).toEqual([
+      expect.objectContaining({ name: 'Alpha' }),
+      expect.objectContaining({
+        name: 'Beta',
+        itemStyle: { opacity: 0.25 },
+      }),
+    ]);
+  },
+);
 
 test.each([LegendOrientation.Left, LegendOrientation.Right])(
   'bounds a %s custom legend by chart width and the full chart body height',

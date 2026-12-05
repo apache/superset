@@ -18,8 +18,8 @@
  */
 import { memo } from 'react';
 import { styled } from '@apache-superset/core/theme';
-import { t } from '@apache-superset/core/translation';
 import { LegendOrientation } from '../types';
+import ChartLegendControls from '../components/ChartLegendControls';
 import TimeseriesLegendIcon, {
   LEGEND_ICON_OVERFLOW_PX,
 } from './TimeseriesLegendIcon';
@@ -36,36 +36,6 @@ const LegendViewport = styled.div<{ maxHeight: number; maxWidth?: number }>`
     overflow-y: auto;
     padding: ${theme.sizeUnit}px ${theme.sizeUnit * 2}px;
     width: ${maxWidth !== undefined && maxWidth > 0 ? 'auto' : '100%'};
-  `}
-`;
-
-const SelectorRow = styled.div`
-  ${({ theme }) => `
-    align-items: center;
-    background: ${theme.colorBgContainer};
-    display: flex;
-    gap: ${theme.sizeUnit}px;
-    justify-content: flex-end;
-    padding-bottom: ${theme.sizeUnit}px;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  `}
-`;
-
-const SelectorButton = styled.button`
-  ${({ theme }) => `
-    background: transparent;
-    border: 1px solid ${theme.colorBorder};
-    border-radius: ${theme.borderRadius}px;
-    color: ${theme.colorText};
-    cursor: pointer;
-    font: inherit;
-    padding: 0 ${theme.sizeUnit}px;
-
-    &:hover {
-      color: ${theme.colorPrimary};
-    }
   `}
 `;
 
@@ -130,25 +100,29 @@ const RowBreak = styled.li`
 `;
 
 export type TimeseriesLegendProps = TimeseriesCustomLegend & {
+  highlightMode: boolean;
   maxHeight: number;
   // Bounds vertical (Left/Right) legends, whose labels truncate to fit.
   maxWidth?: number;
   onAll: () => void;
-  onHover?: (name: string | null) => void;
+  onHighlightToggle: () => void;
   onInverse: () => void;
   onToggle: (name: string) => void;
+  showHighlight: boolean;
 };
 
 function TimeseriesLegend({
+  highlightMode,
   items,
   maxHeight,
   maxWidth,
   onAll,
-  onHover,
+  onHighlightToggle,
   onInverse,
   onToggle,
   orientation,
   showSelectors,
+  showHighlight,
 }: TimeseriesLegendProps) {
   const isVertical =
     orientation === LegendOrientation.Left ||
@@ -166,25 +140,27 @@ function TimeseriesLegend({
       maxHeight={maxHeight}
       maxWidth={isVertical ? maxWidth : undefined}
     >
-      {showSelectors && (
-        <SelectorRow>
-          <SelectorButton type="button" onClick={onAll}>
-            {t('All')}
-          </SelectorButton>
-          <SelectorButton type="button" onClick={onInverse}>
-            {t('Inverse')}
-          </SelectorButton>
-        </SelectorRow>
-      )}
-      <ItemList isVertical={isVertical} underSelectors={showSelectors}>
-        {items.map((item, index) =>
+      <ChartLegendControls
+        highlightMode={highlightMode}
+        onAll={onAll}
+        onHighlightToggle={onHighlightToggle}
+        onInverse={onInverse}
+        showHighlight={showHighlight}
+        showSelectors={showSelectors}
+      />
+      <ItemList
+        isVertical={isVertical}
+        underSelectors={showSelectors || showHighlight}
+      >
+        {items.map((item, index) => {
           // ECharts treats these exact values as row-break sentinels, which
           // only mean anything to the wrapping horizontal layout.
-          item.name === '' || item.name === '\n' ? (
-            isVertical ? null : (
+          if (item.name === '' || item.name === '\n') {
+            return isVertical ? null : (
               <RowBreak key={`row-break-${item.name}-${index}`} />
-            )
-          ) : (
+            );
+          }
+          return (
             <LegendItem key={item.name}>
               <ItemButton
                 aria-pressed={item.selected}
@@ -196,8 +172,6 @@ function TimeseriesLegend({
                     onToggle(item.name);
                   }
                 }}
-                onMouseEnter={() => onHover?.(item.name)}
-                onMouseLeave={() => onHover?.(null)}
               >
                 <TimeseriesLegendIcon
                   color={item.color}
@@ -212,8 +186,8 @@ function TimeseriesLegend({
                 </Label>
               </ItemButton>
             </LegendItem>
-          ),
-        )}
+          );
+        })}
       </ItemList>
     </LegendViewport>
   );
