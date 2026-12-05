@@ -13,6 +13,13 @@ permissions:
   contents: read
   pull-requests: read
 
+# A newer push to a PR replaces that PR's queued or running build. Pushes to
+# master and release branches get their own group (run_id), so every commit
+# there still gets its images; the job-level groups below handle those.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
     runs-on: ubuntu-26.04
