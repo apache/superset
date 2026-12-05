@@ -44,6 +44,54 @@ CTAS_SCHEMA_NAME = "sqllab_test_db"
 ADMIN_SCHEMA_NAME = "admin_database"
 
 
+# Test files that can't run under pytest-xdist yet. scripts/python_tests.sh
+# runs everything else in parallel (one metadata database per worker), then
+# these in a plain pass against the base database. Paths are relative to
+# tests/integration_tests/. Each entry says why; fixing the reason and
+# removing the entry is how this list shrinks.
+SERIAL_TEST_FILES: dict[str, str] = {
+    # Runs SQL Lab queries asynchronously through the real Celery worker,
+    # which is bound to the base database.
+    "celery_tests.py": "needs the Celery worker",
+    # Hardcoded ids (`datasource_id: 1`, `[birth_names](id:1)`): they rely on
+    # a dataset an earlier file happened to create first in a serial run.
+    "charts/api_tests.py": "hardcoded dataset id 1",
+    "charts/commands_tests.py": "hardcoded dataset id 1",
+    "charts/soft_delete_tests.py": "hardcoded dataset id 1",
+    "core_tests.py": "hardcoded dataset id",
+    "security/row_level_security_tests.py": "hardcoded dataset id",
+    "import_export_tests.py": "looks up objects an earlier file created",
+    "security_tests.py": "hardcoded dataset id 1",
+    # Expect anonymous or under-privileged requests to be refused, and get a
+    # 200 when another file on the same worker has left permissions or a
+    # login behind.
+    "databases/api_tests.py": "order-dependent permissions and row counts",
+    "datasets/api_tests.py": "order-dependent permissions and row counts",
+    "security/api_tests.py": "order-dependent auth state",
+    "security/session_invalidation_tests.py": "order-dependent auth state",
+    "themes/test_theme_api_permissions.py": "order-dependent auth state",
+    "users/api_tests.py": "order-dependent auth state (anonymous /me gets a 200)",
+    # Grants and revokes Public role permissions in place.
+    "dashboard_tests.py": "changes Public role permissions",
+    # Assumptions about state left by earlier files (cache entries, report
+    # fixtures, results backend).
+    "cachekeys/api_tests.py": "order-dependent cache state",
+    # Picks up `cache_timeout: 55` from a dataset an import fixture left.
+    "cache_tests.py": "order-dependent dataset cache timeout",
+    "reports/api_tests.py": "order-dependent fixtures",
+    "sql_lab/api_tests.py": "order-dependent results backend state",
+    "sql_lab/test_execute_sql_statements.py": "order-dependent results backend state",
+}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    root = os.path.dirname(os.path.abspath(__file__))
+    for item in items:
+        path = os.path.relpath(str(item.path), root)
+        if path in SERIAL_TEST_FILES:
+            item.add_marker(pytest.mark.serial)
+
+
 @pytest.fixture
 def app_context():
     with app.app_context() as ctx:
