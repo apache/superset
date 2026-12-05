@@ -57,7 +57,7 @@ from superset.exceptions import (
 )
 from superset.models.core import Database
 from superset.security.guest_token import GuestToken, GuestUser
-from superset.sql.parse import Table
+from superset.sql.parse import RLSMethod, Table
 from superset.superset_typing import (
     OAuth2ClientConfig,
     OAuth2State,
@@ -2817,3 +2817,8 @@ def test_catalog_for_connection_preserves_other_engine_catalogs(
         == catalog
     )
     database.get_all_catalog_names.assert_not_called()
+
+
+def test_default_rls_method_is_subquery() -> None:
+    """Base engine spec defaults to subquery-based RLS."""
+    assert BaseEngineSpec.rls_method == RLSMethod.AS_SUBQUERY
