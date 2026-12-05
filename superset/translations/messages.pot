@@ -12647,6 +12647,9 @@ msgstr ""
 msgid "Resize"
 msgstr ""
 
+msgid "Resize column"
+msgstr ""
+
 #, python-format
 msgid "Resize widget from the %s corner"
 msgstr ""
