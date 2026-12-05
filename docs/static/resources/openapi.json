@@ -1662,7 +1662,8 @@
           }
         },
         "required": [
-          "id"
+          "id",
+          "type"
         ],
         "type": "object"
       },
@@ -12897,16 +12898,75 @@
       },
       "SemanticViewRestApi.get_list": {
         "properties": {
+          "changed_by": {
+            "$ref": "#/components/schemas/SemanticViewRestApi.get_list.User"
+          },
+          "changed_on_delta_humanized": {
+            "readOnly": true
+          },
           "id": {
             "type": "integer"
+          },
+          "name": {
+            "maxLength": 250,
+            "type": "string"
+          },
+          "semantic_layer": {
+            "$ref": "#/components/schemas/SemanticViewRestApi.get_list.SemanticLayer"
+          },
+          "uuid": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
           }
         },
+        "required": [
+          "name",
+          "semantic_layer"
+        ],
+        "type": "object"
+      },
+      "SemanticViewRestApi.get_list.SemanticLayer": {
+        "properties": {
+          "name": {
+            "maxLength": 250,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SemanticViewRestApi.get_list.User": {
+        "properties": {
+          "first_name": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "last_name": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
         "type": "object"
       },
       "SemanticViewRestApi.post": {
         "properties": {
-          "id": {
+          "cache_timeout": {
+            "nullable": true,
             "type": "integer"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -21388,6 +21448,138 @@
           }
         ],
         "summary": "Get metadata information about this API resource",
+        "tags": [
+          "CSS Templates"
+        ]
+      }
+    },
+    "/api/v1/css_template/export/": {
+      "get": {
+        "description": "A single id returns one .css file; multiple ids return a ZIP archive with one .css file per template.",
+        "parameters": [
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_export_ids_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/css": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSS template export"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Download CSS templates as raw CSS",
+        "tags": [
+          "CSS Templates"
+        ]
+      }
+    },
+    "/api/v1/css_template/import/": {
+      "post": {
+        "description": "Creates one CSS template per uploaded `.css` file. Each template is named after its file, without the `.css` extension, and its CSS is the file's contents. Every file creates a new template, so files sharing a name are all imported and existing templates are never overwritten. If any file is invalid, no templates are created.",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "formData": {
+                    "description": "One or more `.css` files to import",
+                    "items": {
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "formData"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "CSS templates imported"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Import CSS templates from CSS files",
         "tags": [
           "CSS Templates"
         ]
@@ -38570,6 +38762,47 @@
           "SemanticViewRestApi"
         ]
       },
+      "get": {
+        "parameters": [
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_list_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semantic views"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List semantic views",
+        "tags": [
+          "SemanticViewRestApi"
+        ]
+      },
       "post": {
         "requestBody": {
           "content": {
@@ -38630,6 +38863,33 @@
           }
         ],
         "summary": "Create semantic views",
+        "tags": [
+          "SemanticViewRestApi"
+        ]
+      }
+    },
+    "/api/v1/semantic_view/_info": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "API info"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get semantic view API info",
         "tags": [
           "SemanticViewRestApi"
         ]
@@ -38816,6 +39076,73 @@
         ]
       }
     },
+    "/api/v1/semantic_view/{pk}/related_objects": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "archived_count": {
+                      "type": "integer"
+                    },
+                    "blocking_reports": {
+                      "type": "object"
+                    },
+                    "dependents": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "inaccessible_count": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dependent charts, dashboards, alerts and reports, named only where the caller can list them, and the alerts and reports that block deleting the view"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a semantic view's dependent assets",
+        "tags": [
+          "SemanticViewRestApi"
+        ]
+      }
+    },
     "/api/v1/semantic_view/{pk}/structure": {
       "get": {
         "parameters": [
@@ -38854,6 +39181,94 @@
           }
         ],
         "summary": "Get semantic view structure",
+        "tags": [
+          "SemanticViewRestApi"
+        ]
+      }
+    },
+    "/api/v1/semantic_view/{uuid}/purge": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semantic view permanently deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Permanently delete an archived semantic view",
+        "tags": [
+          "SemanticViewRestApi"
+        ]
+      }
+    },
+    "/api/v1/semantic_view/{uuid}/restore": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Semantic view restored"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Restore an archived semantic view",
         "tags": [
           "SemanticViewRestApi"
         ]
