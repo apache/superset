@@ -50,6 +50,11 @@ import {
 import { ExplorePageState } from 'src/explore/types';
 import { setControlValue } from 'src/explore/actions/exploreActions';
 import {
+  hydrateExplore,
+  HydrateExplore,
+} from 'src/explore/actions/hydrateExplore';
+import { exploreInitialData } from 'src/explore/fixtures';
+import {
   getControlStateFromControlConfig,
   getFormDataFromControls,
 } from 'src/explore/controlUtils';
@@ -227,9 +232,13 @@ describe('ControlPanelsContainer', () => {
     } as ControlPanelsContainerProps;
   }
 
-  test.each([undefined, 21])(
-    'new and saved semantic selections expose explicit field initialization (slice=%s)',
-    async sliceId => {
+  test.each([
+    { sliceId: undefined, version: undefined },
+    { sliceId: 21, version: undefined },
+    { sliceId: 21, version: 'old' },
+  ])(
+    'unverified semantic selections expose explicit field initialization (%j)',
+    async ({ sliceId, version }) => {
       const registry = getChartControlPanelRegistry();
       const previous = registry.get('line');
       registry.registerValue('line', defaultTableConfig);
@@ -251,15 +260,23 @@ describe('ControlPanelsContainer', () => {
           viz_type: 'line',
           matrixify_enable: true,
           matrixify_mode_rows: 'metrics',
-          semantic_selection_version: undefined,
+          semantic_selection_version: version,
         };
         render(<ControlPanelsContainer {...props} />, { useRedux: true });
         expect(screen.queryByText('Query')).not.toBeInTheDocument();
         expect(
+          screen.getByText('Re-pick fields for this chart'),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "This chart was saved with an older format of field names for this semantic view, so the fields it refers to can't be confirmed. Re-pick the metrics and dimensions to keep using it. The saved chart doesn't change until you save.",
+          ),
+        ).toBeInTheDocument();
+        expect(
           screen.queryByRole('tab', { name: /matrixify/i }),
         ).not.toBeInTheDocument();
         await userEvent.click(
-          screen.getByRole('button', { name: 'Start field selection' }),
+          screen.getByRole('button', { name: 'Re-pick fields' }),
         );
         expect(resetSemanticSelections).toHaveBeenCalledWith(sliceId);
       } finally {
@@ -268,6 +285,50 @@ describe('ControlPanelsContainer', () => {
       }
     },
   );
+
+  test('real new semantic chart payload hydrates without the banner', () => {
+    const dispatch = jest.fn();
+    const formData: Partial<QueryFormData> = {
+      adhoc_filters: [],
+      applied_time_extras: {},
+      datasource: '4__semantic_view',
+      url_params: {
+        datasource_id: '4',
+        datasource_type: 'semantic_view',
+        viz_type: 'table',
+      },
+    };
+    hydrateExplore({
+      ...exploreInitialData,
+      slice: null,
+      // Match the API payload: hydration supplies the missing top-level viz_type.
+      form_data: formData as QueryFormData,
+      dataset: {
+        ...exploreInitialData.dataset,
+        id: 4,
+        type: DatasourceType.SemanticView,
+        semantic_selection_version: 'cube-member-id-v1',
+      },
+    })(
+      dispatch,
+      () =>
+        ({
+          user: {},
+          charts: {},
+          datasources: {},
+          common: { conf: {} },
+          explore: {},
+        }) as ExplorePageState,
+    );
+    const { explore } = (dispatch.mock.calls[0][0] as HydrateExplore).data;
+    const props = getDefaultProps();
+    props.exploreState = explore;
+    props.form_data = explore.form_data;
+    props.controls = explore.controls;
+    render(<ControlPanelsContainer {...props} />, { useRedux: true });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Query')).toBeInTheDocument();
+  });
 
   test('current semantic selections render query controls', async () => {
     const props = getDefaultProps();
@@ -283,7 +344,7 @@ describe('ControlPanelsContainer', () => {
     render(<ControlPanelsContainer {...props} />, { useRedux: true });
     expect(screen.getByText('Query')).toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: 'Start field selection' }),
+      screen.queryByRole('button', { name: 'Re-pick fields' }),
     ).not.toBeInTheDocument();
   });
 
@@ -905,6 +966,96 @@ describe('ControlPanelsContainer', () => {
         screen.queryByTestId('partition-pruning-indicator'),
       ).not.toBeInTheDocument();
     });
+  });
+
+  const datasourceWithDefaultTimeFilter: Dataset = {
+    id: 1,
+    type: DatasourceType.Table,
+    datasource_name: 'events',
+    description: null,
+    column_formats: {},
+    verbose_map: {},
+    main_dttm_col: 'ds',
+    always_filter_main_dttm: false,
+    columns: [{ column_name: 'ds', is_dttm: true }],
+    metrics: [],
+    extra: JSON.stringify({ default_time_filter: 'Last day' }),
+  };
+
+  test('the X-axis prompt adds a time filter with the dataset default time filter', async () => {
+    const setControlValue = jest.fn();
+    const props = {
+      ...getDefaultProps(),
+      actions: { setControlValue },
+      form_data: { datasource: '1__table', viz_type: 'table', x_axis: 'ds' },
+      exploreState: { datasource: datasourceWithDefaultTimeFilter },
+    } as unknown as ControlPanelsContainerProps;
+    render(<ControlPanelsContainer {...props} />, {
+      useRedux: true,
+      initialState: {
+        explore: { datasource: datasourceWithDefaultTimeFilter },
+      },
+    });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes' }));
+
+    expect(setControlValue).toHaveBeenCalledWith('adhoc_filters', [
+      expect.objectContaining({ subject: 'ds', comparator: 'Last day' }),
+    ]);
+  });
+
+  test('deleting the last time filter resets it to the dataset default time filter', async () => {
+    getChartControlPanelRegistry().remove('table');
+    getChartControlPanelRegistry().registerValue('table', {
+      controlPanelSections: [
+        {
+          label: t('Query'),
+          expanded: true,
+          controlSetRows: [['adhoc_filters']],
+        },
+      ],
+    });
+    const filter = {
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: 'ds',
+      operator: 'TEMPORAL_RANGE',
+      comparator: NO_TIME_RANGE,
+    };
+    const formData = { datasource: '1__table', viz_type: 'table' };
+    const exploreState = {
+      controls: {},
+      form_data: formData,
+      datasource: datasourceWithDefaultTimeFilter,
+    };
+    const setControlValue = jest.fn();
+    const props = {
+      ...getDefaultProps(),
+      actions: { setControlValue },
+      controls: {
+        adhoc_filters: getControlStateFromControlConfig(
+          sharedControls.adhoc_filters,
+          exploreState as Parameters<
+            typeof getControlStateFromControlConfig
+          >[1],
+          [filter],
+        ),
+      },
+      form_data: { ...formData, adhoc_filters: [filter] },
+      exploreState,
+    } as unknown as ControlPanelsContainerProps;
+    render(<ControlPanelsContainer {...props} />, {
+      useRedux: true,
+      initialState: {
+        explore: { datasource: datasourceWithDefaultTimeFilter },
+      },
+    });
+
+    await userEvent.click(await screen.findByTestId('remove-control-button'));
+
+    expect(setControlValue).toHaveBeenCalledWith('adhoc_filters', [
+      expect.objectContaining({ subject: 'ds', comparator: 'Last day' }),
+    ]);
   });
 
   function createStoreBackedExplore() {

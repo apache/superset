@@ -461,6 +461,17 @@ describe('ExploreChartHeader', () => {
     expect(await screen.findByText('2 days ago')).toBeInTheDocument();
   });
 
+  test('renders the chart name as a screen-reader page heading', async () => {
+    const props = createProps();
+    render(<ExploreHeader {...props} />, { useRedux: true });
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Age distribution of respondents',
+      }),
+    ).toBeInTheDocument();
+  });
+
   test('Changes "Added to X dashboards" to plural when more than 1 dashboard', async () => {
     const props = createProps({ showTitlePanelItems: true });
     render(
@@ -697,6 +708,13 @@ describe('ExploreChartHeader', () => {
     setSaveChartModalVisibilityMock.mockClear();
   });
 
+  test('the Save button is named by its text alone', async () => {
+    render(<ExploreHeader {...createProps()} />, { useRedux: true });
+    expect(
+      await screen.findByRole('button', { name: 'Save' }),
+    ).toBeInTheDocument();
+  });
+
   test('Save disabled', async () => {
     const triggerManualSave = jest.fn();
 
@@ -876,6 +894,32 @@ describe('Additional actions tests', () => {
       triggerManualSave: jest.fn(),
     });
   });
+
+  test.each(
+    ['semantic_view', 'table', 'query'].flatMap(type =>
+      [true, false].map(saved => ({ type, saved })),
+    ),
+  )(
+    'Explore SQL Lab action respects datasource $type (saved=$saved)',
+    async ({ type, saved }) => {
+      const props = createProps(saved ? {} : { slice: null });
+      props.chart.latestQueryFormData = {
+        ...props.chart.latestQueryFormData,
+        datasource: `49__${type}`,
+        slice_id: saved ? 318 : undefined,
+      };
+      render(<ExploreHeader {...props} />, { useRedux: true });
+      await userEvent.click(
+        await screen.findByLabelText('Menu actions trigger'),
+      );
+      expect(await screen.findByText('View query')).toBeInTheDocument();
+      if (type === 'semantic_view') {
+        expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
+      } else {
+        expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+      }
+    },
+  );
 
   test('Should render a button', async () => {
     const props = createProps();

@@ -18,6 +18,8 @@
 
 from typing import Any
 
+from superset.utils import json
+
 
 def test_update_id_refs_immune_missing(  # pylint: disable=invalid-name
     app_context: None,
@@ -79,6 +81,153 @@ def test_update_id_refs_immune_missing(  # pylint: disable=invalid-name
             "filter_scopes": {"1": {"filter_name": {"immune": [2]}}},
             "native_filter_configuration": [],
         },
+    }
+
+
+def test_update_id_refs_timed_refresh_immune_slices_missing(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that missing timed refresh immune charts are ignored.
+
+    Nothing prunes ``timed_refresh_immune_slices`` when a chart leaves the
+    dashboard, and a chart in the layout is skipped at import when its dataset
+    is not in the bundle. Either way the list can name a chart that has no new
+    ID, and that entry should be dropped rather than failing the import.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {"timed_refresh_immune_slices": [101, 999]},
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+
+
+def test_update_id_refs_expanded_slices_missing(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that missing expanded charts are ignored.
+
+    ``expanded_slices`` is keyed by chart ID as a string and is not pruned when
+    a chart leaves the dashboard, so it can name a chart that has no new ID.
+    That entry should be dropped rather than failing the import, and so should a
+    key that is not a chart ID at all.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {"expanded_slices": {"101": True, "999": False, "abc": True}},
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["expanded_slices"] == {"1": True}
+
+
+def test_update_id_refs_remaps_string_typed_chart_ids(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that string-typed chart IDs are remapped rather than dropped.
+
+    Both fields are written by the frontend and by older exports, so a live
+    reference can arrive as a string. The exporter coerces these with ``int``,
+    and the import side has to do the same or the reference is lost.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "timed_refresh_immune_slices": ["101"],
+            "expanded_slices": {101: True},
+        },
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+    assert fixed["metadata"]["expanded_slices"] == {"1": True}
+
+
+def test_update_id_refs_filter_scopes_and_default_filters_unresolvable(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that unresolvable keys in the string-keyed filter fields are dropped.
+
+    ``filter_scopes`` and ``default_filters`` are keyed by chart ID as a string,
+    and ``filter_scopes`` carries chart IDs in its ``immune`` lists. A key that
+    names no chart in the bundle was already dropped, but one that is not a
+    number at all failed the import, and a resolvable ``immune`` entry given as
+    a string was dropped instead of remapped.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "filter_scopes": {
+                "101": {"region": {"scope": ["ROOT_ID"], "immune": ["102", 999]}},
+                "999": {"region": {"scope": ["ROOT_ID"], "immune": []}},
+                "abc": {"region": {"scope": ["ROOT_ID"], "immune": []}},
+            },
+            "default_filters": json.dumps(
+                {
+                    "101": {"region": ["East"]},
+                    "999": {"region": ["West"]},
+                    "abc": {"region": ["North"]},
+                }
+            ),
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["filter_scopes"] == {
+        "1": {"region": {"scope": ["ROOT_ID"], "immune": [2]}}
+    }
+    assert json.loads(fixed["metadata"]["default_filters"]) == {
+        "1": {"region": ["East"]}
     }
 
 
@@ -840,3 +989,77 @@ def test_update_id_refs_cross_filter_charts_in_scope() -> None:
     # Check global_chart_configuration chartsInScope is updated
     assert metadata["global_chart_configuration"]["chartsInScope"] == [1, 2, 3]
     assert metadata["global_chart_configuration"]["scope"]["excluded"] == [3]
+
+
+def test_update_id_refs_native_filter_missing_dataset_uuid(caplog: Any) -> None:
+    """
+    When a native filter target's datasetUuid is absent from dataset_info,
+    update_id_refs removes datasetUuid and any stale datasetId and logs a
+    warning instead of raising KeyError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {},
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-1",
+                    "targets": [{"datasetId": 99, "datasetUuid": "uuid-missing"}],
+                },
+                {
+                    "id": "NATIVE_FILTER-2",
+                    "targets": [{"datasetUuid": "uuid-missing-only"}],
+                },
+                {
+                    "id": "NATIVE_FILTER-3",
+                    "targets": [{"datasetUuid": "ds-uuid-1"}],
+                },
+            ],
+        },
+    }
+    dataset_info: dict[str, dict[str, Any]] = {
+        "ds-uuid-1": {"datasource_id": 42},
+    }
+
+    with caplog.at_level("WARNING"):
+        fixed = update_id_refs(config, {}, dataset_info)
+
+    filters = fixed["metadata"]["native_filter_configuration"]
+    assert filters[0]["targets"][0] == {}
+    assert filters[1]["targets"][0] == {}
+    assert filters[2]["targets"][0] == {"datasetId": 42}
+    assert "unknown dataset UUID uuid-missing" in caplog.text
+    assert "unknown dataset UUID uuid-missing-only" in caplog.text
+
+
+def test_update_id_refs_handles_null_native_filter_lists() -> None:
+    """
+    When native_filter_configuration or a filter's targets is explicitly null,
+    update_id_refs skips them without raising TypeError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    fixed_null_list = update_id_refs(
+        {"position": {}, "metadata": {"native_filter_configuration": None}},
+        {},
+        {},
+    )
+    assert fixed_null_list["metadata"]["native_filter_configuration"] is None
+
+    fixed_null_targets = update_id_refs(
+        {
+            "position": {},
+            "metadata": {
+                "native_filter_configuration": [
+                    {"id": "NATIVE_FILTER-1", "targets": None}
+                ]
+            },
+        },
+        {},
+        {},
+    )
+    assert (
+        fixed_null_targets["metadata"]["native_filter_configuration"][0]["targets"]
+        is None
+    )

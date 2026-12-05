@@ -30,6 +30,12 @@ import {
 // eslint-disable-next-line import/prefer-default-export
 export const NULL_STRING = '<NULL>';
 
+/**
+ * Display text for an empty string. Matches `optionLabel` in
+ * `src/utils/common.ts`; this plugin cannot import that module.
+ */
+export const EMPTY_STRING = '<empty string>';
+
 // Marks a cross-filter emitted from the x-axis value, so series-level
 // selection styling is not applied to it when the chart has dimensions.
 export const X_AXIS_CROSS_FILTER_SOURCE = 'xAxis';
@@ -127,13 +133,6 @@ export const TIMEGRAIN_TO_TIMESTAMP = {
   [TimeGranularity.QUARTER]: 3600 * 1000 * 24 * 31 * 3,
   [TimeGranularity.YEAR]: 3600 * 1000 * 24 * 31 * 12,
 };
-
-// ECharts' own fallback for a degenerate single-point time-axis domain
-// (min === max): it pads by exactly this much on each side, regardless of
-// grain (see calcNiceForTimeScale in echarts/lib/scale/Time.js). Bar-width
-// sizing for a sparse single-bucket chart mirrors this fixed padding rather
-// than guessing at a different visible span.
-export const ONE_DAY_MS = 3600 * 1000 * 24;
 
 export const DEFAULT_LEGEND_FORM_DATA: LegendFormData = {
   legendMargin: null,
