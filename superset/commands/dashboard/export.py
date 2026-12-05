@@ -23,10 +23,14 @@ from collections.abc import Collection, Iterator
 
 import yaml
 
+from superset import db
 from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.tag.export import ExportTagsCommand
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
-from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
+from superset.commands.dashboard.importers.v1.utils import (
+    find_chart_uuids,
+    find_component_theme_ids,
+)
 from superset.daos.dashboard import DashboardDAO
 from superset.commands.export.models import (
     ExportModelsCommand,
@@ -115,6 +119,47 @@ def append_charts(
 # key would occupy and never collides with the sign bit. The concrete value is
 # irrelevant — only its stability across environments matters.
 _STABLE_CHART_ID_MODULO = 2_147_483_647
+
+
+def _component_theme_ids(model: Dashboard) -> set[int]:
+    """Theme IDs assigned to individual components of the dashboard layout."""
+    try:
+        position = json.loads(model.position_json or "{}")
+    except (TypeError, json.JSONDecodeError):
+        return set()
+    if not isinstance(position, dict):
+        return set()
+    return find_component_theme_ids(position)
+
+
+def _add_component_theme_uuids(position: dict[str, Any]) -> None:
+    """
+    Add ``meta.themeUuid`` next to every per-component ``meta.themeId``.
+
+    Integer theme IDs are environment-local; the importer remaps components
+    to the theme carrying the exported UUID. References to themes that no
+    longer exist are dropped so they cannot resolve to an unrelated theme in
+    the target environment.
+    """
+    from superset.models.core import Theme
+
+    uuids_by_id: dict[int, str] = {}
+    if theme_ids := find_component_theme_ids(position):
+        uuids_by_id = {
+            theme.id: str(theme.uuid)
+            for theme in db.session.query(Theme).filter(Theme.id.in_(theme_ids))
+        }
+    for child in position.values():
+        if not isinstance(child, dict) or not isinstance(child.get("meta"), dict):
+            continue
+        meta = child["meta"]
+        if "themeId" not in meta:
+            continue
+        theme_uuid = uuids_by_id.get(meta["themeId"])
+        if theme_uuid:
+            meta["themeUuid"] = theme_uuid
+        else:
+            meta["themeId"] = None
 
 
 def stable_chart_id(chart_uuid: str) -> int:
@@ -388,6 +433,7 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         # Add theme UUID for proper cross-system imports
         payload["theme_uuid"] = str(model.theme.uuid) if model.theme else None
+        _add_component_theme_uuids(payload["position"])
 
         payload["version"] = EXPORT_VERSION
 
@@ -434,12 +480,16 @@ class ExportDashboardsCommand(ExportModelsCommand):
                     ),
                 ).run()
 
-            # Export related theme
+            # Export related themes: the dashboard's own theme plus any themes
+            # assigned to individual layout components.
+            theme_ids = _component_theme_ids(model)
             if model.theme:
+                theme_ids.add(model.theme.id)
+            if theme_ids:
                 from superset.commands.theme.export import ExportThemesCommand
 
                 # Pass the shared seen set to the theme export command
-                yield from ExportThemesCommand([model.theme.id]).run(seen=seen)
+                yield from ExportThemesCommand(sorted(theme_ids)).run(seen=seen)
 
         payload = model.export_to_dict(
             recursive=False,
