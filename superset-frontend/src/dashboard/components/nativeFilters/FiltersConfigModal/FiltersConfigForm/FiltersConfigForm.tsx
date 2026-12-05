@@ -124,6 +124,7 @@ import {
   usePreFilterTimeRangeCheck,
   usePreviewHoldEffects,
   usePreviewRequests,
+  useScopedTimeRangeLimits,
 } from './useFilterTimeRangeLimits';
 import {
   DefaultLimitsAlert,
@@ -479,8 +480,12 @@ const FiltersConfigForm = (
       ? customizationToEdit?.filterType
       : filterToEdit?.filterType || 'filter_select');
 
-  const limitsStatus = useFilterLimitsStatus({
+  const scopedTimeRangeLimits = useScopedTimeRangeLimits(
     timeRangeLimits,
+    formFilter?.scope ?? filterToEdit?.scope,
+  );
+  const limitsStatus = useFilterLimitsStatus({
+    timeRangeLimits: scopedTimeRangeLimits,
     isChartCustomization,
     itemTypeField,
     defaultValue: formFilter?.defaultDataMask?.filterState?.value,

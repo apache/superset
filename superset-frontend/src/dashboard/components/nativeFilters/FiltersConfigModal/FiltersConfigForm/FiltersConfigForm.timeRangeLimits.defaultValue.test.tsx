@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import { dashboardLayoutWithTabs } from 'spec/fixtures/mockDashboardLayout';
 import {
   act,
   screen,
@@ -36,6 +37,8 @@ import {
   REQUIRED_TITLE,
   ALERT_TITLE,
   payload,
+  policy,
+  rule,
   mockServer,
   timeFilter,
   selectFilter,
@@ -116,6 +119,49 @@ test('a stored "Last month" passes and saves unchanged after a rename', async ()
       document.querySelector('[data-test="default-input"]') as HTMLElement,
     ),
   ).not.toHaveAttribute('aria-invalid');
+});
+
+const DATASET_4_WEEKS = payload(policy(), {
+  datasets: [
+    { id: 7, name: 'calls', policy: policy({ max_span: rule(4, 'P1W') }) },
+  ],
+});
+const DATASET_4_WEEKS_FAILURE = 'Longer than this dashboard allows (4 weeks)';
+
+test('a dataset limit judges a default only when its chart is in the filter scope', async () => {
+  mockServer({ limits: DATASET_4_WEEKS });
+  renderModal([timeFilter('NATIVE_FILTER-T1', 'Last quarter')], {
+    initialFilterId: 'NATIVE_FILTER-T1',
+    sliceIds: [18],
+    layout: dashboardLayoutWithTabs,
+  });
+  expect(
+    await screen.findByText(DATASET_4_WEEKS_FAILURE, {
+      selector: '.ant-form-item-explain-error *, .ant-form-item-explain-error',
+    }),
+  ).toBeInTheDocument();
+});
+
+test('a dataset limit leaves a default alone when its chart is outside the filter scope', async () => {
+  mockServer({ limits: DATASET_4_WEEKS });
+  const onSave = renderModal(
+    [
+      {
+        ...timeFilter('NATIVE_FILTER-T1', 'Last quarter'),
+        scope: { rootPath: ['ROOT_ID'], excluded: [18] },
+      },
+    ],
+    {
+      initialFilterId: 'NATIVE_FILTER-T1',
+      sliceIds: [18],
+      layout: dashboardLayoutWithTabs,
+    },
+  );
+  await waitFor(() => expect(limitCalls()).toBeGreaterThan(0));
+  await rename();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(DATASET_4_WEEKS_FAILURE)).not.toBeInTheDocument();
 });
 
 test('an open-ended stored value says "End is required on this dashboard"', async () => {

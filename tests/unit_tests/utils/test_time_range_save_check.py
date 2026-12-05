@@ -339,17 +339,20 @@ def test_filter_without_default(world: Any, value: str | None) -> None:
 
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
-def test_filter_levels_match_t7e(world: Any) -> None:
+def test_filter_levels_are_the_datasets_in_its_scope(world: Any) -> None:
     charts = [
         modern(44, "In scope", 7, [tr("Last week")]),
         modern(45, "Strict dataset, outside scope", 9, [tr("Last 3 days")]),
     ]
-    dashboard = make_dash(
+    outside = make_dash(
         charts, [named_filter("Time range", "Last 30 days", excluded=[45])]
     )
+    inside = make_dash(charts, [named_filter("Time range", "Last 30 days")])
 
-    result = check(dashboard, P(span=90))
+    assert check(outside, P(span=90))["filters"] == []
+    assert check(outside)["filters"] == []
 
+    result = check(inside, P(span=90))
     assert result["charts"] == []
     assert [
         (item["range"], item["reason_code"], item["source"], item["message"])
@@ -362,6 +365,30 @@ def test_filter_levels_match_t7e(world: Any) -> None:
             "Range can't be longer than 7 days. This one is 30 days.",
         )
     ]
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_filter_settings_judge_a_default_by_the_datasets_in_its_scope(
+    world: Any,
+) -> None:
+    from superset.time_range_limits.save_check import filter_default_errors
+
+    charts = [
+        modern(44, "In scope", 7, [tr("Last week")]),
+        modern(45, "Strict dataset", 9, [tr("Last 3 days")]),
+    ]
+    dashboard = make_dash(charts)
+    outside = named_filter("Time range", "Last 30 days", excluded=[45])
+    unset = named_filter("Time range", None, excluded=[45])
+    inside = named_filter("Time range", "Last 30 days")
+
+    assert filter_default_errors(dashboard, [outside, unset], datetime.now()) == {}
+    assert filter_default_errors(dashboard, [inside], datetime.now()) == {
+        "NATIVE_FILTER-time.defaultDataMask": [
+            "Range can't be longer than 7 days. This one is 30 days."
+        ]
+    }
 
 
 @freeze_time(NOW)

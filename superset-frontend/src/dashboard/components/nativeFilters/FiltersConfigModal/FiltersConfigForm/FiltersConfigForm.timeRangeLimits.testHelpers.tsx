@@ -20,7 +20,10 @@ import fetchMock from 'fetch-mock';
 import rison from 'rison';
 import { Preset, type Policy } from '@superset-ui/core';
 import chartQueries from 'spec/fixtures/mockChartQueries';
-import { dashboardLayout } from 'spec/fixtures/mockDashboardLayout';
+import {
+  dashboardLayout,
+  dashboardLayoutWithTabs,
+} from 'spec/fixtures/mockDashboardLayout';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import { buildNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import reducerIndex from 'spec/helpers/reducerIndex';
@@ -250,6 +253,8 @@ export function renderModal(
     timeRangeLimits,
     canEdit = false,
     onCancel = jest.fn(),
+    sliceIds,
+    layout = dashboardLayout,
   }: {
     initialFilterId?: string;
     createNewOnOpen?: boolean;
@@ -258,13 +263,16 @@ export function renderModal(
     timeRangeLimits?: Record<string, unknown>;
     canEdit?: boolean;
     onCancel?: jest.Mock;
+    sliceIds?: number[];
+    layout?: typeof dashboardLayout | typeof dashboardLayoutWithTabs;
   } = {},
 ) {
   const store = createStore(
     {
       datasources: { ...mockDatasource },
       charts: chartQueries,
-      dashboardLayout,
+      dashboardLayout: layout,
+      ...(sliceIds ? { dashboardState: { sliceIds } } : {}),
       dashboardInfo: {
         id: 1,
         metadata: {

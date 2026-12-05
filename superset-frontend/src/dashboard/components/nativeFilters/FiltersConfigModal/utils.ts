@@ -35,6 +35,7 @@ import { logging } from '@apache-superset/core/utils';
 import {
   checkTimeRange,
   describeFirstFailure,
+  hasLimits,
   type LimitCheck,
 } from 'src/utils/timeRangeLimits';
 import { isValidFilterValue } from './FiltersConfigForm/utils';
@@ -118,13 +119,14 @@ export function timeRangeCheckMessage(check: LimitCheck): string | undefined {
 }
 
 /**
- * The stored default of every Time Range filter checked against the limits:
- * an error message per filter id, `undefined` when the default is fine.
- * `levels` is `null` when the limits could not be loaded.
+ * The stored default of every Time Range filter checked against the limits
+ * `levelsFor` gives that filter: an error message per filter id, `undefined`
+ * when the default is fine or no limit applies to it. `levelsFor` is `null`
+ * when the limits could not be loaded.
  */
 export async function checkTimeRangeDefaults(
   filters: Record<string, Filter | Divider>,
-  levels: Level[] | null,
+  levelsFor: ((filter: Filter) => Level[]) | null,
 ): Promise<Record<string, string | undefined>> {
   const timeFilters = Object.values(filters).filter(
     (filter): filter is Filter =>
@@ -133,8 +135,12 @@ export async function checkTimeRangeDefaults(
   );
   const messages = await Promise.all(
     timeFilters.map(async filter => {
-      if (!levels) {
+      if (!levelsFor) {
         return limitsUnavailableMessage();
+      }
+      const levels = levelsFor(filter);
+      if (!hasLimits(levels)) {
+        return undefined;
       }
       const value = filter.defaultDataMask?.filterState?.value;
       if (!isValidFilterValue(value, false)) {

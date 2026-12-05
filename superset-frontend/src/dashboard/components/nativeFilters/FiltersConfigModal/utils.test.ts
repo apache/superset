@@ -257,7 +257,7 @@ test('checkTimeRangeDefaults: an empty default needs a value', async () => {
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T'), S: selectFilter },
-      POLICY_A_LEVELS,
+      () => POLICY_A_LEVELS,
     ),
   ).toEqual({ T: 'Please choose a valid value' });
   expect(timeRangeCalls()).toBe(0);
@@ -268,7 +268,7 @@ test('checkTimeRangeDefaults: a valid default has no message', async () => {
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T', 'Last quarter') },
-      POLICY_A_LEVELS,
+      () => POLICY_A_LEVELS,
     ),
   ).toEqual({ T: undefined });
   expect(timeRangeCalls()).toBe(1);
@@ -279,7 +279,7 @@ test('checkTimeRangeDefaults: a failing default gets the dashboard span text', a
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T', 'Last year'), S: selectFilter },
-      POLICY_A_LEVELS,
+      () => POLICY_A_LEVELS,
     ),
   ).toEqual({
     T: 'Longer than this dashboard allows (3 months)',
@@ -291,7 +291,7 @@ test('checkTimeRangeDefaults: a default breaking the span and the look-back gets
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T', 'previous calendar year') },
-      POLICY_A_LEVELS,
+      () => POLICY_A_LEVELS,
     ),
   ).toEqual({
     T: 'Longer than this dashboard allows (3 months)',
@@ -303,7 +303,7 @@ test('checkTimeRangeDefaults: a default with a blank end says "End is required o
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T', '2025-01-01 : ') },
-      POLICY_A_LEVELS,
+      () => POLICY_A_LEVELS,
     ),
   ).toEqual({ T: 'End is required on this dashboard' });
 });
@@ -313,9 +313,21 @@ test('checkTimeRangeDefaults: an unavailable check with loaded limits fails clos
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T', 'Last quarter') },
-      POLICY_A_LEVELS,
+      () => POLICY_A_LEVELS,
     ),
   ).toEqual({ T: 'Time range could not be checked.' });
+});
+
+test('checkTimeRangeDefaults: a filter whose levels set no limit needs no default', async () => {
+  mockTimeRange();
+  const levelsFor = (filter: Filter) =>
+    filter.id === 'T1' ? POLICY_A_LEVELS : [POLICY_A_LEVELS[0]];
+  expect(
+    await checkTimeRangeDefaults(
+      { T1: timeFilter('T1'), T2: timeFilter('T2') },
+      levelsFor,
+    ),
+  ).toEqual({ T1: 'Please choose a valid value', T2: undefined });
 });
 
 test('checkTimeRangeDefaults: a failed policy marks every time range filter', async () => {

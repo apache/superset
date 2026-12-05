@@ -26,6 +26,7 @@ import {
   isFeatureEnabled,
   NO_TIME_RANGE,
   SupersetClient,
+  type NativeFilterScope,
   type SupersetError,
 } from '@superset-ui/core';
 import type { FormInstance } from '@superset-ui/core/components';
@@ -38,10 +39,16 @@ import {
   type Policy,
 } from 'src/utils/timeRangeLimits';
 import type { RootState } from 'src/dashboard/types';
+import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
+import {
+  createChartLayoutItemMap,
+  getChartIdsInFilterScope,
+} from 'src/dashboard/util/getChartIdsInFilterScope';
 import {
   FILTERS_WITH_ADHOC_FILTERS,
   limitsUnavailableMessage,
 } from 'src/dashboard/components/nativeFilters/utils';
+import { scopeDatasetIds } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import type { NativeFiltersForm } from '../types';
 import type { DashboardTimeRangeLimitsState } from '../useDashboardTimeRangeLimits';
 import { timeRangeCheckMessage } from '../utils';
@@ -62,6 +69,46 @@ const addErroredFilter = (
       ? prevErroredFilters
       : [...prevErroredFilters, filterId],
   );
+
+/**
+ * The dashboard's limits as they judge a Time Range filter with `scope`: the
+ * global and dashboard policies and only the datasets of the charts in its
+ * scope, as in the filter bar and the server's save check.
+ */
+export function useScopedTimeRangeLimits(
+  timeRangeLimits: DashboardTimeRangeLimitsState | undefined,
+  scope: NativeFilterScope | undefined,
+): DashboardTimeRangeLimitsState | undefined {
+  const chartIds = useChartIds();
+  const layout = useSelector(
+    (state: RootState) => state.dashboardLayout.present,
+  );
+  const charts = useSelector((state: RootState) => state.charts);
+  const payload = useSelector(
+    (state: RootState) => state.timeRangeLimits.payload,
+  );
+  return useMemo(() => {
+    if (timeRangeLimits?.status !== 'loaded' || !payload) {
+      return timeRangeLimits;
+    }
+    const chartsInScope =
+      scope && Array.isArray(scope.excluded) && chartIds
+        ? getChartIdsInFilterScope(
+            scope,
+            chartIds,
+            createChartLayoutItemMap(Object.values(layout)),
+          )
+        : undefined;
+    return {
+      ...timeRangeLimits,
+      limits: dashboardFilterLimits(
+        payload,
+        timeRangeLimits.limits.dashboardId,
+        scopeDatasetIds(charts, chartsInScope),
+      ),
+    };
+  }, [timeRangeLimits, payload, scope, chartIds, layout, charts]);
+}
 
 /** What the dashboard's time range limits mean for the edited filter. */
 export function useFilterLimitsStatus({

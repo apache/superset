@@ -41,6 +41,7 @@ from superset.time_range_limits.adjustments import (
 )
 from superset.time_range_limits.enforcement import (
     chart_date_ranges,
+    chart_ids_in_filter_scope,
     chart_range_label,
     dashboard_time_filter,
     DateRange,
@@ -279,12 +280,53 @@ def _time_range_filters(dashboard: Dashboard) -> list[dict[str, Any]]:
     ]
 
 
+def _scope_dataset_ids(dashboard: Dashboard, native_filter: dict[str, Any]) -> set[int]:
+    """
+    The datasets of the table charts in scope of ``native_filter``: the datasets
+    whose limits judge its default, as in the dashboard's filter bar.
+    """
+    in_scope = chart_ids_in_filter_scope(dashboard, native_filter)
+    return {
+        chart.datasource_id
+        for chart in dashboard.slices
+        if chart.id in in_scope and chart.datasource_type == DatasourceType.TABLE
+    }
+
+
+def _filter_limits(
+    dashboard: Dashboard,
+    native_filter: dict[str, Any],
+    levels: StoredLevels,
+    dashboard_limits: TimeRangeLimits | None,
+    now: datetime,
+) -> ResolvedTimeRangeLimits | None:
+    """The limits a Time Range filter's default is judged against."""
+    scoped = _scope_dataset_ids(dashboard, native_filter)
+    return resolve_time_range_limits(
+        [
+            ("global", levels.global_limits),
+            *(
+                ("dataset", limits)
+                for dataset_id, limits in sorted(levels.datasets.items())
+                if dataset_id in scoped and limits is not None
+            ),
+            ("dashboard", dashboard_limits),
+        ],
+        now,
+    )
+
+
 def _check_filters(
     dashboard: Dashboard,
-    limits: ResolvedTimeRangeLimits,
+    levels: StoredLevels,
+    dashboard_limits: TimeRangeLimits | None,
+    now: datetime,
     result: dict[str, list[dict[str, Any]]],
 ) -> None:
     for native_filter in _time_range_filters(dashboard):
+        limits = _filter_limits(dashboard, native_filter, levels, dashboard_limits, now)
+        if limits is None:
+            continue
         entry = {"id": native_filter.get("id"), "name": native_filter.get("name")}
         value = time_filter_value("filter_time", native_filter.get("defaultDataMask"))
         if value is None:
@@ -324,10 +366,10 @@ def filter_default_errors(
     Errors of the Time Range filters in ``native_filters`` whose default the
     limits of ``dashboard`` refuse, keyed ``<filter id>.defaultDataMask``, as the
     filter settings refuse them: with a limit on, a Time Range filter needs a
-    default within the limits. The limits are the stored global policy, the
-    policies of the dashboard's datasets and the dashboard's own. Empty when no
-    limit applies. Raises ``TimeRangeLimitsUnavailableError`` when a level can't
-    be read.
+    default within the limits. Each filter's limits are the stored global
+    policy, the policies of the datasets of the charts in its scope and the
+    dashboard's own. Empty when no limit applies. Raises
+    ``TimeRangeLimitsUnavailableError`` when a level can't be read.
     """
     time_filters = [
         native_filter
@@ -338,18 +380,12 @@ def filter_default_errors(
     if not time_filters:
         return {}
     levels = load_stored_levels(chart_datasets(list(dashboard.slices)))
-    limits = resolve_time_range_limits(
-        [
-            ("global", levels.global_limits),
-            *(("dataset", limits) for limits in levels.dataset_limits),
-            ("dashboard", stored_dashboard_limits(dashboard)),
-        ],
-        now,
-    )
-    if limits is None:
-        return {}
+    dashboard_limits = stored_dashboard_limits(dashboard)
     errors: dict[str, list[str]] = {}
     for native_filter in time_filters:
+        limits = _filter_limits(dashboard, native_filter, levels, dashboard_limits, now)
+        if limits is None:
+            continue
         value = time_filter_value("filter_time", native_filter.get("defaultDataMask"))
         if (resolved := (None, None) if value is None else _resolve(value)) is None:
             continue
@@ -603,16 +639,7 @@ def dashboard_save_check(
         if limits is not None:
             _check_chart(chart, limits, result, dashboard)
 
-    filter_limits = resolve_time_range_limits(
-        [
-            ("global", levels.global_limits),
-            *(("dataset", limits) for limits in levels.dataset_limits),
-            ("dashboard", proposed),
-        ],
-        now,
-    )
-    if filter_limits is not None:
-        _check_filters(dashboard, filter_limits, result)
+    _check_filters(dashboard, levels, proposed, now, result)
     return _sorted(result)
 
 

@@ -28,7 +28,8 @@ import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';
 import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
 import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
-import { hasLimits } from 'src/utils/timeRangeLimits';
+import { dashboardFilterLimits, hasLimits } from 'src/utils/timeRangeLimits';
+import { scopeDatasetIds } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import useEffectEvent from 'src/hooks/useEffectEvent';
 import {
   BaseModalWrapper,
@@ -135,6 +136,10 @@ function FiltersConfigModal({
     state => state.dashboardInfo.id,
   );
   const timeRangeLimits = useDashboardTimeRangeLimits(dashboardId);
+  const limitsPayload = useSelector(
+    (state: RootState) => state.timeRangeLimits.payload,
+  );
+  const charts = useSelector((state: RootState) => state.charts);
   const [timeRangeDefaultsCheck, setTimeRangeDefaultsCheck] =
     useState<Promise<Record<string, string | undefined>>>();
 
@@ -146,12 +151,20 @@ function FiltersConfigModal({
       setTimeRangeDefaultsCheck(checkTimeRangeDefaults(filterConfigMap, null));
     } else if (status === 'loaded' && hasLimits(levels)) {
       setTimeRangeDefaultsCheck(
-        checkTimeRangeDefaults(filterConfigMap, levels),
+        checkTimeRangeDefaults(filterConfigMap, filter =>
+          limitsPayload
+            ? dashboardFilterLimits(
+                limitsPayload,
+                dashboardId,
+                scopeDatasetIds(charts, filter.chartsInScope),
+              ).levels
+            : levels,
+        ),
       );
     } else {
       setTimeRangeDefaultsCheck(undefined);
     }
-  }, [filterConfigMap, timeRangeLimits]);
+  }, [filterConfigMap, timeRangeLimits, limitsPayload, charts, dashboardId]);
   const customizationState = useItemStateManager(
     initialCustomizationOrder,
     chartCustomizationConfigMap,

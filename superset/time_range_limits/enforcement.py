@@ -1964,6 +1964,27 @@ def _time_filters_in_scope(dashboard: Dashboard, slice_id: int) -> list[dict[str
     ]
 
 
+def chart_ids_in_filter_scope(
+    dashboard: Dashboard, native_filter: dict[str, Any]
+) -> set[int]:
+    """
+    The charts of ``dashboard`` in scope of ``native_filter``, by the rule
+    ``_time_filters_in_scope`` applies to each chart. Empty when the layout
+    can't be read.
+    """
+    try:
+        position = json.loads(dashboard.position_json or "{}")
+    except (TypeError, ValueError, RecursionError):
+        return set()
+    if not isinstance(position, dict) or (walk := _layout_walk(position)) is None:
+        return set()
+    return {
+        slc.id
+        for slc in dashboard.slices
+        if _in_scope(native_filter, walk[1].get(slc.id, ["ROOT_ID", "GRID_ID"]), slc.id)
+    }
+
+
 def time_filter_ids_in_scope(dashboard: Dashboard, slice_id: int) -> set[str]:
     """The ids of the time native filters of ``dashboard`` in scope of chart
     ``slice_id``."""
