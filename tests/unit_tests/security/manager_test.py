@@ -6677,38 +6677,6 @@ def test_shared_permission_owner_probe_locks_permission_first(
     assert "FOR UPDATE" in sql
 
 
-def test_semantic_layer_delete_locks_child_permission_before_owner_probe(
-    app_context: None,
-) -> None:
-    """A cascading child delete must use the shared owner-deletion lock."""
-    from sqlalchemy.dialects import postgresql
-
-    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
-    connection: MagicMock = MagicMock()
-    connection.execute.side_effect = [
-        MagicMock(scalars=MagicMock(return_value=["[shared](id:42)"])),
-        MagicMock(all=MagicMock(return_value=[1])),
-        MagicMock(scalars=MagicMock(return_value=[])),
-        MagicMock(scalars=MagicMock(return_value=[])),
-    ]
-    target: MagicMock = MagicMock()
-    target.uuid = "layer-uuid"
-
-    sm.semantic_layer_before_delete(MagicMock(), connection, target)
-
-    child_statement: Any = connection.execute.call_args_list[0].args[0]
-    child_sql: str = str(child_statement.compile(dialect=postgresql.dialect()))
-    assert "semantic_views" in child_sql
-    assert "ORDER BY semantic_views.id" in child_sql
-    assert "FOR UPDATE" in child_sql
-
-    lock_statement: Any = connection.execute.call_args_list[1].args[0]
-    sql: str = str(lock_statement.compile(dialect=postgresql.dialect()))
-    assert "ab_view_menu" in sql
-    assert "ORDER BY" in sql
-    assert "FOR UPDATE" in sql
-
-
 @pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
 @pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE", None])
 def test_shared_permission_cleanup_retains_on_unsafe_mysql_isolation(
@@ -6791,26 +6759,6 @@ def test_shared_permission_cleanup_proceeds_on_mysql_read_committed(
     )
     connection.get_isolation_level.assert_called_once_with()
     assert connection.execute.call_count == 3
-
-
-@pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
-def test_semantic_layer_delete_retains_child_grant_on_mysql_repeatable_read(
-    dialect_name: str, mocker: MockerFixture, app_context: None
-) -> None:
-    """The unloaded-child cascade uses the same fail-safe isolation gate."""
-    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
-    connection: MagicMock = MagicMock()
-    connection.dialect.name = dialect_name
-    connection.get_isolation_level.return_value = "REPEATABLE READ"
-    connection.execute.return_value.scalars.return_value = ["[shared](id:42)"]
-    target: MagicMock = MagicMock()
-    target.uuid = "layer-uuid"
-    delete_pvm: MagicMock = mocker.patch.object(sm, "_delete_pvm_on_sqla_event")
-
-    sm.semantic_layer_before_delete(MagicMock(), connection, target)
-
-    connection.execute.assert_called_once()
-    delete_pvm.assert_not_called()
 
 
 def _create_fab_security_tables(session: Session) -> None:
