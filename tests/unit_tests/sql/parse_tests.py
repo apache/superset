@@ -7409,6 +7409,77 @@ def test_check_functions_present(sql: str, engine: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    "sql, engine, functions, expected",
+    [
+        ("SELECT * FROM table", "postgresql", {"version"}, set()),
+        ("SELECT VERSION()", "postgresql", {"version"}, {"version"}),
+        (
+            "SELECT version(), query_to_xml()",
+            "postgresql",
+            {"version", "query_to_xml", "pg_sleep"},
+            {"version", "query_to_xml"},
+        ),
+        ("SELECT @@version", "mysql", {"version"}, {"version"}),
+        (
+            "SELECT @@global.version, @@hostname",
+            "mysql",
+            {"VERSION", "hostname"},
+            {"VERSION", "hostname"},
+        ),
+        (
+            "SELECT lo_export(12345, '/tmp/x')",
+            "postgresql",
+            {"lo_export"},
+            {"lo_export"},
+        ),
+        ("SELECT skilllevel FROM skills", "mysql", {"kill"}, set()),
+    ],
+)
+def test_sql_statement_get_disallowed_functions(
+    sql: str, engine: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    `SQLStatement.get_disallowed_functions` should return the denylist entries
+    invoked in the statement, in their original denylist form, including names
+    introduced by `exp.SessionParameter` nodes (eg. MySQL `@@version`), and
+    should not match identifiers that merely contain a denylisted name.
+    """
+    assert SQLStatement(sql, engine).get_disallowed_functions(functions) == expected
+
+
+def test_sql_script_get_disallowed_functions_aggregates_statements() -> None:
+    """
+    `SQLScript.get_disallowed_functions` should union the matches across every
+    statement in the script, not just the first one.
+    """
+    sql = "SELECT version(); SELECT query_to_xml(); SELECT 1"
+    functions = {"version", "query_to_xml", "pg_sleep"}
+    assert SQLScript(sql, "postgresql").get_disallowed_functions(functions) == {
+        "version",
+        "query_to_xml",
+    }
+
+
+def test_sql_script_get_disallowed_functions_empty_script() -> None:
+    """
+    A script with no function calls should return an empty set, not raise.
+    """
+    assert (
+        SQLScript("SELECT 1", "postgresql").get_disallowed_functions({"version"})
+        == set()
+    )
+
+
+def test_kusto_kql_get_disallowed_functions_returns_empty_set() -> None:
+    """
+    Kusto KQL doesn't support function detection; `get_disallowed_functions`
+    should degrade gracefully to an empty set rather than raising.
+    """
+    statement = SQLScript("Table | limit 10", "kustokql").statements[0]
+    assert statement.get_disallowed_functions({"version"}) == set()
+
+
+@pytest.mark.parametrize(
     "sql, engine, expected",
     [
         ("SELECT * FROM my_table", "postgresql", False),

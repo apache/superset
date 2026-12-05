@@ -510,6 +510,101 @@ def test_check_disallowed_functions_traverses_script_once(
     get_disallowed_functions.assert_called_once_with(disallowed)
 
 
+def test_execute_disallowed_function_not_matched_in_identifiers(
+    mocker: MockerFixture, database: Database, app_context: None
+) -> None:
+    """Identifiers containing disallowed function names should not be blocked."""
+    mock_query_execution(
+        mocker,
+        database,
+        return_data=[(1, "Alice", "Alice Full", 5)],
+        column_names=["id", "name", "fullname", "skilllevel"],
+    )
+    mocker.patch.object(database.db_engine_spec, "engine", "mysql")
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "DISALLOWED_SQL_FUNCTIONS": {"mysql": {"kill"}},
+            "QUERY_LOGGER": None,
+        },
+    )
+
+    sql = (
+        "SELECT r.id, r.name, r.fullname, s.skilllevel "
+        "FROM ppb_db.PPB_OMD_SKILLS s "
+        "JOIN ppb_db.PPB_OMD_RESOURCES r ON s.resource_id = r.id "
+        "WHERE s.SkillName = 'ELIS'"
+    )
+    result = database.execute(sql)
+
+    assert result.status == QueryStatus.SUCCESS
+
+
+def test_execute_disallowed_mysql_kill_function(
+    mocker: MockerFixture, database: Database, app_context: None
+) -> None:
+    """Actual disallowed function calls should still be blocked."""
+    mocker.patch.object(database.db_engine_spec, "engine", "mysql")
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+            "DISALLOWED_SQL_FUNCTIONS": {"mysql": {"kill"}},
+        },
+    )
+
+    result = database.execute("SELECT KILL(123)")
+
+    assert result.status == QueryStatus.FAILED
+    assert result.error_message == "Disallowed SQL functions: kill"
+
+
+@pytest.mark.parametrize(
+    "disallowed",
+    [
+        # Disallowed name used as an identifier, not called as a function
+        {"mysql": {"kill"}},
+        # No denylist configured for this engine
+        {"postgresql": {"version"}},
+    ],
+)
+def test_execute_unparseable_sql_without_disallowed_call_is_parse_error(
+    mocker: MockerFixture,
+    database: Database,
+    app_context: None,
+    disallowed: dict[str, set[str]],
+) -> None:
+    """
+    SQL that fails to parse is still rejected, but only reported as a
+    disallowed-function error when a denylisted function is actually called.
+    """
+    mocker.patch.object(database.db_engine_spec, "engine", "mysql")
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+            "DISALLOWED_SQL_FUNCTIONS": disallowed,
+        },
+    )
+    get_raw_conn = mocker.patch.object(database, "get_raw_connection")
+
+    result = database.execute("SELECT kill FROM jobs WHERE")
+
+    assert result.status == QueryStatus.FAILED
+    assert result.error_message is not None
+    assert "Disallowed SQL functions" not in result.error_message
+    get_raw_conn.assert_not_called()
+
+
 def test_execute_disallowed_tables(
     mocker: MockerFixture, database: Database, app_context: None
 ) -> None:
