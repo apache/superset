@@ -3290,6 +3290,10 @@ msgstr ""
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr ""
 
+#, python-format
+msgid "Cannot sort by metric %(metric)s because it is not among the chart's metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
+
 msgid "Canvas"
 msgstr ""
 
