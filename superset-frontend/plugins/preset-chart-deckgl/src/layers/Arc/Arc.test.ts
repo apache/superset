@@ -80,3 +80,23 @@ test('uses the configured source and target colors when both are present', () =>
     (layer.props.getTargetColor as unknown as ColorAccessor)(sampleDatum),
   ).toEqual([40, 50, 60, 255]);
 });
+
+test('uses the fixed stroke width without a width metric', () => {
+  const layer = getLayer({ ...baseArgs, formData: { stroke_width: 4 } as any });
+  expect(layer.props.getWidth).toBe(4);
+});
+
+test('scales arc widths by the width metric up to the stroke width', () => {
+  const features = [
+    { sourcePosition: [0, 0], targetPosition: [1, 1], width: 10 },
+    { sourcePosition: [0, 0], targetPosition: [2, 2], width: 20 },
+    { sourcePosition: [0, 0], targetPosition: [3, 3], width: 30 },
+  ];
+  const layer = getLayer({
+    ...baseArgs,
+    payload: { data: { features } },
+    formData: { width_metric: 'count', stroke_width: 9 } as any,
+  });
+  const getWidth = layer.props.getWidth as unknown as (d: unknown) => number;
+  expect(features.map(getWidth)).toEqual([1, 5, 9]);
+});

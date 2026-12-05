@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps } from '@superset-ui/core';
+import { ChartProps, getMetricLabel } from '@superset-ui/core';
 import { processSpatialData, DataRecord } from '../spatialUtils';
 import {
   createBaseTransformResult,
@@ -30,6 +30,7 @@ interface ArcPoint {
   sourcePosition: [number, number];
   targetPosition: [number, number];
   cat_color?: string;
+  width?: number;
   __timestamp?: number;
   extraProps?: Record<string, unknown>;
   [key: string]: unknown;
@@ -40,6 +41,7 @@ function processArcData(
   startSpatial: DeckArcFormData['start_spatial'],
   endSpatial: DeckArcFormData['end_spatial'],
   dimension?: string,
+  widthMetricLabel?: string,
 ): ArcPoint[] {
   if (!startSpatial || !endSpatial || !records.length) {
     return [];
@@ -82,6 +84,14 @@ function processArcData(
             ? String(record[dimension])
             : NULL_CATEGORY_KEY;
       }
+      if (widthMetricLabel) {
+        const raw = record[widthMetricLabel];
+        // NULL metric values leave the arc at the minimum width.
+        const width = raw == null || raw === '' ? NaN : Number(raw);
+        if (Number.isFinite(width)) {
+          arcPoint.width = width;
+        }
+      }
       return arcPoint;
     })
     .filter((point): point is ArcPoint => point !== null);
@@ -89,7 +99,8 @@ function processArcData(
 
 export default function transformProps(chartProps: ChartProps) {
   const { rawFormData: formData } = chartProps;
-  const { start_spatial, end_spatial, dimension } = formData as DeckArcFormData;
+  const { start_spatial, end_spatial, dimension, width_metric } =
+    formData as DeckArcFormData;
 
   const records = getRecordsFromQuery(chartProps.queriesData);
   const features = processArcData(
@@ -97,6 +108,7 @@ export default function transformProps(chartProps: ChartProps) {
     start_spatial,
     end_spatial,
     dimension,
+    width_metric ? getMetricLabel(width_metric) : undefined,
   );
 
   return createBaseTransformResult(chartProps, features);
