@@ -38,6 +38,7 @@ from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2TokenRefreshError,
 )
 from superset.superset_typing import OAuth2ClientConfig, OAuth2State
@@ -240,13 +241,13 @@ def _refresh_oauth2_token_locked(  # noqa: C901
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.
         except Exception as ex:  # pylint: disable=broad-except
-            logger.warning(
+            logger.error(
                 "OAuth2 token refresh failed: database_id=%s engine=%s error_type=%s",
                 database_id,
                 db_engine_spec.engine,
                 type(ex).__name__,
             )
-            raise OAuth2Error("Token refresh failed") from None
+            raise OAuth2ProviderUnreachableError("Token refresh failed") from None
 
         # store new access token; note that the refresh token might be revoked, in which
         # case there would be no access token in the response
