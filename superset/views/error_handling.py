@@ -200,7 +200,7 @@ def handle_metadata_db_error(
             from superset import db
 
             logger.warning("Metadata database schema error", exc_info=True)
-            db.session.rollback()
+            db.session.rollback()  # pylint: disable=consider-using-transaction
             return self.response_500(message="Fatal error")
 
     return functools.update_wrapper(wraps, f)
