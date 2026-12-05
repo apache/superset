@@ -86,6 +86,7 @@ from superset.utils.core import (
     get_user_id,
 )
 from superset.utils.decorators import logs_context
+from superset.utils.download_reason import check_download_reason
 from superset.utils.error_sanitization import (
     redact_sensitive_query_fields,
     sanitize_error_message,
@@ -179,6 +180,14 @@ class ChartDataRestApi(ChartRestApi):
               reported in the dashboard_filters response metadata.
             schema:
               type: integer
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           responses:
             200:
               description: Query result
@@ -228,6 +237,8 @@ class ChartDataRestApi(ChartRestApi):
             "format", ChartDataResultFormat.JSON
         )
         json_body["result_type"] = request.args.get("type", ChartDataResultType.FULL)
+        if json_body["result_format"] in ChartDataResultFormat.table_like():
+            check_download_reason()  # 400 via the SupersetErrorException handler
         json_body["force"] = request.args.get("force")
 
         if chart.datasource_type == "semantic_view":
@@ -345,6 +356,15 @@ class ChartDataRestApi(ChartRestApi):
           description: >-
             Takes a query context constructed in the client and returns payload data
             response for the given query.
+          parameters:
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             description: >-
               A query context consists of a datasource from which to fetch data
@@ -377,14 +397,19 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/500'
         """
         json_body = None
+        is_download = False
         if request.is_json:
             json_body = request.json
         elif request.form.get("form_data"):
-            # CSV export submits regular form data
+            # File exports (CSV, XLSX, JSON) submit regular form data
+            is_download = True
             with contextlib.suppress(TypeError, json.JSONDecodeError):
                 json_body = json.loads(request.form["form_data"])
         if json_body is None:
             return self.response_400(message=_("Request is not JSON"))
+
+        if json_body.get("result_format") in ChartDataResultFormat.table_like():
+            check_download_reason()  # 400 via the SupersetErrorException handler
 
         filename, expected_rows = self._extract_export_params_from_request()
         try:
@@ -392,6 +417,7 @@ class ChartDataRestApi(ChartRestApi):
                 query_context = self._create_query_context_from_form(
                     json_body, expected_rows=expected_rows
                 )
+            query_context.is_download = is_download
             command = ChartDataCommand(query_context)
             with timed("chart_data.query_context.validate"):
                 command.validate()

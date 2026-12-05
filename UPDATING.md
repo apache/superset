@@ -24,6 +24,65 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
+- With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
+  archives it, like a dataset: it is hidden everywhere, listed in Recently
+  Archived as a "Semantic view", and can be restored by an admin or its
+  creator, or deleted permanently there or by the retention task. Charts,
+  dashboards and filters that use an archived view show an error until it is
+  restored; a purge keeps those charts and detaches them. An active alert or
+  report on the view still blocks the archive and the purge. Exports keep the
+  reference to an archived view. A migration adds `semantic_views.deleted_at`.
+  Downgrading it, rolling back the release, or turning `SOFT_DELETE` off makes
+  archived views queryable again for everyone who holds their access
+  permission; independent of the flag, the Datasets list keeps hiding them. A
+  semantic layer whose only views are archived cannot be deleted until they are
+  deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
+- With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
+  contains semantic views is refused with HTTP 422; previously the delete also
+  permanently deleted every view in the layer. Delete the views first, as for
+  a database with datasets. A migration makes the foreign key from
+  `semantic_views` to `semantic_layers` restrictive (it was
+  `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
+  restores the cascade. The dependent-asset check (HTTP 409) now applies only
+  when deleting semantic views.
+
+- The BigQuery fetch memory cap (`BQ_FETCH_MAX_MB`) no longer applies to chart
+  CSV/XLSX/JSON exports or SQL Lab CSV exports of queries safe to re-execute:
+  these return every row up to the row limit, as before the cap was added.
+  On-screen chart and SQL Lab results keep the cap. SQL Lab reports a result cut by the cap with the new
+  `MEMORY` limiting factor instead of `NOT_LIMITED`; before downgrading to a
+  version without it, run
+  `UPDATE query SET limiting_factor = 'NOT_LIMITED' WHERE limiting_factor = 'MEMORY'`
+  so older code can load those queries. Set `BQ_FETCH_MAX_MB = None` (or `0`) to
+  turn the cap off. The fetch budget is part of BigQuery chart, SQL executor,
+  and column-values cache keys, so existing entries miss once after upgrading
+  and exports re-run queries rather than reuse pre-upgrade cached results.
+  SQL Lab CSV exports use only stored rows for scripts with detected data/schema
+  mutations or opaque control-flow bodies on **any engine**, even when the block
+  is read-only (for example, SQL Server `BEGIN SELECT 1 END; SELECT 2` or
+  `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH`). An unparsed body can hide
+  writes. BigQuery additionally requires stored rows for **every** statement
+  that cannot be fully parsed, including `IF ... ELSE ... END IF` and
+  `BEGIN ... END` blocks. These stored rows may remain memory-capped. Streaming
+  downloads fall back to buffered export for these scripts; if no results
+  backend, result key, or unexpired stored result is available, export returns
+  HTTP 400 with an explanation and asks for a standalone read-only query.
+  Eligible read-only queries re-run when stored results are unavailable (or
+  memory-capped). On non-BigQuery engines this includes metadata commands such
+  as MySQL `SHOW TABLES`, PostgreSQL `SHOW server_version`, and Kusto KQL reads:
+  lacking a full AST alone does not prevent their export re-execution, but
+  detected mutations and opaque control-flow bodies do. SQL that raises a parse
+  error still fails in the normal query-execution path before connecting.
+
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row
   limit, as unpaged charts do, instead of over the current page. Such charts
@@ -222,6 +281,13 @@ assists people when migrating to a new version.
   on a deployment served under a prefix it does not carry that prefix.
   `navigation.getApplicationRoot()` reports the prefix for callers that need
   it, such as a `fetch` built by hand.
+
+- The `lean` Docker image, and the `py311`/`py312` variants built from the same
+  stage, no longer ship the `libpq-dev`, `libsasl2-dev` and `libldap2-dev`
+  header packages; only the runtime libraries remain. Images built on top of
+  them that compile native drivers (for example `python-ldap`, or `psycopg2`
+  from source) must install the headers they need themselves, for instance with
+  `apt-get install`.
 
 - Semantic-view user exclusions (`!=`, non-empty `NOT IN` without NULL, `NOT LIKE`, and `NOT ILIKE`) reach providers as an OR group with `IS_NULL`; upgrade leaf-only adapters before deploying the host, even if they accepted those operators before. See the [provider filter contract](docs/developer_docs/extensions/extension-points/semantic-layers.md#filter-expressions).
 
@@ -768,6 +834,15 @@ assists people when migrating to a new version.
   or rotate the workspace namespace to avoid reusing generations from the backup.
   See the [cache invalidation contract](docs/developer_docs/semantic-layer-cache-clear.md).
 
+- `GET /api/v1/datasource/` now applies the `editors` (`rel_m_m`), `changed_by`
+  (`rel_o_m`) and certification (`id` with `dataset_is_certified`) filters that the
+  Datasets page sends, and answers HTTP 400, as `GET /api/v1/dataset/` does, for a
+  filter column it cannot apply and for an operator or value it does not apply
+  (`table_name` with `ct`, `schema` with `eq`, `sql` with
+  `dataset_is_null_or_empty`, `database` with `rel_o_m`, `source_type` and
+  `semantic_layer_uuid` with `eq`), instead of ignoring the filter. API callers that
+  send other columns or operators to this endpoint must stop sending them.
+
 - Malformed explicit `time_range` values are rejected with a validation error
   (HTTP 400 on chart-data requests) instead of silently producing an upper-bound-only
   scan. Update saved charts, dashboard filters, imports, and API callers to use
@@ -861,6 +936,21 @@ reattached to a reachable container by layout repair.
   owner and role changes. Update the dashboard in its external source of truth
   instead; the response sets `managed_externally: true`. Read-only tools and
   certification inspection are unaffected.
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL sequence functions `setval`
+  and `nextval`, and the ClickHouse table functions that read outside the
+  configured database (`remote`, `remoteSecure`, `s3`, `s3Cluster`, `gcs`,
+  `oss`, `urlCluster`, `file`, `fileCluster`, `hdfs`, `hdfsCluster`, `mysql`,
+  `postgresql`, `mongodb`, `jdbc`, `odbc`). `DISALLOWED_SQL_TABLES` adds
+  `mysql.global_priv`. The `mysql` entries of both dicts also apply to MariaDB
+  through a new `mariadb` key, and the `clickhouse` functions apply to the
+  clickhouse-connect driver through a new `clickhousedb` key. clickhouse-connect
+  had no defaults before, so saved charts and virtual datasets on it that call
+  functions such as `currentDatabase()`, `version()` or `s3()` start failing.
+  Queries that use these are refused in SQL Lab and Charts. To keep them,
+  override the lists in `superset_config.py`; deployments that replace the
+  dicts wholesale should set the `mariadb` and `clickhousedb` keys explicitly.
+  The ClickHouse list is not exhaustive; restrict external reads with
+  ClickHouse's `SOURCES` grants.
 
 - `DISALLOWED_SQL_FUNCTIONS` now names the whole PostgreSQL XML family, plus the
   two full-text search functions that share its blind spot. Seven shapes were
@@ -1396,6 +1486,7 @@ on working-timeout recovery. Error-notification delivery and its database marker
 are not atomic: a send followed by a marker-write failure can result in a duplicate
 error notice. This does not authorize replay of data-bearing notifications.
 
+- [44499](https://github.com/apache/superset/pull/44499): New opt-in config setting `REQUIRE_DOWNLOAD_REASON` in `superset_config.py` (default `False`; a regular config key, not a feature flag, because it is a long-lived deployment policy). When enabled, users are asked why they are downloading data before CSV/XLSX exports (chart data, SQL Lab, dashboard Excel export) and the answer is sent as the new `download_reason` query parameter, which the event logger records in `logs.json` (Security → Action Log). With the setting on, `GET/POST /api/v1/chart/data`, `GET /api/v1/sqllab/export/<client_id>/`, `POST /api/v1/sqllab/export_streaming/` and `POST /api/v1/dashboard/<pk>/export_xlsx/` return `400` when the parameter is missing; API clients must pass it. Scheduled reports supply their own reason automatically. Nothing changes while the setting is off.
 - With `SEMANTIC_LAYERS` enabled, combined connection discovery honors `Database.can_read` and `SemanticLayer.can_read` independently. Each permitted source retains its normal row filters, including dynamic database filters for Admin. A source filter never includes rows or counts from a denied source; callers with neither read permission are denied. Feature-off database browsing is unchanged.
 - The combined datasource list (`GET /api/v1/datasource/`) accepts Dataset read without an additional Datasource read grant, regardless of `SEMANTIC_LAYERS`. With the flag enabled, SemanticView read independently permits semantic-view discovery. Existing row-level dataset/chart access remains enforced.
 - The `presto` extra requires PyHive 0.7.0 or later. PyHive 0.6.5 cannot load
