@@ -68,7 +68,7 @@ export default function useChartTimeRangeHold({
     [holdMode, formData],
   );
   const triggerQuery = chart?.triggerQuery;
-  const ownStateKey = JSON.stringify(ownState);
+  const ownStateKey = holdMode === 'off' ? '' : JSON.stringify(ownState);
 
   useEffect(() => {
     if (holdMode !== 'off' && triggerQuery) {

@@ -910,6 +910,18 @@ test('limits flag off: no endpoint call, triggerQuery passed through', () => {
   expect(rangeCalls()).toHaveLength(0);
 });
 
+test('limits flag off: the chart own state is not serialised for the hold', () => {
+  const toJSON = jest.fn(() => ({}));
+  setupHeld(
+    { dataMask: { [queryId]: { ownState: { toJSON } } } },
+    undefined,
+    false,
+  );
+
+  expect(capturedChartContainerProps.ownState).toHaveProperty('toJSON');
+  expect(toJSON).not.toHaveBeenCalled();
+});
+
 test.each([true, false])(
   'renders a missing chart with limits enabled: %s',
   flagOn => {
