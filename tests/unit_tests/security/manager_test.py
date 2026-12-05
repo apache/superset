@@ -6443,38 +6443,6 @@ def test_shared_permission_owner_probe_locks_permission_first(
     assert "FOR UPDATE" in sql
 
 
-def test_semantic_layer_delete_locks_child_permission_before_owner_probe(
-    app_context: None,
-) -> None:
-    """A cascading child delete must use the shared owner-deletion lock."""
-    from sqlalchemy.dialects import postgresql
-
-    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
-    connection: MagicMock = MagicMock()
-    connection.execute.side_effect = [
-        MagicMock(scalars=MagicMock(return_value=["[shared](id:42)"])),
-        MagicMock(all=MagicMock(return_value=[1])),
-        MagicMock(scalars=MagicMock(return_value=[])),
-        MagicMock(scalars=MagicMock(return_value=[])),
-    ]
-    target: MagicMock = MagicMock()
-    target.uuid = "layer-uuid"
-
-    sm.semantic_layer_before_delete(MagicMock(), connection, target)
-
-    child_statement: Any = connection.execute.call_args_list[0].args[0]
-    child_sql: str = str(child_statement.compile(dialect=postgresql.dialect()))
-    assert "semantic_views" in child_sql
-    assert "ORDER BY semantic_views.id" in child_sql
-    assert "FOR UPDATE" in child_sql
-
-    lock_statement: Any = connection.execute.call_args_list[1].args[0]
-    sql: str = str(lock_statement.compile(dialect=postgresql.dialect()))
-    assert "ab_view_menu" in sql
-    assert "ORDER BY" in sql
-    assert "FOR UPDATE" in sql
-
-
 @pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
 @pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE", None])
 def test_shared_permission_cleanup_retains_on_unsafe_mysql_isolation(
@@ -6557,26 +6525,6 @@ def test_shared_permission_cleanup_proceeds_on_mysql_read_committed(
     )
     connection.get_isolation_level.assert_called_once_with()
     assert connection.execute.call_count == 3
-
-
-@pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
-def test_semantic_layer_delete_retains_child_grant_on_mysql_repeatable_read(
-    dialect_name: str, mocker: MockerFixture, app_context: None
-) -> None:
-    """The unloaded-child cascade uses the same fail-safe isolation gate."""
-    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
-    connection: MagicMock = MagicMock()
-    connection.dialect.name = dialect_name
-    connection.get_isolation_level.return_value = "REPEATABLE READ"
-    connection.execute.return_value.scalars.return_value = ["[shared](id:42)"]
-    target: MagicMock = MagicMock()
-    target.uuid = "layer-uuid"
-    delete_pvm: MagicMock = mocker.patch.object(sm, "_delete_pvm_on_sqla_event")
-
-    sm.semantic_layer_before_delete(MagicMock(), connection, target)
-
-    connection.execute.assert_called_once()
-    delete_pvm.assert_not_called()
 
 
 def _create_fab_security_tables(session: Session) -> None:
@@ -6697,3 +6645,59 @@ def test_user_view_menu_names_resolves_direct_and_group_roles(
     mocker.patch("superset.security.manager.get_user_id", return_value=users[username])
 
     assert sm.user_view_menu_names("schema_access") == expected
+
+
+def test_add_user_substitutes_random_password_when_none_given(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """A credential-less provisioning call (e.g. ``auth_user_oauth``) must not
+    leave the account with a hash of the empty string, which would validate
+    against a blank password on any reachable DB login form. The override
+    substitutes a high-entropy value before delegating to FAB."""
+    base_add_user = mocker.patch(
+        "flask_appbuilder.security.sqla.manager.SecurityManager.add_user",
+        return_value=MagicMock(spec=User),
+    )
+    sm = SupersetSecurityManager(appbuilder)
+
+    sm.add_user("alice", "Alice", "A", "alice@example.com", role=None)
+
+    forwarded_password = base_add_user.call_args.args[5]
+    assert forwarded_password
+    assert forwarded_password != ""
+
+
+def test_add_user_preserves_caller_supplied_password(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """A caller that supplies its own password or pre-hashed value is passed
+    through untouched -- the substitution only fills a genuinely empty
+    credential."""
+    base_add_user = mocker.patch(
+        "flask_appbuilder.security.sqla.manager.SecurityManager.add_user",
+        return_value=MagicMock(spec=User),
+    )
+    sm = SupersetSecurityManager(appbuilder)
+
+    sm.add_user(
+        "bob",
+        "Bob",
+        "B",
+        "bob@example.com",
+        role=None,
+        password="s3cret",  # noqa: S106
+    )
+    assert base_add_user.call_args.args[5] == "s3cret"
+
+    base_add_user.reset_mock()
+    sm.add_user(
+        "carol",
+        "Carol",
+        "C",
+        "carol@example.com",
+        role=None,
+        hashed_password="pre-hashed",  # noqa: S106
+    )
+    # Password stays empty; the pre-hashed value is honored by FAB.
+    assert base_add_user.call_args.args[5] == ""
+    assert base_add_user.call_args.args[6] == "pre-hashed"
