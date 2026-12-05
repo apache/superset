@@ -306,7 +306,7 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
             df = self._content.embedded_data
             # pylint: disable=no-member
             html_table = nh3.clean(
-                df.to_html(na_rep="", index=True, escape=True),
+                df.to_html(na_rep="", index=True, escape=True, float_format=str),
                 # pandas will escape the HTML in cells already, so passing
                 # more allowed tags here will not work
                 tags=TABLE_TAGS,
