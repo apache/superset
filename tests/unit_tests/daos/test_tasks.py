@@ -727,6 +727,64 @@ def test_get_statuses_changed_since_tolerates_non_dict_properties(
     }
 
 
+def test_get_statuses_changed_since_retries_transient_deque_mutation(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A transient "deque mutated during iteration" RuntimeError is retried once
+    and the real rows are returned."""
+    from sqlalchemy.orm import Query
+
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    boundary = datetime(2026, 8, 26, 12, 0, 0)
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="deque-retry-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    task.changed_on = boundary
+    session_with_task.flush()
+
+    real_all = Query.all
+    calls = {"n": 0}
+
+    def flaky_all(self: Query) -> list[object]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("deque mutated during iteration")
+        return real_all(self)
+
+    mocker.patch.object(Query, "all", flaky_all)
+
+    statuses, _ = TaskDAO.get_statuses_changed_since(boundary)
+
+    assert calls["n"] == 2
+    assert str(TASK_UUID) in statuses
+
+
+def test_get_statuses_changed_since_does_not_retry_unrelated_runtime_error(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Unrelated RuntimeErrors propagate after a single attempt."""
+    from sqlalchemy.orm import Query
+
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    all_mock = mocker.patch.object(Query, "all", side_effect=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        TaskDAO.get_statuses_changed_since(datetime(2026, 8, 26, 12, 0, 0))
+
+    assert all_mock.call_count == 1
+
+
 def test_get_statuses_changed_since_cursor_advances_when_nothing_changed(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
