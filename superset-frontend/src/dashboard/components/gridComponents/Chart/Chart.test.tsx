@@ -276,6 +276,7 @@ test('shows the localized name when the panel is not overridden', () => {
     },
   );
   expect(getByText('Ventes')).toBeInTheDocument();
+  expect(capturedChartContainerProps.sliceName).toBe('Ventes');
 });
 
 test('keeps a panel title override instead of the localized name', () => {
@@ -298,6 +299,7 @@ test('keeps a panel title override instead of the localized name', () => {
   );
   expect(getByText('Q2 Sales')).toBeInTheDocument();
   expect(queryByText('Ventes')).not.toBeInTheDocument();
+  expect(capturedChartContainerProps.sliceName).toBe('Q2 Sales');
 });
 
 test('should render a ChartContainer', () => {
