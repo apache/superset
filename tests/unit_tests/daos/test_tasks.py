@@ -354,7 +354,7 @@ def _move_status_after_lookup(
 
     original_find = TaskDAO.find_one_or_none
 
-    def find_then_worker_update(*args, **kwargs):  # type: ignore[no-untyped-def]
+    def find_then_worker_update(*args, **kwargs):
         found = original_find(*args, **kwargs)
         assert TaskDAO.conditional_status_update(
             task_uuid=TASK_UUID,
