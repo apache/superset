@@ -35,6 +35,7 @@ from flask.testing import FlaskClient
 from pytest_mock import MockerFixture
 from sqlalchemy import inspect, select
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from superset_core.semantic_layers.context import ExecutionMethod
 from superset_core.semantic_layers.errors import SemanticResultCompletenessReason
@@ -635,7 +636,7 @@ def test_semantic_view_get_extra_cache_keys(
     view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
     query: QueryObject = QueryObject(
         columns=["category"],
-        filters=[{"col": "category", "op": "IN", "val": ["a", "<NULL>"]}],
+        filters=[{"col": "category", "op": "NOT IN", "val": ["a"]}],
     )
     with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
         composed_key: str = query.cache_key(
@@ -643,10 +644,13 @@ def test_semantic_view_get_extra_cache_keys(
         )
         expected: list[Hashable] = [
             view.metadata_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
         ]
         if version is not None:
             expected.append(("semantic-result-version", "fixture", version))
+        assert composed_key != query.cache_key(
+            extra_cache_keys=[expected[0], "semantic-null-filters-v1", *expected[2:]]
+        )
         assert view.get_extra_cache_keys({}) == expected
         assert composed_key != query.cache_key(extra_cache_keys=expected[1:])
         assert composed_key != query.cache_key(
@@ -658,12 +662,51 @@ def test_semantic_view_get_extra_cache_keys(
                 extra_cache_keys=[("semantic-result-version", "fixture", version)]
             )
             assert composed_key != query.cache_key(
-                extra_cache_keys=["semantic-null-filters-v1"]
+                extra_cache_keys=["semantic-null-filters-v2"]
             )
         assert composed_key == query.cache_key(
             extra_cache_keys=view.get_extra_cache_keys({})
         )
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "marked"),
+    [
+        ({}, True),
+        ({"series_limit_metric": None}, True),
+        ({"series_limit_metric": "total_sales"}, False),
+        ({"series_limit": 0}, False),
+        ({"series_columns": []}, False),
+        ({"columns": []}, False),
+        ({"metrics": []}, False),
+    ],
+)
+def test_semantic_view_cache_keys_mark_default_series_rank(
+    overrides: dict[str, Any], marked: bool, explicit_model_namespace: None
+) -> None:
+    """
+    A series limit without a Sort by metric now ranks by the first metric, so its
+    chart-data cache entries must not be shared with results ranked by name.
+    """
+    from superset.superset_typing import QueryObjectDict
+
+    query_obj: dict[str, Any] = {
+        "metrics": ["total_sales"],
+        "columns": ["category"],
+        "series_columns": ["category"],
+        "series_limit": 5,
+        **overrides,
+    }
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = None
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        keys: list[Hashable] = view.get_extra_cache_keys(
+            cast(QueryObjectDict, query_obj)
+        )
+
+    assert ("semantic-series-rank-first-metric-v1" in keys) is marked
 
 
 def test_semantic_view_perm() -> None:
@@ -969,13 +1012,15 @@ def test_semantic_view_abc_preferred_temporal_dimension_is_optional() -> None:
         ("metric_time", "metric_time"),
         (None, None),
         ("missing_time", None),
+        ("", None),
+        (42, None),
         ("entity_name", None),
     ],
 )
 def test_semantic_view_data_honors_exposed_temporal_preference(
     mock_implementation: MagicMock,
     semantic_view: SemanticView,
-    preferred: str | None,
+    preferred: object,
     expected: str | None,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1045,7 +1090,7 @@ def test_semantic_view_data_features_empty(
     """A view with no declared features serializes an empty feature list."""
     mock_implementation.features = frozenset()
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
     assert data["semantic_view_features"] == []
 
@@ -1062,10 +1107,9 @@ def test_semantic_view_data_features_declared(
         }
     )
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
     assert data["semantic_view_features"] == [
-        "ADHOC_COLUMN_EXPRESSIONS",
         "GROUP_LIMIT",
     ]
     # Declaring features must not change the expression-less dimension
@@ -1077,34 +1121,28 @@ def test_semantic_view_data_features_tolerates_raw_string(
     mock_implementation: MagicMock,
     semantic_view: SemanticView,
 ) -> None:
-    """A provider may hand back a raw string instead of a SemanticViewFeature
-    member; the payload degrades to the string value rather than 500-ing
-    Explore for that datasource (new providers stay safe by default)."""
+    """Raw strings are ignored, while valid enum grants survive."""
     mock_implementation.features = frozenset(
         {SemanticViewFeature.GROUP_LIMIT, "CUSTOM_PROVIDER_FEATURE"}
     )
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
     assert data["semantic_view_features"] == [
-        "CUSTOM_PROVIDER_FEATURE",
         "GROUP_LIMIT",
     ]
 
 
-def test_semantic_view_data_features_coerces_non_string_member(
+def test_semantic_view_data_features_ignores_non_string_member(
     mock_implementation: MagicMock,
     semantic_view: SemanticView,
 ) -> None:
-    """A feature that is neither a SemanticViewFeature nor a string is coerced
-    to its string form (the ``str(value)`` fallback in ``_feature_value``),
-    keeping ``sorted`` from raising on a mixed-type comparison rather than
-    500-ing Explore."""
+    """Non-enum values are ignored instead of serialized into capabilities."""
     mock_implementation.features = frozenset({SemanticViewFeature.GROUP_LIMIT, 7})
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
-    assert data["semantic_view_features"] == ["7", "GROUP_LIMIT"]
+    assert data["semantic_view_features"] == ["GROUP_LIMIT"]
 
 
 @pytest.fixture
@@ -1374,6 +1412,50 @@ def test_semantic_view_get_query_result_wraps_post_processing_type_error(
         view.get_query_result(query_object)
 
 
+def test_semantic_view_get_query_result_leaves_a_custom_operation_fault_unwrapped(
+    mock_implementation: MagicMock,
+) -> None:
+    """
+    A fault inside a custom operation must not be reported as a bad request.
+
+    An operation registered through ``EXTRA_PANDAS_POSTPROCESSING_OPS`` is the
+    operator's own code. ``exec_post_processing`` leaves its exceptions alone,
+    and this path must not convert them either, or a bug in that operation
+    answers 400 and tells the caller their request was malformed.
+    """
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.exceptions import QueryObjectValidationError
+
+    def _raise_type_error(df: pd.DataFrame, **options: Any) -> pd.DataFrame:
+        raise TypeError("a fault inside the operator's own code")
+
+    view = SemanticView()
+    mock_result = MagicMock()
+    mock_result.df = pd.DataFrame({"metric": [1.0, 2.0]})
+
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": "_raise_type_error"}],
+    )
+
+    with (
+        patch(
+            "superset.semantic_layers.models.get_results",
+            return_value=mock_result,
+        ),
+        patch.dict(
+            "superset.common.query_object.current_app.config",
+            {"EXTRA_PANDAS_POSTPROCESSING_OPS": [_raise_type_error]},
+        ),
+        pytest.raises(TypeError, match="operator's own code") as excinfo,
+    ):
+        view.get_query_result(query_object)
+
+    assert not isinstance(excinfo.value, QueryObjectValidationError)
+
+
 def test_semantic_view_get_query_result_skips_post_processing_on_empty_df(
     mock_implementation: MagicMock,
 ) -> None:
@@ -1583,10 +1665,10 @@ def test_semantic_layer_loads_all_semantic_views(session: Session) -> None:
 
 
 @pytest.mark.parametrize("load_before_delete", [True, False])
-def test_semantic_layer_delete_removes_multiple_views(
+def test_semantic_layer_delete_keeps_its_views(
     session: Session, load_before_delete: bool
 ) -> None:
-    """Loaded and unloaded relationships delete all persisted child rows."""
+    """The database refuses a layer delete, loaded views or not, and keeps them."""
     engine: Engine = cast(Engine, session.get_bind())
     connection: Connection
     with engine.connect() as connection:
@@ -1600,16 +1682,18 @@ def test_semantic_layer_delete_removes_multiple_views(
         for name in ("Daily", "Monthly")
     ]
     session.add_all([layer, *views])
-    session.flush()
+    session.commit()
     view_ids: set[int] = {view.id for view in views}
     session.expire(layer, ["semantic_views"])
     if load_before_delete:
         assert {view.id for view in layer.semantic_views} == view_ids
 
     session.delete(layer)
-    session.flush()
+    with pytest.raises(IntegrityError):
+        session.flush()
+    session.rollback()
 
-    assert session.scalars(select(SemanticView.id)).all() == []
+    assert set(session.scalars(select(SemanticView.id)).all()) == view_ids
 
 
 def test_semantic_view_compatible_dimensions_collapse_grains(
@@ -2177,21 +2261,6 @@ def test_semantic_layer_after_delete_calls_security_manager() -> None:
 
     with patch.object(security_manager, "semantic_layer_after_delete") as mock_hook:
         SemanticLayer.after_delete(mapper, connection, target)
-
-    mock_hook.assert_called_once_with(mapper, connection, target)
-
-
-def test_semantic_layer_before_delete_calls_security_manager() -> None:
-    """Test SemanticLayer.before_delete delegates to security manager."""
-    from superset import security_manager
-
-    mapper: MagicMock = MagicMock()
-    connection: MagicMock = MagicMock()
-    target: MagicMock = MagicMock(spec=SemanticLayer)
-
-    mock_hook: MagicMock = MagicMock()
-    with patch.object(security_manager, "semantic_layer_before_delete", mock_hook):
-        SemanticLayer.before_delete(mapper, connection, target)
 
     mock_hook.assert_called_once_with(mapper, connection, target)
 
@@ -2964,7 +3033,7 @@ def test_result_generation_reads_class_without_provider_construction(
         assert view.result_cache_version == version
         expected: list[Hashable] = [
             view.metadata_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
         ]
         if version is not None:
             expected.append(("semantic-result-version", "fixture", version))
@@ -3012,132 +3081,8 @@ def test_unregistered_provider_cannot_use_guarded_result_cache() -> None:
             view.get_extra_cache_keys({})
 
 
-@pytest.mark.parametrize("children_loaded", [False, True])
-def test_layer_delete_removes_child_view_permissions(
-    session: Any, children_loaded: bool
-) -> None:
-    """Deleting a layer removes each child view's access permission.
-
-    The permission and its role grants are removed whether or not the views
-    are loaded in the session.
-
-    Unloaded views are removed by the database ``ON DELETE CASCADE``
-    (``passive_deletes=True``), so their ORM ``after_delete`` hook never runs.
-    Superset enables SQLite foreign keys on its metadata engines; enable them
-    here so the cascade behaves as it does in production.
-    """
-    from flask_appbuilder.security.sqla.models import PermissionView, Role
-    from sqlalchemy import text
-
-    from superset import security_manager
-
-    session.execute(text("PRAGMA foreign_keys=ON"))
-    SemanticLayer.metadata.create_all(session.get_bind())
-    layer: SemanticLayer = SemanticLayer(
-        uuid=uuid.uuid4(), name="Deleted Layer", type="test", configuration="{}"
-    )
-    session.add(layer)
-    session.flush()
-    # Two children exercise both loaded ORM deletion and unloaded DB cascade.
-    views: list[SemanticView] = [
-        SemanticView(name=name, semantic_layer_uuid=layer.uuid, configuration="{}")
-        for name in ("Child View", "Second Child View")
-    ]
-    session.add_all(views)
-    session.flush()
-    view_perms: list[str] = [view.perm for view in views]
-    pvms: list[PermissionView | None] = [
-        security_manager.find_permission_view_menu("datasource_access", view_perm)
-        for view_perm in view_perms
-    ]
-    assert all(pvms)
-    role: Role = Role(name="child view reader", permissions=pvms)
-    session.add(role)
-    session.commit()
-    role_id: int = role.id
-
-    if children_loaded:
-        assert layer.semantic_views
-    else:
-        session.expire(layer, ["semantic_views"])
-    session.delete(layer)
-    session.commit()
-    session.expire_all()
-
-    assert session.query(SemanticView).count() == 0
-    assert all(
-        security_manager.find_permission_view_menu("datasource_access", view_perm)
-        is None
-        for view_perm in view_perms
-    )
-    assert session.get(Role, role_id).permissions == []
-
-
-def test_layer_delete_batches_permission_ownership_queries(session: Any) -> None:
-    """The unloaded layer hook batches child permission ownership checks."""
-    from sqlalchemy import event, inspect
-
-    from superset import security_manager
-
-    SemanticLayer.metadata.create_all(session.get_bind())
-    layer: SemanticLayer = SemanticLayer(
-        uuid=uuid.uuid4(), name="Many Views", type="test", configuration="{}"
-    )
-    session.add(layer)
-    session.flush()
-    views: list[SemanticView] = [
-        SemanticView(
-            name=f"Child {number}", semantic_layer_uuid=layer.uuid, configuration="{}"
-        )
-        for number in range(30)
-    ]
-    session.add_all(views)
-    session.flush()
-    connection: Connection = session.connection()
-    selects: list[str] = []
-
-    def record_select(
-        _connection: Connection,
-        _cursor: Any,
-        statement: str,
-        _parameters: Any,
-        _context: Any,
-        _executemany: bool,
-    ) -> None:
-        """Record ownership reads during the deletion hook."""
-        if statement.lstrip().upper().startswith("SELECT"):
-            selects.append(statement)
-
-    delete_pvm: MagicMock = MagicMock()
-    event.listen(connection, "before_cursor_execute", record_select)
-    try:
-        with patch.object(security_manager, "_delete_pvm_on_sqla_event", delete_pvm):
-            security_manager.semantic_layer_before_delete(
-                inspect(SemanticLayer), connection, layer
-            )
-    finally:
-        event.remove(connection, "before_cursor_execute", record_select)
-
-    assert delete_pvm.call_count == 30
-    assert len(selects) <= 4
-    assert sum("ab_view_menu" in statement for statement in selects) == 1
-    assert all("configuration" not in statement.lower() for statement in selects)
-    assert all(
-        " IN (" not in statement.upper()
-        for statement in selects
-        if "ab_view_menu" not in statement
-    )
-    assert all("NOT IN" not in statement.upper() for statement in selects)
-
-
-@pytest.mark.parametrize("deleted", ["layer", "view"])
-def test_view_delete_keeps_permission_another_resource_owns(
-    session: Any, deleted: str
-) -> None:
-    """Deleting a view preserves permissions owned by a live resource.
-
-    This holds for both direct view deletion and layer deletion.
-    """
+def test_view_delete_keeps_permission_another_resource_owns(session: Any) -> None:
+    """Deleting a view preserves permissions owned by a live resource."""
     from flask_appbuilder.security.sqla.models import PermissionView, Role
     from sqlalchemy import text
 
@@ -3172,71 +3117,12 @@ def test_view_delete_keeps_permission_another_resource_owns(
     session.commit()
     role_id: int = role.id
 
-    session.delete(layer if deleted == "layer" else view)
+    session.delete(view)
     session.commit()
     session.expire_all()
 
     assert session.query(SemanticView).count() == 0
     assert session.get(SqlaTable, 1) is not None
-    assert security_manager.find_permission_view_menu("datasource_access", key)
-    assert [p.view_menu.name for p in session.get(Role, role_id).permissions] == [key]
-
-
-def test_layer_delete_keeps_permission_a_view_in_another_layer_owns(
-    session: Session,
-) -> None:
-    """Deleting one layer retains a key used by a view in another layer."""
-    from flask_appbuilder.security.sqla.models import PermissionView, Role
-    from sqlalchemy import text, update
-
-    from superset import security_manager
-
-    session.execute(text("PRAGMA foreign_keys=ON"))
-    SemanticLayer.metadata.create_all(session.get_bind())
-    deleted_layer: SemanticLayer = SemanticLayer(
-        uuid=uuid.uuid4(), name="Deleted Layer", type="test", configuration="{}"
-    )
-    retained_layer: SemanticLayer = SemanticLayer(
-        uuid=uuid.uuid4(), name="Retained Layer", type="test", configuration="{}"
-    )
-    session.add_all([deleted_layer, retained_layer])
-    session.flush()
-    deleted_view: SemanticView = SemanticView(
-        name="Deleted View",
-        semantic_layer_uuid=deleted_layer.uuid,
-        configuration="{}",
-    )
-    retained_view: SemanticView = SemanticView(
-        name="Retained View",
-        semantic_layer_uuid=retained_layer.uuid,
-        configuration="{}",
-    )
-    session.add_all([deleted_view, retained_view])
-    session.flush()
-    key: str = deleted_view.perm
-    pvm: PermissionView | None = security_manager.find_permission_view_menu(
-        "datasource_access", key
-    )
-    assert pvm is not None
-    role: Role = Role(name="shared view reader", permissions=[pvm])
-    session.add(role)
-    session.commit()
-    role_id: int = role.id
-    retained_view_id: int = retained_view.id
-
-    # Model a legacy shared key without invoking the view update event.
-    session.execute(
-        update(SemanticView.__table__)
-        .where(SemanticView.__table__.c.id == retained_view_id)
-        .values(perm=key)
-    )
-    session.commit()
-    session.expire(deleted_layer, ["semantic_views"])
-    session.delete(deleted_layer)
-    session.commit()
-    session.expire_all()
-
-    assert session.get(SemanticView, retained_view_id).perm == key
     assert security_manager.find_permission_view_menu("datasource_access", key)
     assert [p.view_menu.name for p in session.get(Role, role_id).permissions] == [key]
 
@@ -3403,3 +3289,81 @@ def test_values_rejection_logs_view_and_dimension(
     assert "INVALID_FILTER" in caplog.text
     assert "private-search" not in caplog.text
     mock_implementation.get_values.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "declarations", [None, 7, "GROUP_LIMIT", {"GROUP_LIMIT": True}]
+)
+def test_semantic_view_data_ignores_malformed_features(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    declarations: object,
+) -> None:
+    """Invalid feature containers grant nothing and cannot break metadata."""
+    mock_implementation.features = declarations
+    data: ExplorableData = semantic_view.data
+    assert data["semantic_view_features"] == []
+
+
+@pytest.mark.parametrize(
+    "declarations",
+    [
+        None,
+        [
+            "GROUP_LIMIT",
+            7,
+            SemanticViewFeature.ADHOC_COLUMN_EXPRESSIONS,
+            SemanticViewFeature.GROUP_LIMIT,
+        ],
+    ],
+)
+def test_semantic_view_api_and_model_feature_parity(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    declarations: object,
+) -> None:
+    """Datasource info advertises exactly the model's supported grants."""
+    from inspect import unwrap
+
+    from superset.datasource.api import DatasourceRestApi
+
+    mock_implementation.features = declarations
+    api: DatasourceRestApi = DatasourceRestApi()
+    resolved: MagicMock = MagicMock(explorable=semantic_view)
+    with (
+        patch.object(api, "_resolve_for_query", return_value=resolved),
+        patch.object(api, "response") as response,
+    ):
+        unwrap(DatasourceRestApi.datasource_info)(api, "semantic_view", 1)
+    assert response.call_args.args == (200,)
+    payload: dict[str, Any] = response.call_args.kwargs["result"]
+    assert payload["capabilities"]["features"] == payload["semantic_view_features"]
+    assert payload["semantic_view_features"] == (
+        [] if declarations is None else ["GROUP_LIMIT"]
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_temporal_preference_survives_grain_variant_order(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    reverse: bool,
+) -> None:
+    """The exposed default and choices do not depend on catalog variant order."""
+    dimensions: list[Dimension] = [
+        Dimension(id="week", name="order_date", type=pa.date32(), grain=Grains.WEEK),
+        Dimension(id="ship", name="ship_date", type=pa.date32()),
+        Dimension(id="order", name="order_date", type=pa.date32()),
+    ]
+    mock_implementation.get_dimensions.return_value = (
+        list(reversed(dimensions)) if reverse else dimensions
+    )
+    mock_implementation.preferred_temporal_dimension = "order_date"
+
+    data: ExplorableData = semantic_view.data
+
+    assert data["main_dttm_col"] == "order_date"
+    assert sorted(data["granularity_sqla"]) == [
+        ("order_date", "order_date"),
+        ("ship_date", "ship_date"),
+    ]
