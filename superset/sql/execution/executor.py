@@ -904,8 +904,14 @@ class SQLExecutor:
         catalog = opts.catalog or self.database.get_default_catalog()
         # Resolve unconditionally, even when an explicit schema is supplied, so
         # the engine's per-query security gate always runs (parity with the
-        # estimate path); the explicit schema still wins as the effective target.
+        # estimate path).
         resolved_schema = self._resolve_query_schema(sql, opts, catalog)
+        # ``resolved_schema`` is the schema an unqualified table actually resolves
+        # to at runtime: an engine without dynamic-schema support ignores the
+        # request's selected schema and reads from its own default, so the two can
+        # differ. Match RLS and the schema-qualified denylist on ``resolved_schema``
+        # (what the connection reads, the same key the access check and the SQL Lab
+        # path use), while the request schema still wins as the execution target.
         schema = opts.schema or resolved_schema
 
         # A query without a schema still reads unqualified tables through the
@@ -914,7 +920,7 @@ class SQLExecutor:
         from superset.utils.rls import get_unqualified_table_schemas
 
         table_schemas = get_unqualified_table_schemas(
-            self.database, catalog, schema, transformed_script.statements
+            self.database, catalog, resolved_schema, transformed_script.statements
         )
 
         # 5. Apply RLS to transformed script only
