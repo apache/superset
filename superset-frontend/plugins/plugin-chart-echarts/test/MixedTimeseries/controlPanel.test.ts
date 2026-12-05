@@ -248,3 +248,134 @@ test('x_axis_b keeps the saved value while Dataset B is loading', () => {
   expect(props.choices).toEqual([['order_date', 'order_date']]);
   expect(props.externalValidationErrors).toEqual([]);
 });
+
+/* --------------------------------------------------------------------------
+ * Formula controls and the two-way lock with stacking
+ * ------------------------------------------------------------------------ */
+
+type LockedControl = {
+  name: string;
+  config: {
+    disableStash?: boolean;
+    visibility?: (props: ControlPanelsContainerProps) => boolean;
+    mapStateToProps?: (state: unknown) => {
+      disabled?: boolean;
+      disabledReason?: string;
+    };
+  };
+};
+
+// `controls` takes the plain value of each control, e.g. `{ stack: true }`.
+const formulaState = (values: Record<string, unknown>) =>
+  ({
+    controls: Object.fromEntries(
+      Object.entries({ use_secondary_dataset: true, ...values }).map(
+        ([name, value]) => [name, { value }],
+      ),
+    ),
+    form_data: {},
+  }) as unknown as ControlPanelsContainerProps;
+
+test('formula controls are hidden without a second dataset', () => {
+  const formulaCtrl = getControl('formula_enabled') as unknown as LockedControl;
+  const props = {
+    controls: { use_secondary_dataset: false },
+    form_data: {},
+  } as unknown as ControlPanelsContainerProps;
+  expect(formulaCtrl.config.visibility?.(props)).toBe(false);
+});
+
+test('formula text shows only when the formula is on with a second dataset', () => {
+  const formulaCtrl = getControl('formula') as unknown as LockedControl;
+  expect(
+    formulaCtrl.config.visibility?.(formulaState({ formula_enabled: true })),
+  ).toBe(true);
+  expect(
+    formulaCtrl.config.visibility?.(formulaState({ formula_enabled: false })),
+  ).toBe(false);
+});
+
+test('formula switch is blocked while Query A is stacked', () => {
+  const formulaCtrl = getControl('formula_enabled') as unknown as LockedControl;
+  const lock = formulaCtrl.config.mapStateToProps?.(
+    formulaState({ stack: true, formula_enabled: false }),
+  );
+  expect(lock?.disabled).toBe(true);
+  expect(lock?.disabledReason).toBe(
+    'Turn off stacking on Query A and Query B to use a formula.',
+  );
+});
+
+test('formula switch is blocked while Query B is stacked', () => {
+  const formulaCtrl = getControl('formula_enabled') as unknown as LockedControl;
+  const lock = formulaCtrl.config.mapStateToProps?.(
+    formulaState({ stackB: true, formula_enabled: false }),
+  );
+  expect(lock?.disabled).toBe(true);
+});
+
+test('formula switch stays enabled when it is already on, so it can be turned off', () => {
+  const formulaCtrl = getControl('formula_enabled') as unknown as LockedControl;
+  const lock = formulaCtrl.config.mapStateToProps?.(
+    formulaState({ stack: true, formula_enabled: true }),
+  );
+  expect(lock?.disabled).toBe(false);
+});
+
+test('formula switch is free when nothing is stacked', () => {
+  const formulaCtrl = getControl('formula_enabled') as unknown as LockedControl;
+  const lock = formulaCtrl.config.mapStateToProps?.(
+    formulaState({ stack: false, stackB: false }),
+  );
+  expect(lock?.disabled).toBe(false);
+  expect(lock?.disabledReason).toBeUndefined();
+});
+
+test('stack switches are blocked while the formula is on', () => {
+  const stackCtrl = getControl('stack') as unknown as LockedControl;
+  const stackBCtrl = getControl('stackB') as unknown as LockedControl;
+  const state = formulaState({
+    formula_enabled: true,
+    stack: false,
+    stackB: false,
+  });
+  expect(stackCtrl.config.mapStateToProps?.(state)).toEqual({
+    disabled: true,
+    disabledReason: 'Turn off the formula to stack series.',
+  });
+  expect(stackBCtrl.config.mapStateToProps?.(state)).toEqual({
+    disabled: true,
+    disabledReason: 'Turn off the formula to stack series.',
+  });
+});
+
+test('a stack switch that is already on stays enabled while the formula is on', () => {
+  const stackCtrl = getControl('stack') as unknown as LockedControl;
+  const lock = stackCtrl.config.mapStateToProps?.(
+    formulaState({ formula_enabled: true, stack: true }),
+  );
+  expect(lock?.disabled).toBe(false);
+});
+
+test('stack switches are free when the formula is off', () => {
+  const stackCtrl = getControl('stack') as unknown as LockedControl;
+  const lock = stackCtrl.config.mapStateToProps?.(
+    formulaState({ formula_enabled: false, stack: false }),
+  );
+  expect(lock?.disabled).toBe(false);
+});
+
+test('stack switches are free when Dataset B is off, even with a stale formula flag', () => {
+  const stackCtrl = getControl('stack') as unknown as LockedControl;
+  const state = {
+    controls: {
+      use_secondary_dataset: false,
+      formula_enabled: true,
+      stack: false,
+    },
+    form_data: {},
+  };
+  expect(stackCtrl.config.mapStateToProps?.(state)).toMatchObject({
+    disabled: false,
+  });
+});

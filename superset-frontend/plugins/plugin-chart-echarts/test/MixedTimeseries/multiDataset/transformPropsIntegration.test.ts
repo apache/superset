@@ -277,3 +277,86 @@ test('categorical X: rename works on string values', () => {
     ['Tue', 7],
   ]);
 });
+
+/* ----------------------------------------------------------------------------
+ * Formula series through the real transformProps
+ * ------------------------------------------------------------------------- */
+
+function transformWithFormula(
+  formulaOverrides: Record<string, unknown>,
+  responseBOverride: ChartDataResponseResult = responseB,
+) {
+  const fd = {
+    ...baseFormData,
+    formula_enabled: true,
+    formula: 'A - B',
+    formula_label: 'Benefit',
+    ...formulaOverrides,
+  } as unknown as QueryFormData;
+  const adapter = new MixedTimeseriesResponseAdapter(fd);
+  const combined = adapter.applyFormula(
+    adapter.combineResponses([responseA], [responseBOverride]),
+  );
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    defaultFormData: DEFAULT_FORM_DATA,
+    defaultVizType: 'mixed_timeseries',
+    defaultQueriesData: combined,
+    formData,
+    queriesData: combined,
+  });
+  return transformProps(chartProps);
+}
+
+function seriesData(
+  transformed: ReturnType<typeof transformProps>,
+  name: string,
+) {
+  const found = lineSeries(
+    transformed.echartOptions.series as SeriesOption[],
+  ).find(s => s.name === name) as { data: Array<[number, number | null]> };
+  return found?.data;
+}
+
+test('formula renders as a third series next to A and B', () => {
+  const transformed = transformWithFormula({});
+  const names = lineSeries(
+    transformed.echartOptions.series as SeriesOption[],
+  ).map(s => s.name);
+  expect(names).toEqual(
+    expect.arrayContaining(['sum(sales)', 'sum(spend)', 'Benefit']),
+  );
+});
+
+test('formula values are A minus B on the shared buckets', () => {
+  const transformed = transformWithFormula({});
+  expect(seriesData(transformed, 'Benefit')).toEqual([
+    [DAY1, 5],
+    [DAY2, 13],
+    [DAY3, 21],
+  ]);
+});
+
+test('a bucket missing from Query B is a null gap in the formula series', () => {
+  const partialB = response(
+    [
+      { order_date: DAY1, 'sum(spend)': 5 },
+      { order_date: DAY3, 'sum(spend)': 9 },
+    ],
+    ['order_date', 'sum(spend)'],
+    { order_date: ['order_date'], 'sum(spend)': ['sum(spend)'] },
+  );
+  const transformed = transformWithFormula({}, partialB);
+  expect(seriesData(transformed, 'Benefit')).toEqual([
+    [DAY1, 5],
+    [DAY2, null],
+    [DAY3, 21],
+  ]);
+  // Query A and Query B keep their own points, with the gap left in place.
+  expect(seriesData(transformed, 'sum(spend)')).toEqual([
+    [DAY1, 5],
+    [DAY3, 9],
+  ]);
+});

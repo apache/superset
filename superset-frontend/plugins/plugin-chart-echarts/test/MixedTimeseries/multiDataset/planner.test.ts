@@ -134,3 +134,129 @@ test('planned requests feed buildQuery one dataset each', () => {
     timeGrain: TimeGranularity.WEEK,
   });
 });
+
+const formulaOn = (overrides: Record<string, unknown> = {}) =>
+  ({
+    ...baseFormData,
+    metrics: ['sum(sales)'],
+    metrics_b: ['sum(spend)'],
+    formula_enabled: true,
+    formula: 'A - B',
+    formula_label: 'Benefit',
+    ...overrides,
+  }) as unknown as QueryFormData;
+
+const validationErrors = (formData: QueryFormData): string[] => {
+  try {
+    new MixedTimeseriesRequestPlanner(formData).validate();
+  } catch (error) {
+    return (error as MultiDatasetValidationError).errors;
+  }
+  return [];
+};
+
+test('a valid formula configuration passes', () => {
+  expect(validationErrors(formulaOn())).toEqual([]);
+});
+
+test('formula checks are skipped when the formula is off', () => {
+  expect(
+    validationErrors(
+      formulaOn({
+        formula_enabled: false,
+        formula: 'A +',
+        metrics: ['a', 'b'],
+        stack: true,
+      }),
+    ),
+  ).toEqual([]);
+});
+
+test('an unparsable formula is reported', () => {
+  const errors = validationErrors(formulaOn({ formula: 'A +' }));
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatch(/^Formula is invalid/);
+});
+
+test('more than one metric on either side is reported', () => {
+  expect(validationErrors(formulaOn({ metrics: ['a', 'b'] }))).toEqual([
+    'A formula needs exactly one metric in Query A and Query B.',
+  ]);
+  expect(validationErrors(formulaOn({ metrics_b: [] }))).toEqual([
+    'A formula needs exactly one metric in Query A and Query B.',
+  ]);
+});
+
+test('dimensions on either side are reported', () => {
+  expect(validationErrors(formulaOn({ groupby: ['country'] }))).toEqual([
+    'A formula cannot be used with dimensions (group by).',
+  ]);
+  expect(validationErrors(formulaOn({ groupby_b: ['country'] }))).toEqual([
+    'A formula cannot be used with dimensions (group by).',
+  ]);
+});
+
+test('empty dimension lists are allowed', () => {
+  expect(validationErrors(formulaOn({ groupby: [], groupby_b: [] }))).toEqual(
+    [],
+  );
+});
+
+test('time comparison on either side is reported', () => {
+  expect(validationErrors(formulaOn({ time_compare: ['1 year ago'] }))).toEqual(
+    ['A formula cannot be used with time comparison.'],
+  );
+  expect(
+    validationErrors(formulaOn({ time_compare_b: ['1 year ago'] })),
+  ).toEqual(['A formula cannot be used with time comparison.']);
+});
+
+test('stacking on either side is reported (backstop for saved charts)', () => {
+  expect(validationErrors(formulaOn({ stack: true }))).toEqual([
+    'A formula cannot be used with stacked series.',
+  ]);
+  expect(validationErrors(formulaOn({ stackB: true }))).toEqual([
+    'A formula cannot be used with stacked series.',
+  ]);
+});
+
+test('contribution mode on either side is reported (backstop)', () => {
+  expect(validationErrors(formulaOn({ contributionMode: 'row' }))).toEqual([
+    'A formula cannot be used with contribution mode.',
+  ]);
+  expect(validationErrors(formulaOn({ contributionModeB: 'column' }))).toEqual([
+    'A formula cannot be used with contribution mode.',
+  ]);
+});
+
+test('a formula label equal to a metric name is reported', () => {
+  expect(validationErrors(formulaOn({ formula_label: 'sum(spend)' }))).toEqual([
+    'The formula label "sum(spend)" matches a metric name. Choose another label.',
+  ]);
+});
+
+test('the formula text is the label when no label is given', () => {
+  expect(
+    validationErrors(
+      formulaOn({
+        formula_label: '',
+        metrics: ['A - B'],
+        formula: 'A - B',
+      }),
+    ),
+  ).toEqual([
+    'The formula label "A - B" matches a metric name. Choose another label.',
+  ]);
+});
+
+test('every formula problem is reported at once', () => {
+  expect(
+    validationErrors(
+      formulaOn({
+        formula: 'A +',
+        groupby: ['country'],
+        stack: true,
+      }),
+    ),
+  ).toHaveLength(3);
+});

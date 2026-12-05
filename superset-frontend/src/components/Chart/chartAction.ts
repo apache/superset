@@ -1018,14 +1018,17 @@ export function exploreJSON(
           .finally(() =>
             controller.signal.removeEventListener('abort', abortPair),
           )
-          .then(([responseA, responseB]) =>
-            new MixedTimeseriesResponseAdapter(
+          .then(([responseA, responseB]) => {
+            const adapter = new MixedTimeseriesResponseAdapter(
               formData as QueryFormData,
-            ).combineResponses(
-              responseA as ChartDataResponseResult[],
-              responseB as ChartDataResponseResult[],
-            ),
-          )
+            );
+            return adapter.applyFormula(
+              adapter.combineResponses(
+                responseA as ChartDataResponseResult[],
+                responseB as ChartDataResponseResult[],
+              ),
+            );
+          })
       : requestChartDataResolved(
           {
             setDataMask,

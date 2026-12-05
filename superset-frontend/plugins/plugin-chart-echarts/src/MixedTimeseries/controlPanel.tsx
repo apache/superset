@@ -392,6 +392,117 @@ function SecondaryDatasourceControl({
   );
 }
 
+/* ----------------------------------------------------------------------------
+ * Formula (Query A op Query B), shown only with a second dataset
+ *
+ * Two-way lock with stacking (formula_plan.md section 6.1 item 8): turning the
+ * formula on is blocked while either query is stacked, and turning stacking on
+ * is blocked while the formula is on. A control that is already on stays
+ * enabled, so a saved chart with both set can always be fixed from the panel.
+ * ------------------------------------------------------------------------- */
+
+const FORMULA_ENABLED = 'formula_enabled';
+const FORMULA = 'formula';
+const FORMULA_LABEL = 'formula_label';
+
+/** Returns whether the formula is on and Dataset B is in use. */
+function isFormulaActive(
+  state: Pick<ControlPanelState, 'controls' | 'form_data'> | undefined,
+): boolean {
+  return (
+    isSecondaryDatasetEnabled(state) &&
+    Boolean(readControlValue(state, FORMULA_ENABLED))
+  );
+}
+
+/** Lock for the formula switch: blocked while either query is stacked. */
+function getFormulaLock(
+  state: Pick<ControlPanelState, 'controls' | 'form_data'> | undefined,
+): { disabled: boolean; disabledReason?: string } {
+  const formulaOn = Boolean(readControlValue(state, FORMULA_ENABLED));
+  const stacked =
+    Boolean(readControlValue(state, 'stack')) ||
+    Boolean(readControlValue(state, 'stackB'));
+  const disabled = stacked && !formulaOn;
+  return {
+    disabled,
+    disabledReason: disabled
+      ? t('Turn off stacking on Query A and Query B to use a formula.')
+      : undefined,
+  };
+}
+
+/** Lock for a stack switch: blocked while the formula is on. */
+function getStackLock(
+  state: Pick<ControlPanelState, 'controls' | 'form_data'> | undefined,
+  controlSuffix: string,
+): { disabled: boolean; disabledReason?: string } {
+  const stackOn = Boolean(readControlValue(state, `stack${controlSuffix}`));
+  const disabled = isFormulaActive(state) && !stackOn;
+  return {
+    disabled,
+    disabledReason: disabled
+      ? t('Turn off the formula to stack series.')
+      : undefined,
+  };
+}
+
+function createFormulaRows(): ControlSetRow[] {
+  return [
+    [
+      {
+        name: FORMULA_ENABLED,
+        config: {
+          type: 'CheckboxControl',
+          label: t('Show formula series'),
+          default: false,
+          renderTrigger: false,
+          description: t(
+            'Add a series computed from Query A and Query B, for example A - B. Needs a second dataset.',
+          ),
+          visibility: (props: ControlPanelsContainerProps) =>
+            isSecondaryDatasetEnabled(props),
+          shouldMapStateToProps: () => true,
+          mapStateToProps: (state: ControlPanelState) => getFormulaLock(state),
+        },
+      },
+    ],
+    [
+      {
+        name: FORMULA,
+        config: {
+          type: 'TextControl',
+          label: t('Formula'),
+          default: '',
+          renderTrigger: false,
+          description: t(
+            'Use A and B for the metric of Query A and Query B. Allowed: numbers, + - * /, parentheses.',
+          ),
+          placeholder: 'A - B',
+          visibility: (props: ControlPanelsContainerProps) =>
+            isFormulaActive(props),
+        },
+      },
+    ],
+    [
+      {
+        name: FORMULA_LABEL,
+        config: {
+          type: 'TextControl',
+          label: t('Formula series name'),
+          default: '',
+          renderTrigger: false,
+          description: t(
+            'Name of the formula series. Defaults to the formula.',
+          ),
+          visibility: (props: ControlPanelsContainerProps) =>
+            isFormulaActive(props),
+        },
+      },
+    ],
+  ];
+}
+
 function createSecondaryDatasetRows(): ControlSetRow[] {
   return [
     [
@@ -679,6 +790,9 @@ function createCustomizeSection(
           renderTrigger: true,
           default: stack,
           description: t('Stack series on top of each other'),
+          shouldMapStateToProps: () => true,
+          mapStateToProps: (state: ControlPanelState) =>
+            getStackLock(state, controlSuffix),
         },
       },
     ],
@@ -888,6 +1002,11 @@ const config: ControlPanelConfig = {
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),
     createQuerySection(t('Query B'), '_b'),
     createAdvancedAnalyticsSection(t('Advanced analytics Query B'), '_b'),
+    {
+      label: t('Formula'),
+      expanded: true,
+      controlSetRows: createFormulaRows(),
+    },
     sections.annotationsAndLayersControls,
     sections.titleControls,
     {

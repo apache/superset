@@ -17,12 +17,29 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
+import { GenericDataType } from '@apache-superset/core/common';
 import {
   ChartDataResponseResult,
+  ensureIsArray,
+  getMetricLabel,
   getXAxisLabel,
   QueryFormData,
+  QueryFormMetric,
 } from '@superset-ui/core';
+import {
+  evaluateFormula,
+  FormulaNode,
+  FormulaSyntaxError,
+  parseFormula,
+} from './formula';
 import { MultiDatasetResponseError } from './types';
+
+type LooseFormData = Record<string, unknown>;
+
+/** Returns the finite number held in a cell, or `null` for any other value. */
+function toFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 /**
  * Merges the two single-query chart-data responses of a multi-dataset Mixed
@@ -89,6 +106,111 @@ export class MixedTimeseriesResponseAdapter {
     const [resultA] = responseA;
     const [resultB] = responseB;
     return [resultA, this.rekeyXAxis(resultB)];
+  }
+
+  /**
+   * Adds the formula series to Query A's rows when the formula is enabled.
+   *
+   * For each bucket of Query A, the value of Query B at the same X value is
+   * looked up and the formula is evaluated with `A` and `B` bound to the
+   * single metric of each query. A bucket without a Query B row, or with a
+   * null or non-finite input, gets `null` (a gap). The new column is named
+   * `formula_label`, falling back to the formula text. Query B's rows are not
+   * changed.
+   *
+   * Expects the `[resultA, resultB]` pair returned by `combineResponses`.
+   * Returns the input unchanged when the formula is disabled.
+   *
+   * @throws MultiDatasetResponseError when the formula does not parse, a
+   *   metric is missing, the label clashes with a column of Query A, or the
+   *   X-axis values repeat within one query
+   */
+  applyFormula(results: ChartDataResponseResult[]): ChartDataResponseResult[] {
+    const data = this.formData as LooseFormData;
+    if (!data.formula_enabled) {
+      return results;
+    }
+    const [resultA, resultB] = results;
+    const formulaText = typeof data.formula === 'string' ? data.formula : '';
+    const label =
+      typeof data.formula_label === 'string' && data.formula_label
+        ? data.formula_label
+        : formulaText;
+
+    let ast: FormulaNode;
+    try {
+      ast = parseFormula(formulaText);
+    } catch (error) {
+      if (error instanceof FormulaSyntaxError) {
+        throw new MultiDatasetResponseError(
+          t('Formula is invalid: %s', error.message),
+        );
+      }
+      throw error;
+    }
+
+    const metricA = this.getSingleMetricLabel(data.metrics, 'A');
+    const metricB = this.getSingleMetricLabel(data.metrics_b, 'B');
+    const xLabel = getXAxisLabel(this.formData);
+    if (!xLabel) {
+      throw new MultiDatasetResponseError(t('Select an X-axis for Query A'));
+    }
+    if (resultA.colnames.includes(label)) {
+      throw new MultiDatasetResponseError(
+        t(
+          'The formula label "%s" is already used by a column of Query A.',
+          label,
+        ),
+      );
+    }
+
+    const bByX = new Map<unknown, unknown>();
+    resultB.data.forEach(row => {
+      const key = row[xLabel];
+      if (bByX.has(key)) {
+        throw new MultiDatasetResponseError(
+          t('Query B returned more than one row for the same X-axis value.'),
+        );
+      }
+      bByX.set(key, row[metricB]);
+    });
+
+    const seenA = new Set<unknown>();
+    const rows = resultA.data.map(row => {
+      const key = row[xLabel];
+      if (seenA.has(key)) {
+        throw new MultiDatasetResponseError(
+          t('Query A returned more than one row for the same X-axis value.'),
+        );
+      }
+      seenA.add(key);
+      const valueA = toFiniteNumber(row[metricA]);
+      const valueB = bByX.has(key) ? toFiniteNumber(bByX.get(key)) : null;
+      return {
+        ...row,
+        [label]: evaluateFormula(ast, { A: valueA, B: valueB }),
+      };
+    });
+
+    return [
+      {
+        ...resultA,
+        colnames: [...resultA.colnames, label],
+        coltypes: [...resultA.coltypes, GenericDataType.Numeric],
+        data: rows,
+      },
+      resultB,
+    ];
+  }
+
+  private getSingleMetricLabel(metrics: unknown, name: 'A' | 'B'): string {
+    const list = ensureIsArray(metrics as QueryFormMetric[] | QueryFormMetric);
+    if (list.length !== 1) {
+      throw new MultiDatasetResponseError(
+        t('Query %s must have exactly one metric to use a formula.', name),
+      );
+    }
+    return getMetricLabel(list[0]);
   }
 
   private rekeyXAxis(result: ChartDataResponseResult): ChartDataResponseResult {
