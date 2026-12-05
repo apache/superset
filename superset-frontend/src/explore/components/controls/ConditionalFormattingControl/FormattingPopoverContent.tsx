@@ -437,6 +437,7 @@ const renderOperatorFields = (
   columnType?: GenericDataType,
   serverPagination?: boolean,
   config?: ConditionalFormattingConfig,
+  hideBoundFields?: boolean,
 ) => {
   const columnTypeString = columnType === GenericDataType.String;
   const columnTypeBoolean = columnType === GenericDataType.Boolean;
@@ -462,7 +463,8 @@ const renderOperatorFields = (
   }
 
   const operator = getFieldValue('operator');
-  const showBoundFields = !columnTypeString && isOperatorBoundable(operator);
+  const showBoundFields =
+    !hideBoundFields && !columnTypeString && isOperatorBoundable(operator);
   const showDivergingFields = !columnTypeString && isOperatorNone(operator);
 
   return isOperatorNone(operator) ? (
@@ -930,7 +932,13 @@ export const FormattingPopoverContent = ({
       <FormItem noStyle shouldUpdate={shouldFormItemUpdate}>
         {showOperatorFields ? (
           (props: GetFieldValue) =>
-            renderOperatorFields(props, columnType, serverPagination, config)
+            renderOperatorFields(
+              props,
+              columnType,
+              serverPagination,
+              config,
+              secondActive,
+            )
         ) : (
           <Row gutter={12}>
             <Col span={6}>

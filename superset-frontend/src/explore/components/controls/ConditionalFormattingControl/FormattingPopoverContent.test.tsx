@@ -1393,3 +1393,59 @@ test('shows Add condition for a comparison operator, and clicking it shows the s
   expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
   expect(screen.queryByText('Use gradient')).not.toBeInTheDocument();
 });
+
+test('hides the bound fields once a second condition is added', async () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(await screen.findByLabelText('Bound unit')).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('Add condition'));
+
+  expect(await screen.findByLabelText('Join')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Bound unit')).not.toBeInTheDocument();
+});
+
+test('drops the bounds from a rule that has a second condition', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+        maxBound: 50,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={onChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  await userEvent.click(await screen.findByText('Add condition'));
+  await screen.findByLabelText('Join');
+  const [, secondTarget] = screen.getAllByLabelText('Target value');
+  await userEvent.type(secondTarget, '3');
+
+  fireEvent.click(screen.getByText('Apply'));
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  const [[payload]] = onChange.mock.calls;
+  expect(payload.additionalCondition).toBeDefined();
+  expect(payload.maxBound).toBeUndefined();
+});
