@@ -23,6 +23,7 @@ import backoff
 import requests
 from flask import current_app
 from flask_babel import gettext as __
+from urllib3.exceptions import NewConnectionError
 
 from superset import feature_flag_manager
 from superset.reports.models import ReportRecipientType
@@ -57,6 +58,29 @@ def _sanitize_for_log(text: str) -> str:
     return text.translate(
         {c: f"\\x{c:02x}" for c in [*range(0x20), 0x7F] if c not in (0x09,)}
     )
+
+
+def _delivery_may_have_happened(ex: Exception) -> bool:
+    """
+    Give up instead of retrying when the POST may already have reached the target:
+    the request was sent but the reply was lost (read timeout, connection dropped
+    mid-request, or a response body cut off while it was being read). Retrying then
+    re-posts the same report. A reply from the target (5xx, 429) and a connection
+    that was never opened are retried as before.
+    """
+    cause = ex.__cause__
+    if isinstance(
+        cause,
+        (requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError),
+    ):
+        return True
+    if isinstance(cause, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(cause, requests.exceptions.ConnectionError):
+        reason = cause.args[0] if cause.args else None
+        reason = getattr(reason, "reason", reason)
+        return not isinstance(reason, NewConnectionError)
+    return False
 
 
 class WebhookNotification(BaseNotification):
@@ -189,6 +213,7 @@ class WebhookNotification(BaseNotification):
         # jitter sleeps (<=10s then <=20s). factor is kept at 10 so
         # legitimately-transient 5xx targets are not abandoned early.
         max_time=120,
+        giveup=_delivery_may_have_happened,
     )
     @statsd_gauge("reports.webhook.send")
     def send(self) -> None:
