@@ -27,10 +27,11 @@ import time
 from typing import Any
 
 from fastmcp import Context
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
@@ -61,6 +62,7 @@ from superset.mcp_service.dataset.schemas import (
     QueryDatasetRequest,
     QueryDatasetResponse,
 )
+from superset.mcp_service.middleware import _is_user_error_for_reporting
 from superset.mcp_service.privacy import (
     DATA_MODEL_METADATA_ERROR_TYPE,
     requires_data_model_metadata_access,
@@ -87,6 +89,27 @@ _NO_SAVED_METRICS_HINT = (
     "metric names only (not ad-hoc expressions). Use execute_sql for "
     "ad-hoc aggregates, or add a saved metric to the dataset."
 )
+
+
+def _is_client_query_failure(exc: Exception) -> bool:
+    """Whether a command failure is the caller's query rather than a system fault.
+
+    ``ChartDataCommand.run`` reports a statement the warehouse rejected (bad
+    SQL, e.g. "window functions are not allowed in GROUP BY") as a bare
+    ``ChartDataQueryFailedError``, which inherits status 500 and so is not a
+    user error by ``_is_user_error_for_reporting``. Treat it as client-caused,
+    matching the chart-data API's 400, unless it wraps a database error other
+    than ``ProgrammingError`` (e.g. ``OperationalError`` while connecting),
+    which stays at ``error``.
+    """
+    if _is_user_error_for_reporting(exc):
+        return True
+    if isinstance(exc, ChartDataQueryFailedError):
+        cause = exc.__cause__
+        return not isinstance(cause, SQLAlchemyError) or isinstance(
+            cause, ProgrammingError
+        )
+    return False
 
 
 async def _query_dataset(  # noqa: C901
@@ -532,7 +555,11 @@ async def _query_failure(
     """
     log_tool_exception(summary, exc, dataset_id=dataset_id)
     message = tool_error_message(summary, exc, query=query)
-    await ctx.error("%s (dataset_id=%s)" % (message, dataset_id))
+    log = ctx.warning if query and _is_client_query_failure(exc) else ctx.error
+    notification = (
+        tool_error_message("Query failed", exc, query=True) if query else message
+    )
+    await log("%s (dataset_id=%s)" % (notification, dataset_id))
     return DatasetError.create(error=message, error_type=error_type)
 
 

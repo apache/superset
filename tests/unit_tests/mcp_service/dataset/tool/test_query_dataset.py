@@ -3147,3 +3147,94 @@ async def test_query_dataset_rejects_stored_month_case_mismatch(
     assert data["error_type"] == "ValidationError"
     assert "stored date format" in data["error"]
     execute.assert_not_called()
+
+
+def _warehouse_failure(kind: str) -> Exception:
+    """Raise the exceptions ``ChartDataCommand`` really produces for a failed run."""
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+
+    query_context = MagicMock()
+    query_context.result_type = "full"
+    command = ChartDataCommand(query_context)
+    message = "window functions are not allowed in GROUP BY"
+    try:
+        if kind == "payload_error":
+            # A statement the warehouse rejected comes back as a payload error.
+            command._raise_for_query_error({"error": message})
+        elif kind == "programming_error":
+            raise command._query_failed(
+                ProgrammingError("SELECT 1", {}, Exception(message))
+            ) from ProgrammingError("SELECT 1", {}, Exception(message))
+        else:
+            cause = OperationalError("SELECT 1", {}, Exception("connection refused"))
+            raise command._query_failed(cause) from cause
+    except Exception as ex:  # noqa: BLE001
+        return ex
+    raise AssertionError("expected a failure")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "expected_level"),
+    [
+        ("payload_error", "warning"),
+        ("programming_error", "warning"),
+        ("operational_error", "error"),
+    ],
+)
+async def test_query_dataset_warehouse_failure_log_level(
+    mcp_server: FastMCP, kind: str, expected_level: str
+) -> None:
+    """A warehouse-rejected query logs at warning; a connection fault at error."""
+    failure = _warehouse_failure(kind)
+    with (
+        patch.object(query_dataset_module, "resolve_dataset") as resolve,
+        patch.object(
+            query_dataset_module, "execute_tabular_query", side_effect=failure
+        ),
+        patch.object(query_dataset_module.Context, "warning") as warning,
+        patch.object(query_dataset_module.Context, "error") as error,
+    ):
+        resolve.return_value = _make_dataset()
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    assert json.loads(result.content[0].text)["error_type"] == "QueryError"
+    logged = {"warning": warning, "error": error}
+    for level, mock in logged.items():
+        failed = [c for c in mock.call_args_list if "Query failed" in str(c)]
+        assert bool(failed) == (level == expected_level)
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_metadata_programming_error_stays_error(
+    mcp_server: FastMCP,
+) -> None:
+    """A ProgrammingError outside the command (metadata DB) is not downgraded."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with (
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            side_effect=ProgrammingError(
+                "SELECT", {}, Exception("permission denied for table tables")
+            ),
+        ),
+        patch.object(query_dataset_module.Context, "warning") as warning,
+        patch.object(query_dataset_module.Context, "error") as error,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    assert json.loads(result.content[0].text)["error_type"] == "DatabaseError"
+    assert any("Database error" in str(c) for c in error.call_args_list)
+    assert not any("Database error" in str(c) for c in warning.call_args_list)
