@@ -10,13 +10,13 @@ on:
 permissions:
   contents: read
 
-# Serialize runs per PR without cancelling: when a first-time contributor's
-# queued runs are approved together, cancel-in-progress lets an older run
-# cancel a newer one, leaving a permanently-cancelled required check on the
-# head SHA. Queued runs are cheap here, so let them all complete.
+# A newer push cancels the PR's earlier run. lint-test isn't a required check,
+# so the one hazard of cancelling (on a first-time contributor's PR, runs
+# approved together can start out of order and an older run can cancel the
+# newer one) leaves a cancelled check that blocks nothing; re-run it if needed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   lint-test:

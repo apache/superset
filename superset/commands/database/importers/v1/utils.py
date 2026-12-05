@@ -19,6 +19,7 @@ import logging
 from typing import Any
 
 from flask import current_app as app
+from sqlalchemy.exc import ArgumentError, DBAPIError
 
 from superset import db, is_feature_enabled, security_manager
 from superset.commands.database.exceptions import DatabaseInvalidError
@@ -261,6 +262,22 @@ def _sync_permissions_best_effort(database: Database) -> None:
         # that initial catalog discovery -- not just a connection failure --
         # must be tolerated here too, or it fails the whole import.
         logger.warning(ex.message)
+    except (DBAPIError, ArgumentError, ValueError) as ex:
+        # Not every connection/credential failure during that initial catalog
+        # discovery is mapped by the engine spec into a ``SupersetDBAPIError``
+        # -- eg a BigQuery service account key with a malformed/truncated PEM
+        # raises a bare ``ValueError`` straight out of the ``cryptography``/
+        # ``google-auth`` stack before SQLAlchemy ever gets a DBAPI exception
+        # to translate. Treat these the same as a mapped connection error:
+        # the credentials just imported are a user problem to fix later, not
+        # a reason to fail -- and alert on -- the whole import.
+        logger.warning(
+            "Error syncing catalog/schema permissions for database '%s'; "
+            "the database was imported but permissions may be incomplete "
+            "until a working connection is available: %s",
+            database.database_name,
+            ex,
+        )
 
 
 def import_database(  # noqa: C901
