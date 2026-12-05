@@ -101,8 +101,16 @@ class BaseRestoreCommand(BaseCommand, Generic[T]):
                 f"Row with uuid={self._model_uuid!r} is not soft-deleted; "
                 "nothing to restore"
             )
+        self.authorize(model)
+        return model
+
+    def authorize(self, model: T) -> None:
+        """Refuse callers outside the entity's restore audience.
+
+        Editors and admins by default. An entity without editors overrides
+        this with the predicate that already decides who may delete it.
+        """
         try:
             security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise self.forbidden_exc() from ex
-        return model
