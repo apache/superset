@@ -24,6 +24,7 @@ from unittest.mock import ANY, MagicMock, patch, PropertyMock
 
 import pytest
 from flask_appbuilder.security.sqla.models import PermissionView, Role
+from sqlalchemy.exc import DatabaseError, OperationalError
 from sqlalchemy.sql.elements import TextClause
 
 from superset import db, security_manager
@@ -422,6 +423,105 @@ class TestDatasourceApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
         for val in range(10):
             assert val in response["result"]
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_database_unavailable(self):
+        """A refused DB connection returns a typed, non-retried error response."""
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        error = OperationalError(
+            "SELECT 1", {}, Exception(1040, "Too many connections")
+        )
+        with patch.object(SqlaTable, "values_for_column", side_effect=error):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        # 502/503/504 are retried by SupersetClient, so a plain 500 is used.
+        assert rv.status_code == 500
+        response = json.loads(rv.data.decode("utf-8"))
+        assert "Too many connections" in response["message"]
+        assert response["errors"][0]["error_type"] == "GENERIC_DB_ENGINE_ERROR"
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_database_unavailable_guest_sanitized(self):
+        """Guests get generic errors, not the compiled query quoted by the engine."""
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        leaky = "Too many connections; SELECT DISTINCT col1 FROM (SELECT secret_sql)"
+        error = OperationalError("SELECT 1", {}, Exception(1040, leaky))
+        with (
+            patch.object(SqlaTable, "values_for_column", side_effect=error),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=True,
+            ),
+        ):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        assert rv.status_code == 500
+        assert "secret_sql" not in rv.data.decode("utf-8")
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_query_error_not_treated_as_unavailable(self):
+        """Query-level OperationalErrors are not reported as a DB outage."""
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        error = OperationalError("SELECT 1", {}, Exception("no such column: nope"))
+        with (
+            patch.object(SqlaTable, "values_for_column", side_effect=error),
+            patch("superset.datasource.api.logger") as mock_logger,
+        ):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        assert rv.status_code == 500
+        response = json.loads(rv.data.decode("utf-8"))
+        assert "errors" not in response
+        mock_logger.warning.assert_not_called()
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_real_path_connection_failure(self):
+        """
+        A connection failure raised inside the real ``values_for_column`` (and
+        wrapped by pandas) is still reported as the typed 500, not a 400.
+        """
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        root = OperationalError("SELECT 1", {}, Exception(1040, "Too many connections"))
+        try:
+            raise DatabaseError("SELECT 1", {}, Exception("wrapped")) from root
+        except DatabaseError as wrapped:
+            error = wrapped
+        with patch("pandas.read_sql_query", side_effect=error):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        assert rv.status_code == 500
+        response = json.loads(rv.data.decode("utf-8"))
+        assert response["errors"][0]["error_type"] == "GENERIC_DB_ENGINE_ERROR"
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_real_path_query_error_guest_sanitized(self):
+        """Query failures return a 400 that does not quote SQL to guests."""
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        leaky = "no such column: nope [SQL: SELECT secret_sql FROM t]"
+        with (
+            patch(
+                "pandas.read_sql_query",
+                side_effect=OperationalError("SELECT 1", {}, Exception(leaky)),
+            ),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=True,
+            ),
+        ):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        assert rv.status_code == 400
+        assert "secret_sql" not in rv.data.decode("utf-8")
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
     def test_get_column_values_strs(self):

@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ensureIsArray, getMetricLabel } from '@superset-ui/core';
+import {
+  DatasourceKey,
+  DatasourceType,
+  ensureIsArray,
+  getMetricLabel,
+} from '@superset-ui/core';
 import type { QueryFormMetric, QueryFormOrderBy } from '@superset-ui/core';
 
 export interface BuildSortMetricOrderbyConfig {
@@ -39,10 +44,21 @@ export interface BuildSortMetricOrderbyConfig {
    * order_desc), matching legacy vizzes that ordered unconditionally.
    */
   orderOnlyWhenDesc?: boolean;
+  /**
+   * The form-data `datasource` key (e.g. `7__table`). On a semantic view the
+   * sort metric is never appended: a semantic-layer provider may combine
+   * metrics with a full outer join, so an extra metric can change which rows
+   * come back. The ordering is kept, so a provider that cannot sort by an
+   * unselected metric refuses the query instead of answering differently.
+   */
+  datasource?: string;
 }
 
 export interface SortMetricOrderby {
-  /** `metrics`, with the sort metric appended if it wasn't already selected. */
+  /**
+   * `metrics`, with the sort metric appended if it wasn't already selected
+   * (never on a semantic view).
+   */
   metrics: QueryFormMetric[];
   orderby: QueryFormOrderBy[];
 }
@@ -62,6 +78,7 @@ export function buildSortMetricOrderby({
   order_desc: orderDesc,
   fallbackToFirstMetric = false,
   orderOnlyWhenDesc = false,
+  datasource,
 }: BuildSortMetricOrderbyConfig): SortMetricOrderby {
   const sortByMetric =
     ensureIsArray(timeseriesLimitMetric)[0] ??
@@ -72,11 +89,14 @@ export function buildSortMetricOrderby({
   }
 
   const sortByLabel = getMetricLabel(sortByMetric);
-  const nextMetrics = metrics.some(
-    metric => getMetricLabel(metric) === sortByLabel,
-  )
-    ? metrics
-    : [...metrics, sortByMetric];
+  const isSemanticView =
+    typeof datasource === 'string' &&
+    new DatasourceKey(datasource).type === DatasourceType.SemanticView;
+  const nextMetrics =
+    isSemanticView ||
+    metrics.some(metric => getMetricLabel(metric) === sortByLabel)
+      ? metrics
+      : [...metrics, sortByMetric];
 
   const shouldOrder = orderOnlyWhenDesc ? Boolean(orderDesc) : true;
 
