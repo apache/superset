@@ -413,6 +413,10 @@ class ChartDataRestApi(ChartRestApi):
 
         filename, expected_rows = self._extract_export_params_from_request()
         try:
+            # Sort direction is validated for every query object by
+            # ChartDataQueryObjectSchema (orderby's second tuple element is a
+            # fields.Boolean()), so this is consistent with get_data(), which
+            # also builds its query context through this same schema.
             with timed("chart_data.query_context.build"):
                 query_context = self._create_query_context_from_form(
                     json_body, expected_rows=expected_rows

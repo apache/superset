@@ -169,6 +169,56 @@ describe('useResultsPane query data reuse', () => {
     );
   });
 
+  test('re-queries the server instead of reusing chart data after a server-side sort', async () => {
+    mockedGetChartDataRequest.mockResolvedValue({
+      json: {
+        result: [
+          {
+            colnames: ['genre'],
+            coltypes: [1],
+            data: [{ genre: 'Western' }, { genre: 'Thriller' }],
+            rowcount: 2,
+          },
+        ],
+      },
+    });
+    const props = createResultsPaneOnDashboardProps({
+      sliceId: 209,
+      rowLimit: 2,
+      queriesResponse: [
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Comedy' }],
+          rowcount: 3,
+        },
+      ],
+    });
+
+    const { container } = render(<ResultsPaneOnDashboard {...props} />, {
+      useRedux: true,
+    });
+
+    expect(await screen.findByText('Action')).toBeVisible();
+    expect(mockedGetChartDataRequest).not.toHaveBeenCalled();
+
+    const header = await waitFor(() => {
+      const label = container.querySelector('.ag-header-cell-label');
+      expect(label).toBeInTheDocument();
+      return label as HTMLElement;
+    });
+    await userEvent.click(header);
+
+    await waitFor(() =>
+      expect(mockedGetChartDataRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          formData: expect.objectContaining({ orderby: [['genre', true]] }),
+        }),
+      ),
+    );
+    expect(await screen.findByText('Western')).toBeInTheDocument();
+  });
+
   test("warns about this pane's own row limit, not the chart's, when the pane's selector is what caps the result", async () => {
     // chart row_limit (2000) is well above this pane's default 1000-row
     // selector, so the selector - not the chart - is what truncates here.
@@ -257,4 +307,67 @@ test('preserves multiline formatting in results errors', async () => {
     'Query failed\nCheck the datasource',
   );
   expect(errorDescription).toHaveStyle({ whiteSpace: 'pre-wrap' });
+});
+
+test('drops a server-side sort once the chart query changes', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue({
+    json: {
+      result: [
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Western' }, { genre: 'Thriller' }],
+          rowcount: 2,
+        },
+      ],
+    },
+  });
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 210,
+    rowLimit: 2,
+    queriesResponse: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Comedy' }],
+        rowcount: 3,
+      },
+    ],
+  });
+
+  const { container, rerender } = render(
+    <ResultsPaneOnDashboard {...props} />,
+    { useRedux: true },
+  );
+
+  expect(await screen.findByText('Action')).toBeVisible();
+  const header = await waitFor(() => {
+    const label = container.querySelector('.ag-header-cell-label');
+    expect(label).toBeInTheDocument();
+    return label as HTMLElement;
+  });
+  await userEvent.click(header);
+  expect(await screen.findByText('Western')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+
+  // The chart is re-run with a different query; its fresh result is reused
+  // as is, without the previous query's sort.
+  rerender(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{ ...props.queryFormData, row_limit: 3 }}
+      queriesResponse={[
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Drama' }, { genre: 'Mystery' }],
+          rowcount: 2,
+        },
+      ]}
+    />,
+  );
+
+  expect(await screen.findByText('Drama')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 });
