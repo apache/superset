@@ -91,7 +91,7 @@ class QueryEstimationCommand(BaseCommand):
             )
         self._database = database
         # Authorize the source before rendering. ``run()`` renders on its
-        # own and authorizes that literal SQL again: the two renders of a
+        # own and authorizes that SQL again: the two renders of a
         # nondeterministic template can name different tables.
         self._authorize_sql(self._sql, self._template_params)
 
@@ -99,7 +99,9 @@ class QueryEstimationCommand(BaseCommand):
         """Authorize ``sql`` for cost estimation.
 
         Pass ``template_params=None`` when ``sql`` is already rendered so the
-        check parses that text instead of rendering the source again.
+        caller's parameters are not applied again. The access check still
+        runs the text through Jinja, so built-in macros and any remaining
+        ``{{ }}`` are expanded. It is not parsed as literal SQL.
         """
         security_manager.raise_for_access(
             database=self._database,

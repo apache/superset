@@ -453,7 +453,8 @@ class TestExecuteSql:
 
         ``None`` template params are still rendered before that check. The
         executor receives the rendered text with ``template_params=None`` so
-        it does not render again.
+        the caller's parameters are not applied again. The access check
+        still renders Jinja.
         """
         mock_database = _mock_database()
         mock_database.execute.return_value = _create_select_result(
