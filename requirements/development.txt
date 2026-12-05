@@ -68,9 +68,7 @@ attrs==25.3.0
     #   referencing
     #   requests-cache
 authlib==1.9.10
-    # via
-    #   apache-superset
-    #   fastmcp-slim
+    # via apache-superset
 babel==2.17.0
     # via
     #   -c requirements/base-constraint.txt
@@ -291,9 +289,9 @@ execnet==2.1.2
     # via pytest-xdist
 fastapi==0.162.0
     # via microsoft-teams-apps
-fastmcp==4.2.4
+fastmcp==4.2.7
     # via apache-superset
-fastmcp-slim==4.2.4
+fastmcp-slim==4.2.7
     # via fastmcp
 filelock==3.20.3
     # via
@@ -1055,7 +1053,7 @@ ruff==0.9.7
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
-semver==3.0.4
+semver==3.2.0
     # via apache-superset-extensions-cli
 setuptools==84.0.0
     # via

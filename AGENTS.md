@@ -178,6 +178,9 @@ The Developer Portal auto-generates MDX documentation from Storybook stories. **
 
 ## Architecture Patterns
 
+### Ratified Architectural Decisions (SIPs)
+Superset Improvement Proposals (SIPs) that have passed a `[VOTE]` record the project's agreed architectural decisions, policies, and patterns. The wiki keeps a one-paragraph abstract of each, grouped by status and linked to its issue: [Superset Improvement Proposals (SIPs)](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)). Check it when opening or reviewing a PR that touches an area a SIP covers, and follow the SIP rather than introducing a competing pattern. The linked SIP issue is authoritative over the abstract.
+
 ### Security & Features
 - **Security model**: see the top-level [Security and Threat Model](#security-and-threat-model) section and [`SECURITY.md`](SECURITY.md)
 - **RBAC**: Role-based access via Flask-AppBuilder
