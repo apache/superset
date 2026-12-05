@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useEffect, useRef, useState, cloneElement } from 'react';
+import { useEscapeToClose } from '@superset-ui/core';
 import { PopoverContainer, PopoverWrapper } from '../../styles';
 
 interface Props {
@@ -45,6 +46,13 @@ const CustomPopover: React.FC<Props> = ({
       onClose();
     }
   };
+
+  // Escape closes the popover and hands focus back to the trigger so
+  // keyboard users don't lose their place in the header.
+  useEscapeToClose(isOpen, () => {
+    onClose();
+    triggerRef.current?.focus();
+  });
 
   useEffect(() => {
     const updatePosition = () => {
