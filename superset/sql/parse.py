@@ -2386,6 +2386,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if self._parsed.find(*mutating_nodes):
             return True
 
+        # sqlglot has no node for keyword-only commands such as ``CHECKPOINT``,
+        # ``SHUTDOWN``, ``FLUSH PRIVILEGES`` or ``LISTEN channel``, and parses
+        # them as a bare column or alias expression rather than falling back to
+        # ``exp.Command``. A statement whose top-level expression is a bare
+        # identifier or alias is a command, not a query, so treat it as mutating.
+        if isinstance(self._parsed, (exp.Column, exp.Alias, exp.Identifier, exp.Var)):
+            return True
+
         if self._has_mutating_bigquery_script_body():
             return True
         # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT

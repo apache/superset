@@ -448,7 +448,9 @@ def test_csv_export_never_reruns_opaque_blocks(
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    # MySQL's trailing ``END IF`` parses as a keyword-only statement, which
+    # classifies as mutating; the T-SQL block has no detected mutation.
+    assert script.has_mutation() is (engine == "mysql")
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )
