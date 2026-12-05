@@ -231,6 +231,62 @@ def _named_schemas(search_path: str, user: str) -> list[str]:
     return utils.remove_duplicates(schemas)
 
 
+#: Python ``strftime`` directives and the PostgreSQL ``TO_TIMESTAMP`` template
+#: patterns that read the same text.
+PYTHON_TO_POSTGRES_DATE_FORMAT = {
+    "%Y": "YYYY",
+    "%y": "YY",
+    "%m": "MM",
+    "%d": "DD",
+    "%H": "HH24",
+    "%I": "HH12",
+    "%M": "MI",
+    "%S": "SS",
+    "%f": "US",
+    "%j": "DDD",
+    "%p": "AM",
+    "%b": "Mon",
+    "%B": "Month",
+    "%a": "Dy",
+    "%A": "Day",
+}
+
+
+def python_date_format_to_postgres(pdf: str) -> str | None:
+    """
+    Translate a Python ``strftime`` format into a PostgreSQL ``TO_TIMESTAMP``
+    template.
+
+    Letters outside a directive are double-quoted so ``TO_TIMESTAMP`` reads them
+    as literal text (an unquoted ``T`` after ``DD`` would form the ``TH``
+    suffix). Spaces and the separators ``-/:.,_`` pass through as-is.
+
+    :param pdf: Python date format, e.g. ``%d/%m/%Y``
+    :return: The template, e.g. ``DD/MM/YYYY``, or ``None`` when the format uses
+        a directive with no template equivalent (e.g. ``%z``) or a character
+        that is not safe to embed in a SQL string literal
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(pdf):
+        char = pdf[i]
+        if char == "%":
+            pattern = PYTHON_TO_POSTGRES_DATE_FORMAT.get(pdf[i : i + 2])
+            if pattern is None:
+                return None
+            out.append(pattern)
+            i += 2
+        elif char.isascii() and char.isalpha():
+            out.append(f'"{char}"')
+            i += 1
+        elif char in " -/:.,_":
+            out.append(char)
+            i += 1
+        else:
+            return None
+    return "".join(out)
+
+
 class PostgresBaseEngineSpec(BaseEngineSpec):
     """Abstract class for Postgres 'like' databases"""
 
@@ -240,6 +296,12 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
     # ``partition_col = T(v)`` agrees with the ``col = v`` it stands in for.
     binary_string_comparison = True
     supports_multivalues_insert = True
+
+    #: Whether ``TO_TIMESTAMP(text, text)`` takes a PostgreSQL template, so a
+    #: temporal string column with a ``python_date_format`` can be parsed with
+    #: it instead of a plain ``CAST``. Off here because Snowflake, Vertica, HANA
+    #: and the other specs inheriting this class use their own format syntax.
+    supports_to_timestamp_template = False
 
     # The time grain templates below spell ``DATE_TRUNC`` units in lowercase.
     # PostgreSQL-like engines compare a metric's ``DATE_TRUNC`` call against
@@ -370,7 +432,9 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
 
         String columns explicitly marked as temporal are cast to ``TIMESTAMP`` before
         applying a time grain because Postgres does not implicitly cast strings for
-        ``DATE_TRUNC`` or ``EXTRACT``.
+        ``DATE_TRUNC`` or ``EXTRACT``. When the column's ``python_date_format`` is
+        one ``CAST`` cannot read (e.g. ``%d/%m/%Y``), the value is parsed with
+        ``TO_TIMESTAMP`` and the matching template instead, where supported.
 
         See https://github.com/apache/superset/issues/42254.
         See https://github.com/apache/superset/issues/42386.
@@ -379,7 +443,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         col_type = getattr(col, "type", None)
         if time_grain and isinstance(col_type, String) and pdf not in EPOCH_FORMATS:
             expr = TimestampExpression(
-                expr.name.replace("{col}", "CAST({col} AS TIMESTAMP)"),
+                expr.name.replace("{col}", cls._string_to_timestamp(pdf)),
                 col,
                 type_=DateTime(),
             )
@@ -388,6 +452,24 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         if time_grain and isinstance(col_type, Date):
             return TimestampExpression(f"CAST({expr.name} AS DATE)", col, type_=Date())
         return expr
+
+    @classmethod
+    def _string_to_timestamp(cls, pdf: str | None) -> str:
+        """
+        SQL template converting a temporal string column (``{col}``) to
+        ``TIMESTAMP``, honoring its ``python_date_format`` when ``CAST`` cannot.
+
+        ``TO_TIMESTAMP`` returns ``TIMESTAMP WITH TIME ZONE``; the outer ``CAST``
+        keeps the wall-clock value and the type a plain ``CAST`` would give.
+        """
+        if (
+            pdf
+            and cls.supports_to_timestamp_template
+            and pdf not in cls.temporal_literal_formats
+            and (template := python_date_format_to_postgres(pdf)) is not None
+        ):
+            return f"CAST(TO_TIMESTAMP({{col}}, '{template}') AS TIMESTAMP)"
+        return "CAST({col} AS TIMESTAMP)"
 
     @classmethod
     def convert_dttm(
@@ -457,6 +539,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     engine_aliases = {"postgres"}
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
+    supports_to_timestamp_template = True
 
     supports_dynamic_schema = True
     supports_catalog = True
