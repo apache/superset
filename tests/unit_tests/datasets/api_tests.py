@@ -1045,7 +1045,7 @@ def test_bulk_create_datasets_propagates_oauth2_redirect(
         json={"database": 1, "tables": ["orders"]},
     )
 
-    assert response.status_code == 500
+    assert response.status_code == 403
     errors = response.json["errors"]
     assert errors[0]["extra"]["url"] == "https://accounts.example.com/auth"
     assert errors[0]["extra"]["tab_id"] == "tab-123"
