@@ -33,11 +33,13 @@ from superset.commands.security.delete import DeleteRLSRuleCommand
 from superset.commands.security.exceptions import (
     RLSDatasourceForbiddenError,
     RLSRuleNotFoundError,
+    RuleDeleteFailedError,
 )
 from superset.commands.security.update import UpdateRLSRuleCommand
 from superset.connectors.sqla.models import RowLevelSecurityFilter
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.extensions import event_logger
+from superset.row_level_security.filters import RLSAllTextFilter
 from superset.row_level_security.schemas import (
     get_delete_ids_schema,
     openapi_spec_methods_override,
@@ -137,6 +139,7 @@ class RLSRestApi(BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
     )
+    search_filters = {"name": [RLSAllTextFilter]}
     edit_columns = add_columns
 
     show_model_schema = RLSShowSchema()
@@ -352,6 +355,58 @@ class RLSRestApi(BaseSupersetModelRestApi):
         except RLSRuleNotFoundError:
             return self.response_404()
 
+    @expose("/<int:pk>", methods=("DELETE",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.delete",
+        log_to_statsd=False,
+    )
+    def delete(self, pk: int) -> Response:
+        """Delete an RLS rule.
+        ---
+        delete:
+          summary: Delete an RLS rule
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The rule id
+          responses:
+            200:
+              description: Rule deleted
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            DeleteRLSRuleCommand([pk]).run()
+            return self.response(200, message="OK")
+        except RLSRuleNotFoundError:
+            return self.response_404()
+        except RLSDatasourceForbiddenError:
+            return self.response_403()
+        except RuleDeleteFailedError as ex:
+            # The message is generic; the database error is only logged.
+            logger.error("Error deleting RLS rule %s: %s", pk, ex, exc_info=True)
+            return self.response_422(message=str(ex))
+
     @expose("/", methods=("DELETE",))
     @protect()
     @safe
@@ -407,3 +462,9 @@ class RLSRestApi(BaseSupersetModelRestApi):
             )
         except RLSRuleNotFoundError:
             return self.response_404()
+        except RLSDatasourceForbiddenError:
+            return self.response_403()
+        except RuleDeleteFailedError as ex:
+            # The message is generic; the database error is only logged.
+            logger.error("Error deleting RLS rules: %s", ex, exc_info=True)
+            return self.response_422(message=str(ex))
