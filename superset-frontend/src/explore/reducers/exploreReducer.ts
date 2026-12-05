@@ -27,6 +27,7 @@ import {
   ControlState,
   ControlStateMapping,
   Dataset,
+  getSortControlsToClear,
 } from '@superset-ui/chart-controls';
 import { isEqual, omit, pick } from 'lodash-es';
 import { DYNAMIC_PLUGIN_CONTROLS_READY } from 'src/components/Chart/chartAction';
@@ -492,6 +493,22 @@ export default function exploreReducer(
         string,
         ExtendedControlState
       >;
+
+      // On a semantic view, Sort by may name only a metric on the chart. When
+      // this change removes the sorted metric, clear the sort visibly rather
+      // than leave a value the provider will refuse.
+      const clearedSortControls = getSortControlsToClear({
+        datasource: state.datasource,
+        controls: controlsTyped,
+        changedControl: controlName,
+        previousFormData: state.form_data,
+        nextFormData: new_form_data,
+      });
+      const clearedSortValues = Object.fromEntries(
+        clearedSortControls.map(name => [name, null]),
+      );
+      Object.assign(new_form_data, clearedSortValues);
+
       const dependantControls = Object.entries(controlsTyped)
         .filter(
           ([key, item]) =>
@@ -502,8 +519,9 @@ export default function exploreReducer(
             // session, and the query is built from the controls. Recomputing a
             // control's own derived props belongs in `shouldMapStateToProps`.
             key !== controlName &&
-            Array.isArray(item?.validationDependencies) &&
-            item.validationDependencies.includes(controlName),
+            (clearedSortControls.includes(key) ||
+              (Array.isArray(item?.validationDependencies) &&
+                item.validationDependencies.includes(controlName))),
         )
         .map(([key, item]) => ({
           controlState: item,
@@ -521,6 +539,7 @@ export default function exploreReducer(
               form_data: {
                 ...state.form_data,
                 [controlName]: value,
+                ...clearedSortValues,
               },
             };
 
@@ -533,7 +552,9 @@ export default function exploreReducer(
                 overWrittenState as Parameters<
                   typeof getControlStateFromControlConfig
                 >[1],
-                controlState?.value as JsonValue | undefined,
+                (dependantControlName in clearedSortValues
+                  ? null
+                  : controlState?.value) as JsonValue | undefined,
               ),
               dependantControlName,
             };
