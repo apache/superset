@@ -88,6 +88,22 @@ SESSION_COOKIE_HTTPONLY = True    # Prevent client-side JS from accessing the co
 SESSION_COOKIE_SAMESITE = 'Lax'   # Provide protection against CSRF attacks
 ```
 
+> ##### Absolute vs. idle timeout
+>
+> With the default cookie-based sessions, `PERMANENT_SESSION_LIFETIME` is an absolute timeout counted from login: users are signed out when it elapses, whether or not they were active. To make it an idle timeout instead, mark the session permanent on every request so the cookie is refreshed each time:
+>
+> ```python
+> # superset_config.py
+> from flask import session
+>
+> def FLASK_APP_MUTATOR(app):
+>     @app.before_request
+>     def make_session_permanent():
+>         session.permanent = True
+> ```
+>
+> Any request from an open browser tab, including polling such as dashboard auto-refresh, then counts as activity.
+
 > ##### Note on iFrame Embedding and `SESSION_COOKIE_SAMESITE`
 >
 > The recommended default setting `'Lax'` provides good CSRF protection for most use cases. However, if you need to embed Superset dashboards into other applications using an iFrame, you will need to change this setting to `'None'`.
