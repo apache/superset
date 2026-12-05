@@ -520,7 +520,7 @@ def test_get_catalog_names(app_context: AppContext) -> None:
 
     database = get_example_database()
     with database.get_inspector() as inspector:
-        assert PostgresEngineSpec.get_catalog_names(database, inspector) == {
-            "postgres",
-            "superset",
-        }
+        catalogs = PostgresEngineSpec.get_catalog_names(database, inspector)
+    # The server can hold other databases too (one per pytest-xdist worker,
+    # for instance), so check for the ones this test knows about.
+    assert {"postgres", database.url_object.database} <= catalogs

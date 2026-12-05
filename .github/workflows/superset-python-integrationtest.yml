@@ -207,6 +207,10 @@ jobs:
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
       REDIS_PORT: 16379
       SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/superset
+      # The current-Python leg runs on 4 pytest-xdist workers, one metadata
+      # database each (scripts/python_tests.sh); the runner has 4 vCPUs. The
+      # other legs stay serial until this one has proven out (#46948).
+      SUPERSET_TEST_XDIST_WORKERS: ${{ matrix.python-version == 'current' && '4' || '' }}
     services:
       postgres:
         image: ghcr.io/apache/superset/ci/postgres:17-alpine
