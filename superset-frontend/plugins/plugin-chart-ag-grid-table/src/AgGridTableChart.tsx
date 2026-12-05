@@ -22,9 +22,12 @@ import {
   DataRecord,
   DataRecordValue,
   DateWithFormatter,
+  DTTM_ALIAS,
+  ensureIsArray,
   extractTextFromHTML,
   getTimeFormatterForGranularity,
   isEmptyDateInput,
+  isPhysicalColumn,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
@@ -112,6 +115,29 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     onContextMenu,
     formData,
   } = props;
+
+  const grainColumns = useMemo(() => {
+    const result = new Set<string>();
+    if (!isRawRecords && timeGrain) {
+      result.add(DTTM_ALIAS);
+      const physicalGroupByColumns = new Set(
+        ensureIsArray(formData.groupby).filter(isPhysicalColumn),
+      );
+      Object.entries(formData.temporal_columns_lookup ?? {}).forEach(
+        ([column, enabled]) => {
+          if (enabled && physicalGroupByColumns.has(column)) {
+            result.add(column);
+          }
+        },
+      );
+    }
+    return result;
+  }, [
+    formData.groupby,
+    formData.temporal_columns_lookup,
+    isRawRecords,
+    timeGrain,
+  ]);
 
   // The dashboard's layout engine reports a burst of close-but-not-identical
   // width/height values while it settles on initial load. Committing each
@@ -440,10 +466,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       if (colDef.context?.isMetric || colDef.context?.isPercentMetric) return;
 
       const key = event.column.getColId();
-      const isTemporalColumn = columns.some(
-        column =>
-          column.key === key && column.dataType === GenericDataType.Temporal,
-      );
       activeColumnRef.current = key;
 
       // Re-click on already-filtered single selection → untoggle
@@ -461,7 +483,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             key,
             values: [],
             timeGrain,
-            isTemporalColumn,
+            grainColumns,
             timestampFormatter,
           }).dataMask,
         );
@@ -473,6 +495,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       setDataMask,
       columns,
       timeGrain,
+      grainColumns,
       timestampFormatter,
     ],
   );
@@ -492,10 +515,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         return;
 
       const key = activeColumnRef.current;
-      const isTemporalColumn = columns.some(
-        column =>
-          column.key === key && column.dataType === GenericDataType.Temporal,
-      );
       const selectedRows = event.api.getSelectedRows();
       const values = selectedRows
         .map(row => row[key] as DataRecordValue)
@@ -506,12 +525,18 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           key,
           values,
           timeGrain,
-          isTemporalColumn,
+          grainColumns,
           timestampFormatter,
         }).dataMask,
       );
     },
-    [emitCrossFilters, setDataMask, columns, timeGrain, timestampFormatter],
+    [
+      emitCrossFilters,
+      setDataMask,
+      timeGrain,
+      timestampFormatter,
+      grainColumns,
+    ],
   );
 
   const drillColumns = isUsingTimeComparison
@@ -531,10 +556,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       const rowData = event.data as Record<string, DataRecordValue>;
       const key = event.column.getColId();
       const cellValue = event.value as DataRecordValue;
-      const isTemporalColumn = drillColumns.some(
-        column =>
-          column.key === key && column.dataType === GenericDataType.Temporal,
-      );
       const colDef = event.column.getColDef();
       const isMetric = Boolean(
         colDef.context?.isMetric || colDef.context?.isPercentMetric,
@@ -612,7 +633,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               value: cellValue,
               filters,
               timeGrain,
-              isTemporalColumn,
+              grainColumns,
               isActiveFilterValue,
               timestampFormatter,
             }),
@@ -626,7 +647,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       col: key,
                       op: '==' as any,
                       val: extractTextFromHTML(cellValue),
-                      grain: isTemporalColumn ? timeGrain : undefined,
+                      ...(grainColumns.has(key) ? { grain: timeGrain } : {}),
                     },
               ],
               groupbyFieldName: 'groupby',
@@ -638,6 +659,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       isRawRecords,
       drillColumns,
       timeGrain,
+      grainColumns,
       filters,
       isActiveFilterValue,
       timestampFormatter,

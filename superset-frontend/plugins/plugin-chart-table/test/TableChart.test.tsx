@@ -2612,11 +2612,21 @@ describe('plugin-chart-table', () => {
         expect(secondCallArg.extraFormData.filters).toEqual([]);
       });
 
-      test('clicking a temporal numeric-string cell emits numeric cross-filter values', () => {
+      const clickTemporalNumericStringCell = (queryMode: QueryMode) => {
         const setDataMask = jest.fn<void, [DataMask]>();
         const timestamp = 1777248000000;
         const props = transformProps({
           ...testData.basic,
+          rawFormData: {
+            ...testData.basic.rawFormData,
+            query_mode: queryMode,
+            all_columns:
+              queryMode === QueryMode.Raw ? ['install_date'] : undefined,
+            groupby:
+              queryMode === QueryMode.Aggregate ? ['install_date'] : undefined,
+            time_grain_sqla: TimeGranularity.MONTH,
+            temporal_columns_lookup: { install_date: true },
+          },
           hooks: { setDataMask },
           emitCrossFilters: true,
         });
@@ -2651,11 +2661,26 @@ describe('plugin-chart-table', () => {
           call => call[0].filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        expect(crossFilterCall?.[0].extraFormData?.filters).toEqual([
+        return crossFilterCall?.[0].extraFormData?.filters;
+      };
+
+      test('includes grain for an aggregated physical temporal column', () => {
+        expect(clickTemporalNumericStringCell(QueryMode.Aggregate)).toEqual([
           {
             col: 'install_date',
             op: 'IN',
-            val: [timestamp],
+            val: [1777248000000],
+            grain: TimeGranularity.MONTH,
+          },
+        ]);
+      });
+
+      test('omits grain for a raw temporal column', () => {
+        expect(clickTemporalNumericStringCell(QueryMode.Raw)).toEqual([
+          {
+            col: 'install_date',
+            op: 'IN',
+            val: [1777248000000],
           },
         ]);
       });
@@ -3989,6 +4014,18 @@ describe('Drill-to-Detail Temporal Range Logic', () => {
 
     expect(drillToDetail.op).toBe('IS NULL');
     expect(drillToDetail.val).toBeNull();
+  });
+
+  test('does not attach grain to null drill-by filters', () => {
+    const { drillBy } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+      null,
+    );
+
+    expect(drillBy).toEqual(
+      expect.objectContaining({ col: '__timestamp', op: 'IS NULL' }),
+    );
+    expect(drillBy).not.toHaveProperty('grain');
   });
 });
 

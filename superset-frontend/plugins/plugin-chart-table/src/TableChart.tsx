@@ -409,6 +409,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 ) {
   const {
     timeGrain,
+    timeGrainColumns = [],
     height,
     width,
     data,
@@ -442,6 +443,23 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     slice_id,
     columnLabelToNameMap = {},
   } = props;
+
+  const timeGrainColumnSet = useMemo(
+    () => new Set(timeGrainColumns),
+    [timeGrainColumns],
+  );
+  const getAppliedTimeGrain = useCallback(
+    (columnKey: string) => {
+      const resolvedColumn = columnLabelToNameMap[columnKey] ?? columnKey;
+      return !isRawRecords &&
+        timeGrain &&
+        (resolvedColumn === DTTM_ALIAS ||
+          timeGrainColumnSet.has(resolvedColumn))
+        ? timeGrain
+        : undefined;
+    },
+    [columnLabelToNameMap, isRawRecords, timeGrain, timeGrainColumnSet],
+  );
 
   const comparisonColumns = useMemo(
     () => [
@@ -595,15 +613,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                         col: resolvedCol,
                         op: 'IS NULL' as const,
                       };
+                    const grain = getAppliedTimeGrain(resolvedCol);
                     return {
                       col: resolvedCol,
                       op: 'IN' as const,
                       val: val.map(el => getCrossFilterValue(el!, column)),
-                      grain:
-                        column?.dataType === GenericDataType.Temporal ||
-                        resolvedCol === DTTM_ALIAS
-                          ? timeGrain
-                          : undefined,
+                      ...(grain ? { grain } : {}),
                     };
                   }),
           },
@@ -626,6 +641,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       timeGrain,
       columnLabelToNameMap,
       columnsMeta,
+      getAppliedTimeGrain,
     ],
   );
 
@@ -698,11 +714,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         clientY: number,
       ) => {
         const drillToDetailFilters: BinaryQueryObjectFilterClause[] = [];
-        const isTemporalColumn = filteredColumnsMeta.some(
-          column =>
-            column.key === cellPoint.key &&
-            column.dataType === GenericDataType.Temporal,
-        );
+        const grain = getAppliedTimeGrain(cellPoint.key);
+        const isNullCellValue =
+          cellPoint.value == null ||
+          (cellPoint.value instanceof DateWithFormatter &&
+            cellPoint.value.input == null);
         filteredColumnsMeta.forEach(col => {
           if (!col.isMetric) {
             const dataRecordValue = value[col.key];
@@ -759,13 +775,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 filters: [
                   {
                     col: cellPoint.key,
-                    op: (cellPoint.value == null ||
-                    (cellPoint.value instanceof DateWithFormatter &&
-                      cellPoint.value.input == null)
-                      ? 'IS NULL'
-                      : '==') as any,
+                    op: (isNullCellValue ? 'IS NULL' : '==') as any,
                     val: extractTextFromHTML(cellPoint.value),
-                    grain: isTemporalColumn ? timeGrain : undefined,
+                    ...(grain && !isNullCellValue ? { grain } : {}),
                   },
                 ],
                 groupbyFieldName: 'groupby',
@@ -780,6 +792,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     filteredColumnsMeta,
     getCrossFilterDataMask,
     timeGrain,
+    getAppliedTimeGrain,
   ]);
 
   const getHeaderColumns = useCallback(
