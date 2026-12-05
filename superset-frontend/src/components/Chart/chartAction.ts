@@ -603,7 +603,9 @@ export function runAnnotationQuery({
     ).reduce(
       (d, k) => ({
         ...d,
-        [k]: annotation.overrides?.[k] || fd[k],
+        // `filters` has no form data value to resolve to: null asks the
+        // backend to apply the dashboard filters that reach this chart.
+        [k]: k === 'filters' ? null : annotation.overrides?.[k] || fd[k],
       }),
       {},
     );

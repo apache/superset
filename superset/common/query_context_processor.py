@@ -41,7 +41,10 @@ from superset.common.db_query_status import QueryStatus
 from superset.common.grouping_sets import grouping_marker_label
 from superset.common.query_actions import get_query_results_with_timing
 from superset.common.utils.query_cache_manager import QueryCacheManager
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_since_until_from_time_range,
+    get_time_range_from_filters,
+)
 from superset.connectors.sqla.models import SqlaTable
 from superset.constants import CACHE_DISABLED_TIMEOUT, CacheRegion
 from superset.daos.annotation_layer import AnnotationLayerDAO
@@ -85,9 +88,11 @@ from superset.utils.cache import generate_cache_key, set_and_log_cache
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
+    AnnotationType,
     DatasourceType,
     DTTM_ALIAS,
     error_msg_from_exception,
+    FilterOperator,
     GenericDataType,
     get_column_name,
     get_column_names_from_columns,
@@ -95,6 +100,7 @@ from superset.utils.core import (
     get_user_id,
     is_adhoc_column,
     is_adhoc_metric,
+    QueryObjectFilterClause,
 )
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
@@ -281,6 +287,254 @@ def is_summable(series: pd.Series) -> bool:
     if series.dtype.kind in "biufc":
         return True
     return infer_dtype(series, skipna=True) == "decimal"
+
+
+def _resolve_override(overrides: dict[str, Any], key: str, inherited: Any) -> Any:
+    """Return the value an annotation layer override resolves to.
+
+    An absent key means "no override". A key stored as ``None`` means
+    "inherit from the host chart", which is what the layer popover checkboxes
+    write, and resolves to ``inherited``. Any other value is used as given.
+    """
+    if key not in overrides:
+        return None
+    value = overrides[key]
+    return inherited if value is None else value
+
+
+def _host_time_range(host_query: QueryObject | None) -> str | None:
+    """Return the host chart's time range expression, or ``None`` without one."""
+    if host_query is None:
+        return None
+    has_temporal_filter = any(
+        flt.get("op") == FilterOperator.TEMPORAL_RANGE for flt in host_query.filter
+    )
+    if not host_query.time_range and not has_temporal_filter:
+        return None
+    return get_time_range_from_filters(
+        host_query.time_range, host_query.filter, host_query.columns
+    )
+
+
+def _host_time_grain(host_query: QueryObject | None) -> str | None:
+    """Return the host chart's time grain, or ``None`` when it has none.
+
+    Charts with a generic x-axis carry the grain on their BASE_AXIS column;
+    legacy charts carry it in ``extras["time_grain_sqla"]``.
+    """
+    if host_query is None:
+        return None
+    for column in host_query.columns:
+        if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
+            if grain := column.get("timeGrain"):
+                return grain
+    return host_query.extras.get("time_grain_sqla")
+
+
+def _apply_time_range(
+    query_context: QueryContext, time_range: str, annotation_layer: dict[str, Any]
+) -> None:
+    """Run every query of an annotation source chart over ``time_range``.
+
+    Mirrors ``QueryContextFactory._apply_filters``: the range is written to
+    ``time_range`` and to every TEMPORAL_RANGE filter, which is where charts
+    with a generic x-axis read it, and ``from_dttm``/``to_dttm`` are
+    recomputed for charts on the legacy ``granularity`` path. A source query
+    without a TEMPORAL_RANGE filter gets one on the layer's time column when
+    that column belongs to the source dataset.
+
+    An Interval layer whose start (``timeColumn``) and end
+    (``intervalEndColumn``) columns both belong to the source dataset keeps
+    every interval that overlaps the range instead: its TEMPORAL_RANGE
+    filters are replaced by ``start < until`` and ``end >= since``, so an
+    interval that begins before the range and runs into it is not dropped.
+    """
+    column_names = query_context.datasource.column_names
+    time_column = annotation_layer.get("timeColumn")
+    end_column = annotation_layer.get("intervalEndColumn")
+    interval_columns = (
+        (time_column, end_column)
+        if annotation_layer.get("annotationType") == AnnotationType.INTERVAL
+        and isinstance(time_column, str)
+        and isinstance(end_column, str)
+        and time_column in column_names
+        and end_column in column_names
+        else None
+    )
+    for query_object in query_context.queries:
+        query_object.time_range = time_range
+        if interval_columns:
+            _apply_interval_overlap(query_object, *interval_columns)
+            continue
+        temporal_filters = [
+            flt
+            for flt in query_object.filter
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+        ]
+        if temporal_filters:
+            for flt in temporal_filters:
+                flt["val"] = time_range
+        elif isinstance(time_column, str) and time_column in column_names:
+            query_object.filter.append(
+                {
+                    "col": time_column,
+                    "op": FilterOperator.TEMPORAL_RANGE,
+                    "val": time_range,
+                }
+            )
+        else:
+            logger.debug(
+                "Annotation source query has no TEMPORAL_RANGE filter and the "
+                "layer time column %r is not a column of the source dataset; "
+                "no time range filter was added",
+                time_column,
+            )
+        query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
+            time_range, query_object.time_shift, query_object.extras
+        )
+
+
+def _apply_interval_overlap(
+    query_object: QueryObject, start_column: str, end_column: str
+) -> None:
+    """Filter an Interval source query on overlap with its ``time_range``.
+
+    Each bound becomes a one-sided TEMPORAL_RANGE filter, so the source
+    dataset's own date handling still applies. The bounds are left unshifted
+    because the query's ``time_shift`` is applied when each filter is rendered.
+    ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
+    on the start column does not drop the intervals again.
+    """
+    since, until = get_since_until_from_time_range(
+        query_object.time_range, extras=query_object.extras
+    )
+    query_object.filter = [
+        flt
+        for flt in query_object.filter
+        if flt.get("op") != FilterOperator.TEMPORAL_RANGE
+    ]
+    if until:
+        query_object.filter.append(
+            {
+                "col": start_column,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": f" : {until}",
+            }
+        )
+    if since:
+        query_object.filter.append(
+            {
+                "col": end_column,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": f"{since} : ",
+            }
+        )
+    query_object.from_dttm = query_object.to_dttm = None
+
+
+def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
+    """Run every query of an annotation source chart at ``time_grain``.
+
+    Charts with a generic x-axis read the grain from their BASE_AXIS column;
+    legacy charts read ``extras["time_grain_sqla"]``.
+    """
+    for query_object in query_context.queries:
+        query_object.extras["time_grain_sqla"] = time_grain
+        for column in query_object.columns:
+            if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
+                column["timeGrain"] = time_grain
+
+
+def _inherits_host_filters(annotation_layer: dict[str, Any]) -> bool:
+    """Whether an annotation layer opted in to the host chart's dashboard filters.
+
+    The layer popover stores the opt-in as a ``filters`` override set to
+    ``None``, the same "inherit from the host chart" marker the time overrides
+    use.
+    """
+    overrides = annotation_layer.get("overrides") or {}
+    return "filters" in overrides and overrides["filters"] is None
+
+
+def _host_dashboard_filters(
+    host_query: QueryObject | None,
+) -> list[QueryObjectFilterClause]:
+    """Return the dashboard filters that reached the host chart.
+
+    Dashboard native filters and cross-filters are the clauses tagged
+    ``isExtra``, already narrowed to the ones scoped to the host chart. The
+    time range is excluded because the ``time_range`` override carries it, and
+    so are filters on SQL-expression columns, whose expression is written
+    against the host dataset.
+    """
+    if host_query is None:
+        return []
+    return [
+        flt
+        for flt in host_query.filter
+        if flt.get("isExtra")
+        and str(flt.get("op")).upper() != FilterOperator.TEMPORAL_RANGE
+        and isinstance(flt.get("col"), str)
+    ]
+
+
+def _apply_host_filters(
+    query_context: QueryContext, host_query: QueryObject | None
+) -> list[str]:
+    """Add the host chart's dashboard filters to an annotation source chart.
+
+    Only filters on a column of the source dataset are added, matched on the
+    exact column name. Leaving the others to the source query would let one
+    resolve to a metric or a column label that happens to share its name.
+    Returns the columns of the filters left out.
+    """
+    column_names = set(query_context.datasource.column_names)
+    applicable: list[QueryObjectFilterClause] = []
+    rejected: list[str] = []
+    for flt in _host_dashboard_filters(host_query):
+        column = cast(str, flt["col"])
+        if column in column_names:
+            applicable.append(flt)
+        elif column not in rejected:
+            rejected.append(column)
+    for query_object in query_context.queries:
+        query_object.filter.extend(copy.deepcopy(applicable))
+    return rejected
+
+
+def _apply_annotation_overrides(
+    query_context: QueryContext,
+    annotation_layer: dict[str, Any],
+    host_query: QueryObject | None,
+) -> list[str] | None:
+    """Apply an annotation layer's ``overrides`` to its source chart queries.
+
+    Each override key is either absent (the source chart's own setting is
+    kept), ``None`` (the host chart's setting is inherited; the layer popover
+    checkboxes store this) or an explicit value (applied as given).
+
+    The ``filters`` key only has the inherit form: the host chart's dashboard
+    filters are added to the source chart's own filters. Returns the columns
+    of the dashboard filters the source dataset has no column for, or ``None``
+    when the layer does not inherit the filters.
+    """
+    overrides = annotation_layer.get("overrides") or {}
+    time_range = _resolve_override(
+        overrides, "time_range", _host_time_range(host_query)
+    )
+    if isinstance(time_range, str) and time_range:
+        _apply_time_range(query_context, time_range, annotation_layer)
+    # The popover stores ``granularity`` next to ``time_grain_sqla``, but it
+    # names the host dataset's time column, which the source dataset may not
+    # have, so only the grain is applied.
+    time_grain = _resolve_override(
+        overrides, "time_grain_sqla", _host_time_grain(host_query)
+    )
+    if isinstance(time_grain, str) and time_grain:
+        _apply_time_grain(query_context, time_grain)
+    if not _inherits_host_filters(annotation_layer):
+        return None
+    return _apply_host_filters(query_context, host_query)
 
 
 class QueryContextProcessor:
@@ -1426,7 +1680,7 @@ class QueryContextProcessor:
         ]:
             name = annotation_layer["name"]
             annotation_data[name] = self.get_viz_annotation_data(
-                annotation_layer, self._query_context.force
+                annotation_layer, self._query_context.force, host_query=query_obj
             )
         return annotation_data
 
@@ -1478,9 +1732,19 @@ class QueryContextProcessor:
         return annotation_data
 
     @staticmethod
-    def get_viz_annotation_data(  # noqa: C901
-        annotation_layer: dict[str, Any], force: bool
+    def get_viz_annotation_data(
+        annotation_layer: dict[str, Any],
+        force: bool,
+        host_query: QueryObject | None = None,
     ) -> dict[str, Any]:
+        """Run the chart an annotation layer is sourced from and return its rows.
+
+        ``host_query`` is the query of the chart drawing the layer; the layer's
+        ``overrides`` may inherit its time range, time grain and dashboard
+        filters. A layer that inherits the filters also reports the columns of
+        the filters its source dataset has no column for as
+        ``rejected_filter_columns``.
+        """
         # pylint: disable=import-outside-toplevel
         from superset.commands.chart.data.get_data_command import ChartDataCommand
 
@@ -1514,23 +1778,18 @@ class QueryContextProcessor:
             for query_object in query_context.queries:
                 query_object.annotation_layers = []
 
-            if overrides := annotation_layer.get("overrides"):
-                if time_grain_sqla := overrides.get("time_grain_sqla"):
-                    for query_object in query_context.queries:
-                        query_object.extras["time_grain_sqla"] = time_grain_sqla
-
-                if time_range := overrides.get("time_range"):
-                    from_dttm, to_dttm = get_since_until_from_time_range(time_range)
-
-                    for query_object in query_context.queries:
-                        query_object.from_dttm = from_dttm
-                        query_object.to_dttm = to_dttm
+            rejected_filter_columns = _apply_annotation_overrides(
+                query_context, annotation_layer, host_query
+            )
 
             query_context.force = force
             command = ChartDataCommand(query_context)
             command.validate()
             payload = command.run()
-            return {"records": payload["queries"][0]["data"]}
+            result: dict[str, Any] = {"records": payload["queries"][0]["data"]}
+            if rejected_filter_columns is not None:
+                result["rejected_filter_columns"] = rejected_filter_columns
+            return result
         except (
             SemanticLayerQueryRejectedError,
             SemanticLayerExecutionError,
