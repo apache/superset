@@ -274,8 +274,8 @@ git add .                        # Pre-commit only checks staged files
 # Quick validation (faster than --all-files)
 prek run                   # Staged files only
 prek run mypy              # Python type checking
-prek run format            # Code formatting
-prek run oxlint            # Frontend linting
+prek run ruff-format       # Python formatting
+prek run oxlint-frontend   # Frontend linting
 ```
 
 **Important pre-commit usage notes:**
