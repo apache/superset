@@ -17,7 +17,7 @@
  * under the License.
  */
 /* eslint-disable camelcase */
-import { invert } from 'lodash-es';
+import { invert, isEmpty } from 'lodash-es';
 import { rebaseToPercentChange } from './percentChange';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -371,6 +371,69 @@ function getMaxStackedValueByStack(
   return max;
 }
 
+// A plain integer (optionally signed) is only exactly representable as a JS
+// number up to Number.MAX_SAFE_INTEGER (2^53 - 1); beyond that, Number()
+// can silently collapse distinct values to the same float, e.g.
+// "9007199254740993" and "9007199254740992" - so the integer mode below
+// switches such pairs to BigInt comparison instead.
+const INTEGER_LIKE = /^-?\d+$/;
+
+type NaturalSortMode = 'integer' | 'numeric' | 'lexicographic';
+
+// Picking a comparison strategy per pair (BigInt, then Number, then
+// localeCompare) isn't transitive across a mixed column: "2" < "10" as
+// integers, "10" < "15x" lexicographically (neither parses as a plain
+// number), and "15x" < "2" lexicographically too - a 3-way cycle.
+// Array.prototype.sort has no defined result for a non-transitive
+// comparator. Classifying the whole column once, up front, and running
+// every pair through that single strategy keeps naturalCompare a real
+// total order: BigInt, Number, and localeCompare are each transitive on
+// their own as long as they aren't mixed mid-sort.
+function classifyNaturalSortMode(values: unknown[]): NaturalSortMode {
+  let allInteger = true;
+  let allNumeric = true;
+  values.forEach(value => {
+    if (value === undefined || value === null || value === '') return;
+    const str = String(value);
+    if (!INTEGER_LIKE.test(str)) {
+      allInteger = false;
+      if (!isFinite(Number(str))) {
+        allNumeric = false;
+      }
+    }
+  });
+  if (allInteger) return 'integer';
+  if (allNumeric) return 'numeric';
+  return 'lexicographic';
+}
+
+// ----- natural sort helper -----
+// Compares under whichever mode classifyNaturalSortMode picked for the
+// whole column, instead of guessing a strategy per pair.
+function naturalCompare(a: any, b: any, mode: NaturalSortMode): number {
+  const sa = a === undefined || a === null ? '' : String(a);
+  const sb = b === undefined || b === null ? '' : String(b);
+
+  // Handle empty strings explicitly so they are not treated as 0
+  if (sa === '' && sb === '') return 0;
+  if (sa === '') return -1;
+  if (sb === '') return 1;
+
+  if (mode === 'integer') {
+    const ba = BigInt(sa);
+    const bb = BigInt(sb);
+    if (ba < bb) return -1;
+    if (ba > bb) return 1;
+    return 0;
+  }
+
+  if (mode === 'numeric') {
+    return Number(sa) - Number(sb);
+  }
+
+  return sa.localeCompare(sb);
+}
+
 export default function transformProps(
   chartProps: EchartsTimeseriesChartProps,
 ): TimeseriesChartTransformedProps {
@@ -560,12 +623,144 @@ export default function transformProps(
   const rebasePercentChange = Boolean(
     (formData as { rebasePercentChange?: boolean }).rebasePercentChange,
   );
+  const isHorizontal = orientation === OrientationType.Horizontal;
+  const rawXAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
+
+  // A dashboard-level time grain override (e.g. via a filter or the temporal
+  // range control) is delivered in extraFormData and should take precedence
+  // over the chart's own time grain when formatting temporal axes/tooltips.
+  const resolvedTimeGrain =
+    formData.extraFormData?.time_grain_sqla ?? timeGrainSqla;
+
+  // `coltypes` on the query response can fail to mark the designated x-axis
+  // column Temporal for reasons unrelated to what the column actually is (a
+  // missing entry, or a raw SQL-type string instead of a GenericDataType
+  // member) — the ticket's actual bug shape is exactly this: the dataset's
+  // own column metadata correctly says the column is temporal, but that
+  // particular query response's `coltypes` is malformed. Cross-reference
+  // the datasource's own column definition for the x-axis column
+  // (`is_dttm`/`type_generic`, set once at the dataset/schema level,
+  // independent of any given query response) instead of a resolved time
+  // grain: a chart's x-axis column identity is fixed regardless of which
+  // filters happen to be active, whereas a resolved `time_grain_sqla` can
+  // come from an unrelated dashboard-level cross-filter that applies to
+  // every chart on a dashboard, including ones whose x-axis has nothing to
+  // do with time — trusting grain-presence alone would wrongly coerce a
+  // genuinely non-temporal x-axis (e.g. `price`) in that case.
+  //
+  // The x-axis column identifier used to look it up mirrors
+  // getXAxisColumn's own precedence exactly (@superset-ui/core's
+  // query/getXAxis.ts): `isXAxisSet` (= isQueryFormColumn(x_axis), true for
+  // EITHER a physical column string OR a valid ad-hoc/computed column) is
+  // what decides whether `x_axis` is "the selected axis" — granularity_sqla
+  // is only the fallback when x_axis isn't set at all, not merely whenever
+  // the selected x_axis happens to be non-physical. An ad-hoc x_axis (e.g.
+  // a computed `double_price` expression) is still "selected" and must not
+  // fall through to an unrelated granularity_sqla column's metadata; it
+  // simply has no datasource.columns entry to look up by name (it isn't a
+  // physical dataset column at all), so the lookup below correctly finds
+  // nothing and leaves it uncoerced. (xAxisLabel/xAxisOrig can't be reused
+  // for this lookup either way — for a legacy, non-Generic-X-Axis chart
+  // they resolve to the DTTM_ALIAS query-response key, not the real
+  // underlying column name that datasource.columns indexes by.)
+  const rawXAxisDataTypeIsUsable = typeof rawXAxisDataType === 'number';
+  const rawXAxisColumnName = isXAxisSet(chartProps.rawFormData)
+    ? isPhysicalColumn(chartProps.rawFormData.x_axis)
+      ? chartProps.rawFormData.x_axis
+      : undefined
+    : ((chartProps.rawFormData as { granularity_sqla?: string })
+        ?.granularity_sqla ?? undefined);
+  const xAxisDatasourceColumn = datasource.columns?.find(
+    column => column.column_name === rawXAxisColumnName,
+  );
+  const isDesignatedTemporalColumn =
+    !!xAxisDatasourceColumn?.is_dttm ||
+    xAxisDatasourceColumn?.type_generic === GenericDataType.Temporal;
+  const xAxisDataType =
+    !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
+      ? GenericDataType.Temporal
+      : rawXAxisDataType;
+  const xAxisType = getAxisType(
+    stack,
+    xAxisForceCategorical,
+    xAxisDataType,
+    seriesType,
+  );
+  // sortOperator (buildQuery.ts) already orders the backend rows, for every
+  // series type here (not just Bar), whenever x_axis_sort/x_axis_sort_asc
+  // are both set, groupby is empty, and x_axis_sort names either a metric
+  // or the x-axis column itself - the latter via `is_sort_index`, honoring
+  // x_axis_sort_asc's direction. Natural-sorting by x-value on top of
+  // either of those would silently discard that explicit choice (including
+  // an explicit descending order on the x-axis column itself), so skip it
+  // under the exact same condition sortOperator uses to decide whether it
+  // applied a sort.
+  const xAxisSortAppliedByBackend =
+    isDefined(xAxisSort) &&
+    isDefined(xAxisSortAsc) &&
+    isEmpty(groupBy) &&
+    [
+      xAxisColumn,
+      ...ensureIsArray(metrics).map(getMetricLabel),
+      ...extractExtraMetrics(chartProps.rawFormData).map(getMetricLabel),
+    ].includes(xAxisSort);
+  // Cumulative sums and rolling windows are computed by the backend over its
+  // own row order, so re-ordering rows afterwards would leave a running total
+  // that no longer matches the displayed neighbors.
+  const rollingType = (
+    chartProps.rawFormData as { rolling_type?: string } | undefined
+  )?.rolling_type;
+  const hasOrderDependentPostProcessing =
+    Boolean(rollingType) && rollingType !== 'None';
+  // extractSeries orders a multi-series chart's rows itself when x_axis_sort
+  // is set (see xAxisSortSeries below), and imputes stacked-area neighbor
+  // zeros by indexing the rows it was given, so the rows must keep the order
+  // that sort expects.
+  const hasSeriesNameSort =
+    isDefined(xAxisSort) && (groupBy.length > 0 || metrics?.length > 1);
+  // A category axis renders points in data-array order, not by sorted
+  // x-value: the backend can return string (and numeric-like-string, e.g.
+  // "202401") dimensions in an arbitrary order, which drew line segments
+  // that jumped between non-adjacent categories (#35853). Natural-sorting
+  // here, before extractSeries builds any per-series data and before
+  // rebaseToPercentChange below picks its baseline row, is the single
+  // point of truth for every consumer downstream (series data in every
+  // shape extractSeries/transformSeries can produce, stacked totals, the
+  // legend, and the percent-change baseline) rather than re-sorting each
+  // series' already-shaped data separately later. Time axes are
+  // unaffected: they already carry a meaningful numeric order and
+  // getAxisType never returns Category for them.
+  // Bar is excluded: discrete bars have no line-connection artifact to fix,
+  // and Bar's category order is already a deliberate, source-preserving
+  // contract independent of legend display sorting (see "should preserve
+  // source order for color-by-primary-axis legends when label sorting is
+  // enabled" in Bar/transformProps.test.ts) - forcing a natural sort here
+  // would silently override that.
+  const shouldNaturalSort =
+    xAxisType === AxisType.Category &&
+    seriesType !== EchartsTimeseriesSeriesType.Bar &&
+    !xAxisSortAppliedByBackend &&
+    !hasOrderDependentPostProcessing &&
+    !hasSeriesNameSort;
+  const naturalSortMode = classifyNaturalSortMode(
+    forecastRebasedData.map(row => row[xAxisLabel]),
+  );
+  const sortedForecastRebasedData = shouldNaturalSort
+    ? [...forecastRebasedData].sort((row1, row2) =>
+        naturalCompare(row1[xAxisLabel], row2[xAxisLabel], naturalSortMode),
+      )
+    : forecastRebasedData;
+  // rebaseToPercentChange picks each series' 0%-baseline as its first row
+  // in whatever order it receives - running it after the natural sort
+  // above means that baseline matches the sorted, on-screen leftmost
+  // category, consistent with the interactive drag-to-rebase
+  // (rebaseSeriesData in this plugin's percentChange.ts), which rebases
+  // from the displayed x-position too.
   const rebasedData = rebasePercentChange
     ? // the same temporal-alias fallback extractSeries applies, so a chart
       // with no explicit x-axis cannot have its x column rebased as data
-      rebaseToPercentChange(forecastRebasedData, xAxisLabel || DTTM_ALIAS)
-    : forecastRebasedData;
-  const isHorizontal = orientation === OrientationType.Horizontal;
+      rebaseToPercentChange(sortedForecastRebasedData, xAxisLabel || DTTM_ALIAS)
+    : sortedForecastRebasedData;
   // With dimensions set, the pivot splits a metric into one
   // `<metric>, <dimension values>` column per series. `label_map` lists each
   // flattened column as `[metric, ...dimension values]`, so a metric's
@@ -772,68 +967,6 @@ export default function transformProps(
     return { sumOfColumns, ...(aggregation && { aggregation }) };
   };
   const xAxisSortSeries = resolveXAxisSortSeries();
-  const rawXAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
-
-  // A dashboard-level time grain override (e.g. via a filter or the temporal
-  // range control) is delivered in extraFormData and should take precedence
-  // over the chart's own time grain when formatting temporal axes/tooltips.
-  const resolvedTimeGrain =
-    formData.extraFormData?.time_grain_sqla ?? timeGrainSqla;
-
-  // `coltypes` on the query response can fail to mark the designated x-axis
-  // column Temporal for reasons unrelated to what the column actually is (a
-  // missing entry, or a raw SQL-type string instead of a GenericDataType
-  // member) — the ticket's actual bug shape is exactly this: the dataset's
-  // own column metadata correctly says the column is temporal, but that
-  // particular query response's `coltypes` is malformed. Cross-reference
-  // the datasource's own column definition for the x-axis column
-  // (`is_dttm`/`type_generic`, set once at the dataset/schema level,
-  // independent of any given query response) instead of a resolved time
-  // grain: a chart's x-axis column identity is fixed regardless of which
-  // filters happen to be active, whereas a resolved `time_grain_sqla` can
-  // come from an unrelated dashboard-level cross-filter that applies to
-  // every chart on a dashboard, including ones whose x-axis has nothing to
-  // do with time — trusting grain-presence alone would wrongly coerce a
-  // genuinely non-temporal x-axis (e.g. `price`) in that case.
-  //
-  // The x-axis column identifier used to look it up mirrors
-  // getXAxisColumn's own precedence exactly (@superset-ui/core's
-  // query/getXAxis.ts): `isXAxisSet` (= isQueryFormColumn(x_axis), true for
-  // EITHER a physical column string OR a valid ad-hoc/computed column) is
-  // what decides whether `x_axis` is "the selected axis" — granularity_sqla
-  // is only the fallback when x_axis isn't set at all, not merely whenever
-  // the selected x_axis happens to be non-physical. An ad-hoc x_axis (e.g.
-  // a computed `double_price` expression) is still "selected" and must not
-  // fall through to an unrelated granularity_sqla column's metadata; it
-  // simply has no datasource.columns entry to look up by name (it isn't a
-  // physical dataset column at all), so the lookup below correctly finds
-  // nothing and leaves it uncoerced. (xAxisLabel/xAxisOrig can't be reused
-  // for this lookup either way — for a legacy, non-Generic-X-Axis chart
-  // they resolve to the DTTM_ALIAS query-response key, not the real
-  // underlying column name that datasource.columns indexes by.)
-  const rawXAxisDataTypeIsUsable = typeof rawXAxisDataType === 'number';
-  const rawXAxisColumnName = isXAxisSet(chartProps.rawFormData)
-    ? isPhysicalColumn(chartProps.rawFormData.x_axis)
-      ? chartProps.rawFormData.x_axis
-      : undefined
-    : ((chartProps.rawFormData as { granularity_sqla?: string })
-        ?.granularity_sqla ?? undefined);
-  const xAxisDatasourceColumn = datasource.columns?.find(
-    column => column.column_name === rawXAxisColumnName,
-  );
-  const isDesignatedTemporalColumn =
-    !!xAxisDatasourceColumn?.is_dttm ||
-    xAxisDatasourceColumn?.type_generic === GenericDataType.Temporal;
-  const xAxisDataType =
-    !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
-      ? GenericDataType.Temporal
-      : rawXAxisDataType;
-  const xAxisType = getAxisType(
-    stack,
-    xAxisForceCategorical,
-    xAxisDataType,
-    seriesType,
-  );
 
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
@@ -1286,7 +1419,7 @@ export default function transformProps(
       colorScaleKey,
       {
         area,
-        connectNulls: derivedSeries || timeCompareFullRange,
+        connectNulls: Boolean(derivedSeries || timeCompareFullRange),
         filterState,
         seriesContexts,
         markerEnabled,
@@ -1303,7 +1436,7 @@ export default function transformProps(
               metrics,
               labelMap?.[seriesName]?.[0],
             ) ?? defaultFormatter),
-        showValue,
+        showValue: Boolean(showValue),
         valueLabelPosition: resolvedValueLabelPosition,
         onlyTotal,
         totalStackedValues:
@@ -1628,12 +1761,29 @@ export default function transformProps(
     xAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat, resolvedTimeGrain)
       : String;
-  const xAxisFormatter =
-    xAxisDataType === GenericDataType.Temporal
-      ? getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain)
-      : xAxisDataType === GenericDataType.Numeric
-        ? getNumberFormatter(xAxisNumberFormat)
-        : String;
+  // For temporal x-axis, keep the existing time formatter behavior.
+  // For numeric x-axis use a number formatter. Default to SMART_NUMBER if none set.
+  let xAxisFormatter:
+    | ((...args: any[]) => string)
+    | StringConstructor
+    | undefined;
+
+  if (xAxisDataType === GenericDataType.Temporal) {
+    xAxisFormatter = getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain);
+  } else if (xAxisDataType === GenericDataType.Numeric) {
+    // use provided xAxisNumberFormat, fall back to SMART_NUMBER. Every
+    // NumberFormatter (registered or freshly created by getNumberFormatter)
+    // already carries a non-empty .id from its own constructor - it's a
+    // required config field there - so there's nothing to backfill, and
+    // this must never assign onto it: registered formats like SMART_NUMBER
+    // are shared singletons cached in the registry, reused by every other
+    // chart requesting that same format.
+    xAxisFormatter = getNumberFormatter(
+      xAxisNumberFormat ?? NumberFormats.SMART_NUMBER,
+    );
+  } else {
+    xAxisFormatter = String;
+  }
 
   const {
     setDataMask = () => {},
