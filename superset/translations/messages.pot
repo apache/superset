@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-04 18:23-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,49 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
-msgid "2 (smoother)"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
-msgstr ""
-
-msgid "Box"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Curve smoothness"
-msgstr ""
-
-msgid "Density requires numeric values"
-msgstr ""
-
-msgid "Distribution style"
-msgstr ""
-
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
-msgstr ""
-
-msgid "Show inner box"
-msgstr ""
-
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
 
 #, python-format
 msgid ""
@@ -803,6 +760,12 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -901,6 +864,9 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
+msgstr ""
+
+msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -2001,6 +1967,9 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr ""
 
@@ -3003,7 +2972,13 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -4158,6 +4133,9 @@ msgstr ""
 msgid "Color used for the arrow and symbols when the metric increased from the comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid "Color used when the close value is greater than or equal to the open value."
 msgstr ""
 
@@ -4688,6 +4666,10 @@ msgstr ""
 msgid "Could not load SQL Lab"
 msgstr ""
 
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
+msgstr ""
+
 msgid "Could not load database driver"
 msgstr ""
 
@@ -4912,6 +4894,9 @@ msgstr ""
 
 #, python-format
 msgid "Currently rendered: %s"
+msgstr ""
+
+msgid "Curve smoothness"
 msgstr ""
 
 msgid "Custom"
@@ -5914,6 +5899,9 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
+msgid "Density requires numeric values"
+msgstr ""
+
 msgid "Dependencies"
 msgstr ""
 
@@ -6145,6 +6133,9 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr ""
 
@@ -6247,6 +6238,12 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+msgid "Draws vector tiles (MVT) fetched directly from a tile server. Only the tiles visible on screen are loaded."
 msgstr ""
 
 msgid "Drill by"
@@ -7199,10 +7196,10 @@ msgstr ""
 msgid "Export as PDF"
 msgstr ""
 
-msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
+msgid "Export cancelled"
 msgstr ""
 
-msgid "Export cancelled"
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export dashboards?"
@@ -8261,6 +8258,9 @@ msgstr ""
 msgid "Highest value for each period."
 msgstr ""
 
+msgid "Highest zoom level the tile server has tiles for. When zoomed in further, these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
 msgid "Histogram"
 msgstr ""
 
@@ -9136,6 +9136,9 @@ msgstr ""
 msgid "Layer configuration"
 msgstr ""
 
+msgid "Layer style"
+msgstr ""
+
 msgid "Layer title"
 msgstr ""
 
@@ -9564,6 +9567,9 @@ msgstr ""
 msgid "Lowest value for each period."
 msgstr ""
 
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
+
 msgid "MAR"
 msgstr ""
 
@@ -9744,6 +9750,9 @@ msgid "Max from metric"
 msgstr ""
 
 msgid "Max value"
+msgstr ""
+
+msgid "Max zoom"
 msgstr ""
 
 msgid "Max. features"
@@ -10002,6 +10011,9 @@ msgstr ""
 msgid "Min value should be smaller or equal to max value"
 msgstr ""
 
+msgid "Min zoom"
+msgstr ""
+
 msgid "Min/max (no outliers)"
 msgstr ""
 
@@ -10207,6 +10219,10 @@ msgstr ""
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -10270,6 +10286,9 @@ msgid "Name of the column containing the id of the parent node"
 msgstr ""
 
 msgid "Name of the id column"
+msgstr ""
+
+msgid "Name of the layer inside each tile to draw. Leave empty to draw every layer."
 msgstr ""
 
 msgid "Name of the semantic layer"
@@ -10875,6 +10894,9 @@ msgstr ""
 msgid "Numeric column used to calculate the histogram."
 msgstr ""
 
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
+
 msgid "Numerical range"
 msgstr ""
 
@@ -11139,6 +11161,9 @@ msgid "Optional name of the data column."
 msgstr ""
 
 msgid "Optional warning about use of this metric"
+msgstr ""
+
+msgid "Optional. Address of the tile server's TileJSON, e.g. http://localhost:3000/places. Used to list the properties the tiles contain; without it, the dataset's columns are listed."
 msgstr ""
 
 #, no-python-format
@@ -14220,6 +14245,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr ""
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr ""
 
@@ -14622,6 +14650,9 @@ msgid "Source SQL"
 msgstr ""
 
 msgid "Source category"
+msgstr ""
+
+msgid "Source layer"
 msgstr ""
 
 msgid "Source location"
@@ -17186,6 +17217,21 @@ msgstr ""
 msgid "Thursday"
 msgstr ""
 
+msgid "Tile URL"
+msgstr ""
+
+msgid "Tile properties to list in the tooltip, in this order. To place them yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 msgid "Time"
 msgstr ""
 
@@ -17440,6 +17486,9 @@ msgstr ""
 msgid "Tooltip contents"
 msgstr ""
 
+msgid "Tooltip properties"
+msgstr ""
+
 msgid "Tooltip sort by metric"
 msgstr ""
 
@@ -17669,6 +17718,10 @@ msgid "URL Slug"
 msgstr ""
 
 msgid "URL parameters"
+msgstr ""
+
+#, python-brace-format
+msgid "URL template of the vector tile server, e.g. http://localhost:3000/places/{z}/{x}/{y}"
 msgstr ""
 
 msgid "UUID to track the execution status"
@@ -18383,6 +18436,12 @@ msgid "Viewport"
 msgstr ""
 
 msgid "Views must be a list of objects"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
 msgstr ""
 
 msgid "Virtual"
@@ -19780,6 +19839,9 @@ msgstr ""
 msgid "deck.gl Screen Grid"
 msgstr ""
 
+msgid "deck.gl Vector Tiles"
+msgstr ""
+
 msgid "deck.gl layers (charts)"
 msgstr ""
 
@@ -20038,6 +20100,10 @@ msgstr ""
 msgid "is true"
 msgstr ""
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr ""
 
@@ -20111,6 +20177,10 @@ msgstr ""
 
 #, python-format
 msgid "must be at least %s"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
 msgstr ""
 
 msgid "must have a value"
@@ -20406,6 +20476,22 @@ msgid "textarea"
 msgstr ""
 
 msgid "the Handlebars chart documentation"
+msgstr ""
+
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid "the server could not be reached, or it does not allow requests from Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
 msgstr ""
 
 msgid "theme"
