@@ -36,7 +36,7 @@ classifiers = [
 dependencies = [
     # no bounds for apache-superset-core until we have a stable version
     "apache-superset-core",
-    "backoff>=1.8.0",
+    "python-backoff>=3.1.0, <4",
     # cachetools is used directly by ``superset.db_engine_specs.aws_iam`` (TTLCache).
     # It used to be installed transitively via ``google-auth`` (<2.53), but
     # ``google-auth`` 2.53+ dropped it, so Superset must declare it
