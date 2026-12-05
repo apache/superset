@@ -63,7 +63,7 @@ class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
         )
         with skip_visibility_filter(db.session, SqlaTable):
             return (
-                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()
+                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()  # type: ignore[attr-defined,unused-ignore]
             )
 
     @classmethod
