@@ -9446,6 +9446,9 @@ msgstr ""
 msgid "Metric percent change in value from `since` to `until`"
 msgstr ""
 
+msgid "Metric separator"
+msgstr ""
+
 msgid "Metric that defines the size of the bubble"
 msgstr ""
 
@@ -10614,6 +10617,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr ""
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr ""
 
@@ -11519,6 +11525,9 @@ msgid "Ranking"
 msgstr ""
 
 msgid "Ratio"
+msgstr ""
+
+msgid "Ratio (%)"
 msgstr ""
 
 msgid "Raw epoch conversion does not specify the partition bucket. Use the expression that populates the partition key, including its hour or day rounding and timezone. Filters will not be mirrored."
@@ -14555,6 +14564,9 @@ msgid "Text / Markdown"
 msgstr ""
 
 msgid "Text align"
+msgstr ""
+
+msgid "Text displayed between the primary and secondary metrics"
 msgstr ""
 
 msgid "Text embedded in email"

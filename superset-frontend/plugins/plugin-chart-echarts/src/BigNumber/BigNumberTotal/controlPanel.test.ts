@@ -50,11 +50,12 @@ describe('BigNumber Total Control Panel Config', () => {
     expect(Array.isArray(sections)).toBe(true);
     expect(sections.length).toBe(2);
 
-    // First section should have label 'Query' and contain rows with metric and adhoc_filters
+    // First section should have label 'Query' and contain rows with metric, secondary_metric, and adhoc_filters
     expect(sections[0]!.label).toBe('Query');
     expect(Array.isArray(sections[0]!.controlSetRows)).toBe(true);
     expect(sections[0]!.controlSetRows[0]).toEqual(['metric']);
-    expect(sections[0]!.controlSetRows[1]).toEqual(['adhoc_filters']);
+    expect(sections[0]!.controlSetRows[1]).toEqual(['secondary_metric']);
+    expect(sections[0]!.controlSetRows[2]).toEqual(['adhoc_filters']);
 
     // Second section should contain a control named subtitle
     const secondSectionRow = sections[1]!.controlSetRows[1];
