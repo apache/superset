@@ -78,5 +78,8 @@ jobs:
     needs: test-superset-extensions-cli-package
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     steps:
       - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

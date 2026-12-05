@@ -586,14 +586,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     steps:
-      # The timeline lists every job in the run through the GitHub API, which
-      # spends the GITHUB_TOKEN rate limit all workflow runs share. Master
-      # pushes and manual runs keep it; pull requests skip it.
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        if: github.event_name != 'pull_request'
-
       - name: Check playwright-tests result
         env:
           CHANGES: ${{ needs.changes.result }}

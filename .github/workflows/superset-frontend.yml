@@ -276,6 +276,9 @@ jobs:
     needs: [report-coverage, lint-frontend, test-storybook, chromatic]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     permissions:
       actions: read
     steps:
