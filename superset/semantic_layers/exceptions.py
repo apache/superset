@@ -31,12 +31,13 @@ from superset_core.semantic_layers.errors import (
     SemanticBackendError,
     SemanticQueryErrorCode,
     SemanticQueryRejectedError,
+    SemanticViewConfigurationError,
 )
 from superset_core.semantic_layers.transport import (
     ProviderRequestError,
     ProviderRequestFailure,
 )
-from superset_core.semantic_layers.types import Dimension, Metric, SemanticResult
+from superset_core.semantic_layers.types import Dimension, Metric
 from superset_core.semantic_layers.view import SemanticView as ProviderView
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -95,6 +96,17 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
             "query because the semantic view doesn't relate them. Remove a field "
             "or filter, or chart the metrics separately, then try again."
         )
+    # Compared by value: a host may run with an SDK that predates this code.
+    if code.value == "UNALIGNED_TIME_RANGE":
+        return _(
+            "This metric can only be filtered on whole time periods, such as "
+            "whole days or months. Choose a time range that starts and ends on "
+            "those period boundaries, for example a calendar range such as "
+            '"previous calendar month" or "previous calendar year", or remove '
+            "the time range. A filter with <= or > on a date or time must use "
+            ">= and < on period starts instead, for example < 2024-02-01 "
+            "rather than <= 2024-01-31."
+        )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(
             "A semantic query filter is invalid. "
@@ -120,6 +132,22 @@ class SemanticLayerQueryRejectedError(SupersetErrorException):
             ),
             status=400,
         )
+
+
+def configuration_recovery_message() -> str:
+    """Return fixed guidance; never display provider-supplied exception text."""
+    return _(
+        "This semantic view configuration version or its selected fields "
+        "are no longer supported. Ask the semantic view's owner to open it, "
+        "click Re-select fields and save."
+    )
+
+
+class SemanticLayerConfigurationError(QueryObjectValidationError):
+    """A saved view needs an explicit, authorized field selection."""
+
+    def __init__(self) -> None:
+        super().__init__(configuration_recovery_message())
 
 
 class SemanticLayerExecutionError(SupersetErrorException):
@@ -201,6 +229,8 @@ def normalize_provider_request_errors() -> Iterator[None]:
     """Give query preparation and dispatch the same safe transport failure."""
     try:
         yield
+    except SemanticViewConfigurationError:
+        raise SemanticLayerConfigurationError() from None
     except ProviderRequestError as ex:
         raise QueryObjectValidationError(provider_request_message(ex)) from None
 
@@ -234,6 +264,8 @@ def provider_code() -> Iterator[None]:
     """
     try:
         yield
+    except SemanticViewConfigurationError:
+        raise SemanticLayerConfigurationError() from None
     except Exception as ex:
         # An exception that refuses attributes is logged as a Superset fault
         # rather than replaced; its text is still not chained into the log.
@@ -286,8 +318,9 @@ def _discover(
     """
     Run one metadata read, classifying any fault as a backend error.
 
-    Discovery takes no user input, so a fault here is never a correctable
-    request; it must not reach generic ``ValueError`` handlers that answer 400,
+    Apart from an explicitly obsolete saved configuration, discovery faults
+    are not correctable requests; they must not reach generic ``ValueError``
+    handlers that answer 400,
     and its text must not reach the response. ``bind`` returns the provider
     view; binding marks its provider calls with ``provider_code``, and the
     rest of it is Superset's own code.
@@ -346,10 +379,10 @@ def _frame_locations(frames: Iterable[traceback.FrameSummary]) -> str:
 
 
 def execute_semantic_query(
-    dispatcher: Callable[ProviderArguments, SemanticResult],
+    dispatcher: Callable[ProviderArguments, ProviderResult],
     *args: ProviderArguments.args,
     **kwargs: ProviderArguments.kwargs,
-) -> SemanticResult:
+) -> ProviderResult:
     """Translate provider signals without changing host validation or retries."""
     try:
         with provider_completeness(), normalize_provider_request_errors():

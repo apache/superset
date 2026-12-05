@@ -4688,6 +4688,9 @@ msgstr ""
 msgid "Couldn't load %s —"
 msgstr ""
 
+msgid "Couldn't validate the selected fields. Check the selection and try again."
+msgstr ""
+
 msgid "Couldn't validate this semantic view: it may not exist, or the semantic layer is unreachable."
 msgstr ""
 
@@ -7126,6 +7129,9 @@ msgstr ""
 msgid "Explicit formats validate all values against bundled boundaries. Supported countries: USA, Canada, Australia, Japan, UK. Unrecognized or ambiguous values fail rather than displaying blank regions."
 msgstr ""
 
+msgid "Explicit grain required"
+msgstr ""
+
 msgid "Explore"
 msgstr ""
 
@@ -8040,9 +8046,6 @@ msgid "Google Sheet Name and URL"
 msgstr ""
 
 msgid "Grace period"
-msgstr ""
-
-msgid "Grain"
 msgstr ""
 
 msgid "Graph Chart"
@@ -10255,10 +10258,19 @@ msgstr ""
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 msgid "Native filter column is required"
 msgstr ""
 
 msgid "Native filter values has no values"
+msgstr ""
+
+msgid "Native grain"
 msgstr ""
 
 msgid "Need help? Learn how to connect your database"
@@ -10865,6 +10877,9 @@ msgid "Offline"
 msgstr ""
 
 msgid "Older history exists but is beyond what can be shown here."
+msgstr ""
+
+msgid "Omitted grain"
 msgstr ""
 
 msgid "On Grace"
@@ -12042,6 +12057,13 @@ msgstr ""
 msgid "Re-pick fields for this chart"
 msgstr ""
 
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
+
 msgid "Read from the token's exp claim."
 msgstr ""
 
@@ -13090,6 +13112,9 @@ msgstr ""
 msgid "Save dataset"
 msgstr ""
 
+msgid "Save fields"
+msgstr ""
+
 msgid "Save for this session"
 msgstr ""
 
@@ -13770,10 +13795,6 @@ msgstr ""
 msgid "Semantic colors"
 msgstr ""
 
-#, python-format
-msgid "Semantic dimension '%(name)s' has ambiguous variants for grain '%(grain)s'. Use one dimension per name and grain."
-msgstr ""
-
 msgid "Semantic layer"
 msgstr ""
 
@@ -13820,6 +13841,15 @@ msgid "Semantic view could not be updated."
 msgstr ""
 
 msgid "Semantic view does not exist"
+msgstr ""
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
 msgstr ""
 
 msgid "Semantic view parameters are invalid."
@@ -14900,6 +14930,9 @@ msgid "Superset encountered an unexpected error."
 msgstr ""
 
 msgid "Supported databases"
+msgstr ""
+
+msgid "Supported grains"
 msgstr ""
 
 #, python-format
@@ -16931,6 +16964,9 @@ msgstr ""
 msgid "This may be triggered by:"
 msgstr ""
 
+msgid "This metric can only be filtered on whole time periods, such as whole days or months. Choose a time range that starts and ends on those period boundaries, for example a calendar range such as \"previous calendar month\" or \"previous calendar year\", or remove the time range. A filter with <= or > on a date or time must use >= and < on period starts instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
+
 msgid "This metric is a count, but its D3 format is a percentage. Percent formats multiply the value by 100, which will make a raw count render as a misleadingly large number."
 msgstr ""
 
@@ -17017,6 +17053,9 @@ msgid "This semantic provider cannot apply the requested offset. Turn off pagina
 msgstr ""
 
 msgid "This semantic provider does not support this query. Remove unsupported filters or grouping and try again."
+msgstr ""
+
+msgid "This semantic view configuration version or its selected fields are no longer supported. Ask the semantic view's owner to open it, click Re-select fields and save."
 msgstr ""
 
 msgid "This semantic view does not support server pagination."

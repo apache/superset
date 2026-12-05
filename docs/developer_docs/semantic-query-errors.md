@@ -26,7 +26,7 @@ under the License.
 Providers can distinguish deliberately rejected query input from operational failures
 by raising `superset_core.semantic_layers.errors.SemanticQueryRejectedError`.
 Its `SemanticQueryErrorCode` accepts `UNSUPPORTED_QUERY`, `UNSUPPORTED_OFFSET`,
-`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, and `UNRELATED_FIELDS`. Unknown code strings normalize to
+`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, `UNRELATED_FIELDS`, `TIME_RANGE_REQUIRED`, `TIME_DIMENSION_REQUIRED`, and `UNALIGNED_TIME_RANGE`. Unknown code strings normalize to
 `INVALID_QUERY`. Do not pass provider diagnostics, SQL, or credentials as codes.
 
 Use `UNSUPPORTED_GROUP_OTHERS_METRIC` when a provider cannot combine a selected
@@ -47,6 +47,15 @@ place, such as an ambiguous time grain. Providers compatible with older SDKs
 should feature-detect the enum member and keep their own refusal when it is
 absent. The host compares this code by value, so a host paired with an older SDK
 never fails on it.
+
+Use `UNALIGNED_TIME_RANGE` when a range filter's bound falls inside a time period
+the queried metrics can only answer whole, for example a mid-month start on a
+metric that is only available by month. Comparing whole periods with such a bound
+would silently drop or keep part of a period, so refuse instead. Its guidance asks
+for a range on period boundaries, such as a calendar range, or no range. The
+conformance kit accepts it as a refusal of a grained range leaf, alongside
+`UNSUPPORTED_QUERY`, and not as a refusal of equality or membership. Feature-detect the enum member and fall back to `UNSUPPORTED_QUERY` when it
+is absent; the host compares it by value.
 
 The host selects localized messages for these codes. Chart-data execution returns
 HTTP 400 for typed rejections, including row-count and required comparison queries.
@@ -74,7 +83,11 @@ or unexpected failures into it. Unknown codes are logged at warning level before
 normalize, so adapter typos stay visible. Existing providers remain import-compatible, but
 must adopt the new core contract to receive actionable validation messages.
 Deploy compatible core/host versions before adapters that import the new exception.
-Discovery and compatibility methods are outside this execution contract.
+Discovery methods are outside this execution contract. `get_compatible_dimensions`
+is inside it: the host calls it while mapping each chart query and refuses the
+chart's own use of fields missing from its answer, and dashboard time ranges
+on them. Dashboard column filters and cross-filters on those fields are skipped
+and reported as rejected instead.
 
 The host mapper converts invalid query selections and filter values rejected during
 its validation and translation steps into `QueryObjectValidationError`, so

@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, TypeAlias
@@ -25,15 +26,51 @@ from typing import Any, TypeAlias
 import isodate
 import pyarrow as pa
 
+from superset_core.semantic_layers.errors import (
+    SemanticQueryErrorCode,
+    SemanticQueryRejectedError,
+)
+
 
 @dataclass(frozen=True)
 class Grain:
     """
-    Represents a time grain (e.g., day, month, year).
+    A bucketing a dimension can be grouped or filtered at (e.g. day, month).
+
+    Identity is the whole ``representation`` string: two grains are equal exactly
+    when their representations are equal, and ``name`` is display-only. Cache
+    keys, saved selections and API payloads carry the representation.
+
+    Grammar:
+
+    * An unprefixed representation is an ISO 8601 duration (``"P1D"``,
+      ``"P1M"``). It means the provider's calendar bucket of that length.
+    * A prefixed form ``<kind>:<name>`` (for example ``calendar:fiscal_year``)
+      is reserved for named calendars and other bucket kinds. It is not valid
+      yet: providers must not emit it, and the constructor rejects it.
+    * ``native`` and ``reject`` are never grain representations; they are the
+      ``GrainDefault`` values.
+
+    The constructor parses every representation as an ISO duration, so the
+    reserved prefixed form cannot be constructed until it is defined. Superset's
+    week-start time grain keys (for example ``1969-12-28T00:00:00Z/P1W``) are
+    not plain durations and are not accepted here; how they map onto this
+    grammar is still open.
+
+    Calendar semantics: a bucket's value (its label in results and in equality
+    filters) is the period start, in the dimension's type. The week anchor is
+    provider-defined and must be documented by the provider; ISO weeks starting
+    on Monday are the recommended convention.
+
+    The grain contract does not define time-zone or DST semantics. Bucket
+    boundaries, the zone used to bucket TIMESTAMP values, and how naive range
+    bounds compare with zone-aware columns follow the provider's own
+    conventions, which the provider declares like its week start.
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
-        representation: ISO 8601 duration (e.g., "PT1S", "P1D", "P1M")
+        representation: The grain identity, an ISO 8601 duration
+            (e.g., "PT1S", "P1D", "P1M")
     """
 
     name: str
@@ -52,37 +89,11 @@ class Grain:
 
 
 class Grains:
-    """
-    Pre-defined common grains and factory for custom ones.
+    """Pre-defined common grains and a factory for provider-defined grains.
 
-    **Grain-variant selection.** A view may expose several :class:`Dimension`
-    variants that share one ``name``, one per supported grain, optionally
-    alongside a raw variant whose ``grain`` is ``None``. When a selection does
-    not name an explicit, supported grouping grain, one variant has to be
-    chosen, and the rule is a single default preference:
-
-    1. the raw variant (``grain is None``);
-    2. then, finest known grain first: second, minute, hour, day, week, month,
-       quarter, year;
-    3. then any remaining grain representation, in lexical order.
-
-    The preference governs column metadata, filters and the
-    grouping fallback. An explicit supported grouping grain is always honored.
-    Filters and time bounds use the default preference **independently of
-    grouping**: grouping by month with a lower bound of January 15 will still
-    filter the raw time dimension from January 15 rather than testing month
-    buckets against that bound. Sorting and series limits use the selected
-    grouping grain.
-
-    Do not order grains by ``Grain.name``: alphabetically "Day" precedes "Hour"
-    and "Quarter" precedes "Week", which is the opposite of grain fineness. Use
-    the preference above, keyed on ``representation``.
-
-    Providers must expose at most one dimension ID per ``(name, grain)``.
-    Conflicting IDs, types, definitions or descriptions for the same name and
-    grain make the catalog ambiguous; that is a provider defect to fix rather
-    than a tie for the host to break by picking a variant.
-    The host rejects conflicting variants rather than choosing an arbitrary ID.
+    Catalog support is declared on Dimension; query bucketing belongs to
+    DimensionSelection. Neither display names nor duration ordering establish
+    provider support or the default for an omitted request.
     """
 
     SECOND = Grain("Second", "PT1S")
@@ -113,54 +124,167 @@ class Grains:
         return Grain(name or representation, representation)
 
 
+class GrainDefault(enum.Enum):
+    """A declared default that is not an explicit supported grain.
+
+    NATIVE preserves provider-native behavior; it does not promise physical
+    timestamp precision. REJECT requires the caller to make an explicit choice.
+    """
+
+    NATIVE = "native"
+    REJECT = "reject"
+
+
 @dataclass(frozen=True)
 class Dimension:
-    """
-    A groupable or filterable member of a semantic view.
+    """A unique catalog member with declared query capabilities.
 
-    Member identity (the same rule applies to :class:`Metric`):
+    ``name`` is the stable selection key; changing its meaning requires a new
+    SemanticView.selection_identity_version. ``id`` is provider-private and
+    ``verbose_name`` is display-only. Dimension and metric names must be unique
+    and disjoint. A query returns one column per selected member name.
 
-    - ``name`` is the **stable selection key**. Saved charts, API payloads and
-      compatibility selections reference a member by ``name``, so it must stay
-      stable across catalog reloads and provider upgrades. A provider that
-      changes what ``name`` means must declare a new
-      ``SemanticView.selection_identity_version`` so the host can ask the user
-      to reselect instead of failing with a generic "must be defined" error.
-    - ``verbose_name`` is **display only**, and is excluded from equality.
-    - ``id`` is **provider-private**. The host does not read it; do not expect a
-      selection, filter or order entry to round-trip through it.
+    Terms: a *native* operand (``grain=None``) is the provider's own value of
+    the member, with no bucketing added by Superset. A *grained* operand names
+    one of ``grains``.
 
-    A view may expose several variants sharing one ``name``, one per supported
-    ``grain`` (see :class:`Grains` for how the host chooses between them), but
-    at most one per ``(name, grain)`` pair: two dimensions sharing a name and
-    grain are a provider defect, not a tie for the host to break silently.
-    Metric names are unique on their own, and must not collide with a dimension
-    name. Both rules are provider obligations: the host rejects conflicting
-    ``(name, grain)`` variants, but does not detect a metric name that collides
-    with a dimension name.
-    A query selects at most one
-    variant per name, so a result carries one column per selected member name.
+    * ``grains`` contains supported explicit buckets; an empty set grants none.
+    * ``allows_default_grain`` permits grouping by the native value.
+    * ``omitted_grain`` resolves a grouping request that names no grain:
+      NATIVE (only when ``allows_default_grain``), REJECT or an allowed grain.
+    * ``ungrained_filter`` resolves the operand of filters the host adds
+      without a grain, such as dashboard time ranges and series-limit bounds,
+      and of value lists: NATIVE (only when ``allows_default_grain``), REJECT
+      or an allowed grain.
 
-    Attributes:
-        id: Provider-private identifier; not part of the host contract.
-        name: Stable selection key, unique per ``(name, grain)``.
-        type: Arrow type of the values this dimension yields.
-        definition: Provider-specific expression, for display and debugging.
-        description: Optional human-readable description.
-        grain: Time grain of this variant, or ``None`` for the raw variant.
-        verbose_name: Display label; ignored for equality.
-        metadata: Free-form provider metadata; ignored for equality.
+    Filter semantics:
+
+    * Range operators (``>``, ``>=``, ``<``, ``<=``) compare the member's raw
+      value, whatever grain the leaf carries. A dashboard time range on a
+      grain-only member therefore keeps mid-period rows; it never compares
+      bucket starts.
+    * Equality and membership operators on a grained leaf compare bucket
+      labels: the value is a bucket start, as when a user clicks a bucket. On a
+      native leaf they compare the native value.
+    * A provider that cannot render a leaf with these semantics refuses it;
+      a range bound inside a period the metrics answer only whole is refused
+      with ``UNALIGNED_TIME_RANGE``.
+    * Time zone and DST handling (bucket boundaries, the bucketing zone, naive
+      bounds against zone-aware columns) are provider-declared conventions,
+      not part of this contract; see ``Grain``.
+    * Time-axis and series-limit ranges the host adds are half-open
+      ``[start, end)`` datetime bounds, also for DATE members; other
+      time-range filters on a DATE member carry ``date`` values. Explicit
+      native predicates never inherit the omission defaults.
+
+    Providers narrow capabilities for selected-metric context before execution.
+    Metadata and display labels are excluded from equality; capabilities and
+    defaults are included because they affect query meaning. Membership is by
+    stable name and provider ID, not full dataclass equality: contextual support
+    can be narrower than the catalog. Use ``catalog_selection`` to validate a
+    caller operand against provider-owned metadata.
     """
 
     id: str
     name: str
     type: pa.DataType
-
     definition: str | None = None
     description: str | None = None
-    grain: Grain | None = None
+    grains: frozenset[Grain] = field(default_factory=frozenset)
+    allows_default_grain: bool = True
+    omitted_grain: Grain | GrainDefault = GrainDefault.NATIVE
+    ungrained_filter: Grain | GrainDefault = GrainDefault.NATIVE
     verbose_name: str | None = field(default=None, compare=False)
     metadata: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    def __post_init__(self) -> None:
+        """Reject mutable capabilities or defaults outside the declared envelope."""
+        if not isinstance(self.grains, frozenset) or not all(
+            isinstance(grain, Grain) for grain in self.grains
+        ):
+            raise ValueError("Dimension grains must be a frozenset of Grain values")
+        default: Grain | GrainDefault
+        for default in (self.omitted_grain, self.ungrained_filter):
+            if default is GrainDefault.REJECT:
+                continue
+            if default is GrainDefault.NATIVE and self.allows_default_grain:
+                continue
+            if isinstance(default, Grain) and default in self.grains:
+                continue
+            raise ValueError("Dimension default is outside its declared support")
+
+
+@dataclass(frozen=True)
+class DimensionSelection:
+    """A catalog reference and explicit query bucketing, separate from metadata.
+
+    None requests the native value, not an omitted host request. The host
+    resolves omission from the declared defaults before constructing this value.
+    Providers must still validate membership and current contextual support
+    against their own catalog with ``catalog_selection``; a caller-supplied
+    dimension is not authority to grant support.
+
+    Raises ``TypeError`` when ``dimension`` is not a ``Dimension``, and
+    ``SemanticQueryRejectedError`` with ``UNSUPPORTED_QUERY`` when the grain is
+    outside the supplied dimension's envelope.
+    """
+
+    dimension: Dimension
+    grain: Grain | None = None
+
+    def __post_init__(self) -> None:
+        """Reject selections outside the supplied capability envelope."""
+        if not isinstance(self.dimension, Dimension):
+            raise TypeError("DimensionSelection requires a catalog Dimension")
+        if (self.grain is None and not self.dimension.allows_default_grain) or (
+            self.grain is not None and self.grain not in self.dimension.grains
+        ):
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
+
+    @property
+    def name(self) -> str:
+        """Return the stable result and selection name, without a grain suffix."""
+        return self.dimension.name
+
+    @property
+    def type(self) -> pa.DataType:
+        """Return the declared value type for result assembly."""
+        return self.dimension.type
+
+
+def catalog_selection(
+    selection: DimensionSelection, dimensions: Iterable[Dimension]
+) -> DimensionSelection:
+    """Bind a caller selection to provider-owned identity and capability support.
+
+    Full Dimension equality is not a membership check: a host can narrow the
+    capability envelope. Validate the chosen grain against the catalog instead.
+
+    Bind grouping, ordering and ranking operands against the dimensions
+    narrowed for the query's metrics (``get_compatible_dimensions``). Bind
+    range filter operands (``>``, ``>=``, ``<``, ``<=``), which compare raw
+    values, against the full catalog: a time range stays valid on a dimension
+    whose grains the metrics narrow. Grained equality and membership operands
+    compare buckets, so bind them like grouping operands.
+
+    Every refusal (unknown or ambiguous member, unsupported grain, native
+    operand where native selection is not allowed) raises
+    ``SemanticQueryRejectedError`` with ``INVALID_QUERY``, so providers report
+    forged operands consistently.
+    """
+    matches: set[Dimension] = {
+        dimension
+        for dimension in dimensions
+        if dimension.name == selection.name and dimension.id == selection.dimension.id
+    }
+    if len(matches) != 1:
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    dimension: Dimension = next(iter(matches))
+    if (selection.grain is None and not dimension.allows_default_grain) or (
+        selection.grain is not None and selection.grain not in dimension.grains
+    ):
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    return DimensionSelection(dimension, selection.grain)
 
 
 class AggregationType(str, enum.Enum):
@@ -285,7 +409,7 @@ class PredicateType(enum.Enum):
 @dataclass(frozen=True, order=True)
 class Filter:
     type: PredicateType
-    column: Dimension | Metric | None
+    column: DimensionSelection | Metric | None
     operator: Operator
     value: FilterValues | tuple[FilterValues, ...] | frozenset[FilterValues]
 
@@ -321,7 +445,9 @@ class OrderDirection(enum.Enum):
     DESC = "DESC"
 
 
-OrderTuple = tuple[Metric | Dimension | AdhocExpression, OrderDirection]
+OrderTuple: TypeAlias = tuple[
+    Metric | DimensionSelection | AdhocExpression, OrderDirection
+]
 
 
 @dataclass(frozen=True)
@@ -337,7 +463,7 @@ class GroupLimit:
     30 days, but then show daily sales for those products over the last 7 days.
     """
 
-    dimensions: list[Dimension]
+    dimensions: list[DimensionSelection]
     top: int
     metric: Metric | None
     direction: OrderDirection = OrderDirection.DESC
@@ -451,7 +577,7 @@ class SemanticQuery:
 
     Attributes:
         metrics: Selected metrics, resolved by ``name``.
-        dimensions: Selected dimensions, one variant per name.
+        dimensions: Selected dimensions with explicit bucketing, one per name.
         filters: Predicate set; see :class:`Operator` for NULL handling.
         order: Sort keys applied before ``offset``/``limit``.
         limit: Maximum rows to return after ordering, or ``None`` for no limit.
@@ -462,7 +588,7 @@ class SemanticQuery:
     """
 
     metrics: list[Metric]
-    dimensions: list[Dimension]
+    dimensions: list[DimensionSelection]
     filters: set[FilterExpression] | None = None
     order: list[OrderTuple] | None = None
     limit: int | None = None

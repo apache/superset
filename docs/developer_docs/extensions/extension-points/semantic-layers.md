@@ -127,12 +127,104 @@ or a constructed provider. The host uses this form before credentials exist and
 when identifying secret fields. See [readiness and failures](../semantic-provider-boundary.md)
 for the schema contract and safe error signals.
 
+Catalog discovery returns one `Dimension` per stable name, with a `frozenset` of
+supported `grains`. Query dimensions, filter leaves, order/group-limit operands,
+value lookups and compatibility inputs use `DimensionSelection(dimension, grain)`.
+`grain=None` selects the member's *native* value: the provider's own
+expression, with no bucketing added by Superset (not necessarily full timestamp
+precision). These docs use "native" for every `grain=None` case; the API field
+names (`allows_default_grain`, `GrainDefault.NATIVE`, `ungrained_filter`) are
+unchanged. Compatibility results remain catalog dimensions with support
+narrowed to the selected metrics and configured restrictions.
+
+A provider whose saved view configuration names per-grain fields recovers through
+re-selection. On read (`get_semantic_view`), raise `SemanticViewConfigurationError`
+for a stored format it no longer accepts; the host shows fixed guidance to re-open
+the view and re-select its fields. On write, `SemanticLayer.prepare_view_configuration`
+normalizes the new submission before validation and persistence; stored-view reads
+and import/export do not call it.
+
+| Field | Governs | Allowed values |
+|---|---|---|
+| `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
+| `allows_default_grain` | Grouping, ordering and ranking by the native value | `True` or `False` |
+| `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
+| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
+
+Filter semantics:
+
+- Range operators (`>`, `>=`, `<`, `<=`) compare the member's raw value,
+  whatever grain the leaf carries. A dashboard time range on a curated
+  month-only field therefore keeps the mid-month rows inside the range; it
+  never compares month starts.
+- Equality and membership operators on a grained leaf compare bucket labels. A
+  bucket's value is its period start, in the dimension's type, so they match a
+  clicked bucket. On a native leaf they compare the native value.
+- A provider that cannot render a leaf with these semantics refuses it.
+- A provider that changes how it compares a leaf changes the result of an
+  unchanged query, so it must bump its `result_cache_version`.
+- Time-axis and series-limit ranges the host adds are half-open
+  `[start, end)` datetime bounds, also for DATE members; other time-range
+  filters on a DATE member carry `date` values.
+- The week anchor is provider-defined and must be documented; ISO weeks
+  starting on Monday are the recommended convention.
+- Explicit native predicates do not inherit an implicit bucket default.
+
+The grain contract does not define time-zone or DST semantics. Bucket
+boundaries, the zone used to bucket TIMESTAMP values, and how naive range
+bounds compare with zone-aware columns follow the provider's own conventions,
+which the provider declares and documents, like its week start.
+
+A grain's identity is its whole `representation` string; `name` is display
+only. Unprefixed representations are ISO 8601 durations. The form
+`<kind>:<name>` (for example `calendar:fiscal_year`) is reserved for named
+calendars and other bucket kinds and must not be emitted yet. `native` and
+`reject` are never grain representations. `Grain` parses every representation
+as an ISO duration, so the reserved form cannot be constructed until it is
+defined.
+
+Providers bind every operand with `catalog_selection(selection, dimensions)`:
+
+- grouping, ordering and ranking operands, and grained equality and
+  membership filter operands (which compare buckets), against the dimensions
+  narrowed for the query's metrics (`get_compatible_dimensions`);
+- range filter operands (`>`, `>=`, `<`, `<=`), which compare raw values,
+  against the full catalog, so a time range stays valid on a dimension whose
+  grains the metrics narrow.
+
+The host calls `get_compatible_dimensions` while mapping a chart query, so the
+hook is part of the execution path: its refusals and backend errors are
+translated like `get_table` errors. The host refuses a chart query that groups,
+orders or filters on a catalog dimension missing from that answer, so the
+chart's own predicates never silently disappear. Dashboard column filters and
+cross-filters on such a dimension are skipped for that chart and reported as
+rejected, as are dashboard filters on fields absent from the catalog, so the
+dashboard shows them as incompatible. A dashboard time range on such a time
+column refuses the chart.
+
+Caller-supplied capability metadata cannot grant support. `catalog_selection`
+refuses unknown or ambiguous members, unsupported grains and native operands
+where they are not allowed with `SemanticQueryRejectedError(INVALID_QUERY)`.
+Constructing a `DimensionSelection` outside the supplied dimension's envelope
+raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
+caller-widened grain, a forged native operand and a grain the metrics narrow
+out. From the `grain` fixture it also checks that a grained `>=` with a bound
+inside the first bucket returns what the same bound on the native leaf returns
+(so it compares raw values, neither dropping nor keeping the whole bucket;
+a provider may instead refuse it with `UNSUPPORTED_QUERY` or
+`UNALIGNED_TIME_RANGE`),
+that grained `=` and `IN` on bucket starts keep exactly those buckets (a
+provider may instead refuse them with `UNSUPPORTED_QUERY`), and that declared
+defaults stay inside each dimension's grains, also when narrowed by each
+metric. The grain fixture's first bucket must hold rows on both sides of some
+point inside it, and rows after its first second (first day for a DATE member).
+
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`
 are not result-column names. Legacy single-column and empty-result handling are
 unchanged. Apply filters or refuse the request; never drop them
 and retry. See the SDK `SemanticView` docstrings for member identity, grain
-variants and ordering before limit, and the [query error guide](../../semantic-query-errors.md)
+selections and ordering before limit, and the [query error guide](../../semantic-query-errors.md)
 for typed refusals versus operational faults. The selection-version guard is a
 separate boundary and raises `ValueError`; it does not classify provider faults.
 
@@ -351,7 +443,7 @@ deployment. Annotation cache context also includes this marker for every
 datasource, so ordinary dataset charts with annotation layers rebuild their
 cached results too. Keep this marker alongside metadata-generation cache keys.
 
-Containment-cache identities use format `v5`, separating grouped predicates from
+Containment-cache identities use format `v6`, separating grouped predicates from
 older leaf-only entries during rolling upgrades. OR groups require identical
 canonical group sets for reuse; they are not flattened or used in subset proofs
 or leftover row filtering. Queries with grouped predicates do not use rollup reuse.
@@ -593,13 +685,10 @@ class MySemanticView(SemanticView):
 ```
 
 The provider owns the selection policy; the host does not infer business meaning
-from dimension names or grain suffixes. Grain variants sharing one name are not
-competing defaults. The conformance kit checks that a non-None declaration names
-an exposed Arrow date, timestamp, or time dimension and remains unchanged when
-the same catalog is reloaded. For names with multiple variants, the selected
-variant must be temporal: raw first, then the finest known grain, then lexical
-grain representation, as documented on `Grains`. A temporal sibling does not
-make a non-temporal selected variant eligible. It uses the existing `semantic_view` and
+from dimension names. Each name is one `Dimension`; its grains are selections of
+that dimension, not competing defaults. The conformance kit checks that a
+non-None declaration names an exposed Arrow date, timestamp, or time dimension
+and remains unchanged when the same catalog is reloaded. It uses the existing `semantic_view` and
 `semantic_reloaded_view` fixtures; providers need no new method or fixture.
 
 Providers that omit the declaration retain Explore's existing first temporal
