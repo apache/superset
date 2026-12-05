@@ -24,6 +24,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useCallback,
+  useContext,
   Ref,
   useState,
 } from 'react';
@@ -59,6 +60,7 @@ import {
   GridComponent,
   VisualMapComponent,
   LegendComponent,
+  type LegendComponentOption,
   DataZoomComponent,
   type DataZoomComponentOption,
   ToolboxComponent,
@@ -76,6 +78,7 @@ import {
 } from '../types';
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 import { loadLocale } from './echartsLocale';
 import type { SpacedXAxisFormatter } from '../utils/formatters';
 
@@ -182,6 +185,24 @@ function Echart(
     [selectedValues],
   );
   const previousSelection = useRef<string[]>([]);
+
+  const reportLegendNames = useContext(ChartLegendNamesContext);
+  const legend = echartOptions.legend as
+    | LegendComponentOption
+    | LegendComponentOption[]
+    | undefined;
+  useEffect(() => {
+    if (!reportLegendNames) return;
+
+    const legends = ensureIsArray(legend).filter(option =>
+      Array.isArray(option?.data),
+    );
+    const names = legends
+      .flatMap(option => option.data ?? [])
+      .map(item => (typeof item === 'string' ? item : item?.name))
+      .filter((name): name is string => typeof name === 'string');
+    reportLegendNames(legends.length ? [...new Set(names)] : undefined);
+  }, [legend, reportLegendNames]);
 
   useImperativeHandle(ref, () => ({
     getEchartInstance: () => chartRef.current,

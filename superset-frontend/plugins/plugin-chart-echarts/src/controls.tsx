@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { VizType } from '@superset-ui/core';
+import { ensureIsArray, VizType } from '@superset-ui/core';
 import {
   ControlPanelsContainerProps,
   ControlSetItem,
@@ -111,11 +111,36 @@ const deselectedSeriesControl: ControlSetItem = {
     type: 'SelectControl',
     label: t('Deselected series'),
     multi: true,
-    freeForm: true,
+    freeForm: false,
     choices: [],
     default: highlightDeselectedSeries,
     renderTrigger: true,
-    description: t('Enter the legend names of series to fade.'),
+    description: t('Select the legend series to fade.'),
+    shouldMapStateToProps: () => true,
+    mapStateToProps: (_explore, control, chart) => {
+      const names: string[] | undefined = chart?.legendNames;
+      const selected = ensureIsArray(control?.value).filter(
+        (value): value is string => typeof value === 'string',
+      );
+      const available = new Set(names ?? []);
+      const choices: [string, string][] = (names ?? []).map(name => [
+        name,
+        name,
+      ]);
+      selected.forEach(name => {
+        if (!available.has(name)) {
+          choices.push([name, names ? t('%s (missing)', name) : name]);
+        }
+      });
+      return {
+        choices,
+        placeholder: names?.length
+          ? t('Select series')
+          : names
+            ? t('No series available')
+            : t('Run the chart to load series'),
+      };
+    },
   },
 };
 

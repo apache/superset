@@ -108,7 +108,7 @@ export type ControlPanelsContainerProps = {
   exploreState: ExplorePageState['explore'];
   actions: Pick<ExploreActions, 'setControlValue' | 'resetSemanticSelections'>;
   datasource_type: DatasourceType;
-  chart: ChartState;
+  chart: ChartState & { legendNames?: string[] };
   controls: Record<string, ControlState>;
   form_data: QueryFormData;
   isDatasourceMetaLoading: boolean;

@@ -79,6 +79,7 @@ export { DEFAULT_FORM_DATA as TimeseriesDefaultFormData } from './Timeseries/con
 
 export * from './utils/eChartOptionsSchema';
 export * from './utils/safeEChartOptionsParser';
+export { ChartLegendNamesContext } from './components/ChartLegendNamesContext';
 
 export * from './types';
 
