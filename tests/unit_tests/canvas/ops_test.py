@@ -31,7 +31,7 @@ from superset.canvas.definition.ops import (
     SETTINGS_ID,
     Touch,
 )
-from superset.canvas.definition.schemas import empty_definition
+from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import DefinitionValidationError
 from tests.unit_tests.canvas.fixtures import (
     canvas_widget_types,
@@ -637,7 +637,8 @@ def test_a_placed_node_keeps_its_order_when_it_lands_on_nothing() -> None:
     )
 
     assert result["root"]["children"] == ["b", "a"]
-    assert result["nodes"]["a"]["layout"]["row"] == 4
+    # Nothing above it, so compaction takes it back up to the top.
+    assert result["nodes"]["a"]["layout"]["row"] == 1
     assert result["nodes"]["b"]["layout"]["row"] == 1
 
 
@@ -683,6 +684,62 @@ def test_a_container_grows_to_fit_a_child_pushed_down() -> None:
     assert result["nodes"]["a"]["layout"]["row"] == 5
     assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 8
     assert result["nodes"]["below"]["layout"]["row"] == 9
+
+
+def test_a_container_shrinks_when_its_bottom_child_is_removed() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-3",
+            id="below",
+            layout={"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band where b was: the group closes around a, and what sat
+    # below the group moves up with it.
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 5
+
+
+def test_a_container_shrinks_when_a_child_is_moved_out_of_it() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "move", "id": "b", "parent": ROOT_ID})
+
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
 
 
 def test_a_container_keeps_a_height_its_children_fit_in() -> None:
@@ -830,16 +887,16 @@ def test_replaying_a_draft_resolves_where_the_draft_resolved() -> None:
             definition = apply(definition, *request)[0]
         return definition
 
-    # One widget dragged over another and back, in two requests. Two rows tall
-    # each, so the drop really collides. Resolving the whole log at once lets
-    # the pushed widget return to where it started.
+    # One widget dragged below another, then onto the row it was compacted
+    # to, in two requests. Resolving the whole log at once drops it onto
+    # where the other widget still sat, which puts it back on top.
     base = stack(2, span=2)
     requests = [
+        [{**row("n0", 5), "layout": {**row("n0", 5)["layout"], "rowSpan": 2}}],
         [{**row("n0", 3), "layout": {**row("n0", 3)["layout"], "rowSpan": 2}}],
-        [{**row("n0", 1), "layout": {**row("n0", 1)["layout"], "rowSpan": 2}}],
     ]
     draft = draft_of(base, requests)
-    assert rows(draft) == {"n0": 1, "n1": 5}
+    assert rows(draft) == {"n0": 3, "n1": 1}
     assert rows(apply(base, *[op for r in requests for op in r])[0]) == {
         "n0": 1,
         "n1": 3,
@@ -849,15 +906,16 @@ def test_replaying_a_draft_resolves_where_the_draft_resolved() -> None:
     assert rows(replayed) == rows(draft)
     assert [entry.op["id"] for entry in applied] == ["n0", "n0"]
 
-    # Two widgets swapped inside a single request. Resolving per operation
-    # pushes a third widget the request never touched.
-    base, requests = stack(3), [[row("n0", 2), row("n1", 1)]]
+    # Two widgets exchanged inside a single request, each dropped on the
+    # other's row. Resolving per operation has the second drop land where the
+    # first was compacted back to, which undoes the exchange.
+    base, requests = stack(3), [[row("n0", 2), row("n1", 2)]]
     draft = draft_of(base, requests)
     assert rows(draft) == {"n0": 2, "n1": 1, "n2": 3}
     stepwise = base
     for op in (op for request in requests for op in request):
         stepwise = apply(stepwise, op)[0]
-    assert rows(stepwise) == {"n0": 2, "n1": 1, "n2": 4}
+    assert rows(stepwise) == {"n0": 1, "n1": 2, "n2": 3}
 
     replayed, _ = apply_batches(base, [ops(*r) for r in requests])
     assert rows(replayed) == rows(draft)
@@ -884,7 +942,8 @@ def test_swap_exchanges_two_places_keeping_each_size() -> None:
         {"op": "swap", "id": "n0", "partner": "n1"},
     )
 
-    assert result["nodes"]["n0"]["layout"] == _layout(1, 5, 24, 4)
+    # Exchanged to row 5, then compacted up under the two-row widget.
+    assert result["nodes"]["n0"]["layout"] == _layout(1, 3, 24, 4)
     assert result["nodes"]["n1"]["layout"] == _layout(1, 1, 24, 2)
 
 
@@ -1195,3 +1254,220 @@ def test_a_placed_layout_is_stored_and_logged_as_parsed() -> None:
 
     assert result["nodes"]["a"]["layout"] == {"col": 2, "row": 1, "colSpan": 4}
     assert applied[0].op["layout"] == {"col": 2, "row": 1, "colSpan": 4}
+
+
+def _rows(definition: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
+    """Each node's stored (col, row, rowSpan)."""
+    return {
+        node_id: (
+            node["layout"].get("col"),
+            node["layout"].get("row"),
+            node["layout"].get("rowSpan"),
+        )
+        for node_id, node in definition["nodes"].items()
+    }
+
+
+def test_removing_a_widget_closes_the_gap_it_leaves() -> None:
+    doc = build(*_placed((1, 1, 24, 2), (1, 3, 24, 4), (1, 7, 12, 2)))
+
+    result, _ = apply(doc, {"op": "remove", "id": "n1"})
+
+    assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 3, 2)}
+
+
+def test_a_grid_nobody_writes_to_keeps_its_gaps() -> None:
+    from superset.canvas.definition.validation import normalize_definition
+
+    gappy = empty_definition()
+    gappy["root"]["children"] = ["a"]
+    gappy["nodes"]["a"] = {
+        "widgetId": "chart-1",
+        "layout": {"col": 1, "row": 9, "colSpan": 12, "rowSpan": 2},
+    }
+
+    result = normalize_definition(gappy, canvas_widget_types(), FakeResolver())
+
+    assert result["nodes"]["a"]["layout"]["row"] == 9
+
+
+def test_compaction_stays_on_the_grids_a_write_changed() -> None:
+    doc = apply_operations(
+        {
+            **empty_definition(),
+            "root": {
+                "layout": {"columns": 24},
+                "children": ["g", "loose"],
+            },
+            "nodes": {
+                "g": {
+                    "widgetType": "group",
+                    "schemaVersion": 1,
+                    "props": {},
+                    "layout": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 10},
+                    "children": ["inner"],
+                },
+                "inner": {
+                    "widgetId": "chart-1",
+                    "layout": {"col": 1, "row": 5, "colSpan": 6, "rowSpan": 2},
+                },
+                "loose": {
+                    "widgetId": "chart-2",
+                    "layout": {"col": 13, "row": 20, "colSpan": 12, "rowSpan": 2},
+                },
+            },
+        },
+        [],
+        widget_types=canvas_widget_types(),
+        resolver=FakeResolver(),
+    )[0]
+
+    result, _ = apply(doc, {"op": "rename", "id": "inner", "name": "Renamed"})
+    assert result["nodes"]["inner"]["layout"]["row"] == 5
+    assert result["nodes"]["loose"]["layout"]["row"] == 20
+
+    result, _ = apply(
+        doc,
+        {
+            "op": "place",
+            "id": "inner",
+            "layout": {"col": 7, "row": 5, "colSpan": 6, "rowSpan": 2},
+        },
+    )
+    assert result["nodes"]["inner"]["layout"]["row"] == 1
+    # The root was not written to, so its gap stays.
+    assert result["nodes"]["loose"]["layout"]["row"] == 20
+
+
+def test_a_drop_onto_a_row_takes_its_height_and_logs_what_was_asked() -> None:
+    doc = build(*_placed((1, 1, 12, 6), (1, 7, 8, 2)))
+    asked = _layout(13, 1, 8, 2)
+
+    result, applied = apply(doc, {"op": "place", "id": "n1", "layout": asked})
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 6)
+    # Replaying the logged operation drops it into the row again.
+    assert applied[0].op["layout"] == asked
+
+
+def test_a_resize_keeps_the_height_it_asked_for() -> None:
+    doc = build(*_placed((1, 1, 12, 6), (13, 1, 8, 2)))
+
+    result, _ = apply(doc, {"op": "place", "id": "n1", "layout": _layout(13, 1, 8, 3)})
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 3)
+
+
+def test_a_dropped_row_height_is_clamped_to_the_widget() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 12, 6)),
+        add("xchart-1", layout=_layout(1, 7, 8, 2)),
+    )
+
+    result = apply_with(
+        changed_rules("xchart", max_row_span=4),
+        doc,
+        {"op": "place", "id": "n1", "layout": _layout(13, 1, 8, 2)},
+    )
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 4)
+
+
+def test_a_move_into_another_grid_drops_into_its_row() -> None:
+    doc = build(
+        add("group", id="g", layout=_layout(1, 1, 24, 8)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 5)),
+        add("chart-2", layout=_layout(1, 9, 6, 2)),
+    )
+
+    result, _ = apply(
+        doc,
+        {
+            "op": "move",
+            "id": "n1",
+            "parent": "g",
+            "layout": _layout(7, 1, 6, 2),
+        },
+    )
+
+    assert result["nodes"]["n1"]["layout"] == _layout(7, 1, 6, 5)
+
+
+def test_tidy_evens_out_rows_and_closes_gaps_in_one_step() -> None:
+    rules = changed_rules("xchart", max_row_span=3)
+    doc = apply_with(
+        rules,
+        empty_definition(),
+        add("chart-1", layout=_layout(1, 1, 8, 2)),
+        add("chart-2", layout=_layout(9, 1, 8, 5)),
+        add("xchart-1", layout=_layout(17, 1, 8, 2)),
+        add("chart-3", layout=_layout(1, 12, 24, 2)),
+    )
+
+    result, applied = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {
+        "n0": (1, 1, 5),
+        "n1": (9, 1, 5),
+        "n2": (17, 1, 3),
+        "n3": (1, 6, 2),
+    }
+    assert [entry.op for entry in applied] == [{"op": "tidy"}]
+    # Layout help, like compaction: nothing is touched, so nothing is strict.
+    assert applied[0].touched == []
+
+
+def test_tidy_keeps_a_child_whose_width_predates_a_raised_minimum() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", layout=_layout(7, 1, 6, 4)),
+    )
+    rules = changed_rules("chart", min_col_span=8)
+
+    result, _ = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {"n0": (1, 1, 4), "n1": (7, 1, 4)}
+    assert result["nodes"]["n0"]["layout"]["colSpan"] == 6
+
+
+def test_tidy_reaches_every_grid_or_only_the_one_named() -> None:
+    doc = build(
+        add("group", id="g", layout=_layout(1, 1, 24, 10)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", parent="g", layout=_layout(7, 1, 6, 4)),
+        add("chart-3", layout=_layout(1, 11, 12, 2)),
+        add("chart-4", layout=_layout(13, 11, 12, 1)),
+    )
+
+    everywhere, _ = apply(doc, {"op": "tidy"})
+    assert everywhere["nodes"]["n0"]["layout"]["rowSpan"] == 4
+    assert everywhere["nodes"]["n3"]["layout"]["rowSpan"] == 2
+
+    group_only, _ = apply(doc, {"op": "tidy", "parent": "g"})
+    assert group_only["nodes"]["n0"]["layout"]["rowSpan"] == 4
+    assert group_only["nodes"]["n3"]["layout"]["rowSpan"] == 1
+
+
+def test_tidy_refuses_what_is_not_a_grid() -> None:
+    doc = build(add("chart-1", id="leaf"))
+
+    with pytest.raises(OperationError, match="not lay its children out on a grid"):
+        apply(doc, {"op": "tidy", "parent": "leaf"})
+    with pytest.raises(OperationError, match="unknown node"):
+        apply(doc, {"op": "tidy", "parent": "gone"})
+
+
+def test_tidy_is_accepted_by_both_write_requests() -> None:
+    from superset.canvas.definition.schemas import (
+        ApplyOperationsRequest,
+        DraftOperationsRequest,
+    )
+
+    ApplyOperationsRequest.model_validate({"base_revision": 0, "ops": [{"op": "tidy"}]})
+    DraftOperationsRequest.model_validate(
+        {"revision": 0, "ops": [{"op": "tidy", "parent": "g"}]}
+    )

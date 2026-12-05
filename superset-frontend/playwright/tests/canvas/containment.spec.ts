@@ -60,9 +60,13 @@ test.beforeEach(async ({ page }) => {
 const node = (page: Page, id: string): Locator =>
   page.locator(`[data-test="canvas-node"][data-node-id="${id}"]`);
 
-/** The box a widget's content is bounded and scrolls in. */
+/** The box a widget's content is bounded in. */
 const contentOf = (widget: Locator): Locator =>
   widget.locator('.canvas-content').first();
+
+/** Where a leaf widget's content scrolls: its card, below the title. */
+const scrollerOf = (widget: Locator): Locator =>
+  widget.getByTestId('canvas-widget-body').first();
 
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
@@ -119,7 +123,12 @@ test('a many-row table scrolls inside its cell and leaves the chart below it unc
     timeout: TIMEOUT.CHART_RENDER,
   });
 
-  const scroller = contentOf(table);
+  const scroller = scrollerOf(table);
+  const cellBox = await boxOf(contentOf(table));
+  const scrollerBox = await boxOf(scroller);
+  expect(scrollerBox.y + scrollerBox.height).toBeLessThanOrEqual(
+    cellBox.y + cellBox.height + 1,
+  );
   const { scrollHeight, clientHeight } = await scroller.evaluate(element => ({
     scrollHeight: element.scrollHeight,
     clientHeight: element.clientHeight,

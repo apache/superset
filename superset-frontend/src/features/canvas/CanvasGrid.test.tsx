@@ -32,6 +32,7 @@ import CanvasGrid, {
 } from './CanvasGrid';
 import { CanvasDefinitionResult, CanvasSettings, DraftChange } from './types';
 import type { CanvasLayout } from './useCanvasLayout';
+import { supersetTheme } from '@apache-superset/core/theme';
 
 // The layout hook reports gestures through redux.
 const render: typeof baseRender = (ui, options) =>
@@ -150,7 +151,7 @@ const registrations = [
   registerWidgetRenderer('test.group', Group),
   registerWidgetRenderer('test.odd', CrossSource),
   // The real containers, for the marks that sit in their own chrome.
-  ...['group', 'tabs', 'tab'].map(widgetType =>
+  ...['group', 'tabs', 'tab', 'filter.select'].map(widgetType =>
     registerWidgetRenderer(widgetType, BUILTIN_RENDERERS[widgetType]),
   ),
 ];
@@ -178,6 +179,7 @@ const layoutOf = (
   // write updates the layout at once, while the definition waits for a poll.
   changes: gridResult.changes,
   remove: jest.fn(),
+  tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
   adopt: jest.fn(),
@@ -1027,12 +1029,28 @@ test('a widget carries the mark of what just happened to it', () => {
 
   const mark = markOf(container, 'c1') as HTMLElement;
   expect(mark).toHaveTextContent('Moved');
-  // Over the widget, beside its handles, not in its title row: the widget
-  // reserves no room for it.
-  expect(contentOf(container, 'c1')).not.toContainElement(mark);
+  // In the title row, after the name, so a long name is cut before the tag.
+  const title = screen.getByTestId('canvas-widget-title');
+  expect(title.parentElement).toContainElement(mark);
   expect(
-    screen.getByTestId('canvas-widget-title').parentElement,
-  ).not.toContainElement(mark);
+    title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('a long title is cut short with the whole of it in a tooltip', async () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    titles: { c1: 'A title far too long for the card it sits on' },
+  });
+  const title = screen.getByTestId('canvas-widget-title');
+  Object.defineProperty(title, 'scrollWidth', { value: 400 });
+  Object.defineProperty(title, 'clientWidth', { value: 100 });
+
+  fireEvent.mouseEnter(title);
+
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'A title far too long for the card it sits on',
+  );
 });
 
 test('a changed widget with no name still says what happened', () => {
@@ -1064,16 +1082,104 @@ test('a widget that was both edited and moved says it was edited', () => {
   expect(screen.getByTestId('canvas-widget-mark')).toHaveTextContent('Edited');
 });
 
-test('a change marks the widget and never frames it', () => {
-  // A frame on every new widget turned a draft the assistant had just filled
-  // into a wall of green; the tag alone carries the change.
+const cardOf = (container: HTMLElement, nodeId: string) =>
+  contentOf(container, nodeId).querySelector(
+    '[data-test="canvas-widget-card"]',
+  ) as HTMLElement;
+
+test.each([
+  ['new', supersetTheme.colorSuccess],
+  ['edited', supersetTheme.colorInfo],
+] as const)('a %s widget is outlined on its card', (kind, colour) => {
   const { container } = renderGrid(
     emptyScopeValues(),
     jest.fn(),
-    marked({ kind: 'new', nodeId: 'c1', by: 'ai' }),
+    marked({ kind, nodeId: 'c1', by: 'ai' }),
   );
 
-  expect(container.querySelector('[data-canvas-mark]')).toBeNull();
+  expect(cardOf(container, 'c1')).toHaveStyle({ borderColor: colour });
+});
+
+test.each(['moved', 'resized'] as const)(
+  'a %s widget is tagged but keeps its plain border',
+  kind => {
+    const { container } = renderGrid(
+      emptyScopeValues(),
+      jest.fn(),
+      marked({ kind, nodeId: 'c1', by: 'user' }),
+    );
+
+    expect(markOf(container, 'c1')).toBeInTheDocument();
+    expect(cardOf(container, 'c1')).toHaveStyle({
+      borderColor: supersetTheme.colorBorder,
+    });
+  },
+);
+
+test('a canvas whose every widget is new marks none of them', () => {
+  // Never saved: everything on it is new, so marking it says nothing.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    marked(
+      ...result.definition.root.children.map(
+        nodeId => ({ kind: 'new', nodeId, by: 'ai' }) as DraftChange,
+      ),
+    ),
+  );
+
+  expect(screen.queryByTestId('canvas-widget-mark')).not.toBeInTheDocument();
+  expect(container.querySelector('[data-change]')).toBeNull();
+});
+
+test('a saved canvas whose widgets were all replaced marks the new ones', () => {
+  renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    marked(
+      ...result.definition.root.children.map(
+        nodeId => ({ kind: 'new', nodeId, by: 'ai' }) as DraftChange,
+      ),
+      { kind: 'removed', nodeId: 'old', by: 'ai' },
+    ),
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark').length).toBeGreaterThan(0);
+});
+
+test('leaf widgets sit on a card, containers do not', () => {
+  const { container } = renderGrid();
+
+  expect(cardOf(container, 'c1')).toBeInTheDocument();
+  expect(cardOf(container, 'f')).toBeInTheDocument();
+  expect(
+    container.querySelector(
+      '[data-node-id="g"] > .canvas-interactive > .canvas-content > [data-test="canvas-widget-card"]',
+    ),
+  ).toBeNull();
+});
+
+test('a card fills its cell and scrolls its own body', () => {
+  const { container } = renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    titles: { c1: 'Revenue' },
+  });
+
+  const card = cardOf(container, 'c1');
+  expect(card).toHaveStyle({ height: '100%', display: 'flex' });
+  const body = card.lastElementChild as HTMLElement;
+  expect(body).toHaveStyle({ overflow: 'auto', minHeight: '0' });
+});
+
+test('a filter labels itself rather than taking a title row', () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...result,
+    widgetTypes: { ...result.widgetTypes, f: 'filter.select' },
+    titles: { f: 'Region' },
+  });
+
+  expect(screen.queryByTestId('canvas-widget-title')).not.toBeInTheDocument();
+  expect(screen.getByTestId('canvas-filter-label')).toHaveTextContent('Region');
 });
 
 test('a mark is shown on a canvas at rest and takes no presses', () => {
@@ -1133,10 +1239,10 @@ test('the tag on a widget carries the same colour as the list', () => {
   const { container } = renderGrid(
     emptyScopeValues(),
     jest.fn(),
-    marked({ kind: 'resized', nodeId: 'c1', by: 'user' }),
+    marked({ kind: 'edited', nodeId: 'c1', by: 'user' }),
   );
 
-  expect(container.querySelector('.ant-tag-purple')).not.toBeNull();
+  expect(container.querySelector('.ant-tag-processing')).not.toBeNull();
 });
 
 test('a group grows to hold a widget dropped past its last row', () => {

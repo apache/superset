@@ -17,10 +17,14 @@
 from typing import Any
 
 from superset.canvas.definition.grid import (
+    compact_grid,
+    drop_into_row,
+    equalized,
     Rect,
     replay_places,
     resolve_grid,
     span_errors,
+    SpanLimits,
     swap_places,
 )
 
@@ -145,6 +149,7 @@ def test_the_shared_fixture_is_what_the_generator_would_write() -> None:
 
     for key, by in (
         ("cases", "stored"),
+        ("compactCases", "stored"),
         ("previewCases", "order"),
         ("swapCases", "exchanged"),
     ):
@@ -199,6 +204,10 @@ def test_shared_preview_cases_match_this_implementation() -> None:
             {node: dict(layout) for node, layout in case["layouts"].items()},
             [(case["moving"], dict(case["target"]))],
             case["columns"],
+            {
+                node: SpanLimits(span.get("minRowSpan"), span.get("maxRowSpan"))
+                for node, span in case.get("limits", {}).items()
+            },
         )
 
         placements = {
@@ -207,6 +216,70 @@ def test_shared_preview_cases_match_this_implementation() -> None:
 
         assert order == case["order"], case["name"]
         assert placements == case["expected"], case["name"]
+
+
+def test_shared_compact_cases_match_this_implementation() -> None:
+    cases = _shared_fixture()["compactCases"]
+    assert len(cases) > 3, "the fixture must not be empty or this passes vacuously"
+
+    for case in cases:
+        rects, stored = compact_grid(
+            [dict(layout) for layout in case["layouts"]], case["columns"]
+        )
+        assert [_dump(r) for r in rects] == case["expected"], case["name"]
+        assert stored == case["stored"], case["name"]
+
+
+def test_compaction_pins_only_the_children_it_moved() -> None:
+    rects, stored = compact_grid(
+        [
+            {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 2},
+            {"col": 13, "row": 4, "colSpan": 12, "rowSpan": 2},
+            {"colSpan": 12},
+        ],
+        24,
+    )
+
+    # The auto-placed child takes the free slot beside the first, so the
+    # second closes up under it and is the only one pinned.
+    assert rects == [Rect(1, 1, 12, 2), Rect(13, 2, 12, 2), Rect(13, 1, 12, 1)]
+    assert stored == [
+        {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 2},
+        {"col": 13, "row": 2, "colSpan": 12, "rowSpan": 2},
+        {"colSpan": 12},
+    ]
+    assert resolve_grid(stored, 24)[0] == rects
+
+
+def test_equalized_gives_a_row_its_tallest_height_within_limits() -> None:
+    rects = [Rect(1, 1, 8, 2), Rect(9, 1, 8, 5), Rect(17, 1, 8, 3), Rect(1, 6, 8, 1)]
+
+    assert equalized(
+        rects, [SpanLimits(), SpanLimits(), SpanLimits(max_row_span=4), SpanLimits()]
+    ) == [5, 5, 4, 1]
+
+
+def test_drop_into_row_only_on_a_drop() -> None:
+    siblings = [{"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6}]
+    before = {"col": 1, "row": 7, "colSpan": 8, "rowSpan": 2}
+    drop = {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2}
+
+    assert drop_into_row(siblings, before, drop, 24, SpanLimits())["rowSpan"] == 6
+    # From another grid there is no size to compare: still a drop.
+    assert drop_into_row(siblings, None, drop, 24, SpanLimits())["rowSpan"] == 6
+    # A resize keeps what it asked for.
+    resized = {**drop, "colSpan": 10}
+    assert drop_into_row(siblings, before, resized, 24, SpanLimits()) == resized
+    # Staying put is no drop.
+    assert drop_into_row(siblings, drop, drop, 24, SpanLimits()) == drop
+    # Clamped to the widget's own limits.
+    assert (
+        drop_into_row(siblings, before, drop, 24, SpanLimits(max_row_span=3))["rowSpan"]
+        == 3
+    )
+    # No row starts there.
+    lower = {**drop, "row": 2}
+    assert drop_into_row(siblings, before, lower, 24, SpanLimits()) == lower
 
 
 def test_shared_swap_cases_match_this_implementation() -> None:

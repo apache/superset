@@ -16,13 +16,22 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
-import { Button, Icons, Tooltip } from '@superset-ui/core/components';
+import {
+  Button,
+  ConfirmModal,
+  Dropdown,
+  Icons,
+  Tooltip,
+} from '@superset-ui/core/components';
+import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import { chat, useChat } from 'src/core';
+import ChangeCount from './ChangeCount';
 import type { DraftActions } from './useDraftActions';
 import type { DraftHistory } from './useDraftHistory';
+import type { DraftChange } from './types';
 
 const Bar = styled.div`
   ${({ theme }) => css`
@@ -30,11 +39,23 @@ const Bar = styled.div`
     align-items: center;
     justify-content: flex-end;
     gap: ${theme.sizeUnit * 2}px;
+
+    @media (prefers-reduced-motion: no-preference) {
+      animation: canvas-toolbar-in ${theme.motionDurationMid} ease-out;
+    }
+
+    @keyframes canvas-toolbar-in {
+      from {
+        opacity: 0;
+      }
+    }
   `}
 `;
 
+const TIDY = 'tidy';
+
 export interface CanvasToolbarProps {
-  /** Whether this user may edit at all; the switch is theirs alone. */
+  /** Whether this user may edit at all. */
   canEdit: boolean;
   /** Set while a draft is open. */
   draftToken?: string;
@@ -46,17 +67,22 @@ export interface CanvasToolbarProps {
   actions: DraftActions;
   /** Whether a draft is being started. */
   starting?: boolean;
+  /** What the draft holds, newest first. */
+  changes?: DraftChange[];
+  /** Whether the draft holds nothing, so there is nothing to save. */
+  empty?: boolean;
+  /** Node id -> its name, for the change list. */
+  titles?: Record<string, string>;
+  /** The page's own entries for the `…` menu while viewing. */
+  menuItems?: MenuItem[];
+  /** Compacts the layout and evens out its rows, as one step. */
+  onTidy?: () => void;
 }
 
 /**
- * The canvas's own controls: a way into editing, and a way to the assistant.
- *
- * What can be done *to* a draft -- undo, redo, save, discard -- is in the
- * banner, which only exists while one is open. So editing is entered here
- * and left there, and the way in disappears once it has been taken.
- *
- * The assistant stays for everyone, including someone who may not edit: a
- * canvas is read through it as much as it is built with it.
+ * The canvas's header actions, in the dashboard header's order. Viewing:
+ * Edit, AI assistant, `…`. Editing: Undo, Redo, the change count, Discard,
+ * Save, `…`.
  */
 export default function CanvasToolbar({
   canEdit,
@@ -66,27 +92,33 @@ export default function CanvasToolbar({
   history,
   actions,
   starting = false,
+  changes = [],
+  empty,
+  titles,
+  menuItems = [],
+  onTidy,
 }: CanvasToolbarProps) {
   const editing = Boolean(draftToken);
-  // `open` as well as the chat itself: the button exists to open the
-  // assistant, so there is nothing for it to do while the assistant is
-  // already there -- and a canvas that opens with the chat showing would
-  // otherwise carry a button that does nothing from the moment it loads.
   const { chat: registeredChat, open: chatOpen } = useChat();
+  const [confirming, setConfirming] = useState(false);
   // Either action ends the draft, so neither should run twice.
   const busy = actions.busy || history.busy || starting;
+  const settling = Boolean(history.settling);
   // A step is held while a layout write is in flight: it replays the draft
   // from its op log, and a drop still on its way there is not in that log.
-  const steppable = editing && !saving && !busy;
+  const steppable = editing && !saving && !busy && !settling;
   const canUndo = steppable && history.canUndo;
   const canRedo = steppable && history.canRedo;
+  // Only when the server has said so: an older server leaves it undefined.
+  const nothingToSave = empty === true;
+  const hasChanges = changes.length > 0 || empty === false;
 
   useEffect(() => {
+    if (!editing) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
-      // event.code as a fallback: on a non-Latin layout event.key is a
-      // different glyph for the same physical key.
+      // event.code too: on a non-Latin layout event.key is another glyph.
       const isZ = key === 'z' || event.code === 'KeyZ';
       const isY = key === 'y' || event.code === 'KeyY';
       const undoing = isZ && !event.shiftKey;
@@ -108,36 +140,137 @@ export default function CanvasToolbar({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [canUndo, canRedo, history.undo, history.redo]);
+  }, [editing, canUndo, canRedo, history.undo, history.redo]);
 
-  return (
-    <Bar data-test="canvas-toolbar">
-      {canEdit && !editing && (
-        <Tooltip title={t('Edit canvas')} placement="bottom">
+  const openAssistant = () => {
+    chat.setDisplayMode('panel');
+    chat.open();
+    if (canEdit && !editing) onEnter();
+  };
+
+  const items: MenuItem[] = editing
+    ? onTidy
+      ? [
+          {
+            key: TIDY,
+            label: t('Tidy up layout'),
+            disabled: !steppable,
+            onClick: onTidy,
+          },
+        ]
+      : []
+    : menuItems;
+  const menu = items.length > 0 && (
+    <Dropdown
+      trigger={['click']}
+      placement="bottomRight"
+      popupRender={() => <Menu selectable={false} items={items} />}
+    >
+      <Button
+        buttonStyle="tertiary"
+        aria-label={t('More actions')}
+        data-test="canvas-actions-trigger"
+        icon={<Icons.EllipsisOutlined iconSize="l" />}
+      />
+    </Dropdown>
+  );
+
+  if (!editing) {
+    return (
+      <Bar data-test="canvas-toolbar">
+        {canEdit && (
           <Button
             buttonStyle="tertiary"
             icon={<Icons.EditOutlined iconSize="m" />}
             loading={starting}
             disabled={busy}
             onClick={onEnter}
-            aria-label={t('Edit canvas')}
             data-test="canvas-edit"
-          />
-        </Tooltip>
-      )}
-      {registeredChat && !chatOpen && (
+          >
+            {t('Edit')}
+          </Button>
+        )}
+        {registeredChat && (!chatOpen || canEdit) && (
+          <Button
+            buttonStyle="primary"
+            icon={<Icons.ThunderboltOutlined iconSize="m" />}
+            disabled={busy}
+            onClick={openAssistant}
+            data-test="canvas-ai"
+          >
+            {t('AI assistant')}
+          </Button>
+        )}
+        {menu}
+      </Bar>
+    );
+  }
+
+  const discard = () => {
+    setConfirming(false);
+    actions.discard();
+  };
+  return (
+    <Bar data-test="canvas-toolbar">
+      <Tooltip title={t('Undo')}>
         <Button
-          buttonStyle="primary"
-          icon={<Icons.ThunderboltOutlined iconSize="m" />}
-          onClick={() => {
-            chat.setDisplayMode('panel');
-            chat.open();
-          }}
-          data-test="canvas-ai"
-        >
-          {t('AI assistant')}
-        </Button>
-      )}
+          buttonStyle="link"
+          aria-label={t('Undo')}
+          disabled={!canUndo}
+          onClick={history.undo}
+          icon={<Icons.Undo iconSize="l" />}
+          data-test="canvas-undo"
+        />
+      </Tooltip>
+      <Tooltip title={t('Redo')}>
+        <Button
+          buttonStyle="link"
+          aria-label={t('Redo')}
+          disabled={!canRedo}
+          onClick={history.redo}
+          icon={<Icons.Redo iconSize="l" />}
+          data-test="canvas-redo"
+        />
+      </Tooltip>
+      <ChangeCount changes={changes} titles={titles} />
+      <Button
+        buttonStyle="tertiary"
+        disabled={saving || busy}
+        onClick={hasChanges ? () => setConfirming(true) : actions.discard}
+        tooltip={saving ? t('Saving your changes…') : undefined}
+        data-test="canvas-draft-discard"
+      >
+        {t('Discard')}
+      </Button>
+      <Button
+        buttonStyle="primary"
+        loading={actions.busy}
+        disabled={saving || busy || settling || nothingToSave}
+        onClick={actions.publish}
+        tooltip={
+          (saving && t('Saving your changes…')) ||
+          (nothingToSave && t('Nothing to save yet')) ||
+          undefined
+        }
+        data-test="canvas-draft-publish"
+      >
+        {t('Save')}
+      </Button>
+      {menu}
+      <ConfirmModal
+        show={confirming}
+        onHide={() => setConfirming(false)}
+        onConfirm={discard}
+        title={
+          changes.length > 0
+            ? t('Discard %s change(s)?', changes.length)
+            : t('Discard changes?')
+        }
+        body={t("You can't undo this.")}
+        cancelText={t('Keep editing')}
+        confirmText={t('Discard')}
+        confirmButtonStyle="danger"
+      />
     </Bar>
   );
 }

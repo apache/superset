@@ -34,6 +34,12 @@ Children are resolved in reading order (their order in ``children``):
 Reading order is also what decides who yields, so dropping a widget moves it
 within that order: see ``insert_index``.
 
+A write that changes a grid also compacts it (``compact_grid``): each child
+moves up as far as it can, so no write leaves a gap behind. Only writes do
+this; a grid nobody edits renders as stored. A widget dropped onto a row takes
+that row's height (``drop_into_row``), and ``tidy`` evens out every row's
+heights before compacting (``equalized``).
+
 Clients don't re-implement these rules, with one exception: a drag has to show
 where the neighbours will end up *before* the write, so the client mirrors them
 in ``resolveGrid.ts``. The two are kept in step by ``gridCases.json``, which
@@ -93,6 +99,21 @@ def _next_row(row: int, row_span: int, placed: list[Rect]) -> int:
         ),
         default=row + 1,
     )
+
+
+@dataclass(frozen=True)
+class SpanLimits:
+    """The row spans a widget allows; ``None`` is open."""
+
+    min_row_span: int | None = None
+    max_row_span: int | None = None
+
+    def clamp(self, row_span: int) -> int:
+        if self.max_row_span is not None:
+            row_span = min(row_span, self.max_row_span)
+        if self.min_row_span is not None:
+            row_span = max(row_span, self.min_row_span)
+        return row_span
 
 
 def span_errors(layout: dict[str, Any], columns: int) -> list[str]:
@@ -175,6 +196,100 @@ def resolve_grid(
     return rects, stored
 
 
+def compact(rects: list[Rect]) -> list[Rect]:
+    """
+    ``rects`` with each moved up as far as it goes, settled by (row, col):
+    react-grid-layout's vertical compaction.
+
+    Everything settled before a rectangle and sharing a column with it ends
+    above it, so it lands right under the lowest of those.
+    """
+    settled: list[Rect] = []
+    out = list(rects)
+    for index in sorted(range(len(rects)), key=lambda i: (rects[i].row, rects[i].col)):
+        rect = rects[index]
+        row = max(
+            (o.bottom for o in settled if o.col < rect.right and rect.col < o.right),
+            default=1,
+        )
+        out[index] = Rect(rect.col, row, rect.col_span, rect.row_span)
+        settled.append(out[index])
+    return out
+
+
+def compact_grid(
+    layouts: list[dict[str, Any]], columns: int
+) -> tuple[list[Rect], list[dict[str, Any]]]:
+    """
+    ``resolve_grid``, then ``compact``.
+
+    The layouts to store pin the children compaction moved to where they
+    settled. Should the grid then resolve elsewhere -- an auto-placed child
+    reflowing into a gap above it -- every child is pinned instead.
+    """
+    rects, stored = resolve_grid(layouts, columns)
+    compacted = compact(rects)
+
+    def pin(layout: dict[str, Any], rect: Rect) -> dict[str, Any]:
+        return {**layout, "col": rect.col, "row": rect.row}
+
+    pinned = [
+        pin(layout, after) if before != after else layout
+        for layout, before, after in zip(stored, rects, compacted, strict=True)
+    ]
+    if resolve_grid(pinned, columns)[0] != compacted:
+        pinned = [
+            pin(layout, rect) for layout, rect in zip(stored, compacted, strict=True)
+        ]
+    return compacted, pinned
+
+
+def equalized(rects: list[Rect], limits: list[SpanLimits]) -> list[int]:
+    """Row spans giving everything that starts on a row that row's tallest."""
+    tallest: dict[int, int] = {}
+    for rect in rects:
+        tallest[rect.row] = max(tallest.get(rect.row, 0), rect.row_span)
+    return [
+        limit.clamp(tallest[rect.row])
+        for rect, limit in zip(rects, limits, strict=True)
+    ]
+
+
+def _size(layout: dict[str, Any], columns: int) -> tuple[int, int]:
+    return min(layout.get("colSpan") or columns, columns), layout.get("rowSpan") or 1
+
+
+def drop_into_row(
+    sibling_layouts: list[dict[str, Any]],
+    previous: dict[str, Any] | None,
+    layout: dict[str, Any],
+    columns: int,
+    limits: SpanLimits,
+) -> dict[str, Any]:
+    """
+    ``layout`` with the height of the row it is dropped onto.
+
+    Only a drop: a new position at the size it had (``previous`` is its
+    layout before, ``None`` when it comes from another grid). A resize keeps
+    the height it asked for. The row is the siblings that start where its top
+    lands; it joins them if all fit side by side, taking the tallest of them.
+    """
+    if layout.get("col") is None:
+        return layout
+    if previous is not None and (
+        _size(previous, columns) != _size(layout, columns)
+        or (previous.get("col"), previous.get("row")) == (layout["col"], layout["row"])
+    ):
+        return layout
+    col_span, row_span = _size(layout, columns)
+    rects, _ = resolve_grid(sibling_layouts, columns)
+    row = [rect for rect in rects if rect.row == layout["row"]]
+    if not row or sum(rect.col_span for rect in row) + col_span > columns:
+        return layout
+    height = limits.clamp(max(rect.row_span for rect in row))
+    return layout if height == row_span else {**layout, "rowSpan": height}
+
+
 def _target_rect(layout: dict[str, Any], columns: int) -> Rect:
     """The rectangle ``layout`` asks for, before anything is resolved."""
     col_span = min(layout.get("colSpan") or columns, columns)
@@ -202,9 +317,13 @@ def replay_places(
     layouts: dict[str, dict[str, Any]],
     ops: list[tuple[str, dict[str, Any]]],
     columns: int,
+    limits: dict[str, SpanLimits] | None = None,
 ) -> tuple[list[str], list[Rect]]:
     """
     Where a grid settles after ``ops`` are applied to it in order.
+
+    Each is a ``place``: dropped into its row (``drop_into_row``, within
+    ``limits``), moved in reading order, and the grid compacted at the end.
 
     Each operation gives a node a layout and moves it in reading order, and the
     next one runs against the grid that leaves behind -- which is why applying
@@ -219,19 +338,26 @@ def replay_places(
     order = list(children)
     settled = dict(layouts)
 
-    for node_id, layout in ops:
+    for node_id, requested in ops:
+        others = [child for child in order if child != node_id]
+        layout = drop_into_row(
+            [settled.get(child) or {} for child in others],
+            (settled.get(node_id) or {}) if node_id in order else None,
+            requested,
+            columns,
+            (limits or {}).get(node_id, SpanLimits()),
+        )
         settled[node_id] = layout
         # Auto-placed nodes keep their order: they have no ``col`` to drop at.
         if layout.get("col") is None:
             continue
-        others = [child for child in order if child != node_id]
         index = place_index(
             [settled.get(child) or {} for child in others], layout, columns
         )
         others.insert(index, node_id)
         order = others
 
-    rects, _ = resolve_grid([settled.get(child) or {} for child in order], columns)
+    rects, _ = compact_grid([settled.get(child) or {} for child in order], columns)
     return order, rects
 
 

@@ -246,8 +246,14 @@ test('a column and a row are compared in pixels, not in cells', () => {
   // pixels the row is half as far again, because a canvas row is taller than
   // a column is wide. Scoring in cells would make vertical aim count for more
   // than horizontal for no reason anyone chose.
-  const sideways = settledAt('sideways', cell(2, 1));
-  const downwards = settledAt('downwards', cell(1, 2));
+  // Built rather than resolved: a lone widget dropped a row down floats back.
+  const reading = (id: string, rect: GridPlacement): Settled => ({
+    drop: { id, kind: 'place', target: rect },
+    placements: { a: rect },
+    rect,
+  });
+  const sideways = reading('sideways', cell(2, 1));
+  const downwards = reading('downwards', cell(1, 2));
 
   expect(select([sideways, downwards], aimAt(1, 1))?.drop.id).toBe('sideways');
 });

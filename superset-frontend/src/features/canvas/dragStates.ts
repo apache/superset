@@ -45,7 +45,12 @@
 
 import { type GridDelta, movedPlacement, samePlacement } from './gridGeometry';
 import { previewGrid, swapPlacements } from './resolveGrid';
-import type { GestureKind, GridLayout, GridPlacement } from './types';
+import type {
+  GestureKind,
+  GridLayout,
+  GridPlacement,
+  SpanConstraints,
+} from './types';
 
 /** The grid a drop happens on, as the rules need to see it. */
 export interface GridState {
@@ -55,6 +60,8 @@ export interface GridState {
   /** Where each child sits as things stand. */
   placements: Record<string, GridPlacement>;
   columns: number;
+  /** Span limits by node, so a drop into a row clamps as the server does. */
+  constraints?: Record<string, SpanConstraints>;
 }
 
 export type DropKind = 'place' | 'swap';
@@ -279,7 +286,7 @@ export function enumerate(
  * state the write produces rather than a guess at it.
  */
 export function resolve(grid: GridState, nodeId: string, drop: Drop): Settled {
-  const { childIds, layouts, placements, columns } = grid;
+  const { childIds, layouts, placements, columns, constraints } = grid;
   const settled =
     drop.kind === 'swap' && drop.partner
       ? swapPlacements(childIds, layouts, columns, nodeId, drop.partner)
@@ -291,6 +298,7 @@ export function resolve(grid: GridState, nodeId: string, drop: Drop): Settled {
           nodeId,
           drop.target,
           columns,
+          constraints,
         );
   return { drop, placements: settled, rect: settled[nodeId] ?? drop.target };
 }
