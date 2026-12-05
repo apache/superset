@@ -125,7 +125,8 @@ def cancellable_engine(
 ) -> Iterator[None]:
     """Cover SQLAlchemy warehouse statements, including metadata discovery.
 
-    Listeners are installed once, never added/removed on shared cached engines.
+    Listeners are installed once, at app initialization (see
+    ``register_engine_listeners``), never added/removed on shared cached engines.
     Matching the engine excludes Superset metadata queries in the same context.
     """
     if cursor_scope.get() is None:
@@ -141,7 +142,6 @@ def cancellable_engine(
         _engine_scope.reset(token)
 
 
-@event.listens_for(Engine, "before_cursor_execute")
 def _before_cursor_execute(
     conn: Any,
     cursor: Any,
@@ -159,7 +159,6 @@ def _before_cursor_execute(
     context._superset_cancellation_scope = manager
 
 
-@event.listens_for(Engine, "after_cursor_execute")
 def _after_cursor_execute(
     conn: Any,
     cursor: Any,
@@ -174,7 +173,6 @@ def _after_cursor_execute(
         manager.__exit__(None, None, None)
 
 
-@event.listens_for(Engine, "handle_error")
 def _handle_error(context: Any) -> None:
     """Release the failed statement's cancellation registration."""
     execution = context.execution_context
@@ -188,3 +186,35 @@ def _handle_error(context: Any) -> None:
             # Let it close the cursor and roll back before the execution owner
             # raises its deadline outside this listener.
             return
+
+
+_ENGINE_LISTENERS: tuple[tuple[str, Callable[..., None]], ...] = (
+    ("before_cursor_execute", _before_cursor_execute),
+    ("after_cursor_execute", _after_cursor_execute),
+    ("handle_error", _handle_error),
+)
+
+
+def register_engine_listeners() -> None:
+    """Attach the cancellation listeners to every SQLAlchemy ``Engine``, once.
+
+    The listeners are class-level, so SQLAlchemy stores them in deques shared
+    by every engine in the process, including the metadata database's.
+    SQLAlchemy iterates those deques without a lock on every statement and
+    treats listener registration as configuration-time only: appending while
+    another thread dispatches an event raises ``RuntimeError: deque mutated
+    during iteration`` in that thread. App initialization calls this before
+    any request or worker thread exists, so later imports of this module on
+    a request path find the listeners in place and mutate nothing.
+
+    Idempotent: a listener already attached is left alone.
+    """
+    for identifier, listener in _ENGINE_LISTENERS:
+        if not event.contains(Engine, identifier, listener):
+            event.listen(Engine, identifier, listener)
+
+
+# Importing the module registers the listeners too, so processes that never run
+# the app factory (scripts, some tests) still get them. The app factory imports
+# this module during initialization, before any thread runs a query.
+register_engine_listeners()
