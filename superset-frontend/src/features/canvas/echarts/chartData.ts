@@ -53,11 +53,16 @@ export type BindingFilter =
     }
   | { sql: string; clause?: 'WHERE' | 'HAVING' };
 
+/** Mirrors `TimeGrainName` in `superset/widgets/controls.py`. */
+export type TimeGrain = 'PT1H' | 'P1D' | 'P1W' | 'P1M' | 'P3M' | 'P1Y';
+
 /** A widget's `dataBinding` prop: the query the server runs for it. */
 export interface DataBinding {
   datasetId: number;
   metrics: unknown[];
   dimensions?: string[];
+  /** Groups the first dimension by this period; see `TimeGrain`. */
+  timeGrain?: TimeGrain;
   filters?: BindingFilter[];
   rowLimit?: number;
   orderBy?: { field: string; descending?: boolean }[];
@@ -128,22 +133,54 @@ export interface PlacementData {
   language?: string;
 }
 
-/**
- * An epoch-ms timestamp as the UTC date it stands for: `2024-01-31`, with the
- * time only when it has one.
- */
-export const formatTemporal = (value: unknown): unknown => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return value;
-  const iso = new Date(value).toISOString();
-  return iso.endsWith('T00:00:00.000Z')
-    ? iso.slice(0, 10)
-    : iso.slice(0, 19).replace('T', ' ');
+/** How a period's first instant ends as an ISO string, by grain. */
+const PERIOD_START: Record<TimeGrain, RegExp> = {
+  PT1H: /T\d\d:00:00\.000Z$/,
+  P1D: /T00:00:00\.000Z$/,
+  P1W: /T00:00:00\.000Z$/,
+  P1M: /-01T00:00:00\.000Z$/,
+  P3M: /-(01|04|07|10)-01T00:00:00\.000Z$/,
+  P1Y: /-01-01T00:00:00\.000Z$/,
 };
 
-/** `rows` with every temporal column's values as dates rather than numbers. */
+/**
+ * An epoch-ms timestamp as the UTC date it stands for: `2024-01-31`, with the
+ * time only when it has one. With a grain, as that period reads: `2024-01`
+ * for a month, `2024 Q1` for a quarter, `2024` for a year. Each still sorts
+ * as text in time order, so a category axis keeps its order.
+ */
+export const formatTemporal = (value: unknown, grain?: TimeGrain): unknown => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return value;
+  const iso = new Date(value).toISOString();
+  // A dataset timezone or Hours offset moves a bucket off its period's start;
+  // naming it by the grain would name the previous period.
+  switch (grain && PERIOD_START[grain].test(iso) ? grain : undefined) {
+    case 'P1Y':
+      return iso.slice(0, 4);
+    case 'P3M':
+      return `${iso.slice(0, 4)} Q${Math.floor((Number(iso.slice(5, 7)) - 1) / 3) + 1}`;
+    case 'P1M':
+      return iso.slice(0, 7);
+    case 'P1W':
+    case 'P1D':
+      return iso.slice(0, 10);
+    case 'PT1H':
+      return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+    default:
+      return iso.endsWith('T00:00:00.000Z')
+        ? iso.slice(0, 10)
+        : iso.slice(0, 19).replace('T', ' ');
+  }
+};
+
+/**
+ * `rows` with every temporal column's values as dates rather than numbers,
+ * the `grained` column's as its grain reads.
+ */
 export function withTemporalValues(
   rows: DataRow[],
   coltypes: Record<string, GenericDataType> = {},
+  grained?: { column: string; grain: TimeGrain },
 ): DataRow[] {
   const temporal = Object.keys(coltypes).filter(
     name => coltypes[name] === GenericDataType.Temporal,
@@ -152,7 +189,12 @@ export function withTemporalValues(
   return rows.map(row => {
     const next = { ...row };
     temporal.forEach(name => {
-      if (name in next) next[name] = formatTemporal(next[name]);
+      if (name in next) {
+        next[name] = formatTemporal(
+          next[name],
+          grained?.column === name ? grained.grain : undefined,
+        );
+      }
     });
     return next;
   });
@@ -168,6 +210,7 @@ export async function fetchPlacementData({
   draftToken,
   versionUuid,
   filters,
+  grained,
 }: {
   canvasId: number;
   placementId: string;
@@ -175,6 +218,8 @@ export async function fetchPlacementData({
   /** Read the placement as this version saved it. */
   versionUuid?: string;
   filters: RuntimeFilterValue[];
+  /** The binding's grained column, to label its periods. */
+  grained?: { column: string; grain: TimeGrain };
 }): Promise<PlacementData> {
   const headers = {
     ...(draftToken ? { [DRAFT_TOKEN_HEADER]: draftToken } : {}),
@@ -190,7 +235,7 @@ export async function fetchPlacementData({
   const dataset = json?.result?.datasets?.[0];
   const coltypes = dataset?.coltypes ?? {};
   return {
-    rows: withTemporalValues(dataset?.inline_data ?? [], coltypes),
+    rows: withTemporalValues(dataset?.inline_data ?? [], coltypes, grained),
     coltypes,
     query: dataset?.query,
     language: dataset?.language,
