@@ -4320,3 +4320,55 @@ def test_connection_parses_encrypted_extra_once(
     paths.assert_called_once()
     expirations.assert_called_once()
     assert paths.call_args.args[0] is expirations.call_args.args[0]
+
+
+def test_table_metadata_driver_error_is_422_but_unexpected_error_propagates(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A DB-API driver ``Error`` raised straight out of reflection is a 422, while
+    an unrelated exception is not swallowed.
+    """
+
+    class DriverError(Exception):
+        pass
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch(
+        "superset.databases.api._reflection_errors",
+        return_value=(DriverError,),
+    )
+
+    database.db_engine_spec.get_table_metadata.side_effect = DriverError("no access")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+    database.db_engine_spec.get_table_metadata.side_effect = KeyError("bug")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 500
+
+
+def test_reflection_errors_includes_driver_error(mocker: MockerFixture) -> None:
+    """The driver's DB-API ``Error`` is resolved from the database's dialect."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.databases.api import _reflection_errors
+
+    class DriverError(Exception):
+        pass
+
+    dialect_cls = mocker.MagicMock()
+    dialect_cls.import_dbapi.return_value = mocker.MagicMock(Error=DriverError)
+    mocker.patch(
+        "superset.databases.api.make_url_safe"
+    ).return_value.get_dialect.return_value = dialect_cls
+
+    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, DriverError)
+
+    dialect_cls.import_dbapi.side_effect = ImportError
+    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError,)
