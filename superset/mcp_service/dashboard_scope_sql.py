@@ -168,6 +168,11 @@ def scope_sql(
     _check_template_markers(sql)
     script, catalog, schema = _parse_script(database, sql, catalog, schema)
     method = database.db_engine_spec.get_rls_method()
+    if method == RLSMethod.AS_PREDICATE_SPLICE:
+        # Splicing falls back to the sub-query form for the reads it can't
+        # filter; use that form for every read here, so the scoped SQL is
+        # always built the same way.
+        method = RLSMethod.AS_SUBQUERY
     if method != RLSMethod.AS_SUBQUERY:
         # The predicate form only attaches to a table read directly under FROM
         # or JOIN, so a parenthesised read would run unfiltered.
