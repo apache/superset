@@ -122,7 +122,7 @@ export default {
                     : {};
                 const hasSecondaryMetric = Boolean(
                   explore?.controls?.secondary_metric?.value ??
-                    explore?.form_data?.secondary_metric,
+                  explore?.form_data?.secondary_metric,
                 );
                 const { colnames, coltypes } =
                   chart?.queriesResponse?.[0] ?? {};
@@ -163,7 +163,6 @@ export default {
                 return {
                   columnOptions,
                   verboseMap,
-                  removeIrrelevantConditions: chart?.chartStatus === 'success',
                 };
               },
             },

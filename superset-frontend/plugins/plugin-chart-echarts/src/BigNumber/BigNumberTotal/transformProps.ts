@@ -18,6 +18,7 @@
  */
 import {
   ColorFormatters,
+  ConditionalFormattingConfig,
   DEFAULT_NUMBER_FORMAT,
   getColorFormatters,
   Metric,
@@ -158,12 +159,10 @@ export default function transformProps(
   const primaryNumericValue = isNonNumericColumn(primaryColType)
     ? null
     : toFiniteNumber(bigNumber);
-  const colorThresholdValues: Record<string, number | null> = {
-    [metricName]: primaryNumericValue,
-  };
 
   let secondaryMetricDisplay: SecondaryMetricDisplay | undefined;
   let complianceRatio: number | null = null;
+  let colorThresholdValues: Record<string, number | null> | undefined;
   if (secondaryMetric != null && secondaryMetric !== '') {
     const secondaryMetricName = getMetricLabel(secondaryMetric);
     const secondaryRawValue =
@@ -198,13 +197,22 @@ export default function transformProps(
       secondaryNumericValue !== 0
         ? (primaryNumericValue / secondaryNumericValue) * 100
         : null;
-    colorThresholdValues[secondaryMetricName] = secondaryNumericValue;
-    colorThresholdValues[COMPLIANCE_RATIO_COLUMN] = complianceRatio;
+    colorThresholdValues = {
+      [metricName]: primaryNumericValue,
+      [secondaryMetricName]: secondaryNumericValue,
+      [COMPLIANCE_RATIO_COLUMN]: complianceRatio,
+    };
   }
 
   const { onContextMenu } = hooks;
 
   const defaultColorFormatters = [] as ColorFormatters;
+  const activeConditionalFormatting = secondaryMetricDisplay
+    ? conditionalFormatting
+    : conditionalFormatting?.filter(
+        (rule: ConditionalFormattingConfig) =>
+          rule.column !== COMPLIANCE_RATIO_COLUMN,
+      );
   const formatterData =
     secondaryMetricDisplay && data.length > 0
       ? [
@@ -214,8 +222,12 @@ export default function transformProps(
       : data;
 
   const colorThresholdFormatters =
-    getColorFormatters(conditionalFormatting, formatterData, theme, false) ??
-    defaultColorFormatters;
+    getColorFormatters(
+      activeConditionalFormatting,
+      formatterData,
+      theme,
+      false,
+    ) ?? defaultColorFormatters;
   return {
     width,
     height,
@@ -229,13 +241,15 @@ export default function transformProps(
     onContextMenu,
     refs,
     colorThresholdFormatters,
-    colorThresholdValues,
     metricName: originalLabel,
     showMetricName,
     metricNameFontSize,
     headerAlignment,
     ...(secondaryMetricDisplay
-      ? { secondaryMetric: secondaryMetricDisplay }
+      ? {
+          secondaryMetric: secondaryMetricDisplay,
+          colorThresholdValues,
+        }
       : {}),
   };
 }

@@ -26,10 +26,7 @@ import {
 import { DatasourceType, Metric, VizType } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { supersetTheme } from '@apache-superset/core/theme';
-import {
-  render,
-  fireEvent,
-} from '../../../../../spec/helpers/testing-library';
+import { render, fireEvent } from '../../../../../spec/helpers/testing-library';
 import buildQuery from '../../../src/BigNumber/BigNumberTotal/buildQuery';
 import controlPanel from '../../../src/BigNumber/BigNumberTotal/controlPanel';
 import transformProps from '../../../src/BigNumber/BigNumberTotal/transformProps';
@@ -252,7 +249,7 @@ describe('BigNumberTotal controlPanel', () => {
     expect(checkVisibility({ label: 'SUM(total)' })).toBe(true);
   });
 
-  test('injects __ratio__ option, plain-object verboseMap, and removeIrrelevantConditions when secondary_metric is set', () => {
+  test('injects __ratio__ option and plain-object verboseMap without enabling removeIrrelevantConditions when secondary_metric is set', () => {
     const cfControl = findChartOptionControl('conditional_formatting');
 
     expect(cfControl).toBeDefined();
@@ -303,15 +300,7 @@ describe('BigNumberTotal controlPanel', () => {
       total: 'Total',
       __ratio__: 'Ratio (%)',
     });
-    expect(mappedSuccess.removeIrrelevantConditions).toBe(true);
-
-    const loadingChart = { ...successChart, chartStatus: 'loading' };
-    const mappedLoading = mapStateToProps(
-      exploreWithVerboseMap,
-      {} as never,
-      loadingChart as never,
-    );
-    expect(mappedLoading.removeIrrelevantConditions).toBe(false);
+    expect(mappedSuccess.removeIrrelevantConditions).toBeUndefined();
 
     const exploreWithArrayColumns = {
       controls: { secondary_metric: { value: 'total' } },
@@ -368,7 +357,7 @@ describe('BigNumberTotal controlPanel', () => {
     ]);
     expect(mapped.verboseMap).toEqual({ completed: 'Completed' });
     expect(mapped.verboseMap).not.toHaveProperty('__ratio__');
-    expect(mapped.removeIrrelevantConditions).toBe(true);
+    expect(mapped.removeIrrelevantConditions).toBeUndefined();
   });
 });
 
@@ -458,9 +447,7 @@ describe('BigNumberTotal Ratio Display integration', () => {
     const vizProps = transformProps(chartProps);
     const { container } = render(<BigNumberVis {...vizProps} />);
 
-    expect(container.querySelector('.header-line')?.textContent).toBe(
-      '16/N/A',
-    );
+    expect(container.querySelector('.header-line')?.textContent).toBe('16/N/A');
     expect(container.querySelector('.subtitle-line')).toBeNull();
   });
 
@@ -473,9 +460,7 @@ describe('BigNumberTotal Ratio Display integration', () => {
     const vizProps = transformProps(chartProps);
     const { container } = render(<BigNumberVis {...vizProps} />);
 
-    expect(container.querySelector('.header-line')?.textContent).toBe(
-      'N/A/16',
-    );
+    expect(container.querySelector('.header-line')?.textContent).toBe('N/A/16');
     expect(container.querySelector('.subtitle-line')).toBeNull();
   });
 
@@ -1025,6 +1010,8 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
       }),
     );
 
+    expect(singleVizProps.colorThresholdValues).toBeUndefined();
+
     const { container: singleContainer } = render(
       <BigNumberVis {...singleVizProps} />,
     );
@@ -1041,11 +1028,41 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
       }),
     );
 
+    expect(staleRatioVizProps.colorThresholdValues).toBeUndefined();
+
     const { container: staleContainer } = render(
       <BigNumberVis {...staleRatioVizProps} />,
     );
     expect(staleContainer.querySelector('.header-line')).toHaveStyle({
       color: supersetTheme.colorText,
+    });
+  });
+
+  test('preserves existing single-metric conditional formatting when saved rule column no longer matches current metric label', () => {
+    const renamedAdhocRule: ConditionalFormattingConfig[] = [
+      {
+        column: 'Old Adhoc Label',
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 10,
+        colorScheme: 'colorSuccess',
+      },
+    ];
+
+    const vizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 16 }],
+        formData: {
+          metric: 'completed',
+          conditionalFormatting: renamedAdhocRule,
+        },
+      }),
+    );
+
+    expect(vizProps.colorThresholdValues).toBeUndefined();
+
+    const { container } = render(<BigNumberVis {...vizProps} />);
+    expect(container.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorSuccess,
     });
   });
 });
