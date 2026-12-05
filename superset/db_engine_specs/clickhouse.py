@@ -795,7 +795,7 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
 
     @classmethod
     def _coerce_to_declared_types(cls, df: Any, column_types: dict[str, str]) -> Any:
-        """Make object columns hold what the table's column types say they hold.
+        """Make columns hold what the table's column types say they hold.
 
         The driver's column writers take the declared type at its word: the
         ``String`` writer calls ``encode()`` on every value and the
@@ -806,11 +806,15 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         from ordinary uploads:
 
         * A ``String`` column receiving a mix of text and numbers — an ID column
-          with a single ``N/A`` cell. Values are rendered with ``str()``, which
-          is what the declared type promises. ``Decimal`` and ``UUID`` render
-          as their text form; ``bytes`` render as their Python repr
-          (``"b'ab'"``) rather than being decoded, since decoding could itself
-          fail on data that isn't UTF-8.
+          with a single ``N/A`` cell — or only numbers, as when an all-digit
+          ZIP or ID column is appended to a table that stores it as text.
+          pandas gives the latter a numeric dtype rather than ``object``, so
+          ``String`` columns are converted whatever their dtype. Values are
+          rendered with ``str()``, which is what the declared type promises.
+          ``Decimal`` and ``UUID`` render as their text form; ``bytes`` render
+          as their Python repr (``"b'ab'"``) rather than being decoded, since
+          decoding could itself fail on data that isn't UTF-8. A numeric column
+          with gaps arrives as floats, so its values render as ``"1.0"``.
         * A ``DateTime`` or ``DateTime64`` column receiving ``datetime.date``
           objects, which have no ``timestamp()`` — only ``datetime.datetime``
           does. ``to_datetime`` normalizes both to real timestamps. Only columns
@@ -828,16 +832,18 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         # pylint: disable=import-outside-toplevel
         import pandas as pd
 
-        object_columns = {
-            name: cls._unwrap_clickhouse_type(ch_type)
-            for name, ch_type in column_types.items()
-            if name in df.columns and pd.api.types.is_object_dtype(df[name].dtype)
-        }
-        if not object_columns:
+        columns: dict[str, str] = {}
+        for name, ch_type in column_types.items():
+            if name not in df.columns:
+                continue
+            inner = cls._unwrap_clickhouse_type(ch_type)
+            if inner == "String" or pd.api.types.is_object_dtype(df[name].dtype):
+                columns[name] = inner
+        if not columns:
             return df
 
         df = df.copy()
-        for name, inner in object_columns.items():
+        for name, inner in columns.items():
             if inner == "String":
                 df[name] = df[name].map(
                     lambda value: value if isinstance(value, str) else str(value),
