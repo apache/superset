@@ -726,12 +726,37 @@ class DashboardDAO(BaseDAO[Dashboard]):
         filterable.update(DASHBOARD_CUSTOM_FIELDS)
         return filterable
 
+    @staticmethod
+    def _get_dashboard_retrying(
+        load: Callable[[], Dashboard | None],
+    ) -> Dashboard | None:
+        """
+        Run a dashboard lookup, retrying once on a transient SQLAlchemy race.
+
+        Loading a ``Dashboard`` here eagerly joins related collections (e.g.
+        editors), which dispatches through SQLAlchemy's ORM event listeners --
+        backed by a plain, unlocked ``deque``. A concurrent ``event.listen``/
+        ``remove`` call on another thread can mutate that deque mid-iteration,
+        raising ``RuntimeError: deque mutated during iteration``. Retry once,
+        as already done for ``QueryObject._get_datasource_database_retrying``.
+        """
+        try:
+            return load()
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "Retrying dashboard lookup after a transient event-dispatch race: %s",
+                ex,
+            )
+            return load()
+
     @classmethod
     def get_by_id_or_slug(cls, id_or_slug: int | str) -> Dashboard:
         """Return an accessible dashboard, distinguishing missing from denied access."""
         if is_uuid(id_or_slug):
             # just get dashboard if it's uuid
-            dashboard = Dashboard.get(id_or_slug)
+            dashboard = cls._get_dashboard_retrying(lambda: Dashboard.get(id_or_slug))
             # This branch skips ``base_filter``, so an
             # ``EXTRA_ACCESS_QUERY_EXCLUSIONS`` entry -- which reaches the id
             # branch below through it -- would otherwise leave the same
@@ -748,13 +773,15 @@ class DashboardDAO(BaseDAO[Dashboard]):
             query = cls.base_filter("id", SQLAInterface(Dashboard, db.session)).apply(
                 query, None
             )
-            dashboard = query.one_or_none()
+            dashboard = cls._get_dashboard_retrying(query.one_or_none)
             # A dashboard hidden by access filters is denied rather than missing,
             # unless an ``EXTRA_ACCESS_QUERY_EXCLUSIONS`` hook withholds it or the
             # caller is an embedded guest: those stay indistinguishable from
             # missing, so guest tokens cannot probe other dashboards by ID/slug.
             if dashboard is None:
-                existing = Dashboard.get(id_or_slug)
+                existing = cls._get_dashboard_retrying(
+                    lambda: Dashboard.get(id_or_slug)
+                )
                 if (
                     existing is not None
                     and not security_manager.is_guest_user()
