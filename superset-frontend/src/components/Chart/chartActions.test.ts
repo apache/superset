@@ -812,6 +812,60 @@ test('should dispatch annotationQueryStarted and annotationQuerySuccess on succe
   );
 });
 
+test('keeps the dashboard filters opt-in when refreshing a chart-sourced annotation', async () => {
+  await runChartActionTest(
+    async () => {
+      const annotation = {
+        name: 'Problem orders',
+        annotationType: AnnotationType.Event,
+        sourceType: AnnotationSourceType.Table,
+        style: AnnotationStyle.Solid,
+        value: 1,
+        overrides: { filters: null, time_range: null },
+        show: true,
+        showLabel: false,
+      } as AnnotationLayer;
+      jest
+        .spyOn(SupersetClient, 'post')
+        .mockImplementation(
+          () =>
+            Promise.resolve({ json: { result: [] } }) as unknown as ReturnType<
+              typeof SupersetClient.post
+            >,
+        );
+      const buildV1ChartDataPayloadSpy = jest.spyOn(
+        exploreUtils,
+        'buildV1ChartDataPayload',
+      );
+
+      await actions.runAnnotationQuery({
+        annotation,
+        formData: {
+          datasource: 'table__1',
+          viz_type: 'echarts_timeseries_line',
+          time_range: 'Last year',
+          // A stale form data key must not be sent as the layer's filters.
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+          annotation_layers: [{ ...annotation }],
+        },
+        key: 'chartKey',
+      })(
+        mockDispatch as unknown as actions.ChartThunkDispatch,
+        mockGetState as unknown as () => actions.RootState,
+        undefined,
+      );
+
+      const { formData } = buildV1ChartDataPayloadSpy.mock.calls[0][0];
+      expect(formData.annotation_layers?.[0]).toEqual(
+        expect.objectContaining({
+          overrides: { filters: null, time_range: 'Last year' },
+        }),
+      );
+    },
+    { clearMocks: true },
+  );
+});
+
 test('should use the timeout from arguments when given', async () => {
   jest.clearAllMocks();
   const postSpy = jest.spyOn(SupersetClient, 'post');

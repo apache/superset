@@ -60,6 +60,8 @@ type BaseAnnotationLayer = {
 };
 
 type AnnotationOverrides = {
+  // null applies the dashboard filters of the chart drawing the layer
+  filters?: null;
   granularity?: string | null;
   time_grain_sqla?: TimeGranularity | null;
   time_range?: string | null;
@@ -76,6 +78,7 @@ type LineSourceAnnotationLayer = {
 };
 
 type NativeSourceAnnotationLayer = {
+  overrides?: AnnotationOverrides;
   sourceType: AnnotationSourceType.Native;
   // annotation id
   value: number;
@@ -160,6 +163,8 @@ export function isTableAnnotationLayer(
 
 export type AnnotationResult = {
   records?: DataRecord[];
+  // columns of the dashboard filters the layer skipped
+  rejected_filter_columns?: string[];
 };
 
 export type AnnotationData = { [key: string]: AnnotationResult };
