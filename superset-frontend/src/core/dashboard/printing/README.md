@@ -1,0 +1,114 @@
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Dashboard v2 print layout
+
+Pure, frontend-only helpers that turn the live Canvas into data a print
+view can render. Nothing here renders, paginates, or talks to the backend.
+
+```ts
+const snapshot = captureCanvasSnapshot(provider); // read-only
+const layout = transformPrintLayout(snapshot, {
+  paper: 'A4',
+  orientation: 'portrait',
+  marginsMm: { top: 10, right: 10, bottom: 10, left: 10 },
+});
+// send { snapshot, layout, settings } to the print endpoint
+```
+
+## Contract
+
+- `CanvasSnapshot`: a detached JSON copy of every node reachable from the
+  root, in the provider's own flat `{ id → DashboardNode }` shape, plus every
+  live value on `VALUE_CHANGED_EVENT` shaped like `FilterValueChangedPayload`.
+- `PrintLayout`: rows of `PrintItem`s at one printable width. An item has
+  only `nodeId`, `type`, `widthPx`, a height policy, and (for containers)
+  `sections`. Widget configuration (props and style) stays in the snapshot,
+  so the two always travel together.
+
+Both carry `version` (`PRINT_CONTRACT_VERSION`).
+
+## Units
+
+All layout numbers are CSS px. Page settings are millimetres, converted
+once in `resolvePrintableArea` at 96 px/in (1 mm = 96 / 25.4 px). Content
+width and height are floored so nothing overflows by a fraction of a pixel.
+A4 portrait with 10 mm margins is 718 × 1046 px.
+
+## Rules
+
+**Reading order.** Root-grid children are placed with the canvas's own
+`packChildLayout`, so omitted `col`/`row` resolve exactly as drawn. They are
+then sorted by start row, start column, and `children` index. Flow
+containers (everything except the root grid) keep `children` order.
+
+**Bands.** Root-grid blocks whose row ranges overlap form one band. Blocks
+never move between bands, so nothing moves above content drawn above it.
+
+**Width.** A block's preferred width is its `colSpan` share of the
+printable width, net of gaps. It is raised to a per-type minimum readable
+width (`MIN_READABLE_WIDTH_PX`: chart 320, table 480, text 240, tile 160,
+filter 200, container 320, other 280) and capped at the available width.
+
+**Wrapping.** Within a band, blocks are packed greedily left to right. A
+block joins a row only if its width plus one gap fits. If the band fits on
+one row, widths are kept, so space the author left empty stays empty. If it
+wrapped, each row is stretched to the full width.
+
+**Height.**
+
+- Text, tables, filters and every container: `{ policy: 'content' }`.
+- Everything else: `{ policy: 'fixed', px }` from its canvas height,
+  bounded between 120 px and one printable page height.
+- On the root grid, `rowSpan` counts row tracks:
+  `rowSpan × (rowUnit + gap) − gap`.
+- In a flow, `rowSpan` is already px; if it's unset, the default is 360 px
+  (the canvas flexes such widgets instead).
+
+**Containers.** Containers are traversed recursively. Each section is the
+container's width minus `containerInsetPx` (16 px) on each side, and its
+children are laid out one per row in authored order.
+
+- `tabs` / `carousel`: every pane/slide, in order, with its `props.label`
+  if one is set. `index` lets the renderer apply its own localized
+  fallback ("Tab 2").
+- `collapsible`: its body is printed even when `props.collapsed` is set.
+  Pass `{ collapsed: 'omit' }` to drop it.
+- Horizontal `filter.bar`: filters sit side by side at their minimum width
+  and wrap, mirroring its `flex-wrap` on the canvas.
+- Any other container (e.g. one an extension contributes) prints as one
+  body section.
+
+## Filters
+
+Capture records values as-is and does not resolve scope. Each source's
+`props.scope` is already in the captured node tree, and applying it belongs
+to `getActiveFiltersForDataset`. Draft selections in a `filter.bar` that
+haven't been applied aren't on the event bus, so they aren't captured.
+
+## Limitations
+
+- Content heights are policies, not measurements. Pagination and the final
+  height of text, tables and containers are left to the browser's print
+  layout.
+- Nested containers lay their children out one per row. Only the root grid
+  keeps widgets side by side, because only the root has a grid.
+- Minimum widths are estimates, not measured from rendered content.
+- Snapshot capture does not include viewer-only state such as the active
+  tab, an AG Grid's sort order, or chart zoom.
