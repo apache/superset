@@ -798,6 +798,48 @@ def test_send_mime_email_server_auth_disabled_skips_context(
 
 
 @pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        # Benign ClickHouse SELECT against a configured table: untouched.
+        ("SELECT * FROM events", set()),
+        # The existing url entry still matches.
+        ("SELECT * FROM url('http://host/data', CSV)", {"url"}),
+        # Table functions that take their location from an argument and read
+        # file contents or open an outbound connection from inside a plain
+        # SELECT ... FROM <fn>(...).
+        ("SELECT * FROM remote('host:9000', db.table)", {"remote"}),
+        (
+            "SELECT * FROM remoteSecure('host:9440', db.table)",
+            {"remoteSecure"},
+        ),
+        ("SELECT * FROM mysql('host:3306', 'db', 'tbl', 'u', 'p')", {"mysql"}),
+        (
+            "SELECT * FROM postgresql('host:5432', 'db', 'tbl', 'u', 'p')",
+            {"postgresql"},
+        ),
+        ("SELECT * FROM s3('https://bucket/key', 'CSV')", {"s3"}),
+        ("SELECT * FROM hdfs('hdfs://host/path', 'CSV')", {"hdfs"}),
+        ("SELECT * FROM odbc('DSN=d', 'db', 'tbl')", {"odbc"}),
+        ("SELECT * FROM jdbc('jdbc:mysql://host/db', 'tbl')", {"jdbc"}),
+    ],
+)
+def test_clickhouse_disallowed_table_functions_default(
+    sql: str, expected: set[str]
+) -> None:
+    """
+    The default ``DISALLOWED_SQL_FUNCTIONS`` clickhouse list names the
+    location-taking table functions alongside the existing ``url`` entry, so
+    each is matched by ``check_functions_present`` while a plain SELECT is not.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+    from superset.sql.parse import SQLScript
+
+    disallowed = DISALLOWED_SQL_FUNCTIONS["clickhouse"]
+    matched = SQLScript(sql, "clickhouse").get_disallowed_functions(disallowed)
+    assert matched == expected
+
+
+@pytest.mark.parametrize(
     "engine, function",
     [
         # State-changing sequence functions.
