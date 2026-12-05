@@ -461,6 +461,12 @@ describe('ExploreChartHeader', () => {
     expect(await screen.findByText('2 days ago')).toBeInTheDocument();
   });
 
+  test('renders the chart ID in the metadata bar', async () => {
+    const props = createProps({ showTitlePanelItems: true });
+    render(<ExploreHeader {...props} />, { useRedux: true });
+    expect(await screen.findByText('ID: 318')).toBeInTheDocument();
+  });
+
   test('renders the chart name as a screen-reader page heading', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, { useRedux: true });

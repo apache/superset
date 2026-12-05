@@ -26,6 +26,7 @@ export enum MetadataType {
   Sql = 'sql',
   Table = 'table',
   Tags = 'tags',
+  Id = 'id',
 }
 
 export type Dashboards = {
@@ -80,6 +81,12 @@ export type Tags = {
   onClick?: (type: string) => void;
 };
 
+export type Id = {
+  type: MetadataType.Id;
+  value: number | string;
+  onClick?: (type: string) => void;
+};
+
 export type ContentType =
   | Dashboards
   | Description
@@ -88,4 +95,5 @@ export type ContentType =
   | Rows
   | Sql
   | Table
-  | Tags;
+  | Tags
+  | Id;
