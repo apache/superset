@@ -2914,7 +2914,7 @@ msgid "Apply metrics on"
 msgstr "メトリクスの適用対象"
 
 msgid "Apply the level 1 date range to this level's time column."
-msgstr ""
+msgstr "レベル1の日付範囲をこのレベルの時間列に適用します。"
 
 msgid "April"
 msgstr "4月"
@@ -2971,7 +2971,7 @@ msgid ""
 "Archived charts and dashboards may still depend on this dataset, "
 "including assets you cannot view. Archiving or permanently deleting this "
 "dataset can prevent those assets from working after they are recovered."
-msgstr ""
+msgstr "アーカイブされたチャートやダッシュボードは、表示できないアセットを含め、このデータセットに依存している場合があります。このデータセットをアーカイブまたは完全に削除すると、それらのアセットが復元された後に動作しなくなる可能性があります。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3658,7 +3658,7 @@ msgstr "カレンダーヒートマップ"
 msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
+msgstr "カレンダーヒートマップはセマンティックビューではまだサポートされていません。折れ線グラフまたは棒グラフを使用してください。"
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "トップレベルのタブを入れ子になったタブの中に移動することはできません"
@@ -3699,13 +3699,13 @@ msgstr "クエリにアクセスできません"
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
-msgstr ""
+msgstr "行数制限を超える割合を計算できません: %(column)s は数値ではありません。"
 
 #, python-format
 msgid ""
 "Cannot compute percentages over the row limit: the result has no "
 "%(columns)s column."
-msgstr ""
+msgstr "行数制限を超える割合を計算できません: 結果には %(columns)s 列がありません。"
 
 msgid "Cannot delete a database that has datasets attached"
 msgstr "データセットが関連付けられているデータベースは削除できません"
@@ -4094,7 +4094,7 @@ msgstr "チャート [%s] をダッシュボード [%s] に追加しました"
 
 #, python-format
 msgid "Chart archived: %s"
-msgstr ""
+msgstr "チャートをアーカイブしました: %s"
 
 msgid "Chart cache timeout"
 msgstr "チャートのキャッシュ有効期限"
@@ -5343,7 +5343,7 @@ msgstr ""
 
 #, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
-msgstr ""
+msgstr "行数制限を超える割合を計算できませんでした: %(error)s"
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
@@ -5573,7 +5573,7 @@ msgstr "クロスフィルター列"
 msgid ""
 "Cross-filter will be applied to the charts in this chart's cross-"
 "filtering scope."
-msgstr ""
+msgstr "クロスフィルターは、このチャートのクロスフィルタリング範囲内のチャートに適用されます。"
 
 msgid "Cross-filtering is not enabled for this dashboard."
 msgstr "このダッシュボードではクロスフィルター機能が有効になっていません。"
@@ -5832,7 +5832,7 @@ msgstr "ダッシュボード %(dashboard_id)s が見つかりません"
 
 #, python-format
 msgid "Dashboard %(id)s not found"
-msgstr ""
+msgstr "ダッシュボード %(id)s が見つかりません"
 
 msgid "Dashboard Filter"
 msgstr "ダッシュボードフィルター"
@@ -7305,7 +7305,7 @@ msgstr "動的グループ化"
 msgid ""
 "Dynamic group by is not supported on semantic views. Remove this display "
 "control to stop storing it."
-msgstr ""
+msgstr "動的なグループ化はセマンティックビューではサポートされません。保存を停止するには、この表示コントロールを削除してください。"
 
 msgid "Dynamic section description"
 msgstr "動的セクションの説明"
@@ -8182,7 +8182,7 @@ msgid "Explore"
 msgstr "探索"
 
 msgid "Explore chart"
-msgstr ""
+msgstr "チャートを探索"
 
 msgid "Explore the result set in the data exploration view"
 msgstr "データ探索ビューで結果を確認する"
@@ -8673,7 +8673,7 @@ msgstr "このフィールドは必須です"
 msgid ""
 "Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
 "the semantic view; they may have been renamed or removed."
-msgstr ""
+msgstr "セマンティックビューに不足しているフィールド: %(invalid_columns)s。セマンティックビューから再選択してください。名前が変更されたか削除された可能性があります。"
 
 msgid "File extension is not allowed."
 msgstr "このファイル拡張子は許可されていません。"
@@ -9334,7 +9334,7 @@ msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
-msgstr ""
+msgstr "残りを \"Others\" としてグループ化することは、セマンティックビューではこのメトリクスに対して計算できません。オフにするか、合計、カウント、最小、または最大のメトリクスを選択してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9432,10 +9432,10 @@ msgstr "チャートの説明を非表示"
 msgid ""
 "Hide columns with only null metric values. Keep columns with zeros or "
 "non-empty summaries. This does not change totals or percentages."
-msgstr ""
+msgstr "メトリクス値が null のみの列を隠します。ゼロまたは空でないサマリーのある列は保持します。これにより合計や割合は変わりません。"
 
 msgid "Hide empty columns"
-msgstr ""
+msgstr "空の列を隠す"
 
 msgid "Hide layer"
 msgstr "レイヤーを非表示"
@@ -9466,7 +9466,7 @@ msgstr "ヒストグラム"
 msgid ""
 "Histogram is not yet supported on semantic views. Use a Bar or Table "
 "chart with an explicit count metric."
-msgstr ""
+msgstr "ヒストグラムはセマンティックビューではまだサポートされていません。明示的なカウントメトリクスを持つ棒グラフまたは表チャートを使用してください。"
 
 msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
@@ -9481,7 +9481,7 @@ msgid "Horizon Chart"
 msgstr "ホライゾンチャート"
 
 msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
-msgstr ""
+msgstr "Horizon はセマンティックビューではまだサポートされていません。折れ線グラフまたは棒グラフを使用してください。"
 
 msgid "Horizontal"
 msgstr "水平 (Horizontal)"
@@ -9966,7 +9966,7 @@ msgstr "無効な色"
 
 #, python-format
 msgid "Invalid column or metric name: %(column)s"
-msgstr ""
+msgstr "無効な列またはメトリクス名: %(column)s"
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -10001,14 +10001,14 @@ msgstr "保存済みメトリクスに無効な通貨コードが含まれてい
 
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
-msgstr ""
+msgstr "無効なダッシュボード ID: %(id)s"
 
 msgid "Invalid date/timestamp format"
 msgstr "日付/タイムスタンプ形式が無効です"
 
 #, python-format
 msgid "Invalid default time filter: %(range)s"
-msgstr ""
+msgstr "無効なデフォルトの時間フィルター: %(range)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -10111,7 +10111,7 @@ msgstr "リサンプルの時間範囲の境界が無効です: %(value)s"
 
 #, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
-msgstr ""
+msgstr "%(column)s の無効な時間範囲: %(message)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10821,13 +10821,13 @@ msgid "List view"
 msgstr "リストビュー"
 
 msgid "Literal filters require scalar values"
-msgstr ""
+msgstr "リテラルフィルターにはスカラー値が必要です"
 
 msgid "Literal membership filters require a non-empty list of scalar values"
-msgstr ""
+msgstr "リテラルのメンバーシップフィルターには、スカラー値の空でないリストが必要です"
 
 msgid "Literal substring filters require a string column and value"
-msgstr ""
+msgstr "リテラルの部分文字列フィルターには文字列の列と値が必要です"
 
 msgid "Live render"
 msgstr "ライブ描画"
@@ -11210,7 +11210,7 @@ msgid "Max bound should be greater than target value"
 msgstr "上限値は目標値より大きくする必要があります"
 
 msgid "Max from metric"
-msgstr ""
+msgstr "メトリクスから最大値を取得"
 
 msgid "Max value"
 msgstr "最大値"
@@ -11262,12 +11262,12 @@ msgstr "最大値"
 msgid ""
 "Maximum value on the gauge axis. Ignored when Max from metric returns a "
 "value."
-msgstr ""
+msgstr "ゲージ軸の最大値。「メトリクスから最大値を取得」が値を返す場合は無視されます。"
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
 "limit."
-msgstr ""
+msgstr "スライスラベルの各行の最大幅 (ピクセル)。制限なしにするには 0 を設定します。"
 
 msgid "Maximum width size of the path, in pixels or meters."
 msgstr "パスの最大幅サイズ (ピクセルまたはメートル単位)。"
@@ -11499,7 +11499,7 @@ msgid "Min bound should be smaller than target value"
 msgstr "下限値は目標値より小さくする必要があります"
 
 msgid "Min from metric"
-msgstr ""
+msgstr "メトリクスから最小値を取得"
 
 msgid "Min periods"
 msgstr "最小期間"
@@ -11575,7 +11575,7 @@ msgstr "グラフに表示するラベルの最小値。"
 msgid ""
 "Minimum value on the gauge axis. Ignored when Min from metric returns a "
 "value."
-msgstr ""
+msgstr "ゲージ軸の最小値。「メトリクスから最小値を取得」が値を返す場合は無視されます。"
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "パスの最小幅サイズ (ピクセルまたはメートル単位)。"
@@ -11936,7 +11936,7 @@ msgstr "ナイチンゲール・ローズチャート (鶏頭図)"
 msgid ""
 "Nightingale Rose is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
+msgstr "ナイチンゲールローズはセマンティックビューではまだサポートされていません。折れ線グラフまたは棒グラフを使用してください。"
 
 msgid "No"
 msgstr "いいえ"
@@ -12386,7 +12386,7 @@ msgstr "このデータセットに存在しないため、閲覧者には次が
 
 #, python-format
 msgid "Not in this dataset: %s."
-msgstr ""
+msgstr "このデータセットにはありません: %s。"
 
 msgid "Not null"
 msgstr "NULLではない"
@@ -12846,13 +12846,13 @@ msgid ""
 "Optional metric whose value sets the end of the gauge axis, e.g. a target"
 " or capacity. Overrides Max when it returns a number. With Group by, all "
 "gauges share one axis, so the largest value across groups is used."
-msgstr ""
+msgstr "その値でゲージ軸の終端を設定する任意のメトリクス (例: 目標や容量)。数値を返す場合は最大値を上書きします。グループ化すると、すべてのゲージが1つの軸を共有するため、グループ全体の最大値が使用されます。"
 
 msgid ""
 "Optional metric whose value sets the start of the gauge axis. Overrides "
 "Min when it returns a number. With Group by, the smallest value across "
 "groups is used."
-msgstr ""
+msgstr "その値でゲージ軸の始端を設定する任意のメトリクス。数値を返す場合は最小値を上書きします。グループ化すると、グループ全体の最小値が使用されます。"
 
 msgid "Optional name of the data column."
 msgstr "データ列の任意の名称。"
@@ -13240,31 +13240,31 @@ msgid "Percentages"
 msgstr "割合 (%)"
 
 msgid "Percentages over the row limit do not support rollups."
-msgstr ""
+msgstr "行数制限を超える割合計算ではロールアップはサポートされません。"
 
 #, python-format
 msgid ""
 "Percentages over the row limit need the totals of the first %(row_limit)s"
 " rows, and none were computed."
-msgstr ""
+msgstr "行数制限を超える割合計算には最初の %(row_limit)s 行の合計が必要ですが、計算されませんでした。"
 
 msgid ""
 "Percentages over the row limit of a paged table are not supported on this"
 " database."
-msgstr ""
+msgstr "ページ分割された表の行数制限を超える割合計算は、このデータベースではサポートされません。"
 
 #, python-format
 msgid ""
 "Percentages over the row limit of a paged table can be computed for at "
 "most %(max_rows)s rows on this datasource. Lower the row limit, or "
 "compute percentages over all records."
-msgstr ""
+msgstr "ページ分割された表の行数制限を超える割合計算は、このデータソースでは最大 %(max_rows)s 行まで計算できます。行数制限を下げるか、すべてのレコードに対して割合を計算してください。"
 
 msgid ""
 "Percentages over the row limit of a paged table cannot be combined with "
 "time comparison. Compute percentages over all records, or turn off server"
 " pagination."
-msgstr ""
+msgstr "ページ分割された表の行数制限を超える割合計算は、時間比較と組み合わせることはできません。すべてのレコードに対して割合を計算するか、サーバーページネーションをオフにしてください。"
 
 msgid "Performance"
 msgstr "パフォーマンス"
@@ -13378,18 +13378,18 @@ msgstr "ピボットテーブル"
 msgid ""
 "Pivot Table has too many rollup levels for a semantic view. Remove row or"
 " column dimensions and try again."
-msgstr ""
+msgstr "ピボットテーブルにはセマンティックビューに対するロールアップレベルが多すぎます。行または列のディメンションを削除して再試行してください。"
 
 msgid ""
 "Pivot Table level reached the row limit on a semantic view; it may be "
 "complete or truncated. Add filters or remove row or column dimensions and"
 " try again."
-msgstr ""
+msgstr "ピボットテーブルのレベルがセマンティックビューで行数制限に達しました。完全な場合も切り捨てられている場合もあります。フィルターを追加するか、行または列のディメンションを削除して再試行してください。"
 
 msgid ""
 "Pivot Table pagination is not supported on semantic views. Clear the row "
 "offset and try again."
-msgstr ""
+msgstr "ピボットテーブルのページネーションはセマンティックビューではサポートされません。行オフセットをクリアして再試行してください。"
 
 msgid "Pivot operation must include at least one aggregate"
 msgstr "ピボット操作には少なくとも1つの集計が必要です"
@@ -13972,12 +13972,12 @@ msgstr ""
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
 " the colored intervals follow a min or max that comes from a metric."
-msgstr ""
+msgstr "区間の境界を軸範囲に対する割合として読み取ります (例: 50,80,100)。これにより、色付き区間がメトリクス由来の最小値や最大値に従います。"
 
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
-msgstr ""
+msgstr "範囲を各行のターゲットに対する割合として読み取ります (例: 50,90,120)。これにより、帯が各行に合わせて拡大縮小します。「メトリクスからターゲットを取得」が必要です。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14699,7 +14699,7 @@ msgstr[0] ""
 msgid ""
 "Result aggregation is not supported for Pivot Tables on semantic views. "
 "Set Aggregation function to \"Use metric definition\"."
-msgstr ""
+msgstr "結果の集計はセマンティックビューのピボットテーブルではサポートされません。集計関数を「メトリクス定義を使用」に設定してください。"
 
 msgid "Results"
 msgstr "結果"
@@ -15297,7 +15297,7 @@ msgid ""
 "chart selections, explicitly reselect its metrics and dimensions, and "
 "save the chart. Display titles cannot be automatically mapped to member "
 "IDs."
-msgstr ""
+msgstr "保存されたセマンティック選択は異なる ID 形式を使用しています。チャートの選択をリセットし、メトリクスとディメンションを明示的に再選択して、チャートを保存してください。表示タイトルをメンバー ID に自動的にマッピングすることはできません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17788,7 +17788,7 @@ msgid ""
 "automatically. Without a time filter, queries may scan the entire table. "
 "Add a filter on your dataset's time column in the Filters section to "
 "limit the rows read."
-msgstr ""
+msgstr "X 軸は SQL 式であるため、時間範囲フィルターは自動的には適用されません。時間フィルターがない場合、クエリはテーブル全体をスキャンする可能性があります。読み取る行を制限するには、フィルターセクションでデータセットの時間列にフィルターを追加してください。"
 
 msgid "The X-axis is not on the filters list"
 msgstr "X軸がフィルターリストに含まれていません"
@@ -17806,13 +17806,13 @@ msgstr "`%(field)s` フィールドは文字列である必要があります。
 
 #, python-format
 msgid "The `%(operation)s` post-processing operation failed: %(message)s"
-msgstr ""
+msgstr "`%(operation)s` 後処理操作に失敗しました: %(message)s"
 
 #, python-format
 msgid ""
 "The `%(operation)s` post-processing operation references a column or "
 "level that is not in the query result: %(name)s"
-msgstr ""
+msgstr "`%(operation)s` 後処理操作が、クエリ結果にない列またはレベルを参照しています: %(name)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17933,10 +17933,10 @@ msgstr ""
 
 #, python-format
 msgid "The column \"%(column)s\" does not exist."
-msgstr ""
+msgstr "列 \"%(column)s\" は存在しません。"
 
 msgid "The column containing H3 hexagon indices"
-msgstr ""
+msgstr "H3 六角形インデックスを含む列"
 
 msgid "The column header label"
 msgstr "列ヘッダーのラベル"
@@ -17985,7 +17985,7 @@ msgid ""
 "The custom SQL expression %(expression)s could not be run against this "
 "dataset's database: %(error)s. Check that it only uses columns and "
 "functions this database supports."
-msgstr ""
+msgstr "カスタム SQL 式 %(expression)s をこのデータセットのデータベースに対して実行できませんでした: %(error)s。このデータベースがサポートする列と関数のみを使用しているか確認してください。"
 
 msgid "The dashboard has been saved"
 msgstr "ダッシュボードを保存しました"
@@ -18073,7 +18073,7 @@ msgstr "データベースが見つかりませんでした。"
 msgid ""
 "The dataset \"%(table)s\" does not exist or is not visible to this "
 "client. Datasets are named workspace.collection.dataset."
-msgstr ""
+msgstr "データセット \"%(table)s\" は存在しないか、このクライアントには表示されません。データセットは workspace.collection.dataset という名前です。"
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "このチャートに関連付けられたデータセットはもう存在しません"
@@ -18111,7 +18111,7 @@ msgid ""
 "The dataset uses a catalog that this connection does not allow. Use the "
 "connection's default catalog, or ask an administrator to enable access to"
 " the required catalog."
-msgstr ""
+msgstr "データセットは、この接続で許可されていないカタログを使用しています。接続のデフォルトカタログを使用するか、必要なカタログへのアクセスを有効にするよう管理者に依頼してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18222,7 +18222,7 @@ msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
-msgstr ""
+msgstr "以下のチャートは、そのチャートタイプがセマンティックビューでまだサポートされていないため省略されました。含めるには、各チャートを表、棒、折れ線などのサポートされるタイプに切り替えてください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18340,7 +18340,7 @@ msgstr "等値帯のしきい値範囲の下限"
 
 #, python-format
 msgid "The mapping returns to the default datetime column (%(column)s)."
-msgstr ""
+msgstr "マッピングはデフォルトの日時列 (%(column)s) に戻ります。"
 
 msgid ""
 "The maximum number of subdivisions of each group; lower values are pruned"
@@ -18749,7 +18749,7 @@ msgid ""
 "The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
-msgstr ""
+msgstr "選択した %(type)s は %(charts)s と %(dashboards)s にリンクされています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -18762,13 +18762,13 @@ msgstr "選択した %(type)s は %(charts)s で使用されています。ア�
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
-msgstr ""
+msgstr "選択した %s は %s と %s にリンクされています。削除すると、それらのオブジェクトが壊れます。"
 
 msgid ""
 "The selected metrics, dimensions and filters can't be combined in one "
 "query because the semantic view doesn't relate them. Remove a field or "
 "filter, or chart the metrics separately, then try again."
-msgstr ""
+msgstr "選択したメトリクス、ディメンション、フィルターは、セマンティックビューがそれらを関連付けていないため、1つのクエリに組み合わせることができません。フィールドまたはフィルターを削除するか、メトリクスを別々にチャート化してから再試行してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18971,7 +18971,7 @@ msgid ""
 "Mirrored filters on this mapping would fail at the database. Return a "
 "value compatible with %(type)s; use an explicit CAST in the transform if "
 "appropriate."
-msgstr ""
+msgstr "変換が %(column)s に対して %(returned)s を返しました。これは %(kind)s です。このマッピングへのミラーリングされたフィルターはデータベースで失敗します。%(type)s と互換性のある値を返してください。必要に応じて変換で明示的な CAST を使用してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -18986,7 +18986,7 @@ msgstr ""
 msgid ""
 "The transform returned NULL for one or more preview values, so no "
 "partition filter was generated."
-msgstr ""
+msgstr "変換が1つ以上のプレビュー値に対して NULL を返したため、パーティションフィルターは生成されませんでした。"
 
 msgid "The two passwords that you entered do not match!"
 msgstr "入力された2つのパスワードが一致しません！"
@@ -19070,13 +19070,13 @@ msgstr ""
 msgid ""
 "The value transform could not be parsed. Fix the expression to preview "
 "it. Filters will not be mirrored while it is invalid."
-msgstr ""
+msgstr "値の変換を解析できませんでした。プレビューするには式を修正してください。無効な間はフィルターはミラーリングされません。"
 
 #, python-format
 msgid ""
 "The value transform could not be parsed: %(detail)s Fix the expression to"
 " preview it. Filters will not be mirrored while it is invalid."
-msgstr ""
+msgstr "値の変換を解析できませんでした: %(detail)s プレビューするには式を修正してください。無効な間はフィルターはミラーリングされません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19624,22 +19624,22 @@ msgstr "このチャートは、同じ名前の列を含むデータセットを
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
-msgstr ""
+msgstr "このチャートは、そのデータベース接続が埋め込みダッシュボード用に設定されていないため、ここに表示できません。ダッシュボードの所有者に連絡してください。"
 
 #, python-format
 msgid "This chart could not be drawn: %s"
-msgstr ""
+msgstr "このチャートを描画できませんでした: %s"
 
 msgid "This chart has been moved to a different filter scope."
 msgstr "このチャートは別のフィルタースコープへ移動されました。"
 
 msgid "This chart is archived or unavailable."
-msgstr ""
+msgstr "このチャートはアーカイブされているか利用できません。"
 
 msgid ""
 "This chart is archived or unavailable. An editor can restore archived "
 "charts from Recently Archived."
-msgstr ""
+msgstr "このチャートはアーカイブされているか利用できません。編集者は「最近アーカイブしたもの」からアーカイブ済みチャートを復元できます。"
 
 msgid "This chart is managed externally and can't be overwritten in Superset."
 msgstr "このチャートは外部で管理されているため、Superset では上書きできません"
@@ -19668,12 +19668,12 @@ msgstr "このチャートのみ"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
-msgstr ""
+msgstr "このチャートは、選択した配色の範囲を超えたレガシーな色位置を使用しているため、その帯の色をここでプレビューまたは編集できません。"
 
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
-msgstr ""
+msgstr "このチャートはツリークエリモードを使用していますが、この Superset インスタンスでは有効になっていません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19711,7 +19711,7 @@ msgid "This chart will be restored to the following version:"
 msgstr "このチャートは次のバージョンに復元されます:"
 
 msgid "This chart's cross-filtering scope doesn't include any other charts."
-msgstr ""
+msgstr "このチャートのクロスフィルタリング範囲には他のチャートが含まれていません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19779,21 +19779,21 @@ msgid ""
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to add the execution account as a dashboard editor. If "
 "Run as is available, select an authorized account."
-msgstr ""
+msgstr "このダッシュボードは下書きです。実行アカウントは管理者またはダッシュボード編集者でなければなりません。共有する準備ができたらダッシュボードを公開するか、管理者に実行アカウントをダッシュボード編集者として追加してもらってください。「実行ユーザー」が利用できる場合は、認可されたアカウントを選択してください。"
 
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to identify the execution account and add it as a "
 "dashboard editor."
-msgstr ""
+msgstr "このダッシュボードは下書きです。実行アカウントは管理者またはダッシュボード編集者でなければなりません。共有する準備ができたらダッシュボードを公開するか、管理者に実行アカウントを特定してダッシュボード編集者として追加してもらってください。"
 
 #, python-format
 msgid ""
 "This dashboard is a draft. The schedule runs as \"%s\". Publish the "
 "dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
 " Draft dashboards require an Admin or dashboard editor."
-msgstr ""
+msgstr "このダッシュボードは下書きです。スケジュールは \"%s\" として実行されます。共有する準備ができたらダッシュボードを公開するか、\"%s\" をダッシュボード編集者として追加してください。下書きのダッシュボードには管理者またはダッシュボード編集者が必要です。"
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr "このダッシュボードは外部で管理されているため、Superset では編集できません"
@@ -19941,13 +19941,13 @@ msgstr "このフィールドは、メトリクスをチャートに紐付ける
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
-msgstr ""
+msgstr "このファイルはサポートされているダッシュボードのエクスポートではありません。互換性のある Superset のバージョンからダッシュボードを再エクスポートし、新しい ZIP ファイルで再試行してください。"
 
 msgid "This filter already exist on the report"
 msgstr "このフィルターは既にレポート内に存在します"
 
 msgid "This filter cannot be saved until you start field selection."
-msgstr ""
+msgstr "フィールドの選択を開始するまで、このフィルターは保存できません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20072,12 +20072,12 @@ msgstr "このメトリクスは現在の %s と互換性がない可能性が�
 msgid ""
 "This metric needs its date in the chart. Add the date to the chart, for "
 "example by month, then try again."
-msgstr ""
+msgstr "このメトリクスにはチャートにその日付が必要です。例えば月単位で日付をチャートに追加してから再試行してください。"
 
 msgid ""
 "This metric requires a time range. Choose a time range with a start and "
 "end date, then try again."
-msgstr ""
+msgstr "このメトリクスには時間範囲が必要です。開始日と終了日を持つ時間範囲を選択して再試行してください。"
 
 msgid "This name is already taken. Please choose another one."
 msgstr "この名前は既に使われています。別のものを選択してください。"
@@ -20120,7 +20120,7 @@ msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
-msgstr ""
+msgstr "このレポートは %(username)s として実行されますが、そのユーザーはこの %(kind)s にアクセスできません。そのユーザーがアクセスできる %(kind)s を選択するか、管理者に実行アカウントのアクセス権の更新を依頼してください。"
 
 msgid ""
 "This saved Teams destination is unavailable. Ask your administrator to "
@@ -20138,7 +20138,7 @@ msgid ""
 "This schedule runs with your permissions. You must be an Admin or an "
 "editor of this draft dashboard. Publish the dashboard when it is ready to"
 " share, or ask an administrator to give you dashboard editor access."
-msgstr ""
+msgstr "このスケジュールはあなたの権限で実行されます。あなたは管理者、またはこの下書きダッシュボードの編集者でなければなりません。共有する準備ができたらダッシュボードを公開するか、管理者にダッシュボード編集者のアクセス権を付与してもらってください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20226,7 +20226,7 @@ msgid ""
 msgstr "このテーマはライトアルゴリズムを使用しています。代わりにダークアルゴリズムで表示されるため、色が意図したとおりに表示されない場合があります。"
 
 msgid "This time range is empty. Choose an end time later than the start time."
-msgstr ""
+msgstr "この時間範囲は空です。開始時刻より後の終了時刻を選択してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20385,7 +20385,7 @@ msgstr "時間比較"
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
-msgstr ""
+msgstr "時間比較はセマンティックビューではまだサポートされていません。時間シフトを削除して再試行してください。"
 
 msgid ""
 "Time delta in natural language\n"
@@ -20470,7 +20470,7 @@ msgstr "時系列 - 期間ピボット"
 msgid ""
 "Time-series Period Pivot is not yet supported on semantic views. Use a "
 "Line or Bar chart."
-msgstr ""
+msgstr "時系列の期間ピボットはセマンティックビューではまだサポートされていません。折れ線グラフまたは棒グラフを使用してください。"
 
 msgid "Time-series Table"
 msgstr "時系列 - テーブル"
@@ -20478,7 +20478,7 @@ msgstr "時系列 - テーブル"
 msgid ""
 "Time-series Table is not yet supported on semantic views. Use a Table "
 "chart with an explicit time dimension."
-msgstr ""
+msgstr "時系列テーブルはセマンティックビューではまだサポートされていません。明示的な時間ディメンションを持つ表チャートを使用してください。"
 
 msgid "Timed Out"
 msgstr "タイムアウト"
@@ -22370,13 +22370,13 @@ msgid ""
 "time comparison, so this chart will show an error. Turn off time "
 "comparison or server pagination, or calculate percentages over all "
 "records."
-msgstr ""
+msgstr "サーバーページネーションでは、「行数制限」の割合計算を時間比較と組み合わせることができないため、このチャートにはエラーが表示されます。時間比較またはサーバーページネーションをオフにするか、すべてのレコードに対して割合を計算してください。"
 
 msgid ""
 "With server pagination, percentages are calculated over all rows within "
 "the row limit, not just the current page. Some data sources and databases"
 " can't compute this, and the chart will then show an error."
-msgstr ""
+msgstr "サーバーページネーションでは、割合は現在のページだけでなく行数制限内のすべての行に対して計算されます。一部のデータソースとデータベースではこれを計算できず、その場合チャートにはエラーが表示されます。"
 
 msgid "Word Cloud"
 msgstr "ワードクラウド"
@@ -22551,12 +22551,12 @@ msgstr "%s 個の %s にタグを追加しています"
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
 "opened for editing."
-msgstr ""
+msgstr "このチャートはすでに購読しています。既存のレポートが編集用に開かれました。"
 
 msgid ""
 "You are already subscribed to this dashboard. Your existing report has "
 "been opened for editing."
-msgstr ""
+msgstr "このダッシュボードはすでに購読しています。既存のレポートが編集用に開かれました。"
 
 msgid "You are editing a query from the virtual dataset "
 msgstr "仮想データセットのクエリを編集しています "
@@ -23713,7 +23713,7 @@ msgstr "偽 (False) である"
 msgid ""
 "is linked to %s charts and %s dashboards. Are you sure you want to "
 "continue? Deleting the dataset will break those objects."
-msgstr ""
+msgstr "%s 件のチャートと %s 件のダッシュボードにリンクされています。続行してもよろしいですか？データセットを削除すると、それらのオブジェクトが壊れます。"
 
 #, python-format
 msgid ""
@@ -24146,7 +24146,7 @@ msgid "theme"
 msgstr "テーマ"
 
 msgid "this dashboard is unavailable or you no longer have access."
-msgstr ""
+msgstr "このダッシュボードは利用できないか、アクセス権がなくなりました。"
 
 msgid "timestamp"
 msgstr "タイムスタンプ"
@@ -24242,7 +24242,7 @@ msgid "year"
 msgstr "年"
 
 msgid "you do not have permission to edit this dashboard."
-msgstr ""
+msgstr "このダッシュボードを編集する権限がありません。"
 
 #. do-not-translate
 msgid "your-project-1234-a1"
