@@ -1581,6 +1581,33 @@ def test_create_query_context_from_form_converts_value_error_to_400() -> None:
     assert message in str(excinfo.value)
 
 
+def test_data_returns_422_on_db_statement_timeout(app: SupersetApp) -> None:
+    """
+    An ``OperationalError`` raised while building/validating the query
+    context (e.g. a statement timeout resolving the chart/datasource via
+    ``DAO.find_by_id`` against Superset's own metadata database) must
+    surface as a typed 422, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    body = {"datasource": {"id": 1, "type": "table"}}
+    api = ChartDataRestApi()
+    data = inspect.unwrap(ChartDataRestApi.data)
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST", json=body),
+        patch.object(
+            ChartDataRestApi,
+            "_create_query_context_from_form",
+            side_effect=OperationalError("statement timeout", None, None),
+        ),
+    ):
+        response = data(api)
+
+    assert response.status_code == 422
+    assert "database error" in response.json["message"].lower()
+
+
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into
 # an async mock whose (truthy) coroutine would grant every permission; the tests
 # below patch it with ``new_callable=MagicMock`` so a denied permission is honored.

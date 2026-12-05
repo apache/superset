@@ -33,6 +33,7 @@ from flask_appbuilder.api import expose, protect
 from flask_babel import gettext as _
 from flask_caching.backends import NullCache
 from marshmallow import Schema, ValidationError
+from sqlalchemy.exc import OperationalError
 from werkzeug.utils import secure_filename
 
 from superset import is_feature_enabled, security_manager
@@ -209,6 +210,8 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -313,6 +316,20 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            # A statement timeout or connection-level failure while looking up
+            # the chart/datasource (e.g. via DAO.find_by_id) in Superset's own
+            # metadata database. This is a transient availability issue, not
+            # a Superset bug, so it must not log at error/exception level or
+            # surface as an unhandled 500.
+            logger.warning(
+                "Database error while building/validating chart data query context: %s",
+                ex,
+            )
+            return self.response(
+                422,
+                message=_("A database error occurred. Please try again shortly."),
+            )
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
@@ -393,6 +410,8 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/401'
             403:
               $ref: '#/components/responses/403'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -441,6 +460,20 @@ class ChartDataRestApi(ChartRestApi):
                 message=_(
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
+            )
+        except OperationalError as ex:
+            # A statement timeout or connection-level failure while looking up
+            # the chart/datasource (e.g. via DAO.find_by_id) in Superset's own
+            # metadata database. This is a transient availability issue, not
+            # a Superset bug, so it must not log at error/exception level or
+            # surface as an unhandled 500.
+            logger.warning(
+                "Database error while building/validating chart data query context: %s",
+                ex,
+            )
+            return self.response(
+                422,
+                message=_("A database error occurred. Please try again shortly."),
             )
 
         # TODO: support CSV, SQL query and other non-JSON types
