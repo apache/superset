@@ -297,9 +297,10 @@ fastmcp==4.2.7
     # via apache-superset
 fastmcp-slim==4.2.7
     # via fastmcp
-filelock==3.20.3
+filelock==4.3.2
     # via
     #   -c requirements/base-constraint.txt
+    #   python-discovery
     #   snowflake-connector-python
     #   virtualenv
 firebird-base==2.0.3
@@ -740,6 +741,7 @@ packaging==25.0
     #   snowflake-connector-python
     #   sqlalchemy-bigquery
     #   sqlalchemy-firebird
+    #   virtualenv
     #   ydb
 pandas==3.1.1
     # via
@@ -968,6 +970,8 @@ python-dateutil==2.9.0.post0
     #   pyhive
     #   shillelagh
     #   trino
+python-discovery==1.9.10
+    # via virtualenv
 python-dotenv==1.2.2
     # via
     #   -c requirements/base-constraint.txt
@@ -1281,7 +1285,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==20.36.1
+virtualenv==21.14.5
     # via pre-commit
 watchdog==7.1.0
     # via
