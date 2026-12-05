@@ -64,7 +64,7 @@ type HeaderAutoRefreshProps = {
     dashboardId: number,
     skipFiltersRefresh?: boolean,
     isLazyLoad?: boolean,
-    skipLoadingCharts?: boolean,
+    onSkipLoadingChart?: (chartId: number) => void,
   ) => unknown;
   setRefreshFrequency: (refreshFrequency: number, editMode?: boolean) => void;
   logEvent: (
@@ -106,8 +106,12 @@ export const useHeaderAutoRefresh = ({
     }
     return Number.isFinite(configured) && configured > 0 ? configured : 0;
   });
-  const { startAutoRefresh, endAutoRefresh, setRefreshInFlight } =
-    useAutoRefreshContext();
+  const {
+    startAutoRefresh,
+    removeAutoRefreshChart,
+    endAutoRefresh,
+    setRefreshInFlight,
+  } = useAutoRefreshContext();
   const {
     isPaused,
     setStatus,
@@ -178,6 +182,12 @@ export const useHeaderAutoRefresh = ({
         setFetchStartTime(Date.now());
       }
 
+      let refreshedCharts = chartsToRefresh;
+      const untrackSkippedChart = (chartId: number) => {
+        refreshedCharts = refreshedCharts.filter(id => id !== chartId);
+        removeAutoRefreshChart(chartId);
+      };
+
       let innerPromise: Promise<unknown>;
       if (!suppressSpinners) {
         innerPromise = Promise.resolve(
@@ -196,7 +206,7 @@ export const useHeaderAutoRefresh = ({
             dashboardId,
             true,
             false,
-            true,
+            untrackSkippedChart,
           ),
         );
       }
@@ -206,11 +216,11 @@ export const useHeaderAutoRefresh = ({
           .then(() => {
             if (suppressSpinners) {
               const { charts } = store.getState();
-              const anyFailed = chartsToRefresh.some(
+              const anyFailed = refreshedCharts.some(
                 chartId => charts[chartId]?.chartStatus === 'failed',
               );
               if (anyFailed) {
-                const failedChart = chartsToRefresh.find(
+                const failedChart = refreshedCharts.find(
                   chartId => charts[chartId]?.chartStatus === 'failed',
                 );
                 if (failedChart !== undefined) {
@@ -271,6 +281,7 @@ export const useHeaderAutoRefresh = ({
       onRefresh,
       recordError,
       recordSuccess,
+      removeAutoRefreshChart,
       setFetchStartTime,
       setRefreshInFlight,
       setStatus,

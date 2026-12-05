@@ -884,7 +884,7 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
         1,
         true,
         false,
-        true,
+        expect.any(Function),
       ),
     );
 

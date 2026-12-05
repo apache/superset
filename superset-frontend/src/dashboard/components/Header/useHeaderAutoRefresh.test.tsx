@@ -33,11 +33,15 @@ import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 const mockStartAutoRefresh = jest.fn();
 const mockEndAutoRefresh = jest.fn();
 const mockSetRefreshInFlight = jest.fn();
+const mockRemoveAutoRefreshChart = jest.fn();
+const mockRecordSuccess = jest.fn();
+const mockRecordError = jest.fn();
 let mockIsPaused = false;
 
 jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
   useAutoRefreshContext: () => ({
     startAutoRefresh: mockStartAutoRefresh,
+    removeAutoRefreshChart: mockRemoveAutoRefreshChart,
     endAutoRefresh: mockEndAutoRefresh,
     setRefreshInFlight: mockSetRefreshInFlight,
   }),
@@ -59,8 +63,8 @@ jest.mock('src/dashboard/hooks/useRealTimeDashboard', () => {
             setStatus: jest.fn(),
             setPaused: jest.fn(),
             setPausedByTab: jest.fn(),
-            recordSuccess: jest.fn(),
-            recordError: jest.fn(),
+            recordSuccess: mockRecordSuccess,
+            recordError: mockRecordError,
             setFetchStartTime: jest.fn(),
             autoRefreshPauseOnInactiveTab: false,
             setPauseOnInactiveTab: jest.fn(),
@@ -355,11 +359,76 @@ test('a periodic tick asks onRefresh to skip charts that start loading during th
 
   await advance(10000);
 
-  const [chartIds, , interval, , , , skipLoadingCharts] =
+  const [chartIds, , interval, , , , onSkipLoadingChart] =
     props.onRefresh.mock.calls[0];
   expect(chartIds).toEqual([1, 2]);
   expect(interval).toBe(2000);
-  expect(skipLoadingCharts).toBe(true);
+  expect(onSkipLoadingChart).toEqual(expect.any(Function));
+});
+
+test('a chart skipped during the stagger is dropped from the auto-refresh round', async () => {
+  jest.useFakeTimers();
+  mockStartAutoRefresh.mockClear();
+  mockRemoveAutoRefreshChart.mockClear();
+  mockRecordSuccess.mockClear();
+  mockRecordError.mockClear();
+  const store = createStore(() => ({
+    charts: {
+      1: {
+        latestQueryFormData: { datasource: '1__table' },
+        chartUpdateStartTime: 1,
+        chartUpdateEndTime: 2,
+        chartStatus: 'rendered',
+      },
+      2: {
+        latestQueryFormData: { datasource: '2__table' },
+        chartUpdateStartTime: 1,
+        chartUpdateEndTime: 2,
+        chartStatus: 'failed',
+        chartAlert: 'filter query failed',
+      },
+    },
+    dashboardInfo: {},
+  }));
+  const onRefresh = jest.fn(
+    (
+      _chartIds: number[],
+      _force: boolean,
+      _interval: number,
+      _dashboardId: number,
+      _skipFiltersRefresh?: boolean,
+      _isLazyLoad?: boolean,
+      onSkipLoadingChart?: (chartId: number) => void,
+    ) => {
+      onSkipLoadingChart?.(2);
+      return Promise.resolve();
+    },
+  );
+  renderHook(
+    () =>
+      useHeaderAutoRefresh({
+        chartIds: [1, 2],
+        dashboardId: 100,
+        refreshFrequency: 10,
+        timedRefreshImmuneSlices: [],
+        isLoading: false,
+        onRefresh,
+        setRefreshFrequency: jest.fn(),
+        logEvent: jest.fn(),
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <Provider store={store}>{children}</Provider>
+      ),
+    },
+  );
+
+  await advance(10000);
+
+  expect(mockStartAutoRefresh).toHaveBeenCalledWith([1, 2]);
+  expect(mockRemoveAutoRefreshChart).toHaveBeenCalledWith(2);
+  expect(mockRecordError).not.toHaveBeenCalled();
+  expect(mockRecordSuccess).toHaveBeenCalledTimes(1);
 });
 
 test('the tick after a skipped chart finished loading refreshes it', async () => {

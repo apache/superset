@@ -839,13 +839,21 @@ export function fetchCharts(
   force = false,
   interval = 0,
   dashboardId?: number,
-  skipLoadingCharts = false,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): (dispatch: AppDispatch, getState: GetState) => Promise<void> {
   return (dispatch: AppDispatch, getState: GetState) => {
-    const refresh = (chartKey: number): Promise<unknown> =>
-      skipLoadingCharts && shouldAutoRefreshSkipChart(getState(), chartKey)
-        ? Promise.resolve()
-        : Promise.resolve(dispatch(refreshChart(chartKey, force, dashboardId)));
+    const refresh = (chartKey: number): Promise<unknown> => {
+      if (
+        onSkipLoadingChart &&
+        shouldAutoRefreshSkipChart(getState(), chartKey)
+      ) {
+        onSkipLoadingChart(chartKey);
+        return Promise.resolve();
+      }
+      return Promise.resolve(
+        dispatch(refreshChart(chartKey, force, dashboardId)),
+      );
+    };
 
     if (!interval) {
       return Promise.all(chartList.map(refresh)).then(() => undefined);
@@ -893,10 +901,10 @@ const refreshCharts = (
   interval: number,
   dashboardId: number | undefined,
   dispatch: AppDispatch,
-  skipLoadingCharts: boolean,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): Promise<void> =>
   dispatch(
-    fetchCharts(chartList, force, interval, dashboardId, skipLoadingCharts),
+    fetchCharts(chartList, force, interval, dashboardId, onSkipLoadingChart),
   );
 
 export const ON_FILTERS_REFRESH = 'ON_FILTERS_REFRESH';
@@ -938,7 +946,7 @@ export function onRefresh(
   dashboardId?: number,
   skipFiltersRefresh = false,
   isLazyLoad = false,
-  skipLoadingCharts = false,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): (dispatch: AppDispatch) => Promise<void> {
   return (dispatch: AppDispatch) => {
     // Only dispatch ON_REFRESH for dashboard-level refreshes
@@ -953,7 +961,7 @@ export function onRefresh(
       interval,
       dashboardId,
       dispatch,
-      skipLoadingCharts,
+      onSkipLoadingChart,
     ).then(() => {
       dispatch(onRefreshSuccess());
       if (!skipFiltersRefresh && !isLazyLoad) {

@@ -890,9 +890,10 @@ test('fetchCharts fires each chart at evenly spaced staggered offsets', async ()
   jest.useRealTimers();
 });
 
-test('fetchCharts skips a chart that starts loading before its staggered refresh when skipLoadingCharts is set', async () => {
+test('fetchCharts skips a chart that starts loading before its staggered refresh and reports it to onSkipLoadingChart', async () => {
   jest.useFakeTimers();
   (refreshChart as jest.Mock).mockClear();
+  const onSkipLoadingChart = jest.fn();
   const charts: Record<number, Record<string, number | null>> = {
     1: { chartUpdateStartTime: 1, chartUpdateEndTime: 2 },
     2: { chartUpdateStartTime: 1, chartUpdateEndTime: 2 },
@@ -910,11 +911,18 @@ test('fetchCharts skips a chart that starts loading before its staggered refresh
     }
     return action;
   };
-  const promise = fetchCharts([1, 2], true, 2000, 10, true)(dispatch, getState);
+  const promise = fetchCharts(
+    [1, 2],
+    true,
+    2000,
+    10,
+    onSkipLoadingChart,
+  )(dispatch, getState);
 
   jest.advanceTimersByTime(0);
   expect(refreshChart).toHaveBeenCalledTimes(1);
   expect((refreshChart as jest.Mock).mock.calls[0][0]).toBe(1);
+  expect(onSkipLoadingChart).not.toHaveBeenCalled();
 
   charts[2] = { chartUpdateStartTime: Date.now(), chartUpdateEndTime: null };
   jest.runAllTimers();
@@ -922,11 +930,14 @@ test('fetchCharts skips a chart that starts loading before its staggered refresh
   jest.useRealTimers();
 
   expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect(onSkipLoadingChart).toHaveBeenCalledTimes(1);
+  expect(onSkipLoadingChart).toHaveBeenCalledWith(2);
 });
 
-test('fetchCharts refreshes a chart that has been loading for longer than the skip cap when skipLoadingCharts is set', async () => {
+test('fetchCharts refreshes a chart that has been loading for longer than the skip cap', async () => {
   jest.useFakeTimers();
   (refreshChart as jest.Mock).mockClear();
+  const onSkipLoadingChart = jest.fn();
   const { getState } = setup({
     charts: {
       1: { chartUpdateStartTime: Date.now() - 61000, chartUpdateEndTime: null },
@@ -943,7 +954,13 @@ test('fetchCharts refreshes a chart that has been loading for longer than the sk
     }
     return action;
   };
-  const promise = fetchCharts([1, 2], true, 2000, 10, true)(dispatch, getState);
+  const promise = fetchCharts(
+    [1, 2],
+    true,
+    2000,
+    10,
+    onSkipLoadingChart,
+  )(dispatch, getState);
 
   jest.advanceTimersByTime(0);
   expect(refreshChart).toHaveBeenCalledTimes(1);
@@ -954,6 +971,7 @@ test('fetchCharts refreshes a chart that has been loading for longer than the sk
   jest.useRealTimers();
 
   expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect(onSkipLoadingChart).toHaveBeenCalledWith(2);
 });
 
 test('fetchCharts rejects for staggered refreshes when any chart refresh fails', async () => {
