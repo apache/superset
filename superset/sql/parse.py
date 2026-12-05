@@ -201,7 +201,7 @@ SQLGLOT_DIALECTS = {
     "duckdb": Dialects.DUCKDB,
     # "dynamodb": ???
     # "elasticsearch": ???
-    # "exa": ???
+    "exa": Dialects.EXASOL,
     # "firebird": ???
     "firebolt": Firebolt,
     "gsheets": Dialects.SQLITE,
@@ -234,7 +234,7 @@ SQLGLOT_DIALECTS = {
     "shillelagh": Dialects.SQLITE,
     "singlestoredb": SingleStore,
     "snowflake": Dialects.SNOWFLAKE,
-    # "solr": ???
+    "solr": Dialects.SOLR,
     "spark": Dialects.SPARK,
     "sqlite": Dialects.SQLITE,
     "starrocks": StarRocks,
@@ -478,6 +478,31 @@ class RLSMethod(enum.Enum):
 
     AS_PREDICATE = enum.auto()
     AS_SUBQUERY = enum.auto()
+    AS_PREDICATE_SPLICE = enum.auto()
+
+
+def resolve_rls_table(
+    table_node: exp.Table,
+    catalog: str | None,
+    schema: str | None,
+    catalog_schemas: Mapping[str, str | None] | None = None,
+) -> Table:
+    """
+    The fully qualified table RLS rules for a table reference are keyed under.
+
+    Unqualified parts default to ``catalog`` and ``schema``. A table naming a catalog
+    but no schema (``catalog..table``) is read from the schema its catalog gives it,
+    when ``catalog_schemas`` says (``None`` when it doesn't, which is not the schema
+    the statement's own tables default to).
+    """
+    table_schema = table_node.db if table_node.db else schema
+    if not table_node.db and table_node.catalog and catalog_schemas is not None:
+        table_schema = catalog_schemas.get(table_node.catalog.lower())
+    return Table(
+        table_node.name,
+        table_schema,
+        table_node.catalog if table_node.catalog else catalog,
+    )
 
 
 class RLSTransformer:
@@ -500,22 +525,9 @@ class RLSTransformer:
     def get_predicate(self, table_node: exp.Table) -> exp.Expression | None:
         """
         Get the combined RLS predicate for a table.
-
-        A table naming a catalog but no schema (``catalog..table``) is read from the
-        schema its catalog gives it, when ``catalog_schemas`` says (``None`` when it
-        doesn't, which is not the schema the statement's own tables default to).
         """
-        table_schema = table_node.db if table_node.db else self.schema
-        if (
-            not table_node.db
-            and table_node.catalog
-            and self.catalog_schemas is not None
-        ):
-            table_schema = self.catalog_schemas.get(table_node.catalog.lower())
-        table = Table(
-            table_node.name,
-            table_schema,
-            table_node.catalog if table_node.catalog else self.catalog,
+        table = resolve_rls_table(
+            table_node, self.catalog, self.schema, self.catalog_schemas
         )
         if predicates := self.rules.get(table):
             return sqlglot.and_(*predicates)
@@ -764,6 +776,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         statement: str | None = None,
         engine: str = "base",
         ast: InternalRepresentation | None = None,
+        source: str | None = None,
     ):
         if ast:
             self._parsed = ast
@@ -774,6 +787,18 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
 
         self.engine = engine
         self.tables = self._extract_tables_from_statement(self._parsed, self.engine)
+        # Original SQL substring for this statement, when known. Used by the
+        # splice-mode RLS path which rewrites this string instead of regenerating
+        # SQL from the AST. ``None`` means the statement was constructed from an
+        # AST without an associated source string (splice mode falls back).
+        self._source_sql: str | None = source if source is not None else statement
+        # Verbatim SQL to return from ``format()``. Set by string-rewriting
+        # operations (e.g. splice-mode RLS) that produce a final SQL string and
+        # need to skip the dialect generator. ``_parsed`` is kept parsed from
+        # the same text, and ``_raw_sql_key`` records what it rendered to then:
+        # once the tree changes the text no longer describes it and is ignored.
+        self._raw_sql: str | None = None
+        self._raw_sql_key: str | None = None
 
     @classmethod
     def split_script(
@@ -1043,9 +1068,9 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         self,
         catalog: str | None,
         schema: str | None,
-        predicates: dict[Table, list[InternalRepresentation]],
+        predicates: dict[Table, list[str]],
         method: RLSMethod,
-        subquery_predicates: dict[Table, list[InternalRepresentation]] | None = None,
+        subquery_predicates: dict[Table, list[str]] | None = None,
         catalog_schemas: Mapping[str, str | None] | None = None,
     ) -> bool:
         """
@@ -1054,9 +1079,10 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
-        :param subquery_predicates: The rules for tables read inside a sub-query
-            (scalar, ``IN`` or ``EXISTS``), whose rows don't reach the statement's
-            output. Defaults to ``predicates``.
+        :param subquery_predicates: Mapping of fully qualified ``Table`` to raw
+            predicate SQL strings, for tables read inside a sub-query (scalar,
+            ``IN`` or ``EXISTS``) whose rows don't reach the statement's output.
+            Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -1892,9 +1918,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         statement: str | None = None,
         engine: str = "base",
         ast: exp.Expression | None = None,
+        source: str | None = None,
     ):
         self._dialect = SQLGLOT_DIALECTS.get(engine)
-        super().__init__(statement, engine, ast)
+        super().__init__(statement, engine, ast, source)
 
     @classmethod
     def _parse(cls, script: str, engine: str) -> list[exp.Expression]:
@@ -1977,9 +2004,62 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         script: str,
         engine: str,
     ) -> list[SQLStatement]:
+        asts = [ast for ast in cls._parse(script, engine) if ast]
+        sources = cls._split_source(script, engine, len(asts))
         return [
-            cls(ast=ast, engine=engine) for ast in cls._parse(script, engine) if ast
+            cls(ast=ast, engine=engine, source=source)
+            for ast, source in zip(asts, sources, strict=True)
         ]
+
+    @classmethod
+    def _split_source(
+        cls,
+        script: str,
+        engine: str,
+        expected_count: int,
+    ) -> list[str | None]:
+        """
+        Slice ``script`` into per-statement substrings using top-level semicolon
+        positions from the tokenizer. Returns a list of length ``expected_count``;
+        any entry is ``None`` if the slicing didn't yield a usable substring.
+
+        The returned substrings preserve the original byte content of the script
+        for each statement — necessary for splice-mode RLS, which rewrites the
+        original SQL rather than regenerating from the AST.
+        """
+        none_result: list[str | None] = [None] * expected_count
+        dialect = SQLGLOT_DIALECTS.get(engine)
+        try:
+            tokens = list(Dialect.get_or_raise(dialect).tokenize(script))
+        except sqlglot.errors.SqlglotError:
+            return none_result
+
+        # Split at top-level (depth 0) semicolons, skipping pieces with no tokens
+        # (only whitespace and comments), which hold no statement.
+        sources: list[str | None] = []
+        start = 0
+        has_tokens = False
+        depth = 0
+        for tok in tokens:
+            if tok.token_type == sqlglot.tokens.TokenType.SEMICOLON and depth == 0:
+                if has_tokens:
+                    sources.append(script[start : tok.start].strip())
+                start = tok.end + 1
+                has_tokens = False
+                continue
+            has_tokens = True
+            if tok.token_type == sqlglot.tokens.TokenType.L_PAREN:
+                depth += 1
+            elif tok.token_type == sqlglot.tokens.TokenType.R_PAREN:
+                # Clamp at 0 so malformed SQL with unbalanced ')' can't drive
+                # depth negative and misclassify later semicolons as nested.
+                depth = max(0, depth - 1)
+        if has_tokens:
+            sources.append(script[start:].strip())
+
+        if len(sources) != expected_count:
+            return none_result
+        return sources
 
     @classmethod
     def _parse_statement(
@@ -2560,12 +2640,62 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     def format(self, comments: bool = True) -> str:
         """
         Pretty-format the SQL statement.
+
+        When a string-rewriting operation (e.g. splice-mode RLS) has cached a
+        verbatim result in ``_raw_sql``, and the parsed tree hasn't changed
+        since, return it as-is — the whole point of those operations is to
+        avoid the dialect generator round-trip. Without comments, the cached
+        text is returned with its comments stripped.
         """
+        if (raw_sql := self._verbatim_sql()) is not None:
+            if comments:
+                return raw_sql
+            if (stripped := strip_comments(raw_sql, self.engine)) is not None:
+                return stripped
         return _normalized_generator(
             self._dialect,
             pretty=True,
             comments=comments,
         ).generate(self._parsed, copy=True)
+
+    def _tree_key(self) -> str:
+        """
+        What the parsed tree renders to, to tell when it has changed.
+        """
+        return self._parsed.sql(dialect=self._dialect, comments=False)
+
+    def _set_verbatim_sql(self, sql: str, tree: exp.Expression) -> None:
+        """
+        Make ``tree``, parsed from ``sql``, the statement's tree, and keep the text
+        for ``format()``.
+        """
+        self._parsed = tree
+        self._source_sql = sql
+        self._raw_sql = sql
+        self._raw_sql_key = self._tree_key()
+
+    def _source_matches_tree(self, source: str) -> bool:
+        """
+        Does the statement's source SQL still parse to its tree?
+
+        Not once the tree has been changed (by ``set_limit_value``, say).
+        """
+        try:
+            source_tree = self._parse_statement(source, self.engine)
+        except SupersetParseError:
+            return False
+        return (
+            source_tree.sql(dialect=self._dialect, comments=False) == self._tree_key()
+        )
+
+    def _verbatim_sql(self) -> str | None:
+        """
+        The cached verbatim SQL, if the parsed tree still matches it.
+        """
+        if self._raw_sql is not None and self._raw_sql_key != self._tree_key():
+            self._raw_sql = None
+            self._raw_sql_key = None
+        return self._raw_sql
 
     def format_select_clause(
         self, *, orderby: bool = False, apply_dialect: bool = True
@@ -3367,9 +3497,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         self,
         catalog: str | None,
         schema: str | None,
-        predicates: dict[Table, list[exp.Expression]],
+        predicates: dict[Table, list[str]],
         method: RLSMethod,
-        subquery_predicates: dict[Table, list[exp.Expression]] | None = None,
+        subquery_predicates: dict[Table, list[str]] | None = None,
         catalog_schemas: Mapping[str, str | None] | None = None,
     ) -> bool:
         """
@@ -3377,10 +3507,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: Mapping of fully qualified ``Table`` to raw predicate
+            SQL strings.
         :param method: The method to use for applying the rules.
-        :param subquery_predicates: The rules for tables read inside a sub-query
-            (scalar, ``IN`` or ``EXISTS``), whose rows don't reach the statement's
-            output. Defaults to ``predicates``.
+        :param subquery_predicates: Mapping of fully qualified ``Table`` to raw
+            predicate SQL strings, for tables read inside a sub-query (scalar,
+            ``IN`` or ``EXISTS``) whose rows don't reach the statement's output.
+            Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -3390,6 +3523,50 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if not predicates and not subquery_predicates:
             return False
 
+        parsed_predicates = self._parse_rls_predicates(predicates)
+        parsed_subquery_predicates = (
+            self._parse_rls_predicates(subquery_predicates)
+            if subquery_predicates is not None
+            else None
+        )
+
+        if method == RLSMethod.AS_PREDICATE_SPLICE:
+            spliced = self._apply_rls_splice(
+                catalog,
+                schema,
+                parsed_predicates,
+                parsed_subquery_predicates,
+                catalog_schemas,
+            )
+            if spliced is not None:
+                return spliced
+            # The predicates can't be spliced into this statement's text; filter
+            # it with the sub-query method instead.
+            method = RLSMethod.AS_SUBQUERY
+
+        return self._apply_rls_ast(
+            catalog,
+            schema,
+            parsed_predicates,
+            method,
+            parsed_subquery_predicates,
+            catalog_schemas,
+        )
+
+    def _apply_rls_ast(
+        self,
+        catalog: str | None,
+        schema: str | None,
+        parsed_predicates: dict[Table, list[exp.Expression]],
+        method: RLSMethod,
+        parsed_subquery_predicates: dict[Table, list[exp.Expression]] | None,
+        catalog_schemas: Mapping[str, str | None] | None,
+    ) -> bool:
+        """
+        Apply RLS rules to the statement's tree with an AST transformer.
+
+        See ``apply_rls``; the predicates are parsed already.
+        """
         transformers = {
             RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
             RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
@@ -3397,13 +3574,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if method not in transformers:
             raise ValueError(f"Invalid RLS method: {method}")
 
-        transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
+        transformer = transformers[method](
+            catalog, schema, parsed_predicates, catalog_schemas
+        )
         subquery_transformer = transformer
         scopes = traverse_scope(self._parsed)
         subquery_scopes: set[int] = set()
-        if subquery_predicates is not None:
+        if parsed_subquery_predicates is not None:
             subquery_transformer = transformers[method](
-                catalog, schema, subquery_predicates, catalog_schemas
+                catalog, schema, parsed_subquery_predicates, catalog_schemas
             )
             subquery_scopes = _find_subquery_scopes(scopes)
 
@@ -3439,6 +3618,80 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 node.replace(replacement)
 
         return applied
+
+    def _parse_rls_predicates(
+        self, rules: dict[Table, list[str]]
+    ) -> dict[Table, list[exp.Expression]]:
+        """
+        Parse raw RLS predicate strings for the AST-based RLS methods.
+
+        Callers that build the predicate AST themselves (the MCP dashboard scope)
+        pass it already parsed, so it's used as is.
+        """
+        return {
+            table: [
+                predicate
+                if isinstance(predicate, exp.Expression)
+                else self.parse_predicate(predicate)
+                for predicate in table_predicates
+            ]
+            for table, table_predicates in rules.items()
+        }
+
+    def _apply_rls_splice(
+        self,
+        catalog: str | None,
+        schema: str | None,
+        predicates: dict[Table, list[exp.Expression]],
+        subquery_predicates: dict[Table, list[exp.Expression]] | None,
+        catalog_schemas: Mapping[str, str | None] | None,
+    ) -> bool | None:
+        """
+        Apply RLS via text splicing on the original SQL.
+
+        Splicing needs the statement's source SQL, as it still stands (a statement
+        built from an AST has none, and one changed since parsing no longer
+        matches it), and a statement whose reads it can filter.
+
+        :returns: True if any rule was applied, False otherwise, or ``None`` when
+            the predicates can't be spliced into this statement.
+        """
+        from superset.sql.rls_splice import (
+            apply_rls_splice,
+            RLSRules,
+            RLSSpliceError,
+            verify_rls_splice,
+        )
+
+        if self._source_sql is None or not self._source_matches_tree(self._source_sql):
+            return None
+
+        rules = RLSRules(
+            catalog=catalog,
+            schema=schema,
+            predicates=predicates,
+            subquery_predicates=subquery_predicates,
+            catalog_schemas=catalog_schemas,
+            cte_forward_references=self.engine in CTE_FORWARD_REFERENCE_ENGINES,
+        )
+        try:
+            spliced, applied = apply_rls_splice(
+                self._source_sql, rules, dialect=self._dialect
+            )
+            if not applied:
+                # Nothing to filter: keep the statement as written.
+                self._raw_sql = self._source_sql
+                self._raw_sql_key = self._tree_key()
+                return False
+            spliced_tree = self._parse_statement(spliced, self.engine)
+            verify_rls_splice(self._parsed, spliced_tree, rules, self._dialect)
+        except (RLSSpliceError, SupersetParseError, sqlglot.errors.SqlglotError):
+            return None
+
+        # Every reader of the statement -- ``format()``, ``as_create_table()``,
+        # ``format_select_clause()``, ... -- sees the spliced predicates.
+        self._set_verbatim_sql(spliced, spliced_tree)
+        return True
 
 
 class KQLSplitState(enum.Enum):

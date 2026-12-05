@@ -4740,6 +4740,26 @@ def test_set_limit_value_limits_non_select_query_expressions(sql: str) -> None:
     assert "LIMIT 1000" in statement.format()
 
 
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+def test_set_limit_value_after_splice_keeps_predicate(method: LimitMethod) -> None:
+    """
+    Setting a limit after splice-mode RLS builds on the spliced statement.
+    """
+    statement = SQLStatement("SELECT * FROM some_table", "postgresql")
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+
+    statement.set_limit_value(10, method)
+    formatted = statement.format()
+
+    assert "some_table.tenant_id = 42" in formatted
+    assert "LIMIT 10" in formatted
+
+
 @pytest.mark.parametrize(
     "kql, limit, expected",
     [
@@ -5356,7 +5376,7 @@ def test_rls_subquery_transformer(
     statement.apply_rls(
         "catalog1",
         "schema1",
-        {k: [parse_one(v)] for k, v in rules.items()},
+        {k: [v] for k, v in rules.items()},
         RLSMethod.AS_SUBQUERY,
     )
     assert statement.format() == expected
@@ -5409,7 +5429,7 @@ def test_rls_subquery_filters_every_authorized_read(
         "catalog1",
         "schema1",
         {
-            Table(table, "schema1", "catalog1"): [parse_one(f"rls_{table} = 1")]
+            Table(table, "schema1", "catalog1"): [f"rls_{table} = 1"]
             for table in read_counts
         },
         RLSMethod.AS_SUBQUERY,
@@ -5848,10 +5868,794 @@ def test_rls_predicate_transformer(
     statement.apply_rls(
         "catalog1",
         "schema1",
-        {k: [parse_one(v)] for k, v in rules.items()},
+        {k: [v] for k, v in rules.items()},
         RLSMethod.AS_PREDICATE,
     )
     assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, rules, expected",
+    [
+        (
+            "SELECT t.foo FROM some_table AS t",
+            {Table("some_table", "schema1", "catalog1"): "t.id = 42"},
+            "SELECT t.foo FROM some_table AS t WHERE t.id = 42",
+        ),
+        (
+            "SELECT t.foo FROM some_table AS t WHERE bar = 'baz' OR foo = 'qux'",
+            {Table("some_table", "schema1", "catalog1"): "t.id = 42"},
+            "SELECT t.foo FROM some_table AS t WHERE t.id = 42 "
+            "AND (bar = 'baz' OR foo = 'qux')",
+        ),
+        (
+            "SELECT * FROM table JOIN other_table ON table.id = other_table.id",
+            {Table("other_table", "schema1", "catalog1"): "other_table.id = 42"},
+            "SELECT * FROM table JOIN other_table ON other_table.id = 42 "
+            "AND (table.id = other_table.id)",
+        ),
+        (
+            "SELECT * FROM table JOIN other_table",
+            {Table("other_table", "schema1", "catalog1"): "other_table.id = 42"},
+            "SELECT * FROM table JOIN other_table ON other_table.id = 42",
+        ),
+        (
+            "SELECT * FROM table JOIN other_table ON table.id = other_table.id "
+            "WHERE 1=1",
+            {Table("other_table", "schema1", "catalog1"): "other_table.id = 42"},
+            "SELECT * FROM table JOIN other_table ON other_table.id = 42 "
+            "AND (table.id = other_table.id) WHERE 1=1",
+        ),
+    ],
+)
+def test_rls_predicate_splice_semantics_match_predicate(
+    sql: str,
+    rules: dict[Table, str],
+    expected: str,
+) -> None:
+    """
+    Splice mode should preserve predicate-mode semantics for boolean grouping
+    and JOIN-vs-WHERE placement.
+    """
+    statement = SQLStatement(sql)
+    statement.apply_rls(
+        "catalog1",
+        "schema1",
+        {k: [v] for k, v in rules.items()},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, rules, expected",
+    [
+        # Simple — no WHERE clause to extend.
+        (
+            "SELECT LAST_DAY(d) FROM some_table",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT LAST_DAY(d) FROM some_table WHERE some_table.tenant_id = 42",
+        ),
+        # Append to an existing WHERE clause.
+        (
+            "SELECT LAST_DAY(d) FROM some_table WHERE status = 'open'",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT LAST_DAY(d) FROM some_table "
+            "WHERE some_table.tenant_id = 42 AND (status = 'open')",
+        ),
+        # WHERE precedes GROUP BY: predicate goes before GROUP BY.
+        (
+            "SELECT LAST_DAY(d) FROM some_table WHERE status = 'open' GROUP BY d",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT LAST_DAY(d) FROM some_table "
+            "WHERE some_table.tenant_id = 42 AND (status = 'open') GROUP BY d",
+        ),
+        # No WHERE, but GROUP BY and ORDER BY are present.
+        (
+            "SELECT LAST_DAY(d) FROM some_table GROUP BY d ORDER BY d",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT LAST_DAY(d) FROM some_table WHERE some_table.tenant_id = 42 "
+            "GROUP BY d ORDER BY d",
+        ),
+        # JOIN — predicate scoped to one of the tables.
+        (
+            "SELECT o.id FROM some_table o JOIN locations l ON o.loc_id = l.id",
+            {Table("some_table", "schema1", "catalog1"): "o.tenant_id = 42"},
+            "SELECT o.id FROM some_table o JOIN locations l "
+            "ON o.loc_id = l.id WHERE o.tenant_id = 42",
+        ),
+        # JOIN — different predicate per table, both spliced into one WHERE.
+        (
+            "SELECT * FROM some_table JOIN events ON some_table.id = events.order_id",
+            {
+                Table("events", "schema1", "catalog1"): "events.user_id = 99",
+                Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42",
+            },
+            "SELECT * FROM some_table JOIN events "
+            "ON events.user_id = 99 AND (some_table.id = events.order_id) "
+            "WHERE some_table.tenant_id = 42",
+        ),
+        # Subquery in FROM — splice into the inner SELECT.
+        (
+            "SELECT x FROM (SELECT LAST_DAY(d) AS x FROM some_table) sub",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT x FROM (SELECT LAST_DAY(d) AS x FROM some_table "
+            "WHERE some_table.tenant_id = 42) sub",
+        ),
+        # CTE — splice into the CTE body.
+        (
+            "WITH cte AS (SELECT LAST_DAY(d) FROM some_table) SELECT * FROM cte",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "WITH cte AS (SELECT LAST_DAY(d) FROM some_table "
+            "WHERE some_table.tenant_id = 42) SELECT * FROM cte",
+        ),
+        # Dialect-specific function (LAST_DAY) preserved verbatim.
+        (
+            "SELECT id, LAST_DAY(created_at) FROM some_table WHERE region = 'US'",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT id, LAST_DAY(created_at) FROM some_table "
+            "WHERE some_table.tenant_id = 42 AND (region = 'US')",
+        ),
+        # Multiline + inline comment preserved exactly.
+        (
+            "SELECT LAST_DAY(created_at) -- last day of month\n"
+            "FROM some_table\n"
+            "WHERE region = 'US'",
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
+            "SELECT LAST_DAY(created_at) -- last day of month\n"
+            "FROM some_table\n"
+            "WHERE some_table.tenant_id = 42 AND (region = 'US')",
+        ),
+        # Schema-qualified table name (no default schema match) — no predicate.
+        (
+            "SELECT t.foo FROM schema2.some_table AS t",
+            {Table("some_table", "schema1", "catalog1"): "t.id = 42"},
+            "SELECT t.foo FROM schema2.some_table AS t",
+        ),
+    ],
+)
+def test_rls_predicate_splice(
+    sql: str,
+    rules: dict[Table, str],
+    expected: str,
+) -> None:
+    """
+    Test the splice-mode RLS via ``RLSMethod.AS_PREDICATE_SPLICE``.
+
+    Splice mode rewrites the original SQL string instead of re-rendering the
+    AST through the dialect generator, so byte-level fidelity (including
+    dialect-specific functions, comments, and whitespace) is preserved.
+    """
+    statement = SQLStatement(sql)
+    statement.apply_rls(
+        "catalog1",
+        "schema1",
+        {k: [v] for k, v in rules.items()},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == expected
+
+
+def test_rls_predicate_splice_without_source_uses_subquery() -> None:
+    """
+    A statement constructed purely from an AST has no source SQL to splice, so
+    its rules are applied with the sub-query method.
+    """
+    ast = parse_one("SELECT * FROM some_table")
+    statement = SQLStatement(ast=ast, engine="postgresql")
+    assert statement.apply_rls(
+        "catalog1",
+        "schema1",
+        {Table("some_table", "schema1", "catalog1"): ["id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == (
+        "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM some_table\n  WHERE\n"
+        '    id = 42\n) AS "some_table"'
+    )
+
+
+def test_rls_predicate_splice_without_source_or_predicates() -> None:
+    """
+    With no predicates to apply, a statement without source SQL is left as is.
+    """
+    statement = SQLStatement(ast=parse_one("SELECT * FROM t"), engine="postgresql")
+    assert not statement.apply_rls(
+        None, None, {Table("t"): []}, RLSMethod.AS_PREDICATE_SPLICE
+    )
+    assert statement.format() == "SELECT\n  *\nFROM t"
+
+
+def test_rls_predicate_splice_preserves_dialect_function() -> None:
+    """
+    Splice mode must NOT round-trip through the sqlglot generator. ``LAST_DAY``
+    on the postgres dialect would otherwise be transpiled by the generator.
+    """
+    sql = "SELECT LAST_DAY(d) FROM some_table"
+    statement = SQLStatement(sql, engine="postgresql")
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["some_table.tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == (
+        "SELECT LAST_DAY(d) FROM some_table WHERE some_table.tenant_id = 42"
+    )
+
+
+def test_rls_predicate_splice_combines_multiple_predicates() -> None:
+    """
+    Splice mode should AND together multiple predicates configured for the same
+    table into a single injected condition.
+    """
+    sql = "SELECT * FROM some_table WHERE status = 'open'"
+    statement = SQLStatement(sql, engine="postgresql")
+    statement.apply_rls(
+        None,
+        None,
+        {
+            Table("some_table"): [
+                "some_table.tenant_id = 42",
+                "some_table.region = 'US'",
+            ],
+        },
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == (
+        "SELECT * FROM some_table "
+        "WHERE some_table.tenant_id = 42 AND some_table.region = 'US' "
+        "AND (status = 'open')"
+    )
+
+
+def test_rls_predicate_splice_string_predicates_skip_parse() -> None:
+    """
+    Splice mode accepts predicate strings directly — no ``parse_predicate`` is
+    needed at the call site.
+    """
+    sql = "SELECT * FROM some_table"
+    statement = SQLStatement(sql, engine="postgresql")
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["some_table.tenant_id = 42 AND some_table.active"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == (
+        "SELECT * FROM some_table WHERE some_table.tenant_id = 42 AND some_table.active"
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM some_table -- hi\nGROUP BY id",
+            "SELECT * FROM some_table WHERE some_table.tenant_id = 42 "
+            "-- hi\nGROUP BY id",
+        ),
+        (
+            "SELECT * FROM some_table /* inline */ GROUP BY id",
+            "SELECT * FROM some_table WHERE some_table.tenant_id = 42 "
+            "/* inline */ GROUP BY id",
+        ),
+    ],
+)
+def test_rls_predicate_splice_inserts_before_comments(sql: str, expected: str) -> None:
+    """
+    Splice mode should insert predicates before comments that precede the next
+    clause boundary, so comments do not swallow the injected SQL.
+    """
+    statement = SQLStatement(sql, engine="postgresql")
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["some_table.tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        (
+            "SELECT * FROM some_table QUALIFY row_number() OVER "
+            "(PARTITION BY id ORDER BY ts DESC) = 1",
+            "snowflake",
+            "SELECT * FROM some_table WHERE some_table.tenant_id = 42 "
+            "QUALIFY row_number() OVER (PARTITION BY id ORDER BY ts DESC) = 1",
+        ),
+        (
+            "SELECT sum(v) OVER () FROM some_table WINDOW w AS (PARTITION BY id)",
+            "postgresql",
+            "SELECT sum(v) OVER () FROM some_table "
+            "WHERE some_table.tenant_id = 42 "
+            "WINDOW w AS (PARTITION BY id)",
+        ),
+    ],
+)
+def test_rls_predicate_splice_handles_additional_clause_boundaries(
+    sql: str,
+    engine: str,
+    expected: str,
+) -> None:
+    """
+    Splice mode should insert WHERE before clause types that can legally follow
+    FROM/WHERE (for example QUALIFY and WINDOW).
+    """
+    statement = SQLStatement(sql, engine=engine)
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["some_table.tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == expected
+
+
+def test_rls_predicate_splice_then_limit_keeps_rls() -> None:
+    """
+    LIMIT rewrites after splice-mode RLS should retain injected predicates.
+    """
+    statement = SQLStatement("SELECT * FROM some_table", engine="postgresql")
+    statement.apply_rls(
+        None,
+        None,
+        {Table("some_table"): ["tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    statement.set_limit_value(101, LimitMethod.FORCE_LIMIT)
+
+    formatted = statement.format()
+    assert "some_table.tenant_id = 42" in formatted
+    assert "LIMIT 101" in formatted
+
+
+def _splice(
+    sql: str,
+    rules: dict[Table, list[str]],
+    engine: str = "base",
+    **kwargs: Any,
+) -> tuple[SQLStatement, bool]:
+    statement = SQLStatement(sql, engine)
+    applied = statement.apply_rls(
+        kwargs.pop("catalog", None),
+        kwargs.pop("schema", "public"),
+        rules,
+        RLSMethod.AS_PREDICATE_SPLICE,
+        **kwargs,
+    )
+    return statement, applied
+
+
+@pytest.mark.parametrize(
+    "rule_table, catalog_schemas",
+    [
+        (Table("secret", "dbo", "cat"), {"cat": "dbo"}),
+        (Table("secret", None, "cat"), {"cat": None}),
+    ],
+)
+def test_splice_catalog_qualified_table_read(
+    rule_table: Table,
+    catalog_schemas: dict[str, str | None],
+) -> None:
+    """
+    A ``catalog..table`` read takes its schema from ``catalog_schemas``, as in
+    the AST methods, not the statement's default schema.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM cat..secret",
+        {rule_table: ["tenant_id = 42"]},
+        catalog="cat",
+        catalog_schemas=catalog_schemas,
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM cat..secret WHERE secret.tenant_id = 42"
+    )
+
+
+def test_splice_applies_subquery_predicates() -> None:
+    """
+    A table read in an uncorrelated sub-query gets ``subquery_predicates``.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM a WHERE id IN (SELECT id FROM secret)",
+        {Table("a", "public"): [], Table("secret", "public"): []},
+        subquery_predicates={
+            Table("a", "public"): [],
+            Table("secret", "public"): ["tenant_id = 42"],
+        },
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM a WHERE id IN "
+        "(SELECT id FROM secret WHERE secret.tenant_id = 42)"
+    )
+
+
+def test_splice_subquery_predicates_leave_outer_reads_to_predicates() -> None:
+    """
+    Reads outside a sub-query keep using ``predicates``.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret WHERE id IN (SELECT id FROM secret)",
+        {Table("secret", "public"): ["r = 1"]},
+        subquery_predicates={Table("secret", "public"): ["r = 1", "g = 1"]},
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM secret WHERE secret.r = 1 AND (id IN "
+        "(SELECT id FROM secret WHERE secret.r = 1 AND secret.g = 1))"
+    )
+
+
+@pytest.mark.parametrize(
+    "predicates, expected",
+    [
+        (
+            ["a = 1 OR b = 2"],
+            "SELECT * FROM secret WHERE (secret.a = 1 OR secret.b = 2) AND (x = 1)",
+        ),
+        (
+            ["a = 1 OR b = 2", "c = 3"],
+            "SELECT * FROM secret WHERE (secret.a = 1 OR secret.b = 2) "
+            "AND secret.c = 3 AND (x = 1)",
+        ),
+    ],
+)
+def test_splice_or_predicate_keeps_grouping(
+    predicates: list[str],
+    expected: str,
+) -> None:
+    """
+    An ``OR`` predicate is parenthesised before it is ``AND``-ed with anything.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret WHERE x = 1",
+        {Table("secret", "public"): predicates},
+    )
+    assert applied
+    assert statement.format() == expected
+
+
+def test_splice_cte_reference_is_not_a_table_read() -> None:
+    """
+    A reference to a CTE is not a read of the table it shares a name with, so
+    nothing is applied (as with the AST methods).
+    """
+    sql = 'WITH "Secret" AS (SELECT 1 AS n) SELECT * FROM Secret'
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert not applied
+    assert statement.format() == sql
+
+
+def test_splice_accepts_parsed_predicates() -> None:
+    """
+    Predicates already parsed into expressions are spliced like strings.
+    """
+    statement = SQLStatement("SELECT * FROM secret", "base")
+    assert statement.apply_rls(
+        None,
+        "public",
+        {Table("secret", "public"): [parse_one("tenant_id = 42")]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == "SELECT * FROM secret WHERE secret.tenant_id = 42"
+
+
+def test_splice_ctas_uses_spliced_sql() -> None:
+    """
+    ``as_create_table()`` after splice-mode RLS keeps the predicates.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret", {Table("secret", "public"): ["tenant_id = 42"]}
+    )
+    assert applied
+    ctas = statement.as_create_table(Table("tmp", "public"), CTASMethod.TABLE)
+    assert ctas.format() == (
+        'CREATE TABLE "public"."tmp" AS\n'
+        "SELECT\n"
+        "  *\n"
+        "FROM secret\n"
+        "WHERE\n"
+        "  secret.tenant_id = 42"
+    )
+
+
+def test_splice_as_cte_uses_spliced_sql() -> None:
+    """
+    ``as_cte()`` after splice-mode RLS keeps the predicates.
+    """
+    statement, applied = _splice(
+        "WITH c AS (SELECT * FROM secret) SELECT * FROM c",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert "secret.tenant_id = 42" in statement.as_cte().format()
+
+
+def test_splice_format_select_clause_uses_spliced_sql() -> None:
+    """
+    ``format_select_clause()`` (ad-hoc expressions) keeps the predicates.
+    """
+    statement, applied = _splice(
+        "SELECT MAX((SELECT max(v) FROM secret))",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert statement.format_select_clause() == (
+        "MAX((SELECT MAX(v) FROM secret WHERE secret.tenant_id = 42))"
+    )
+
+
+def test_splice_format_without_comments() -> None:
+    """
+    ``format(comments=False)`` drops comments from spliced SQL too.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret -- a comment\nWHERE x = 1 /* block */",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM secret -- a comment\n"
+        "WHERE secret.tenant_id = 42 AND (x = 1) /* block */"
+    )
+    assert statement.format(comments=False) == (
+        "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1)"
+    )
+
+
+def test_splice_format_without_comments_falls_back_to_generator(
+    mocker: MockerFixture,
+) -> None:
+    """
+    When the comments can't be stripped from the spliced text, the parsed tree
+    (which carries the predicates) is rendered instead.
+    """
+    statement, _ = _splice(
+        "SELECT * FROM secret -- a comment\nWHERE x = 1",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    mocker.patch("superset.sql.parse.strip_comments", return_value=None)
+    assert statement.format(comments=False) == (
+        "SELECT\n  *\nFROM secret\nWHERE\n  secret.tenant_id = 42 AND (\n    x = 1\n  )"
+    )
+
+
+def test_splice_format_follows_later_tree_changes() -> None:
+    """
+    Once the parsed tree changes after a splice, ``format()`` renders the tree,
+    so the change isn't lost and the predicates stay.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret ORDER BY id",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+    )
+    assert applied
+    assert statement.remove_unbounded_top_level_order_by()
+    assert statement.format() == (
+        "SELECT\n  *\nFROM secret\nWHERE\n  secret.tenant_id = 42"
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM secret -- note",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 -- note",
+        ),
+        (
+            "SELECT * FROM secret /* note */",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 /* note */",
+        ),
+        (
+            "SELECT * FROM a JOIN secret -- note",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 -- note",
+        ),
+        (
+            "SELECT * FROM secret;",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42;",
+        ),
+    ],
+)
+def test_splice_before_trailing_comment(sql: str, expected: str) -> None:
+    """
+    A predicate appended at the end of the statement goes before a trailing
+    comment or semicolon, not after it.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+    assert "tenant_id = 42" in statement.format(comments=False)
+
+
+def _as_subquery(sql: str, rules: dict[Table, list[str]], engine: str = "base") -> str:
+    statement = SQLStatement(sql, engine)
+    statement.apply_rls(None, "public", rules, RLSMethod.AS_SUBQUERY)
+    return statement.format()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM (secret)",
+        "SELECT * FROM ((secret))",
+        "SELECT * FROM a JOIN (secret JOIN b ON secret.id = b.id) ON a.id = b.id",
+    ],
+)
+def test_splice_parenthesised_table_read(sql: str) -> None:
+    """
+    A parenthesised table read has no WHERE or ON of its own to splice into, so
+    the statement is filtered with the sub-query method.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+    assert "tenant_id = 42" in statement.format()
+
+
+def test_splice_after_tree_change_uses_subquery() -> None:
+    """
+    Once the tree has changed, the source SQL no longer describes the statement,
+    so the rules are applied to the tree with the sub-query method.
+    """
+    statement = SQLStatement("SELECT * FROM secret", "base")
+    statement.set_limit_value(10, LimitMethod.FORCE_LIMIT)
+    assert statement.apply_rls(
+        None,
+        "public",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    formatted = statement.format()
+    assert "tenant_id = 42" in formatted
+    assert "LIMIT 10" in formatted
+
+
+def test_splice_unparseable_result_uses_subquery(mocker: MockerFixture) -> None:
+    """
+    When the spliced SQL doesn't parse, the sub-query method is used instead.
+    """
+    mocker.patch(
+        "superset.sql.rls_splice.apply_rls_splice",
+        return_value=("SELECT * FROM secret WHERE (", True),
+    )
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice("SELECT * FROM secret", rules)
+    assert applied
+    assert statement.format() == _as_subquery("SELECT * FROM secret", rules)
+
+
+def test_splice_unparseable_source_uses_subquery() -> None:
+    """
+    Source SQL that doesn't parse can't be spliced; the sub-query method is used.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement = SQLStatement("SELECT * FROM secret", "base")
+    statement._source_sql = "SELECT * FROM ("
+    assert statement.apply_rls(None, "public", rules, RLSMethod.AS_PREDICATE_SPLICE)
+    assert statement.format() == _as_subquery("SELECT * FROM secret", rules)
+
+
+def test_splice_lateral_reads_table_once() -> None:
+    """
+    A table a correlated ``LATERAL`` refers to is filtered once.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret, LATERAL (SELECT * FROM b WHERE b.id = secret.id) s",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+        engine="postgresql",
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM secret, LATERAL (SELECT * FROM b WHERE b.id = secret.id) s "
+        "WHERE secret.tenant_id = 42"
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM a CROSS JOIN secret",
+            "SELECT * FROM a CROSS JOIN secret WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a CROSS JOIN secret WHERE a.x = 1",
+            "SELECT * FROM a CROSS JOIN secret "
+            "WHERE secret.tenant_id = 42 AND (a.x = 1)",
+        ),
+        (
+            "SELECT * FROM a NATURAL JOIN secret",
+            "SELECT * FROM a NATURAL JOIN secret WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a JOIN secret USING (id)",
+            "SELECT * FROM a JOIN secret USING (id) WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a, secret WHERE a.id = secret.id",
+            "SELECT * FROM a, secret "
+            "WHERE secret.tenant_id = 42 AND (a.id = secret.id)",
+        ),
+        (
+            "SELECT * FROM a CROSS JOIN secret s, b",
+            "SELECT * FROM a CROSS JOIN secret s, b WHERE s.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM secret, a, secret AS s2",
+            "SELECT * FROM secret, a, secret AS s2 "
+            "WHERE secret.tenant_id = 42 AND s2.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a CROSS JOIN secret JOIN b ON a.x = b.x WHERE b.y = 1",
+            "SELECT * FROM a CROSS JOIN secret JOIN b ON a.x = b.x "
+            "WHERE secret.tenant_id = 42 AND (b.y = 1)",
+        ),
+    ],
+)
+def test_splice_join_without_condition(sql: str, expected: str) -> None:
+    """
+    A join that takes no ``ON`` gets its predicate in the ``WHERE`` clause.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM a NATURAL LEFT JOIN secret",
+        "SELECT * FROM a LEFT JOIN secret USING (id)",
+    ],
+)
+def test_splice_outer_join_without_condition_uses_subquery(sql: str) -> None:
+    """
+    An outer join that takes no ``ON`` can't be filtered in the ``WHERE``
+    clause without changing its results, so the sub-query method is used.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+
+
+@pytest.mark.parametrize(
+    "script, sources",
+    [
+        ("SELECT * FROM secret;\n-- trailing comment", ["SELECT * FROM secret"]),
+        ("SELECT * FROM secret; /* trailing */", ["SELECT * FROM secret"]),
+        (
+            "SELECT 1;\n-- only a comment\n;\nSELECT * FROM secret",
+            ["SELECT 1", "SELECT * FROM secret"],
+        ),
+        ("-- leading\nSELECT * FROM secret;", ["-- leading\nSELECT * FROM secret"]),
+    ],
+)
+def test_splice_script_with_comment_only_text(script: str, sources: list[str]) -> None:
+    """
+    Text holding only comments between or after statements doesn't count as a
+    statement, so every statement keeps its source SQL and is spliced.
+    """
+    parsed = SQLScript(script, "base")
+    assert [statement._source_sql for statement in parsed.statements] == sources
+    for statement in parsed.statements:
+        statement.apply_rls(
+            None,
+            "public",
+            {Table("secret", "public"): ["tenant_id = 42"]},
+            RLSMethod.AS_PREDICATE_SPLICE,
+        )
+    assert parsed.statements[-1].format() == (
+        sources[-1] + " WHERE secret.tenant_id = 42"
+    )
 
 
 @pytest.mark.parametrize(
@@ -9314,11 +10118,11 @@ def test_rls_subquery_predicates(sql: str, expected: str) -> None:
     statement.apply_rls(
         None,
         None,
-        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        {Table("a"): ["r = 1"], Table("b"): ["r = 1"]},
         RLSMethod.AS_PREDICATE,
         subquery_predicates={
-            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
-            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("a"): ["r = 1", "g = 1"],
+            Table("b"): ["r = 1", "g = 1"],
         },
     )
     assert _compact_sql(statement) == expected
@@ -9332,9 +10136,9 @@ def test_rls_subquery_predicates_as_subquery() -> None:
     statement.apply_rls(
         None,
         None,
-        {Table("a"): [parse_one("r = 1")]},
+        {Table("a"): ["r = 1"]},
         RLSMethod.AS_SUBQUERY,
-        subquery_predicates={Table("a"): [parse_one("r = 1"), parse_one("g = 1")]},
+        subquery_predicates={Table("a"): ["r = 1", "g = 1"]},
     )
     assert _compact_sql(statement) == (
         "SELECT a.x, (SELECT COUNT(*) FROM (SELECT * FROM a WHERE r = 1 AND g = 1) "
@@ -9366,11 +10170,11 @@ def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
     statement.apply_rls(
         None,
         None,
-        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        {Table("a"): ["r = 1"], Table("b"): ["r = 1"]},
         RLSMethod.AS_PREDICATE,
         subquery_predicates={
-            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
-            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("a"): ["r = 1", "g = 1"],
+            Table("b"): ["r = 1", "g = 1"],
         },
     )
     sql = _compact_sql(statement)
@@ -9382,18 +10186,18 @@ def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
     "predicates, subquery_predicates, expected",
     [
         pytest.param({Table("a"): []}, None, False, id="no-rules"),
-        pytest.param({Table("a"): [parse_one("r = 1")]}, None, True, id="rule"),
+        pytest.param({Table("a"): ["r = 1"]}, None, True, id="rule"),
         pytest.param(
             {Table("a"): []},
-            {Table("a"): [parse_one("g = 1")]},
+            {Table("a"): ["g = 1"]},
             False,
             id="subquery-rule-without-subquery",
         ),
     ],
 )
 def test_rls_returns_whether_applied(
-    predicates: dict[Table, list[sqlglot.exp.Expression]],
-    subquery_predicates: dict[Table, list[sqlglot.exp.Expression]] | None,
+    predicates: dict[Table, list[str]],
+    subquery_predicates: dict[Table, list[str]] | None,
     expected: bool,
 ) -> None:
     """
@@ -10147,3 +10951,223 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM a RIGHT JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a RIGHT OUTER JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a FULL JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a FULL OUTER JOIN secret ON a.id = secret.id",
+        "SELECT * FROM a JOIN b ON a.id = b.id RIGHT JOIN secret ON b.id = secret.id",
+    ],
+)
+def test_splice_outer_join_preserved_side_uses_subquery(sql: str) -> None:
+    """
+    An ``ON`` condition doesn't remove rows from the preserved side of an outer
+    join, so a table there is filtered with the sub-query method.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM a LEFT JOIN secret ON a.id = secret.id",
+            "SELECT * FROM a LEFT JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id)",
+        ),
+        (
+            "SELECT * FROM secret LEFT JOIN a ON a.id = secret.id",
+            "SELECT * FROM secret LEFT JOIN a ON a.id = secret.id "
+            "WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id",
+            "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id "
+            "WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM secret FULL JOIN a ON a.id = secret.id",
+            "SELECT * FROM secret FULL JOIN a ON a.id = secret.id "
+            "WHERE secret.tenant_id = 42",
+        ),
+    ],
+)
+def test_splice_outer_join_predicate_placement(sql: str, expected: str) -> None:
+    """
+    A table on the null-supplying side of a ``LEFT`` join takes its predicate in
+    the ``ON``; a ``FROM`` table takes it in the ``WHERE``.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id "
+            "LEFT JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) LEFT JOIN c ON c.id = a.id",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id "
+            "RIGHT OUTER JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) RIGHT OUTER JOIN c ON c.id = a.id",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id FULL JOIN c ON 1 = 1",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) FULL JOIN c ON 1 = 1",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id INNER JOIN c ON 1 = 1",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) INNER JOIN c ON 1 = 1",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id CROSS JOIN c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) CROSS JOIN c",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id NATURAL JOIN c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id) NATURAL JOIN c",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON a.id = secret.id, c",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (a.id = secret.id), c",
+        ),
+        (
+            "SELECT * FROM a JOIN secret ON LEFT(a.id, 2) = secret.id JOIN c ON 1 = 1",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "AND (LEFT(a.id, 2) = secret.id) JOIN c ON 1 = 1",
+        ),
+        (
+            "SELECT * FROM a JOIN secret LEFT JOIN c ON c.id = a.id",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 "
+            "LEFT JOIN c ON c.id = a.id",
+        ),
+    ],
+)
+def test_splice_join_condition_ends_before_next_join(sql: str, expected: str) -> None:
+    """
+    A join's ``ON`` condition ends where the next join, or the next ``FROM``
+    item, starts.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        (
+            "SELECT * FROM secret OFFSET 5",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 OFFSET 5",
+        ),
+        (
+            "SELECT * FROM secret WHERE x = 1 OFFSET 5",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1) OFFSET 5",
+        ),
+        (
+            "SELECT * FROM secret FOR UPDATE",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 FOR UPDATE",
+        ),
+        (
+            "SELECT * FROM secret WHERE x = 1 FOR SHARE",
+            "postgresql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1) FOR SHARE",
+        ),
+        (
+            "SELECT * FROM secret LOCK IN SHARE MODE",
+            "mysql",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 LOCK IN SHARE MODE",
+        ),
+        (
+            "SELECT * FROM (SELECT * FROM secret OFFSET 5) AS s",
+            "postgresql",
+            "SELECT * FROM (SELECT * FROM secret WHERE secret.tenant_id = 42 "
+            "OFFSET 5) AS s",
+        ),
+        (
+            "SELECT TOP 5 * FROM secret",
+            "mssql",
+            "SELECT TOP 5 * FROM secret WHERE secret.tenant_id = 42",
+        ),
+    ],
+)
+def test_splice_where_before_trailing_clause(
+    sql: str, engine: str, expected: str
+) -> None:
+    """
+    A new ``WHERE`` goes before the clauses that follow the ``FROM`` section.
+    """
+    statement, applied = _splice(
+        sql, {Table("secret", "public"): ["tenant_id = 42"]}, engine
+    )
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("SELECT * FROM secret TABLESAMPLE SYSTEM (10)", "postgresql"),
+        ("SELECT * FROM secret PIVOT (SUM(v) FOR k IN ('a', 'b'))", "snowflake"),
+        ("SELECT * FROM secret UNPIVOT (v FOR k IN (a, b))", "snowflake"),
+        (
+            "SELECT * FROM secret MATCH_RECOGNIZE (PARTITION BY a ORDER BY b "
+            "PATTERN (x) DEFINE x AS TRUE)",
+            "snowflake",
+        ),
+        ("SELECT * FROM secret SETTINGS max_threads = 1", "clickhouse"),
+        (
+            "SELECT * FROM (SELECT * FROM secret SETTINGS max_threads = 1) AS s",
+            "clickhouse",
+        ),
+    ],
+)
+def test_splice_unplaceable_where_uses_subquery(sql: str, engine: str) -> None:
+    """
+    Reads whose rows a ``WHERE`` can't be placed to filter (sampled or pivoted
+    tables, or a ``SELECT`` with a trailing clause the scan doesn't know) are
+    filtered with the sub-query method.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules, engine)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules, engine)
+
+
+def test_splice_damaging_the_statement_uses_subquery(mocker: MockerFixture) -> None:
+    """
+    A splice that changes the statement beyond adding the predicate (here, by
+    turning the ``LIMIT`` into a comment) is rejected, and the sub-query method
+    is used instead.
+    """
+    sql = "SELECT * FROM secret LIMIT 5"
+    mocker.patch(
+        "superset.sql.rls_splice._splices_for_reads",
+        return_value=[(len("SELECT * FROM secret"), " WHERE secret.tenant_id = 42 --")],
+    )
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+    assert "LIMIT 5" in statement.format()
