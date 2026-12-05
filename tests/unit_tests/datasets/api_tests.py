@@ -984,3 +984,86 @@ def test_get_dataset_shows_rls_details_to_rls_readers(
     assert response.status_code == 200
     rls_filters = response.json["result"]["rls_filters"]
     assert [f["clause"] for f in rls_filters] == ["region = 'east'"]
+
+
+def test_bulk_create_datasets_success(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk returns 200 with per-table results."""
+    expected_results = [
+        {
+            "table_name": "orders",
+            "status": "created",
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "message": "",
+        }
+    ]
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.return_value = expected_results
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "schema": "public", "tables": ["orders"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json == {"results": expected_results}
+
+
+def test_bulk_create_datasets_validation_error(
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """POST /api/v1/dataset/bulk returns 400 on invalid request payloads."""
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": []},
+    )
+
+    assert response.status_code == 400
+
+
+def test_bulk_create_datasets_propagates_oauth2_redirect(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk preserves OAuth2RedirectError details."""
+    from superset.exceptions import OAuth2RedirectError
+
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.side_effect = OAuth2RedirectError(
+        url="https://accounts.example.com/auth",
+        tab_id="tab-123",
+        redirect_uri="https://superset.example.com/oauth2",
+    )
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": ["orders"]},
+    )
+
+    assert response.status_code == 500
+    errors = response.json["errors"]
+    assert errors[0]["extra"]["url"] == "https://accounts.example.com/auth"
+    assert errors[0]["extra"]["tab_id"] == "tab-123"
+
+
+def test_bulk_create_datasets_unexpected_error_returns_500(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk returns 500 without leaking internal details."""
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.side_effect = RuntimeError("internal db secret")
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": ["orders"]},
+    )
+
+    assert response.status_code == 500
+    assert response.json == {"message": "Fatal error"}
