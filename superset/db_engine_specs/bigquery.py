@@ -21,6 +21,7 @@ import logging
 import re
 import sys
 import urllib
+from contextlib import closing
 from datetime import datetime
 from re import Pattern
 from typing import Any, Callable, TYPE_CHECKING, TypedDict
@@ -32,7 +33,7 @@ from flask import current_app, g, has_app_context, has_request_context
 from flask_babel import gettext as __
 from marshmallow import fields, Schema
 from marshmallow.exceptions import ValidationError
-from sqlalchemy import column, func, types
+from sqlalchemy import column, event, func, types
 from sqlalchemy.engine.base import Engine
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
@@ -54,7 +55,7 @@ from superset.db_engine_specs.exceptions import (
     SupersetDBAPIOperationalError,
 )
 from superset.errors import SupersetError, SupersetErrorType
-from superset.exceptions import SupersetException
+from superset.exceptions import OAuth2RedirectError, SupersetException
 from superset.sql.parse import SQLScript, Table
 from superset.superset_typing import FetchedRows, ResultSetColumnType
 from superset.utils import core as utils, json
@@ -66,12 +67,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Driver exceptions that mean the user's OAuth2 token is expired or revoked.
+_OAUTH2_DRIVER_EXCEPTIONS: tuple[type[Exception], ...] = ()
+
 try:
     import google.auth
+    from google.api_core.exceptions import Unauthorized
+    from google.auth.exceptions import RefreshError
     from google.cloud import bigquery
     from google.oauth2 import service_account
+    from google.oauth2.credentials import Credentials as OAuth2Credentials
 
     dependencies_installed = True
+    _OAUTH2_DRIVER_EXCEPTIONS = (RefreshError, Unauthorized)
 except ImportError:
     dependencies_installed = False
 
@@ -204,6 +212,34 @@ SYNTAX_ERROR_REGEX = re.compile(
 
 ma_plugin = MarshmallowPlugin()
 
+
+class _UserOAuth2Error(Exception):
+    """Authentication failed on a client using a user's OAuth2 token."""
+
+
+if dependencies_installed:
+
+    class _UserOAuth2Client(bigquery.Client):
+        """BigQuery client authenticated for one user's DBAPI connection."""
+
+        def __init__(self, token: str, **kwargs: Any) -> None:
+            super().__init__(credentials=OAuth2Credentials(token=token), **kwargs)
+
+        def _call_api(self, *args: Any, **kwargs: Any) -> Any:
+            """Distinguish user-token failures from service-account/ADC failures."""
+            try:
+                return super()._call_api(*args, **kwargs)
+            except _OAUTH2_DRIVER_EXCEPTIONS as ex:
+                raise _UserOAuth2Error(str(ex)) from ex
+
+        def load_table_from_dataframe(self, *args: Any, **kwargs: Any) -> Any:
+            """Handle authentication failures from the separate upload transport."""
+            try:
+                return super().load_table_from_dataframe(*args, **kwargs)
+            except _OAUTH2_DRIVER_EXCEPTIONS as ex:
+                raise _UserOAuth2Error(str(ex)) from ex
+
+
 # Initial sample size for the progressive fetch in ``fetch_data``. Reading a
 # small first batch lets us measure the row size before deciding how many
 # more rows fit within ``BQ_FETCH_MAX_MB``.
@@ -211,6 +247,10 @@ _BQ_INITIAL_SAMPLE_ROWS = 1000
 
 
 class BigQueryParametersSchema(Schema):
+    project_id = fields.String(
+        required=False,
+        metadata={"description": "Google Cloud project ID."},
+    )
     credentials_info = EncryptedString(
         required=False,
         metadata={"description": "Contents of BigQuery JSON credentials."},
@@ -218,7 +258,8 @@ class BigQueryParametersSchema(Schema):
     query = fields.Dict(required=False)
 
 
-class BigQueryParametersType(TypedDict):
+class BigQueryParametersType(TypedDict, total=False):
+    project_id: str
     credentials_info: dict[str, Any]
     query: dict[str, Any]
 
@@ -282,6 +323,19 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                     }
                 },
             },
+            {
+                "name": "User OAuth2",
+                "description": (
+                    "Each user authorizes Superset against their own Google "
+                    "account and queries run with their BigQuery IAM permissions. "
+                    "Enable 'Impersonate logged in user' on the connection and "
+                    "set use_bigquery_oauth2 to true in Extra. Register a client under "
+                    "DATABASE_OAUTH2_CLIENTS['Google BigQuery'] in "
+                    "superset_config.py, or as oauth2_client_info in Secure Extra. "
+                    "Use a plain bigquery://{project_id} URI without service "
+                    "account credentials."
+                ),
+            },
         ],
         "notes": (
             "Create a Service Account via GCP console with access to "
@@ -303,6 +357,28 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
     supports_catalog = supports_dynamic_catalog = supports_cross_catalog_queries = True
     supports_dynamic_schema = True
     supports_grouping_sets = True
+
+    # Per-user OAuth2 (SIP-85). When the database has "Impersonate logged in user"
+    # enabled and an OAuth2 client is configured, each user authorizes Superset
+    # against their own Google account and every query runs with their BigQuery
+    # IAM permissions instead of the shared service account or ADC. Operators
+    # can widen the scope (e.g. drive.readonly for external tables backed by
+    # Google Sheets) in `DATABASE_OAUTH2_CLIENTS`.
+    resolves_oauth2_token_on_connect = True
+    supports_oauth2 = True
+    oauth2_scope = "https://www.googleapis.com/auth/bigquery"
+    oauth2_authorization_request_uri = (  # pylint: disable=invalid-name
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    )
+    oauth2_token_request_uri = "https://oauth2.googleapis.com/token"  # noqa: S105
+    # Google only returns a refresh token for offline access with an explicit
+    # consent prompt.
+    oauth2_additional_auth_uri_query_params = {
+        "access_type": "offline",
+        "include_granted_scopes": "false",
+        "prompt": "consent",
+    }
+    oauth2_exception = (OAuth2RedirectError, _UserOAuth2Error)
 
     # when editing the database, mask this field in `encrypted_extra`
     # pylint: disable=invalid-name
@@ -782,12 +858,14 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 "project_id": engine.url.host,
             }
 
-        # Add credentials if they are set on the SQLAlchemy dialect.
-
-        if creds := engine.dialect.credentials_info:
-            to_gbq_kwargs["credentials"] = (
-                service_account.Credentials.from_service_account_info(creds)
-            )
+            # Reuse the engine's authenticated client, even when the connection
+            # retains service-account credentials from an earlier configuration.
+            if engine.url.query.get("user_supplied_client", "").lower() == "true":
+                to_gbq_kwargs["bigquery_client"] = cls._get_client(engine, database)
+            elif creds := engine.dialect.credentials_info:
+                to_gbq_kwargs["credentials"] = (
+                    service_account.Credentials.from_service_account_info(creds)
+                )
 
         # Only pass through supported kwargs.
         supported_kwarg_keys = {"if_exists"}
@@ -813,6 +891,19 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             )
 
         project: str | None = engine.url.host or None
+
+        if engine.url.query.get("user_supplied_client", "").lower() == "true":
+            # `impersonate_user` handed the dialect a client bound to the user's
+            # OAuth2 token, and the DBAPI keeps it on every connection (the
+            # dialect itself reads `connection.connection._client`). Never fall
+            # back to the service account or ADC for such a connection.
+            with closing(engine.raw_connection()) as raw_connection:
+                client = getattr(raw_connection.dbapi_connection, "_client", None)
+            if not isinstance(client, bigquery.Client):
+                raise SupersetDBAPIConnectionError(
+                    "The BigQuery connection has no user-supplied client."
+                )
+            return client
 
         if credentials_info := engine.dialect.credentials_info:
             credentials = service_account.Credentials.from_service_account_info(
@@ -1026,18 +1117,18 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         query = parameters.get("query", {})
         query_params = urllib.parse.urlencode(query)
 
-        if encrypted_extra:
-            credentials_info = encrypted_extra.get("credentials_info")
+        project_id = parameters.get("project_id")
+        if not project_id and encrypted_extra:
+            credentials_info = encrypted_extra.get("credentials_info", {})
             if isinstance(credentials_info, str):
                 credentials_info = json.loads(credentials_info)
-            project_id = credentials_info.get("project_id")
-        if not encrypted_extra:
-            raise ValidationError("Missing service credentials")
+            if isinstance(credentials_info, dict):
+                project_id = credentials_info.get("project_id")
 
         if project_id:
             return f"{cls.default_driver}://{project_id}/?{query_params}"
 
-        raise ValidationError("Invalid service credentials")
+        raise ValidationError("A project ID or valid service credentials are required")
 
     @classmethod
     def get_parameters_from_uri(
@@ -1047,13 +1138,15 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
     ) -> Any:
         value = make_url_safe(uri)
 
-        # Building parameters from encrypted_extra and uri
-        if encrypted_extra:
-            # ``value.query`` needs to be explicitly converted into a dict (from an
-            # ``immutabledict``) so that it can be JSON serialized
-            return {**encrypted_extra, "query": dict(value.query)}
-
-        raise ValidationError("Invalid service credentials")
+        # The URI carries the project for OAuth2 and ADC connections, which do
+        # not require service-account credentials in encrypted_extra.
+        parameters: dict[str, Any] = {
+            "project_id": value.host,
+            "query": dict(value.query),
+        }
+        if encrypted_extra and "credentials_info" in encrypted_extra:
+            parameters["credentials_info"] = encrypted_extra["credentials_info"]
+        return parameters
 
     @classmethod
     def get_dbapi_exception_mapping(cls) -> dict[type[Exception], type[Exception]]:
@@ -1066,6 +1159,134 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             # account key was rotated or revoked
             RefreshError: SupersetDBAPICredentialsError,
         }
+
+    @staticmethod
+    def update_params_from_encrypted_extra(
+        database: Database,
+        params: dict[str, Any],
+    ) -> None:
+        """
+        Forward the secure extra to the dialect without `oauth2_client_info`.
+
+        The OAuth2 client configuration is consumed by Superset itself
+        (``Database.get_oauth2_config``); sqlalchemy-bigquery rejects unknown
+        engine arguments.
+        """
+        identity = params.get("execution_options", {}).get("bigquery_oauth2_identity")
+        BaseEngineSpec.update_params_from_encrypted_extra(database, params)
+        if identity is not None:
+            params.setdefault("execution_options", {})["bigquery_oauth2_identity"] = (
+                identity
+            )
+            params["pool_recycle"] = 0
+        params.pop("oauth2_client_info", None)
+
+    @classmethod
+    def allows_database_oauth2(cls, database: Database) -> bool:
+        return bool(
+            database.impersonate_user
+            and database.get_extra().get("use_bigquery_oauth2") is True
+        )
+
+    @classmethod
+    def impersonate_user(
+        cls,
+        database: Database,
+        username: str | None,
+        user_token: str | None,
+        url: URL,
+        engine_kwargs: dict[str, Any],
+    ) -> tuple[URL, dict[str, Any]]:
+        """Cache the engine by database and user, and authenticate on connect."""
+        if not cls.allows_database_oauth2(database):
+            return url, engine_kwargs
+        if not database.get_oauth2_config():
+            raise SupersetDBAPIConnectionError(
+                "BigQuery OAuth2 requires a configured client."
+            )
+        if not url.host:
+            raise SupersetDBAPIConnectionError("BigQuery OAuth2 requires a project ID.")
+        user_id = getattr(getattr(g, "user", None), "id", None)
+        if user_id is None:
+            raise SupersetDBAPIConnectionError(
+                "BigQuery OAuth2 requires an authenticated user."
+            )
+        engine_kwargs.setdefault("execution_options", {})[
+            "bigquery_oauth2_identity"
+        ] = (database.id, user_id)
+        # A pooled DBAPI connection would retain the token from its first checkout.
+        engine_kwargs["pool_recycle"] = 0
+        return url.update_query_dict({"user_supplied_client": "true"}), engine_kwargs
+
+    @classmethod
+    def register_engine_events(cls, engine: Engine) -> None:
+        identity = engine.get_execution_options().get("bigquery_oauth2_identity")
+        if identity is None:
+            return
+        from sqlalchemy_bigquery.parse_url import parse_url  # noqa: PLC0415
+
+        from superset import db  # noqa: PLC0415
+        from superset.commands.database.exceptions import (
+            MissingOAuth2TokenError,  # noqa: PLC0415
+        )
+        from superset.models.core import Database  # noqa: PLC0415
+        from superset.utils.oauth2 import get_oauth2_access_token  # noqa: PLC0415
+
+        database_id, user_id = identity
+        url = engine.url
+
+        @event.listens_for(engine, "do_connect")
+        def connect(dialect: Any, record: Any, args: Any, params: Any) -> Any:
+            if getattr(getattr(g, "user", None), "id", None) != user_id:
+                raise SupersetDBAPIConnectionError("BigQuery OAuth2 user changed.")
+            if database_id is None:
+                # Validation can accept a connection before there is an ID to
+                # associate with consent. Never try shared credentials here.
+                raise MissingOAuth2TokenError()
+            database = db.session.get(Database, database_id)
+            if not database or not (config := database.get_oauth2_config()):
+                raise SupersetDBAPIConnectionError(
+                    "BigQuery OAuth2 configuration is missing."
+                )
+            if not (
+                token := get_oauth2_access_token(config, database_id, user_id, cls)
+            ):
+                raise _UserOAuth2Error("BigQuery requires user authorization.")
+            client = _UserOAuth2Client(
+                token,
+                project=dialect.billing_project_id,
+                location=dialect.location,
+                default_query_job_config=dialect.create_job_config(parse_url(url)[6]),
+            )
+            # SQLAlchemy reuses params across connections. Keep the client local.
+            return dialect.connect(*args, **{**params, "client": client})
+
+    @classmethod
+    def needs_oauth2(cls, ex: Exception) -> bool:
+        """
+        Check whether the exception means the user's OAuth2 token must be renewed.
+
+        Only errors marked by the user-supplied client trigger re-authorization;
+        the same Google errors from service-account or ADC clients do not.
+        The BigQuery DBAPI and SQLAlchemy can wrap the error in ``args[0]`` or
+        ``orig``, respectively.
+        ``Forbidden`` is a genuine IAM denial for that user and must not trigger
+        re-authorization.
+        """
+        if not (g and getattr(getattr(g, "user", None), "id", None) is not None):
+            return False
+
+        candidate: Any = ex
+        for _ in range(3):
+            if isinstance(candidate, cls.oauth2_exception):
+                return True
+            if (orig := getattr(candidate, "orig", None)) is not None:
+                candidate = orig
+            elif candidate.args and isinstance(candidate.args[0], Exception):
+                candidate = candidate.args[0]
+            else:
+                break
+        return False
 
     @classmethod
     def validate_parameters(
