@@ -8509,6 +8509,9 @@ msgstr ""
 msgid "Include time"
 msgstr ""
 
+msgid "Include today"
+msgstr ""
+
 #, python-format
 msgid "Incompatible filters (%d)"
 msgstr ""

@@ -469,6 +469,10 @@ _shorthand_unit_pattern = re.compile(
     re.IGNORECASE,
 )
 
+# Appended to a time range by the Explore time range control (see
+# `CommonFrame.tsx`) to make a relative range cover the current day as well.
+INCLUDE_TODAY_MARKER = "(include today)"
+
 
 def get_default_bound_for_shorthand(time_range: str) -> str:
     """
@@ -531,11 +535,24 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     separator = " : "
     _relative_end = relative_end if relative_end else "today"
 
+    # An "(include today)" marker (e.g. "Last week (include today)") moves the end
+    # of a "Last ..." range from today to tomorrow so the current day is covered.
+    # It takes precedence over `relative_end`, which chart queries always pass (as
+    # the configured "today" default). The marker is stripped before the range is
+    # parsed.
+    include_today = time_range is not None and INCLUDE_TODAY_MARKER in time_range
+    if time_range is not None and include_today:
+        time_range = time_range.replace(INCLUDE_TODAY_MARKER, "").strip()
+
     if is_no_time_range(time_range):
         return None, None
 
     if time_range and time_range.startswith("Last") and separator not in time_range:
-        _end = relative_end or get_default_bound_for_shorthand(time_range)
+        _end = (
+            "tomorrow"
+            if include_today
+            else relative_end or get_default_bound_for_shorthand(time_range)
+        )
         time_range = time_range + separator + _end
 
     if time_range and time_range.startswith("Next") and separator not in time_range:
