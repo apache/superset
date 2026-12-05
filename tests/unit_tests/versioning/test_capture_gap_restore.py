@@ -45,6 +45,26 @@ pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
 )
 
 
+@pytest.fixture(autouse=True)
+def _stub_restore_content_recheck() -> Iterator[None]:
+    """Stub the restored-content access re-check.
+
+    The restore commands re-run the create/update data-access check on the
+    snapshot being restored: they resolve its data source and re-authorize it,
+    the way the update command does. That needs an authenticated request
+    context and a resolvable data source, neither of which these engine tests
+    set up — they already stub ``raise_for_editorship`` for the same reason.
+    Stubbing the single resolution hook the re-check relies on turns it into a
+    no-op, leaving the restore engine itself fully exercised.
+    """
+    from superset.commands.version_restore import BaseRestoreVersionCommand
+
+    with patch.object(
+        BaseRestoreVersionCommand, "_resolve_target_version", return_value=None
+    ):
+        yield
+
+
 @pytest.fixture
 def capture_session(app: SupersetApp) -> Iterator[Session]:
     """Keep native listeners while all metadata lives in disposable SQLite."""
