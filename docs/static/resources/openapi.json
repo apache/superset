@@ -6756,6 +6756,63 @@
         },
         "type": "object"
       },
+      "DatasetBulkCreateResultSchema": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "created",
+              "skipped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "table_name": {
+            "type": "string"
+          },
+          "uuid": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DatasetBulkCreateSchema": {
+        "properties": {
+          "catalog": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "database": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "schema": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "maxLength": 250,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "database",
+          "tables"
+        ],
+        "type": "object"
+      },
       "DatasetCacheWarmUpRequestSchema": {
         "properties": {
           "dashboard_id": {
@@ -27375,6 +27432,64 @@
           }
         ],
         "summary": "Get metadata information about this API resource",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/dataset/bulk": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetBulkCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetBulkCreateResultSchema"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Batch processed; inspect each result for its outcome"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Register multiple tables or views as datasets",
         "tags": [
           "Datasets"
         ]
