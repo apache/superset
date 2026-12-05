@@ -1456,7 +1456,11 @@ class SQLExecutor:
         This is intentionally only used when AST parsing fails (see
         ``_prepare_sql``) — using a word-boundary regex on raw SQL as the
         primary check would reintroduce the false positives the AST-based
-        ``_check_disallowed_functions`` was built to avoid.
+        ``_check_disallowed_functions`` was built to avoid. Only call syntax
+        (a name followed by an opening parenthesis) is matched, so an
+        unparseable query that merely uses a disallowed name as an identifier
+        still surfaces as a parse error. Either way the query is rejected,
+        since parsing failed.
 
         :param sql: Raw (rendered) SQL that could not be parsed
         :returns: Set of disallowed functions found, or None if none found
@@ -1471,7 +1475,7 @@ class SQLExecutor:
         found = {
             func
             for func in engine_disallowed
-            if re.search(rf"\b{re.escape(func)}\b", sql, re.IGNORECASE)
+            if re.search(rf"\b{re.escape(func)}\s*\(", sql, re.IGNORECASE)
         }
         return found or None
 

@@ -565,6 +565,46 @@ def test_execute_disallowed_mysql_kill_function(
     assert result.error_message == "Disallowed SQL functions: kill"
 
 
+@pytest.mark.parametrize(
+    "disallowed",
+    [
+        # Disallowed name used as an identifier, not called as a function
+        {"mysql": {"kill"}},
+        # No denylist configured for this engine
+        {"postgresql": {"version"}},
+    ],
+)
+def test_execute_unparseable_sql_without_disallowed_call_is_parse_error(
+    mocker: MockerFixture,
+    database: Database,
+    app_context: None,
+    disallowed: dict[str, set[str]],
+) -> None:
+    """
+    SQL that fails to parse is still rejected, but only reported as a
+    disallowed-function error when a denylisted function is actually called.
+    """
+    mocker.patch.object(database.db_engine_spec, "engine", "mysql")
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+            "DISALLOWED_SQL_FUNCTIONS": disallowed,
+        },
+    )
+    get_raw_conn = mocker.patch.object(database, "get_raw_connection")
+
+    result = database.execute("SELECT kill FROM jobs WHERE")
+
+    assert result.status == QueryStatus.FAILED
+    assert result.error_message is not None
+    assert "Disallowed SQL functions" not in result.error_message
+    get_raw_conn.assert_not_called()
+
+
 def test_execute_disallowed_tables(
     mocker: MockerFixture, database: Database, app_context: None
 ) -> None:
