@@ -5413,6 +5413,30 @@ def test_process_sql_expression_rejects_disallowed_function_in_aggregate(
         )
 
 
+def test_process_sql_expression_rejects_backend_keyed_function_for_doris(
+    mocker: MockerFixture,
+) -> None:
+    """Adhoc metrics honor the URL backend even when the spec uses another name."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.doris import DorisEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+
+    _patch_disallowed(mocker, functions={"doris": {"version"}})
+    database = Database(database_name="test", sqlalchemy_uri="doris://host/db")
+    assert database.backend == "doris"
+    assert database.db_engine_spec is DorisEngineSpec
+    assert database.db_engine_spec.engine == "pydoris"
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "version()",
+        "label": "version",
+    }
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table.adhoc_metric_to_sqla(metric, {})
+
+
 @pytest.mark.parametrize(
     "expression",
     [
