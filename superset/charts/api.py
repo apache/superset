@@ -167,7 +167,7 @@ from superset.views.base_api import (
 )
 from superset.views.error_handling import (
     command_exception_response,
-    handle_api_exception,
+    handle_metadata_db_error,
 )
 from superset.views.filters import (
     BaseFilterRelatedUsers,
@@ -481,7 +481,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",
         log_to_statsd=False,
     )
-    @handle_api_exception
+    @handle_metadata_db_error
     def get(self, id_or_uuid: str) -> Response:
         """Gets a chart
         ---

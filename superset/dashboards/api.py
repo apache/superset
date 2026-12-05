@@ -253,6 +253,7 @@ from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    handle_metadata_db_error,
 )
 from superset.views.filters import (
     BaseFilterRelatedUsers,
@@ -750,7 +751,7 @@ class DashboardRestApi(
     @statsd_metrics
     @with_dashboard
     @event_logger.log_this_with_extra_payload
-    @handle_api_exception
+    @handle_metadata_db_error
     # pylint: disable=arguments-differ,arguments-renamed
     def get(
         self,
@@ -1010,7 +1011,7 @@ class DashboardRestApi(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
     )
-    @handle_api_exception
+    @handle_metadata_db_error
     def get_charts(self, id_or_slug: str) -> Response:
         """Get a dashboard's chart definitions.
         ---
