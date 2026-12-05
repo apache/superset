@@ -802,6 +802,7 @@ def test_provider_execution_error_http(
         "UNRELATED_FIELDS",
         "TIME_RANGE_REQUIRED",
         "TIME_DIMENSION_REQUIRED",
+        "RESULT_LIMIT_EXCEEDED",
         "private-unknown-code",
     ],
 )
@@ -841,6 +842,39 @@ def test_time_refusals_give_actionable_client_messages(
         execute_semantic_query(provider)
     assert captured.value.status == 400
     assert guidance in str(captured.value.to_dict())
+    provider.assert_called_once_with()
+
+
+def test_result_limit_refusal_is_an_expected_command_error(
+    app_context: None,
+) -> None:
+    """A query past the provider's result limit is a user-facing warning, not a fault."""
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(
+        "RESULT_LIMIT_EXCEEDED"
+    )
+    assert error.code == SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert captured.value.error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
+    assert captured.value.error.level == ErrorLevel.WARNING
+    # The refusal also fires for a first page or a page-less request (MCP
+    # get_table), so the guidance must not assume the user is paging.
+    assert "more rows than" in captured.value.message
+    assert "fewer rows" in captured.value.message
+    assert not captured.value.message.startswith("The requested page")
+    # Host-owned text cannot know the provider's configured ceiling.
+    assert not any(char.isdigit() for char in captured.value.message)
     provider.assert_called_once_with()
 
 
@@ -1264,6 +1298,14 @@ def test_async_completeness_does_not_publish_success(
             ),
         ),
         (
+            "RESULT_LIMIT_EXCEEDED",
+            (
+                "This query asks for more rows than this semantic provider can "
+                "return. Request fewer rows, add filters, or go back to an "
+                "earlier page."
+            ),
+        ),
+        (
             "private-unknown-code",
             (
                 "The semantic query is invalid. "
@@ -1382,6 +1424,7 @@ def test_unknown_rejection_code_is_logged_before_normalizing(
         "INVALID_FILTER",
         "INVALID_QUERY",
         "UNRELATED_FIELDS",
+        "RESULT_LIMIT_EXCEEDED",
         "unknown-private-code",
         None,
     ],
