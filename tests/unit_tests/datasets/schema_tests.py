@@ -440,7 +440,12 @@ def test_metric_put_schema_rejects_invalid_d3format(fmt: str) -> None:
         DatasetMetricsPutSchema().load(
             {"metric_name": "m", "expression": "COUNT(*)", "d3format": fmt}
         )
-    assert "d3format" in exc.value.messages
+    assert exc.value.messages == {
+        "d3format": [
+            "Invalid number format: must be a d3-format specifier or a "
+            "supported named format"
+        ]
+    }
 
 
 def test_metric_put_schema_rejects_over_max_length_d3format() -> None:

@@ -973,10 +973,11 @@ export const ON_FILTERS_REFRESH = 'ON_FILTERS_REFRESH';
 
 interface OnFiltersRefreshAction {
   type: typeof ON_FILTERS_REFRESH;
+  force: boolean;
 }
 
-export function onFiltersRefresh(): OnFiltersRefreshAction {
-  return { type: ON_FILTERS_REFRESH };
+export function onFiltersRefresh(force = true): OnFiltersRefreshAction {
+  return { type: ON_FILTERS_REFRESH, force };
 }
 
 export const ON_FILTERS_REFRESH_SUCCESS = 'ON_FILTERS_REFRESH_SUCCESS';
@@ -1025,7 +1026,7 @@ export function onRefresh(
     ).then(() => {
       dispatch(onRefreshSuccess());
       if (!skipFiltersRefresh && !isLazyLoad) {
-        dispatch(onFiltersRefresh());
+        dispatch(onFiltersRefresh(force));
       }
     });
   };

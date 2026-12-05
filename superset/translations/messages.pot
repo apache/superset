@@ -1382,6 +1382,9 @@ msgstr ""
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid "A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed."
+msgstr ""
+
 msgid "A semantic query filter is invalid. Check its operator and values, then try again."
 msgstr ""
 
@@ -1904,9 +1907,6 @@ msgid "Affected Dashboards"
 msgstr ""
 
 msgid "Affected Datasets"
-msgstr ""
-
-msgid "Affected semantic views"
 msgstr ""
 
 msgid "After"
@@ -6132,9 +6132,6 @@ msgstr ""
 msgid "Deleting this dataset is permanent. The affected charts and dashboards will remain, but they may no longer work."
 msgstr ""
 
-msgid "Deleting this semantic layer also permanently deletes any semantic views it contains. This cannot be undone. The affected views could not be listed."
-msgstr ""
-
 #, python-format
 msgid "Deletion is blocked by %s dependent assets (%s archived). Remove or repoint them before deleting."
 msgstr ""
@@ -9036,6 +9033,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid metric object: %(metric)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
 msgstr ""
 
 msgid "Invalid number format: must be a d3-format specifier or a supported named format"
@@ -14269,6 +14270,9 @@ msgstr ""
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 
+msgid "Semantic views in this layer"
+msgstr ""
+
 msgid "Send Failed Reports"
 msgstr ""
 
@@ -17531,8 +17535,20 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr ""
 
-msgid "This semantic layer has no dependent semantic views. This cannot be undone."
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
+
+#, python-format
+msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
+msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s semantic view. Delete it before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s semantic views. Delete them before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This semantic provider cannot apply the requested offset. Turn off pagination or use a supported limit and offset."
 msgstr ""
@@ -17608,12 +17624,6 @@ msgstr ""
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr ""
-
-#, python-format
-msgid "This will also permanently delete its %s semantic view. This cannot be undone."
-msgid_plural "This will also permanently delete its %s semantic views. This cannot be undone."
-msgstr[0] ""
-msgstr[1] ""
 
 msgid "This will be applied to the whole table. Arrows (↑ and ↓) will be added to main columns for increase and decrease. Basic conditional formatting can be overwritten by conditional formatting below."
 msgstr ""

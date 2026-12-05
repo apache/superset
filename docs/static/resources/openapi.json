@@ -39254,73 +39254,20 @@
           "404": {
             "$ref": "#/components/responses/404"
           },
-          "409": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "archived_count": {
-                      "description": "Archived dependents are named only to users who could restore them from Recently Archived; the others are included in inaccessible_count. The counts overlap and must not be added together.",
-                      "type": "integer"
-                    },
-                    "dependents": {
-                      "items": {
-                        "properties": {
-                          "archived": {
-                            "type": "boolean"
-                          },
-                          "id": {
-                            "type": "integer"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "enum": [
-                              "chart",
-                              "dashboard",
-                              "alert",
-                              "report"
-                            ],
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "type",
-                          "id",
-                          "name",
-                          "archived"
-                        ],
-                        "type": "object"
-                      },
-                      "maxItems": 20,
-                      "type": "array"
-                    },
-                    "inaccessible_count": {
-                      "type": "integer"
-                    },
                     "message": {
                       "type": "string"
-                    },
-                    "total": {
-                      "type": "integer"
                     }
                   },
-                  "required": [
-                    "message",
-                    "total",
-                    "dependents",
-                    "inaccessible_count",
-                    "archived_count"
-                  ],
                   "type": "object"
                 }
               }
             },
-            "description": "Semantic layer has dependent assets"
-          },
-          "422": {
-            "$ref": "#/components/responses/422"
+            "description": "The semantic layer still contains semantic views, or it could not be deleted"
           }
         },
         "security": [

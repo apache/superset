@@ -25,7 +25,7 @@ from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.orm.session import Session
 from werkzeug.test import TestResponse
 
-from superset import db
+from superset import db, security_manager
 from superset.commands.dataset.exceptions import DatasetUpdateFailedError
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
@@ -1513,3 +1513,59 @@ def test_save_check_editor_only_dataset(
         response.status_code
         == {"admin": 200, "not_editor": 403, "cannot_see": 404}[who]
     )
+
+
+def _grant_rls_read_only(mocker: MockerFixture) -> None:
+    """
+    Mock a role holding ``can_read`` on the RLS permission view registered by
+    the RLS REST API, and nothing else on RLS.
+    """
+    from superset.row_level_security.api import RLSRestApi
+
+    def can_access(permission_name: str, view_name: str) -> bool:
+        if view_name.replace(" ", "") == "RowLevelSecurity":
+            return (permission_name, view_name) == (
+                "can_read",
+                RLSRestApi.class_permission_name,
+            )
+        return True
+
+    mocker.patch.object(security_manager, "can_access", side_effect=can_access)
+
+
+def _create_dataset_with_rls_rule() -> int:
+    from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="test_rls_table", database=database)
+    rule = RowLevelSecurityFilter(
+        name="region",
+        filter_type="Regular",
+        clause="region = 'east'",
+        tables=[dataset],
+    )
+    db.session.add_all([database, dataset, rule])
+    db.session.flush()
+    return dataset.id
+
+
+def test_get_dataset_shows_rls_details_to_rls_readers(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dataset API: a user who can read RLS rules gets their full details,
+    including the clause, on the dataset detail payload.
+    """
+    _grant_rls_read_only(mocker)
+    dataset_id = _create_dataset_with_rls_rule()
+
+    response = client.get(f"/api/v1/dataset/{dataset_id}")
+
+    assert response.status_code == 200
+    rls_filters = response.json["result"]["rls_filters"]
+    assert [f["clause"] for f in rls_filters] == ["region = 'east'"]

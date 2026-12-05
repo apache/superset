@@ -100,7 +100,6 @@ from sqlalchemy.orm.exc import MultipleResultsFound
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.orm.query import Query as SqlaQuery
 from sqlalchemy.sql.elements import ColumnElement
-from sqlalchemy.sql.selectable import Alias
 from werkzeug.local import LocalProxy
 
 from superset.charts.query_mode import is_tree_query_mode
@@ -5341,80 +5340,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         )
                         .values(perm=new_view_perm)
                     )
-
-    def semantic_layer_before_delete(
-        self,
-        mapper: Mapper,
-        connection: Connection,
-        target: "SemanticLayer",
-    ) -> None:
-        """
-        Remove child view permissions before the layer row is deleted.
-
-        Views the session has not loaded are deleted by the database
-        ``ON DELETE CASCADE`` (``passive_deletes=True``), so their ORM
-        ``after_delete`` hook never runs. Read their perms through the
-        connection while the rows still exist; views the ORM deletes itself
-        are already gone by now and clean up in ``semantic_view_after_delete``.
-        """
-        from superset.semantic_layers.models import (  # pylint: disable=import-outside-toplevel
-            SemanticView,
-        )
-
-        sv_table: SQLATable = SemanticView.__table__  # pylint: disable=no-member
-        view_perms: set[str] = {
-            perm
-            for perm in connection.execute(
-                select(sv_table.c.perm)
-                .where(sv_table.c.semantic_layer_uuid == target.uuid)
-                .order_by(sv_table.c.id)
-                .with_for_update()
-            ).scalars()
-            if perm
-        }
-        if not view_perms:
-            return
-        if self._retain_shared_datasource_perm_for_isolation(connection):
-            return
-
-        # Lock child views before permission rows, matching direct view deletion.
-        # Otherwise its after_delete hook can wait on us while our cascade waits
-        # on its view row. Unloaded views have no ORM after_delete hook.
-        self._lock_datasource_perms(connection, view_perms)
-
-        from superset.connectors.sqla.models import (  # pylint: disable=import-outside-toplevel
-            SqlaTable,
-        )
-
-        dataset_table: SQLATable = SqlaTable.__table__  # pylint: disable=no-member
-        deleting_views: Alias = sv_table.alias("deleting_views")
-        owned_perms: set[str] = set(
-            connection.execute(
-                select(dataset_table.c.perm)
-                .join(
-                    deleting_views,
-                    dataset_table.c.perm == deleting_views.c.perm,
-                )
-                .where(deleting_views.c.semantic_layer_uuid == target.uuid)
-                .distinct()
-            ).scalars()
-        )
-        owned_perms.update(
-            connection.execute(
-                select(sv_table.c.perm)
-                .join(deleting_views, sv_table.c.perm == deleting_views.c.perm)
-                .where(
-                    deleting_views.c.semantic_layer_uuid == target.uuid,
-                    sv_table.c.semantic_layer_uuid != target.uuid,
-                )
-                .distinct()
-            ).scalars()
-        )
-        view_perm: str
-        for view_perm in view_perms - owned_perms:
-            self._delete_pvm_on_sqla_event(
-                mapper, connection, "datasource_access", view_perm
-            )
 
     def _datasource_perm_owned_elsewhere(
         self,
