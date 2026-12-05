@@ -38,7 +38,10 @@ from sqlalchemy.sql.expression import bindparam
 from sqlalchemy.types import String
 
 from superset import db, security_manager
-from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetNotFoundError,
+)
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -50,6 +53,7 @@ from superset.extensions import feature_flag_manager
 from superset.sql.parse import Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
+from superset.utils.class_utils import _Unset
 from superset.utils.core import (
     AdhocFilterClause,
     convert_legacy_filters_into_adhoc,
@@ -172,9 +176,9 @@ class SQLSafeDict(dict[Any, Any]):  # noqa: FURB189
 
 
 def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
-    """Correct a PostgreSQL dialect instance's ``_backslash_escapes`` default
-    in place so backslashes round-trip unchanged when the dialect is used to
-    render literals without a live connection.
+    """Correct a dialect instance's ``_backslash_escapes`` default in place so
+    backslashes round-trip unchanged when the dialect is used to render
+    literals without a live connection.
 
     A dialect built without a live connection (as ``Database.get_dialect()``
     does) defaults ``_backslash_escapes`` to ``True``, which would double
@@ -182,11 +186,19 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
     the backslash as a plain character by default
     (``standard_conforming_strings`` has been on since PostgreSQL 9.1). Left
     uncorrected, a value like ``C:\\Users`` would be rewritten to
-    ``C:\\\\Users`` and silently fail to match the original value. Other
-    dialects (for example MySQL/MariaDB, which do treat the backslash as an
-    escape character) are left untouched.
+    ``C:\\\\Users`` and silently fail to match the original value.
+
+    DuckDB is in the same boat for a different reason: duckdb-engine
+    subclasses the psycopg2 PostgreSQL dialect and inherits the class-level
+    ``_backslash_escapes = True``, but unlike PostgreSQL it has no
+    ``standard_conforming_strings`` knob, so the initialize-time probe that
+    would turn the flag off never runs. DuckDB has no escape character at
+    all, so the inherited default is simply wrong.
+
+    Other dialects (for example MySQL/MariaDB, which do treat the backslash
+    as an escape character) are left untouched.
     """
-    if dialect.name == "postgresql":
+    if dialect.name in {"postgresql", "duckdb"}:
         dialect._backslash_escapes = False
 
 
@@ -1311,6 +1323,39 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
+        except (ArithmeticError, TypeError, ValueError) as ex:
+            # Evaluating the template's own expressions can fail on the shape
+            # of the values they are given, and such a failure is the
+            # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
+            # }}`` is the documented way to coerce a filter value, and the
+            # ``None`` arrives whenever that filter is absent. It is raised as
+            # the same exception a failing macro raises, with the message
+            # format the compile step above uses, because a raw Python
+            # exception out of here is one no caller expects and every caller
+            # passes on as a 500.
+            #
+            # Only these three families are translated, because only they mean
+            # "an expression was given the wrong kind of value". A macro's own
+            # typed failure, jinja's own errors and the worker's time limit
+            # are none of them, so they keep their meaning and their status.
+            error_msg = str(ex)
+            exception_type = type(ex).__name__
+
+            message = f"Jinja2 template error ({exception_type}): {error_msg}"
+
+            logger.warning(
+                "Jinja2 template client error",
+                extra={
+                    "error_message": error_msg,
+                    "template_snippet": sql[:200] if sql else None,
+                    "template_length": len(sql) if sql else 0,
+                    "error_type": "CLIENT_TEMPLATE_ERROR",
+                    "exception_type": exception_type,
+                },
+                exc_info=False,
+            )
+
+            raise SupersetTemplateException(message) from ex
 
     def render_for_discovery(self, sql: str) -> str:
         """Render as ``process_template`` would, without running any macro.
@@ -1443,6 +1488,25 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
             return metric_macro(self.env, self._context, metric_key, dataset_id)
 
         self._context["metric"] = partial(safe_proxy, metric_with_context)
+
+        # The `get_dataset_id` macro needs the current database context to look up
+        # the dataset. Bind it through a closure so the template environment
+        # only needs to provide the dataset name and optional location qualifiers.
+        def get_dataset_id_with_context(
+            dataset_name: str,
+            schema: str | type[_Unset] | None = _Unset,
+            catalog: str | type[_Unset] | None = _Unset,
+        ) -> int:
+            return get_dataset_id_macro(
+                database=self._database,
+                dataset_name=dataset_name,
+                schema=schema,
+                catalog=catalog,
+            )
+
+        self._context["get_dataset_id"] = partial(
+            safe_proxy, get_dataset_id_with_context
+        )
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
@@ -1612,12 +1676,16 @@ def dataset_macro(
     dataset_id: int,
     include_metrics: bool = False,
     columns: list[str] | None = None,
+    alias: str | None = None,
 ) -> str:
     """
     Given a dataset ID, return the SQL that represents it.
 
     The generated SQL includes all columns (including computed) by default. Optionally
     the user can also request metrics to be included, and columns to group by.
+
+    The ``alias`` parameter allows the user to specify an explicit alias for the
+    returned subquery.
     """
     # pylint: disable=import-outside-toplevel
     from superset.daos.dataset import DatasetDAO
@@ -1638,7 +1706,13 @@ def dataset_macro(
     }
     sqla_query = dataset.get_query_str_extended(query_obj, mutate=False)
     sql = sqla_query.sql
-    return f"(\n{sql}\n) AS dataset_{dataset_id}"
+
+    if alias:
+        safe_alias = dataset.database.quote_identifier(alias)
+    else:
+        safe_alias = f"dataset_{dataset.id}"
+
+    return f"(\n{sql}\n) AS {safe_alias}"
 
 
 def get_dataset_id_from_context(metric_key: str) -> int:
@@ -1767,3 +1841,55 @@ def metric_macro(
     definition = template.render(context)
 
     return definition
+
+
+def get_dataset_id_macro(
+    database: Database,
+    dataset_name: str,
+    schema: str | type[_Unset] | None = _Unset,
+    catalog: str | type[_Unset] | None = _Unset,
+) -> int:
+    """
+    Given a dataset name and context criteria, return its internal ID.
+
+    The dataset is looked up based on its name, the current database, and optional
+    qualifiers like schema and catalog. If multiple datasets match or if no dataset
+    is found, an explicit error is raised to help disambiguate the context.
+    """
+    # pylint: disable=import-outside-toplevel
+    from sqlalchemy.orm.exc import MultipleResultsFound
+
+    from superset.daos.dataset import DatasetDAO
+
+    criteria = {
+        key: value
+        for key, value in {
+            "database_id": database.id,
+            "catalog": catalog,
+            "schema": schema,
+        }.items()
+        if value is not _Unset
+    }
+
+    def dump_criteria() -> str:
+        return ", ".join(f"{key}={value!r}" for key, value in criteria.items())
+
+    try:
+        dataset = DatasetDAO.get_table_by_catalog_schema_and_name(
+            table_name=dataset_name,
+            **criteria,
+        )
+    except MultipleResultsFound as ex:
+        raise DatasetInvalidError(
+            f"Multiple datasets named '{dataset_name}' match the"
+            f" criteria ({dump_criteria()}). Please add more qualifiers"
+            " (schema or catalog) to disambiguate."
+        ) from ex
+
+    if dataset is None:
+        raise DatasetNotFoundError(
+            f"No dataset named '{dataset_name}' matches the criteria"
+            f" ({dump_criteria()})."
+        )
+
+    return dataset.id
