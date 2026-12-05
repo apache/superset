@@ -49,7 +49,7 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
-from superset.extensions import cache_manager, feature_flag_manager
+from superset.extensions import cache_manager
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import SemanticLayersDisabledError
 from superset.semantic_layers.capabilities import supported_view_features
@@ -58,7 +58,6 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerExecutionError,
     SemanticLayerQueryRejectedError,
 )
-from superset.semantic_layers.execution import current_host_execution_context
 from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import FlaskResponse
@@ -153,12 +152,10 @@ def _column_values_cache_key(
         if discriminator is not None:
             material["semantic_result_version"] = discriminator
         # Semantic views have no database, so the per-user key below never
-        # applies to them; partition by the server principal instead, the
-        # same way the chart result cache does.
-        if feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER"):
-            context = current_host_execution_context()
-            if not context.is_guest:
-                material["semantic_user"] = context.principal_id
+        # applies to them; partition with the same rule as the chart result
+        # cache so the two caches cannot drift apart.
+        if (partition := SemanticView.user_cache_partition()) is not None:
+            material["semantic_user"] = partition
     elif isinstance(datasource, (SqlaTable, Query)) and datasource.database:
         # An engine that filters rows per user returns different values per
         # user, so the entry must be partitioned per user when per-user
