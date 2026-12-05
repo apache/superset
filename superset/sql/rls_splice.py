@@ -214,6 +214,19 @@ def _after_previous_token(tokens: list[Token], index: int) -> int:
     return tokens[index - 1].end + 1
 
 
+def _end_of_statement(sql: str, tokens: list[Token]) -> int:
+    """
+    Return the offset right after the statement's last token.
+
+    Text appended there lands before any trailing comment (which would
+    otherwise swallow it) and before a trailing ``;``.
+    """
+    for token in reversed(tokens):
+        if token.token_type != TokenType.SEMICOLON:
+            return token.end + 1
+    return len(sql)
+
+
 def apply_rls_splice(
     sql: str,
     rules: RLSRules,
@@ -399,7 +412,7 @@ def _find_where_splice(
     if kind == "boundary" and idx is not None:
         return [(_after_previous_token(tokens, idx), f" WHERE {pred_sql}")]
 
-    return [(len(sql), f" WHERE {pred_sql}")]
+    return [(_end_of_statement(sql, tokens), f" WHERE {pred_sql}")]
 
 
 def _find_join_splice(
@@ -427,7 +440,7 @@ def _find_join_splice(
     if boundary_index is not None:
         return [(_after_previous_token(tokens, boundary_index), f" ON {pred_sql}")]
 
-    return [(len(sql), f" ON {pred_sql}")]
+    return [(_end_of_statement(sql, tokens), f" ON {pred_sql}")]
 
 
 def _scan_join_clause(

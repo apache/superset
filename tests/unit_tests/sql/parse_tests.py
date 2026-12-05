@@ -6250,6 +6250,38 @@ def test_splice_format_follows_later_tree_changes() -> None:
 
 
 @pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM secret -- note",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 -- note",
+        ),
+        (
+            "SELECT * FROM secret /* note */",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 /* note */",
+        ),
+        (
+            "SELECT * FROM a JOIN secret -- note",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 -- note",
+        ),
+        (
+            "SELECT * FROM secret;",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42;",
+        ),
+    ],
+)
+def test_splice_before_trailing_comment(sql: str, expected: str) -> None:
+    """
+    A predicate appended at the end of the statement goes before a trailing
+    comment or semicolon, not after it.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+    assert "tenant_id = 42" in statement.format(comments=False)
+
+
+@pytest.mark.parametrize(
     "sql, table, expected",
     [
         (
