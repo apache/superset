@@ -37,6 +37,15 @@ assists people when migrating to a new version.
   engine requires removing it from that engine's own entry as well. Add functions
   under the child engine's entry to disallow more. An empty child entry does not
   clear the parent's list.
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
 - With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
   archives it, like a dataset: it is hidden everywhere, listed in Recently
   Archived as a "Semantic view", and can be restored by an admin or its
