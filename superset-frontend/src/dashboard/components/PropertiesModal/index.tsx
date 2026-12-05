@@ -406,19 +406,14 @@ const PropertiesModal = ({
       jsonMetadataObj.async_mode = asyncMode;
     }
     jsonMetadataObj.show_chart_timestamps = Boolean(showChartTimestamps);
-    if (customTimePresets.length > 0) {
-      jsonMetadataObj.custom_time_presets = customTimePresets;
-    } else {
-      delete jsonMetadataObj.custom_time_presets;
-    }
+    jsonMetadataObj.custom_time_presets = customTimePresets;
     const customLabelColors = jsonMetadataObj.label_colors || {};
     const updatedDashboardMetadata = {
       ...originalDashboardMetadata.current,
       label_colors: customLabelColors,
       color_scheme: updatedColorScheme,
       show_chart_timestamps: showChartTimestamps,
-      custom_time_presets:
-        customTimePresets.length > 0 ? customTimePresets : undefined,
+      custom_time_presets: customTimePresets,
     };
 
     originalDashboardMetadata.current = updatedDashboardMetadata;
@@ -623,11 +618,7 @@ const PropertiesModal = ({
     if (!jsonMetadataObj) {
       return;
     }
-    if (cleanedValues.length > 0) {
-      jsonMetadataObj.custom_time_presets = cleanedValues;
-    } else {
-      delete jsonMetadataObj.custom_time_presets;
-    }
+    jsonMetadataObj.custom_time_presets = cleanedValues;
     setJsonMetadata(jsonStringify(jsonMetadataObj));
   };
 
