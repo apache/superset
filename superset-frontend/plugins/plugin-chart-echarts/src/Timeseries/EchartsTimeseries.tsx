@@ -200,7 +200,6 @@ export default function EchartsTimeseries({
       : (DEFAULT_HIGHLIGHT_FORM_DATA.highlightOpacity ?? 1);
   const showHighlight =
     (formData.vizType === VizType.Line ||
-      formData.vizType === VizType.Bar ||
       formData.vizType === VizType.Scatter) &&
     formData.showSelectorLegend !== false &&
     (showHighlightLegend ||

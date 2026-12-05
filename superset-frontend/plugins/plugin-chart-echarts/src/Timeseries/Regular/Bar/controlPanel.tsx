@@ -39,7 +39,6 @@ import {
 } from '@superset-ui/chart-controls';
 import {
   legendSection,
-  highlightSection,
   minorTicks,
   axisTicks,
   gridlines,
@@ -426,7 +425,6 @@ const config: ControlPanelConfig = {
         [valueAxisLabels],
         ['zoomable'],
         ...legendSection,
-        ...highlightSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         ...createAxisControl('x'),
         [truncateXAxis],
