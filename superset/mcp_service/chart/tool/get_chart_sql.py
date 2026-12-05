@@ -289,14 +289,11 @@ def _sql_from_saved_query_context(
             )
             return None
         query_context.result_type = ChartDataResultType.QUERY
-        # ChartDataDatasourceSchema only requires "id", so fall back to the
-        # chart's own datasource rather than raising on a context that the
-        # schema itself considers valid.
-        datasource_json = qc_json.get("datasource") or {}
+        datasource_json = qc_json["datasource"]
         set_query_context_form_data(
             query_context,
-            datasource_json.get("id", chart.datasource_id),
-            datasource_json.get("type", chart.datasource_type),
+            datasource_json["id"],
+            datasource_json["type"],
         )
 
         command = ChartDataCommand(query_context)

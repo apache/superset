@@ -361,3 +361,39 @@ def test_failed_restore_does_not_persist_control_cleanup(
     restore_session.refresh(dashboard)
     assert dashboard.json_metadata == original
     assert dashboard.deleted_at is not None
+
+
+def test_restore_keeps_a_control_whose_semantic_view_is_archived(
+    restore_session: Session,
+) -> None:
+    """An archived view still exists, so its filter survives dashboard restore."""
+    layer: SemanticLayer = SemanticLayer(
+        uuid=uuid4(), name="Layer", type="test", configuration="{}"
+    )
+    restore_session.add(layer)
+    restore_session.flush()
+    view: SemanticView = SemanticView(
+        name="Archived view",
+        semantic_layer_uuid=layer.uuid,
+        configuration="{}",
+        deleted_at=datetime(2026, 2, 1),
+    )
+    restore_session.add(view)
+    restore_session.commit()
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": [
+            {
+                "id": "on-archived-view",
+                "targets": [{"datasetId": view.id, "datasourceType": "semantic_view"}],
+            }
+        ]
+    }
+    dashboard: Dashboard = archived_dashboard(restore_session, metadata)
+    command: RestoreDashboardCommand = RestoreDashboardCommand(str(dashboard.uuid))
+    with patch("superset.commands.restore.security_manager.raise_for_editorship"):
+        command.run()
+    restore_session.refresh(dashboard)
+
+    assert dashboard.deleted_at is None
+    assert json.loads(dashboard.json_metadata) == metadata
+    assert command.warnings == []
