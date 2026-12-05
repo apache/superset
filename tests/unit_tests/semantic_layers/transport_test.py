@@ -747,8 +747,18 @@ def _dripping_server(
         server.server_close()
 
 
+# Tests that exercise the deadline pass their own short ``seconds``. Every other
+# call only needs a budget that outlasts a TLS handshake on a loaded CI runner,
+# so the outcome under test (byte cap, status, encoding) is the one that trips.
+_LOAD_SAFE_SECONDS: float = 30.0
+
+
 def _body(
-    url: str, *, seconds: float = 2.0, max_bytes: int = 4096, **kwargs: Any
+    url: str,
+    *,
+    seconds: float = _LOAD_SAFE_SECONDS,
+    max_bytes: int = 4096,
+    **kwargs: Any,
 ) -> bytes:
     return provider_body(
         "MetricFlow",
