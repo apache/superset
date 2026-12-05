@@ -19,7 +19,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled, css } from '@apache-superset/core/theme';
-import { Comparator } from '@superset-ui/chart-controls';
 import { Icons } from '@superset-ui/core/components/Icons';
 import ControlHeader from 'src/explore/components/ControlHeader';
 import { FormattingPopover } from './FormattingPopover';
@@ -27,6 +26,7 @@ import {
   ConditionalFormattingConfig,
   ConditionalFormattingControlProps,
 } from './types';
+import { createLabel, pruneInvalidConditions } from './utils';
 import {
   AddControlLabel,
   CaretContainer,
@@ -102,15 +102,12 @@ const ConditionalFormattingControl = ({
 
   useEffect(() => {
     if (removeIrrelevantConditions) {
-      // remove formatter when corresponding column is removed from controls
-      const newFormattingConfigs = conditionalFormattingConfigs.filter(config =>
-        columnOptions.some((option: any) => option?.value === config?.column),
+      const pruned = pruneInvalidConditions(
+        conditionalFormattingConfigs,
+        columnOptions,
       );
-      if (
-        newFormattingConfigs.length !== conditionalFormattingConfigs.length &&
-        removeIrrelevantConditions
-      ) {
-        setConditionalFormattingConfigs(newFormattingConfigs);
+      if (pruned !== conditionalFormattingConfigs) {
+        setConditionalFormattingConfigs(pruned);
       }
     }
   }, [conditionalFormattingConfigs, columnOptions, removeIrrelevantConditions]);
@@ -129,35 +126,6 @@ const ConditionalFormattingControl = ({
     const newConfigs = [...conditionalFormattingConfigs];
     newConfigs.splice(index, 1, newConfig);
     setConditionalFormattingConfigs(newConfigs);
-  };
-
-  const createLabel = ({
-    column,
-    operator,
-    targetValue,
-    targetValueLeft,
-    targetValueRight,
-  }: ConditionalFormattingConfig) => {
-    const columnName = (column && verboseMap?.[column]) ?? column;
-    switch (operator) {
-      case Comparator.None:
-        return `${columnName}`;
-      case Comparator.Between:
-        return `${targetValueLeft} ${Comparator.LessThan} ${columnName} ${Comparator.LessThan} ${targetValueRight}`;
-      case Comparator.BetweenOrEqual:
-        return `${targetValueLeft} ${Comparator.LessOrEqual} ${columnName} ${Comparator.LessOrEqual} ${targetValueRight}`;
-      case Comparator.BetweenOrLeftEqual:
-        return `${targetValueLeft} ${Comparator.LessOrEqual} ${columnName} ${Comparator.LessThan} ${targetValueRight}`;
-      case Comparator.BetweenOrRightEqual:
-        return `${targetValueLeft} ${Comparator.LessThan} ${columnName} ${Comparator.LessOrEqual} ${targetValueRight}`;
-      case Comparator.IsTrue:
-      case Comparator.IsFalse:
-      case Comparator.IsNull:
-      case Comparator.IsNotNull:
-        return `${columnName} ${operator}`;
-      default:
-        return `${columnName} ${operator} ${targetValue}`;
-    }
   };
 
   return (
@@ -184,7 +152,7 @@ const ConditionalFormattingControl = ({
               allowAdditionalCondition={allowAdditionalCondition}
             >
               <OptionControlContainer withCaret>
-                <Label>{createLabel(config)}</Label>
+                <Label>{createLabel(config, verboseMap)}</Label>
                 <CaretContainer>
                   <Icons.RightOutlined iconSize="m" />
                 </CaretContainer>
