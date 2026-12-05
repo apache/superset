@@ -28,8 +28,11 @@ def test_epoch_to_dttm() -> None:
 
     assert (
         IBMiEngineSpec.epoch_to_dttm().format(col="epoch_dttm")
-        == "(DAYS(epoch_dttm) - DAYS('1970-01-01')) * 86400"
-        " + MIDNIGHT_SECONDS(epoch_dttm)"
+        == "(TIMESTAMP('1970-01-01', '00:00:00') + epoch_dttm SECONDS)"
+    )
+    assert (
+        IBMiEngineSpec.epoch_ms_to_dttm().format(col="epoch_dttm")
+        == "(TIMESTAMP('1970-01-01', '00:00:00') + (epoch_dttm/1000) SECONDS)"
     )
 
 
