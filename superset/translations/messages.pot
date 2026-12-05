@@ -2246,6 +2246,10 @@ msgstr ""
 msgid "An error occurred while importing %s: %s"
 msgstr ""
 
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
+
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
 msgstr ""
 
@@ -3110,10 +3114,19 @@ msgstr ""
 msgid "CSS template not found."
 msgstr ""
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr ""
 
 msgid "CSS templates could not be deleted."
+msgstr ""
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
 msgstr ""
 
 msgid "CSV Export"
@@ -8421,6 +8434,9 @@ msgstr ""
 msgid "Import %s"
 msgstr ""
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr ""
 
@@ -8459,6 +8475,12 @@ msgstr ""
 
 msgid "Imported"
 msgstr ""
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "In"
 msgstr ""
@@ -13648,6 +13670,9 @@ msgstr ""
 msgid "Select file"
 msgstr ""
 
+msgid "Select files"
+msgstr ""
+
 msgid "Select filter"
 msgstr ""
 
@@ -16557,6 +16582,12 @@ msgstr ""
 msgid "There was an issue exporting the selected queries"
 msgstr ""
 
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
+
 msgid "There was an issue exporting the selected themes"
 msgstr ""
 
@@ -19207,6 +19238,9 @@ msgid "You don't have permission to export data"
 msgstr ""
 
 msgid "You don't have permission to export images"
+msgstr ""
+
+msgid "You don't have permission to import CSS templates."
 msgstr ""
 
 msgid "You don't have permission to modify the value."
