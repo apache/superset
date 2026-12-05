@@ -129,7 +129,7 @@ from superset.databases.schemas import (
     ValidateSQLRequest,
     ValidateSQLResponse,
 )
-from superset.databases.utils import get_table_metadata
+from superset.databases.utils import get_table_metadata, make_url_safe
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.databricks import DatabricksNativeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -168,6 +168,27 @@ from superset.views.error_handling import handle_api_exception, json_error_respo
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
+
+
+def _reflection_errors(database: Any) -> tuple[type[Exception], ...]:
+    """
+    Exception types a customer database can raise during table reflection.
+
+    Besides ``SQLAlchemyError`` this includes the driver's PEP 249 ``Error``
+    base class, since some drivers raise it directly from dialect-internal
+    reflection calls without SQLAlchemy wrapping it.
+    """
+    errors: tuple[type[Exception], ...] = (SQLAlchemyError,)
+    try:
+        dialect_cls = make_url_safe(database.sqlalchemy_uri_decrypted).get_dialect()
+        dbapi = dialect_cls.import_dbapi()
+        driver_error = getattr(dbapi, "Error", None)
+        if isinstance(driver_error, type) and issubclass(driver_error, Exception):
+            errors += (driver_error,)
+    except Exception:  # pylint: disable=broad-except
+        logger.debug("Could not resolve DB-API Error for database", exc_info=True)
+    return errors
+
 
 MAX_RELATED_DATASETS = 10
 
@@ -1069,11 +1090,15 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         self.incr_stats("init", self.table_metadata_deprecated.__name__)
         try:
             table_info = get_table_metadata(database, Table(table_name, schema_name))
-        except SQLAlchemyError as ex:
-            self.incr_stats("error", self.table_metadata_deprecated.__name__)
-            return self.response_422(error_msg_from_exception(ex))
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except _reflection_errors(database) as ex:
+            # Some DB-API drivers (e.g. pyathena) raise their own exception
+            # classes directly out of dialect-internal reflection calls
+            # instead of SQLAlchemyError; _reflection_errors includes the
+            # driver's DB-API ``Error`` base class so those are covered too.
+            self.incr_stats("error", self.table_metadata_deprecated.__name__)
+            return self.response_422(error_msg_from_exception(ex))
 
         self.incr_stats("success", self.table_metadata_deprecated.__name__)
         return self.response(200, **table_info)
@@ -1237,7 +1262,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             payload = database.db_engine_spec.get_table_metadata(
                 database, table, partition
             )
-        except SQLAlchemyError as ex:
+        except _reflection_errors(database) as ex:
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
             # declared dialect. A customer database that only partially
@@ -1247,6 +1272,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             # database's limitation, not a Superset bug: answer with a
             # typed 422 and a warning instead of an unhandled 500 + ERROR,
             # matching the sibling table_metadata_deprecated endpoint above.
+            # Includes the driver's DB-API ``Error`` (not just SQLAlchemyError)
+            # because some drivers (e.g. pyathena) raise their own exception
+            # classes directly out of dialect-internal reflection calls.
             logger.warning(
                 "table_metadata: reflection failed for database=%s table=%s",
                 pk,
