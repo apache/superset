@@ -336,6 +336,26 @@ def test_rename_renames_the_widget_a_placement_holds() -> None:
         )
 
 
+def test_rename_refuses_a_widget_its_commit_would_refuse() -> None:
+    """A rename saves the widget whole, so its type must still accept it."""
+    doc = build(add("chart-1"))
+
+    class Newer(FakeResolver):
+        def widgets(self, widget_ids: Any) -> dict[str, StoredWidget]:
+            return {
+                widget_id: dataclasses.replace(stored, schema_version=2)
+                for widget_id, stored in super().widgets(widget_ids).items()
+            }
+
+    with pytest.raises(OperationError, match="operation 0: .*supports up to 1"):
+        apply(doc, {"op": "rename", "id": "n0", "name": "Revenue"}, resolver=Newer())
+    doc["nodes"]["n0"]["widgetId"] = "gone-1"
+    with pytest.raises(
+        OperationError, match="operation 0: 'n0' does not hold a registered widget"
+    ):
+        apply(doc, {"op": "rename", "id": "n0", "name": "Revenue"})
+
+
 def test_props_written_at_an_older_version_are_migrated() -> None:
     widget_types = canvas_widget_types()
     chart = widget_types["chart"]

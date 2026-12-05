@@ -842,7 +842,7 @@ pycparser==2.22
     # via
     #   -c requirements/base-constraint.txt
     #   cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -854,7 +854,7 @@ pydantic==2.14.3
     #   microsoft-teams-api
     #   openapi-pydantic
     #   pydantic-settings
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via
     #   -c requirements/base-constraint.txt
     #   pydantic
@@ -1066,7 +1066,7 @@ ruff==0.9.7
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
-semver==3.0.4
+semver==3.2.0
     # via apache-superset-extensions-cli
 setuptools==84.0.0
     # via

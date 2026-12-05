@@ -47,6 +47,7 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticDeleteDependentsError,
     SemanticLayerCreateFailedError,
     SemanticLayerDeleteFailedError,
+    SemanticLayerDeleteViewsExistFailedError,
     SemanticLayerForbiddenError,
     SemanticLayerInvalidError,
     SemanticLayerNotFoundError,
@@ -1289,50 +1290,17 @@ class SemanticLayerRestApi(BaseSupersetApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
-            409:
-              description: Semantic layer has dependent assets
+            422:
+              description: >-
+                The semantic layer still contains semantic views, or it could
+                not be deleted
               content:
                 application/json:
                   schema:
                     type: object
-                    required:
-                      - message
-                      - total
-                      - dependents
-                      - inaccessible_count
-                      - archived_count
                     properties:
                       message:
                         type: string
-                      total:
-                        type: integer
-                      dependents:
-                        type: array
-                        maxItems: 20
-                        items:
-                          type: object
-                          required: [type, id, name, archived]
-                          properties:
-                            type:
-                              type: string
-                              enum: [chart, dashboard, alert, report]
-                            id:
-                              type: integer
-                            name:
-                              type: string
-                            archived:
-                              type: boolean
-                      inaccessible_count:
-                        type: integer
-                      archived_count:
-                        type: integer
-                        description: >-
-                          Archived dependents are named only to users who could
-                          restore them from Recently Archived; the others are
-                          included in inaccessible_count. The counts overlap and
-                          must not be added together.
-            422:
-              $ref: '#/components/responses/422'
         """
         try:
             DeleteSemanticLayerCommand(uuid).run()
@@ -1341,15 +1309,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
             return self.response_404()
         except SemanticLayerForbiddenError as ex:
             return self.response(403, message=str(ex))
-        except SemanticDeleteDependentsError as ex:
-            return self.response(
-                409,
-                message=str(ex),
-                total=ex.total,
-                dependents=ex.dependents,
-                inaccessible_count=ex.inaccessible_count,
-                archived_count=ex.archived_count,
-            )
+        except SemanticLayerDeleteViewsExistFailedError as ex:
+            return self.response_422(message=str(ex))
         except SemanticLayerDeleteFailedError as ex:
             logger.error(
                 "Error deleting semantic layer: %s",
