@@ -21,6 +21,7 @@ import base64
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -1096,13 +1097,22 @@ def test_execute_sql_task_success(
     mock_query.database = mock_database
     mock_query.status = QueryStatusEnum.PENDING
 
+    started_at = datetime(2026, 1, 1)
+    clock = mocker.patch("superset.utils.dates.naive_utcnow", return_value=started_at)
+
+    def execute_with_elapsed_time(
+        **_kwargs: object,
+    ) -> list[tuple[str, MagicMock, float, int]]:
+        """Advance the clock while returning a statement result."""
+        clock.return_value = started_at + timedelta(milliseconds=25)
+        return [("SELECT * FROM users", mock_result_set, 10.5, 2)]
+
     mocker.patch(
         "superset.sql.execution.celery_task._get_query", return_value=mock_query
     )
-    # execute_sql_with_cursor returns (exec_sql, result_set, time, rowcount)
     mocker.patch(
         "superset.sql.execution.celery_task.execute_sql_with_cursor",
-        return_value=[("SELECT * FROM users", mock_result_set, 10.5, 2)],
+        side_effect=execute_with_elapsed_time,
     )
     mocker.patch("superset.sql.execution.celery_task.results_backend", None)
     mocker.patch("superset.results_backend_use_msgpack", False)
@@ -1118,6 +1128,8 @@ def test_execute_sql_task_success(
     assert result is not None  # Success returns payload
     assert result["status"] == QueryStatusEnum.SUCCESS
     assert mock_query.status == QueryStatusEnum.SUCCESS
+    assert result["statements"][0]["execution_time_ms"] == 10.5
+    assert result["total_execution_time_ms"] == 25.0
 
 
 def test_execute_sql_task_with_start_time(
