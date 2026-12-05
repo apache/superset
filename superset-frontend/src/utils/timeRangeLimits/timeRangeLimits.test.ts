@@ -63,6 +63,7 @@ import {
   RuleValue,
   ruleShapeErrors,
   stricterThan,
+  tableDatasetId,
   zeroWindowError,
 } from '.';
 
@@ -131,6 +132,15 @@ beforeAll(() => {
 
 afterAll(() => {
   jest.useRealTimers();
+});
+
+test('tableDatasetId reads only a table datasource key', () => {
+  expect(tableDatasetId('5__table')).toBe(5);
+  expect(tableDatasetId('5__query')).toBeNull();
+  expect(tableDatasetId('5__semantic_view')).toBeNull();
+  expect(tableDatasetId('')).toBeNull();
+  expect(tableDatasetId(undefined)).toBeNull();
+  expect(tableDatasetId('x__table')).toBeNull();
 });
 
 test('"Last 3 months" passes policy A', () => {

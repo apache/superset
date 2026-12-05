@@ -40,6 +40,7 @@ import {
   hasLimits,
   judgeChartRanges,
   RULE_NAMES,
+  tableDatasetId,
   type ChartRangeFailure,
   type ChartRangesCall,
   type ChartRangesEntry,
@@ -327,13 +328,13 @@ function hasNoRule(
   payload: DashboardLimitsPayload,
   formData: ChartFormData,
 ): boolean {
-  const [datasetId, type] = String(formData.datasource ?? '').split('__');
-  if (!/^\d+$/.test(datasetId) || type !== 'table') {
+  const datasetId = tableDatasetId(formData.datasource);
+  if (datasetId === null) {
     return false;
   }
   if (
     (payload.datasets ?? []).some(
-      dataset => dataset.id === Number(datasetId) && dataset.error,
+      dataset => dataset.id === datasetId && dataset.error,
     )
   ) {
     return false;
@@ -342,7 +343,7 @@ function hasNoRule(
     dashboardLimitLevels({
       ...payload,
       datasets: (payload.datasets ?? []).filter(
-        dataset => dataset.id === Number(datasetId),
+        dataset => dataset.id === datasetId,
       ),
     }),
   );

@@ -28,6 +28,7 @@ import {
   type DashboardLimitsPayload,
   hasLimits,
   LIMIT_REQUEST_OPTIONS,
+  tableDatasetId,
 } from 'src/utils/timeRangeLimits';
 import reportRenderedChartIds, {
   layoutChartIds,
@@ -58,9 +59,7 @@ type Loaded =
 
 const OFF: ReportFilterLimits = { status: 'off' };
 const UNAVAILABLE: ReportFilterLimits = { status: 'unavailable' };
-// A chart's dataset, as the dashboard's `hasNoRule` reads it: only a table
-// has a dataset policy.
-const DATASOURCE = /^(\d+)__(\w+)$/;
+const DATASOURCE = /^\d+__\w+$/;
 
 class IncompleteResponse extends Error {}
 
@@ -150,13 +149,12 @@ function renderedDatasets(
     tabsEnabled,
   )) {
     const datasource = layout.charts.get(chartId)?.form_data?.datasource;
-    const match =
-      typeof datasource === 'string' ? DATASOURCE.exec(datasource) : null;
-    if (!match) {
+    if (typeof datasource !== 'string' || !DATASOURCE.test(datasource)) {
       return null;
     }
-    if (match[2] === 'table') {
-      datasetIds.add(Number(match[1]));
+    const datasetId = tableDatasetId(datasource);
+    if (datasetId !== null) {
+      datasetIds.add(datasetId);
     }
   }
   return datasetIds;

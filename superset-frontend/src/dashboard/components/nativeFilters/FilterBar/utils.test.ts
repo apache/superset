@@ -1111,6 +1111,19 @@ test('the filter picker gets the global limits, the datasets of its charts and t
   });
 });
 
+test('the filter picker skips the dataset policy of a chart that is not on that dataset table', () => {
+  const state = limitsState({
+    charts: {
+      1: { form_data: { datasource: '7__query' } },
+      2: { form_data: { datasource: '8__semantic_view' } },
+    },
+  });
+  expect(selectFilterTimeRangeLimits(state, [1, 2, 3])?.levels).toEqual([
+    { source: 'global', policy: UNSET },
+    { source: 'dashboard', policy: SPAN_90 },
+  ]);
+});
+
 test('a reload of the same limits keeps the last loaded ones for the filter picker', () => {
   expect(
     selectFilterTimeRangeLimits(

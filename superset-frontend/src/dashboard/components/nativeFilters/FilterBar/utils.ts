@@ -43,6 +43,7 @@ import {
   dashboardFilterLimits,
   describeFailure,
   describeLimit,
+  tableDatasetId,
   type ChartRangeFailure,
   type LimitCheck,
   type LimitFailure,
@@ -334,11 +335,22 @@ export const selectOptionQueryHeld = (state: RootState) => {
 export const useOptionQueryHeld = () =>
   useSelector<RootState, boolean>(selectOptionQueryHeld);
 
-const datasetIdOfChart = (state: RootState, chartId: number) => {
-  const datasource = state.charts[chartId]?.form_data?.datasource;
-  const id = Number(String(datasource ?? '').split('__')[0]);
-  return Number.isNaN(id) ? null : id;
-};
+/**
+ * The datasets of the tables behind `chartIds`, the datasets that judge a
+ * Time Range filter with that scope; `null` (every dataset) when the scope
+ * isn't known.
+ */
+export const scopeDatasetIds = (
+  charts: RootState['charts'],
+  chartIds: number[] | undefined,
+): Set<number | null> | null =>
+  chartIds
+    ? new Set(
+        chartIds.map(chartId =>
+          tableDatasetId(charts[chartId]?.form_data?.datasource),
+        ),
+      )
+    : null;
 
 /**
  * The limits a Time Range filter's picker checks against: the global policy,
@@ -359,10 +371,11 @@ export const selectFilterTimeRangeLimits = (
   if ((mode !== 'on' && !reloading) || !payload) {
     return undefined;
   }
-  const datasetIds = chartsInScope
-    ? new Set(chartsInScope.map(chartId => datasetIdOfChart(state, chartId)))
-    : null;
-  return dashboardFilterLimits(payload, dashboardId ?? undefined, datasetIds);
+  return dashboardFilterLimits(
+    payload,
+    dashboardId ?? undefined,
+    scopeDatasetIds(state.charts, chartsInScope),
+  );
 };
 
 export const useFilterTimeRangeLimits = (

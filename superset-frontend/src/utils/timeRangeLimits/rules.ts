@@ -723,6 +723,16 @@ export function dashboardLimitLevels(payload: {
 }
 
 /**
+ * The dataset id of a `<id>__table` datasource key, `null` for any other
+ * datasource: only a table has a dataset policy.
+ */
+export function tableDatasetId(datasource: unknown): number | null {
+  const match =
+    typeof datasource === 'string' ? /^(\d+)__table$/.exec(datasource) : null;
+  return match ? Number(match[1]) : null;
+}
+
+/**
  * The limits a dashboard Time Range filter's picker checks against: the
  * levels of `GET /api/v1/dashboard/{id}/time_range_limits/` with only the
  * datasets in `datasetIds`, or every dataset when it is `null`.
