@@ -22,10 +22,8 @@ import { HistogramTransformedProps } from './types';
 import Echart from '../components/Echart';
 import { EventHandlers } from '../types';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
-import {
-  getHistogramCrossFilterDataMask,
-  getSelectedHistogramKeys,
-} from './crossFilter';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import { getHistogramCrossFilterDataMask } from './crossFilter';
 
 const noop = () => {};
 
@@ -62,7 +60,9 @@ export default function Histogram(props: HistogramTransformedProps) {
   );
 
   const crossFilterHandlers: EventHandlers = useMemo(() => {
-    const selectedKeys = getSelectedHistogramKeys(filterState?.selectedValues);
+    const selectedKeys = getSelectedCrossFilterKeys(
+      filterState?.selectedValues,
+    );
     const maskFor = (event: HistogramBarEvent) => {
       const { seriesIndex, dataIndex } = event;
       if (seriesIndex == null || dataIndex == null) {
