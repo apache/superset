@@ -25,13 +25,31 @@ import {
   getMetricLabel,
   extractTimegrain,
   QueryFormData,
+  QueryFormMetric,
   getValueFormatter,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
-import { BigNumberTotalChartProps, BigNumberVizProps } from '../types';
-import { PROPORTION } from '../constants';
+import {
+  BigNumberTotalChartProps,
+  BigNumberVizProps,
+  SecondaryMetricDisplay,
+} from '../types';
+import { COMPLIANCE_RATIO_COLUMN, PROPORTION } from '../constants';
 import { getDateFormatter, getOriginalLabel, parseMetricValue } from '../utils';
 import { Refs } from '../../types';
+
+function parseDisplayValue(rawValue: number | string | null | undefined) {
+  const parsedValue = rawValue == null ? null : parseMetricValue(rawValue);
+  return parsedValue === null &&
+    typeof rawValue === 'string' &&
+    rawValue.trim() !== ''
+    ? rawValue
+    : parsedValue;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 export default function transformProps(
   chartProps: BigNumberTotalChartProps,
@@ -54,6 +72,8 @@ export default function transformProps(
     metricNameFontSize,
     headerFontSize,
     metric = 'value',
+    secondaryMetric,
+    secondaryMetricSeparator,
     subtitle,
     subtitleFontSize,
     forceTimestampFormatting,
@@ -68,6 +88,7 @@ export default function transformProps(
   const refs: Refs = {};
   const {
     data = [],
+    colnames = [],
     coltypes = [],
     detected_currency: detectedCurrency,
   } = queriesData[0] || {};
@@ -85,59 +106,119 @@ export default function transformProps(
     ? (subtitleFontSize ?? PROPORTION.SUBHEADER)
     : (subheaderFontSize ?? subtitleFontSize ?? PROPORTION.SUBHEADER);
   const rawValue = data.length === 0 ? null : data[0][metricName];
-  const parsedValue = rawValue == null ? null : parseMetricValue(rawValue);
+  const bigNumber = parseDisplayValue(rawValue);
 
-  const bigNumber =
-    parsedValue === null &&
-    typeof rawValue === 'string' &&
-    rawValue.trim() !== ''
-      ? rawValue
-      : parsedValue;
+  const isNonNumericColumn = (colType?: GenericDataType) =>
+    colType === GenericDataType.Temporal ||
+    colType === GenericDataType.String ||
+    Boolean(forceTimestampFormatting);
 
-  let metricEntry: Metric | undefined;
-  if (chartProps.datasource?.metrics) {
-    metricEntry = chartProps.datasource.metrics.find(
-      metricItem => metricItem.metric_name === metric,
+  const resolveMetricFormatter = (
+    targetMetric: QueryFormMetric,
+    colType?: GenericDataType,
+  ) => {
+    const metricEntry: Metric | undefined =
+      chartProps.datasource?.metrics?.find(
+        metricItem => metricItem.metric_name === targetMetric,
+      );
+    const formatTime = getDateFormatter(
+      timeFormat,
+      granularity,
+      metricEntry?.d3format,
     );
-  }
-
-  const formatTime = getDateFormatter(
-    timeFormat,
-    granularity,
-    metricEntry?.d3format,
-  );
-
-  const numberFormatter = getValueFormatter(
-    metric,
-    currencyFormats,
-    columnFormats,
-    metricEntry?.d3format || yAxisFormat,
-    currencyFormat,
-    undefined,
-    data,
-    currencyCodeColumn,
-    detectedCurrency,
-  );
-
-  const headerFormatter =
-    coltypes[0] === GenericDataType.Temporal ||
-    coltypes[0] === GenericDataType.String ||
-    forceTimestampFormatting
+    const numberFormatter = getValueFormatter(
+      targetMetric,
+      currencyFormats,
+      columnFormats,
+      metricEntry?.d3format || yAxisFormat,
+      currencyFormat,
+      undefined,
+      data,
+      currencyCodeColumn,
+      detectedCurrency,
+    );
+    const formatter = isNonNumericColumn(colType)
       ? formatTime
       : numberFormatter;
+
+    return { formatter, formatTime };
+  };
+
+  const primaryColIndex = colnames.indexOf(metricName);
+  const primaryColType =
+    primaryColIndex >= 0 ? coltypes[primaryColIndex] : coltypes[0];
+  const { formatter: headerFormatter, formatTime } = resolveMetricFormatter(
+    metric,
+    primaryColType,
+  );
+
+  const primaryNumericValue = isNonNumericColumn(primaryColType)
+    ? null
+    : toFiniteNumber(bigNumber);
+  const colorThresholdValues: Record<string, number | null> = {
+    [metricName]: primaryNumericValue,
+  };
+
+  let secondaryMetricDisplay: SecondaryMetricDisplay | undefined;
+  let complianceRatio: number | null = null;
+  if (secondaryMetric != null && secondaryMetric !== '') {
+    const secondaryMetricName = getMetricLabel(secondaryMetric);
+    const secondaryRawValue =
+      data.length === 0 ? null : data[0][secondaryMetricName];
+    const secondaryBigNumber = parseDisplayValue(secondaryRawValue);
+    const secondaryColIndex = colnames.indexOf(secondaryMetricName);
+    const secondaryColType =
+      secondaryColIndex >= 0 ? coltypes[secondaryColIndex] : coltypes[1];
+    // Keep secondary formatting independent of primary column type so a
+    // temporal or string primary never forces date formatting on a numeric secondary.
+    const { formatter: secondaryFormatter } = resolveMetricFormatter(
+      secondaryMetric,
+      secondaryColType,
+    );
+    const secondaryLabel = getOriginalLabel(
+      secondaryMetric,
+      metrics,
+      chartProps.datasource?.verboseMap,
+    );
+    secondaryMetricDisplay = {
+      value: secondaryBigNumber,
+      formatter: secondaryFormatter,
+      label: secondaryLabel,
+      separator: secondaryMetricSeparator ?? '/',
+    };
+    const secondaryNumericValue = isNonNumericColumn(secondaryColType)
+      ? null
+      : toFiniteNumber(secondaryBigNumber);
+    complianceRatio =
+      primaryNumericValue !== null &&
+      secondaryNumericValue !== null &&
+      secondaryNumericValue !== 0
+        ? (primaryNumericValue / secondaryNumericValue) * 100
+        : null;
+    colorThresholdValues[secondaryMetricName] = secondaryNumericValue;
+    colorThresholdValues[COMPLIANCE_RATIO_COLUMN] = complianceRatio;
+  }
 
   const { onContextMenu } = hooks;
 
   const defaultColorFormatters = [] as ColorFormatters;
+  const formatterData =
+    secondaryMetricDisplay && data.length > 0
+      ? [
+          { ...data[0], [COMPLIANCE_RATIO_COLUMN]: complianceRatio },
+          ...data.slice(1),
+        ]
+      : data;
 
   const colorThresholdFormatters =
-    getColorFormatters(conditionalFormatting, data, theme, false) ??
+    getColorFormatters(conditionalFormatting, formatterData, theme, false) ??
     defaultColorFormatters;
   return {
     width,
     height,
     bigNumber,
     headerFormatter,
+    formatTime,
     headerFontSize,
     subheaderFontSize,
     subtitleFontSize: formattedSubtitleFontSize,
@@ -145,9 +226,13 @@ export default function transformProps(
     onContextMenu,
     refs,
     colorThresholdFormatters,
+    colorThresholdValues,
     metricName: originalLabel,
     showMetricName,
     metricNameFontSize,
     headerAlignment,
+    ...(secondaryMetricDisplay
+      ? { secondaryMetric: secondaryMetricDisplay }
+      : {}),
   };
 }
