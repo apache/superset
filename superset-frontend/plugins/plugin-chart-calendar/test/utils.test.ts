@@ -119,33 +119,42 @@ test.each([
   ['Pacific/Auckland'],
   ['Australia/Lord_Howe'],
   ['Pacific/Apia'],
+  ['America/Santiago'],
+  ['America/Asuncion'],
+  ['America/Havana'],
+  ['Atlantic/Azores'],
+  ['Africa/Cairo'],
+  ['Asia/Tehran'],
+  ['America/New_York'],
+  ['Europe/Berlin'],
+  ['Asia/Tokyo'],
 ])(
-  'convertUTCTimestampToLocal lands on local midnight of the UTC date in %s, including DST-start days',
+  'convertUTCTimestampToLocal keeps every UTC midnight on the same local date in %s',
   timeZone => {
     const failures = withTimeZone(timeZone, () => {
       const bad: string[] = [];
       for (
         let utc = Date.UTC(2020, 0, 1);
-        utc <= Date.UTC(2025, 11, 31);
+        utc <= Date.UTC(2026, 11, 31);
         utc += DAY_MS
       ) {
         const utcDate = new Date(utc);
         const year = utcDate.getUTCFullYear();
         const month = utcDate.getUTCMonth();
         const day = utcDate.getUTCDate();
-        // A zone whose DST transition skips local midnight has no 00:00 that day.
+        const local = new Date(convertUTCTimestampToLocal(utc));
+        let ok =
+          local.getFullYear() === year &&
+          local.getMonth() === month &&
+          local.getDate() === day;
+        // Where local midnight exists the anchor must be exactly it; a DST
+        // transition that skips midnight resolves forward into the same day.
         const midnight = new Date(year, month, day);
         if (midnight.getDate() === day && midnight.getHours() === 0) {
-          const local = new Date(convertUTCTimestampToLocal(utc));
-          if (
-            local.getFullYear() !== year ||
-            local.getMonth() !== month ||
-            local.getDate() !== day ||
-            local.getHours() !== 0 ||
-            local.getMinutes() !== 0
-          ) {
-            bad.push(`${utcDate.toISOString()} -> ${local.toString()}`);
-          }
+          ok = ok && local.getHours() === 0 && local.getMinutes() === 0;
+        }
+        if (!ok) {
+          bad.push(`${utcDate.toISOString()} -> ${local.toString()}`);
         }
       }
       return bad;
@@ -170,5 +179,24 @@ test('convertUTCTimestampToLocal anchors a DST-start day to local midnight', () 
       2020, 3, 5,
     ]);
     expect([apr5.getHours(), apr5.getMinutes()]).toEqual([0, 0]);
+  });
+});
+
+test('withTimeZone throws for an unknown zone and restores the previous one', () => {
+  const before = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  expect(() => withTimeZone('Australia/Sydny', () => 1)).toThrow(
+    'did not take effect',
+  );
+  expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(before);
+  expect(withTimeZone('Asia/Tokyo', () => new Date(0).getHours())).toBe(9);
+});
+
+test('convertUTCTimestampToLocal resolves a skipped local midnight forward within the same day', () => {
+  withTimeZone('America/Santiago', () => {
+    // Clocks jump from 23:59 on Sep 7 to 01:00 on Sep 8, so 00:00 does not exist.
+    const sep8 = new Date(convertUTCTimestampToLocal(Date.UTC(2024, 8, 8)));
+    expect([sep8.getFullYear(), sep8.getMonth(), sep8.getDate()]).toEqual([
+      2024, 8, 8,
+    ]);
   });
 });
