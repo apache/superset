@@ -50,6 +50,7 @@ from superset.mcp_service.dashboard.schemas import (
 )
 from superset.mcp_service.dashboard.tool.governance_utils import (
     managed_dashboard_refusal,
+    save_error_reason,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
 from superset.mcp_service.utils.url_utils import get_superset_base_url
@@ -490,5 +491,5 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
             dashboard=None,
             dashboard_url=None,
             position=None,
-            error=f"Failed to add chart to dashboard: {str(e)}",
+            error=f"Failed to add chart to dashboard: {save_error_reason(e)}",
         )

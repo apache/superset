@@ -4564,7 +4564,7 @@
             "type": "boolean"
           },
           "json_metadata": {
-            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters.",
+            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters. When AUTO_REFRESH_POLICY is enabled, the optional `auto_refresh_policy` key holds the dashboard's auto-refresh policy: `auto_refresh_allowed` (boolean, default true), `minimum_refresh_interval` and `maximum_refresh_interval` (each null or a positive whole number of seconds; the value must be one of the standard refresh intervals, no other upper limit). With a policy, `refresh_frequency` must be 0 or a whole number of seconds that is a standard interval within the bounds, and 0 when auto-refresh isn't allowed. On create, a missing or null `auto_refresh_policy` means no policy. An update that omits `auto_refresh_policy` keeps the stored policy, and so does a copy unless `replace_metadata` is true; send null to remove it. Bounds left out of a sent `auto_refresh_policy` keep their stored values; send null to clear one. A copy is a new dashboard: its policy and refresh frequency must fit the administrator's current interval list and minimum.",
             "type": "string"
           },
           "replace_metadata": {
@@ -4905,7 +4905,7 @@
             "type": "boolean"
           },
           "json_metadata": {
-            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters.",
+            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters. When AUTO_REFRESH_POLICY is enabled, the optional `auto_refresh_policy` key holds the dashboard's auto-refresh policy: `auto_refresh_allowed` (boolean, default true), `minimum_refresh_interval` and `maximum_refresh_interval` (each null or a positive whole number of seconds; the value must be one of the standard refresh intervals, no other upper limit). With a policy, `refresh_frequency` must be 0 or a whole number of seconds that is a standard interval within the bounds, and 0 when auto-refresh isn't allowed. On create, a missing or null `auto_refresh_policy` means no policy. An update that omits `auto_refresh_policy` keeps the stored policy, and so does a copy unless `replace_metadata` is true; send null to remove it. Bounds left out of a sent `auto_refresh_policy` keep their stored values; send null to clear one. A copy is a new dashboard: its policy and refresh frequency must fit the administrator's current interval list and minimum.",
             "type": "string"
           },
           "localized_title": {
@@ -5284,7 +5284,7 @@
             "type": "boolean"
           },
           "json_metadata": {
-            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters.",
+            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters. When AUTO_REFRESH_POLICY is enabled, the optional `auto_refresh_policy` key holds the dashboard's auto-refresh policy: `auto_refresh_allowed` (boolean, default true), `minimum_refresh_interval` and `maximum_refresh_interval` (each null or a positive whole number of seconds; the value must be one of the standard refresh intervals, no other upper limit). With a policy, `refresh_frequency` must be 0 or a whole number of seconds that is a standard interval within the bounds, and 0 when auto-refresh isn't allowed. On create, a missing or null `auto_refresh_policy` means no policy. An update that omits `auto_refresh_policy` keeps the stored policy, and so does a copy unless `replace_metadata` is true; send null to remove it. Bounds left out of a sent `auto_refresh_policy` keep their stored values; send null to clear one. A copy is a new dashboard: its policy and refresh frequency must fit the administrator's current interval list and minimum.",
             "type": "string"
           },
           "position_json": {
@@ -5424,7 +5424,7 @@
             "type": "boolean"
           },
           "json_metadata": {
-            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters.",
+            "description": "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter  specific parameters. When AUTO_REFRESH_POLICY is enabled, the optional `auto_refresh_policy` key holds the dashboard's auto-refresh policy: `auto_refresh_allowed` (boolean, default true), `minimum_refresh_interval` and `maximum_refresh_interval` (each null or a positive whole number of seconds; the value must be one of the standard refresh intervals, no other upper limit). With a policy, `refresh_frequency` must be 0 or a whole number of seconds that is a standard interval within the bounds, and 0 when auto-refresh isn't allowed. On create, a missing or null `auto_refresh_policy` means no policy. An update that omits `auto_refresh_policy` keeps the stored policy, and so does a copy unless `replace_metadata` is true; send null to remove it. Bounds left out of a sent `auto_refresh_policy` keep their stored values; send null to clear one. A copy is a new dashboard: its policy and refresh frequency must fit the administrator's current interval list and minimum.",
             "nullable": true,
             "type": "string"
           },
@@ -21908,6 +21908,9 @@
           "404": {
             "$ref": "#/components/responses/404"
           },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
           "500": {
             "$ref": "#/components/responses/500"
           }
@@ -22596,7 +22599,45 @@
             "$ref": "#/components/responses/404"
           },
           "422": {
-            "$ref": "#/components/responses/422"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "adjusted_refresh_settings": {
+                      "type": "object"
+                    },
+                    "errors": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "message": {
+                      "type": "object"
+                    },
+                    "refresh_policy_adjustments": {
+                      "items": {
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "new": {
+                            "type": "integer"
+                          },
+                          "old": {
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid parameters, with message mapping fields to errors and errors listing each refresh setting with its code. A copy is a new dashboard, so with AUTO_REFRESH_POLICY enabled its refresh settings must fit the administrator's current limits. When only those limits are broken, refresh_policy_adjustments lists the changes ({field, old, new}, in seconds) that fit them, and adjusted_refresh_settings holds the auto_refresh_policy and refresh_frequency to send in json_metadata to copy within them. Nothing is copied."
           },
           "500": {
             "$ref": "#/components/responses/500"

@@ -42,6 +42,8 @@ from unittest.mock import Mock, patch
 import pytest
 from fastmcp import Client
 
+from superset.commands.dashboard.exceptions import DashboardRefreshPolicyInvalidError
+from superset.dashboards.refresh_policy import RefreshPolicyError
 from superset.mcp_service.app import mcp
 from superset.mcp_service.dashboard.tool.remove_chart_from_dashboard import (
     _clean_json_metadata,
@@ -51,6 +53,11 @@ from superset.utils import json
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
+
+PROHIBITED = (
+    "Auto-refresh isn't allowed on this dashboard. "
+    'Set refresh frequency to "Don\'t refresh".'
+)
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +345,39 @@ async def test_chart_not_in_dashboard(
 # Success-path tests (layout + slices + json_metadata assertions via the
 # captured UpdateDashboardCommand payload)
 # ---------------------------------------------------------------------------
+
+
+@patch("superset.commands.dashboard.update.UpdateDashboardCommand")
+@patch("superset.security_manager.raise_for_editorship")
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_refresh_policy_refusal_returns_the_reason(
+    mock_find_by_id: Mock,
+    mock_raise_for_editorship: Mock,
+    mock_update_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    """A refresh-policy refusal reports its reason, not the generic text."""
+    mock_find_by_id.return_value = _mock_dashboard(
+        slices=[_mock_chart(id=10), _mock_chart(id=20)],
+        position_json=json.dumps(_simple_grid_layout()),
+    )
+    mock_raise_for_editorship.return_value = None
+    mock_update_cmd_cls.return_value.run.side_effect = (
+        DashboardRefreshPolicyInvalidError(
+            [],
+            [
+                RefreshPolicyError(
+                    "refresh_frequency", "auto_refresh_prohibited", PROHIBITED
+                )
+            ],
+        )
+    )
+
+    content = await _call_remove(mcp_server, chart_id=10)
+
+    assert content["error"] == f"Failed to remove chart from dashboard: {PROHIBITED}"
+    assert content["permission_denied"] is False
 
 
 @patch("superset.commands.dashboard.update.UpdateDashboardCommand")

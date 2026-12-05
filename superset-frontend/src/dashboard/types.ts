@@ -46,6 +46,12 @@ import { AutoRefreshStatus } from './types/autoRefresh';
 
 export type { Dashboard } from 'src/types/Dashboard';
 
+export type RefreshPolicyAdjustment = {
+  field: string;
+  old: number;
+  new: number;
+};
+
 export interface ExtendedNativeFilterScope extends NativeFilterScope {
   selectedLayers?: string[];
 }
@@ -146,6 +152,13 @@ export type DashboardState = {
     dashboardId: number;
     data: JsonObject;
   };
+  copyRefreshAdjustMetadata?: {
+    dashboardId: number;
+    data: JsonObject;
+    adjustments: RefreshPolicyAdjustment[];
+    settings: JsonObject;
+    changed: boolean;
+  };
   chartStates?: Record<string, JsonObject>;
   autoRefreshStatus?: AutoRefreshStatus;
   autoRefreshPaused?: boolean;
@@ -204,6 +217,7 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    auto_refresh_policy?: unknown;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
     async_mode?: AsyncModeOverride;

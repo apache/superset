@@ -98,3 +98,55 @@ test('passes the redux refresh frequency through to the hook', () => {
     expect.objectContaining({ refreshFrequency: 0 }),
   );
 });
+
+test.each([true, false])(
+  'prohibited headless policy respects enabled flag %s',
+  enabled => {
+    window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
+    render(<HeadlessAutoRefresh />, {
+      useRedux: true,
+      initialState: {
+        ...initialState,
+        dashboardInfo: {
+          ...initialState.dashboardInfo,
+          metadata: { auto_refresh_policy: { auto_refresh_allowed: false } },
+        },
+      },
+    });
+    expect(mockUseHeaderAutoRefresh).toHaveBeenCalledWith(
+      expect.objectContaining({ refreshFrequency: enabled ? 0 : 30 }),
+    );
+    window.featureFlags = {};
+  },
+);
+
+test.each([
+  [true, { auto_refresh_allowed: true }, 0],
+  [false, { auto_refresh_allowed: true }, 30],
+  [true, undefined, 30],
+])(
+  'headless refresh under the administrator minimum with flag %s and policy %o runs %s',
+  (enabled, policy, expected) => {
+    window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
+    render(<HeadlessAutoRefresh />, {
+      useRedux: true,
+      initialState: {
+        ...initialState,
+        dashboardInfo: {
+          ...initialState.dashboardInfo,
+          metadata: { auto_refresh_policy: policy },
+          common: {
+            conf: {
+              ...initialState.dashboardInfo.common.conf,
+              SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: 300,
+            },
+          },
+        },
+      },
+    });
+    expect(mockUseHeaderAutoRefresh).toHaveBeenCalledWith(
+      expect.objectContaining({ refreshFrequency: expected }),
+    );
+    window.featureFlags = {};
+  },
+);

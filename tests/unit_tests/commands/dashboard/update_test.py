@@ -209,6 +209,30 @@ def test_process_native_filter_diff_only_touches_reports_on_the_updated_dashboar
     report_dao.update.assert_called_once_with(own_report, {"active": False})
 
 
+def test_policy_only_metadata_update_preserves_native_filter_reports(
+    app_context: None,
+) -> None:
+    """An omitted filter configuration does not signal filter deletion."""
+    command = UpdateDashboardCommand(
+        1,
+        {
+            "json_metadata": json.dumps(
+                {"auto_refresh_policy": {"minimum_refresh_interval": 300}}
+            )
+        },
+    )
+    command._model = MagicMock(  # noqa: SLF001
+        json_metadata=json.dumps(
+            {"native_filter_configuration": [{"id": "NATIVE_FILTER-1"}]}
+        ),
+    )
+    with patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao:
+        command.process_native_filter_diff()
+
+    report_dao.find_by_native_filter_id.assert_not_called()
+    report_dao.update.assert_not_called()
+
+
 def test_run_repairs_a_position_json_with_a_detached_cycle(
     mocker: MockerFixture, app_context: None
 ) -> None:
@@ -255,7 +279,11 @@ def test_run_repairs_a_position_json_with_a_detached_cycle(
 
 def _mock_dependencies(mocker: MockerFixture, existing_css: str) -> None:
     model = mocker.MagicMock(
-        id=1, tags=[], css=existing_css, is_managed_externally=False
+        id=1,
+        tags=[],
+        css=existing_css,
+        is_managed_externally=False,
+        params_dict={},
     )
     mocker.patch(
         "superset.commands.dashboard.update.DashboardDAO.find_by_id",
