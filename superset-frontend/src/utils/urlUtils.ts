@@ -20,6 +20,7 @@ import {
   isDefined,
   JsonObject,
   QueryFormData,
+  stringifyWithBigInt,
   SupersetClient,
 } from '@superset-ui/core';
 import Switchboard from '@superset-ui/switchboard';
@@ -117,13 +118,6 @@ function getUrlParams(excludedParams: string[]): URLSearchParams {
 
 export type UrlParamEntries = [string, string][];
 
-/** Serialize permalink state without losing precision in BigInt filter values. */
-function stringifyPermalinkState(state: JsonObject): string {
-  return JSON.stringify(state, (_key: string, value: unknown) =>
-    typeof value === 'bigint' ? value.toString() : value,
-  );
-}
-
 function getUrlParamEntries(urlParams: URLSearchParams): UrlParamEntries {
   const urlEntries: [string, string][] = [];
   urlParams.forEach((value, key) => urlEntries.push([key, value]));
@@ -140,7 +134,7 @@ function getChartUrlParams(excludedUrlParams?: string[]): UrlParamEntries {
   )
     urlParams.append(
       URL_PARAMS.preselectFilters.name,
-      stringifyPermalinkState(serializeActiveFilterValues(getActiveFilters())),
+      stringifyWithBigInt(serializeActiveFilterValues(getActiveFilters())),
     );
   return getUrlParamEntries(urlParams);
 }
@@ -156,7 +150,7 @@ export function getDashboardUrlParams(
   if (!isEmpty(filterBoxFilters))
     urlParams.append(
       URL_PARAMS.preselectFilters.name,
-      stringifyPermalinkState(serializeActiveFilterValues(getActiveFilters())),
+      stringifyWithBigInt(serializeActiveFilterValues(getActiveFilters())),
     );
   return getUrlParamEntries(urlParams);
 }
@@ -173,7 +167,7 @@ function getPermalink(
   return SupersetClient.post({
     endpoint,
     headers: { 'Content-Type': 'application/json' },
-    body: stringifyPermalinkState(jsonPayload),
+    body: stringifyWithBigInt(jsonPayload),
   }).then(result => ({
     key: result.json.key as string,
     url: result.json.url as string,

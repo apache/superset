@@ -1175,6 +1175,35 @@ describe('plugin-chart-table', () => {
         );
       });
 
+      test('compares BigInt filter values without throwing', () => {
+        // Integers outside the safe range arrive as native BigInt values
+        // (json-bigint), e.g. from a cross filter on a large ID column.
+        const { queries } = buildQueryUncached(
+          {
+            ...baseFormDataWithServerPagination,
+            slice_id: 107,
+            extra_form_data: {
+              filters: [
+                { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
+              ],
+            },
+          },
+          {
+            ownState: { currentPage: 2, pageSize: 50 },
+            extras: {
+              cachedChanges: {
+                107: [
+                  { col: 'id', op: 'IN', val: [BigInt('9007199254740995')] },
+                ],
+              },
+            },
+            hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+          },
+        );
+
+        expect(queries[0]).toMatchObject({ row_offset: 0 });
+      });
+
       test('falls back to the page size when no row limit is configured', () => {
         const { queries } = buildQueryCached(
           {
