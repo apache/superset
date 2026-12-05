@@ -1664,7 +1664,7 @@ class FakeClickHouseClient:
             for value in df[name]:
                 if pd.api.types.is_scalar(value) and pd.isna(value):
                     continue
-                if inner == "String" and not isinstance(value, str):
+                if inner.startswith("String") and not isinstance(value, str):
                     raise AttributeError(
                         f"'{type(value).__name__}' object has no attribute 'encode'"
                     )
@@ -1848,10 +1848,13 @@ def test_connect_df_to_sql_prepares_the_frame_before_dropping(
     standing.
     """
     upload_mocks.client.exists = True
-    # datetime64[ns] tops out in 2262, so this date cannot be normalized.
-    df = pd.DataFrame({"d": [date(9999, 12, 31)]})
+    # pandas won't put naive and tz-aware datetimes in one column, so this one
+    # cannot be normalized.
+    df = pd.DataFrame(
+        {"d": [datetime(2021, 1, 1), datetime(2021, 1, 1, tzinfo=timezone.utc)]}
+    )
 
-    with pytest.raises(pd.errors.OutOfBoundsDatetime):
+    with pytest.raises(ValueError, match="Tz-aware"):
         upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "replace"})
 
     assert upload_mocks.client.commands_of("DROP TABLE") == []
@@ -1918,6 +1921,30 @@ def test_connect_df_to_sql_append_follows_the_servers_schema(
     assert inserted["zip"].tolist()[:2] == ["12345", "N/A"]
     assert inserted["zip"].isna().tolist() == [False, False, True]
     assert inserted["seen"].tolist() == [pd.Timestamp("2021-05-01"), pd.NaT, pd.NaT]
+
+
+def test_connect_df_to_sql_append_renders_numeric_columns_as_text(
+    upload_mocks: Any,
+) -> None:
+    """
+    An all-digit column, like ZIP codes, comes out of pandas as ``int64``. When
+    the table already stores it as text, the values still have to be strings,
+    or the driver's ``String`` writer fails on ``numpy.int64``.
+    """
+    upload_mocks.client.exists = True
+    upload_mocks.client.schemas["`t`"] = {
+        "zip": "Nullable(String)",
+        "code": "LowCardinality(String)",
+    }
+    df = pd.DataFrame({"zip": [12345, 67890], "code": [1.5, None]})
+
+    upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "append"})
+
+    inserted = upload_mocks.client.inserts[0][1]
+    assert inserted["zip"].tolist() == ["12345", "67890"]
+    assert inserted["code"].tolist()[0] == "1.5"
+    assert inserted["code"].isna().tolist() == [False, True]
+    assert df["zip"].tolist() == [12345, 67890]
 
 
 def test_connect_df_to_sql_append_does_not_reparse_text_as_dates(
