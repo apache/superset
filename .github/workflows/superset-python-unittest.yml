@@ -167,12 +167,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        with:
-          expand-composite-actions: true
-
       - name: Check unit-tests result
         env:
           RESULT: ${{ needs.unit-tests.result }}
