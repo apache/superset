@@ -61,6 +61,7 @@ import { getUrlParam } from 'src/utils/urlUtils';
 import { sanitizeDocumentTitle } from 'src/utils/sanitizeDocumentTitle';
 import { setDatasetsStatus } from 'src/dashboard/actions/dashboardState';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
+import { fetchTimeRangeLimits } from 'src/dashboard/actions/timeRangeLimits';
 import {
   fetchFilterValue,
   fetchPermalinkValue,
@@ -103,6 +104,7 @@ import { AutoRefreshProvider } from '../contexts/AutoRefreshContext';
 import {
   DataMaskStateWithId,
   Filter,
+  NO_TIME_RANGE,
   PartialFilters,
   SupersetApiError,
 } from '@superset-ui/core';
@@ -152,7 +154,35 @@ type SharedState = {
   activeTabs?: string[] | null;
   chartStates?: DashboardChartStates | null;
   anchor?: string;
+  linkTimeFilters?: Record<string, string>;
 };
+
+const timeFilterValue = (mask?: { filterState?: { value?: unknown } }) =>
+  (mask?.filterState?.value as string | undefined) || NO_TIME_RANGE;
+
+/**
+ * The Time Range filters a link set to something other than their default,
+ * with the value it set. A link holding the default can't be told apart
+ * from the saved default, and the app writes its own filter key into the
+ * URL of every signed-in view.
+ */
+const linkTimeFilterValues = (
+  linkMask: DataMaskStateWithId,
+  filterConfig: NativeFilterConfigEntry[],
+  ids: string[] = Object.keys(linkMask),
+): Record<string, string> =>
+  Object.fromEntries(
+    filterConfig
+      .filter(
+        filter =>
+          filter.filterType === 'filter_time' &&
+          ids.includes(filter.id) &&
+          linkMask[filter.id] &&
+          timeFilterValue(linkMask[filter.id]) !==
+            timeFilterValue(filter.defaultDataMask),
+      )
+      .map(filter => [filter.id, timeFilterValue(linkMask[filter.id])]),
+  );
 
 const toSharedState = (
   source: SharedStateSource,
@@ -327,11 +357,18 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     dispatch(setDatasetsStatus(status));
   }, [dispatch, status]);
 
+  useEffect(() => {
+    if (id) {
+      dispatch(fetchTimeRangeLimits(id));
+    }
+  }, [dispatch, id]);
+
   const hydrateWithState = ({
     dataMask,
     activeTabs,
     chartStates,
     anchor,
+    linkTimeFilters,
   }: SharedState) => {
     if (!isDashboardHydrated.current) {
       isDashboardHydrated.current = true;
@@ -344,6 +381,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         activeTabs: activeTabs ?? null,
         dataMask,
         chartStates: chartStates ?? null,
+        linkTimeFilters,
       } as unknown as Parameters<typeof hydrateDashboard>[0]),
     );
     dispatch(clearDashboardHistory());
@@ -361,6 +399,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   };
   const hydrateWithStateRef = useRef(hydrateWithState);
   hydrateWithStateRef.current = hydrateWithState;
+  const filterConfigRef = useRef<NativeFilterConfigEntry[]>([]);
+  filterConfigRef.current = (dashboard?.metadata?.native_filter_configuration ??
+    []) as NativeFilterConfigEntry[];
 
   useEffect(() => {
     let cancelled = false;
@@ -377,6 +418,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         dataMask: {},
       };
       let notice: SharedStateNotice | null = null;
+      let linkTimeFilters: Record<string, string> = {};
       const source: SharedStateSource | null = permalinkKey
         ? { kind: 'permalink', key: permalinkKey }
         : nativeFilterKeyValue
@@ -400,6 +442,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             source,
             result.value,
           ));
+          linkTimeFilters = linkTimeFilterValues(
+            dataMask,
+            filterConfigRef.current,
+          );
         } else {
           notice = result.status === 'expired' ? 'expired' : 'failed';
         }
@@ -441,6 +487,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
                 : entry,
             ]),
           ) as DataMaskStateWithId;
+          linkTimeFilters = linkTimeFilterValues(
+            dataMask,
+            filterConfigRef.current,
+          );
         }
       }
 
@@ -461,6 +511,24 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             dataMask,
           );
 
+          const matchedIds = Object.keys(
+            injectionResult.updatedDataMask,
+          ).filter(
+            filterId =>
+              injectionResult.updatedDataMask[filterId] !== dataMask[filterId],
+          );
+          linkTimeFilters = {
+            ...Object.fromEntries(
+              Object.entries(linkTimeFilters).filter(
+                ([filterId]) => !matchedIds.includes(filterId),
+              ),
+            ),
+            ...linkTimeFilterValues(
+              injectionResult.updatedDataMask,
+              filterConfigArray,
+              matchedIds,
+            ),
+          };
           dataMask = injectionResult.updatedDataMask;
 
           // Unmatched filters apply via a synthetic dataMask entry: because no
@@ -502,7 +570,13 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
       if (readyToRender) {
         setFilterPersistence({ dashboardId: id, suspended: true });
-        hydrateWithState({ dataMask, activeTabs, chartStates, anchor });
+        hydrateWithState({
+          dataMask,
+          activeTabs,
+          chartStates,
+          anchor,
+          linkTimeFilters,
+        });
       }
       return null;
     }
@@ -572,7 +646,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       setSharedStateNotice(result.status === 'expired' ? 'expired' : 'failed');
       return;
     }
-    hydrateWithStateRef.current(toSharedState(source, result.value));
+    const shared = toSharedState(source, result.value);
+    hydrateWithStateRef.current({
+      ...shared,
+      linkTimeFilters: linkTimeFilterValues(
+        shared.dataMask,
+        filterConfigRef.current,
+      ),
+    });
     // The saved state is applied now, so the link's key may be updated again.
     resetFilterKeyHold();
     setSharedStateNotice(null);
