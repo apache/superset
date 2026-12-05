@@ -577,6 +577,29 @@ label. Drill by and Drill to detail also retain the column identity. Display lab
 in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
 
+### Highlight Chart Series
+
+The **Highlight** feature allows users to emphasize specific series by reducing the opacity of
+other series without hiding them. This feature is available for Line, Scatter Plot, and Bubble
+charts.
+
+To configure legend highlighting, run the chart to populate the available series and navigate to
+**Customize -> Chart Options**. Under the **Legend** section, enable **Show legend** and **Show
+control buttons in legend**.
+
+Under the **Highlight** section, configure the following controls:
+
+- **Show Highlight button in legend:** Displays the Highlight button in the chart legend.
+- **Deselected series:** Specifies which series are faded when highlighting is enabled.
+- **Deselected series opacity:** Controls the opacity of deselected series. Lower values make the
+  series less visible.
+
+Click **Highlight** in the legend to activate highlighting, and click it again to restore the
+original opacity of all series.
+
+Existing legend controls remain available. Users can click individual series names to toggle their
+visibility, use **All** to display all series, or use **Inverse** to invert the current selection.
+
 ### Semantic-view dashboard cross-filtering
 
 On semantic-view dashboard charts, **Add cross-filter** in a category's context
