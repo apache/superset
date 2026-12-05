@@ -1049,6 +1049,7 @@ def test_import(
         return_value=contents,
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip")}
     client.post(
@@ -1061,6 +1062,7 @@ def test_import(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -1130,6 +1132,7 @@ def test_import_with_encrypted_extra_secrets(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -1167,6 +1170,7 @@ def test_import_invalid_json_form_field(
         return_value={"metadata.yaml": "version: 1.0.0\n"},
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip"), field: value}
     response = client.post(
