@@ -144,12 +144,6 @@ const getTooltipTitle = (
     range || null
   );
 
-const formatActualTimeRange = (range?: string): string =>
-  (range ?? '').replace(
-    /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?/g,
-    '$1 $2',
-  );
-
 export default function DateFilterLabel(props: DateFilterControlProps) {
   const {
     name,
@@ -240,26 +234,18 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           ) {
             setActualTimeRange(value);
             setTooltipTitle(
-              getTooltipTitle(
-                labelIsTruncated,
-                value,
-                formatActualTimeRange(actualRange),
-              ),
+              getTooltipTitle(labelIsTruncated, value, actualRange),
             );
           } else {
-            setActualTimeRange(formatActualTimeRange(actualRange));
+            setActualTimeRange(actualRange);
             setTooltipTitle(
-              getTooltipTitle(
-                labelIsTruncated,
-                formatActualTimeRange(actualRange),
-                value,
-              ),
+              getTooltipTitle(labelIsTruncated, actualRange, value),
             );
           }
           setValidTimeRange(true);
         }
         setLastFetchedTimeRange(value);
-        setEvalResponse(formatActualTimeRange(actualRange || value));
+        setEvalResponse(actualRange || value);
       },
     );
   }, [displayFormat, guessedFrame, labelIsTruncated, labelRef, value]);
@@ -289,7 +275,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
               setEvalResponse(error || '');
               setValidTimeRange(false);
             } else {
-              setEvalResponse(formatActualTimeRange(actualRange || ''));
+              setEvalResponse(actualRange || '');
               setValidTimeRange(true);
             }
             setLastFetchedTimeRange(timeRangeValue);
