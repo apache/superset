@@ -143,6 +143,37 @@ test('isLabelsColorMapSynced ignores drift on custom labels but detects it elsew
   );
 });
 
+test('isLabelsColorMapSynced treats an empty stored map as out of sync once labels render', () => {
+  expect(isLabelsColorMapSynced({}, { Alpha: '#111111' }, {})).toBe(false);
+  // nothing rendered yet: still updating
+  expect(isLabelsColorMapSynced({}, {}, {})).toBe(true);
+});
+
+test('isLabelsColorMapSynced detects rendered labels missing from the stored map', () => {
+  const stored = { Alpha: '#111111' };
+  const fresh = { Alpha: '#111111', Beta: '#222222' };
+
+  expect(isLabelsColorMapSynced(stored, fresh, {})).toBe(false);
+  // stored labels of charts not rendered yet do not count as drift
+  expect(
+    isLabelsColorMapSynced({ ...fresh, Gamma: '#333333' }, fresh, {}),
+  ).toBe(true);
+});
+
+test('isLabelsColorMapSynced does not require custom labels in the stored map', () => {
+  const fresh = { Alpha: '#111111', Custom: '#999999' };
+
+  expect(
+    isLabelsColorMapSynced({ Alpha: '#111111' }, fresh, { Custom: '#999999' }),
+  ).toBe(true);
+});
+
+test('isLabelsColorMapSynced is not fooled by labels named like object properties', () => {
+  expect(isLabelsColorMapSynced({}, { constructor: '#111111' }, {})).toBe(
+    false,
+  );
+});
+
 test('resetColors wipes both the forced namespace colors and the labels color map', () => {
   const namespace = 'ns-reset';
   CategoricalColorNamespace.getNamespace(namespace).setColor(
