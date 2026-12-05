@@ -47,6 +47,7 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticDeleteDependentsError,
     SemanticLayerCreateFailedError,
     SemanticLayerDeleteFailedError,
+    SemanticLayerDeleteViewsExistFailedError,
     SemanticLayerForbiddenError,
     SemanticLayerInvalidError,
     SemanticLayerNotFoundError,
@@ -913,7 +914,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 parsed_config, transport=build_provider_transport(), readiness=readiness
             )
         except Exception as ex:  # pylint: disable=broad-except
-            # Keep public guidance stable; unknown diagnostics require DEBUG logs.
+            # Keep public guidance stable; the server log has safe failure locations.
             warning = str(
                 t(
                     "Could not load metadata for this configuration; "
@@ -1064,11 +1065,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
-            logger.error(
-                "Error fetching semantic views for layer %s: %s",
-                uuid,
-                str(ex),
-                exc_info=True,
+            log_provider_failure(
+                "Error fetching semantic views", ex, layer_uuid=layer.uuid
             )
             return self.response_400(
                 message=t(
@@ -1292,50 +1290,17 @@ class SemanticLayerRestApi(BaseSupersetApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
-            409:
-              description: Semantic layer has dependent assets
+            422:
+              description: >-
+                The semantic layer still contains semantic views, or it could
+                not be deleted
               content:
                 application/json:
                   schema:
                     type: object
-                    required:
-                      - message
-                      - total
-                      - dependents
-                      - inaccessible_count
-                      - archived_count
                     properties:
                       message:
                         type: string
-                      total:
-                        type: integer
-                      dependents:
-                        type: array
-                        maxItems: 20
-                        items:
-                          type: object
-                          required: [type, id, name, archived]
-                          properties:
-                            type:
-                              type: string
-                              enum: [chart, dashboard, alert, report]
-                            id:
-                              type: integer
-                            name:
-                              type: string
-                            archived:
-                              type: boolean
-                      inaccessible_count:
-                        type: integer
-                      archived_count:
-                        type: integer
-                        description: >-
-                          Archived dependents are named only to users who could
-                          restore them from Recently Archived; the others are
-                          included in inaccessible_count. The counts overlap and
-                          must not be added together.
-            422:
-              $ref: '#/components/responses/422'
         """
         try:
             DeleteSemanticLayerCommand(uuid).run()
@@ -1344,15 +1309,8 @@ class SemanticLayerRestApi(BaseSupersetApi):
             return self.response_404()
         except SemanticLayerForbiddenError as ex:
             return self.response(403, message=str(ex))
-        except SemanticDeleteDependentsError as ex:
-            return self.response(
-                409,
-                message=str(ex),
-                total=ex.total,
-                dependents=ex.dependents,
-                inaccessible_count=ex.inaccessible_count,
-                archived_count=ex.archived_count,
-            )
+        except SemanticLayerDeleteViewsExistFailedError as ex:
+            return self.response_422(message=str(ex))
         except SemanticLayerDeleteFailedError as ex:
             logger.error(
                 "Error deleting semantic layer: %s",
