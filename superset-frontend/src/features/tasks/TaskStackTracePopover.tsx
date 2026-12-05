@@ -17,9 +17,10 @@
  * under the License.
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
+import { useEscapeToClose } from '@superset-ui/core';
 import { Popover, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
@@ -90,13 +91,7 @@ export default function TaskStackTracePopover({
   const [copied, setCopied] = useState(false);
   const { addDangerToast } = useToasts();
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setVisible(false);
-    };
-    if (visible) document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [visible]);
+  useEscapeToClose(visible, () => setVisible(false));
 
   const handleCopy = useCallback(() => {
     copyTextToClipboard(() => Promise.resolve(stackTrace))

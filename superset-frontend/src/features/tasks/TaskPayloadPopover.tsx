@@ -17,9 +17,10 @@
  * under the License.
  */
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { useEscapeToClose } from '@superset-ui/core';
 import { Popover } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { type TaskPrivateProperties } from './types';
@@ -84,13 +85,7 @@ export default function TaskPayloadPopover({
     hasContent(taskPrivate?.task) ||
     hasContent(taskPrivate?.subscription);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setVisible(false);
-    };
-    if (visible) document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [visible]);
+  useEscapeToClose(visible, () => setVisible(false));
 
   const content = (
     <PayloadContainer>
