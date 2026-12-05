@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+
 """
 RLS predicate injection via text splicing.
 
@@ -45,9 +46,10 @@ raises ``RLSSpliceError``, and ``SQLStatement.apply_rls`` then filters it with
 the AST-based sub-query method instead.
 
 Known limitations:
-  - SQL that fails to parse under the chosen dialect raises a ``ParseError``.
-    A thin dialect subclass is still required for parsing — but only for
-    parsing, not generation.
+  - SQL that fails to parse under the chosen dialect raises a ``ParseError``
+    (and ``SQLStatement.apply_rls`` uses the sub-query method). A thin dialect
+    subclass is still required for parsing — but only for parsing, not
+    generation.
   - Predicate strings are spliced in as raw SQL. They must come from a trusted
     source (the RLS config), not user input.
   - Predicate **column qualification** (prefixing bare columns with the table

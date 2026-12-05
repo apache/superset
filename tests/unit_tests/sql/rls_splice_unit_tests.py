@@ -22,6 +22,7 @@ from sqlglot import Dialect, exp
 from superset.sql.parse import SQLStatement, Table
 from superset.sql.rls_splice import (
     _after_previous_token,
+    _end_of_statement,
     _find_condition_end,
     _find_join_splice,
     _find_where_splice,
@@ -241,3 +242,7 @@ def test_join_takes_no_condition_without_table_metadata() -> None:
     source = exp.Table(this=exp.Identifier(this="foo"))
     join = exp.Join(this=source)
     assert not _join_takes_no_condition(join, source, _tokenize("SELECT 1"))
+
+
+def test_end_of_statement_without_tokens() -> None:
+    assert _end_of_statement(" ;", _tokenize(" ;")) == 2

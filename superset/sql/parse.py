@@ -794,7 +794,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         self._source_sql: str | None = source if source is not None else statement
         # Verbatim SQL to return from ``format()``. Set by string-rewriting
         # operations (e.g. splice-mode RLS) that produce a final SQL string and
-        # need to bypass the dialect generator. ``_parsed`` is kept parsed from
+        # need to skip the dialect generator. ``_parsed`` is kept parsed from
         # the same text, and ``_raw_sql_key`` records what it rendered to then:
         # once the tree changes the text no longer describes it and is ignored.
         self._raw_sql: str | None = None
@@ -2646,16 +2646,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         self._raw_sql = sql
         self._raw_sql_key = self._tree_key()
 
-    def _source_matches_tree(self) -> bool:
+    def _source_matches_tree(self, source: str) -> bool:
         """
-        Does the source SQL still parse to the statement's tree?
+        Does the statement's source SQL still parse to its tree?
 
         Not once the tree has been changed (by ``set_limit_value``, say).
         """
-        if self._source_sql is None:
-            return False
         try:
-            source_tree = self._parse_statement(self._source_sql, self.engine)
+            source_tree = self._parse_statement(source, self.engine)
         except SupersetParseError:
             return False
         return (
@@ -3602,7 +3600,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             verify_rls_splice,
         )
 
-        if self._source_sql is None or not self._source_matches_tree():
+        if self._source_sql is None or not self._source_matches_tree(self._source_sql):
             return None
 
         rules = RLSRules(

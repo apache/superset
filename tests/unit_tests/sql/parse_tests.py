@@ -6353,6 +6353,33 @@ def test_splice_unparseable_result_uses_subquery(mocker: MockerFixture) -> None:
     assert statement.format() == _as_subquery("SELECT * FROM secret", rules)
 
 
+def test_splice_unparseable_source_uses_subquery() -> None:
+    """
+    Source SQL that doesn't parse can't be spliced; the sub-query method is used.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement = SQLStatement("SELECT * FROM secret", "base")
+    statement._source_sql = "SELECT * FROM ("
+    assert statement.apply_rls(None, "public", rules, RLSMethod.AS_PREDICATE_SPLICE)
+    assert statement.format() == _as_subquery("SELECT * FROM secret", rules)
+
+
+def test_splice_lateral_reads_table_once() -> None:
+    """
+    A table a correlated ``LATERAL`` refers to is filtered once.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret, LATERAL (SELECT * FROM b WHERE b.id = secret.id) s",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+        engine="postgresql",
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM secret, LATERAL (SELECT * FROM b WHERE b.id = secret.id) s "
+        "WHERE secret.tenant_id = 42"
+    )
+
+
 @pytest.mark.parametrize(
     "sql, expected",
     [
