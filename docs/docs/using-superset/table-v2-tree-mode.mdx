@@ -84,6 +84,12 @@ Hover or focus a field's information icon for a short explanation of that settin
 
 Use **Add level** for more levels. Each child level needs its own ID and parent
 link column. The parent link must differ from the child's own ID column.
+When every parent shown at a level has loaded and none has children, each open
+row adds a warning under its “No Steps” text to check the level's **Linked to** column.
+This also happens on a correctly linked chart whose page has no children at
+that level. A page with a single parent never warns, and neither do rows
+showing “No Steps in the selected range”. A parent with no children next to
+parents that have some shows only “No Steps”.
 Choose Columns for the table and Detail fields for the expanded
 key-value block. Set the default sort for each level. A level with detail fields
 can expand even when it has no children.
@@ -100,6 +106,12 @@ menu lists 10, 20, 50, 100, and 200 parents per page in ascending order. The
 default is 50. The parent row limit caps the available parents, independently of
 the child and export limits.
 The default parent row limit is 10000 and uses Table V2's row-limit control.
+When the parent count reaches the row limit, the pager total ends with a plus
+sign, for example "1 to 50 of 10,000+", because more parents may match; its
+tooltip explains the cut-off, and screen readers read the same explanation
+with the total. Parents beyond the limit are not shown. To reach a specific parent, add a
+filter on its ID column, for example a dashboard native filter on `session_id`,
+or raise the row limit.
 Page length is a Tree-only setting, independent of Aggregate and Raw records.
 Tree uses the instance's `SQL_MAX_ROW` cap regardless of retained server
 pagination settings. Tree uses its own page length and falls back to 50 for a
@@ -136,7 +148,9 @@ range.
 Opening the first row loads the first child batch for **every parent on that
 page**, not just the row opened. Further opens use the loaded children.
 **Load more** fetches the next batch for that parent; the status shows how many
-children are loaded and the total. A leaf with detail fields needs no child
+children are loaded and the total. A child table taller than the chart's
+visible area gets a fixed height and scrolls on its own, so its column headers
+stay in view while you read any of its rows. A leaf with detail fields needs no child
 query to open its details.
 
 **Expand all** operates on the current page. When multiple levels can open,

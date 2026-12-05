@@ -32,6 +32,7 @@ import {
 } from 'ag-grid-community';
 import ExpandedRow, { AreaStatusContext, LIVE_HOLD_MS } from './ExpandedRow';
 import buildColumns from './columns';
+import { depthsWithoutChildren } from './childrenState';
 import { TreeTableContainer } from './styles';
 import {
   createMarker,
@@ -202,6 +203,53 @@ test('empty shows No {children}, with the name when no plural is set', () => {
   );
   expect(screen.getByText('No Step')).toBeInTheDocument();
   expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+});
+
+const emptyEntries = (inRange = false) =>
+  new Map([
+    ['["S1"]', { ...loaded, status: 'empty' as const, inRange }],
+    ['["S2"]', { ...loaded, status: 'empty' as const, inRange }],
+  ]);
+
+test('empty on a level where no parent has children warns about the link column', () => {
+  const entries = emptyEntries();
+  renderRow(
+    contextValue({
+      levels: [{ ...session, name_plural: 'Sessions' }, step],
+      entries,
+      depthsWithoutChildren: depthsWithoutChildren(entries, [[['S1'], ['S2']]]),
+    }),
+  );
+  expect(screen.getByText('No Steps')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'None of the Sessions on this page has Steps. Check the "Linked to Session by" column of the Steps level.',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('empty in the selected range shows no link warning', () => {
+  const entries = emptyEntries(true);
+  renderRow(
+    contextValue({
+      entries,
+      depthsWithoutChildren: depthsWithoutChildren(entries, [[['S1'], ['S2']]]),
+    }),
+  );
+  expect(
+    screen.getByText('No Steps in the selected range'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Linked to/)).not.toBeInTheDocument();
+});
+
+test('a plain empty entry shows no link warning', () => {
+  renderRow(
+    contextValue({
+      entries: new Map([['["S1"]', { ...loaded, status: 'empty' }]]),
+    }),
+  );
+  expect(screen.getByText('No Steps')).toBeInTheDocument();
+  expect(screen.queryByText(/Linked to/)).not.toBeInTheDocument();
 });
 
 test('error shows the message and a Retry for that row', async () => {
