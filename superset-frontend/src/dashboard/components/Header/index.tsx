@@ -73,6 +73,7 @@ import {
 import { PageHeaderWithActions } from '@superset-ui/core/components/PageHeaderWithActions';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
 import DashboardEmbedModal from '../EmbeddedModal';
 import OverwriteConfirm from '../OverwriteConfirm';
 import CopyRefreshAdjustConfirm from '../CopyRefreshAdjustConfirm';
@@ -831,6 +832,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                       onClick={
                         undoLength > 0 ? boundActionCreators.onUndo : undefined
                       }
+                      aria-label={t('Undo the action')}
                     >
                       <Icons.Undo
                         css={[
@@ -840,6 +842,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                         ]}
                         data-test="undo-action"
                         iconSize="xl"
+                        aria-hidden
                       />
                     </StyledUndoRedoButton>
                   </Tooltip>
@@ -853,6 +856,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                       onClick={
                         redoLength > 0 ? boundActionCreators.onRedo : undefined
                       }
+                      aria-label={t('Redo the action')}
                     >
                       <Icons.Redo
                         css={[
@@ -862,6 +866,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                         ]}
                         data-test="redo-action"
                         iconSize="xl"
+                        aria-hidden
                       />
                     </StyledUndoRedoButton>
                   </Tooltip>
@@ -1017,6 +1022,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           disabled: isVersionPreviewActive,
         }}
         additionalActionsMenu={menu}
+        actionsTriggerId={VERSION_HISTORY_TRIGGER_IDS.dashboard}
         showFaveStar={!!(user?.userId && dashboardInfo?.id && !isMobile)}
         showTitlePanelItems
       />

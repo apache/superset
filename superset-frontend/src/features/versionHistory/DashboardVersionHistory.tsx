@@ -35,6 +35,7 @@ import {
   clearVersionPreview,
   closeVersionHistoryPanel,
   openVersionHistoryPanel,
+  selectFocusVersionHistoryCloseOnOpen,
   selectIsVersionHistoryPanelOpen,
   selectVersionHistoryInclude,
   selectVersionPreview,
@@ -59,6 +60,7 @@ export default function DashboardVersionHistory() {
   );
   const canRestore = useSelector(selectCanRestoreDashboard);
   const isPanelOpen = useSelector(selectIsVersionHistoryPanelOpen);
+  const focusCloseOnOpen = useSelector(selectFocusVersionHistoryCloseOnOpen);
   const include = useSelector(selectVersionHistoryInclude);
   const preview = useSelector(selectVersionPreview);
   const hasUnsavedChanges = useSelector<RootState, boolean>(
@@ -258,6 +260,7 @@ export default function DashboardVersionHistory() {
       <VersionHistoryPanel
         entityType="dashboard"
         canRestore={canRestore}
+        focusCloseOnOpen={focusCloseOnOpen}
         activity={activity}
         include={include}
         onIncludeChange={handleIncludeChange}

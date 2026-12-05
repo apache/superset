@@ -130,7 +130,9 @@ export const useHeaderActionsMenu = ({
           manageEmbedded();
           break;
         case MenuKeys.VersionHistory:
-          dispatch(openVersionHistoryPanel('dashboard'));
+          dispatch(
+            openVersionHistoryPanel('dashboard', { focusCloseOnOpen: true }),
+          );
           break;
         case 'toggle-favorite':
           if (saveFaveStar && isStarred !== undefined) {

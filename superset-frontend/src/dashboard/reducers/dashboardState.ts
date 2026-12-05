@@ -96,6 +96,7 @@ interface DashboardStateShape {
   shouldPersistRefreshFrequency?: boolean;
   isRefreshing?: boolean;
   isFiltersRefreshing?: boolean;
+  isFiltersRefreshForced?: boolean;
   lastRefreshTime?: number;
   directPathToChild?: string[];
   directPathLastUpdated?: number;
@@ -158,6 +159,7 @@ interface DashboardStateAction {
   timestamp?: number | null;
   error?: string | null;
   pauseOnInactiveTab?: boolean;
+  force?: boolean;
   payload?: {
     maxUndoHistoryExceeded?: boolean;
     hasUnsavedChanges?: boolean;
@@ -324,6 +326,7 @@ export default function dashboardStateReducer(
       return {
         ...state,
         isFiltersRefreshing: true,
+        isFiltersRefreshForced: action.force ?? true,
       };
     },
     [ON_FILTERS_REFRESH_SUCCESS](): DashboardStateShape {

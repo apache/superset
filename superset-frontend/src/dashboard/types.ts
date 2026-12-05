@@ -128,6 +128,7 @@ export type DashboardState = {
   fullSizeChartId: number | null;
   isRefreshing: boolean;
   isFiltersRefreshing: boolean;
+  isFiltersRefreshForced?: boolean;
   hasUnsavedChanges: boolean;
   dashboardIsSaving: boolean;
   lastModifiedTime?: number;
