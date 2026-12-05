@@ -25,10 +25,19 @@ import {
   LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
 } from 'src/logger/LogUtils';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
+import {
+  onRefresh,
+  onFiltersRefresh,
+} from 'src/dashboard/actions/dashboardState';
+import { refreshChart } from 'src/components/Chart/chartAction';
 import { setAutoRefreshPausedByTab } from 'src/dashboard/actions/autoRefresh';
 import { selectEffectiveRefreshStatus } from 'src/dashboard/hooks/useRealTimeDashboard';
 import { AutoRefreshStatus } from 'src/dashboard/types/autoRefresh';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
+
+jest.mock('src/components/Chart/chartAction', () => ({
+  refreshChart: jest.fn(() => () => Promise.resolve()),
+}));
 
 const mockStartAutoRefresh = jest.fn();
 const mockEndAutoRefresh = jest.fn();
@@ -588,4 +597,59 @@ test('coming back to the browser tab while every chart is loading clears the pau
 
   expect(onRefresh).not.toHaveBeenCalled();
   expect(effectiveStatus()).not.toBe(AutoRefreshStatus.Paused);
+});
+
+test.each([
+  ['force', true],
+  ['fetch', false],
+])(
+  'auto-refresh refreshes native filter options in %s mode',
+  async (autoRefreshMode, force) => {
+    jest.useFakeTimers();
+    const dispatch: jest.Mock = jest.fn(action =>
+      typeof action === 'function'
+        ? action(dispatch, () => ({
+            charts: {},
+            dashboardInfo: { metadata: { stagger_refresh: false } },
+          }))
+        : action,
+    );
+    renderHeaderAutoRefresh(
+      {},
+      {
+        refreshFrequency: 10,
+        autoRefreshMode,
+        timedRefreshImmuneSlices: [2],
+        onRefresh: (...args: Parameters<typeof onRefresh>) =>
+          onRefresh(...args)(dispatch),
+      },
+    );
+
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10000);
+        await jest.advanceTimersByTimeAsync(1);
+      });
+
+      expect(refreshChart).toHaveBeenCalledWith(1, force, 100);
+      expect(dispatch).toHaveBeenCalledWith(onFiltersRefresh(force));
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);
+
+test('does not refresh charts or native filter options when auto-refresh is off', async () => {
+  jest.useFakeTimers();
+  const { props } = renderHeaderAutoRefresh();
+
+  try {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60000);
+    });
+
+    expect(props.onRefresh).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 });

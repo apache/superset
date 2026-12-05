@@ -195,7 +195,7 @@ export const useHeaderAutoRefresh = ({
         );
       } else if (updateLastRefreshTime) {
         innerPromise = Promise.resolve(
-          onRefresh(chartsToRefresh, force, 0, dashboardId, true),
+          onRefresh(chartsToRefresh, force, 0, dashboardId),
         );
       } else {
         innerPromise = Promise.resolve(
@@ -204,7 +204,7 @@ export const useHeaderAutoRefresh = ({
             force,
             interval * 0.2,
             dashboardId,
-            true,
+            false,
             false,
             untrackSkippedChart,
           ),
