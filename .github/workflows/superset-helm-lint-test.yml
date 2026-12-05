@@ -15,7 +15,6 @@ permissions:
 # so the one hazard of cancelling (on a first-time contributor's PR, runs
 # approved together can start out of order and an older run can cancel the
 # newer one) leaves a cancelled check that blocks nothing; re-run it if needed.
-# The chart test spins up a kind cluster, so stale runs aren't cheap.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
