@@ -2967,6 +2967,185 @@ def test_check_functions_present_session_parameter(
 
 
 @pytest.mark.parametrize(
+    "sql, functions, expected",
+    [
+        # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
+        # under an `exp.Dot` carrying the package identifier. The walk also
+        # records the package token, so a denylist naming the package matches.
+        (
+            "SELECT UTL_HTTP.REQUEST('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Case-insensitivity holds for the package token too.
+        (
+            "SELECT utl_http.request('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # A schema-qualified package call (`SYS.UTL_HTTP.REQUEST`) still records
+        # the immediate package token.
+        (
+            "SELECT SYS.UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # The dotted `package.function` form is recorded as well, so a denylist
+        # may target a single function in the package rather than all of it.
+        (
+            "SELECT UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http.request"},
+            {"utl_http.request"},
+        ),
+        # The leaf name is still recorded alongside the package token, so a
+        # denylist naming the bare function keeps matching (existing behavior).
+        (
+            "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM dual",
+            {"fopen"},
+            {"fopen"},
+        ),
+        # A database link is folded into the dot chain by the parser; the
+        # chain is cut at the `@` so the package and function still match.
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk.example.com('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT DBMS_XMLGEN.GETXML@lnk.example.com('select 1') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        (
+            "SELECT DBURITYPE@lnk.x('/HR/EMP').getclob() FROM dual",
+            {"dburitype"},
+            {"dburitype"},
+        ),
+        (
+            "SELECT getxml@lnk('x') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        # Quoted identifiers.
+        (
+            'SELECT "UTL_HTTP"."REQUEST"(\'x\') FROM dual',
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Parenthesis-less calls parse as a column; the package and dotted
+        # pair are recorded, never the bare leaf.
+        (
+            "SELECT UTL_INADDR.GET_HOST_NAME FROM dual",
+            {"utl_inaddr", "utl_inaddr.get_host_name", "get_host_name"},
+            {"utl_inaddr", "utl_inaddr.get_host_name"},
+        ),
+        (
+            "SELECT UTL_FILE.FCLOSE_ALL FROM dual",
+            {"utl_file"},
+            {"utl_file"},
+        ),
+        (
+            "SELECT SYS.UTL_INADDR.GET_HOST_NAME@lnk.example.com FROM dual",
+            {"utl_inaddr.get_host_name"},
+            {"utl_inaddr.get_host_name"},
+        ),
+        # Negative control: a column qualified by a table or alias in the
+        # statement is a column reference, not a package call.
+        (
+            "SELECT utl_file.col FROM files utl_file",
+            {"utl_file"},
+            set(),
+        ),
+        (
+            "WITH utl_http AS (SELECT 1 AS request FROM dual) "
+            "SELECT utl_http.request FROM utl_http",
+            {"utl_http", "utl_http.request"},
+            set(),
+        ),
+        # Negative control: a package call whose package is not denylisted does
+        # not match just because it is dotted.
+        (
+            "SELECT my_app.helper('x') FROM dual",
+            {"utl_http", "utl_file"},
+            set(),
+        ),
+        # Negative control: a dotted non-call reference (schema.table.column)
+        # has no `exp.Anonymous` node and is never flagged.
+        (
+            "SELECT my_schema.my_table.col FROM my_schema.my_table",
+            {"my_schema", "my_table"},
+            set(),
+        ),
+    ],
+)
+def test_get_disallowed_functions_package_qualified(
+    sql: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    `get_disallowed_functions` recognises Oracle-style package-qualified calls
+    (`UTL_HTTP.REQUEST(...)`) by recording the package token and the dotted
+    `package.function` form in addition to the bare leaf name, without
+    affecting ordinary non-dotted calls or dotted non-call references.
+    """
+    assert SQLStatement(sql, "oracle").get_disallowed_functions(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("SELECT user.f(1)", "mysql"),
+        ("SELECT version.f(1)", "postgresql"),
+        ("SELECT t.version FROM t", "postgresql"),
+    ],
+)
+def test_get_disallowed_functions_qualifier_not_recorded_off_oracle(
+    sql: str, engine: str
+) -> None:
+    """
+    Outside Oracle, a schema or table qualifier is never recorded as a package,
+    so a UDF in a schema that shares a denylisted name is not refused.
+    """
+    assert (
+        SQLStatement(sql, engine).get_disallowed_functions({"user", "version"}) == set()
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT UTL_HTTP.REQUEST('http://x') FROM dual", {"utl_http"}),
+        ("SELECT DBMS_LDAP.INIT('host', 389) FROM dual", {"dbms_ldap"}),
+        (
+            "SELECT UTL_INADDR.GET_HOST_ADDRESS FROM dual",
+            {"utl_inaddr"},
+        ),
+        ("SELECT count(*) FROM my_table", set()),
+    ],
+)
+def test_get_disallowed_functions_oracle_config_default(
+    sql: str, expected: set[str]
+) -> None:
+    """
+    The shipped Oracle ``DISALLOWED_SQL_FUNCTIONS`` entry catches the file /
+    network / LDAP packages, including the parenthesis-less form, while leaving
+    a benign analytics query untouched.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert (
+        SQLStatement(sql, "oracle").get_disallowed_functions(
+            DISALLOWED_SQL_FUNCTIONS["oracle"]
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
     "sql, expected",
     [
         ("SELECT 1", False),

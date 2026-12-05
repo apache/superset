@@ -74,7 +74,7 @@ dependencies = [
     "holidays>=0.108, <1",
     "humanize",
     "isodate",
-    "jsonpath-ng>=1.11.0, <2",
+    "jsonpath-ng>=1.16.0, <2",
     "Mako>=1.4.3",
     "markdown>=3.11.3",
     # marshmallow 4 compatibility: see superset/marshmallow_compatibility.py for a
@@ -139,13 +139,13 @@ athena = ["pyathena[pandas]>=4.2.1, <5"]
 # superset/db_engine_specs/aurora.py's known_incompatibilities metadata.
 aurora-data-api = ["preset-sqlalchemy-aurora-data-api>=0.2.8,<0.3"]
 bigquery = [
-    "pandas-gbq>=0.35.3",
+    "pandas-gbq>=0.35.4",
     # 1.17.1 is likely the final release: googleapis/python-bigquery-sqlalchemy
     # was archived 2026-05-16. Both 1.17.0 and 1.17.1 support SQLAlchemy 1.4/2.0.
     "sqlalchemy-bigquery>=1.18.0",
     "google-cloud-bigquery>=3.47.0",
 ]
-clickhouse = ["clickhouse-connect>=1.11.0, <2.0"]
+clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # The `cockroachdb` PyPI package (last released 2021) is abandoned and its
 # SQLAlchemy dialect cannot even import under SQLAlchemy 2.0 (it references
 # sqlalchemy.dialects.postgresql.psycopg2.PGCompiler_psycopg2, removed in

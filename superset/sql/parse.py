@@ -1354,6 +1354,34 @@ def _deduplicate_oracle_output_names(query: exp.Expression) -> None:
             projection.replace(exp.alias_(projection.copy(), alias))
 
 
+def _strip_db_link(name: str) -> str:
+    """Drop an Oracle database-link suffix (``REQUEST@lnk`` -> ``REQUEST``)."""
+    return name.split("@", 1)[0]
+
+
+def _is_dotted_call(function: exp.Expression) -> bool:
+    """Whether ``function`` is the call at the right end of an ``exp.Dot`` chain."""
+    parent = function.parent
+    return isinstance(parent, exp.Dot) and parent.expression is function
+
+
+def _call_path(node: exp.Expression) -> list[str]:
+    """
+    Return the upper-cased dotted path of a call, e.g. ``["SYS", "UTL_HTTP",
+    "REQUEST"]``.
+
+    The parser folds an Oracle database link (``REQUEST@lnk.example.com``) into
+    the chain, so the path is cut at the first part carrying ``@``.
+    """
+    parts = node.flatten() if isinstance(node, exp.Dot) else node.parts
+    names: list[str] = []
+    for part in parts:
+        names.append(_strip_db_link(part.name).upper())
+        if "@" in part.name:
+            break
+    return names
+
+
 def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
     """
     Return the leaves of a chain of `AND`s, looking through parentheses.
@@ -2628,7 +2656,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     except AttributeError:
                         pass
             else:
-                present.add(function.name.upper())
+                if _is_dotted_call(function):
+                    present.add(_call_path(function.parent)[-1])
+                else:
+                    present.add(_strip_db_link(function.name).upper())
+
+        if self._dialect == Dialects.ORACLE:
+            present |= self._get_oracle_package_calls()
 
         # MySQL `@@<name>` syntax (also Oracle/SQL-Server `@@name`) parses as
         # `exp.SessionParameter`, which is *not* a subclass of `exp.Func`, so
@@ -2638,6 +2672,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             present.add(param.name.upper())
 
         return {function for function in functions if function.upper() in present}
+
+    def _get_oracle_package_calls(self) -> set[str]:
+        """
+        Return the package and ``PACKAGE.FUNCTION`` of each Oracle package call.
+
+        A call without parentheses (``UTL_INADDR.GET_HOST_NAME``) parses as a
+        column; it is told apart from a column reference by a qualifier that
+        names no table, alias or CTE in the statement.
+        """
+        sources = {
+            node.alias_or_name.upper()
+            for node in self._parsed.find_all(exp.Table, exp.TableAlias)
+        }
+        paths = [
+            _call_path(node.parent)
+            for node in self._parsed.find_all(exp.Anonymous)
+            if _is_dotted_call(node)
+        ]
+        paths += [
+            path
+            for column in self._parsed.find_all(exp.Column)
+            if len(path := _call_path(column)) > 1 and path[-2] not in sources
+        ]
+        return {
+            name
+            for *qualifiers, leaf in paths
+            if qualifiers and qualifiers[-1]
+            for name in (qualifiers[-1], f"{qualifiers[-1]}.{leaf}")
+        }
 
     def check_tables_present(
         self, tables: set[str], default_schema: str | None = None
