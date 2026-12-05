@@ -146,6 +146,7 @@ test.each([
     utc(2026, 9, 23),
     2,
   ],
+  ['straddling the 1970 epoch', utc(1969, 12, 28, 12), utc(1970, 1, 1, 12), 2],
 ])(
   'week domain counts Monday-start weeks touched: %s',
   (_name, from, to, n) => {
@@ -238,6 +239,12 @@ test.each([
   ['equal bounds', utc(2024, 1, 1, 9, 30), utc(2024, 1, 1, 9, 30), 1],
   ['equal bounds on an hour boundary', utc(2024, 1, 1), utc(2024, 1, 1), 1],
   ['end before start', utc(2024, 1, 4), utc(2024, 1, 1), 1],
+  [
+    'straddling the 1970 epoch',
+    utc(1969, 12, 31, 23, 30),
+    utc(1970, 1, 1, 0, 30),
+    2,
+  ],
 ])('hour domain counts clock hours touched: %s', (_name, from, to, n) => {
   const { range } = transformData([], ['m'], from, to, 'hour', 'day');
   expect(range).toEqual(n);
