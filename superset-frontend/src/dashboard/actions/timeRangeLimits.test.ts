@@ -458,6 +458,43 @@ test('the hold: checking while the endpoint answers, unavailable when the call f
   expect(holdOf(store, 1).status).toBe('unavailable');
 });
 
+test('an answer for an older own state that lands last leaves the newer hold', async () => {
+  nonTemporalCharts = [1];
+  let releaseFirst = () => {};
+  fetchMock.removeRoutes();
+  fetchMock.post(RANGES_URL, async call => {
+    if (rangeCalls().length === 1) {
+      await new Promise<void>(resolve => {
+        releaseFirst = resolve;
+      });
+    }
+    return answerRanges(call);
+  });
+  const store = setup();
+
+  const first = dispatchOn(
+    store,
+    checkChartRanges(1, formDataOf(1), { page: 1 }),
+  ) as Promise<boolean>;
+  while (rangeCalls().length < 1) {
+    await tick();
+  }
+  const second = dispatchOn(
+    store,
+    checkChartRanges(1, formDataOf(1), { page: 2 }),
+  ) as Promise<boolean>;
+
+  expect(await second).toBe(true);
+  releaseFirst();
+  expect(await first).toBe(false);
+  expect(holdOf(store, 1)).toEqual(
+    expect.objectContaining({
+      status: 'valid',
+      ownStateKey: JSON.stringify({ page: 2 }),
+    }),
+  );
+});
+
 test('an unavailable check settles a first-load chart', async () => {
   fetchMock.removeRoutes();
   fetchMock.post(RANGES_URL, { status: 500, body: {} });

@@ -437,6 +437,9 @@ const runningChecks = new WeakMap<
   Map<string, Promise<boolean>>
 >();
 
+/** Per store, the own state of each chart's latest check, as a JSON string. */
+const latestOwnState = new WeakMap<() => LimitsState, Map<number, string>>();
+
 function runChartRangesCheck(
   chartId: number,
   formData: ChartFormData,
@@ -449,6 +452,9 @@ function runChartRangesCheck(
   ): Promise<boolean> => {
     const signature = chartSignature(formData);
     const ownStateKey = JSON.stringify(ownState);
+    const latest = latestOwnState.get(getState) ?? new Map<number, string>();
+    latestOwnState.set(getState, latest);
+    latest.set(chartId, ownStateKey);
     const initialState = getState();
     const { dashboardId, payload } = initialState.timeRangeLimits;
     const openFilterId = openTimeRangeFilterOfChart(chartId, initialState);
@@ -485,6 +491,7 @@ function runChartRangesCheck(
     if (
       state.timeRangeLimits.dashboardId !== dashboardId ||
       current?.signature !== signature ||
+      latest.get(chartId) !== ownStateKey ||
       openTimeRangeFilterOfChart(chartId, state) !== openFilterId ||
       chartHoldMode(state.timeRangeLimits) === 'off'
     ) {
