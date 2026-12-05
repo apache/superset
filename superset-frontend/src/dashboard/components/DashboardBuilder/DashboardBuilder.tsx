@@ -573,16 +573,20 @@ const DashboardBuilder = () => {
   const dispatch = useDispatch();
   const uiConfig = useUiConfig();
   const theme = useTheme();
-  // Standalone/embedded consumers (standalone=1/2/3) render their own chrome
-  // and may hide DashboardHeader entirely (see hideDashboardHeader below),
-  // which is the only place the mobile filter drawer's trigger lives. Rather
-  // than leave native filters unreachable in that case, standalone views
-  // always get the desktop layout -- matching the pre-existing behavior the
-  // docs already promise for embedded dashboards.
-  const standaloneMode = getUrlParam(URL_PARAMS.standalone);
+  // Standalone views (standalone=1/2/3), embedded dashboards and uiConfig
+  // hideTitle render their own chrome and may hide DashboardHeader entirely
+  // (see hideDashboardHeader below), which is the only place the mobile
+  // filter drawer's trigger lives. Rather than leave native filters
+  // unreachable in those cases, they always get the desktop layout, as the
+  // docs promise for embedded dashboards.
+  const standaloneMode =
+    getUrlParam(URL_PARAMS.standalone) ?? DashboardStandaloneMode.None;
   const isMobileViewport = useIsMobile();
   const isNotMobile =
-    !isMobileViewport || standaloneMode !== DashboardStandaloneMode.None;
+    !isMobileViewport ||
+    standaloneMode !== DashboardStandaloneMode.None ||
+    isEmbedded() ||
+    uiConfig.hideTitle;
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Reset the drawer's open state when leaving mobile mode so it doesn't
