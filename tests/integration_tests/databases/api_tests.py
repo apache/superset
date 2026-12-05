@@ -2107,9 +2107,7 @@ class TestDatabaseApi(SupersetTestCase):
         with mock.patch.object(
             example_db.db_engine_spec,
             "get_table_metadata",
-            side_effect=ShillelaghProgrammingError(
-                'Unsupported table: "Jordee Golf"'
-            ),
+            side_effect=ShillelaghProgrammingError('Unsupported table: "Jordee Golf"'),
         ):
             rv = self.client.get(uri)
         assert rv.status_code == 422
