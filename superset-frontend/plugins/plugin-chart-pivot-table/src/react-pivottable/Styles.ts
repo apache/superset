@@ -36,6 +36,13 @@ export const Styles = styled.div<{
       line-height: 1.4;
     }
 
+    /* Icon from icon-based conditional formatting, next to a cell value. */
+    .pvtFormattingIcon {
+      display: inline-flex;
+      vertical-align: middle;
+      margin: 0 ${theme.sizeUnit}px;
+    }
+
     /* The sticky thead and totals row each form their own stacking
      * context, so a z-index on a cell inside them can't outrank the
      * frozen row labels (z-index 1) in the body. The bands themselves

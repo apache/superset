@@ -1060,6 +1060,7 @@ const config: ControlPanelConfig = {
                   serverPagination: Boolean(
                     explore?.controls?.server_pagination?.value,
                   ),
+                  showFormattingIcon: true,
                 };
               },
             },

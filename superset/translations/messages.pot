@@ -7954,6 +7954,9 @@ msgstr ""
 msgid "Formatting column"
 msgstr ""
 
+msgid "Formatting icon"
+msgstr ""
+
 msgid "Formatting object"
 msgstr ""
 
@@ -10444,6 +10447,9 @@ msgstr ""
 
 #, python-format
 msgid "No checkable rows, or the query or transform failed, for partition keys: %(keys)s."
+msgstr ""
+
+msgid "No color"
 msgstr ""
 
 msgid "No color mappings defined. Click \"+ Add more\" to get started."

@@ -525,8 +525,10 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
           resolvedColorScheme = theme[config.colorScheme] as string;
         }
 
+        // A rule without a color (e.g. an icon-only rule) has nothing to paint.
         if (
           config?.column !== undefined &&
+          config?.colorScheme !== undefined &&
           (config?.operator === Comparator.None ||
             (config?.operator !== undefined &&
               (MultipleValueComparators.includes(config?.operator)

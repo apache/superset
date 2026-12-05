@@ -587,7 +587,38 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  icon?: FormattingIcon;
+  iconAlign?: FormattingIconAlign;
 };
+
+/**
+ * Icons that a conditional formatting rule can show next to a cell value.
+ * The key identifies the icon only; its shape and theme color are resolved
+ * in `getIconFormatters`.
+ */
+export enum FormattingIcon {
+  None = 'none',
+  CaretUp = 'caretUp',
+  ArrowRight = 'arrowRight',
+  CaretDown = 'caretDown',
+  Check = 'check',
+  Warning = 'warning',
+  Close = 'close',
+  CheckCircle = 'checkCircle',
+  WarningCircle = 'warningCircle',
+  CloseCircle = 'closeCircle',
+}
+
+export type FormattingIconAlign = 'prefix' | 'suffix';
+
+export type IconFormatters = {
+  column: string;
+  columnFormatting?: string;
+  iconAlign: FormattingIconAlign;
+  getIconFromValue: (
+    value: number | string | boolean | null,
+  ) => FormattingIcon | undefined;
+}[];
 
 export type ColorFormatters = {
   column: string;
