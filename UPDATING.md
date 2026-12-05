@@ -24,6 +24,9 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
+  during development. Please rerun `pip install -r requirements/development.txt && prek install --force` for reconfiguration.
+
 - With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
   archives it, like a dataset: it is hidden everywhere, listed in Recently
   Archived as a "Semantic view", and can be restored by an admin or its
@@ -37,6 +40,7 @@ assists people when migrating to a new version.
   permission; independent of the flag, the Datasets list keeps hiding them. A
   semantic layer whose only views are archived cannot be deleted until they are
   deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
+
 - With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
   contains semantic views is refused with HTTP 422; previously the delete also
   permanently deleted every view in the layer. Delete the views first, as for
