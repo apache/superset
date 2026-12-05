@@ -28,7 +28,7 @@ import { Dayjs, extendedDayjs } from '@superset-ui/core/utils/dates';
 
 /*
  * A copy of the server's time range limit checks
- * (superset/utils/time_range_limits.py): the same maths and messages, run on
+ * (superset/time_range_limits/policy.py): the same maths and messages, run on
  * the naive server-local values /api/v1/time_range/ returns, so the browser
  * clock and time zone never take part. Keep both in step.
  */

@@ -24,7 +24,7 @@ type CompletenessReason = 'incomplete' | 'unverified';
 type FailureReason = CompletenessReason | 'time_range_limit';
 
 // Keep aligned with the reason codes of TimeRangeLimitError and
-// TimeRangeLimitsUnavailableError in superset/utils/time_range_limits.py.
+// TimeRangeLimitsUnavailableError in superset/time_range_limits/policy.py.
 const TIME_RANGE_LIMIT_REASONS = new Set([
   'MAX_SPAN_EXCEEDED',
   'MAX_LOOK_BACK_EXCEEDED',
