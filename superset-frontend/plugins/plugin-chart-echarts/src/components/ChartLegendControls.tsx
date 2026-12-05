@@ -1,0 +1,120 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import { styled } from '@apache-superset/core/theme';
+import { t } from '@apache-superset/core/translation';
+import { Icons, Tooltip } from '@superset-ui/core/components';
+
+export const LEGEND_CONTROLS_VERTICAL_OFFSET = 2;
+
+const ControlsRow = styled.div<{ overlay?: boolean }>`
+  ${({ overlay, theme }) => `
+    align-items: center;
+    background: ${theme.colorBgContainer};
+    display: flex;
+    gap: ${theme.sizeUnit}px;
+    justify-content: flex-end;
+    padding-bottom: ${theme.sizeUnit}px;
+    position: ${overlay ? 'static' : 'sticky'};
+    top: 0;
+    z-index: 1;
+  `}
+`;
+
+const ControlButton = styled.button`
+  ${({ theme }) => `
+    background: transparent;
+    border: 1px solid ${theme.colorBorder};
+    border-radius: ${theme.borderRadius}px;
+    color: ${theme.colorText};
+    cursor: pointer;
+    font: inherit;
+    min-height: ${theme.sizeUnit * 7}px;
+    min-width: ${theme.sizeUnit * 7}px;
+    padding: 0 ${theme.sizeUnit * 2}px;
+
+    &:hover {
+      color: ${theme.colorPrimary};
+    }
+
+    &[aria-pressed='true'] {
+      background: ${theme.colorPrimary};
+      border-color: ${theme.colorPrimary};
+      color: ${theme.colorTextLightSolid};
+    }
+  `}
+`;
+
+export type ChartLegendControlsProps = {
+  highlightMode?: boolean;
+  onAll: () => void;
+  onHighlightToggle?: () => void;
+  onInverse: () => void;
+  overlay?: boolean;
+  showHighlight?: boolean;
+  showSelectors: boolean;
+};
+
+export default function ChartLegendControls({
+  highlightMode = false,
+  onAll,
+  onHighlightToggle,
+  onInverse,
+  overlay,
+  showHighlight = false,
+  showSelectors,
+}: ChartLegendControlsProps) {
+  if (!showSelectors && !showHighlight) {
+    return null;
+  }
+
+  return (
+    <ControlsRow overlay={overlay}>
+      {showSelectors && (
+        <>
+          <Tooltip placement="bottom" title={t('All')}>
+            <ControlButton type="button" aria-label={t('All')} onClick={onAll}>
+              <Icons.AppstoreOutlined iconSize="m" aria-hidden />
+            </ControlButton>
+          </Tooltip>
+          <Tooltip placement="bottom" title={t('Inverse')}>
+            <ControlButton
+              type="button"
+              aria-label={t('Inverse')}
+              onClick={onInverse}
+            >
+              <Icons.SwapOutlined iconSize="m" aria-hidden />
+            </ControlButton>
+          </Tooltip>
+        </>
+      )}
+      {showHighlight && (
+        <Tooltip placement="bottom" title={t('Highlight')}>
+          <ControlButton
+            type="button"
+            aria-label={t('Highlight')}
+            aria-pressed={highlightMode}
+            onClick={() => onHighlightToggle?.()}
+          >
+            <Icons.HighlightOutlined iconSize="m" aria-hidden />
+          </ControlButton>
+        </Tooltip>
+      )}
+    </ControlsRow>
+  );
+}
