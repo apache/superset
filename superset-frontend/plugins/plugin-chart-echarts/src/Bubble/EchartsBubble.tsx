@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ContextMenuFilters,
   DataRecordValue,
@@ -25,12 +25,25 @@ import {
   getTimeFormatter,
   QueryFormColumn,
   QueryObjectFilterClause,
+  WithLegend,
 } from '@superset-ui/core';
+import { styled } from '@apache-superset/core/theme';
 import { BubbleChartTransformedProps } from './types';
 import Echart from '../components/Echart';
-import { EventHandlers } from '../types';
+import {
+  EchartsHandler,
+  EventHandlers,
+  LegendOrientation,
+  LegendType,
+} from '../types';
+import ChartLegendControls, {
+  LEGEND_CONTROLS_GAP,
+  LEGEND_CONTROLS_INSET,
+  LEGEND_CONTROLS_VERTICAL_OFFSET,
+  useChartLegendControlsWidth,
+} from '../components/ChartLegendControls';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
-import { formatSeriesName } from '../utils/series';
+import { applyHighlightOpacity, formatSeriesName } from '../utils/series';
 import {
   getSelectedCrossFilterKeys,
   toJsonSafeFilterValue,
@@ -42,6 +55,16 @@ import {
   isBubbleDatum,
   SERIES_INDEX,
 } from './crossFilter';
+import { DEFAULT_HIGHLIGHT_FORM_DATA } from '../constants';
+import TimeseriesLegend from '../Timeseries/TimeseriesLegend';
+
+const ScrollLegendControlsOverlay = styled.div`
+  position: absolute;
+  right: ${LEGEND_CONTROLS_INSET}px;
+  top: 0;
+  width: max-content;
+  z-index: 2;
+`;
 
 const noop = () => {};
 
@@ -91,6 +114,7 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     echartOptions,
     refs,
     formData,
+    customLegend,
     emitCrossFilters,
     filterState,
     setDataMask = noop,
@@ -100,6 +124,99 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     onLegendScroll,
   } = props;
   const { entity, series, dateFormat } = formData;
+  const deselectedSeries = useMemo<string[]>(
+    () =>
+      Array.isArray(formData.highlightDeselectedSeries)
+        ? formData.highlightDeselectedSeries.filter(
+            (name: unknown): name is string => typeof name === 'string',
+          )
+        : [],
+    [formData.highlightDeselectedSeries],
+  );
+  const deselectedOpacity =
+    typeof formData.highlightOpacity === 'number'
+      ? formData.highlightOpacity
+      : (DEFAULT_HIGHLIGHT_FORM_DATA.highlightOpacity ?? 1);
+  const showHighlight =
+    formData.showSelectorLegend !== false &&
+    (formData.showHighlightLegend ?? true);
+  const [highlightMode, setHighlightMode] = useState(false);
+  const toggleHighlightMode = useCallback(
+    () => setHighlightMode(enabled => !enabled),
+    [],
+  );
+  const highlightActive = showHighlight && highlightMode;
+  const echartRef = useRef<EchartsHandler | null>(null);
+  refs.echartRef = echartRef;
+  const dispatchLegendAction = useCallback(
+    (action: { name?: string; seriesName?: string; type: string }) => {
+      echartRef.current?.getEchartInstance()?.dispatchAction(action);
+    },
+    [],
+  );
+  const shouldRenderScrollLegendControls =
+    !customLegend &&
+    height > 80 &&
+    formData.showLegend !== false &&
+    (formData.legendType ?? LegendType.Scroll) === LegendType.Scroll &&
+    (formData.legendOrientation ?? LegendOrientation.Top) ===
+      LegendOrientation.Top;
+  const showSelectorControls = formData.showSelectorLegend !== false;
+  const { ref: scrollLegendControlsRef, width: scrollLegendControlsWidth } =
+    useChartLegendControlsWidth(
+      shouldRenderScrollLegendControls,
+      `${showSelectorControls}:${showHighlight}`,
+    );
+  const chartEchartOptions = useMemo(() => {
+    const optionsWithLegendPadding =
+      shouldRenderScrollLegendControls &&
+      scrollLegendControlsWidth > 0 &&
+      echartOptions.legend &&
+      !Array.isArray(echartOptions.legend)
+        ? {
+            ...echartOptions,
+            legend: {
+              ...echartOptions.legend,
+              top: LEGEND_CONTROLS_VERTICAL_OFFSET,
+              right:
+                scrollLegendControlsWidth +
+                LEGEND_CONTROLS_INSET +
+                LEGEND_CONTROLS_GAP,
+            },
+          }
+        : echartOptions;
+    if (
+      !highlightActive ||
+      deselectedSeries.length === 0 ||
+      deselectedOpacity === 1 ||
+      !Array.isArray(optionsWithLegendPadding.series)
+    ) {
+      return optionsWithLegendPadding;
+    }
+
+    const deselected = new Set(deselectedSeries);
+    const keptSeriesNames = optionsWithLegendPadding.series
+      .map(seriesOption => (seriesOption as { name?: unknown })?.name)
+      .filter(
+        (name): name is string =>
+          typeof name === 'string' && !deselected.has(name),
+      );
+    return {
+      ...optionsWithLegendPadding,
+      series: applyHighlightOpacity(
+        optionsWithLegendPadding.series,
+        keptSeriesNames,
+        deselectedOpacity,
+      ),
+    };
+  }, [
+    deselectedOpacity,
+    deselectedSeries,
+    echartOptions,
+    highlightActive,
+    scrollLegendControlsWidth,
+    shouldRenderScrollLegendControls,
+  ]);
 
   const crossFilterHandlers: EventHandlers = useMemo(() => {
     const selectedKeys = getSelectedCrossFilterKeys(
@@ -172,15 +289,84 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     ...legendEventHandlers,
     ...crossFilterHandlers,
   };
-
-  return (
+  const renderChart = (chartHeight: number, chartWidth: number) => (
     <Echart
-      height={height}
-      width={width}
-      echartOptions={echartOptions}
+      ref={echartRef}
+      height={chartHeight}
+      width={chartWidth}
+      echartOptions={chartEchartOptions}
       eventHandlers={eventHandlers}
       refs={refs}
       vizType={formData.vizType}
+    />
+  );
+
+  if (!customLegend) {
+    if (shouldRenderScrollLegendControls) {
+      return (
+        <div style={{ position: 'relative', height, width }}>
+          <ScrollLegendControlsOverlay ref={scrollLegendControlsRef}>
+            <ChartLegendControls
+              highlightMode={highlightActive}
+              onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
+              onHighlightToggle={toggleHighlightMode}
+              onInverse={() =>
+                dispatchLegendAction({ type: 'legendInverseSelect' })
+              }
+              overlay
+              showHighlight={showHighlight}
+              showSelectors={showSelectorControls}
+            />
+          </ScrollLegendControlsOverlay>
+          {renderChart(height, width)}
+        </div>
+      );
+    }
+    return renderChart(height, width);
+  }
+
+  const isVerticalLegend =
+    customLegend.orientation === LegendOrientation.Left ||
+    customLegend.orientation === LegendOrientation.Right;
+  const maxHeight = isVerticalLegend
+    ? height
+    : Math.min(160, Math.floor(Math.max(height, 0) * 0.3));
+  const maxWidth = isVerticalLegend
+    ? Math.floor(Math.max(width, 0) * 0.4)
+    : undefined;
+  const shouldRenderCustomLegend =
+    customLegend.items.length > 0 &&
+    (isVerticalLegend ? maxWidth !== undefined && maxWidth > 0 : maxHeight > 0);
+
+  if (!shouldRenderCustomLegend) {
+    return renderChart(height, width);
+  }
+
+  return (
+    <WithLegend
+      height={height}
+      position={customLegend.orientation}
+      width={width}
+      renderLegend={() => (
+        <TimeseriesLegend
+          {...customLegend}
+          highlightMode={highlightActive}
+          maxHeight={maxHeight}
+          maxWidth={maxWidth}
+          onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
+          onHighlightToggle={toggleHighlightMode}
+          onInverse={() =>
+            dispatchLegendAction({ type: 'legendInverseSelect' })
+          }
+          onToggle={name =>
+            dispatchLegendAction({ name, type: 'legendToggleSelect' })
+          }
+          showHighlight={showHighlight}
+        />
+      )}
+      renderChart={({ height: chartHeight, width: chartWidth }) =>
+        renderChart(chartHeight, chartWidth)
+      }
     />
   );
 }

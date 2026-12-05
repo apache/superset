@@ -48,7 +48,10 @@ import {
 } from '../types';
 import Echart from '../components/Echart';
 import ChartLegendControls, {
+  LEGEND_CONTROLS_GAP,
+  LEGEND_CONTROLS_INSET,
   LEGEND_CONTROLS_VERTICAL_OFFSET,
+  useChartLegendControlsWidth,
 } from '../components/ChartLegendControls';
 import {
   getViableTimeseriesEchartOptions,
@@ -86,13 +89,12 @@ const MAX_CUSTOM_LEGEND_HEIGHT_RATIO = 0.3;
 const MIN_TIMESERIES_PLOT_HEIGHT = 80;
 // Maximum fraction of chart width that a Left/Right HTML legend may occupy.
 const MAX_CUSTOM_LEGEND_WIDTH_RATIO = 0.4;
-const SCROLL_LEGEND_CONTROLS_WIDTH = 240;
 
 const ScrollLegendControlsOverlay = styled.div`
   position: absolute;
-  right: 8px;
+  right: ${LEGEND_CONTROLS_INSET}px;
   top: 0;
-  width: ${SCROLL_LEGEND_CONTROLS_WIDTH}px;
+  width: max-content;
   z-index: 2;
 `;
 
@@ -960,15 +962,22 @@ export default function EchartsTimeseries({
     formData.legendType === LegendType.Scroll &&
     formData.legendOrientation === LegendOrientation.Top &&
     !(formData.colorByPrimaryAxis && ensureIsArray(groupby).length === 0);
+  const showSelectorControls = formData.showSelectorLegend !== false;
+  const { ref: scrollLegendControlsRef, width: scrollLegendControlsWidth } =
+    useChartLegendControlsWidth(
+      shouldRenderScrollLegendControls,
+      `${showSelectorControls}:${showHighlight}`,
+    );
   const chartEchartOptions = useMemo(() => {
     const options = getViableTimeseriesEchartOptions(
       echartOptions,
       chartBodyHeight,
       formData.zoomable,
     );
-    const optionsWithLegendOffset =
+    const optionsWithLegendPadding =
       shouldRenderScrollLegendControls &&
       formData.showSelectorLegend !== false &&
+      scrollLegendControlsWidth > 0 &&
       options.legend &&
       !Array.isArray(options.legend)
         ? {
@@ -976,11 +985,15 @@ export default function EchartsTimeseries({
             legend: {
               ...options.legend,
               top: LEGEND_CONTROLS_VERTICAL_OFFSET,
+              right:
+                scrollLegendControlsWidth +
+                LEGEND_CONTROLS_INSET +
+                LEGEND_CONTROLS_GAP,
             },
           }
         : options;
-    if (!Array.isArray(optionsWithLegendOffset.series)) {
-      return optionsWithLegendOffset;
+    if (!Array.isArray(optionsWithLegendPadding.series)) {
+      return optionsWithLegendPadding;
     }
 
     if (
@@ -988,19 +1001,19 @@ export default function EchartsTimeseries({
       deselectedSeries.length === 0 ||
       deselectedOpacity === 1
     ) {
-      return optionsWithLegendOffset;
+      return optionsWithLegendPadding;
     }
     const deselected = new Set(deselectedSeries);
-    const keptSeriesNames = optionsWithLegendOffset.series
+    const keptSeriesNames = optionsWithLegendPadding.series
       .map(series => (series as { name?: unknown })?.name)
       .filter(
         (name): name is string =>
           typeof name === 'string' && !deselected.has(name),
       );
     return {
-      ...optionsWithLegendOffset,
+      ...optionsWithLegendPadding,
       series: applyHighlightOpacity(
-        optionsWithLegendOffset.series,
+        optionsWithLegendPadding.series,
         keptSeriesNames,
         deselectedOpacity,
       ),
@@ -1012,6 +1025,7 @@ export default function EchartsTimeseries({
     highlightActive,
     deselectedOpacity,
     deselectedSeries,
+    scrollLegendControlsWidth,
     shouldRenderScrollLegendControls,
     formData.showSelectorLegend,
   ]);
@@ -1069,7 +1083,7 @@ export default function EchartsTimeseries({
         />
       ) : shouldRenderScrollLegendControls ? (
         <div style={{ position: 'relative', height: chartBodyHeight, width }}>
-          <ScrollLegendControlsOverlay>
+          <ScrollLegendControlsOverlay ref={scrollLegendControlsRef}>
             <ChartLegendControls
               highlightMode={highlightActive}
               onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
@@ -1079,7 +1093,7 @@ export default function EchartsTimeseries({
               }
               overlay
               showHighlight={showHighlight}
-              showSelectors={formData.showSelectorLegend !== false}
+              showSelectors={showSelectorControls}
             />
           </ScrollLegendControlsOverlay>
           {renderEchart({ chartHeight: chartBodyHeight, chartWidth: width })}

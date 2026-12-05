@@ -16,11 +16,53 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useLayoutEffect, useRef, useState } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Icons, Tooltip } from '@superset-ui/core/components';
 
 export const LEGEND_CONTROLS_VERTICAL_OFFSET = 2;
+
+export const LEGEND_CONTROLS_INSET = 8;
+export const LEGEND_CONTROLS_GAP = 8;
+
+export function useChartLegendControlsWidth(
+  enabled: boolean,
+  controlsKey: string,
+) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!enabled) {
+      setWidth(0);
+      return undefined;
+    }
+
+    const element = ref.current;
+    if (!element) {
+      return undefined;
+    }
+
+    const measure = () => {
+      const measuredWidth = element.getBoundingClientRect().width;
+      setWidth(currentWidth =>
+        currentWidth === measuredWidth ? currentWidth : measuredWidth,
+      );
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [controlsKey, enabled]);
+
+  return { ref, width };
+}
 
 const ControlsRow = styled.div<{ overlay?: boolean }>`
   ${({ overlay, theme }) => `
@@ -32,6 +74,7 @@ const ControlsRow = styled.div<{ overlay?: boolean }>`
     padding-bottom: ${theme.sizeUnit}px;
     position: ${overlay ? 'static' : 'sticky'};
     top: 0;
+    width: ${overlay ? 'max-content' : '100%'};
     z-index: 1;
   `}
 `;

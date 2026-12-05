@@ -16,19 +16,50 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render } from '@testing-library/react';
+import {
+  render,
+  screen,
+  userEvent,
+} from '../../../../spec/helpers/testing-library';
+import type { ReactNode } from 'react';
 import { ChartProps, SqlaFormData } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
 import EchartsBubble from '../../src/Bubble/EchartsBubble';
 import transformProps from '../../src/Bubble/transformProps';
-import { EchartsBubbleChartProps } from '../../src/Bubble/types';
+import type { EchartsBubbleChartProps } from '../../src/Bubble/types';
 import Echart from '../../src/components/Echart';
-import { EventHandlers } from '../../src/types';
+import { LegendType } from '../../src/types';
+import type { EchartsProps, EventHandlers } from '../../src/types';
 
 jest.mock('../../src/components/Echart', () => ({
   __esModule: true,
   default: jest.fn(() => null),
 }));
+
+jest.mock('@superset-ui/core', () => {
+  const core =
+    jest.requireActual<typeof import('@superset-ui/core')>('@superset-ui/core');
+  const React = jest.requireActual<typeof import('react')>('react');
+
+  return {
+    ...core,
+    WithLegend: (props: {
+      height: number | string;
+      width: number | string;
+      renderChart: (size: { width: number; height: number }) => ReactNode;
+      renderLegend?: (args: { direction: string }) => ReactNode;
+    }) =>
+      React.createElement(
+        React.Fragment,
+        null,
+        props.renderLegend?.({ direction: 'row' }),
+        props.renderChart({
+          height: Number(props.height),
+          width: Number(props.width),
+        }),
+      ),
+  };
+});
 
 const mockedEchart = jest.mocked(Echart);
 
@@ -67,6 +98,9 @@ function setup(
     emitCrossFilters?: boolean;
     filterState?: { selectedValues?: string[] | null };
     series?: string;
+    highlight?: boolean;
+    showHighlight?: boolean;
+    legendType?: LegendType;
   } = {},
 ) {
   const onContextMenu = jest.fn();
@@ -76,6 +110,17 @@ function setup(
       formData: {
         ...formData,
         ...(overrides.series ? { series: overrides.series } : {}),
+        ...(overrides.legendType ? { legendType: overrides.legendType } : {}),
+        ...(overrides.highlight
+          ? {
+              highlightDeselectedSeries: ['Alpha Cognac'],
+              highlightOpacity: 0.2,
+              showHighlightLegend: true,
+            }
+          : {}),
+        ...(overrides.showHighlight !== undefined
+          ? { showHighlightLegend: overrides.showHighlight }
+          : {}),
       },
       width: 800,
       height: 600,
@@ -100,9 +145,16 @@ function setup(
     />,
   );
 
-  const lastCall = mockedEchart.mock.calls[mockedEchart.mock.calls.length - 1];
-  const { eventHandlers } = lastCall[0] as { eventHandlers: EventHandlers };
-  return { eventHandlers, onContextMenu, setDataMask };
+  const lastCall = [...mockedEchart.mock.calls]
+    .reverse()
+    .find(([props]) => props !== undefined);
+  if (!lastCall) {
+    throw new Error('Bubble chart did not render');
+  }
+  const { eventHandlers } = lastCall[0] as {
+    eventHandlers: EventHandlers;
+  };
+  return { eventHandlers, onContextMenu, setDataMask, transformed };
 }
 
 beforeEach(() => {
@@ -153,6 +205,103 @@ test('keeps legend handlers next to the cross-filter handlers', () => {
   expect(eventHandlers.click).toEqual(expect.any(Function));
   expect(eventHandlers.contextmenu).toEqual(expect.any(Function));
   expect(eventHandlers.legendselectchanged).toEqual(expect.any(Function));
+});
+
+test('keeps the native ECharts legend for Scroll mode', () => {
+  const { transformed } = setup();
+  const { legend } = transformed.echartOptions;
+
+  expect(legend).toMatchObject({
+    show: true,
+    type: LegendType.Scroll,
+    selector: false,
+  });
+});
+
+test('reserves the measured width of Scroll controls in the native legend', () => {
+  const getBoundingClientRect = jest
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function getControlsRect(this: HTMLElement) {
+      const measuredControlsWidth = this.querySelector(
+        'button[aria-label="Highlight"]',
+      )
+        ? 128
+        : 96;
+      return {
+        bottom: 32,
+        height: 32,
+        left: 0,
+        right: measuredControlsWidth,
+        top: 0,
+        width: measuredControlsWidth,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    });
+
+  setup({ showHighlight: false });
+
+  const withoutHighlightCall = [...mockedEchart.mock.calls]
+    .reverse()
+    .find(([props]) => props !== undefined);
+  if (!withoutHighlightCall) {
+    throw new Error('Bubble chart did not render');
+  }
+  const [withoutHighlightProps] = withoutHighlightCall as [EchartsProps];
+
+  mockedEchart.mockClear();
+  setup({ showHighlight: true });
+
+  const withHighlightCall = [...mockedEchart.mock.calls]
+    .reverse()
+    .find(([props]) => props !== undefined);
+  if (!withHighlightCall) {
+    throw new Error('Bubble chart did not render');
+  }
+  const [withHighlightProps] = withHighlightCall as [EchartsProps];
+
+  expect(withoutHighlightProps.echartOptions.legend).toMatchObject({
+    right: 96 + 8 + 8,
+  });
+  expect(withHighlightProps.echartOptions.legend).toMatchObject({
+    right: 128 + 8 + 8,
+  });
+  getBoundingClientRect.mockRestore();
+});
+
+test('uses the custom legend layout for List mode', () => {
+  const { transformed } = setup({ legendType: LegendType.Plain });
+  const { legend } = transformed.echartOptions;
+
+  expect(legend).toMatchObject({ show: false });
+  expect(screen.getByText('Alpha Cognac')).toBeInTheDocument();
+  expect(screen.getByText('AV Stores, Co.')).toBeInTheDocument();
+});
+
+test('the legend Highlight button applies the author-selected series opacity', async () => {
+  const user = userEvent.setup();
+  setup({ highlight: true });
+
+  await user.click(screen.getByRole('button', { name: 'Highlight' }));
+
+  const lastCall = [...mockedEchart.mock.calls]
+    .reverse()
+    .find(([props]) => props !== undefined);
+  if (!lastCall) {
+    throw new Error('Bubble chart did not render');
+  }
+  const [chartProps] = lastCall as [EchartsProps];
+  const { series: chartSeries } = chartProps.echartOptions;
+  expect(Array.isArray(chartSeries)).toBe(true);
+  if (!Array.isArray(chartSeries)) {
+    throw new Error('Bubble chart series did not render as a list');
+  }
+  const fadedSeries = chartSeries.find(
+    seriesOption =>
+      'name' in seriesOption && seriesOption.name === 'Alpha Cognac',
+  );
+  expect(fadedSeries).toHaveProperty('itemStyle.opacity', 0.12);
 });
 
 test('click does not emit a cross-filter when cross-filtering is disabled', () => {

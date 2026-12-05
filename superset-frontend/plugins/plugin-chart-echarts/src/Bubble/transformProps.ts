@@ -28,7 +28,11 @@ import {
   NumberFormatter,
   tooltipHtml,
 } from '@superset-ui/core';
-import { EchartsBubbleChartProps, EchartsBubbleFormData } from './types';
+import type {
+  BubbleChartTransformedProps,
+  EchartsBubbleChartProps,
+  EchartsBubbleFormData,
+} from './types';
 import { DEFAULT_FORM_DATA, MINIMUM_BUBBLE_SIZE } from './constants';
 import { defaultGrid } from '../defaults';
 import {
@@ -39,7 +43,7 @@ import {
   sanitizeHtml,
 } from '../utils/series';
 import { resolveLegendLayout } from '../utils/legendLayout';
-import { Refs } from '../types';
+import { LegendOrientation, LegendType, Refs } from '../types';
 import { parseAxisBound } from '../utils/controls';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPadding } from '../Timeseries/transformers';
@@ -47,6 +51,7 @@ import { convertInteger } from '../utils/convertInteger';
 import { OpacityEnum } from '../constants';
 import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import { formatBubbleValue, getBubbleCrossFilterKey } from './crossFilter';
+import type { TimeseriesCustomLegend } from '../Timeseries/types';
 
 const isIterable = (obj: any): obj is Iterable<any> =>
   obj != null && typeof obj[Symbol.iterator] === 'function';
@@ -107,7 +112,9 @@ export function formatTooltip(
   );
 }
 
-export default function transformProps(chartProps: EchartsBubbleChartProps) {
+export default function transformProps(
+  chartProps: EchartsBubbleChartProps,
+): BubbleChartTransformedProps {
   const {
     height,
     width,
@@ -228,12 +235,14 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     theme,
     type: legendType,
   });
+  const usesCustomLegend = showLegend && legendType === LegendType.Plain;
+  const nativeLegendVisible = showLegend && !usesCustomLegend;
 
   const [xAxisMin, xAxisMax] = (xAxisBounds || []).map(parseAxisBound);
   const [yAxisMin, yAxisMax] = (yAxisBounds || []).map(parseAxisBound);
 
   const padding = getPadding(
-    showLegend,
+    nativeLegendVisible,
     legendOrientation,
     true,
     false,
@@ -243,6 +252,27 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     convertInteger(yAxisTitleMargin),
     convertInteger(xAxisTitleMargin),
   );
+  const customLegend: TimeseriesCustomLegend | undefined = usesCustomLegend
+    ? {
+        grid: {
+          top: padding.top,
+          bottom: padding.bottom,
+        },
+        items: legendData.map(name => ({
+          color: colorFn(name, sliceId),
+          icon: {
+            opacity: 1,
+            shape: 'symbol',
+            symbol: 'circle',
+          },
+          interactive: true,
+          name,
+          selected: legendState?.[name] !== false,
+        })),
+        orientation: legendOrientation,
+        showSelectors: showSelectorLegend !== false,
+      }
+    : undefined;
 
   const xAxisType = logXAxis ? AxisType.Log : AxisType.Value;
   const echartOptions: EChartsCoreOption = {
@@ -290,12 +320,17 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
       ...getLegendProps(
         effectiveLegendType,
         legendOrientation,
-        showLegend,
+        nativeLegendVisible,
         theme,
-        showSelectorLegend,
+        showSelectorLegend !== false,
         false,
         legendState,
       ),
+      ...(nativeLegendVisible &&
+      effectiveLegendType === LegendType.Scroll &&
+      legendOrientation === LegendOrientation.Top
+        ? { selector: false }
+        : {}),
       scrollDataIndex: getLegendScrollDataIndex(legendIndex, legendData.length),
       data: legendData,
     },
@@ -336,5 +371,6 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     filterState,
     emitCrossFilters,
     coltypeMapping,
+    customLegend,
   };
 }
