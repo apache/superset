@@ -206,12 +206,13 @@ class SemanticLayer(AuditMixinNullable, Model):
     # Permission string for FAB's datasource_access PVM mechanism.
     perm = Column(String(1000), nullable=True)
 
-    # Semantic views relationship
+    # The database refuses to delete a layer that still has views, so the ORM
+    # must neither delete nor orphan them: ``passive_deletes="all"`` leaves loaded
+    # views untouched and lets the restrictive foreign key decide.
     semantic_views: Mapped[list[SemanticView]] = relationship(
         "SemanticView",
         back_populates="semantic_layer",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
     def __repr__(self) -> str:
@@ -260,16 +261,6 @@ class SemanticLayer(AuditMixinNullable, Model):
         from superset import security_manager
 
         security_manager.semantic_layer_before_update(mapper, connection, target)
-
-    @staticmethod
-    def before_delete(
-        mapper: Mapper,
-        connection: Connection,
-        target: "SemanticLayer",
-    ) -> None:
-        from superset import security_manager
-
-        security_manager.semantic_layer_before_delete(mapper, connection, target)
 
     @staticmethod
     def after_delete(
@@ -359,7 +350,7 @@ class SemanticView(AuditMixinNullable, Model):
     # Semantic layer relationship
     semantic_layer_uuid = Column(
         UUIDType(binary=True),
-        ForeignKey("semantic_layers.uuid", ondelete="CASCADE"),
+        ForeignKey("semantic_layers.uuid"),
         nullable=False,
     )
     semantic_layer: SemanticLayer = relationship(
@@ -895,6 +886,16 @@ class SemanticView(AuditMixinNullable, Model):
         keys: list[Hashable] = [self.metadata_generation, "semantic-null-filters-v2"]
         if discriminator is not None:
             keys.append(("semantic-result-version", *discriminator))
+        # A series limit with no Sort by metric now ranks by the first chart
+        # metric; keep its cached results apart from earlier name-ranked ones.
+        if (
+            query_obj.get("series_limit")
+            and query_obj.get("series_columns")
+            and query_obj.get("columns")
+            and query_obj.get("metrics")
+            and not query_obj.get("series_limit_metric")
+        ):
+            keys.append("semantic-series-rank-first-metric-v1")
         return keys
 
     @property
@@ -1034,15 +1035,16 @@ class SemanticView(AuditMixinNullable, Model):
         sel_metrics, sel_dims = self._compat_selection(
             selected_metrics, selected_dimensions
         )
-        compatible: set[Dimension] = self.implementation.get_compatible_dimensions(
-            sel_metrics, sel_dims
-        )
+        implementation: SemanticViewABC = self.implementation
+        with provider_code():
+            compatible: set[Dimension] = implementation.get_compatible_dimensions(
+                sel_metrics, sel_dims
+            )
         return sorted({d.name for d in compatible})
 
 
 sa.event.listen(SemanticLayer, "after_insert", SemanticLayer.after_insert)
 sa.event.listen(SemanticLayer, "before_update", SemanticLayer.before_update)
-sa.event.listen(SemanticLayer, "before_delete", SemanticLayer.before_delete)
 sa.event.listen(SemanticLayer, "after_delete", SemanticLayer.after_delete)
 
 sa.event.listen(SemanticView, "after_insert", SemanticView.after_insert)
