@@ -24,6 +24,12 @@ import { DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
 import { SET_DIRECT_PATH } from 'src/dashboard/actions/dashboardState';
 import { FilterCardContent } from './FilterCardContent';
 
+// react-redux 8 exports are not reconfigurable; re-export them as plain
+// properties so individual tests can jest.spyOn them.
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+}));
+
 const baseInitialState = {
   dashboardInfo: {},
   nativeFilters: {
