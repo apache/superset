@@ -41,7 +41,7 @@ executing==2.3.0
 fastjsonschema==2.22.2
 fonttools==4.67.0
 fqdn==1.6.0
-geopandas==1.1.1
+geopandas==1.1.2
 h11==0.16.0
 httpcore==1.0.9
 httpx==0.28.1
@@ -77,7 +77,7 @@ matplotlib==3.10.3
 matplotlib-inline==0.2.2
 mistune==3.4.0
 nbclient==0.11.0
-nbconvert==7.16.6
+nbconvert==7.17.2
 nbformat==5.11.1
 nest-asyncio==1.6.0
 notebook==7.6.3
@@ -106,7 +106,7 @@ python-json-logger==4.2.0
 pyyaml==6.0.3
 pyzmq==27.2.0
 referencing==0.37.0
-requests==2.32.4
+requests==2.33.1
 rfc3339-validator==0.1.4
 rfc3986-validator==0.1.1
 rfc3987-syntax==1.1.0
@@ -114,11 +114,11 @@ rpds-py==2026.9.1
 send2trash==2.1.0
 shapely==2.1.1
 six==1.17.0
-soupsieve==2.10
+soupsieve==4.1.4
 stack-data==0.6.3
 terminado==0.18.1
 tinycss2==1.5.1
-tornado==6.6
+tornado==6.6.2
 traitlets==5.16.1
 typing-extensions==4.16.0
 tzdata==2026.5
