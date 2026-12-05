@@ -45,11 +45,8 @@ import { getColtypesMapping } from '../utils/series';
 import { normalizeRgbaColor } from '../utils/colors';
 import { Refs } from '../types';
 import { NULL_STRING, OpacityEnum } from '../constants';
-import {
-  isWaterfallBarDimmed,
-  getSelectedWaterfallKeys,
-  WaterfallCategory,
-} from './crossFilter';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import { isWaterfallBarDimmed, WaterfallCategory } from './crossFilter';
 
 type EChartsOption = ComposeOption<BarSeriesOption>;
 
@@ -185,7 +182,7 @@ export default function transformProps(
     coltypes: queryData?.coltypes ?? [],
     colnames: queryData?.colnames ?? [],
   });
-  const selectedKeys = getSelectedWaterfallKeys(filterState?.selectedValues);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const { setDataMask = () => {}, onContextMenu, onLegendStateChanged } = hooks;
   const {
     currencyFormat,
