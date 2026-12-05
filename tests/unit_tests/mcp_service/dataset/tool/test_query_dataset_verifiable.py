@@ -28,6 +28,7 @@ import importlib
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
@@ -43,6 +44,16 @@ from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
 query_dataset_module = importlib.import_module(
     "superset.mcp_service.dataset.tool.query_dataset"
 )
+
+
+def test_upgrade_documentation_explains_total_rows_contract() -> None:
+    """Clients need migration guidance for nullable totals and the cache miss."""
+    updating = (Path(__file__).resolve().parents[5] / "UPDATING.md").read_text()
+    next_section = updating.split("## Next\n", 1)[1].split("\n## ", 1)[0]
+    entry = next_section.split("- MCP `query_dataset`", 1)[1].split("\n- ", 1)[0]
+    assert "`total_rows=null`" in entry
+    assert "`row_limit + 1`" in entry
+    assert "miss once" in entry
 
 
 @pytest.fixture(autouse=True)

@@ -27,10 +27,11 @@ import time
 from typing import Any, cast, Literal
 
 from fastmcp import Context
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
@@ -69,6 +70,7 @@ from superset.mcp_service.dataset.schemas import (
     QueryDatasetRequest,
     QueryDatasetResponse,
 )
+from superset.mcp_service.middleware import _is_user_error_for_reporting
 from superset.mcp_service.privacy import (
     DATA_MODEL_METADATA_ERROR_TYPE,
     requires_data_model_metadata_access,
@@ -218,6 +220,27 @@ def _describe_unapplied(statuses: list[QueryDatasetFilterStatus]) -> list[str]:
         for status in statuses
         if status.status != FILTER_APPLIED
     ]
+
+
+def _is_client_query_failure(exc: Exception) -> bool:
+    """Whether a command failure is the caller's query rather than a system fault.
+
+    ``ChartDataCommand.run`` reports a statement the warehouse rejected (bad
+    SQL, e.g. "window functions are not allowed in GROUP BY") as a bare
+    ``ChartDataQueryFailedError``, which inherits status 500 and so is not a
+    user error by ``_is_user_error_for_reporting``. Treat it as client-caused,
+    matching the chart-data API's 400, unless it wraps a database error other
+    than ``ProgrammingError`` (e.g. ``OperationalError`` while connecting),
+    which stays at ``error``.
+    """
+    if _is_user_error_for_reporting(exc):
+        return True
+    if isinstance(exc, ChartDataQueryFailedError):
+        cause = exc.__cause__
+        return not isinstance(cause, SQLAlchemyError) or isinstance(
+            cause, ProgrammingError
+        )
+    return False
 
 
 async def _query_dataset(  # noqa: C901
@@ -726,7 +749,8 @@ async def _query_dataset(  # noqa: C901
 
     except (CommandException, SupersetException) as exc:
         error_text = bounded_exception_message(exc)
-        await ctx.error("Query failed: %s" % (error_text,))
+        log = ctx.warning if _is_client_query_failure(exc) else ctx.error
+        await log("Query failed: %s" % (error_text,))
         return DatasetError.create(
             error=f"Query execution failed: {error_text}",
             error_type="QueryError",
