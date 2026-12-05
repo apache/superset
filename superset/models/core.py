@@ -1201,7 +1201,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             )
         # Embedded guests do not use OAuth2 tokens or redirect URLs, including when
         # a worker restores their identity without a request context.
-        oauth2_config = None if embedded_fallback else self.get_oauth2_config()
+        oauth2_config = (
+            None
+            if embedded_fallback or self.db_engine_spec.resolves_oauth2_token_on_connect
+            else self.get_oauth2_config()
+        )
         access_token = (
             get_oauth2_access_token(
                 oauth2_config,
@@ -2497,6 +2501,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         admins to create custom OAuth2 clients from the Superset UI, and assign them to
         specific databases.
         """
+        if not self.db_engine_spec.allows_database_oauth2(self):
+            return False
         try:
             client_config = self.get_oauth2_config()
         except ValidationError:
@@ -2517,6 +2523,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         admins to create custom OAuth2 clients from the Superset UI, and assign them to
         specific databases.
         """
+        if not self.db_engine_spec.allows_database_oauth2(self):
+            return None
         try:
             encrypted_extra = json.loads(self.encrypted_extra or "{}")
         except json.JSONDecodeError as ex:

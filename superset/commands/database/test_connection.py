@@ -27,6 +27,7 @@ from superset.commands.database.exceptions import (
     DatabaseTestConnectionDriverError,
     DatabaseTestConnectionUnexpectedError,
     DatabaseTestConnectionUnsafeRebindError,
+    MissingOAuth2TokenError,
 )
 from superset.commands.database.ssh_tunnel.exceptions import (
     SSHTunnelDatabasePortError,
@@ -177,6 +178,10 @@ class TestConnectionDatabaseCommand(BaseCommand):
             with database.get_sqla_engine() as engine:
                 try:
                     alive = ping(engine)
+                except MissingOAuth2TokenError:
+                    if database.id is None:
+                        return
+                    raise
                 except SupersetTimeoutException as ex:
                     raise SupersetTimeoutException(
                         error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
