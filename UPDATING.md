@@ -37,6 +37,27 @@ assists people when migrating to a new version.
   engine requires removing it from that engine's own entry as well. Add functions
   under the child engine's entry to disallow more. An empty child entry does not
   clear the parent's list.
+- With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
+  archives it, like a dataset: it is hidden everywhere, listed in Recently
+  Archived as a "Semantic view", and can be restored by an admin or its
+  creator, or deleted permanently there or by the retention task. Charts,
+  dashboards and filters that use an archived view show an error until it is
+  restored; a purge keeps those charts and detaches them. An active alert or
+  report on the view still blocks the archive and the purge. Exports keep the
+  reference to an archived view. A migration adds `semantic_views.deleted_at`.
+  Downgrading it, rolling back the release, or turning `SOFT_DELETE` off makes
+  archived views queryable again for everyone who holds their access
+  permission; independent of the flag, the Datasets list keeps hiding them. A
+  semantic layer whose only views are archived cannot be deleted until they are
+  deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
+- With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
+  contains semantic views is refused with HTTP 422; previously the delete also
+  permanently deleted every view in the layer. Delete the views first, as for
+  a database with datasets. A migration makes the foreign key from
+  `semantic_views` to `semantic_layers` restrictive (it was
+  `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
+  restores the cascade. The dependent-asset check (HTTP 409) now applies only
+  when deleting semantic views.
 
 - The BigQuery fetch memory cap (`BQ_FETCH_MAX_MB`) no longer applies to chart
   CSV/XLSX/JSON exports or SQL Lab CSV exports of queries safe to re-execute:

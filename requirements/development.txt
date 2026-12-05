@@ -68,9 +68,7 @@ attrs==25.3.0
     #   referencing
     #   requests-cache
 authlib==1.9.10
-    # via
-    #   apache-superset
-    #   fastmcp-slim
+    # via apache-superset
 babel==2.17.0
     # via
     #   -c requirements/base-constraint.txt
@@ -122,7 +120,7 @@ cachelib==0.17.0
     #   -c requirements/base-constraint.txt
     #   flask-caching
     #   flask-session
-cachetools==8.0.1
+cachetools==8.0.3
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -295,13 +293,14 @@ execnet==2.1.2
     # via pytest-xdist
 fastapi==0.162.0
     # via microsoft-teams-apps
-fastmcp==4.2.4
+fastmcp==4.2.7
     # via apache-superset
-fastmcp-slim==4.2.4
+fastmcp-slim==4.2.7
     # via fastmcp
-filelock==3.20.3
+filelock==4.3.2
     # via
     #   -c requirements/base-constraint.txt
+    #   python-discovery
     #   snowflake-connector-python
     #   virtualenv
 firebird-base==2.0.3
@@ -742,6 +741,7 @@ packaging==25.0
     #   snowflake-connector-python
     #   sqlalchemy-bigquery
     #   sqlalchemy-firebird
+    #   virtualenv
     #   ydb
 pandas==3.1.1
     # via
@@ -842,7 +842,7 @@ pycparser==2.22
     # via
     #   -c requirements/base-constraint.txt
     #   cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -854,7 +854,7 @@ pydantic==2.14.3
     #   microsoft-teams-api
     #   openapi-pydantic
     #   pydantic-settings
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via
     #   -c requirements/base-constraint.txt
     #   pydantic
@@ -970,6 +970,8 @@ python-dateutil==2.9.0.post0
     #   pyhive
     #   shillelagh
     #   trino
+python-discovery==1.9.10
+    # via virtualenv
 python-dotenv==1.2.2
     # via
     #   -c requirements/base-constraint.txt
@@ -1066,7 +1068,7 @@ ruff==0.9.7
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
-semver==3.0.4
+semver==3.2.0
     # via apache-superset-extensions-cli
 setuptools==84.0.0
     # via
@@ -1283,7 +1285,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==20.36.1
+virtualenv==21.14.5
     # via pre-commit
 watchdog==7.1.0
     # via
