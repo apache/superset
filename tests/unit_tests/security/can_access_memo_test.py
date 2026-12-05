@@ -19,6 +19,7 @@
 from typing import Any, Callable
 from unittest.mock import MagicMock, patch
 
+import pytest
 from flask import Flask, request
 from flask_login import current_user, login_user
 from pytest_mock import MockerFixture
@@ -174,3 +175,38 @@ def test_only_the_marked_dashboard_requests_remember(
         "/api/v1/dashboard/999/tabs": True,
         "/api/v1/dashboard/999/embedded": False,
     }
+
+
+def test_can_access_retries_once_on_transient_deque_race() -> None:
+    """
+    A listener mutation on another thread can raise ``deque mutated during
+    iteration`` while the user's roles lazy-load; ``can_access`` retries once.
+    """
+    sm = _manager()
+    with (
+        patch(f"{MANAGER}.g") as g_mock,
+        patch.object(
+            SupersetSecurityManager,
+            "_has_view_access",
+            side_effect=[RuntimeError("deque mutated during iteration"), True],
+        ) as has_view_access,
+    ):
+        g_mock.user = _user()
+        assert sm.can_access("can_read", "Dashboard") is True
+
+    assert has_view_access.call_count == 2
+
+
+def test_can_access_reraises_unrelated_runtime_errors() -> None:
+    sm = _manager()
+    with (
+        patch(f"{MANAGER}.g") as g_mock,
+        patch.object(
+            SupersetSecurityManager,
+            "_has_view_access",
+            side_effect=RuntimeError("boom"),
+        ),
+    ):
+        g_mock.user = _user()
+        with pytest.raises(RuntimeError, match="boom"):
+            sm.can_access("can_read", "Dashboard")
