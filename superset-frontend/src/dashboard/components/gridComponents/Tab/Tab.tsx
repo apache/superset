@@ -26,14 +26,13 @@ import {
   type Ref,
 } from 'react';
 import classNames from 'classnames';
-import { useDispatch, useSelector, useStore } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 
 import { EditableTitle, EmptyState } from '@superset-ui/core/components';
 import { setEditMode, onRefresh } from 'src/dashboard/actions/dashboardState';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
-import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
 import { Typography } from '@superset-ui/core/components/Typography';
@@ -177,7 +176,6 @@ const Tab = (props: TabProps): ReactElement => {
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
   const isAutoRefreshing = useIsAutoRefreshing();
   const isRefreshInFlight = useIsRefreshInFlight();
-  const store = useStore<RootState>();
 
   // Track which refresh we've already handled to prevent duplicates
   const handledRefreshRef = useRef<string | null>(null);
@@ -203,15 +201,8 @@ const Tab = (props: TabProps): ReactElement => {
             }
             // Use lazy load flags to avoid updating global refresh time and filters
             setTimeout(() => {
-              const state = store.getState();
-              const idleChartIds = chartIds.filter(
-                chartId => !shouldAutoRefreshSkipChart(state, chartId),
-              );
-              if (idleChartIds.length === 0) {
-                return;
-              }
               dispatch(
-                onRefresh(idleChartIds, true, 0, dashboardInfo.id, false, true),
+                onRefresh(chartIds, true, 0, dashboardInfo.id, false, true),
               );
             }, CHART_MOUNT_DELAY);
           }
@@ -229,7 +220,6 @@ const Tab = (props: TabProps): ReactElement => {
     isAutoRefreshing,
     isRefreshInFlight,
     dispatch,
-    store,
   ]);
 
   const handleChangeTab = useCallback(
