@@ -295,6 +295,12 @@ def _splices_for_reads(
         ``pred AND (existing_where)``
       - predicates for JOIN tables are applied to each JOIN ON clause as
         ``pred AND (existing_on)`` (or ``ON pred`` when ON is absent)
+
+    except that a join that takes no ``ON`` (``CROSS``, ``NATURAL``, ``USING``
+    or a comma) has its predicates applied to the WHERE clause, like a FROM
+    table's.
+
+    :raises RLSSpliceError: For a read with no condition to extend.
     """
     # FROM reads, grouped by the SELECT whose WHERE they extend.
     where_groups: dict[int, tuple[list[int], list[exp.Expression]]] = {}
@@ -308,6 +314,19 @@ def _splices_for_reads(
         parent = source.parent
         select = parent.parent if parent else None
         if isinstance(parent, exp.From) and isinstance(select, exp.Select):
+            ends, predicates = where_groups.setdefault(id(select), ([], []))
+            ends.append(table_end)
+            predicates.append(predicate)
+        elif (
+            isinstance(parent, exp.Join)
+            and isinstance(select, exp.Select)
+            and parent.args.get("on") is None
+            and _join_takes_no_condition(parent, source, tokens)
+        ):
+            # ``CROSS``/``NATURAL``/``USING``/comma joins take no ``ON``; for an
+            # inner one, the ``WHERE`` filters the same rows.
+            if not _is_inner_join(parent):
+                raise RLSSpliceError(f"No condition to extend for table {source.name}")
             ends, predicates = where_groups.setdefault(id(select), ([], []))
             ends.append(table_end)
             predicates.append(predicate)
@@ -328,6 +347,34 @@ def _splices_for_reads(
             )
         )
     return splices
+
+
+def _join_takes_no_condition(
+    join: exp.Join,
+    source: exp.Table,
+    tokens: list[Token],
+) -> bool:
+    """
+    Is ``join`` one that can't have an ``ON`` clause?
+
+    That is a ``CROSS``, ``NATURAL`` (or other method) or ``USING`` join, or a
+    comma join, which parses just like a plain ``JOIN`` without ``ON``, so the
+    comma is looked for in front of the table.
+    """
+    if join.args.get("using") or join.kind == "CROSS" or join.method:
+        return True
+    starts = [part.meta["start"] for part in source.parts if "start" in part.meta]
+    if not starts:
+        return False
+    previous = [token for token in tokens if token.end < min(starts)]
+    return bool(previous) and previous[-1].token_type == TokenType.COMMA
+
+
+def _is_inner_join(join: exp.Join) -> bool:
+    """
+    Does ``join`` keep only the rows that match, so a ``WHERE`` filters it?
+    """
+    return not join.side and join.kind in {"", "CROSS", "INNER"}
 
 
 def verify_rls_splice(
@@ -383,15 +430,17 @@ def _filtering_condition(node: exp.Table) -> exp.Expression | None:
     The condition a table read's predicate belongs in, if it has one.
 
     That is the ``ON`` of the read's join, or else the ``WHERE`` of its
-    ``SELECT``.
+    ``SELECT`` (for an inner join, when it has no ``ON``).
     """
     parent = node.parent
     select = parent.parent if parent else None
     if not isinstance(select, exp.Select):
         return None
-    if isinstance(parent, exp.Join):
+    if isinstance(parent, exp.Join) and (
+        parent.args.get("on") is not None or not _is_inner_join(parent)
+    ):
         return parent.args.get("on")
-    if isinstance(parent, exp.From) and (where := select.args.get("where")):
+    if isinstance(parent, (exp.From, exp.Join)) and (where := select.args.get("where")):
         return where.this
     return None
 

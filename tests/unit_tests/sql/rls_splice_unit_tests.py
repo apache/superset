@@ -25,6 +25,7 @@ from superset.sql.rls_splice import (
     _find_condition_end,
     _find_join_splice,
     _find_where_splice,
+    _join_takes_no_condition,
     _scan_join_clause,
     _scan_until_scope_boundary,
     _splices_for_reads,
@@ -213,6 +214,16 @@ _IN = "SELECT * FROM a WHERE x IN (SELECT 1 FROM secret)"
         (_JOIN, "SELECT * FROM a JOIN secret", "not filtered"),
         (_JOIN, "SELECT * FROM a JOIN secret ON secret.tenant_id = 42", None),
         (_IN, _IN, "not filtered"),
+        (
+            "SELECT * FROM a CROSS JOIN secret",
+            "SELECT * FROM a CROSS JOIN secret WHERE secret.tenant_id = 42",
+            None,
+        ),
+        (
+            "SELECT * FROM a NATURAL LEFT JOIN secret",
+            "SELECT * FROM a NATURAL LEFT JOIN secret WHERE secret.tenant_id = 42",
+            "not filtered",
+        ),
     ],
 )
 def test_verify_rls_splice(before: str, after: str, error: str | None) -> None:
@@ -224,3 +235,9 @@ def test_verify_rls_splice(before: str, after: str, error: str | None) -> None:
     else:
         with pytest.raises(RLSSpliceError, match=error):
             verify_rls_splice(before_tree, after_tree, rules, None)
+
+
+def test_join_takes_no_condition_without_table_metadata() -> None:
+    source = exp.Table(this=exp.Identifier(this="foo"))
+    join = exp.Join(this=source)
+    assert not _join_takes_no_condition(join, source, _tokenize("SELECT 1"))

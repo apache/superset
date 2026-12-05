@@ -6354,6 +6354,74 @@ def test_splice_unparseable_result_uses_subquery(mocker: MockerFixture) -> None:
 
 
 @pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM a CROSS JOIN secret",
+            "SELECT * FROM a CROSS JOIN secret WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a CROSS JOIN secret WHERE a.x = 1",
+            "SELECT * FROM a CROSS JOIN secret "
+            "WHERE secret.tenant_id = 42 AND (a.x = 1)",
+        ),
+        (
+            "SELECT * FROM a NATURAL JOIN secret",
+            "SELECT * FROM a NATURAL JOIN secret WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a JOIN secret USING (id)",
+            "SELECT * FROM a JOIN secret USING (id) WHERE secret.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a, secret WHERE a.id = secret.id",
+            "SELECT * FROM a, secret "
+            "WHERE secret.tenant_id = 42 AND (a.id = secret.id)",
+        ),
+        (
+            "SELECT * FROM a CROSS JOIN secret s, b",
+            "SELECT * FROM a CROSS JOIN secret s, b WHERE s.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM secret, a, secret AS s2",
+            "SELECT * FROM secret, a, secret AS s2 "
+            "WHERE secret.tenant_id = 42 AND s2.tenant_id = 42",
+        ),
+        (
+            "SELECT * FROM a CROSS JOIN secret JOIN b ON a.x = b.x WHERE b.y = 1",
+            "SELECT * FROM a CROSS JOIN secret JOIN b ON a.x = b.x "
+            "WHERE secret.tenant_id = 42 AND (b.y = 1)",
+        ),
+    ],
+)
+def test_splice_join_without_condition(sql: str, expected: str) -> None:
+    """
+    A join that takes no ``ON`` gets its predicate in the ``WHERE`` clause.
+    """
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM a NATURAL LEFT JOIN secret",
+        "SELECT * FROM a LEFT JOIN secret USING (id)",
+    ],
+)
+def test_splice_outer_join_without_condition_uses_subquery(sql: str) -> None:
+    """
+    An outer join that takes no ``ON`` can't be filtered in the ``WHERE``
+    clause without changing its results, so the sub-query method is used.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+
+
+@pytest.mark.parametrize(
     "sql, table, expected",
     [
         (
