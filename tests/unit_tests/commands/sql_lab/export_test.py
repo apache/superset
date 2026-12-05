@@ -29,7 +29,7 @@ from superset.db_engine_specs.exceptions import (
     SupersetDBAPIOperationalError,
     SupersetDBAPIProgrammingError,
 )
-from superset.errors import SupersetError, SupersetErrorType
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException
 from superset.sqllab.limiting_factor import LimitingFactor
 from superset.utils import csv
@@ -634,7 +634,7 @@ def test_csv_export_dbapi_programming_error_becomes_typed_4xx(
             message="The query used a function (e.g. sequence()) that generated "
             "more entries than the engine allows. Reduce the range or step size.",
             error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
-            level="error",
+            level=ErrorLevel.ERROR,
         )
     ]
     mock_db: MagicMock = mocker.patch("superset.commands.sql_lab.export.db")
