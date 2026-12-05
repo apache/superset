@@ -1550,13 +1550,18 @@ def test_import_dataset_checks_has_table_with_data_uri(
     already exists means the data is there, so it must not be re-loaded.
     """
     mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_database", return_value=True)
     has_table = mocker.patch.object(Database, "has_table", return_value=True)
     load_data = mocker.patch("superset.commands.dataset.importers.v1.utils.load_data")
 
     engine = db.session.get_bind()
     SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
 
-    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="sqlite://",
+        allow_file_upload=True,
+    )
     db.session.add(database)
     db.session.flush()
 
@@ -1598,13 +1603,18 @@ def test_import_dataset_loads_data_when_table_is_missing(
     skip while still satisfying the checks above.
     """
     mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_database", return_value=True)
     has_table = mocker.patch.object(Database, "has_table", return_value=False)
     load_data = mocker.patch("superset.commands.dataset.importers.v1.utils.load_data")
 
     engine = db.session.get_bind()
     SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
 
-    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="sqlite://",
+        allow_file_upload=True,
+    )
     db.session.add(database)
     db.session.flush()
 
@@ -2195,11 +2205,16 @@ def test_import_column_allowed_data_url(
     mock_build_opener.return_value = mock_opener
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_database", return_value=True)
 
     engine = db.session.get_bind()
     SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
 
-    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="sqlite://",
+        allow_file_upload=True,
+    )
     db.session.add(database)
     db.session.flush()
 
@@ -4176,3 +4191,163 @@ def test_an_overwrite_resets_an_omitted_transform_but_keeps_the_mapping(
     event_time = next(c for c in dataset.columns if c.column_name == "event_time")
     assert event_time.partition_value_transform is None
     assert event_time.partition_transform_is_monotonic is False
+
+
+def _inline_data_config() -> dict[str, Any]:
+    """A minimal importable dataset config carrying an inline ``data`` URI."""
+    return {
+        "table_name": "inline_data_table",
+        "main_dttm_col": None,
+        "description": None,
+        "default_endpoint": None,
+        "offset": 0,
+        "cache_timeout": None,
+        "schema": None,
+        "sql": None,
+        "params": None,
+        "template_params": None,
+        "filter_select_enabled": False,
+        "fetch_values_predicate": None,
+        "extra": None,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "data": "https://example.com/data.csv",
+    }
+
+
+def test_import_dataset_inline_data_requires_upload_permission(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A dataset import that carries inline ``data`` writes a physical table, the
+    same operation as the file-upload route, so it is held to the ``can_upload``
+    permission. A caller that can create datasets but lacks ``can_upload`` is
+    refused the data load, and no table is written.
+    """
+
+    def can_access(permission: str, view: str) -> bool:
+        # Can create/write datasets, but not run file uploads.
+        return not (permission == "can_upload" and view == "Database")
+
+    mocker.patch.object(security_manager, "can_access", side_effect=can_access)
+    load_data = mocker.patch("superset.commands.dataset.importers.v1.utils.load_data")
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _inline_data_config()
+    config["database_uuid"] = database.uuid
+    config["database_id"] = database.id
+
+    with pytest.raises(DatasetAccessDeniedError):
+        import_dataset(config)
+
+    load_data.assert_not_called()
+
+
+def test_import_dataset_inline_data_requires_connection_upload_allowed(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Even with ``can_upload``, the data load honours the connection's
+    ``allow_file_upload`` flag (via ``schema_allows_file_upload``), consistent
+    with the file-upload route. A connection with uploads disabled refuses the
+    data load, and no table is written.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    load_data = mocker.patch("superset.commands.dataset.importers.v1.utils.load_data")
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="sqlite://",
+        allow_file_upload=False,
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = _inline_data_config()
+    config["database_uuid"] = database.uuid
+    config["database_id"] = database.id
+
+    with pytest.raises(DatasetAccessDeniedError):
+        import_dataset(config)
+
+    load_data.assert_not_called()
+
+
+def test_import_dataset_without_inline_data_skips_upload_checks(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An import with no inline ``data`` never writes a physical table, so the
+    file-upload controls do not apply: it succeeds even when the connection has
+    uploads disabled and the caller lacks ``can_upload``.
+    """
+
+    def can_access(permission: str, view: str) -> bool:
+        return not (permission == "can_upload" and view == "Database")
+
+    mocker.patch.object(security_manager, "can_access", side_effect=can_access)
+    load_data = mocker.patch("superset.commands.dataset.importers.v1.utils.load_data")
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="sqlite://",
+        allow_file_upload=False,
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = _inline_data_config()
+    del config["data"]
+    config["table_name"] = "no_inline_data_table"
+    config["database_uuid"] = database.uuid
+    config["database_id"] = database.id
+
+    dataset = import_dataset(config)
+
+    assert dataset.table_name == "no_inline_data_table"
+    load_data.assert_not_called()
+
+
+def test_import_dataset_inline_data_loads_with_upload_permission(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    With ``can_upload`` and a connection that allows uploads, an import carrying
+    inline ``data`` loads the data as before.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_database", return_value=True)
+    mocker.patch.object(Database, "has_table", return_value=False)
+    load_data = mocker.patch("superset.commands.dataset.importers.v1.utils.load_data")
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="my_database",
+        sqlalchemy_uri="sqlite://",
+        allow_file_upload=True,
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    config = _inline_data_config()
+    config["database_uuid"] = database.uuid
+    config["database_id"] = database.id
+
+    import_dataset(config)
+
+    load_data.assert_called_once()
