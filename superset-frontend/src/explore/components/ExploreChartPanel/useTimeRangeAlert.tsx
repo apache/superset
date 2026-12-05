@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useCallback } from 'react';
+import { ReactNode, useCallback, useMemo } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { Button, Flex } from '@superset-ui/core/components';
@@ -38,26 +38,30 @@ export default function useTimeRangeAlert({
   retrying?: boolean;
   onRetry?: () => void;
 }) {
-  const timeRangeAlert = failed ? (
-    <Alert
-      type="error"
-      showIcon
-      icon={limitAlertIcon('error')}
-      closable={false}
-      message={
-        <span id={TIME_RANGE_FAILED_TEXT_ID}>
-          {t(
-            'Time range limits could not be loaded. Queries are paused to protect the database.',
-          )}
-        </span>
-      }
-      action={
-        <Button buttonSize="small" loading={retrying} onClick={onRetry}>
-          {t('Retry')}
-        </Button>
-      }
-    />
-  ) : null;
+  const timeRangeAlert = useMemo(
+    () =>
+      failed ? (
+        <Alert
+          type="error"
+          showIcon
+          icon={limitAlertIcon('error')}
+          closable={false}
+          message={
+            <span id={TIME_RANGE_FAILED_TEXT_ID}>
+              {t(
+                'Time range limits could not be loaded. Queries are paused to protect the database.',
+              )}
+            </span>
+          }
+          action={
+            <Button buttonSize="small" loading={retrying} onClick={onRetry}>
+              {t('Retry')}
+            </Button>
+          }
+        />
+      ) : null,
+    [failed, retrying, onRetry],
+  );
   return useCallback(
     (content: ReactNode) =>
       timeRangeAlert ? (
