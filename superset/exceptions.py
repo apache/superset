@@ -499,8 +499,13 @@ class OAuth2TokenRefreshError(OAuth2RedirectError):
 class OAuth2Error(SupersetErrorException):
     """
     Exception for when OAuth2 goes wrong.
+
+    Covers transient failures talking to the OAuth2 provider (e.g. a dropped
+    connection during token refresh), which are environmental, not server bugs,
+    so this maps to a 4xx response instead of a 500.
     """
 
+    status = 400
     query_id: int | None = None
 
     def __init__(self, error: str):

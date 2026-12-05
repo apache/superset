@@ -240,7 +240,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.
         except Exception as ex:  # pylint: disable=broad-except
-            logger.error(
+            logger.warning(
                 "OAuth2 token refresh failed: database_id=%s engine=%s error_type=%s",
                 database_id,
                 db_engine_spec.engine,
