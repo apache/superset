@@ -1987,6 +1987,18 @@ test('checkTimeRange: a timeout is an unavailable check, another failure an erro
   });
 });
 
+test('checkTimeRange: a request that rejects without a response is an unavailable check', async () => {
+  await withClient(async () => {
+    const get = jest.spyOn(SupersetClient, 'get').mockRejectedValue(null);
+
+    await expect(checkTimeRange('Last week', SPAN_RULE)).resolves.toEqual({
+      timeRange: 'Last week',
+      status: 'unavailable',
+    });
+    get.mockRestore();
+  });
+});
+
 test('checkTimeRange: a 5xx response is an unavailable check, a 400 an error one', async () => {
   await withClient(async () => {
     const get = jest.spyOn(SupersetClient, 'get').mockRejectedValue({

@@ -59,7 +59,10 @@ export async function checkTimeRange(
     timeRange,
     [],
     hasLimits(levels) ? LIMIT_REQUEST_OPTIONS : undefined,
-  );
+  ).catch(() => null);
+  if (!result) {
+    return { timeRange, status: 'unavailable' };
+  }
   if ('error' in result) {
     return result.timedOut || (result.status ?? 0) >= 500
       ? { timeRange, status: 'unavailable' }
