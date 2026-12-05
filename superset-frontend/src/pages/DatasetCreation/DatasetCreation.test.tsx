@@ -245,6 +245,38 @@ test('schema-less table selection submits a null schema', async () => {
   });
 });
 
+test('treats an empty-string schema as valid when browsing and previewing tables', async () => {
+  fetchMock.removeRoutes().clearHistory();
+  fetchMock.get('glob:*/api/v1/database/?q*', {
+    count: 1,
+    result: [{ ...database, allow_multi_catalog: false }],
+  });
+  fetchMock.get('glob:*/api/v1/database/*/schemas/?*', { result: [''] });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', {
+    name: 'orders',
+    columns: [{ name: 'order_id', type: 'INTEGER' }],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
+  fetchMock.get('glob:*/api/v1/dataset/?q*', { result: [], count: 0 });
+  setItem(LocalStorageKeys.Database, {
+    ...database,
+    allow_multi_catalog: false,
+  });
+
+  render(<AddDataset />, { useRedux: true, useRouter: true });
+  await userEvent.click(await screen.findByText('orders', { exact: true }));
+  await waitFor(() =>
+    expect(screen.getAllByText('order_id').length).toBeGreaterThan(0),
+  );
+  expect(
+    screen.getByRole('button', { name: 'Create and explore dataset' }),
+  ).toBeEnabled();
+});
+
 test('source changes clear the selected table in the dataset reducer', () => {
   const selected = {
     db: database,

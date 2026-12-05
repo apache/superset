@@ -356,7 +356,9 @@ export const TableBrowser = ({
       }
       selectedTableIdRef.current = tableId;
       treeSelectedSchemaRef.current =
-        dbId && table.schema ? `schema:${dbId}:${table.schema}` : undefined;
+        dbId && table.schema != null
+          ? `schema:${dbId}:${table.schema}`
+          : undefined;
       onPreviewTable?.(table);
     },
     [dbId, onPreviewTable],
@@ -394,7 +396,8 @@ export const TableBrowser = ({
 
   const revealedSchemaRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const schemaId = dbId && schema ? `schema:${dbId}:${schema}` : undefined;
+    const schemaId =
+      dbId && schema != null ? `schema:${dbId}:${schema}` : undefined;
     if (revealedSchemaRef.current === schemaId) return;
     revealedSchemaRef.current = schemaId;
     const fromTree = treeSelectedSchemaRef.current === schemaId;

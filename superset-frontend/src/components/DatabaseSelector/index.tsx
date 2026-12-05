@@ -213,7 +213,9 @@ export function DatabaseSelector({
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const [currentSchema, setCurrentSchema] = useState<SchemaOption | undefined>(
-    schema ? { label: schema, value: schema, title: schema } : undefined,
+    schema != null
+      ? { label: schema, value: schema, title: schema }
+      : undefined,
   );
   const schemaRef = useRef(schema);
   schemaRef.current = schema;
