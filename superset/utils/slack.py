@@ -248,8 +248,14 @@ def get_team_id() -> Optional[str]:
     return team_id or None
 
 
-def _get_slack_channels_cache_key(team_id: Optional[str]) -> str:
-    cache_key = "slack_conversations_list"
+def _get_slack_channels_cache_key(
+    team_id: Optional[str], members_only: bool = False
+) -> str:
+    cache_key = (
+        "slack_member_conversations_list"
+        if members_only
+        else "slack_conversations_list"
+    )
     return f"{cache_key}_{team_id}" if team_id else cache_key
 
 
@@ -264,6 +270,7 @@ def get_channels(
     force: bool = False,
     cache_timeout: int | None = None,
     cache: bool = True,
+    members_only: bool = False,
     raise_on_cache_write_error: bool = False,
 ) -> list[SlackChannel]:
     """
@@ -273,6 +280,11 @@ def get_channels(
     The Slack API does not provide search so to apply a search use
     get_channels_with_search instead.
 
+    :param members_only: list only the channels the bot is a member of, fetched
+        with ``users.conversations`` instead of the whole-workspace
+        ``conversations.list``. On a large workspace this avoids paginating tens
+        of thousands of channels only to drop all but a few, and is cached under
+        a distinct key so it never mixes with the full listing.
     :param team_id: workspace (team) ID to target, required for org-scoped tokens
         on an Enterprise Grid org. Defaults to the configured ``SLACK_TEAM_ID``
         (via get_team_id) when not given. When set it also keys the cache so that
@@ -289,6 +301,7 @@ def get_channels(
         force=force,
         cache=cache,
         cache_timeout=cache_timeout,
+        members_only=members_only,
         write_cache=True,
         raise_on_cache_write_error=raise_on_cache_write_error,
     )
@@ -302,10 +315,11 @@ def _get_channels_safely(
     cache: bool,
     write_cache: bool,
     cache_timeout: int | None = None,
+    members_only: bool = False,
     raise_on_cache_write_error: bool = False,
 ) -> tuple[list[SlackChannel], bool]:
     """Fetch channels with best-effort cache access and hit provenance."""
-    cache_key = _get_slack_channels_cache_key(team_id)
+    cache_key = _get_slack_channels_cache_key(team_id, members_only)
     effective_timeout = (
         app.config["SLACK_CACHE_TIMEOUT"] if cache_timeout is None else cache_timeout
     )
@@ -323,7 +337,7 @@ def _get_channels_safely(
         if cached_channels is not None:
             return cached_channels, True
 
-    channels = _get_channels(team_id=team_id)
+    channels = _get_channels(team_id=team_id, members_only=members_only)
     if cache_enabled and write_cache:
         cache_write_result: bool | None = None
         try:
@@ -356,7 +370,9 @@ def _get_channels_with_cache_status() -> tuple[list[SlackChannel], bool]:
     )
 
 
-def _get_channels(team_id: Optional[str] = None) -> list[SlackChannel]:
+def _get_channels(
+    team_id: Optional[str] = None, members_only: bool = False
+) -> list[SlackChannel]:
     client = get_slack_client()
     channel_schema = SlackChannelSchema()
     channels: list[SlackChannel] = []
@@ -366,16 +382,31 @@ def _get_channels(team_id: Optional[str] = None) -> list[SlackChannel]:
     cursor = None
     page_count = 0
 
+    # ``members_only`` lists just the channels the bot belongs to via
+    # ``users.conversations``, so a large workspace is never enumerated in full
+    # only to discard all but the few the bot is in; otherwise ``conversations``
+    # ``.list`` returns every channel in the workspace. Both paginate the same
+    # way and return the same channel shape.
+    list_conversations = (
+        client.users_conversations if members_only else client.conversations_list
+    )
+
     logger.info("Starting Slack channels fetch")
 
     try:
         while True:
             page_count += 1
 
-            response = client.conversations_list(
+            response = list_conversations(
                 limit=999, cursor=cursor, exclude_archived=True, **extra_params
             )
             page_channels = response.data["channels"]
+            if members_only:
+                # users.conversations returns only the bot's channels but omits
+                # is_member; set it so downstream consumers (and the schema) see
+                # a consistent shape with the conversations.list path.
+                for channel in page_channels:
+                    channel["is_member"] = True
             channels.extend(channel_schema.load(channel) for channel in page_channels)
 
             logger.debug(
@@ -465,6 +496,7 @@ def _get_channels_with_search(
     force: bool = False,
     cache: bool = True,
     *,
+    members_only: bool = False,
     return_cache_status: bool = False,
 ) -> tuple[list[SlackChannel], bool]:
     """
@@ -483,6 +515,7 @@ def _get_channels_with_search(
                 force=force,
                 cache=cache_enabled,
                 cache_timeout=cache_timeout,
+                members_only=members_only,
             )
     except SlackApiError as ex:
         error_code = get_slack_api_error_code(ex)
@@ -523,6 +556,8 @@ def get_channels_with_search(
     exact_match: bool = False,
     force: bool = False,
     cache: bool = True,
+    *,
+    members_only: bool = False,
 ) -> list[SlackChannel]:
     """Fetch and filter Slack channels without exposing cache provenance."""
     channels, _ = _get_channels_with_search(
@@ -531,6 +566,7 @@ def get_channels_with_search(
         exact_match=exact_match,
         force=force,
         cache=cache,
+        members_only=members_only,
     )
     return channels
 

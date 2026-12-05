@@ -371,6 +371,61 @@ The server responded with: missing scope: channels:read"""
         result = get_channels_with_search(types=types)
         assert {channel["id"] for channel in result} == expected_channel_ids
 
+    def test_filter_channels_members_only(self, mocker):
+        # members_only fetches just the bot's channels via users.conversations,
+        # so a large workspace is never enumerated; the default lists everything
+        # via conversations.list.
+        member_data = {
+            "channels": [
+                {
+                    "id": "member_public",
+                    "name": "joined",
+                    "is_member": True,
+                    "is_private": False,
+                },
+                {
+                    "id": "member_private",
+                    "name": "secret",
+                    "is_member": True,
+                    "is_private": True,
+                },
+            ],
+            "response_metadata": {"next_cursor": None},
+        }
+        all_data = {
+            "channels": member_data["channels"]
+            + [
+                {
+                    "id": "nonmember_public",
+                    "name": "open",
+                    "is_member": False,
+                    "is_private": False,
+                },
+            ],
+            "response_metadata": {"next_cursor": None},
+        }
+        mock_client = mocker.Mock()
+        mock_client.users_conversations.return_value = MockResponse(member_data)
+        mock_client.conversations_list.return_value = MockResponse(all_data)
+        mocker.patch("superset.utils.slack.get_slack_client", return_value=mock_client)
+
+        members_only = get_channels_with_search(members_only=True)
+        # Only users.conversations is called for the member-only path — the full
+        # workspace listing is never fetched.
+        mock_client.users_conversations.assert_called_once()
+        mock_client.conversations_list.assert_not_called()
+        assert {channel["id"] for channel in members_only} == {
+            "member_public",
+            "member_private",
+        }
+
+        everything = get_channels_with_search()
+        assert {channel["id"] for channel in everything} == {
+            "member_public",
+            "nonmember_public",
+            "member_private",
+        }
+
     def test_passes_team_id_to_conversations_list_when_configured(self, mocker):
         # When SLACK_TEAM_ID is set (org-scoped token on an Enterprise Grid org),
         # it must be forwarded to conversations.list so Slack knows which
@@ -456,7 +511,7 @@ The server responded with: missing scope: channels:read"""
         assert channels == live_channels
         assert used_cache is False
         cache_get.assert_called_once_with("slack_conversations_list")
-        channel_fetch.assert_called_once_with(team_id=None)
+        channel_fetch.assert_called_once_with(team_id=None, members_only=False)
         cache_set.assert_called_once_with(
             "slack_conversations_list",
             live_channels,
@@ -579,7 +634,7 @@ The server responded with: missing scope: channels:read"""
 
         assert channels == live_channels
         assert used_cache is False
-        channel_fetch.assert_called_once_with(team_id=None)
+        channel_fetch.assert_called_once_with(team_id=None, members_only=False)
         cache_set.assert_not_called()
 
     def test_forced_warmup_writes_metastore_channel_cache(self, mocker) -> None:
@@ -596,7 +651,7 @@ The server responded with: missing scope: channels:read"""
 
         assert get_channels(force=True, cache_timeout=123) == live_channels
 
-        channel_fetch.assert_called_once_with(team_id=None)
+        channel_fetch.assert_called_once_with(team_id=None, members_only=False)
         cache_set.assert_called_once_with(
             "slack_conversations_list",
             live_channels,

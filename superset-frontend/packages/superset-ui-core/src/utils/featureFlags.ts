@@ -27,6 +27,7 @@ export enum FeatureFlag {
   AlertReportDynamicExecutor = 'ALERT_REPORT_DYNAMIC_EXECUTOR',
   AlertReportTabs = 'ALERT_REPORT_TABS',
   AlertReportSlackV2 = 'ALERT_REPORT_SLACK_V2',
+  AlertReportSlackMemberChannelsOnly = 'ALERT_REPORT_SLACK_MEMBER_CHANNELS_ONLY',
   AlertReportWebhook = 'ALERT_REPORT_WEBHOOK',
   AlertReportsFilter = 'ALERT_REPORTS_FILTER',
   AlertReportsRetry = 'ALERT_REPORTS_RETRY',
