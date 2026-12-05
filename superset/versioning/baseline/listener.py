@@ -74,6 +74,29 @@ def _emit_baseline_error_metric() -> None:
 _REGISTERED_SENTINEL = "_versioning_baseline_listener_registered"
 
 
+def _promote_parents_and_lock(session: Session) -> None:
+    """Promote parents of child-only edits, then lock what the flush versions.
+
+    The parent promotion makes Continuum and the lock see the parent as
+    dirty. The lock comes before baseline counting, so a concurrent first save
+    waits and then sees the other's baseline instead of minting a second one.
+    A promotion failure is logged like a baseline failure; lock failures
+    (deadlocks) propagate and fail the save.
+    """
+    try:
+        force_parent_dirty_on_child_change(session)
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "versioning: parent promotion failed during before_flush; "
+            "the save proceeds without it.",
+            exc_info=True,
+        )
+        _emit_baseline_error_metric()
+    unit: Any = versioning_manager.unit_of_work(session)
+    if unit.is_modified(session):
+        unit.lock_changed_rows(session)
+
+
 def register_baseline_listener() -> None:
     """Attach the before_flush listener that captures baseline versions.
 
@@ -106,11 +129,8 @@ def register_baseline_listener() -> None:
             session
         ):
             return
+        _promote_parents_and_lock(session)
         try:
-            # Make sure a child-only edit promotes the parent to
-            # ``session.dirty`` before Continuum's before_flush reads the
-            # dirty set.
-            force_parent_dirty_on_child_change(session)
             for obj in collect_parents_to_baseline(session).values():
                 if type(obj) not in VERSIONED_MODELS:
                     continue
