@@ -440,6 +440,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       if (colDef.context?.isMetric || colDef.context?.isPercentMetric) return;
 
       const key = event.column.getColId();
+      const isTemporalColumn = columns.some(
+        column =>
+          column.key === key && column.dataType === GenericDataType.Temporal,
+      );
       activeColumnRef.current = key;
 
       // Re-click on already-filtered single selection → untoggle
@@ -457,6 +461,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             key,
             values: [],
             timeGrain,
+            isTemporalColumn,
             timestampFormatter,
           }).dataMask,
         );
@@ -466,6 +471,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       emitCrossFilters,
       isActiveFilterValue,
       setDataMask,
+      columns,
       timeGrain,
       timestampFormatter,
     ],
@@ -486,6 +492,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         return;
 
       const key = activeColumnRef.current;
+      const isTemporalColumn = columns.some(
+        column =>
+          column.key === key && column.dataType === GenericDataType.Temporal,
+      );
       const selectedRows = event.api.getSelectedRows();
       const values = selectedRows
         .map(row => row[key] as DataRecordValue)
@@ -496,11 +506,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           key,
           values,
           timeGrain,
+          isTemporalColumn,
           timestampFormatter,
         }).dataMask,
       );
     },
-    [emitCrossFilters, setDataMask, timeGrain, timestampFormatter],
+    [emitCrossFilters, setDataMask, columns, timeGrain, timestampFormatter],
   );
 
   const drillColumns = isUsingTimeComparison
@@ -520,6 +531,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       const rowData = event.data as Record<string, DataRecordValue>;
       const key = event.column.getColId();
       const cellValue = event.value as DataRecordValue;
+      const isTemporalColumn = drillColumns.some(
+        column =>
+          column.key === key && column.dataType === GenericDataType.Temporal,
+      );
       const colDef = event.column.getColDef();
       const isMetric = Boolean(
         colDef.context?.isMetric || colDef.context?.isPercentMetric,
@@ -597,6 +612,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               value: cellValue,
               filters,
               timeGrain,
+              isTemporalColumn,
               isActiveFilterValue,
               timestampFormatter,
             }),

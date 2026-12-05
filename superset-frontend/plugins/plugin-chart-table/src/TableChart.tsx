@@ -599,7 +599,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       col: resolvedCol,
                       op: 'IN' as const,
                       val: val.map(el => getCrossFilterValue(el!, column)),
-                      grain: resolvedCol === DTTM_ALIAS ? timeGrain : undefined,
+                      grain:
+                        column?.dataType === GenericDataType.Temporal ||
+                        resolvedCol === DTTM_ALIAS
+                          ? timeGrain
+                          : undefined,
                     };
                   }),
           },
