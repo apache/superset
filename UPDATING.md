@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
+  contains semantic views is refused with HTTP 422; previously the delete also
+  permanently deleted every view in the layer. Delete the views first, as for
+  a database with datasets. A migration makes the foreign key from
+  `semantic_views` to `semantic_layers` restrictive (it was
+  `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
+  restores the cascade. The dependent-asset check (HTTP 409) now applies only
+  when deleting semantic views.
+
 - The BigQuery fetch memory cap (`BQ_FETCH_MAX_MB`) no longer applies to chart
   CSV/XLSX/JSON exports or SQL Lab CSV exports of queries safe to re-execute:
   these return every row up to the row limit, as before the cap was added.
