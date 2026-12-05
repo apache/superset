@@ -29,6 +29,8 @@
  *   - a chart grouped by a column the dataset does not have, so its query
  *     always fails, whether it is evaluated as admin or as the guest user.
  * A second dashboard holds only the chart that loads, for the 'ready' case.
+ * Embedding the main dashboard with a guest token for the second one covers
+ * the 'failed' case: the token grants no access, so the dashboard never loads.
  */
 import { test, expect, Page } from '@playwright/test';
 import {
@@ -342,6 +344,56 @@ test.describe('Embedded dashboard load events', () => {
       loadedCharts: 1,
       failedCharts: 0,
     });
+    expect(await embeddedPage.getChartFailures()).toEqual([]);
+
+    // Asking directly gives the same answer as the last event
+    expect(await embeddedPage.getDashboardLoadState()).toEqual(last);
+  });
+
+  test('host receives failed when the guest token has no access to the dashboard', async ({
+    page,
+  }) => {
+    const embeddedPage = new EmbeddedPage(page);
+    // A valid token, but for the other dashboard, so the iframe's dashboard
+    // request is denied and the dashboard itself never loads.
+    const guestToken = await getGuestToken(page, readyDashboardId, {
+      accessToken,
+    });
+    // The admin session cookie would reach the iframe and could load the
+    // dashboard as admin (see the note in pivot-collapse-state.spec.ts), so
+    // only the guest token may authenticate here.
+    await page.context().clearCookies();
+    await embeddedPage.exposeTokenFetcher(async () => guestToken);
+    await embeddedPage.goto({
+      appUrl: appServer.url,
+      uuid: embedUuid,
+      supersetDomain: SUPERSET_DOMAIN,
+      emitLoadEvents: true,
+    });
+    await embeddedPage.waitForIframe();
+
+    await expect
+      .poll(
+        async () => {
+          const events = await embeddedPage.getLoadEvents();
+          return events[events.length - 1]?.status;
+        },
+        { timeout: EMBEDDED.DASHBOARD_RENDER },
+      )
+      .toBe('failed');
+
+    // Not checked: whether loading came first. The failure can land before
+    // the host registers its callback, and then only the replayed state
+    // arrives.
+    const events = await embeddedPage.getLoadEvents();
+    const last: DashboardLoadState = events[events.length - 1];
+    expect(last).toEqual({
+      status: 'failed',
+      totalCharts: 0,
+      loadedCharts: 0,
+      failedCharts: 0,
+    });
+    // The dashboard failed, not a chart, so no chart failure is sent.
     expect(await embeddedPage.getChartFailures()).toEqual([]);
 
     // Asking directly gives the same answer as the last event

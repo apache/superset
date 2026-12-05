@@ -122,12 +122,14 @@ export type ObserveDataMaskCallbackFn = (
 ) => void;
 /**
  * Load status of the charts in the open tab(s).
- * loading = still waiting, partial = done but some failed, ready = all loaded
+ * loading = still waiting (dashboard, native filters or charts),
+ * partial = done but some failed, ready = all loaded,
+ * failed = the dashboard itself could not load
  * Copy of the type in superset-frontend/src/embedded/loadTracker.ts,
  * the sdk can't import frontend code so keep both in sync. If a status is
  * added there, add it here too.
  */
-export type DashboardLoadStatus = "loading" | "ready" | "partial";
+export type DashboardLoadStatus = "loading" | "ready" | "partial" | "failed";
 
 /**
  * What observeDashboardLoad gets and getDashboardLoadState returns.
@@ -225,7 +227,10 @@ export type EmbeddedDashboard = {
    */
   setDataMask: (dataMask: Record<string, any>) => Promise<void>;
   getChartStates: () => Promise<Record<string, any>>;
-  /** calls callbackFn when the load status changes, needs emitLoadEvents */
+  /**
+   * calls callbackFn with the current load state right away, then whenever
+   * the load status changes; needs emitLoadEvents
+   */
   observeDashboardLoad: (callbackFn: ObserveDashboardLoadCallbackFn) => void;
   /** calls callbackFn once per failed chart query, needs emitLoadEvents */
   observeChartFailure: (callbackFn: ObserveChartFailureCallbackFn) => void;
@@ -684,8 +689,22 @@ export async function embedDashboard({
 
   // same as observeDataMask: defineHostMethod remembers the callback
   // so a reloaded iframe gets it again
+  // also replays the current state, so a callback registered after the
+  // last status change still gets it; like the events, only with
+  // emitLoadEvents on
   const observeDashboardLoad = (callbackFn: ObserveDashboardLoadCallbackFn) => {
     defineHostMethod("observeDashboardLoad", callbackFn);
+    if (!dashboardUiConfig?.emitLoadEvents) return;
+    portGet<DashboardLoadState>("getDashboardLoadState").then(
+      (loadState) => {
+        // skip if a later call replaced this callback
+        if (hostMethods.observeDashboardLoad === callbackFn) {
+          callbackFn(loadState);
+        }
+      },
+      // older Superset without load events, or the iframe went away
+      () => {},
+    );
   };
   const observeChartFailure = (callbackFn: ObserveChartFailureCallbackFn) => {
     defineHostMethod("observeChartFailure", callbackFn);

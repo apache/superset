@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { NativeFilterType } from '@superset-ui/core';
 import type {
   ActiveTabs,
   Chart,
@@ -26,8 +27,12 @@ import type {
 } from 'src/dashboard/types';
 import { CHART_TYPE, TAB_TYPE } from 'src/dashboard/util/componentTypes';
 
-/** loading: still waiting on charts; partial: done with failures; ready: all loaded. */
-export type DashboardLoadStatus = 'loading' | 'ready' | 'partial';
+/**
+ * loading: still waiting on the dashboard, its native filters or its charts;
+ * partial: done with failures; ready: all loaded; failed: the dashboard
+ * itself could not load (e.g. a guest token without access).
+ */
+export type DashboardLoadStatus = 'loading' | 'ready' | 'partial' | 'failed';
 
 /** Sent by observeDashboardLoad and returned by getDashboardLoadState. */
 export interface DashboardLoadState {
@@ -52,7 +57,12 @@ export type LoadTrackerInput = Pick<
   | 'dashboardState'
   | 'dashboardInfo'
   | 'sliceEntities'
->;
+  | 'nativeFilters'
+  | 'dataMask'
+> & {
+  /** Set when the dashboard itself failed to load; that is not in the store. */
+  dashboardLoadFailed?: boolean;
+};
 
 /** What the tracker remembers between store updates. */
 export interface TrackerState {
@@ -135,10 +145,54 @@ function getVisibleCharts(state: LoadTrackerInput): number[] {
   );
 }
 
+/**
+ * Whether a native filter's value is a real selection. `[]` and the
+ * `[null, null]` cleared range are empty; `[null]` (a selected NULL) and
+ * `[null, 5]` (an open-ended range) are values. Narrower than the dataMask
+ * reducer's check, which also treats `[null]` as empty.
+ */
+function hasFilterValue(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    !(
+      Array.isArray(value) &&
+      (value.length === 0 ||
+        (value.length === 2 && value.every(v => v === null)))
+    )
+  );
+}
+
+/**
+ * Returns true while a native filter has a value (e.g. its default) that has
+ * not been turned into a query filter yet. The filter bar applies it once the
+ * filter has loaded, which makes the charts query again, so the charts'
+ * first results would be unfiltered.
+ */
+function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
+  return Object.values(state.nativeFilters?.filters ?? {}).some(filter => {
+    if (filter?.type !== NativeFilterType.NativeFilter) return false;
+    const mask = state.dataMask?.[filter.id];
+    return (
+      hasFilterValue(mask?.filterState?.value) &&
+      Object.keys(mask?.extraFormData ?? {}).length === 0
+    );
+  });
+}
+
 /** Counts the visible charts and works out the dashboard status. */
 export function summarizeLoadState(
   state: LoadTrackerInput,
 ): DashboardLoadState {
+  if (state.dashboardLoadFailed) {
+    return {
+      status: 'failed',
+      totalCharts: 0,
+      loadedCharts: 0,
+      failedCharts: 0,
+    };
+  }
+
   // No dashboard id means the dashboard hasn't loaded yet. Its layout is
   // still empty, which would otherwise look like "ready".
   // Likewise, a dashboard with tabs but no open tab yet (a deep link, or a
@@ -174,9 +228,11 @@ export function summarizeLoadState(
     }
   });
 
-  // Decide the overall dashboard status based on the counts.
+  // Decide the overall dashboard status based on the counts. Charts that
+  // finished before the native filters were applied will query again, so
+  // the dashboard is not done until the filters are.
   let status: DashboardLoadStatus;
-  if (waitingCharts > 0) {
+  if (waitingCharts > 0 || hasPendingNativeFilters(state)) {
     status = 'loading';
   } else if (failedCharts > 0) {
     status = 'partial';

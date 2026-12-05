@@ -38,7 +38,7 @@ import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridRea
 import setupClient from 'src/setup/setupClient';
 import { connectRealtime } from 'src/middleware/realtime';
 import { useUiConfig } from 'src/components/UiConfigContext';
-import { store, USER_LOADED, type RootState } from 'src/views/store';
+import { store, USER_LOADED } from 'src/views/store';
 import { Loading } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
@@ -48,9 +48,18 @@ import {
   EmbeddedContextProviders,
   getThemeController,
 } from './EmbeddedContextProviders';
-import { embeddedApi } from './api';
+import {
+  embeddedApi,
+  getLoadTrackerInput,
+  markDashboardLoadFailed,
+  subscribeDashboardLoadFailed,
+} from './api';
 import { getDataMaskChangeTrigger } from './utils';
-import { advanceTracker, type TrackerState } from './loadTracker';
+import {
+  advanceTracker,
+  type LoadTrackerInput,
+  type TrackerState,
+} from './loadTracker';
 import { validateMessageEvent } from './originValidation';
 import {
   measureGuestToken,
@@ -143,10 +152,10 @@ export const EmbeddedLazyDashboardPage = () => {
     log('setting up Switchboard load event emitter');
 
     let tracker: TrackerState | undefined;
-    let previousState: RootState | undefined;
+    let previousState: LoadTrackerInput | undefined;
 
     const emitLoadChanges = () => {
-      const state = store.getState();
+      const state = getLoadTrackerInput();
       // Skip store changes that cannot affect the load state.
       if (
         previousState &&
@@ -154,7 +163,10 @@ export const EmbeddedLazyDashboardPage = () => {
         previousState.dashboardLayout === state.dashboardLayout &&
         previousState.dashboardState?.activeTabs ===
           state.dashboardState?.activeTabs &&
-        previousState.dashboardInfo?.id === state.dashboardInfo?.id
+        previousState.dashboardInfo?.id === state.dashboardInfo?.id &&
+        previousState.nativeFilters === state.nativeFilters &&
+        previousState.dataMask === state.dataMask &&
+        previousState.dashboardLoadFailed === state.dashboardLoadFailed
       ) {
         return;
       }
@@ -170,12 +182,28 @@ export const EmbeddedLazyDashboardPage = () => {
       });
     };
 
-    // Send the starting status right away, then follow the store.
+    // Send the starting status right away, then follow the store and the
+    // dashboard load failure, which is kept outside the store.
     emitLoadChanges();
-    return store.subscribe(emitLoadChanges);
+    const unsubscribeStore = store.subscribe(emitLoadChanges);
+    const unsubscribeLoadFailed = subscribeDashboardLoadFailed(emitLoadChanges);
+    return () => {
+      unsubscribeStore();
+      unsubscribeLoadFailed();
+    };
   }, [emitLoadEvents]);
 
-  return <LazyDashboardPage idOrSlug={bootstrapData.embedded!.dashboard_id} />;
+  // A dashboard that fails to load reports 'failed' instead of 'loading'
+  // forever. The error boundary sits here, not around this component, so the
+  // load event subscription above outlives a dashboard that throws.
+  return (
+    <ErrorBoundary onError={markDashboardLoadFailed}>
+      <LazyDashboardPage
+        idOrSlug={bootstrapData.embedded!.dashboard_id}
+        onLoadError={markDashboardLoadFailed}
+      />
+    </ErrorBoundary>
+  );
 };
 
 const EmbeddedRoute = () => (
@@ -191,9 +219,7 @@ const EmbeddedRoute = () => (
       `}
     />
     <Suspense fallback={<Loading />}>
-      <ErrorBoundary>
-        <EmbeddedLazyDashboardPage />
-      </ErrorBoundary>
+      <EmbeddedLazyDashboardPage />
       <ToastContainer position="top" />
     </Suspense>
   </EmbeddedContextProviders>

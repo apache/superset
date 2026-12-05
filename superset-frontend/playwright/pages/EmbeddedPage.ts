@@ -22,7 +22,7 @@ import { EMBEDDED } from '../utils/constants';
 
 /** What the SDK sends to observeDashboardLoad (mirrors the SDK's DashboardLoadState). */
 export interface DashboardLoadState {
-  status: 'loading' | 'ready' | 'partial';
+  status: 'loading' | 'ready' | 'partial' | 'failed';
   totalCharts: number;
   loadedCharts: number;
   failedCharts: number;
