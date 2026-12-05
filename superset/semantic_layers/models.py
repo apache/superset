@@ -27,7 +27,6 @@ from collections.abc import Hashable
 from dataclasses import dataclass, field
 from typing import Any, cast, TYPE_CHECKING
 
-import pandas as pd
 import pyarrow as pa
 import sqlalchemy as sa
 from flask_appbuilder import Model
@@ -63,6 +62,7 @@ from superset.explorables.base import TimeGrainDict
 from superset.extensions import db, encrypted_field_factory
 from superset.models.helpers import AuditMixinNullable, QueryResult
 from superset.result_set import stringify_extension_columns
+from superset.semantic_layers.capabilities import supported_view_features
 from superset.semantic_layers.dimension_resolution import (
     DimensionUsage,
     resolve_dimensions,
@@ -72,6 +72,7 @@ from superset.semantic_layers.exceptions import (
     discover_metrics,
     DiscoveryTarget,
     execute_semantic_query,
+    normalize_provider_request_errors,
     provider_code,
     SemanticLayerQueryRejectedError,
 )
@@ -110,18 +111,6 @@ def get_column_type(semantic_type: pa.DataType) -> GenericDataType:
     if pa.types.is_boolean(semantic_type):
         return GenericDataType.BOOLEAN
     return GenericDataType.STRING
-
-
-def _feature_value(feature: object) -> str:
-    """Normalize a declared semantic-view feature to its stable string value.
-
-    Features are typed ``frozenset[SemanticViewFeature]``, but a third-party
-    provider may hand back a raw string (or any object) instead of the enum
-    member. Fall back to the value itself rather than 500-ing Explore for that
-    datasource, so a new provider stays safe by default.
-    """
-    value = getattr(feature, "value", feature)
-    return value if isinstance(value, str) else str(value)
 
 
 @dataclass(frozen=True)
@@ -217,12 +206,13 @@ class SemanticLayer(AuditMixinNullable, Model):
     # Permission string for FAB's datasource_access PVM mechanism.
     perm = Column(String(1000), nullable=True)
 
-    # Semantic views relationship
+    # The database refuses to delete a layer that still has views, so the ORM
+    # must neither delete nor orphan them: ``passive_deletes="all"`` leaves loaded
+    # views untouched and lets the restrictive foreign key decide.
     semantic_views: Mapped[list[SemanticView]] = relationship(
         "SemanticView",
         back_populates="semantic_layer",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
     def __repr__(self) -> str:
@@ -271,16 +261,6 @@ class SemanticLayer(AuditMixinNullable, Model):
         from superset import security_manager
 
         security_manager.semantic_layer_before_update(mapper, connection, target)
-
-    @staticmethod
-    def before_delete(
-        mapper: Mapper,
-        connection: Connection,
-        target: "SemanticLayer",
-    ) -> None:
-        from superset import security_manager
-
-        security_manager.semantic_layer_before_delete(mapper, connection, target)
 
     @staticmethod
     def after_delete(
@@ -370,7 +350,7 @@ class SemanticView(AuditMixinNullable, Model):
     # Semantic layer relationship
     semantic_layer_uuid = Column(
         UUIDType(binary=True),
-        ForeignKey("semantic_layers.uuid", ondelete="CASCADE"),
+        ForeignKey("semantic_layers.uuid"),
         nullable=False,
     )
     semantic_layer: SemanticLayer = relationship(
@@ -463,8 +443,6 @@ class SemanticView(AuditMixinNullable, Model):
                 result.df = query_object.exec_post_processing(result.df)
             except InvalidPostProcessingError as ex:
                 raise QueryObjectValidationError(ex.message) from ex
-            except (TypeError, pd.errors.DataError) as ex:
-                raise QueryObjectValidationError(str(ex)) from ex
         return result
 
     def get_query_str(self, query_obj: QueryObjectDict) -> str:
@@ -485,6 +463,7 @@ class SemanticView(AuditMixinNullable, Model):
         """
         return False
 
+    @normalize_provider_request_errors()
     def values_for_column(
         self,
         column_name: str,
@@ -626,6 +605,7 @@ class SemanticView(AuditMixinNullable, Model):
         )
 
     @property
+    @normalize_provider_request_errors()
     def metrics(self) -> list[MetricMetadata]:
         return [
             MetricMetadata(
@@ -639,6 +619,7 @@ class SemanticView(AuditMixinNullable, Model):
         ]
 
     @property
+    @normalize_provider_request_errors()
     def _unique_dimensions(self) -> list[Dimension]:
         # A semantic view may expose multiple ``Dimension`` objects sharing the
         # same ``name`` but different grains (one variant per supported time
@@ -730,12 +711,12 @@ class SemanticView(AuditMixinNullable, Model):
             "id": self.id,
             "uid": self.uid,
             "type": "semantic_view",
-            # Sorted for a deterministic payload; values are the stable
-            # SemanticViewFeature strings, never provider identity.
-            # ``_feature_value`` tolerates a provider that hands back a raw
-            # string instead of the enum member (see its docstring).
+            # Sorted supported SDK feature values, never provider identity.
             "semantic_view_features": sorted(
-                _feature_value(feature) for feature in self.implementation.features
+                feature.value
+                for feature in supported_view_features(
+                    getattr(self.implementation, "features", None)
+                )
             ),
             "semantic_selection_version": (
                 self.implementation.selection_identity_version
@@ -902,9 +883,19 @@ class SemanticView(AuditMixinNullable, Model):
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
         discriminator: tuple[str, str] | None = self.result_cache_discriminator
         # Separate cached pre-normalization results during rolling deployments.
-        keys: list[Hashable] = [self.metadata_generation, "semantic-null-filters-v1"]
+        keys: list[Hashable] = [self.metadata_generation, "semantic-null-filters-v2"]
         if discriminator is not None:
             keys.append(("semantic-result-version", *discriminator))
+        # A series limit with no Sort by metric now ranks by the first chart
+        # metric; keep its cached results apart from earlier name-ranked ones.
+        if (
+            query_obj.get("series_limit")
+            and query_obj.get("series_columns")
+            and query_obj.get("columns")
+            and query_obj.get("metrics")
+            and not query_obj.get("series_limit_metric")
+        ):
+            keys.append("semantic-series-rank-first-metric-v1")
         return keys
 
     @property
@@ -1044,15 +1035,16 @@ class SemanticView(AuditMixinNullable, Model):
         sel_metrics, sel_dims = self._compat_selection(
             selected_metrics, selected_dimensions
         )
-        compatible: set[Dimension] = self.implementation.get_compatible_dimensions(
-            sel_metrics, sel_dims
-        )
+        implementation: SemanticViewABC = self.implementation
+        with provider_code():
+            compatible: set[Dimension] = implementation.get_compatible_dimensions(
+                sel_metrics, sel_dims
+            )
         return sorted({d.name for d in compatible})
 
 
 sa.event.listen(SemanticLayer, "after_insert", SemanticLayer.after_insert)
 sa.event.listen(SemanticLayer, "before_update", SemanticLayer.before_update)
-sa.event.listen(SemanticLayer, "before_delete", SemanticLayer.before_delete)
 sa.event.listen(SemanticLayer, "after_delete", SemanticLayer.after_delete)
 
 sa.event.listen(SemanticView, "after_insert", SemanticView.after_insert)

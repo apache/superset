@@ -132,6 +132,7 @@ def test_get_dataset_include_rendered_sql_passes_table_to_template_processor(
     mock_get_processor.assert_called_once_with(database=database, table=dataset)
 
 
+@pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")
 def test_get_dataset_serializes_the_partition_mapping_summary(
     session: Session,
     client: Any,
@@ -172,7 +173,10 @@ def test_get_dataset_serializes_the_partition_mapping_summary(
 
     app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"] = True
     try:
-        response = client.get(f"/api/v1/dataset/{dataset.id}")
+        with patch(
+            "superset.connectors.sqla.models.known_mirror_verdict", return_value=True
+        ):
+            response = client.get(f"/api/v1/dataset/{dataset.id}")
     finally:
         del app.config["DEFAULT_FEATURE_FLAGS"]["PARTITION_FILTER_MAPPING"]
 
@@ -313,6 +317,65 @@ def _create_dataset(name: str) -> Any:
     db.session.add(dataset)
     db.session.flush()
     return dataset
+
+
+@pytest.mark.parametrize("sql", [None, "SELECT 1"])
+def test_post_dataset_with_archived_duplicate_returns_actionable_422(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    sql: str | None,
+) -> None:
+    """An archived duplicate must be named with guidance for recovering from it."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.models.helpers import skip_visibility_filter
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="archive_db", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.commit()
+    payload = {
+        "database": database.id,
+        "schema": "main",
+        "table_name": "Vehicle Sales",
+        "sql": sql,
+    }
+
+    with (
+        patch(
+            "superset.daos.dataset.DatasetDAO.validate_table_exists", return_value=True
+        ),
+        patch.object(SqlaTable, "fetch_metadata"),
+    ):
+        created = client.post("/api/v1/dataset/", json=payload)
+        assert created.status_code == 201
+        assert created.json is not None
+
+        duplicate = client.post("/api/v1/dataset/", json=payload)
+        assert duplicate.status_code == 422
+        assert duplicate.json is not None
+        assert duplicate.json["message"] == {
+            "table": ["Dataset main.Vehicle Sales already exists"]
+        }
+
+        dataset = session.get(SqlaTable, created.json["id"])
+        assert dataset is not None
+        dataset.soft_delete()
+        session.commit()
+        assert session.query(SqlaTable).count() == 0
+
+        response = client.post("/api/v1/dataset/", json=payload)
+
+    assert response.status_code == 422
+    assert response.json is not None
+    assert response.json["message"] == (
+        'Dataset "Vehicle Sales" already exists in Recently Archived. '
+        "Restore it to use the existing dataset, or delete it permanently "
+        "before creating a new dataset with the same name."
+    )
+    with skip_visibility_filter(session, SqlaTable):
+        assert session.query(SqlaTable).one().is_deleted
 
 
 def test_post_dataset_with_invalid_sql_returns_actionable_422(

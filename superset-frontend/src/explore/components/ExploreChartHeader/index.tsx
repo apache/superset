@@ -27,6 +27,7 @@ import {
   UnsavedChangesModal,
 } from '@superset-ui/core/components';
 import { AlteredSliceTag } from 'src/components';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import {
   QueryFormData,
   JsonObject,
@@ -38,6 +39,8 @@ import { logging } from '@apache-superset/core/utils';
 import { css, SupersetTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Icons } from '@superset-ui/core/components/Icons';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import PropertiesModal from 'src/explore/components/PropertiesModal';
 import { sliceUpdated } from 'src/explore/actions/exploreActions';
 import { PageHeaderWithActions } from '@superset-ui/core/components/PageHeaderWithActions';
@@ -59,6 +62,7 @@ import { ReportObject } from 'src/features/reports/types';
 import { User, isUserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
 import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
 import { useExploreAdditionalActionsMenu } from '../useExploreAdditionalActionsMenu';
 import { useExploreMetadataBar } from './useExploreMetadataBar';
 
@@ -367,6 +371,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
           <Tag name="Matrixified" color="purple" />
         )}
         {metadataBar}
+        <ViewListExtension viewId={ViewLocations.explore.header} />
       </div>
     ),
     [
@@ -394,7 +399,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
             disabled={saveDisabled || isVersionPreviewActive}
             data-test="query-save-button"
             css={saveButtonStyles}
-            icon={<Icons.SaveOutlined />}
+            icon={<Icons.SaveOutlined aria-hidden />}
           >
             {t('Save')}
           </Button>
@@ -415,6 +420,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
 
   return (
     <>
+      <VisuallyHidden as="h1">{sliceName || t('Explore chart')}</VisuallyHidden>
       <PageHeaderWithActions
         editableTitleProps={editableTitleProps}
         showTitlePanelItems={!!slice}
@@ -424,6 +430,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
         titlePanelAdditionalItems={titlePanelAdditionalItems}
         rightPanelAdditionalItems={rightPanelAdditionalItems}
         additionalActionsMenu={menu}
+        actionsTriggerId={VERSION_HISTORY_TRIGGER_IDS.chart}
         menuDropdownProps={menuDropdownProps}
       />
       {isPropertiesModalOpen && (

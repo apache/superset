@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import TypedDict
+
 from flask_babel import lazy_gettext as _, ngettext
 
 from superset.commands.exceptions import (
@@ -68,12 +70,40 @@ class SemanticLayerDeleteFailedError(DeleteFailedError):
     message = _("Semantic layer could not be deleted.")
 
 
+class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
+    """A semantic layer still contains semantic views, so it cannot be deleted."""
+
+    status = 422
+
+    def __init__(self, view_count: int) -> None:
+        super().__init__(
+            ngettext(
+                "This semantic layer still contains %(count)s semantic view. "
+                "Delete it before deleting the semantic layer.",
+                "This semantic layer still contains %(count)s semantic views. "
+                "Delete them before deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            )
+        )
+
+
 class SemanticViewCreateFailedError(CreateFailedError):
     message = _("Semantic view could not be created.")
 
 
 class SemanticViewDeleteFailedError(DeleteFailedError):
     message = _("Semantic view could not be deleted.")
+
+
+class SemanticDeleteBlockerDetails(TypedDict):
+    """Caller-visible dependency details for one refused semantic view."""
+
+    id: int
+    total: int
+    dependents: list[dict[str, str | int]]
+    inaccessible_count: int
+    archived_count: int
 
 
 class SemanticDeleteDependentsError(CommandException):
@@ -87,8 +117,13 @@ class SemanticDeleteDependentsError(CommandException):
         dependents: list[dict[str, str | int]],
         inaccessible_count: int = 0,
         archived_count: int = 0,
+        blocked_view_ids: list[int] | None = None,
+        blocked_views: list[SemanticDeleteBlockerDetails] | None = None,
     ) -> None:
+        self.blocked_views: list[SemanticDeleteBlockerDetails] = blocked_views or []
         self.archived_count: int = archived_count
+        # Bulk view deletes only: which of the selected views have dependents.
+        self.blocked_view_ids: list[int] | None = blocked_view_ids
         self.total: int = total
         self.dependents: list[dict[str, str | int]] = dependents
         self.inaccessible_count: int = inaccessible_count

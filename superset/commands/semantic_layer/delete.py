@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from functools import partial
 from typing import cast
+from uuid import UUID
 
 import sqlalchemy as sa
 from flask_appbuilder.models.sqla.interface import SQLAInterface
@@ -31,6 +32,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.semantic_layer.exceptions import (
     SemanticDeleteDependentsError,
     SemanticLayerDeleteFailedError,
+    SemanticLayerDeleteViewsExistFailedError,
     SemanticLayerForbiddenError,
     SemanticLayerNotFoundError,
     SemanticViewDeleteFailedError,
@@ -46,7 +48,10 @@ from superset.models.slice import Slice
 from superset.reports.filters import ReportScheduleFilter
 from superset.reports.models import ReportSchedule
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.subjects.models import chart_editors, dashboard_editors
+from superset.subjects.utils import get_user_subject_ids_subquery
 from superset.utils import json
+from superset.utils.core import get_user_id
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -115,6 +120,25 @@ def _dashboard_target_ids(view_ids: sa.Select) -> set[int]:
         if _dashboard_targets_view(metadata, selected_ids, dashboard_id):
             matched_ids.add(dashboard_id)
     return matched_ids
+
+
+def _archived_audience_ids(table: sa.Table, editors: sa.Table, fk: str) -> sa.Select:
+    """Archived ids the user could restore from Recently Archived.
+
+    Mirrors ``BaseDeletedStateFilter``: admins see every archived row, others
+    only rows they edit. Core tables keep the soft-delete listener out of it.
+    """
+    # A guest token never restores archived assets, whatever its role.
+    if security_manager.is_guest_user():
+        return sa.select(table.c.id).where(sa.false())
+    if security_manager.is_admin():
+        return sa.select(table.c.id)
+    user_id: int | None = get_user_id()
+    if not user_id:
+        return sa.select(table.c.id).where(sa.false())
+    return sa.select(editors.c[fk]).where(
+        editors.c.subject_id.in_(get_user_subject_ids_subquery(user_id))
+    )
 
 
 def _dependent_assets(
@@ -209,14 +233,30 @@ def _dependent_assets(
         if security_manager.can_access("can_read", "ReportSchedule")
         else sa.select(ReportSchedule.id).where(sa.false())
     )
+    archived_chart_ids: sa.Select = (
+        _archived_audience_ids(Slice.__table__, chart_editors, "chart_id")
+        if security_manager.can_access("can_write", "Chart")
+        else sa.select(Slice.__table__.c.id).where(sa.false())
+    )
+    archived_dashboard_ids: sa.Select = (
+        _archived_audience_ids(Dashboard.__table__, dashboard_editors, "dashboard_id")
+        if security_manager.can_access("can_write", "Dashboard")
+        else sa.select(Dashboard.__table__.c.id).where(sa.false())
+    )
     visibility: sa.ColumnElement[bool] = sa.or_(
         sa.and_(
             dependents.c.type == "chart",
-            dependents.c.id.in_(visible_chart_ids),
+            sa.or_(
+                dependents.c.id.in_(visible_chart_ids),
+                dependents.c.archived & dependents.c.id.in_(archived_chart_ids),
+            ),
         ),
         sa.and_(
             dependents.c.type == "dashboard",
-            dependents.c.id.in_(visible_dashboard_ids),
+            sa.or_(
+                dependents.c.id.in_(visible_dashboard_ids),
+                dependents.c.archived & dependents.c.id.in_(archived_dashboard_ids),
+            ),
         ),
         sa.and_(
             dependents.c.type.notin_(("chart", "dashboard")),
@@ -239,10 +279,10 @@ def _dependent_assets(
         return 0, [], 0, 0
     visible_total: int = int(counts[1] or 0)
     visible: sa.Subquery = sa.select(dependents).where(visibility).subquery()
-    rows: list[tuple[str, int, str]] = cast(
-        list[tuple[str, int, str]],
+    rows: list[tuple[str, int, str, bool]] = cast(
+        list[tuple[str, int, str, bool]],
         db.session.execute(
-            sa.select(visible.c.type, visible.c.id, visible.c.name)
+            sa.select(visible.c.type, visible.c.id, visible.c.name, visible.c.archived)
             .order_by(
                 sa.case(
                     (visible.c.type == "chart", 0),
@@ -258,11 +298,23 @@ def _dependent_assets(
     return (
         total,
         [
-            {"type": asset_type, "id": asset_id, "name": name}
-            for asset_type, asset_id, name in rows
+            {"type": asset_type, "id": asset_id, "name": name, "archived": archived}
+            for asset_type, asset_id, name, archived in rows
         ],
         total - visible_total,
         int(counts[2] or 0),
+    )
+
+
+def _layer_view_count(layer_uuid: UUID) -> int:
+    """Count the layer's views from the table, whatever state they are in."""
+    views: sa.Table = SemanticView.__table__  # pylint: disable=no-member
+    return int(
+        db.session.execute(
+            sa.select(sa.func.count())
+            .select_from(views)
+            .where(views.c.semantic_layer_uuid == layer_uuid)
+        ).scalar_one()
     )
 
 
@@ -307,11 +359,13 @@ class DeleteSemanticLayerCommand(BaseCommand):
 
         if not current_user_can_modify_object(self._model):
             raise SemanticLayerForbiddenError()
-        _raise_for_dependents(
-            sa.select(SemanticView.id).where(
-                SemanticView.semantic_layer_uuid == self._model.uuid
-            )
-        )
+        # Like a database with datasets, a layer cannot be deleted while it
+        # contains views; their dependents are checked when each view is
+        # deleted. If a view is added after this check, the restrictive foreign
+        # key makes the layer delete fail, so no view is deleted with its layer.
+        view_count: int = _layer_view_count(self._model.uuid)
+        if view_count:
+            raise SemanticLayerDeleteViewsExistFailedError(view_count)
 
 
 class DeleteSemanticViewCommand(BaseCommand):
@@ -375,6 +429,30 @@ class BulkDeleteSemanticViewCommand(BaseCommand):
 
             if not current_user_can_modify_object(model):
                 raise SemanticViewForbiddenError()
-        _raise_for_dependents(
-            sa.select(SemanticView.id).where(SemanticView.id.in_(self._model_ids))
-        )
+        try:
+            _raise_for_dependents(
+                sa.select(SemanticView.id).where(SemanticView.id.in_(self._model_ids))
+            )
+        except SemanticDeleteDependentsError as ex:
+            # Refusal path only: one dependency check per selected view.
+            view_id: int
+            total: int
+            dependents: list[dict[str, str | int]]
+            inaccessible_count: int
+            archived_count: int
+            for view_id in self._model_ids:
+                total, dependents, inaccessible_count, archived_count = (
+                    _dependent_assets(sa.select(sa.literal(view_id)))
+                )
+                if total:
+                    ex.blocked_views.append(
+                        {
+                            "id": view_id,
+                            "total": total,
+                            "dependents": dependents,
+                            "inaccessible_count": inaccessible_count,
+                            "archived_count": archived_count,
+                        }
+                    )
+            ex.blocked_view_ids = [view["id"] for view in ex.blocked_views]
+            raise

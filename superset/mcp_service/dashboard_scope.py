@@ -428,6 +428,43 @@ def _check_model_temporal_filters(
             )
 
 
+SEMANTIC_SELECTION_MEMBER_KEYS: tuple[str, ...] = (
+    "filters",
+    "adhoc_filters",
+    "interactive_drilldown",
+    "interactive_groupby",
+    "interactive_highlight",
+    "granularity_sqla",
+    "granularity",
+    "time_column",
+    "custom_form_data",
+)
+
+
+def merge_semantic_selection_sources(
+    *payloads: Mapping[str, Any],
+) -> list[Any]:
+    """Preserve each input's provenance before its members lose their origin.
+
+    Without any source records, leave the payload unversioned for the query
+    guard. Once sources are present, every member-bearing input needs a record.
+    """
+    if not any(payload.get("semantic_selection_sources") for payload in payloads):
+        return []
+    sources: list[Any] = []
+    payload: Mapping[str, Any]
+    for payload in payloads:
+        provenance: Any = payload.get("semantic_selection_sources")
+        if isinstance(provenance, list) and provenance:
+            sources.extend(provenance)
+        elif provenance or any(
+            payload.get(key) for key in SEMANTIC_SELECTION_MEMBER_KEYS
+        ):
+            # A later versioned input must not certify these unproven members.
+            sources.append({"datasource": "", "version": None})
+    return sources
+
+
 def compose_extra_form_data(
     scope_efd: Mapping[str, Any] | None,
     model_efd: Mapping[str, Any] | None,
@@ -450,7 +487,12 @@ def compose_extra_form_data(
 
     composed = dict(scope_efd)
     for key, value in model_efd.items():
+        if key == "semantic_selection_sources":
+            continue
         _merge_model_value(composed, scope_efd, key, value)
+    sources: list[Any] = merge_semantic_selection_sources(scope_efd, model_efd)
+    if sources:
+        composed["semantic_selection_sources"] = sources
     return composed
 
 
@@ -1178,6 +1220,17 @@ def _refuse_definition_change(tool_name: str) -> MCPDashboardScopeError:
     )
 
 
+def _refuse_canvas_rows(tool_name: str) -> Rewriter:
+    def refuse(request: Any, scope: DashboardScope) -> Any:
+        raise MCPDashboardScopeError(
+            f"{tool_name} returns rows from canvas widget queries, which the "
+            "active dashboard filters do not cover.",
+            "Read canvas data outside a dashboard-scoped conversation.",
+        )
+
+    return refuse
+
+
 def _refuse_while_scoped(tool_name: str) -> Rewriter:
     def refuse(request: Any, scope: DashboardScope) -> Any:
         raise _refuse_definition_change(tool_name)
@@ -1194,6 +1247,8 @@ DEFINITION_CHANGING_TOOLS = (
     "update_dashboard",
     "create_virtual_dataset",
     "update_dataset",
+    "create_dataset_column",
+    "update_dataset_column",
     "create_dataset_metric",
     "update_dataset_metric",
     "restore_chart",
@@ -1218,6 +1273,8 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
     "update_chart": _gate_update_chart,
     "update_chart_preview": _gate_update_chart_preview,
     **{name: _refuse_while_scoped(name) for name in DEFINITION_CHANGING_TOOLS},
+    "preview_widget": _refuse_canvas_rows("preview_widget"),
+    "get_canvas_data": _refuse_canvas_rows("get_canvas_data"),
 }
 
 # Tools that return no dataset rows: metadata, links, and writes. Keep this an
@@ -1226,11 +1283,25 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
 SCOPE_NEUTRAL_TOOLS = frozenset(
     {
         "apply_dashboard_filters",
+        # Canvases are separate from the scoped dashboard, and their widgets
+        # query as the viewer when rendered; these tools return no rows.
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "create_canvas",
+        "create_canvas_draft",
+        "delete_canvas_draft",
+        "get_canvas_draft",
+        "get_canvas",
+        "get_widget_control_schema",
+        "list_canvases",
+        "list_widget_types",
+        "update_canvas",
         "create_dataset",
         "create_theme",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
+        "delete_dataset_column",
         "delete_dataset_metric",
         "duplicate_dashboard",
         "find_users",
@@ -1259,6 +1330,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "get_task_info",
         "get_theme_info",
         "get_user_info",
+        "get_widget_info",
         "health_check",
         "list_annotation_layers",
         "list_charts",
@@ -1272,10 +1344,12 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_rls_filters",
         "list_roles",
         "list_saved_queries",
+        "list_semantic_views",
         "list_tags",
         "list_tasks",
         "list_themes",
         "list_users",
+        "list_widgets",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
         "manage_dashboard_owners",
@@ -1287,6 +1361,72 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "save_sql_query",
     }
 )
+
+
+def _gate_dashboard_filter_values(request: Any, scope: DashboardScope) -> Any:
+    """Authorize dropdown discovery on the active dashboard, even without filters.
+
+    Dropdowns reconstruct their own saved predicates and transitive selections.
+    Aggregate chart filters cannot be used to remove self/nonparent predicates.
+    The tool separately reports unavailable choices when snapshot state is absent.
+    """
+    from superset.commands.dashboard.exceptions import (
+        DashboardAccessDeniedError,
+        DashboardNotFoundError,
+    )
+    from superset.daos.dashboard import DashboardDAO
+    from superset.mcp_service.dashboard.permalink import lookup_dashboard_reference
+    from superset.mcp_service.dashboard.schemas import GetDashboardInfoRequest
+
+    parsed = (
+        request
+        if isinstance(request, GetDashboardInfoRequest)
+        else GetDashboardInfoRequest.model_validate(request)
+    )
+
+    def lookup(identifier: int | str) -> Any:
+        """Keep lookup failures opaque while supporting permalink identifiers."""
+        try:
+            return DashboardDAO.get_by_id_or_slug(identifier)
+        except (DashboardNotFoundError, DashboardAccessDeniedError):
+            return None
+
+    resolved = lookup_dashboard_reference(
+        identifier=parsed.identifier,
+        permalink_key=parsed.permalink_key,
+        lookup=lookup,
+        is_found=lambda value: value is not None,
+    )
+    if resolved.result is None or resolved.result.id != scope.dashboard_id:
+        raise MCPDashboardScopeError(
+            "filter_selection discovery requires the same accessible active dashboard.",
+            "Use the open dashboard's numeric identifier and its filter snapshot.",
+        )
+    return request
+
+
+def _is_dropdown_discovery(
+    tool_name: str,
+    signature: inspect.Signature,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    scope: DashboardScope,
+) -> bool:
+    """Classify and authorize explicit dropdown scope before analytical dispatch."""
+    if tool_name != "get_dashboard_info":
+        return False
+    try:
+        request = signature.bind_partial(*args, **kwargs).arguments.get("request")
+        if isinstance(request, str):
+            request = json.loads(request)
+    except (TypeError, ValueError) as ex:
+        raise MCPDashboardScopeError(
+            "dashboard discovery arguments are invalid."
+        ) from ex
+    if _field(request, "include_filter_values") is not True:
+        return False
+    _gate_dashboard_filter_values(request, scope)
+    return True
 
 
 def apply_call_dashboard_scope(
@@ -1302,7 +1442,14 @@ def apply_call_dashboard_scope(
     untouched, so the feature costs nothing when unused.
     """
     scope = get_request_dashboard_scope()
-    if scope is None or not scope.has_constraints:
+    if scope is None:
+        return args, kwargs
+
+    # Discovery runs before metadata's neutral branch and the empty-scope shortcut.
+    if _is_dropdown_discovery(tool_name, signature, args, kwargs, scope):
+        return args, kwargs
+
+    if not scope.has_constraints:
         return args, kwargs
 
     rewriter = SCOPE_REWRITERS.get(tool_name)

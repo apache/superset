@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Alert } from '@apache-superset/core/components';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   getExtensionsRegistry,
@@ -52,6 +51,7 @@ import {
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   ListViewFilters,
   type ListViewFetchDataConfig,
@@ -131,7 +131,7 @@ type ResolvedSemanticLayerDeletePreview = Exclude<
   { status: 'loading' }
 >;
 
-function SemanticLayerCascadeWarning({
+function SemanticLayerViewsNotice({
   preview,
 }: {
   preview: ResolvedSemanticLayerDeletePreview;
@@ -140,7 +140,7 @@ function SemanticLayerCascadeWarning({
     return (
       <p>
         {t(
-          'Deleting this semantic layer also permanently deletes any semantic views it contains. This cannot be undone. The affected views could not be listed.',
+          'A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed.',
         )}
       </p>
     );
@@ -148,13 +148,12 @@ function SemanticLayerCascadeWarning({
 
   // A reachable layer always has all of its views counted (the layer's perm
   // and its views' perms travel together), so zero means genuinely empty —
-  // never access-filtered. An honest empty message keeps the destructive
-  // warning credible for the layers where it matters.
+  // never access-filtered.
   if (preview.dependentViewCount === 0) {
     return (
       <p>
         {t(
-          'This semantic layer has no dependent semantic views. This cannot be undone.',
+          'This semantic layer contains no semantic views. This cannot be undone.',
         )}
       </p>
     );
@@ -167,15 +166,15 @@ function SemanticLayerCascadeWarning({
     <>
       <p>
         {tn(
-          'This will also permanently delete its %s semantic view. This cannot be undone.',
-          'This will also permanently delete its %s semantic views. This cannot be undone.',
+          'This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first.',
+          'This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first.',
           preview.dependentViewCount,
           preview.dependentViewCount,
         )}
       </p>
       {listedViewCount > 0 && (
         <>
-          <h4>{t('Affected semantic views')}</h4>
+          <h4>{t('Semantic views in this layer')}</h4>
           <List
             split={false}
             size="small"
@@ -433,15 +432,13 @@ function DatabaseList({
   const [slCurrentlyEditing, setSlCurrentlyEditing] = useState<string | null>(
     null,
   );
-  const [slDeleteError, setSLDeleteError] = useState<{
-    error: string;
-    total?: number;
-    archived_count?: number;
-  } | null>(null);
   const [slDeleting, setSLDeleting] = useState(false);
   const slDeleteRequest = useRef(0);
   const [slDeletePreview, setSlDeletePreview] =
     useState<SemanticLayerDeletePreview | null>(null);
+  const layerStillHasViews =
+    slDeletePreview?.status === 'loaded' &&
+    slDeletePreview.dependentViewCount > 0;
 
   const [allowUploads, setAllowUploads] = useState<boolean>(false);
   const isAdmin = isUserAdmin(fullUser);
@@ -490,17 +487,16 @@ function DatabaseList({
     [],
   );
 
-  // Deleting a semantic layer cascade-deletes its semantic views, so the
-  // confirmation must say what else is about to be destroyed. If the lookup
-  // fails the modal still opens, with an uncounted warning: the count is an
-  // aid, not a gate on deleting. The generation counter drops stale
+  // A semantic layer cannot be deleted while it contains semantic views, so
+  // the confirmation lists them and blocks the delete, as the database dialog
+  // does for datasets. If the lookup fails the modal still opens: the server
+  // refuses the delete if views remain. The generation counter drops stale
   // resolutions -- without it a slow lookup could reopen a modal the user
   // already dismissed, or replace a newer row's modal with an older one.
   const slDeleteLookupRef = useRef(0);
   const openSemanticLayerDeleteModal = useCallback((item: ConnectionItem) => {
     slDeleteLookupRef.current += 1;
     slDeleteRequest.current += 1;
-    setSLDeleteError(null);
     setSLDeleting(false);
     const lookupId = slDeleteLookupRef.current;
     setSlDeletePreview({ status: 'loading', item });
@@ -821,28 +817,27 @@ function DatabaseList({
     } catch (error) {
       const parsed = await getClientErrorObject(error);
       if (request !== slDeleteRequest.current) return;
-      if (parsed.status === 409) {
-        setSLDeleteError(parsed);
-      } else {
-        addDangerToast(
-          t(
-            'There was an issue deleting %s: %s',
-            item.database_name,
-            parsed.error,
-          ),
-        );
-      }
+      addDangerToast(
+        t(
+          'There was an issue deleting %s: %s',
+          item.database_name,
+          parsed.error,
+        ),
+      );
+      // The layer gained views after the dialog counted them; recount so the
+      // dialog lists them and blocks the delete.
+      if (parsed.status === 422) openSemanticLayerDeleteModal(item);
     } finally {
       if (request === slDeleteRequest.current) setSLDeleting(false);
     }
   }
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<DatabaseObject>[]>(
     () => [
       {
         accessor: 'database_name',
         Header: t('Name'),
-        size: 'xxl',
+        layout: 'title',
         id: 'database_name',
       },
       {
@@ -850,7 +845,7 @@ function DatabaseList({
         // i18n: the kind of system behind a connection: a database engine
         // (PostgreSQL, MySQL) or a semantic layer; not a server tier or a driver
         Header: t('Backend'),
-        size: 'xl',
+        layout: 'identifier',
         disableSortBy: true,
         id: 'backend',
       },
@@ -871,7 +866,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.allow_run_async)} />
           ),
-        size: 'sm',
+        layout: 'flag',
         id: 'allow_run_async',
       },
       {
@@ -891,7 +886,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.allow_dml)} />
           ),
-        size: 'sm',
+        layout: 'flag',
         id: 'allow_dml',
       },
       {
@@ -903,7 +898,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.allow_file_upload)} />
           ),
-        size: 'md',
+        layout: 'flag',
         id: 'allow_file_upload',
       },
       {
@@ -915,7 +910,7 @@ function DatabaseList({
           ) : (
             <BooleanDisplay value={Boolean(original.expose_in_sqllab)} />
           ),
-        size: 'md',
+        layout: 'flag',
         id: 'expose_in_sqllab',
       },
       {
@@ -931,7 +926,7 @@ function DatabaseList({
         ),
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -1042,6 +1037,7 @@ function DatabaseList({
         },
         Header: t('Actions'),
         id: 'actions',
+        layout: 'actionsWide',
         hidden:
           !canEdit &&
           !canDelete &&
@@ -1221,6 +1217,7 @@ function DatabaseList({
       />
       <SemanticLayerModal
         show={semanticLayerModalOpen}
+        onCreated={refreshData}
         onHide={() => {
           setSemanticLayerModalOpen(false);
           refreshData();
@@ -1230,6 +1227,7 @@ function DatabaseList({
       />
       <SemanticLayerModal
         show={!!slCurrentlyEditing}
+        onUpdated={refreshData}
         onHide={() => {
           setSlCurrentlyEditing(null);
           refreshData();
@@ -1244,32 +1242,13 @@ function DatabaseList({
           loading={slDeleting}
           description={
             <>
-              <p>
-                {t('Are you sure you want to delete')}{' '}
-                <b>{slDeletePreview.item.database_name}</b>?
-              </p>
-              <SemanticLayerCascadeWarning preview={slDeletePreview} />
-              {slDeleteError && (
-                <Alert
-                  type="error"
-                  showIcon
-                  message={
-                    <>
-                      {typeof slDeleteError.total === 'number' &&
-                      typeof slDeleteError.archived_count === 'number'
-                        ? t(
-                            'Deletion is blocked by %s dependent assets (%s archived). Remove or repoint them before deleting.',
-                            slDeleteError.total,
-                            slDeleteError.archived_count,
-                          )
-                        : slDeleteError.error}{' '}
-                      <a href={ensureAppRoot('/archived/')}>
-                        {t('Recently Archived')}
-                      </a>
-                    </>
-                  }
-                />
+              {!layerStillHasViews && (
+                <p>
+                  {t('Are you sure you want to delete')}{' '}
+                  <b>{slDeletePreview.item.database_name}</b>?
+                </p>
               )}
+              <SemanticLayerViewsNotice preview={slDeletePreview} />
             </>
           }
           onConfirm={() => {
@@ -1280,6 +1259,8 @@ function DatabaseList({
             setSlDeletePreview(null);
           }}
           open
+          disablePrimaryButton={layerStillHasViews}
+          disableConfirmationInput={layerStillHasViews}
           title={
             <ModalTitleWithIcon
               icon={<Icons.DeleteOutlined />}
@@ -1308,7 +1289,7 @@ function DatabaseList({
                     databaseCurrentlyDeleting.datasets.count,
                   )}{' '}
                   {t(
-                    'Delete or move active datasets. To remove archived datasets, open Recently archived and select Delete permanently.',
+                    'Delete or move active datasets. To remove archived datasets, open Recently Archived and select Delete permanently.',
                   )}
                 </p>
               ) : (
