@@ -300,7 +300,9 @@ test('forwards the dashboard async override to the request', async () => {
   // policy as the dashboard's charts.
   expect(mockRequestChartData).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      requestParams: { async_mode_override: 'force_off' },
+      requestParams: expect.objectContaining({
+        async_mode_override: 'force_off',
+      }),
     }),
   );
 });
@@ -1120,3 +1122,81 @@ test.each([undefined, 'member-id-v1'])(
     }
   },
 );
+
+test('uses the configured HTTP timeout for filter options', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  renderFilterValue(
+    {},
+    { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 12 } } },
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalled());
+  expect(mockRequestChartData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      requestParams: expect.objectContaining({ timeout: 12000 }),
+    }),
+  );
+});
+
+test.each([
+  ['timeout', { statusText: 'timeout', timeout: 12000 }],
+  ['network error', new TypeError('Failed to fetch')],
+  ['server error', { status: 502, statusText: 'Bad Gateway' }],
+])('retries unchanged filter options after a %s', async (_name, error) => {
+  mockRequestChartData
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce([{ data: [{ country: 'US' }] }]);
+  renderFilterValue();
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(mockRequestChartData).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  await userEvent.click(retry);
+  await screen.findByTestId('mock-super-chart');
+  expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+  expect(mockRequestChartData.mock.calls[1][0].formData).toEqual(
+    mockRequestChartData.mock.calls[0][0].formData,
+  );
+  expect(
+    screen.queryByRole('button', { name: 'Retry filter' }),
+  ).not.toBeInTheDocument();
+});
+
+test('shows loading during a retry and allows another retry after failure', async () => {
+  let rejectRetry: (error: Error) => void = () => {};
+  mockRequestChartData
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRetry = reject;
+        }),
+    )
+    .mockResolvedValueOnce([{ data: [{ country: 'US' }] }]);
+  renderFilterValue();
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Retry filter' }),
+  );
+  expect(screen.getByRole('status')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Retry filter' }),
+  ).not.toBeInTheDocument();
+  rejectRetry(new TypeError('Failed to fetch'));
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+  await userEvent.click(retry);
+  await screen.findByTestId('mock-super-chart');
+  expect(mockRequestChartData).toHaveBeenCalledTimes(3);
+});
+
+test('preserves an explicitly disabled request timeout', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  renderFilterValue(
+    {},
+    { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 0 } } },
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalled());
+  expect(mockRequestChartData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      requestParams: expect.objectContaining({ timeout: 0 }),
+    }),
+  );
+});
