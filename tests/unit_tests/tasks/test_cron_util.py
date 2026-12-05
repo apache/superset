@@ -278,6 +278,26 @@ def test_cron_schedule_window_chicago_daylight(
             "America/New_York",
             [FakeDatetime(2026, 11, 1, 6, 30).strftime("%A, %d %B %Y, %H:%M:%S")],
         ),
+        # midnight happens twice in America/Havana on 2026-11-01, a Sunday
+        # and the first of the month; shortcuts that fire then run once
+        (
+            "2026-11-01T04:00:00+00:00",
+            "@daily",
+            "America/Havana",
+            [FakeDatetime(2026, 11, 1, 4, 0).strftime("%A, %d %B %Y, %H:%M:%S")],
+        ),
+        ("2026-11-01T05:00:00+00:00", "@daily", "America/Havana", []),
+        ("2026-11-01T05:00:00+00:00", "@DAILY", "America/Havana", []),
+        ("2026-11-01T05:00:00+00:00", "@midnight", "America/Havana", []),
+        ("2026-11-01T05:00:00+00:00", "@weekly", "America/Havana", []),
+        ("2026-11-01T05:00:00+00:00", "@monthly", "America/Havana", []),
+        # @hourly is "0 * * * *", so it runs again like any wildcard hour
+        (
+            "2026-11-01T05:00:00+00:00",
+            "@hourly",
+            "America/Havana",
+            [FakeDatetime(2026, 11, 1, 5, 0).strftime("%A, %d %B %Y, %H:%M:%S")],
+        ),
     ],
 )
 def test_cron_schedule_window_dst_fallback(
