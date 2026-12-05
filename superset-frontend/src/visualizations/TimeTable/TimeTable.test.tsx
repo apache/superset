@@ -246,3 +246,37 @@ test('should not render empty table due to missing column id property', () => {
   expect(dataRows).toHaveLength(1);
   expect(dataCells).toHaveLength(2);
 });
+
+const groupedProps = {
+  ...defaultProps,
+  rowType: 'column' as const,
+  rows: [{ label: 'low' }, { label: 'high' }],
+  columnConfigs: [
+    {
+      key: 'latest',
+      label: 'Latest',
+      colType: 'time',
+      comparisonType: 'value',
+      timeLag: 0,
+      d3format: '',
+      bounds: [null, null],
+    },
+  ],
+  data: {
+    '2004-01-01 00:00:00': { low: 1, high: 20 },
+    '2005-01-01 00:00:00': { low: 2, high: 30 },
+  },
+};
+
+const firstRowLabel = () =>
+  within(screen.getAllByRole('row')[1]).getByText(/low|high/).textContent;
+
+test('should sort grouped rows descending by default', () => {
+  render(<TimeTable {...groupedProps} />);
+  expect(firstRowLabel()).toBe('high');
+});
+
+test('should sort grouped rows ascending when orderDesc is false', () => {
+  render(<TimeTable {...groupedProps} orderDesc={false} />);
+  expect(firstRowLabel()).toBe('low');
+});
