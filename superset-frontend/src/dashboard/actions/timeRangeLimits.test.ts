@@ -20,10 +20,7 @@ import fetchMock from 'fetch-mock';
 import { SupersetClient, type JsonObject } from '@superset-ui/core';
 import { createStore } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
-import {
-  postChartFormData,
-  refreshChart,
-} from 'src/components/Chart/chartAction';
+import { refreshChart } from 'src/components/Chart/chartAction';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
@@ -1257,44 +1254,31 @@ test('flag off: a refresh posts a chart with an unavailable hold and calls no en
   expect(posted).toEqual([1, 2]);
 });
 
-test('a chart load builds its query context once, for the check and for the request', async () => {
+test('the check builds its query context with a cache of its own and the request builds its own', async () => {
   ranges = { 1: [LAST_WEEK] };
   const store = setup({ charts: { 1: chartOf(1) } });
 
   await dispatchOn(store, refreshChart(1, false, DASHBOARD_ID));
 
-  expect(buildV1ChartDataPayload).toHaveBeenCalledTimes(1);
   expect(rangeCalls()).toHaveLength(1);
   expect(posts()).toHaveLength(1);
-  const [checked] = JSON.parse(String(rangeCalls()[0].options.body)).charts;
-  expect(JSON.parse(String(posts()[0].options.body))).toEqual(
-    checked.query_context,
-  );
+  const builds = jest.mocked(buildV1ChartDataPayload).mock.calls;
+  expect(builds).toHaveLength(2);
+  expect(builds[0][0]).toEqual(expect.objectContaining({ cachedChanges: {} }));
+  expect(builds[1][0]).not.toHaveProperty('cachedChanges');
 });
 
-test('a forced refresh sends the checked query context with force on', async () => {
+test('a forced refresh sends force on and checks with force off', async () => {
   ranges = { 1: [LAST_WEEK] };
   const store = setup({ charts: { 1: chartOf(1) } });
 
   await dispatchOn(store, refreshChart(1, true, DASHBOARD_ID));
 
-  expect(buildV1ChartDataPayload).toHaveBeenCalledTimes(1);
   const sent = JSON.parse(String(posts()[0].options.body));
   expect(sent.force).toBe(true);
   expect(sent.form_data.force).toBe(true);
   const [checked] = JSON.parse(String(rangeCalls()[0].options.body)).charts;
   expect(checked.query_context.force).toBe(false);
-});
-
-test('a second request for the same form data builds its own query context', async () => {
-  ranges = { 1: [LAST_WEEK] };
-  const store = setup({ charts: { 1: chartOf(1) } });
-
-  await dispatchOn(store, refreshChart(1, false, DASHBOARD_ID));
-  await dispatchOn(store, postChartFormData(formDataOf(1), false, 60, 1, 9));
-
-  expect(buildV1ChartDataPayload).toHaveBeenCalledTimes(2);
-  expect(posts()).toHaveLength(2);
 });
 
 test('no rule for the chart: no endpoint call and the chart runs; a chart with a rule is still checked', async () => {

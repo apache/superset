@@ -259,46 +259,11 @@ function queueChartRanges(
   });
 }
 
-type QueryContext = Awaited<ReturnType<typeof buildV1ChartDataPayload>>;
-
-/*
- * The query context built for a chart's check, kept for the chart-data request
- * of the same form data and own state, which would build the same one.
- */
-const prebuilt = new WeakMap<
-  object,
-  { signature: string; ownState: string; queryContext: QueryContext }
->();
-
 /**
- * The query context the check of `formData` built, once; `undefined` when the
- * check built none for this form data and own state.
+ * The body the chart-data request sends, as the endpoint takes it. It is built
+ * with a cache of its own, so a stateful `buildQuery` (the table's page reset)
+ * is left as it was for that request.
  */
-export function takePrebuiltQueryContext(
-  formData: ChartFormData,
-  ownState: JsonObject | undefined,
-  force: boolean,
-): QueryContext | undefined {
-  const entry = prebuilt.get(formData);
-  prebuilt.delete(formData);
-  if (
-    !entry ||
-    entry.signature !== chartSignature(formData) ||
-    entry.ownState !== JSON.stringify(ownState ?? {})
-  ) {
-    return undefined;
-  }
-  const { queryContext } = entry;
-  return queryContext.force === force
-    ? queryContext
-    : {
-        ...queryContext,
-        force,
-        form_data: { ...queryContext.form_data, force } as QueryFormData,
-      };
-}
-
-/** The body the chart-data request sends, as the endpoint takes it. */
 async function chartRangesEntry(
   key: string,
   formData: ChartFormData,
@@ -311,11 +276,7 @@ async function chartRangesEntry(
     resultType: 'full',
     setDataMask: () => {},
     ownState,
-  });
-  prebuilt.set(formData, {
-    signature: chartSignature(formData),
-    ownState: JSON.stringify(ownState),
-    queryContext,
+    cachedChanges: {},
   });
   return { key, query_context: queryContext as unknown as JsonObject };
 }

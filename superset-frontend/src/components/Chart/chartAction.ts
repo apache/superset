@@ -71,7 +71,6 @@ import {
   chartHoldMode,
   chartSignature,
   checkChartRanges,
-  takePrebuiltQueryContext,
 } from 'src/dashboard/actions/timeRangeLimits';
 
 // Types for the Redux state
@@ -465,22 +464,16 @@ const v1ChartDataRequest = async (
   queryForceNonces?: string[],
   clientId?: string,
 ): Promise<ChartDataRequestResponse> => {
-  const prebuiltPayload =
-    !queryForceNonces && resultFormat === 'json' && resultType === 'full'
-      ? takePrebuiltQueryContext(formData, ownState, force)
-      : undefined;
-  const payload = prebuiltPayload
-    ? { ...prebuiltPayload, ...(clientId ? { client_id: clientId } : {}) }
-    : await buildV1ChartDataPayload({
-        formData: formData as QueryFormData,
-        resultType,
-        resultFormat,
-        force,
-        queryForceNonces,
-        setDataMask,
-        ownState,
-        clientId,
-      });
+  const payload = await buildV1ChartDataPayload({
+    formData: formData as QueryFormData,
+    resultType,
+    resultFormat,
+    force,
+    queryForceNonces,
+    setDataMask,
+    ownState,
+    clientId,
+  });
 
   // The dashboard id is added to query params for tracking purposes
   const { slice_id: sliceId } = formData;
