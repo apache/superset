@@ -41,9 +41,11 @@ jobs:
         ports:
           - 16379:6379
     steps:
+      # The timeline lists every job in the run through the GitHub API, which
+      # spends the GITHUB_TOKEN rate limit all workflow runs share. Master
+      # pushes and manual runs keep it; pull requests skip it.
       - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        with:
-          expand-composite-actions: true
+        if: github.event_name != 'pull_request'
 
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

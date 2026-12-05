@@ -203,8 +203,11 @@ jobs:
           retention-days: 7
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: [testcontainers]
-    if: always() && (github.event_name != 'schedule' || github.repository == 'apache/superset')
+    if: always() && (github.event_name != 'schedule' || github.repository == 'apache/superset') && github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     permissions:
       actions: read
