@@ -619,7 +619,7 @@ def test_qualified_calls_never_match_a_builtin_name() -> None:
 
 
 def test_predicate_form_engines_are_refused(database: Any) -> None:
-    """The predicate form misses parenthesised reads such as ``FROM (orders)``."""
+    """Dashboard filters are only applied with the sub-query form."""
     from superset.sql.parse import RLSMethod
 
     with (
