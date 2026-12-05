@@ -30,6 +30,7 @@ type GetCrossFilterDataMaskProps = {
   value: DataRecordValue;
   filters?: DataRecordFilters;
   timeGrain?: TimeGranularity;
+  isTemporalColumn?: boolean;
   isActiveFilterValue: (key: string, val: DataRecordValue) => boolean;
   timestampFormatter: (value: DataRecordValue) => string;
 };
@@ -38,6 +39,7 @@ type BuildSelectionCrossFilterProps = {
   key: string;
   values: DataRecordValue[];
   timeGrain?: TimeGranularity;
+  isTemporalColumn?: boolean;
   timestampFormatter: (value: DataRecordValue) => string;
 };
 
@@ -45,6 +47,7 @@ export const buildSelectionCrossFilterDataMask = ({
   key,
   values,
   timeGrain,
+  isTemporalColumn,
   timestampFormatter,
 }: BuildSelectionCrossFilterProps) => {
   if (values.length === 0) {
@@ -70,7 +73,7 @@ export const buildSelectionCrossFilterDataMask = ({
             col: key,
             op: 'IN' as const,
             val: values.map(el => (el instanceof Date ? el.getTime() : el!)),
-            grain: isTimestamp ? timeGrain : undefined,
+            grain: isTimestamp || isTemporalColumn ? timeGrain : undefined,
           },
         ],
       },
@@ -88,6 +91,7 @@ export const getCrossFilterDataMask = ({
   value,
   filters,
   timeGrain,
+  isTemporalColumn,
   isActiveFilterValue,
   timestampFormatter,
 }: GetCrossFilterDataMaskProps) => {
@@ -134,7 +138,10 @@ export const getCrossFilterDataMask = ({
                   col,
                   op: 'IN' as const,
                   val: val.map(el => (el instanceof Date ? el.getTime() : el!)),
-                  grain: col === DTTM_ALIAS ? timeGrain : undefined,
+                  grain:
+                    col === DTTM_ALIAS || isTemporalColumn
+                      ? timeGrain
+                      : undefined,
                 };
               }),
       },

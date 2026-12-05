@@ -149,6 +149,37 @@ test('right-clicking a dimension cell emits drillToDetail, crossFilter and drill
   });
 });
 
+test('right-clicking a temporal cell includes the selected grain in drillBy', async () => {
+  const onContextMenu = jest.fn();
+  renderChart(onContextMenu, { timeGrain: TimeGranularity.MONTH });
+  await waitFor(() => expect(captured.props?.onCellContextMenu).toBeDefined());
+
+  captured.props?.onCellContextMenu?.({
+    column: makeColumn('__timestamp'),
+    data: { __timestamp: '2020-01-15T12:34:56.000Z', name: 'Michael' },
+    value: '2020-01-15T12:34:56.000Z',
+    event: {
+      preventDefault: jest.fn(),
+      stopPropagation: jest.fn(),
+      clientX: 0,
+      clientY: 0,
+    },
+  });
+
+  const [, , filters] = onContextMenu.mock.calls[0];
+  expect(filters.drillBy).toEqual({
+    filters: [
+      {
+        col: '__timestamp',
+        op: '==',
+        val: '2020-01-15T12:34:56.000Z',
+        grain: TimeGranularity.MONTH,
+      },
+    ],
+    groupbyFieldName: 'groupby',
+  });
+});
+
 test('right-clicking a null cell emits an IS NULL drillBy filter with a null val', async () => {
   const onContextMenu = jest.fn();
   renderChart(onContextMenu);
