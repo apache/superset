@@ -17,9 +17,15 @@
 import logging
 from typing import Optional
 
+from flask_babel import gettext as __
+
+from superset import security_manager
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.sql_lab.permalink.base import BaseSqlLabPermalinkCommand
+from superset.daos.database import DatabaseDAO
 from superset.daos.key_value import KeyValueDAO
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetSecurityException
 from superset.key_value.exceptions import (
     KeyValueCodecDecodeException,
     KeyValueGetFailedError,
@@ -50,6 +56,7 @@ class GetSqlLabPermalinkCommand(BaseSqlLabPermalinkCommand):
             key = decode_permalink_id(self.key, salt=self.salt)
             value = KeyValueDAO.get_value(self.resource, key, self.codec)
             if value:
+                self._check_access(value)
                 return value
             return None
         except (
@@ -59,6 +66,58 @@ class GetSqlLabPermalinkCommand(BaseSqlLabPermalinkCommand):
             KeyValueParseKeyError,
         ) as ex:
             raise SqlLabPermalinkGetFailedError(message=ex.message) from ex
+
+    @staticmethod
+    def _check_access(value: SqlLabPermalinkValue) -> None:
+        """
+        Confirm the caller can reach the connection the stored editor state
+        points at before returning it, consistent with the explore and
+        dashboard permalink GET commands, which re-validate access to the
+        chart and dashboard they resolve. The stored state carries the
+        database id, catalog, schema and SQL text of another session, so
+        resolution follows the same database / catalog / schema hierarchy
+        SQL Lab uses to decide which connections a user may reach.
+        """
+        # ``skip_base_filter`` is required: the default lookup applies the
+        # database access filter and would return ``None`` for a caller
+        # without access, which must not be mistaken for "connection gone"
+        # and allowed through. Access is decided explicitly below.
+        database = DatabaseDAO.find_by_id(value["dbId"], skip_base_filter=True)
+        if database is None:
+            # The referenced connection no longer exists; nothing to resolve.
+            return
+
+        # Resolve a missing catalog to the connection's default, the same way
+        # ``raise_for_access`` does, so a value stored with ``catalog=None``
+        # is evaluated against the default catalog a caller may be scoped to
+        # rather than skipping the catalog tier entirely.
+        catalog = value.get("catalog") or database.get_default_catalog()
+        schema = value.get("schema")
+        schema_perm = security_manager.get_schema_perm(
+            str(database.database_name), catalog, schema
+        )
+        if (
+            security_manager.can_access_database(database)
+            or (catalog and security_manager.can_access_catalog(database, catalog))
+            or (
+                schema_perm
+                and security_manager.can_access_catalog_scoped(
+                    database, "schema_access", schema_perm
+                )
+            )
+        ):
+            return
+
+        raise SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR,
+                message=__(
+                    "You need access to the following database: %(name)s",
+                    name=database.database_name,
+                ),
+                level=ErrorLevel.WARNING,
+            )
+        )
 
     def validate(self) -> None:
         pass
