@@ -547,7 +547,7 @@ joserfc==1.8.0
     #   apache-superset
     #   authlib
     #   fastmcp-slim
-jsonpath-ng==1.13.0
+jsonpath-ng==1.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
