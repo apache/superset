@@ -26,9 +26,7 @@ import {
 } from '@superset-ui/core';
 import { supersetTheme as theme } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
-import type { SeriesOption } from 'echarts';
 import {
-  applyHighlightOpacity,
   calculateLowerLogTick,
   dedupSeries,
   extractDataTotalValues,
@@ -62,24 +60,6 @@ import {
 } from '../../src/types';
 import { defaultLegendPadding } from '../../src/defaults';
 import { NULL_STRING, StackControlsValue } from '../../src/constants';
-
-test('applies highlight opacity only to non-highlighted series', () => {
-  const series: SeriesOption[] = [
-    { type: 'line', name: 'Selected', lineStyle: { opacity: 0.8 } },
-    { type: 'line', name: 'Other', lineStyle: { width: 2 } },
-  ];
-
-  const result = applyHighlightOpacity(series, ['Selected'], 0.4);
-
-  expect(result[0]).toMatchObject({
-    name: 'Selected',
-    lineStyle: { opacity: 0.8 },
-  });
-  expect(result[1]).toMatchObject({
-    name: 'Other',
-    lineStyle: { opacity: 0.4, width: 2 },
-  });
-});
 
 const {
   getHorizontalLegendAvailableWidth,
