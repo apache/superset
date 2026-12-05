@@ -26,6 +26,7 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import type { RootState } from 'src/views/store';
 import userEvent from '@testing-library/user-event';
 import { api } from 'src/hooks/apiResources/queryApi';
 import { initialState, defaultQueryEditor, table } from 'src/SqlLab/fixtures';
