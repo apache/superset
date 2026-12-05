@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+import re
 import urllib.request
 from contextlib import closing
 from decimal import Decimal
@@ -62,16 +63,51 @@ def _is_negative_number(value: str) -> bool:
     )
 
 
-def escape_value(value: str) -> str:
+# The shape of a negative number as the export number formatter renders it: a
+# sign, an optional ``$``, digits with ``,``/``.`` separators, an optional
+# exponent, an optional SI or percent suffix and an optional trailing currency
+# symbol (``-1,234.50``, ``-12.5%``, ``-$0.13``, ``-1.23M``, ``-1,234.50 €``),
+# which may hold a narrow no-break space or a dot (``F\u202fCFA``, ``Cg.``).
+# Nothing that shape holds an operator, a reference or a function call, so a
+# spreadsheet reads it as a number or as text, never as a formula.
+_FORMATTED_NEGATIVE_NUMBER = re.compile(
+    r"-\$?\d[\d,.]*(?:e[+-]?\d+)?[%yzafpnµmkMGBTPEZY]?"
+    r"(?: (?:[^\s\d=+\-@|(){}\[\]<>!&*/^,;:\"'\\%.]|[\u202f.]){1,5})?"
+)
+
+
+def is_formatted_negative_number(value: str) -> bool:
+    """Whether ``value`` is a negative number as the export formatter writes it.
+
+    It is asked only about the cells of a column rendered from numbers under
+    ``EXPORT_FORMATTED_NUMBERS``, where a leading ``-`` is the sign the
+    formatter put there. Any other column keeps the narrower
+    ``_is_negative_number`` exemption.
+    """
+    return _is_negative_number(value) or bool(
+        _FORMATTED_NEGATIVE_NUMBER.fullmatch(value)
+    )
+
+
+def escape_value(value: str, formatted_number: bool = False) -> str:
     """
     Escapes a set of special characters.
 
     http://georgemauer.net/2017/10/07/csv-injection.html
+
+    ``formatted_number`` marks a cell rendered from a number by the export
+    formatter, whose formatted negatives (``-1,234.50``, ``-12.5%``) are left
+    unquoted like a plain ``-3.5``. A formula prefix there is still escaped.
     """
     if not value:
         return value
 
-    if _starts_like_spreadsheet_formula(value) and not _is_negative_number(value):
+    is_negative = (
+        is_formatted_negative_number(value)
+        if formatted_number
+        else _is_negative_number(value)
+    )
+    if _starts_like_spreadsheet_formula(value) and not is_negative:
         # Escape pipe to be extra safe as this
         # can lead to remote code execution
         value = value.replace("|", "\\|")
@@ -96,9 +132,11 @@ def format_decimal(value: Any) -> Any:
     )
 
 
-def _escape_csv_cell(value: Any, decimal_separator: str) -> Any:
+def _escape_csv_cell(
+    value: Any, decimal_separator: str, formatted_number: bool = False
+) -> Any:
     if isinstance(value, str):
-        return escape_value(value)
+        return escape_value(value, formatted_number=formatted_number)
     if isinstance(value, Decimal) and value.is_finite():
         # Preserve precision without applying formula escaping to numeric text.
         return format_decimal(value).replace(".", decimal_separator)
@@ -112,7 +150,19 @@ def _escape_csv_cell(value: Any, decimal_separator: str) -> Any:
     return value
 
 
-def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
+def df_to_escaped_csv(
+    df: pd.DataFrame,
+    formatted_numeric_positions: Optional[set[int]] = None,
+    **kwargs: Any,
+) -> Any:
+    """Write ``df`` as CSV with formula-like cells, labels and names escaped.
+
+    ``formatted_numeric_positions`` names the column positions whose cells were
+    rendered from numbers by the export formatter; their formatted negatives
+    are not mistaken for formulas (see ``escape_value``).
+    """
+    safe_positions = formatted_numeric_positions or set()
+
     def escape_values(v: Any) -> Union[str, Any]:
         return escape_value(v) if isinstance(v, str) else v
 
@@ -143,7 +193,11 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
     decimal_separator = kwargs.get("decimal", ".")
     for column_position, (_, column) in enumerate(df.items()):
         if pd.api.types.is_string_dtype(column.dtype):
-            escaped = [_escape_csv_cell(value, decimal_separator) for value in column]
+            formatted_number = column_position in safe_positions
+            escaped = [
+                _escape_csv_cell(value, decimal_separator, formatted_number)
+                for value in column
+            ]
             df.isetitem(
                 column_position,
                 pd.Series(escaped, index=column.index, dtype=column.dtype),
@@ -152,12 +206,10 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
     # Row labels and axis names are written out whenever the caller asks for the
     # index, which both export paths do once post-processing has replaced the
     # range index: pivot_table_v2 promotes the row dimension's warehouse values
-    # into index labels and the dimension name into ``index.name``. Escaping
-    # happens after the cell loop so the labels ``.at`` addresses stay the ones
-    # the frame was handed over with. Every level of a MultiIndex is covered;
-    # the axis names are a separate attribute, hence the ``set_names``. This
-    # mirrors the four places ``superset.utils.excel.quote_formulas`` covers
-    # for the xlsx writer.
+    # into index labels and the dimension name into ``index.name``. Every level
+    # of a MultiIndex is covered; the axis names are a separate attribute,
+    # hence the ``set_names``. This mirrors the four places
+    # ``superset.utils.excel.quote_formulas`` covers for the xlsx writer.
     index = df.index
     if isinstance(index, pd.MultiIndex):
         # Every row label is one of its level's distinct values, so a frame with

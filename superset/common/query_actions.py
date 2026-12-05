@@ -234,11 +234,15 @@ def _materialize_full_payload(
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)
-        payload["data"] = query_context.get_data(df, payload["coltypes"])
-        payload["result_format"] = query_context.result_format
+        # Detected first, so a formatted export can use it for an AUTO currency
+        # whose currency-code column the query did not select.
         payload["detected_currency"] = _detect_currency(
             query_context, query_obj, datasource, df
         )
+        payload["data"] = query_context.get_data(
+            df, payload["coltypes"], payload["detected_currency"]
+        )
+        payload["result_format"] = query_context.result_format
     del payload["df"]
 
     applied_filter_columns = payload.get("applied_filter_columns", [])

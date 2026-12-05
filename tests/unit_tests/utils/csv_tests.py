@@ -788,6 +788,27 @@ def test_get_chart_csv_data_closes_response(
     response.close.assert_called_once()
 
 
+def test_df_to_escaped_csv_columns_sharing_a_name():
+    """
+    Two columns that share a name are escaped independently. A label-based
+    write would address both at once and copy one column's cell into the other.
+    """
+    df = pd.DataFrame(
+        [["=SUM(1+1)", "safe"], ["plain", "@cmd"]],
+        columns=["Total", "Total"],
+        index=["a", "b"],
+    )
+
+    escaped_csv_str = df_to_escaped_csv(df, encoding="utf8", index=False)
+
+    rows = [row.split(",") for row in escaped_csv_str.strip().splitlines()]
+    assert rows == [
+        ["Total", "Total"],
+        ["'=SUM(1+1)", "safe"],
+        ["plain", "'@cmd"],
+    ]
+
+
 @pytest.mark.parametrize("decimal_separator", [".", ","])
 @pytest.mark.parametrize("amount", ["12.3400", "-1.25", "0E-18"])
 def test_csv_export_honors_decimal_separator_for_exact_values(

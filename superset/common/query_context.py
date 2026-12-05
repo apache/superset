@@ -125,8 +125,9 @@ class QueryContext:
         self,
         df: pd.DataFrame,
         coltypes: list[GenericDataType],
+        detected_currency: str | None = None,
     ) -> str | bytes | list[dict[str, Any]]:
-        return self._processor.get_data(df, coltypes)
+        return self._processor.get_data(df, coltypes, detected_currency)
 
     def get_payload(
         self,
