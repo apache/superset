@@ -998,6 +998,28 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         )
 
     @classmethod
+    def get_disallowed_sql_functions(cls) -> set[str]:
+        """
+        Resolve the configured disallowed SQL functions for this engine spec.
+
+        ``DISALLOWED_SQL_FUNCTIONS`` is keyed by the ``engine`` string. A spec that
+        subclasses another one carries its own ``engine`` string (e.g. ``mariadb``
+        subclasses ``mysql``; ``clickhousedb`` subclasses ``clickhouse``), so a
+        direct keyed lookup on the subclass resolves to an empty set and silently
+        drops the parent's configured functions. Walk the engine-spec class
+        hierarchy and union the entries configured for every ``engine`` string it
+        inherits, so a dialect subclass picks up its ancestors' functions as well
+        as any configured under its own ``engine`` string.
+        """
+        configured: dict[str, set[str]] = app.config["DISALLOWED_SQL_FUNCTIONS"]
+        functions: set[str] = set()
+        for klass in cls.__mro__:
+            engine = klass.__dict__.get("engine")
+            if engine:
+                functions |= configured.get(engine, set())
+        return functions
+
+    @classmethod
     def is_oauth2_enabled(cls) -> bool:
         return (
             cls.supports_oauth2
