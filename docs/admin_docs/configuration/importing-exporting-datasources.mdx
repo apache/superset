@@ -157,14 +157,26 @@ provisioning is outside this workflow.
 
 ## Deleting semantic sources
 
-A semantic layer cannot be deleted while it contains any semantic view, the
-same way a database cannot be deleted while it has datasets. The delete returns
+A semantic layer cannot be deleted while it contains any semantic view, live or
+archived, the same way a database cannot be deleted while it has datasets. To
+empty a layer through the API, delete its views (with `SOFT_DELETE` on this
+archives them), list its archived views with
+`GET /api/v1/semantic_view/?q=(filters:!((col:semantic_layer_uuid,opr:eq,value:'<layer uuid>'),(col:id,opr:semantic_view_deleted_state,value:only)))`,
+and delete each permanently with `POST /api/v1/semantic_view/<view uuid>/purge`. The delete returns
 HTTP 422 with a message saying how many views remain; delete the views first. The
 database enforces the same rule, so a view added while the layer is being
 deleted makes the delete fail instead of being removed with the layer.
 
-Deleting a semantic view or multiple views returns HTTP 409
-while any affected view is used by a live chart, a live dashboard containing
+With `SOFT_DELETE` on, deleting a semantic view archives it instead: the view
+can be restored from Recently Archived, and charts, dashboards and filters on
+it show an error until then. Only an active alert or report blocks the
+archive (HTTP 409). `GET /api/v1/semantic_view/<id>/related_objects` lists what
+uses a view, and which alerts and reports block archiving it. Exports keep the
+reference to an archived view; importing such a bundle where the view is
+archived is refused until the view is restored.
+
+With `SOFT_DELETE` off, deleting a semantic view or multiple views returns
+HTTP 409 while any affected view is used by a live chart, a live dashboard containing
 that chart or targeting the view in a native filter or display control, or an
 active alert or report schedule. The response includes `total` dependent assets,
 up to 20 `dependents` the caller may list (each with `type`, `id`, and `name`), and
