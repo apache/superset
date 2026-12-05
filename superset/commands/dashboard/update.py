@@ -16,12 +16,14 @@
 # under the License.
 import logging
 import textwrap
+from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
 from flask import current_app
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
@@ -35,26 +37,45 @@ from superset.commands.dashboard.exceptions import (
     DashboardSlugExistsValidationError,
     DashboardUpdateFailedError,
 )
+from superset.commands.soft_delete_collisions import (
+    raise_for_soft_deleted_slug_collision,
+)
 from superset.commands.utils import (
     compute_subjects,
+    raise_if_managed_externally,
     update_tags,
     validate_tags,
 )
-from superset.daos.dashboard import DashboardDAO
+from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
+from superset.dashboards.schemas import validate_css
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
 from superset.reports.models import ReportSchedule
 from superset.subjects.types import SubjectType
 from superset.tags.models import ObjectType
 from superset.utils import json
-from superset.utils.core import send_email_smtp
+from superset.utils.core import remove_duplicates, send_email_smtp
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
 
 
 class UpdateDashboardCommand(UpdateMixin, BaseCommand):
+    #: Ordinary edits of an externally managed dashboard are refused
+    #: server-side (see ``raise_if_managed_externally``).
+    #: ``UpdateDashboardColorsConfigCommand`` flips this off so background
+    #: colors sync keeps working while a dashboard is merely viewed -- but
+    #: only for derived color values; its validate() override refuses
+    #: changes to the authoritative inputs.
+    _refuses_externally_managed: bool = True
+
+    #: Superset-local fields not owned by the external source of truth: the
+    #: publish toggle is local visibility state (which authorized viewers
+    #: see the dashboard), not dashboard content, so an update touching
+    #: ONLY these fields passes the managed-externally gate.
+    _MANAGED_LOCAL_ONLY_FIELDS: frozenset[str] = frozenset({"published"})
+
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
         self._properties = data.copy()
@@ -77,12 +98,6 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     ObjectType.dashboard, self._model.id, self._model.tags, tags
                 )
 
-            # Re-serialize position_json to escape 4-byte Unicode characters
-            if position_json := self._properties.get("position_json"):
-                self._properties["position_json"] = json.dumps(
-                    json.loads(position_json)
-                )
-
             # ``set_dash_metadata`` merges the incoming metadata against
             # ``dashboard.params_dict`` (the *stored* ``json_metadata``) to
             # preserve fields the caller omitted. Routing ``json_metadata``
@@ -92,15 +107,56 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             # field to its default -- so it is excluded here and applied
             # exclusively via ``set_dash_metadata``.
             json_metadata = self._properties.get("json_metadata")
+            metadata: dict[str, Any] | None = (
+                json.loads(json_metadata) if json_metadata else None
+            )
+
+            # Re-serialize position_json to escape 4-byte Unicode characters,
+            # and reconcile it against membership: a layout node referencing a
+            # chart that no longer resolves to any Slice row (hard-deleted) is
+            # swapped for a placeholder so ``position_json`` cannot keep
+            # accumulating dangling chart references (sc-115325).
+            #
+            # Precedence: when ``json_metadata`` carries a non-null ``positions``
+            # (the frontend always sends them there), ``set_dash_metadata``
+            # reconciles those and overwrites ``position_json`` from them, so a
+            # raw ``position_json`` field sent alongside is superseded and
+            # reconciling it here would be dead work — including its membership
+            # query. The test mirrors ``set_dash_metadata``'s own
+            # (``data.get("positions") is not None``): a present-but-null
+            # ``positions`` makes it skip the layout entirely, so the raw field
+            # must still be reconciled here or a dangling layout would be
+            # written as-is. A non-member chart the caller cannot read is
+            # repaired like a missing one, as ``set_dash_metadata`` does.
+            metadata_carries_positions: bool = (
+                isinstance(metadata, dict) and metadata.get("positions") is not None
+            )
+            position_json: str | None
+            if position_json := self._properties.get("position_json"):
+                positions: object = json.loads(position_json)
+                if not metadata_carries_positions:
+                    reconcile_position_json(
+                        positions, self._model.id, hide_unreadable=True
+                    )
+                # The raw field is flushed before metadata replaces it, so
+                # escape it even when its layout will be superseded.
+                self._properties["position_json"] = json.dumps(positions)
+
             dashboard = DashboardDAO.update(
                 self._model,
                 {k: v for k, v in self._properties.items() if k != "json_metadata"},
             )
-            if json_metadata:
-                DashboardDAO.set_dash_metadata(
-                    dashboard,
-                    data=json.loads(json_metadata),
-                )
+            # See CreateDashboardCommand.run: translate a slug collision
+            # with a soft-deleted dashboard (full-constraint dialects) into
+            # restore guidance; anything else re-raises unchanged.
+            try:
+                db.session.flush()
+            except IntegrityError as ex:
+                db.session.rollback()  # pylint: disable=consider-using-transaction
+                raise_for_soft_deleted_slug_collision(self._properties.get("slug"), ex)
+                raise
+            if metadata is not None:
+                DashboardDAO.set_dash_metadata(dashboard, data=metadata)
         return dashboard
 
     def validate(self) -> None:
@@ -118,6 +174,12 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         except SupersetSecurityException as ex:
             raise DashboardForbiddenError() from ex
 
+        if self._refuses_externally_managed and not (
+            self._properties
+            and set(self._properties) <= self._MANAGED_LOCAL_ONLY_FIELDS
+        ):
+            raise_if_managed_externally(self._model, DashboardForbiddenError)
+
         # Validate slug uniqueness
         if not DashboardDAO.validate_update_slug_uniqueness(self._model_id, slug):
             exceptions.append(DashboardSlugExistsValidationError())
@@ -130,8 +192,46 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         except ValidationError as ex:
             exceptions.append(ex)
 
+        # A dashboard PUT resends the full object on every save, so only
+        # validate css when it's actually changing -- otherwise a dashboard
+        # whose existing css predates this check (or was imported without
+        # going through it) becomes uneditable for unrelated changes like a
+        # rename or a chart move.
+        if "css" in self._properties:
+            new_css = self._properties["css"]
+            if new_css != self._model.css:
+                try:
+                    validate_css(new_css)
+                except ValidationError as ex:
+                    # Re-key under "css" -- validate_css() raises with the
+                    # default "_schema" field_name, since it's also used as
+                    # a marshmallow field validator elsewhere, where
+                    # marshmallow assigns the field name itself regardless
+                    # of what's set here.
+                    exceptions.append(ValidationError(ex.messages, field_name="css"))
+
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
+
+        self._validate_layout_chart_nodes()
+
+    def _validate_layout_chart_nodes(self) -> None:
+        """Refuse a malformed layout chart node or a new native-filter target
+        the caller cannot read before ``run`` deactivates reports and emails
+        their owners."""
+        assert self._model is not None
+        json_metadata: str | None
+        positions: object
+        if json_metadata := self._properties.get("json_metadata"):
+            metadata: object = json.loads(json_metadata)
+            if isinstance(metadata, dict) and isinstance(
+                positions := metadata.get("positions"), dict
+            ):
+                DashboardDAO.validate_layout_chart_nodes(positions)
+            if isinstance(metadata, dict) and "native_filter_configuration" in metadata:
+                DashboardDAO.validate_native_filter_targets(
+                    self._model, metadata["native_filter_configuration"]
+                )
 
     @staticmethod
     def _send_deactivated_report_email(
@@ -170,89 +270,195 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                         config=current_app.config,
                     )
 
+    def _reports_on_this_dashboard(
+        self,
+        finder: Callable[[str], list[ReportSchedule]],
+        keys: list[str],
+    ) -> list[ReportSchedule]:
+        """Reports referencing any of ``keys`` that belong to this dashboard.
+
+        A single report can reference several ``keys``, hence the
+        de-duplication by id.
+        """
+        dashboard_id = self._model.id  # type: ignore
+        return remove_duplicates(
+            (
+                report
+                for key in keys
+                for report in finder(key)
+                if report.dashboard_id == dashboard_id
+            ),
+            key=lambda report: report.id,
+        )
+
+    @staticmethod
+    def _report_uses_tab(report: ReportSchedule, tab_id: str) -> bool:
+        """Whether the report is anchored to exactly ``tab_id``.
+
+        The DAO lookup is a substring scan, so ``TAB-1`` also surfaces reports
+        anchored to ``TAB-10``; the parsed anchor settles it.
+        """
+        dashboard_state = report.extra.get("dashboard")
+        anchor = (
+            dashboard_state.get("anchor") if isinstance(dashboard_state, dict) else None
+        )
+        if not isinstance(anchor, str):
+            return False
+        try:
+            anchors = json.loads(anchor)
+        except json.JSONDecodeError:
+            # A bare (non-JSON-list) anchor names a single tab.
+            return anchor == tab_id
+        if isinstance(anchors, list):
+            return tab_id in anchors
+        return anchor == tab_id
+
+    @staticmethod
+    def _report_uses_native_filter(report: ReportSchedule, filter_id: str) -> bool:
+        """Whether the report carries a filter whose id is exactly ``filter_id``.
+
+        Ignores occurrences of the id elsewhere in ``extra_json`` (for example
+        inside a filter value).
+        """
+        dashboard_state = report.extra.get("dashboard")
+        native_filters = (
+            dashboard_state.get("nativeFilters")
+            if isinstance(dashboard_state, dict)
+            else None
+        )
+        if not isinstance(native_filters, list):
+            return False
+        return any(
+            isinstance(native_filter, dict)
+            and native_filter.get("nativeFilterId") == filter_id
+            for native_filter in native_filters
+        )
+
+    def _deactivate_reports(
+        self,
+        finder: Callable[[str], list[ReportSchedule]],
+        uses: Callable[[ReportSchedule, str], bool],
+        keys: list[str],
+        description: str,
+    ) -> None:
+        """Deactivate and notify the reports on this dashboard that use a key."""
+        reports = remove_duplicates(
+            (
+                report
+                for key in keys
+                for report in self._reports_on_this_dashboard(finder, [key])
+                if uses(report, key)
+            ),
+            key=lambda report: report.id,
+        )
+        for report in reports:
+            ReportScheduleDAO.update(report, {"active": False})
+            try:
+                self._send_deactivated_report_email(report, description)
+            except Exception:  # pylint: disable=broad-except
+                # The notice is best effort: a mail outage must not undo the
+                # dashboard save or leave the report active.
+                logger.exception(
+                    "Failed to email the editors of deactivated report %s",
+                    report.id,
+                )
+
     def process_tab_diff(self) -> None:
         def find_deleted_tabs() -> list[str]:
-            position_json = self._properties.get("position_json", "")
-            if not position_json:
-                return []
+            # The dashboard UI sends the layout in ``json_metadata.positions``;
+            # the same precedence is applied by ``set_dash_metadata``.
+            position: object = None
+            if json_metadata := self._properties.get("json_metadata"):
+                metadata = json.loads(json_metadata)
+                if isinstance(metadata, dict):
+                    position = metadata.get("positions")
+            if position is None:
+                position_json = self._properties.get("position_json", "")
+                if not position_json:
+                    return []
+                position = json.loads(position_json)
             # ``tabs`` always answers with both keys, even for a layout it
             # could not walk, so an empty ``all_tabs`` needs no guard of its
             # own: nothing is diffed against the new layout.
             current_tabs = self._model.tabs  # type: ignore
-            position = json.loads(position_json)
+            # The layout is validated as parseable JSON, not as an object; a
+            # non-dict layout (``"[]"``/``"null"``/scalar) has no tabs to diff
+            # and must not raise on ``tab not in position``.
+            if not isinstance(position, dict):
+                return []
             return [tab for tab in current_tabs["all_tabs"] if tab not in position]
 
-        def find_reports_containing_tabs(tabs: list[str]) -> list[ReportSchedule]:
-            alert_reports_list = []
-            for tab in tabs:
-                for report in ReportScheduleDAO.find_by_extra_metadata(tab):
-                    alert_reports_list.append(report)
-            return alert_reports_list
+        description = textwrap.dedent(
+            """
+            The dashboard tab used in this report has been deleted and your report has been deactivated.
+            Please update your report settings to remove or change the tab used.
+            """  # noqa: E501
+        )
+        self._deactivate_reports(
+            ReportScheduleDAO.find_by_extra_metadata,
+            self._report_uses_tab,
+            find_deleted_tabs(),
+            description,
+        )
 
-        def send_deactivated_email_warning(report: ReportSchedule) -> None:
-            description = textwrap.dedent(
-                """
-                The dashboard tab used in this report has been deleted and your report has been deactivated.
-                Please update your report settings to remove or change the tab used.
-                """  # noqa: E501
-            )
-            self._send_deactivated_report_email(report, description)
+    def _stored_native_filter_ids(self) -> set[str]:
+        """Ids of the native filters currently stored on the dashboard."""
+        try:
+            metadata = json.loads(self._model.json_metadata or "{}")  # type: ignore
+        except (json.JSONDecodeError, TypeError):
+            return set()
+        if not isinstance(metadata, dict):
+            return set()
+        return {
+            f["id"]
+            for f in (metadata.get("native_filter_configuration") or [])
+            if isinstance(f, dict) and "id" in f
+        }
 
-        def deactivate_reports(reports_list: list[ReportSchedule]) -> None:
-            for report in reports_list:
-                ReportScheduleDAO.update(report, {"active": False})
-                send_deactivated_email_warning(report)
-
-        deleted_tabs = find_deleted_tabs()
-        reports = find_reports_containing_tabs(deleted_tabs)
-        deactivate_reports(reports)
-
-    def process_native_filter_diff(self) -> None:
-        def find_deleted_native_filter_ids() -> list[str]:
-            new_json_metadata = self._properties.get("json_metadata", "")
-            if not new_json_metadata:
-                return []
-            current_metadata = json.loads(self._model.json_metadata or "{}")  # type: ignore
-            new_metadata = json.loads(new_json_metadata)
-            current_filter_ids = {
-                f["id"]
-                for f in (current_metadata.get("native_filter_configuration") or [])
-                if "id" in f
-            }
-            new_filter_ids = {
-                f["id"]
-                for f in (new_metadata.get("native_filter_configuration") or [])
-                if "id" in f
-            }
-            return list(current_filter_ids - new_filter_ids)
-
-        def find_reports_containing_native_filters(
-            filter_ids: list[str],
-        ) -> list[ReportSchedule]:
-            seen: set[int] = set()
-            reports: list[ReportSchedule] = []
-            for filter_id in filter_ids:
-                for report in ReportScheduleDAO.find_by_native_filter_id(filter_id):
-                    if report.dashboard_id != self._model.id:  # type: ignore
-                        continue
-                    if report.id not in seen:
-                        seen.add(report.id)
-                        reports.append(report)
-            return reports
-
+    def _deactivate_reports_on_deleted_filters(
+        self, deleted_filter_ids: list[str]
+    ) -> None:
         description = textwrap.dedent(
             """
             The dashboard filter used in this report has been deleted and your report has not been sent.
             Please update your report settings to remove or change the filter used.
             """  # noqa: E501
         )
-        deleted_filter_ids = find_deleted_native_filter_ids()
-        for report in find_reports_containing_native_filters(deleted_filter_ids):
-            ReportScheduleDAO.update(report, {"active": False})
-            self._send_deactivated_report_email(report, description)
+        self._deactivate_reports(
+            ReportScheduleDAO.find_by_native_filter_id,
+            self._report_uses_native_filter,
+            deleted_filter_ids,
+            description,
+        )
+
+    def process_native_filter_diff(self) -> None:
+        def find_deleted_native_filter_ids() -> list[str]:
+            new_json_metadata = self._properties.get("json_metadata", "")
+            if not new_json_metadata:
+                return []
+            new_metadata = json.loads(new_json_metadata)
+            new_filter_ids = {
+                f["id"]
+                for f in (new_metadata.get("native_filter_configuration") or [])
+                if "id" in f
+            }
+            return list(self._stored_native_filter_ids() - new_filter_ids)
+
+        self._deactivate_reports_on_deleted_filters(find_deleted_native_filter_ids())
 
 
 class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
+    def __init__(
+        self,
+        model_id: int,
+        data: dict[str, Any],
+        *,
+        expected_metadata: str | None = None,
+    ) -> None:
+        """Optionally reject writes built from a stale dashboard snapshot."""
+        super().__init__(model_id, data)
+        self._expected_metadata = expected_metadata
+
     @transaction(
         on_error=partial(on_error, reraise=DashboardNativeFiltersUpdateFailedError)
     )
@@ -260,10 +466,42 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         super().validate()
         assert self._model
 
-        configuration = DashboardDAO.update_native_filters_config(
-            self._model, self._properties
-        )
+        # Diff the stored ids against the result rather than trusting the
+        # payload's ``deleted`` list: an id in both ``deleted`` and ``modified``
+        # survives, and a ``reordered`` list silently drops filters it omits.
+        ids_before = self._stored_native_filter_ids()
 
+        with db.session.no_autoflush:
+            configuration = DashboardDAO.update_native_filters_config(
+                self._model, self._properties
+            )
+
+            if self._expected_metadata is not None:
+                # Lock the row before comparing the snapshot. A no-op UPDATE
+                # also works on databases without SELECT FOR UPDATE, retaining
+                # the lock through the ORM flush and commit without bypassing
+                # metadata history/version hooks. Compare in Python so database
+                # collations cannot hide case-only changes in filter IDs.
+                query = db.session.query(Dashboard).filter(
+                    Dashboard.id == self._model_id
+                )
+                matched = query.update(
+                    {Dashboard.json_metadata: Dashboard.json_metadata},
+                    synchronize_session=False,
+                )
+                stored_metadata = (
+                    query.with_entities(Dashboard.json_metadata)
+                    .with_for_update()
+                    .scalar()
+                )
+                if matched != 1 or (stored_metadata or "") != self._expected_metadata:
+                    raise DashboardNativeFiltersUpdateFailedError(
+                        "Dashboard changed during native filter validation; "
+                        "re-read the dashboard and retry."
+                    )
+
+        ids_after = self._stored_native_filter_ids()
+        self._deactivate_reports_on_deleted_filters(sorted(ids_before - ids_after))
         return configuration
 
 
@@ -285,17 +523,62 @@ class UpdateDashboardChartCustomizationsCommand(UpdateDashboardCommand):
 
 
 class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
+    # The blanket gate is skipped so background colors sync (fired while a
+    # dashboard is merely viewed) keeps working for externally managed
+    # dashboards -- but only for the DERIVED color values. The authoritative
+    # inputs are the dashboard's real content, owned by the external source
+    # of truth; validate() refuses a payload that would change them.
+    _refuses_externally_managed = False
+
+    #: json_metadata keys a colors-config save may NOT change on an
+    #: externally managed dashboard. The other accepted keys
+    #: (color_scheme_domain, shared_label_colors, map_label_colors) are
+    #: derived from these plus chart state (see
+    #: DashboardDAO.update_colors_config).
+    _AUTHORITATIVE_COLOR_KEYS: tuple[str, ...] = ("color_scheme", "label_colors")
+
     def __init__(
         self, model_id: int, data: dict[str, Any], mark_updated: bool = True
     ) -> None:
         super().__init__(model_id, data)
         self._mark_updated = mark_updated
 
+    def validate(self) -> None:
+        super().validate()
+        assert self._model
+        if self._model.is_managed_externally and self._changes_authoritative_colors():
+            raise DashboardForbiddenError()
+
+    def _changes_authoritative_colors(self) -> bool:
+        """Whether the payload changes the EFFECTIVE authoritative colors.
+
+        Compared by effective state, not raw metadata bytes: an absent
+        key, an explicit null, and an empty value ("" / {}) all encode
+        the same authoritative color state — none. The background colors
+        sync always sends ``label_colors`` (as ``{}`` when nothing is
+        set) while a dashboard is merely VIEWED, so refusing
+        empty-vs-absent would 403 every view of a managed dashboard
+        whose metadata lacks the key. The DAO may still write the empty
+        key into stored metadata — that changes export bytes, not color
+        state, and the next external sync owns the bytes anyway.
+        """
+        assert self._model
+        metadata = json.loads(self._model.json_metadata or "{}")
+
+        def effective(value: Any) -> Any:
+            return None if value in (None, "", {}) else value
+
+        return any(
+            key in self._properties
+            and effective(self._properties[key]) != effective(metadata.get(key))
+            for key in self._AUTHORITATIVE_COLOR_KEYS
+        )
+
     @transaction(
         on_error=partial(on_error, reraise=DashboardColorsConfigUpdateFailedError)
     )
     def run(self) -> Model:
-        super().validate()
+        self.validate()
         assert self._model
 
         original_changed_on = self._model.changed_on

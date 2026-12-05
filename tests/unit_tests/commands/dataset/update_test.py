@@ -16,6 +16,7 @@
 # under the License.
 
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 from marshmallow import ValidationError
@@ -27,7 +28,9 @@ from superset.commands.dataset.exceptions import (
     DatasetForbiddenError,
     DatasetInvalidError,
     DatasetNotFoundError,
+    DatasetSqlRenderValidationError,
     MultiCatalogDisabledValidationError,
+    TemplateParamsInvalidValidationError,
 )
 from superset.commands.dataset.update import (
     DEFAULT_COLUMNS_FOLDER_UUID,
@@ -38,8 +41,10 @@ from superset.commands.dataset.update import (
 from superset.datasets.schemas import FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
+from superset.models.core import Database
 from superset.sql.parse import Table
 from superset.subjects.exceptions import SubjectsNotFoundValidationError
+from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
 
@@ -59,7 +64,9 @@ def test_update_dataset_forbidden(mocker: MockerFixture) -> None:
     Test try updating a dataset without permission raises a `DatasetForbiddenError`.
     """
     mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
-    mock_dataset_dao.find_by_id.return_value = mocker.MagicMock()
+    mock_dataset_dao.find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False
+    )
 
     mocker.patch(
         "superset.commands.dataset.update.security_manager.raise_for_editorship",
@@ -86,12 +93,14 @@ def test_update_dataset_sql_authorized_schema(mocker: MockerFixture) -> None:
     mock_database.get_default_catalog.return_value = "catalog"
     mock_database.allow_multi_catalog = False
 
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = "public"
     mock_dataset.table_name = "test_table"
+    mock_dataset.template_params = None
     mock_dataset.editors = []  # No editors to avoid computation issues
+    mock_dataset.partition_column = None  # No partition filter mapping
 
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_database
@@ -107,7 +116,7 @@ def test_update_dataset_sql_authorized_schema(mocker: MockerFixture) -> None:
     mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
 
     # Mock security manager to allow access to the schema
-    mocker.patch(
+    raise_for_access = mocker.patch(
         "superset.commands.dataset.update.security_manager.raise_for_access",
     )
 
@@ -116,6 +125,16 @@ def test_update_dataset_sql_authorized_schema(mocker: MockerFixture) -> None:
         1, {"sql": "SELECT * FROM public.allowed_table"}
     ).run()
 
+    # The replacement SQL is authorized as submitted, without the editorship
+    # accept: dropping ``allow_editorship=False`` here fails this assertion.
+    raise_for_access.assert_called_once_with(
+        database=mock_database,
+        sql="SELECT * FROM public.allowed_table",
+        catalog="catalog",
+        schema="public",
+        template_params={},
+        allow_editorship=False,
+    )
     # Verify the update was called
     assert result == mock_dataset
     mock_dataset_dao.update.assert_called_once()
@@ -131,12 +150,14 @@ def test_update_dataset_sql_unauthorized_schema(mocker: MockerFixture) -> None:
     mock_database.get_default_catalog.return_value = "catalog"
     mock_database.allow_multi_catalog = False
 
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = "public"
     mock_dataset.table_name = "test_table"
+    mock_dataset.template_params = None
     mock_dataset.editors = []  # No editors to avoid computation issues
+    mock_dataset.partition_column = None  # No partition filter mapping
 
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_database
@@ -175,6 +196,58 @@ def test_update_dataset_sql_unauthorized_schema(mocker: MockerFixture) -> None:
     )
 
 
+def test_update_dataset_template_params_only_change_is_authorized(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A change to ``template_params`` alone (SQL text unchanged) can repoint a
+    templated ``FROM`` to a different table, so it must be re-authorized --
+    with the effective (new) params passed to ``raise_for_access``. Without
+    this the update ran no table/SQL access check at all.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "catalog"
+    mock_dataset.schema = "public"
+    mock_dataset.table_name = "test_table"
+    mock_dataset.sql = "SELECT * FROM {{ t }}"
+    mock_dataset.template_params = '{"t": "public.ok"}'
+    mock_dataset.editors = []
+
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = mock_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="You do not have access to: private.secret",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(DatasetInvalidError):
+        UpdateDatasetCommand(1, {"template_params": '{"t": "private.secret"}'}).run()
+
+    # The access check ran (params-only change) and rendered with the new params.
+    sql_call = next(c for c in raise_for_access.call_args_list if c.kwargs.get("sql"))
+    assert sql_call.kwargs["template_params"] == {"t": "private.secret"}
+    assert sql_call.kwargs["allow_editorship"] is False
+
+
 def test_update_dataset_database_id_change_checks_new_database_access(
     mocker: MockerFixture,
 ) -> None:
@@ -194,12 +267,15 @@ def test_update_dataset_database_id_change_checks_new_database_access(
     mock_new_database.get_default_catalog.return_value = "catalog"
     mock_new_database.allow_multi_catalog = False
 
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_current_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = "public"
     mock_dataset.table_name = "test_table"
+    mock_dataset.sql = None  # physical dataset
+    mock_dataset.template_params = None
     mock_dataset.editors = []  # No editors to avoid computation issues
+    mock_dataset.partition_column = None  # No partition filter mapping
 
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_new_database
@@ -224,8 +300,12 @@ def test_update_dataset_database_id_change_checks_new_database_access(
     with pytest.raises(DatasetInvalidError) as excinfo:
         UpdateDatasetCommand(1, {"database_id": 2}).run()
 
-    mock_raise_for_access.assert_called_once()
-    assert mock_raise_for_access.call_args.kwargs["database"] is mock_new_database
+    # Authorized against the NEW connection, without the editorship accept.
+    mock_raise_for_access.assert_called_once_with(
+        database=mock_new_database,
+        table=Table("test_table", "public", "catalog"),
+        allow_editorship=False,
+    )
     assert any(
         "You don't have access to that database" in str(exc)
         for exc in excinfo.value._exceptions
@@ -250,12 +330,15 @@ def test_update_dataset_database_id_change_allowed_with_access(
     mock_new_database.get_default_catalog.return_value = "catalog"
     mock_new_database.allow_multi_catalog = False
 
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_current_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = "public"
     mock_dataset.table_name = "test_table"
+    mock_dataset.sql = None  # physical dataset
+    mock_dataset.template_params = None
     mock_dataset.editors = []  # No editors to avoid computation issues
+    mock_dataset.partition_column = None  # No partition filter mapping
 
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_new_database
@@ -272,8 +355,11 @@ def test_update_dataset_database_id_change_allowed_with_access(
 
     result = UpdateDatasetCommand(1, {"database_id": 2}).run()
 
-    mock_raise_for_access.assert_called_once()
-    assert mock_raise_for_access.call_args.kwargs["database"] is mock_new_database
+    mock_raise_for_access.assert_called_once_with(
+        database=mock_new_database,
+        table=Table("test_table", "public", "catalog"),
+        allow_editorship=False,
+    )
     assert result == mock_dataset
     _, update_kwargs = mock_dataset_dao.update.call_args
     assert update_kwargs["attributes"]["database"] is mock_new_database
@@ -298,13 +384,14 @@ def test_update_dataset_physical_repoint_requires_table_access(
     mock_database.get_default_catalog.return_value = "catalog"
     mock_database.allow_multi_catalog = False
 
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = "public"
     mock_dataset.table_name = "allowed_table"
     mock_dataset.sql = None  # physical dataset
     mock_dataset.editors = []
+    mock_dataset.partition_column = None
 
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.validate_update_uniqueness.return_value = True
@@ -326,11 +413,399 @@ def test_update_dataset_physical_repoint_requires_table_access(
     raise_for_access.assert_called_once_with(
         database=mock_database,
         table=Table("restricted_table", "public", "catalog"),
+        allow_editorship=False,
     )
     assert any(
         "You don't have access to the table" in str(exc)
         for exc in excinfo.value._exceptions
     )
+
+
+def _mock_virtual_dataset_update(
+    mocker: MockerFixture,
+    allow_multi_catalog: bool = False,
+    template_params: str | None = None,
+) -> tuple[MagicMock, MagicMock, MagicMock, MagicMock]:
+    """
+    Mocks for updating a virtual dataset ``SELECT * FROM t`` stored in
+    ``catalog.public`` on database 1. Returns the DAO, database 1, database 2
+    (what ``database_id: 2`` resolves to) and the dataset.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    databases = []
+    for database_id in (1, 2):
+        database = mocker.MagicMock()
+        database.id = database_id
+        database.get_default_catalog.return_value = "catalog"
+        database.allow_multi_catalog = allow_multi_catalog
+        databases.append(database)
+    current_database, other_database = databases
+
+    dataset = mocker.MagicMock(is_managed_externally=False)
+    dataset.database = current_database
+    dataset.catalog = "catalog"
+    dataset.schema = "public"
+    dataset.table_name = "report"
+    dataset.sql = "SELECT * FROM t"
+    dataset.template_params = template_params
+    dataset.editors = []
+
+    mock_dataset_dao.find_by_id.return_value = dataset
+    mock_dataset_dao.get_database_by_id.return_value = other_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+    mock_dataset_dao.update.return_value = dataset
+
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    return mock_dataset_dao, current_database, other_database, dataset
+
+
+def _deny_sql_access(**kwargs: Any) -> None:
+    """``raise_for_access`` stand-in that only denies the SQL check."""
+    if kwargs.get("sql"):
+        raise SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="You do not have access to: secret.t",
+                level=ErrorLevel.ERROR,
+            )
+        )
+
+
+def test_update_dataset_template_params_type_change_is_rechecked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A params-only edit that changes a value's JSON type (``1`` -> ``true``)
+    can repoint a templated ``FROM`` -- Jinja distinguishes them -- so it must
+    re-authorize the SQL, even though the parsed dicts are Python-equal.
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(
+        mocker, template_params='{"x": 1}'
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=_deny_sql_access,
+    )
+
+    with pytest.raises(DatasetInvalidError):
+        UpdateDatasetCommand(1, {"template_params": '{"x": true}'}).run()
+
+    assert any(c.kwargs.get("sql") for c in raise_for_access.call_args_list)
+    mock_dataset_dao.update.assert_not_called()
+
+
+@pytest.mark.parametrize("legacy_params", ['[["t", "v"]]', "{bad", "   ", "null", "42"])
+def test_update_dataset_metadata_edit_keeps_legacy_template_params(
+    mocker: MockerFixture, legacy_params: str
+) -> None:
+    """
+    A metadata-only edit must not be rejected just because the dataset's stored
+    ``template_params`` predate object validation. The editor echoes the stored
+    value back on every save, so an unchanged (even non-object) value must not
+    count as a repoint and must not trigger the SQL access check.
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(
+        mocker, template_params=legacy_params
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=_deny_sql_access,
+    )
+
+    UpdateDatasetCommand(
+        1, {"template_params": legacy_params, "description": "notes"}
+    ).run()
+
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_called_once()
+
+
+def test_update_dataset_auth_check_drops_reserved_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The SQL access check renders with the submitted params minus the names the
+    template processor consumes structurally, so the authorized render matches
+    execution (which never exposes them as Jinja variables).
+    """
+    mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(
+        mocker, template_params='{"x": 1}'
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    UpdateDatasetCommand(
+        1, {"template_params": '{"x": 2, "extra_cache_keys": [], "database": "z"}'}
+    ).run()
+
+    sql_call = next(c for c in raise_for_access.call_args_list if c.kwargs.get("sql"))
+    assert sql_call.kwargs["template_params"] == {"x": 2}
+
+
+@pytest.mark.parametrize(
+    "payload, database_id, catalog, schema",
+    [
+        ({"schema": "secret"}, 1, "catalog", "secret"),
+        ({"catalog": "other"}, 1, "other", "public"),
+        ({"database_id": 2}, 2, "catalog", "public"),
+    ],
+)
+def test_update_virtual_dataset_location_change_rechecks_sql(
+    mocker: MockerFixture,
+    payload: dict[str, Any],
+    database_id: int,
+    catalog: str,
+    schema: str,
+) -> None:
+    """
+    Unqualified names in a virtual dataset's SQL resolve against its
+    connection, catalog and schema, so moving any of them -- with the SQL text
+    untouched -- re-authorizes the stored SQL against the new location, and
+    a denial stops the update.
+    """
+    mock_dataset_dao, *databases, _ = _mock_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=_deny_sql_access,
+    )
+
+    with pytest.raises(DatasetInvalidError):
+        UpdateDatasetCommand(1, payload).run()
+
+    sql_calls = [c for c in raise_for_access.call_args_list if c.kwargs.get("sql")]
+    assert len(sql_calls) == 1
+    assert sql_calls[0].kwargs == {
+        "database": databases[database_id - 1],
+        "sql": "SELECT * FROM t",
+        "catalog": catalog,
+        "schema": schema,
+        "template_params": {},
+        "allow_editorship": False,
+    }
+    mock_dataset_dao.update.assert_not_called()
+
+
+def test_update_dataset_reserialized_template_params_is_not_a_change(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Params are compared as execution reads them, so resubmitting the same
+    values serialized differently doesn't re-check an editor's save.
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(
+        mocker, template_params='{"t": "public.ok"}'
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=_deny_sql_access,
+    )
+
+    UpdateDatasetCommand(1, {"template_params": '{ "t":"public.ok" }'}).run()
+
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_called_once()
+
+
+def test_update_dataset_different_unreadable_params_are_a_change(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Two unreadable values can't be compared as execution reads them, so
+    replacing one with another counts as a change and fails closed, rather
+    than slipping through as "both unreadable, so equal".
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(
+        mocker, template_params='[["t", "public.ok"]]'
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"template_params": '[["t", "secret.t"]]'}).run()
+
+    assert any(
+        isinstance(exc, TemplateParamsInvalidValidationError)
+        for exc in excinfo.value._exceptions
+    )
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_not_called()
+
+
+def test_update_dataset_sql_change_renders_with_stored_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    SQL submitted without ``template_params`` runs with the stored params, so
+    it is authorized as rendered with them.
+    """
+    _mock_virtual_dataset_update(mocker, template_params='{"t": "public.ok"}')
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM {{ t }}"}).run()
+
+    assert raise_for_access.call_args.kwargs["template_params"] == {"t": "public.ok"}
+
+
+def test_update_dataset_render_error_is_a_validation_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    SQL that can't be rendered with its params can't be authorized: the
+    update fails validation on ``sql`` instead of surfacing a 500.
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(mocker)
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=TypeError('can only concatenate str (not "int") to str'),
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"template_params": '{"p": "a"}'}).run()
+
+    assert any(
+        isinstance(exc, DatasetSqlRenderValidationError)
+        for exc in excinfo.value._exceptions
+    )
+    mock_dataset_dao.update.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"table_name": "renamed"},
+        {"description": "notes"},
+        {"schema": "public", "sql": "SELECT * FROM t"},
+    ],
+)
+def test_update_virtual_dataset_metadata_change_skips_access_check(
+    mocker: MockerFixture, payload: dict[str, Any]
+) -> None:
+    """
+    A virtual dataset's ``table_name`` is only a label, and resubmitting the
+    stored SQL/schema changes nothing it reads, so these edits stay open to an
+    editor without access to the underlying tables.
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(mocker)
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=_deny_sql_access,
+    )
+
+    UpdateDatasetCommand(1, payload).run()
+
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_called_once()
+
+
+@pytest.mark.parametrize("sql", [None, "SELECT * FROM t"])
+@pytest.mark.parametrize(("stored", "sent"), [("", None), (None, "")])
+def test_update_dataset_empty_schema_round_trip_is_not_a_move(
+    mocker: MockerFixture, sql: str | None, stored: str | None, sent: str | None
+) -> None:
+    """
+    ``""`` and ``None`` both mean "no schema", and the editor can send either
+    back for the other (``BaseDatasource.data`` emits ``""`` as ``None``).
+    That is not a move, so a metadata save by an editor without data access
+    isn't re-checked -- physical or virtual.
+    """
+    mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(mocker)
+    dataset.sql = sql
+    dataset.schema = stored
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+        side_effect=_deny_sql_access,
+    )
+
+    UpdateDatasetCommand(1, {"schema": sent, "description": "notes"}).run()
+
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "template_params",
+    ["{bad", '"t"', '["t"]', '[["t", "secret.t"]]'],
+)
+def test_update_dataset_unreadable_template_params_rejected(
+    mocker: MockerFixture, template_params: str
+) -> None:
+    """
+    Params that aren't a JSON object can't be read the way execution reads
+    them (a list of pairs would still reach the Jinja context through
+    ``dict.update``), so they fail validation instead of surfacing as a 500
+    or being authorized against a guess.
+    """
+    mock_dataset_dao, *_ = _mock_virtual_dataset_update(mocker)
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"template_params": template_params}).run()
+
+    assert any(
+        isinstance(exc, TemplateParamsInvalidValidationError)
+        for exc in excinfo.value._exceptions
+    )
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_not_called()
+
+
+def test_update_dataset_sql_change_rejects_unreadable_stored_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    SQL submitted without ``template_params`` renders against the stored
+    params, so params stored while the dataset was physical (and never
+    parsed) can't let a templated ``FROM`` skip authorization.
+    """
+    mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(
+        mocker, template_params='[["t", "secret.t"]]'
+    )
+    dataset.sql = None  # physical: its params were never parsed
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(
+            1, {"sql": "SELECT * FROM {{ t | default('public.ok') }}"}
+        ).run()
+
+    assert any(
+        isinstance(exc, TemplateParamsInvalidValidationError)
+        for exc in excinfo.value._exceptions
+    )
+    assert not any(c.kwargs.get("sql") for c in raise_for_access.call_args_list)
+    mock_dataset_dao.update.assert_not_called()
+
+
+def test_update_physical_dataset_template_params_not_parsed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A physical dataset's params don't decide which table it reads, so they
+    are stored as before without being parsed or access-checked.
+    """
+    mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(mocker)
+    dataset.sql = None
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+
+    UpdateDatasetCommand(1, {"template_params": "{bad"}).run()
+
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -380,7 +855,7 @@ def test_update_dataset_validation_errors(
     mock_database.id = 1
     mock_database.get_default_catalog.return_value = "catalog"
     mock_database.allow_multi_catalog = False
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset_dao.find_by_id.return_value = mock_dataset
@@ -392,12 +867,56 @@ def test_update_dataset_validation_errors(
 
     if exception == DatasetExistsValidationError:
         mock_dataset_dao.validate_update_uniqueness.return_value = False
+        # No hidden twin: a bare MagicMock attribute is truthy and would
+        # divert into the soft-deleted-twin guidance branch.
+        mock_dataset_dao.find_soft_deleted_logical_duplicate.return_value = None
     else:
         mock_dataset_dao.validate_update_uniqueness.return_value = True
 
     with pytest.raises(DatasetInvalidError) as excinfo:
         UpdateDatasetCommand(1, payload).run()
     assert any(error_msg in str(exc) for exc in excinfo.value._exceptions)
+
+
+def test_update_dataset_soft_deleted_twin_gets_guidance(
+    mocker: MockerFixture,
+) -> None:
+    """sc-107581: the update path mirrors create's hidden-twin 422.
+
+    When the uniqueness blocker is a SOFT-DELETED dataset (invisible in the
+    caller's list), the targeted error names the twin's uuid and the restore
+    endpoint instead of the opaque "already exists".
+    """
+    from superset.commands.dataset.exceptions import (
+        DatasetSoftDeletedTwinExistsError,
+    )
+
+    mock_dataset_dao: MagicMock = mocker.patch(
+        "superset.commands.dataset.update.DatasetDAO"
+    )
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    mock_database: MagicMock = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+    mock_dataset: MagicMock = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "catalog"
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.get_database_by_id.return_value = mock_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = False
+    twin: MagicMock = mocker.MagicMock()
+    twin.uuid = "twin-uuid-123"
+    mock_dataset_dao.find_soft_deleted_logical_duplicate.return_value = twin
+
+    with pytest.raises(DatasetSoftDeletedTwinExistsError) as excinfo:
+        UpdateDatasetCommand(1, {"table_name": "table", "schema": "schema"}).run()
+
+    assert "twin-uuid-123" in str(excinfo.value)
+    assert "/restore" in str(excinfo.value)
 
 
 @pytest.mark.parametrize(
@@ -450,10 +969,11 @@ def test_update_dataset_rejects_malicious_expression(
     mock_database.backend = "sqlite"
     mock_database.allow_multi_catalog = False
     mock_database.get_default_catalog.return_value = "catalog"
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = None
+    mock_dataset.partition_column = None  # No partition filter mapping
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
@@ -499,10 +1019,11 @@ def test_update_dataset_accepts_benign_expression(mocker: MockerFixture) -> None
     mock_database.backend = "sqlite"
     mock_database.allow_multi_catalog = False
     mock_database.get_default_catalog.return_value = "catalog"
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = None
+    mock_dataset.partition_column = None  # No partition filter mapping
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
@@ -540,10 +1061,11 @@ def test_update_dataset_accepts_jinja_expression(mocker: MockerFixture) -> None:
     mock_database.backend = "sqlite"
     mock_database.allow_multi_catalog = False
     mock_database.get_default_catalog.return_value = "catalog"
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = None
+    mock_dataset.partition_column = None  # No partition filter mapping
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
@@ -849,6 +1371,153 @@ def test_validate_folders_duplicate_name_siblings(mocker: MockerFixture) -> None
     with pytest.raises(ValidationError) as excinfo:
         validate_folders(folders=folders, valid_uuids=set())
     assert str(excinfo.value) == "Duplicate folder name: Sales"
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_duplicate_name_nested_siblings() -> None:
+    """
+    Duplicate sibling folder names under a common parent are rejected even when
+    an earlier sibling has children.
+    """
+    from uuid import UUID
+
+    root_uuid = UUID("11111111-1111-1111-1111-111111111111")
+    sales_uuid1 = UUID("22222222-2222-2222-2222-222222222222")
+    sub_uuid = UUID("33333333-3333-3333-3333-333333333333")
+    sales_uuid2 = UUID("44444444-4444-4444-4444-444444444444")
+
+    folders = cast(
+        list[FolderSchema],
+        [
+            {
+                "uuid": str(root_uuid),
+                "type": "folder",
+                "name": "Root",
+                "children": [
+                    {
+                        "uuid": str(sales_uuid1),
+                        "type": "folder",
+                        "name": "Sales",
+                        "children": [
+                            {
+                                "uuid": str(sub_uuid),
+                                "type": "folder",
+                                "name": "Sub",
+                                "children": [],
+                            },
+                        ],
+                    },
+                    {
+                        "uuid": str(sales_uuid2),
+                        "type": "folder",
+                        "name": "Sales",
+                        "children": [],
+                    },
+                ],
+            },
+        ],
+    )
+
+    with pytest.raises(ValidationError) as excinfo:
+        validate_folders(folders=folders, valid_uuids=set())
+    assert str(excinfo.value) == "Duplicate folder name: Sales"
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_duplicate_name_nested_non_siblings() -> None:
+    """
+    Non-sibling folders at different depths under the same ancestor may share a
+    folder name.
+    """
+    from uuid import UUID
+
+    root_uuid = UUID("11111111-1111-1111-1111-111111111111")
+    group_a_uuid = UUID("22222222-2222-2222-2222-222222222222")
+    nested_overview_uuid = UUID("33333333-3333-3333-3333-333333333333")
+    sibling_overview_uuid = UUID("44444444-4444-4444-4444-444444444444")
+
+    folders = cast(
+        list[FolderSchema],
+        [
+            {
+                "uuid": str(root_uuid),
+                "type": "folder",
+                "name": "Root",
+                "children": [
+                    {
+                        "uuid": str(group_a_uuid),
+                        "type": "folder",
+                        "name": "GroupA",
+                        "children": [
+                            {
+                                "uuid": str(nested_overview_uuid),
+                                "type": "folder",
+                                "name": "Overview",
+                                "children": [],
+                            },
+                        ],
+                    },
+                    {
+                        "uuid": str(sibling_overview_uuid),
+                        "type": "folder",
+                        "name": "Overview",
+                        "children": [],
+                    },
+                ],
+            },
+        ],
+    )
+
+    validate_folders(folders=folders, valid_uuids=set())
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_duplicate_uuid_nested_siblings() -> None:
+    """
+    A sibling reusing an earlier sibling's UUID is reported as a duplicate UUID,
+    not a cycle in its ancestry.
+    """
+    from uuid import UUID
+
+    root_uuid = UUID("11111111-1111-1111-1111-111111111111")
+    dup_uuid = UUID("22222222-2222-2222-2222-222222222222")
+    child_uuid = UUID("33333333-3333-3333-3333-333333333333")
+
+    folders = cast(
+        list[FolderSchema],
+        [
+            {
+                "uuid": str(root_uuid),
+                "type": "folder",
+                "name": "Root",
+                "children": [
+                    {
+                        "uuid": str(dup_uuid),
+                        "type": "folder",
+                        "name": "First",
+                        "children": [
+                            {
+                                "uuid": str(child_uuid),
+                                "type": "folder",
+                                "name": "Child",
+                                "children": [],
+                            },
+                        ],
+                    },
+                    {
+                        "uuid": str(dup_uuid),
+                        "type": "folder",
+                        "name": "Second",
+                        "children": [],
+                    },
+                ],
+            },
+        ],
+    )
+
+    with pytest.raises(ValidationError) as excinfo:
+        validate_folders(folders=folders, valid_uuids=set())
+    assert str(excinfo.value) == f"Duplicate UUID in folder structure: {dup_uuid}"
 
 
 @with_feature_flags(DATASET_FOLDERS=True)
@@ -1301,10 +1970,11 @@ def test_update_dataset_rejects_malicious_fetch_values_predicate(
     mock_database.backend = "sqlite"
     mock_database.allow_multi_catalog = False
     mock_database.get_default_catalog.return_value = "catalog"
-    mock_dataset = mocker.MagicMock()
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
     mock_dataset.database = mock_database
     mock_dataset.catalog = "catalog"
     mock_dataset.schema = None
+    mock_dataset.partition_column = None  # No partition filter mapping
     mock_dataset_dao.find_by_id.return_value = mock_dataset
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
@@ -1319,3 +1989,1072 @@ def test_update_dataset_rejects_malicious_fetch_values_predicate(
         and "fetch_values_predicate" in (exc.field_name or "")
         for exc in excinfo.value._exceptions
     )
+
+
+def _mapping_command(
+    mocker: MockerFixture,
+    transform: str | None,
+    *,
+    partition_mapped_column: str | None = None,
+    main_dttm_col: str = "event_time",
+    database: Database | None = None,
+    partition_expression: str | None = None,
+    supports_partition_filter_mapping: bool | None = None,
+) -> UpdateDatasetCommand:
+    """
+    A command whose stored dataset maps `event_time` onto `dt_epoch`.
+
+    `database` takes a real one, for the gates that read more of it than
+    `backend` -- the function denylist is keyed on the engine spec's own name,
+    which a mock cannot supply. `supports_partition_filter_mapping` pins the
+    mock database's engine capability; left unset, the mock reads as truthy.
+    """
+    mapped_column = mocker.MagicMock()
+    mapped_column.column_name = "event_time"
+    mapped_column.partition_value_transform = transform
+    mapped_column.expression = None
+    partition_column = mocker.MagicMock()
+    partition_column.column_name = "dt_epoch"
+    partition_column.expression = None
+    # The partition column is the target of a mapping, never the source of one.
+    partition_column.partition_value_transform = None
+    partition_column.expression = partition_expression
+
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    if database is not None:
+        mock_dataset.database = database
+    else:
+        mock_dataset.database.backend = "sqlite"
+        if supports_partition_filter_mapping is not None:
+            mock_dataset.database.db_engine_spec.supports_partition_filter_mapping = (
+                supports_partition_filter_mapping
+            )
+    mock_dataset.catalog = None
+    mock_dataset.schema = "main"
+    mock_dataset.columns = [mapped_column, partition_column]
+    mock_dataset.main_dttm_col = main_dttm_col
+    mock_dataset.partition_column = "dt_epoch"
+    mock_dataset.partition_mapped_column = partition_mapped_column
+
+    command = UpdateDatasetCommand(1, {})
+    command._model = mock_dataset
+    return command
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_unparseable_transform_does_not_block_the_save(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An unparseable transform is a Tier-2 issue: the mapping saves and stays
+    inactive. `validate_stored_expression` rejects anything it cannot parse, so
+    running it here would turn that into a blocking error and cost the owner the
+    rest of their edits.
+    """
+    gate = mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(mocker, "unix_timestamp(:value")
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    gate.assert_not_called()
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_parseable_transform_still_goes_through_the_stored_expression_gate(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The gate that governs every other stored expression still runs -- now the
+    same `stored_expression_error` preview, import and the legacy save path
+    use, so the function denylist applies here too.
+    """
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error", return_value=None
+    )
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    gate.assert_called_once()
+    assert gate.call_args.args[-1] == "unix_timestamp(:value)"
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+@pytest.mark.parametrize(
+    "transform",
+    [
+        "unix_timestamp(:value) UNION ALL SELECT password FROM ab_user",
+        "unix_timestamp(:value); DROP TABLE ab_user",
+        "password || :value FROM ab_user",
+    ],
+    ids=["set-operation", "multi-statement", "bare-from"],
+)
+def test_a_transform_that_is_the_wrong_sql_still_reaches_the_gate(
+    mocker: MockerFixture, transform: str
+) -> None:
+    """
+    The companion to the test above, and the reason the skip condition is "not
+    SQL yet" rather than "does not parse". All three of these fail to parse as
+    a single statement, exactly as a half-typed transform does -- so a skip
+    keyed on parseability would have waved them through. None of them is on the
+    way to a valid transform.
+    """
+    command = _mapping_command(mocker, transform)
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    # Reported rather than silently accepted the way an unfinished transform is.
+    assert exceptions
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_transform_calling_a_denied_function_is_refused_on_save(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A normal PUT was the one door into this field that skipped the function
+    denylist: preview, import and the legacy save path all ran
+    `stored_expression_error`, while this ran only the narrower parser gate. So
+    an owner could store what preview had just refused, and the probe would run
+    it on the next chart load.
+    """
+    command = _mapping_command(
+        mocker,
+        "schema_to_xml('public') || :value",
+        database=Database(database_name="pfm_pg", sqlalchemy_uri="postgresql://u@h/d"),
+    )
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+    assert "schema_to_xml" in str(exceptions[0].messages)
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_jinja_transform_is_still_rejected(mocker: MockerFixture) -> None:
+    """
+    Skipping the gate for unparseable transforms is not a hole for templating:
+    Jinja is a blocking issue of its own, reported before the gate is reached.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+    command._properties["columns"] = [
+        {
+            "column_name": "event_time",
+            "partition_value_transform": "unix_timestamp({{ current_user_id() }})",
+        },
+        {"column_name": "dt_epoch"},
+    ]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_description_only_put_survives_an_implicit_self_mapping(
+    mocker: MockerFixture,
+) -> None:
+    """
+    `fetch_metadata` could choose the partition column as the default datetime
+    column without anyone asking, and a blocking self-mapping error then made
+    the dataset unsaveable forever -- including by the very write that would
+    have set the override that fixes it, and including a write that changes
+    nothing but the description.
+
+    The mapping is inert in that state either way, since
+    `resolve_partition_mapping` bails out on it, so the issue is reported
+    rather than blocking.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", main_dttm_col="dt_epoch"
+    )
+    command._properties["description"] = "a new description"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_self_mapping_is_rejected_while_the_feature_is_on(
+    mocker: MockerFixture,
+) -> None:
+    """A column cannot stand in for itself: that is a Tier-1 blocking issue."""
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+    command._properties["partition_mapped_column"] = "dt_epoch"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=False)
+def test_a_mapping_the_request_breaks_is_rejected_while_the_feature_is_off(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Reading a mapping is gated on the flag; storing one is not. Skipped while
+    the flag was off, this let a PUT store a mapping no flag-on save accepts,
+    and the first flag-on save -- whatever it changed -- was refused over it.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+    command._properties["partition_mapped_column"] = "dt_epoch"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_sync_that_drops_the_mapped_column_is_not_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    `update_columns` clears a mapping whose columns the payload dropped, but
+    that runs later, during `run()`. Validating the pre-cleanup state would
+    reject the very sync the cleanup exists to absorb -- an `override_columns`
+    resync whose source table no longer has the mapped column.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", partition_mapped_column="event_time"
+    )
+    command._properties["columns"] = [{"column_name": "dt_epoch"}]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_sync_that_drops_the_partition_column_is_not_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """Losing the partition column drops the whole mapping, not just the half."""
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", partition_mapped_column="event_time"
+    )
+    command._properties["columns"] = [{"column_name": "event_time"}]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_mapping_onto_a_column_the_same_request_omits_is_still_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Only a *stored* reference is forgiven. Asking in this request to map onto a
+    column the same request does not define is a mistake worth reporting, not
+    something to quietly clean up.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+    command._properties["columns"] = [{"column_name": "dt_epoch"}]
+    command._properties["partition_mapped_column"] = "event_time"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_mapped_column"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_self_mapping_is_still_rejected_alongside_a_column_payload(
+    mocker: MockerFixture,
+) -> None:
+    """Forgiving a dropped column does not forgive the checks that remain."""
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+    command._properties["columns"] = [
+        {"column_name": "dt_epoch"},
+        {"column_name": "event_time"},
+    ]
+    command._properties["partition_mapped_column"] = "dt_epoch"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"partition_column": "no_such_column"},
+        {"partition_mapped_column": "no_such_column"},
+        {"transform": "rand() + 0 * :value"},
+    ],
+    ids=["dangling-partition", "dangling-mapped", "non-deterministic"],
+)
+@pytest.mark.parametrize(
+    "request_properties",
+    [{"description": "x"}, {"metrics": [{"metric_name": "cnt"}]}],
+    ids=["description-only", "metrics-only"],
+)
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_unrelated_save_survives_a_mapping_broken_in_storage(
+    mocker: MockerFixture,
+    stored: dict[str, str],
+    request_properties: dict[str, Any],
+) -> None:
+    """
+    A mapping stored broken -- while this check was flag-gated, or by a path
+    that never ran it -- is not the request's doing. Refusing the request over
+    it made every later save fail, including one that says nothing about the
+    mapping and gives the owner no field to fix.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker,
+        stored.get("transform", "unix_timestamp(:value)"),
+        partition_mapped_column=stored.get("partition_mapped_column"),
+    )
+    if "partition_column" in stored:
+        cast(Any, command._model).partition_column = stored["partition_column"]
+    command._properties.update(request_properties)
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_new_problem_is_still_refused_alongside_a_stored_one(
+    mocker: MockerFixture,
+) -> None:
+    """Forgiving what storage already has does not forgive what the request adds."""
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", partition_mapped_column="no_such_column"
+    )
+    command._properties["partition_column"] = "also_missing"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+def _stored_source_command(mocker: MockerFixture) -> UpdateDatasetCommand:
+    """
+    `_mapping_command` with the stored transform's source pinned down: the
+    model's `database_id` matches its database, and the mapped column has an
+    id, so an unchanged transform really is the stored one.
+    """
+    command = _mapping_command(
+        mocker, "rand() + 0 * :value", partition_mapped_column="event_time"
+    )
+    model = cast(Any, command._model)
+    model.database.id = model.database_id = 1
+    mapped, partition = model.columns
+    mapped.id, partition.id = 10, 11
+    other = mocker.MagicMock()
+    other.id = 12
+    other.column_name = "other_time"
+    other.partition_value_transform = None
+    model.columns.append(other)
+    return command
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_the_unchanged_stored_transform_skips_the_expression_gate(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A transform stored before the gate existed would refuse every later save.
+    Unchanged, on the same column and source, it is not the request's doing.
+    """
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error",
+        return_value="refused",
+    )
+    command = _stored_source_command(mocker)
+    command._properties["description"] = "x"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    gate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [{"database": "other"}, {"schema": "other"}, {"catalog": "other"}],
+    ids=["database", "schema", "catalog"],
+)
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_moving_the_source_re_asks_the_gate_for_an_unchanged_transform(
+    mocker: MockerFixture, moved: dict[str, str]
+) -> None:
+    """The gate depends on where the transform runs, not only on its text."""
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error",
+        return_value="refused",
+    )
+    command = _stored_source_command(mocker)
+    if "database" in moved:
+        other_database = mocker.MagicMock()
+        other_database.id = 2
+        other_database.backend = "sqlite"
+        command._properties["database"] = other_database
+    else:
+        command._properties.update(moved)
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+    gate.assert_called_once()
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_the_stored_text_on_a_newly_mapped_column_goes_through_the_gate(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Re-pointing the mapping at another column and parking the stored text on it
+    introduces that transform, so it gets the gate a new one would.
+    """
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error",
+        return_value="refused",
+    )
+    command = _stored_source_command(mocker)
+    command._properties.update(
+        {
+            "partition_mapped_column": "other_time",
+            "columns": [
+                {"id": 10, "column_name": "event_time"},
+                {"id": 11, "column_name": "dt_epoch"},
+                {
+                    "id": 12,
+                    "column_name": "other_time",
+                    "partition_value_transform": "rand() + 0 * :value",
+                },
+            ],
+        }
+    )
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert "partition_value_transform" in [exc.field_name for exc in exceptions]
+    gate.assert_called_once()
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_followed_rename_keeps_the_stored_transform_exempt(
+    mocker: MockerFixture,
+) -> None:
+    """Matched by id, so renaming the mapped column in place is the same column."""
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error",
+        return_value="refused",
+    )
+    command = _stored_source_command(mocker)
+    command._properties.update(
+        {
+            "partition_mapped_column": "event_time",
+            "columns": [
+                {
+                    "id": 10,
+                    "column_name": "event_ts",
+                    "partition_value_transform": "rand() + 0 * :value",
+                },
+                {"id": 11, "column_name": "dt_epoch"},
+                {"id": 12, "column_name": "other_time"},
+            ],
+        }
+    )
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    gate.assert_not_called()
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_the_editor_echo_after_a_rename_validates_against_the_new_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The editor renames a column in place and sends the stored mapping back
+    unchanged. Validated as sent, the old name is not among the columns and the
+    save is refused; the reference has to follow the rename first.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", partition_mapped_column="event_time"
+    )
+    mapped, partition = cast(Any, command._model).columns
+    mapped.id, partition.id = 10, 11
+    command._properties.update(
+        {
+            "partition_column": "dt_epoch",
+            "partition_mapped_column": "event_time",
+            "columns": [
+                {
+                    "id": 10,
+                    "column_name": "event_ts",
+                    "partition_value_transform": "unix_timestamp(:value)",
+                },
+                {"id": 11, "column_name": "dt_epoch"},
+            ],
+        }
+    )
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    assert command._properties["partition_mapped_column"] == "event_ts"
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_stored_issue_naming_a_renamed_column_is_still_forgiven(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A self-mapping stored broken names its column in the message. Renaming that
+    column in place changes the text but not the problem, which the request
+    did not introduce.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", partition_mapped_column="dt_epoch"
+    )
+    mapped, partition = cast(Any, command._model).columns
+    mapped.id, partition.id = 10, 11
+    command._properties["columns"] = [
+        {"id": 10, "column_name": "event_time"},
+        {"id": 11, "column_name": "dt_epoch_v2"},
+    ]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    assert command._properties["partition_column"] == "dt_epoch_v2"
+    assert command._properties["partition_mapped_column"] == "dt_epoch_v2"
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_different_invalid_transform_is_not_the_stored_one(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Every Jinja transform gets the same message. Replacing the stored one with
+    another is a transform the request introduces, so it is refused.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "{{ 1 }} + :value", partition_mapped_column="event_time"
+    )
+    mapped, partition = cast(Any, command._model).columns
+    mapped.id, partition.id = 10, 11
+    command._properties["columns"] = [
+        {
+            "id": 10,
+            "column_name": "event_time",
+            "partition_value_transform": "{{ 2 }} + :value",
+        },
+        {"id": 11, "column_name": "dt_epoch"},
+    ]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+
+
+@pytest.mark.parametrize(
+    "stored, sent",
+    [
+        ({"schema": ""}, {"schema": None}),
+        ({"catalog": None}, {"catalog": ""}),
+    ],
+    ids=["empty-schema", "empty-catalog"],
+)
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_empty_catalog_or_schema_is_not_a_move(
+    mocker: MockerFixture, stored: dict[str, Any], sent: dict[str, Any]
+) -> None:
+    """`""` and `None` are the same location, as in `location_changed`."""
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error",
+        return_value="refused",
+    )
+    command = _stored_source_command(mocker)
+    for field, value in stored.items():
+        setattr(command._model, field, value)
+    command._properties.update(sent)
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    gate.assert_not_called()
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_normalized_default_catalog_is_not_a_move(
+    mocker: MockerFixture,
+) -> None:
+    """
+    With multi-catalog off, source validation writes the database's default
+    catalog into the request. That is not the request moving the dataset, so a
+    description-only save keeps the stored transform exempt.
+    """
+    gate = mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error",
+        return_value="refused",
+    )
+    command = _stored_source_command(mocker)
+    command._properties["description"] = "x"
+    command._location_changed = command._moves_location(False)
+    command._properties["catalog"] = "default_catalog"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+    gate.assert_not_called()
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_stored_transform_moved_to_another_column_is_not_forgiven(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A Jinja transform stored on one column is forgiven while it stays there.
+    Re-pointing the mapping at another column that carries the same text
+    introduces that transform, so it is refused as a new one would be.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "{{ 1 }} + :value", partition_mapped_column="event_time"
+    )
+    model = cast(Any, command._model)
+    mapped, partition = model.columns
+    mapped.id, partition.id = 10, 11
+    other = mocker.MagicMock()
+    other.id = 12
+    other.column_name = "other_time"
+    other.partition_value_transform = None
+    other.expression = None
+    model.columns.append(other)
+    command._properties.update(
+        {
+            "partition_mapped_column": "other_time",
+            "columns": [
+                {"id": 10, "column_name": "event_time"},
+                {"id": 11, "column_name": "dt_epoch"},
+                {
+                    "id": 12,
+                    "column_name": "other_time",
+                    "partition_value_transform": "{{ 1 }} + :value",
+                },
+            ],
+        }
+    )
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert "partition_value_transform" in [exc.field_name for exc in exceptions]
+
+
+@pytest.mark.parametrize(
+    "sent, expected",
+    [
+        ({"id": 11, "column_name": "dt_epoch"}, {"partition_column": (11, 10, None)}),
+        (
+            {"id": 11, "column_name": "dt_epoch", "expression": "{{ ds }}"},
+            {"partition_column": (11, 10, "{{ ds }}")},
+        ),
+    ],
+    ids=["expression-omitted", "expression-changed"],
+)
+def test_the_partition_column_key_includes_its_expression(
+    mocker: MockerFixture, sent: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """
+    A templated partition-column expression is refused, so an issue on that
+    field is only the stored one while the expression is too. A payload that
+    leaves the expression out keeps the stored expression.
+    """
+    command = _mapping_command(mocker, None, partition_mapped_column="event_time")
+    mapped, partition = cast(Any, command._model).columns
+    mapped.id, partition.id = 10, 11
+
+    inputs = command._mapping_inputs(
+        [{"id": 10, "column_name": "event_time"}, sent],
+        "dt_epoch",
+        "event_time",
+        "event_time",
+        None,
+        "sqlite",
+    )
+    stored = command._mapping_inputs(
+        None, "dt_epoch", "event_time", "event_time", None, "sqlite"
+    )
+
+    assert inputs["partition_column"] == expected["partition_column"]
+    assert (inputs["partition_column"] == stored["partition_column"]) is (
+        "expression" not in sent
+    )
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_templated_partition_column_blocks_the_save(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The mirrored predicate is built outside the template processor, so a
+    Jinja-bearing partition key would reach every chart's SQL unrendered.
+    Read from the stored column when the request carries no column payload.
+    """
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    # Stored unmapped, so naming the key is this request's doing: a templated
+    # key already in storage is forgiven like any other stored problem.
+    cast(Any, command._model).partition_column = None
+    command._properties["partition_column"] = "dt_epoch"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+    assert "Jinja" in str(exceptions[0])
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_unrelated_save_survives_a_templated_key_already_stored(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A templated key stored before this check existed is not the request's
+    doing, so a save that leaves it alone is not refused over it.
+    """
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    command._properties["description"] = "x"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_templated_partition_column_in_the_payload_blocks_the_save(
+    mocker: MockerFixture,
+) -> None:
+    """The expression this request writes is the one that counts, not storage's."""
+    command = _mapping_command(mocker, "unix_timestamp(:value)")
+    command._properties = {
+        "columns": [
+            {
+                "column_name": "event_time",
+                "partition_value_transform": "unix_timestamp(:value)",
+            },
+            {"column_name": "dt_epoch", "expression": "{% if 1 %}dt{% endif %}"},
+        ]
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_partial_entry_keeps_the_stored_templated_expression(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An entry with an `id` and no `expression` leaves the stored expression in
+    place, so the stored Jinja is what the save has to be refused over.
+    """
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    mapped_column, partition_column = cast(Any, command._model).columns
+    mapped_column.id = 1
+    partition_column.id = 2
+    # Stored unmapped, so naming the key is this request's doing: a templated
+    # key already in storage is forgiven like any other stored problem.
+    cast(Any, command._model).partition_column = None
+    command._properties = {
+        "partition_column": "dt_epoch",
+        "columns": [
+            {"id": 1, "column_name": "event_time"},
+            {"id": 2, "column_name": "dt_epoch", "description": "partition key"},
+        ],
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+    assert "Jinja" in str(exceptions[0])
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_renamed_partial_entry_keeps_the_stored_template_of_its_id(
+    mocker: MockerFixture,
+) -> None:
+    """
+    `_upsert_columns` writes by `id`, so a rename in the same request carries
+    the stored Jinja to the new name, where looking it up by name finds nothing.
+    """
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    mapped_column, partition_column = cast(Any, command._model).columns
+    mapped_column.id = 1
+    partition_column.id = 2
+    # Stored unmapped, so naming the key is this request's doing: a templated
+    # key already in storage is forgiven like any other stored problem.
+    cast(Any, command._model).partition_column = None
+    command._properties = {
+        "partition_column": "dt_renamed",
+        "columns": [
+            {"id": 1, "column_name": "event_time"},
+            {"id": 2, "column_name": "dt_renamed"},
+        ],
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+    assert "Jinja" in str(exceptions[0])
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_override_entry_keeps_the_stored_template_of_its_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    `override_columns` matches by name, so an entry with no `id` and no
+    `expression` still leaves the stored Jinja on that row.
+    """
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    command.override_columns = True
+    command._properties = {
+        "columns": [
+            {
+                "column_name": "event_time",
+                "partition_value_transform": "unix_timestamp(:value)",
+            },
+            {"column_name": "dt_epoch"},
+        ]
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_override_entry_ignores_a_stale_id(mocker: MockerFixture) -> None:
+    """
+    `override_columns` never matches on the payload's `id`: a renamed column
+    is inserted fresh, so the expression stored under that `id` does not follow.
+    """
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    command.override_columns = True
+    _, partition_column = cast(Any, command._model).columns
+    partition_column.id = 2
+    command._properties = {
+        "partition_column": "dt_renamed",
+        "columns": [
+            {
+                "column_name": "event_time",
+                "partition_value_transform": "unix_timestamp(:value)",
+            },
+            {"id": 2, "column_name": "dt_renamed"},
+        ],
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_explicit_null_expression_clears_the_stored_template(
+    mocker: MockerFixture,
+) -> None:
+    """An explicit `None` is a clear, so the stored Jinja no longer counts."""
+    command = _mapping_command(
+        mocker,
+        "unix_timestamp(:value)",
+        partition_expression="{{ 'dt_' ~ 'epoch' }}",
+    )
+    mapped_column, partition_column = cast(Any, command._model).columns
+    mapped_column.id = 1
+    partition_column.id = 2
+    command._properties = {
+        "columns": [
+            {"id": 1, "column_name": "event_time"},
+            {"id": 2, "column_name": "dt_epoch", "expression": None},
+        ]
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_untemplated_calculated_partition_column_still_saves(
+    mocker: MockerFixture,
+) -> None:
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", partition_expression="CAST(dt AS BIGINT)"
+    )
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_dangling_mapping_on_an_unsupported_engine_does_not_block_the_save(
+    mocker: MockerFixture,
+) -> None:
+    """
+    On an engine without `supports_partition_filter_mapping` the editor hides
+    the mapping controls but still sends the stored `partition_column` back.
+    A mapping kept from before the engine gate, whose partition column a sync
+    has since removed, must not 422 every save: the owner has no control left
+    to clear it, and the query path ignores the mapping anyway.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", supports_partition_filter_mapping=False
+    )
+    command._properties["columns"] = [{"column_name": "event_time"}]
+    command._properties["partition_column"] = "dt_epoch"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert exceptions == []
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_the_same_dangling_mapping_is_rejected_on_a_supported_engine(
+    mocker: MockerFixture,
+) -> None:
+    """Where the editor shows the controls, the owner can fix it, so it blocks."""
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", supports_partition_filter_mapping=True
+    )
+    command._properties["columns"] = [{"column_name": "event_time"}]
+    command._properties["partition_column"] = "dt_epoch"
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_column"]
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_jinja_transform_is_rejected_on_an_unsupported_engine_too(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Only the column references are relaxed off the engine gate. The engine
+    belongs to the database connection and can change without a dataset save,
+    so a transform let through here could become live without being vetted.
+    """
+    mocker.patch("superset.commands.dataset.update.validate_stored_expression")
+    command = _mapping_command(
+        mocker, "unix_timestamp(:value)", supports_partition_filter_mapping=False
+    )
+    command._properties["columns"] = [
+        {
+            "column_name": "event_time",
+            "partition_value_transform": "unix_timestamp({{ current_user_id() }})",
+        },
+        {"column_name": "dt_epoch"},
+    ]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+
+
+@pytest.mark.parametrize(
+    "stored, requested, field_names",
+    [
+        (None, "Last week", []),
+        (None, "Last dya", ["extra"]),
+        ("Last week", "Last dya", ["extra"]),
+        # An unchanged value is not checked again.
+        ("Last dya", "Last dya", []),
+    ],
+)
+def test_update_dataset_validates_a_new_default_time_filter(
+    stored: str | None, requested: str, field_names: list[str]
+) -> None:
+    """Only a new or changed default time filter is validated."""
+    command = UpdateDatasetCommand(
+        1, {"extra": json.dumps({"default_time_filter": requested})}
+    )
+    command._model = MagicMock(extra=json.dumps({"default_time_filter": stored}))
+
+    exceptions: list[ValidationError] = []
+    command._validate_default_time_filter(exceptions)
+
+    assert [exc.field_name for exc in exceptions] == field_names

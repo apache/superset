@@ -20,7 +20,9 @@
 import fetchMock from 'fetch-mock';
 import {
   act,
+  createEvent,
   defaultStore as store,
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -184,8 +186,12 @@ function setupFetchMock() {
   fetchMock.get(databaseApiRoute, fakeDatabaseApiResult, {
     name: databaseApiRoute,
   });
-  fetchMock.get(catalogApiRoute, fakeCatalogApiResult);
-  fetchMock.get(schemaApiRoute, fakeSchemaApiResult);
+  fetchMock.get(catalogApiRoute, fakeCatalogApiResult, {
+    name: catalogApiRoute,
+  });
+  fetchMock.get(schemaApiRoute, fakeSchemaApiResult, {
+    name: schemaApiRoute,
+  });
   fetchMock.get(tablesApiRoute, fakeFunctionNamesApiResult);
 }
 
@@ -246,7 +252,7 @@ test('Should database select display options', async () => {
     name: 'Select database or type to search databases',
   });
   expect(select).toBeInTheDocument();
-  userEvent.click(select);
+  await userEvent.click(select);
   expect(await screen.findByText('test-mysql')).toBeInTheDocument();
 });
 
@@ -264,7 +270,7 @@ test('should display options in order of the api response', async () => {
     name: 'Select database or type to search databases',
   });
   expect(select).toBeInTheDocument();
-  userEvent.click(select);
+  await userEvent.click(select);
   const options = await screen.findAllByRole('option');
 
   expect(options[0]).toHaveTextContent(
@@ -345,6 +351,71 @@ test('Should schema select display options', async () => {
     name: 'information_schema',
   });
   expect(infoSchemaOption).toBeInTheDocument();
+});
+
+test('shows decoded catalog dots while selecting the encoded value', async () => {
+  fetchMock.removeRoute(catalogApiRoute);
+  fetchMock.get(catalogApiRoute, {
+    result: ['demo%2Emetrics', 'shared'],
+  });
+  const props = createProps();
+  const onCatalogChange = jest.fn();
+  render(
+    <DatabaseSelector
+      {...props}
+      db={{
+        id: 1,
+        database_name: 'postgres',
+        backend: 'postgresql',
+        allow_multi_catalog: true,
+      }}
+      onCatalogChange={onCatalogChange}
+    />,
+    { useRedux: true, store },
+  );
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(catalogApiRoute)).toHaveLength(1),
+  );
+  await userEvent.click(
+    screen.getByRole('combobox', {
+      name: 'Select catalog or type to search catalogs',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'demo.metrics' }),
+  );
+  expect(onCatalogChange).toHaveBeenCalledWith('demo%2Emetrics');
+});
+
+test('shows decoded schema dots for a preselected and newly selected value', async () => {
+  fetchMock.removeRoute(schemaApiRoute);
+  fetchMock.get(schemaApiRoute, {
+    result: ['feature%2Ffoo%2Emain', 'other%2Ebranch'],
+  });
+  const props = createProps();
+  const onSchemaChange = jest.fn();
+  render(
+    <DatabaseSelector
+      {...props}
+      schema="feature%2Ffoo%2Emain"
+      onSchemaChange={onSchemaChange}
+    />,
+    { useRedux: true, store },
+  );
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(schemaApiRoute)).toHaveLength(1),
+  );
+  await userEvent.click(
+    screen.getByRole('combobox', {
+      name: 'Select schema: feature%2Ffoo.main',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'other.branch' }),
+  );
+  expect(onSchemaChange).toHaveBeenCalledWith('other%2Ebranch');
 });
 
 test('Sends the correct db when changing the database', async () => {
@@ -459,4 +530,55 @@ test('should include expose_in_sqllab filter when filterBySqlLab is true', async
     const lastCall = calls[calls.length - 1];
     expect(lastCall.url).toContain('expose_in_sqllab');
   });
+});
+
+test('does not throw or call onDbChange when pasting unmatched text into an empty database select', async () => {
+  const props = {
+    ...createProps(),
+    db: null,
+    schema: undefined,
+  };
+  render(<DatabaseSelector {...props} sqlLabMode={false} filterBySqlLab />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: 'Select database or type to search databases',
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+});
+
+test('does not reset schema or call onDbChange when pasting unmatched text with a selected database', async () => {
+  const props = createProps();
+  render(<DatabaseSelector {...props} sqlLabMode={false} />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: /Select database or type to search databases/i,
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
 });

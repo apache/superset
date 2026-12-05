@@ -108,6 +108,35 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
     assert "direct them to their workspace admin" in instructions
 
 
+def test_get_default_instructions_describe_non_destructive_update_chart() -> None:
+    """update_chart guidance matches merge-on-update semantics."""
+    flat = " ".join(get_default_instructions().split())
+
+    assert "requires the full" not in flat
+    assert "Omitted settings keep their saved values" in flat
+    assert "columns and filters you send replace the saved ones" in flat
+    assert "except on a dataset_id/view_id rebind" in flat
+    assert "add_columns" in flat
+    assert "Changing chart_type keeps only" in flat
+
+
+def test_get_default_instructions_read_form_data_before_write() -> None:
+    """The edit workflow asks for form_data, which is not returned by default."""
+    flat = " ".join(get_default_instructions().split())
+
+    assert "Read before you write" in flat
+    assert '"datasource_type", "filters", "form_data"]' in flat
+    assert "_response_truncated" in flat
+    assert "Do NOT pass form_data back as config" in flat
+
+
+def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
+    """Copying a semantic-view chart targets view_id, not dataset_id."""
+    flat = " ".join(get_default_instructions().split())
+
+    assert 'view_id=<datasource_id> when datasource_type is "semantic_view"' in flat
+
+
 def _mock_flask_config(app_name: str) -> MagicMock:
     """Return a Flask app mock whose config.get() returns correct types per key."""
     mock = MagicMock()
@@ -227,6 +256,22 @@ def test_get_mcp_config_respects_app_config_override() -> None:
     custom = {"execute_sql", "health_check"}
     config = get_mcp_config({"MCP_DISABLED_TOOLS": custom})
     assert config["MCP_DISABLED_TOOLS"] == custom
+
+
+def test_get_mcp_config_structured_output_is_opt_in() -> None:
+    """Text-only results remain the default for bridge compatibility."""
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    config = get_mcp_config()
+    assert config["MCP_STRUCTURED_OUTPUT_ENABLED"] is False
+
+
+def test_get_mcp_config_respects_structured_output_override() -> None:
+    """Operators can enable outputSchema and structuredContent together."""
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    config = get_mcp_config({"MCP_STRUCTURED_OUTPUT_ENABLED": True})
+    assert config["MCP_STRUCTURED_OUTPUT_ENABLED"] is True
 
 
 def test_get_mcp_config_includes_mcp_stateless_http_key() -> None:
@@ -555,3 +600,43 @@ def test_create_default_mcp_auth_factory_audience_not_required_for_api_key_only(
     result = create_default_mcp_auth_factory(mock_app)
 
     assert isinstance(result, CompositeTokenVerifier)
+
+
+def test_editor_instructions_apply_to_all_editor_lists() -> None:
+    """The direct-user editor explanation is shared, not dashboard-specific."""
+    instructions = get_default_instructions()
+    assert "\nedited_by_me means direct USER editor" in instructions
+    assert "For dashboards, edited_by_me" not in instructions
+    for tool_name in ("list_charts", "list_dashboards", "list_datasets"):
+        assert tool_name + '(request={"edited_by_me": true})' in instructions
+
+
+def test_instructions_keep_canvas_edits_in_drafts():
+    """Agents are told to draft and to publish only on request."""
+    instructions = get_default_instructions()
+
+    assert "Canvas edits go through drafts" in instructions
+    assert "Call commit_canvas_draft only when the user explicitly asks" in (
+        instructions.replace("\n  ", " ")
+    )
+
+
+def test_instructions_leave_publishing_to_the_user_without_commit():
+    instructions = get_default_instructions(disabled_tools={"commit_canvas_draft"})
+
+    assert "Canvas edits go through drafts" in instructions
+    assert "You can't publish drafts" in instructions
+    assert "commit_canvas_draft" not in instructions
+
+
+def test_instructions_drop_the_draft_rules_without_the_draft_tools():
+    instructions = get_default_instructions(
+        disabled_tools={
+            "create_canvas_draft",
+            "apply_canvas_draft_ops",
+            "commit_canvas_draft",
+        }
+    )
+
+    assert "Canvas edits go through drafts" not in instructions
+    assert "commit_canvas_draft" not in instructions

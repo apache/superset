@@ -18,19 +18,24 @@
 # pylint: disable=line-too-long, import-outside-toplevel, protected-access, invalid-name
 
 from datetime import datetime
+from itertools import islice
+from types import SimpleNamespace
 from typing import Any, Optional
 from unittest import mock
 
 import pytest
+from google.cloud.bigquery import SchemaField
 from pytest_mock import MockerFixture
-from sqlalchemy import select
+from sqlalchemy import column, select
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.sql import sqltypes
 from sqlalchemy_bigquery import BigQueryDialect
 
+from superset.app import SupersetApp
 from superset.sql.parse import Table
-from superset.superset_typing import ResultSetColumnType
+from superset.superset_typing import FetchedRows, ResultSetColumnType
 from superset.utils import json
+from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
 
@@ -526,6 +531,76 @@ def test_get_time_partition_column_uses_catalog_in_table_reference(
     client.get_table.assert_called_once_with("other_project.my_dataset.my_table")
 
 
+def test_get_extra_table_metadata_table_not_found(mocker: MockerFixture) -> None:
+    """
+    Test that a missing table yields empty extra metadata instead of raising.
+    """
+    from google.api_core.exceptions import NotFound
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch.object(
+        BigQueryEngineSpec,
+        "get_time_partition_column",
+        side_effect=NotFound("table gone"),
+    )
+
+    result = BigQueryEngineSpec.get_extra_table_metadata(
+        mock.Mock(), Table("my_table", "my_dataset", "my_project")
+    )
+
+    assert result == {}
+
+
+def test_get_extra_table_metadata_other_errors_propagate(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that errors other than NotFound (e.g. 403) are not swallowed.
+    """
+    from google.api_core.exceptions import Forbidden
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch.object(
+        BigQueryEngineSpec,
+        "get_time_partition_column",
+        side_effect=Forbidden("denied"),
+    )
+
+    with pytest.raises(Forbidden):
+        BigQueryEngineSpec.get_extra_table_metadata(
+            mock.Mock(), Table("my_table", "my_dataset", "my_project")
+        )
+
+
+def test_get_extra_table_metadata_partitioned(mocker: MockerFixture) -> None:
+    """
+    Test that partitioned tables still return partition metadata.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch.object(
+        BigQueryEngineSpec, "get_time_partition_column", return_value="ds"
+    )
+    mocker.patch.object(
+        BigQueryEngineSpec, "get_max_partition_id", return_value="20240101"
+    )
+    mocker.patch.object(BigQueryEngineSpec, "select_star", return_value="SELECT 1")
+    mocker.patch.object(BigQueryEngineSpec, "get_engine")
+
+    result = BigQueryEngineSpec.get_extra_table_metadata(
+        mock.Mock(), Table("my_table", "my_dataset", "my_project")
+    )
+
+    assert result["partitions"] == {
+        "cols": ["ds"],
+        "latest": {"ds": "20240101"},
+        "partitionQuery": "SELECT 1",
+    }
+    assert result["indexes"][0]["cols"] == ["ds"]
+
+
 def test_adjust_engine_params_catalog_as_host() -> None:
     """
     Test passing a custom catalog.
@@ -730,6 +805,8 @@ def _patch_bq_fetch_deps(
     app = mocker.patch(
         "superset.db_engine_specs.bigquery.current_app", new_callable=mock.MagicMock
     )
+    flask_g.bq_memory_limited = False
+    flask_g.bq_memory_limited_row_count = 0
     # Make current_app truthy and .config.get() return a plain int
     app.__bool__ = mock.Mock(return_value=True)
     app.config = mock.MagicMock()
@@ -793,6 +870,131 @@ def test_fetch_data_truncated_by_memory_limit(mocker: MockerFixture) -> None:
     assert flask_g.bq_memory_limited_row_count == len(first_batch)
 
 
+@pytest.mark.parametrize("row_count", [3, 4, 5])
+@pytest.mark.parametrize("limit", [None, 4, 8])
+def test_fetch_data_eof_probe_preserves_budgeted_rows(
+    mocker: MockerFixture, row_count: int, limit: int | None
+) -> None:
+    """Only an explicitly truncated result omits the out-of-budget probe row."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    flask_g, app = _patch_bq_fetch_deps(mocker, max_mb=1)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": 1}
+    mocker.patch("superset.db_engine_specs.bigquery._BQ_INITIAL_SAMPLE_ROWS", 4)
+    # Each one-cell row is estimated at 256 KiB: four rows exactly fill 1 MiB.
+    mocker.patch("superset.db_engine_specs.bigquery.sys.getsizeof", return_value=131072)
+    rows = [(i,) for i in range(row_count)]
+    remaining = iter(rows)
+    cursor = mock.MagicMock()
+    cursor.fetchmany.side_effect = lambda size: list(islice(remaining, size))
+
+    result = BigQueryEngineSpec.fetch_data(cursor, limit=limit)
+
+    assert result == rows[:4]
+    assert isinstance(result, FetchedRows)
+    assert result.truncated is (row_count > 4)
+    assert flask_g.bq_memory_limited is (row_count > 4)
+    assert flask_g.bq_memory_limited_row_count == len(result)
+    if not result.truncated:
+        assert result == rows
+    expected_calls = [mock.call(4)]
+    if row_count >= 4:
+        expected_calls.append(mock.call(1))
+    assert cursor.fetchmany.call_args_list == expected_calls
+    assert list(remaining) == []
+    cursor.fetchall.assert_not_called()
+
+
+@pytest.mark.parametrize("sample_rows", [2, 4])
+@pytest.mark.parametrize(
+    ("offset_fetch", "expected_count"),
+    [
+        ("complete", 4),
+        ("empty", 4),
+        ("fallback", 4),
+        ("download", 4),
+        ("disabled", 4),
+        ("smaller_cap", 2),
+        ("larger_cap", 4),
+    ],
+)
+def test_fetch_data_preserves_time_offset_truncation(
+    app: SupersetApp,
+    mocker: MockerFixture,
+    sample_rows: int,
+    offset_fetch: str,
+    expected_count: int,
+) -> None:
+    """An offset fetch cannot erase a main query's cached truncation warning."""
+    from datetime import timedelta
+
+    import pandas as pd
+    from flask import g
+
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.helpers import QueryResult
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    mocker.patch.dict(app.config, {"BQ_FETCH_MAX_MB": 1})
+    mocker.patch(
+        "superset.db_engine_specs.bigquery._BQ_INITIAL_SAMPLE_ROWS", sample_rows
+    )
+    # Four rows fill 1 MiB, exercising both sample and second-batch truncation.
+    mocker.patch("superset.db_engine_specs.bigquery.sys.getsizeof", return_value=131072)
+    persist = mocker.patch.object(QueryCacheManager, "set", return_value=True)
+
+    def cursor_for(row_count: int) -> mock.MagicMock:
+        """Build a forward-only cursor for each main or offset query."""
+        rows = [(i,) for i in range(row_count)]
+        remaining = iter(rows)
+        cursor = mock.MagicMock()
+        cursor.fetchmany.side_effect = lambda size: list(islice(remaining, size))
+        cursor.fetchall.return_value = rows
+        return cursor
+
+    with app.test_request_context():
+        main = BigQueryEngineSpec.fetch_data(cursor_for(10))
+        assert len(main) == 4
+        assert g.bq_memory_limited is True
+        offset_cursor = cursor_for(3 if offset_fetch == "complete" else 0)
+        if offset_fetch == "fallback":
+            offset_cursor.fetchmany.side_effect = RuntimeError("initial read failed")
+            offset_cursor.fetchall.return_value = [(1,)]
+        if offset_fetch in {"smaller_cap", "larger_cap"}:
+            mocker.patch("superset.db_engine_specs.bigquery._BQ_INITIAL_SAMPLE_ROWS", 2)
+            mocker.patch(
+                "superset.db_engine_specs.bigquery.sys.getsizeof",
+                return_value=262144 if offset_fetch == "smaller_cap" else 65536,
+            )
+            offset_cursor = cursor_for(10)
+        if offset_fetch == "disabled":
+            app.config["BQ_FETCH_MAX_MB"] = None
+        if offset_fetch == "download":
+            with fetch_memory_cap_disabled():
+                BigQueryEngineSpec.fetch_data(offset_cursor)
+        else:
+            BigQueryEngineSpec.fetch_data(offset_cursor)
+
+        cache = QueryCacheManager()
+        cache.set_query_result(
+            key="time-comparison",
+            query_result=QueryResult(
+                df=pd.DataFrame(main), query="", duration=timedelta(0)
+            ),
+        )
+        assert cache.bq_memory_limited is True
+        assert cache.bq_memory_limited_row_count == expected_count
+        assert persist.call_args.kwargs["value"]["bq_memory_limited"] is True
+        assert (
+            persist.call_args.kwargs["value"]["bq_memory_limited_row_count"]
+            == expected_count
+        )
+        assert g.bq_memory_limited is False
+        assert g.bq_memory_limited_row_count == 0
+
+
 def test_fetch_data_empty_result(mocker: MockerFixture) -> None:
     """
     Test that fetch_data handles an empty result set gracefully.
@@ -832,6 +1034,54 @@ def test_fetch_data_fallback_on_exception(mocker: MockerFixture) -> None:
     assert flask_g.bq_memory_limited_row_count == 2
 
 
+@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize("failure_stage", ["probe", "second_batch", "estimate"])
+def test_fetch_data_does_not_discard_sample_after_error(
+    mocker: MockerFixture, bounded: bool, failure_stage: str
+) -> None:
+    """A failure after consuming rows must not return only the cursor remainder."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+    from superset.sql.execution.executor import _LimitedCursor
+
+    _, app = _patch_bq_fetch_deps(mocker)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": 1}
+    mocker.patch("superset.db_engine_specs.bigquery._BQ_INITIAL_SAMPLE_ROWS", 2)
+    mocker.patch.object(
+        BigQueryEngineSpec,
+        "get_dbapi_exception_mapping",
+        return_value={OSError: SupersetDBAPIConnectionError},
+    )
+    # Two ~600 KB rows exceed 1 MiB (EOF probe); ~300 KB rows leave room
+    # for a second batch after the two-row sample.
+    probe_cell_bytes = 600_000
+    second_batch_cell_bytes = 300_000
+    cell_bytes = (
+        probe_cell_bytes if failure_stage == "probe" else second_batch_cell_bytes
+    )
+    row = ("x" * cell_bytes,)
+    cursor = mock.MagicMock()
+    cursor.description = [("n", "STRING", None, None, None, None, None)]
+    cursor.fetchmany.side_effect = (
+        [[row, row]]
+        if failure_stage == "estimate"
+        else [[row, row], OSError("read failed")]
+    )
+    cursor.fetchall.return_value = [row]
+    if failure_stage == "estimate":
+        mocker.patch(
+            "superset.db_engine_specs.bigquery.sys.getsizeof",
+            side_effect=OSError("read failed"),
+        )
+
+    with pytest.raises(SupersetDBAPIConnectionError, match="read failed"):
+        BigQueryEngineSpec.fetch_data(_LimitedCursor(cursor, 5) if bounded else cursor)
+
+    assert cursor.fetchmany.call_count == (1 if failure_stage == "estimate" else 2)
+    cursor.fetchall.assert_not_called()
+
+
 def test_fetch_data_converts_bigquery_row_objects(mocker: MockerFixture) -> None:
     """
     Test that BigQuery Row objects are converted to plain values.
@@ -860,6 +1110,120 @@ def test_fetch_data_converts_bigquery_row_objects(mocker: MockerFixture) -> None
 
     assert result == [(1, "a"), (2, "b")]
     assert flask_g.bq_memory_limited is False
+
+
+def _bq_rows_over_one_mb_budget(
+    mocker: MockerFixture, row_count: int
+) -> tuple[list[tuple[int]], mock.MagicMock]:
+    """A cursor over ``row_count`` rows estimated at 256 KiB each (4 fit 1 MiB)."""
+    mocker.patch("superset.db_engine_specs.bigquery._BQ_INITIAL_SAMPLE_ROWS", 4)
+    mocker.patch("superset.db_engine_specs.bigquery.sys.getsizeof", return_value=131072)
+    rows = [(i,) for i in range(row_count)]
+    remaining = iter(rows)
+    cursor = mock.MagicMock()
+    cursor.description = [("n", "INTEGER", None, None, None, None, None)]
+    cursor.fetchmany.side_effect = lambda size: list(islice(remaining, size))
+    cursor.fetchall.side_effect = lambda: list(remaining)
+    return rows, cursor
+
+
+def test_fetch_data_ignores_memory_cap_for_downloads(mocker: MockerFixture) -> None:
+    """
+    Fetches for downloads (CSV/XLSX exports) are not rendered in the browser,
+    so they return every row instead of stopping at ``BQ_FETCH_MAX_MB``.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    flask_g, app = _patch_bq_fetch_deps(mocker, max_mb=1)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": 1}
+    rows, cursor = _bq_rows_over_one_mb_budget(mocker, row_count=10)
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == rows
+    assert not getattr(result, "truncated", False)
+    assert flask_g.bq_memory_limited is False
+    assert flask_g.bq_memory_limited_row_count == 10
+
+
+def test_fetch_data_download_scope_still_honors_row_limit(
+    mocker: MockerFixture,
+) -> None:
+    """Skipping the memory cap keeps the caller's row limit."""
+    from superset.db_engine_specs.base import LimitMethod
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _, app = _patch_bq_fetch_deps(mocker, max_mb=1)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": 1}
+    mocker.patch.object(BigQueryEngineSpec, "limit_method", LimitMethod.FETCH_MANY)
+    rows, cursor = _bq_rows_over_one_mb_budget(mocker, row_count=10)
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor, limit=7)
+
+    assert result == rows[:7]
+
+
+def test_fetch_data_keeps_memory_cap_outside_download_scope(
+    mocker: MockerFixture,
+) -> None:
+    """On-screen fetches keep the cap once the download scope has exited."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    flask_g, app = _patch_bq_fetch_deps(mocker, max_mb=1)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": 1}
+    with fetch_memory_cap_disabled():
+        pass
+    rows, cursor = _bq_rows_over_one_mb_budget(mocker, row_count=10)
+
+    result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == rows[:4]
+    assert isinstance(result, FetchedRows)
+    assert result.truncated is True
+    assert flask_g.bq_memory_limited is True
+
+
+@pytest.mark.parametrize("max_mb", [None, 0])
+def test_fetch_data_memory_cap_can_be_disabled(
+    mocker: MockerFixture, max_mb: int | None
+) -> None:
+    """``BQ_FETCH_MAX_MB = None`` (or ``0``) turns the cap off."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    flask_g, app = _patch_bq_fetch_deps(mocker)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": max_mb}
+    rows, cursor = _bq_rows_over_one_mb_budget(mocker, row_count=10)
+
+    result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == rows
+    assert flask_g.bq_memory_limited is False
+
+
+@pytest.mark.parametrize("max_mb", [200, None, 0])
+def test_has_fetch_memory_cap(mocker: MockerFixture, max_mb: int | None) -> None:
+    """
+    Engines that can truncate fetches report a memory cap whatever its current
+    setting, so cached results stay keyed apart from downloads when it changes.
+    """
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    _, app = _patch_bq_fetch_deps(mocker)
+    mocker.patch("superset.db_engine_specs.bigquery.has_app_context", return_value=True)
+    app.config = {"BQ_FETCH_MAX_MB": max_mb}
+
+    assert BigQueryEngineSpec.has_fetch_memory_cap() is True
+    assert BaseEngineSpec.has_fetch_memory_cap() is False
 
 
 def test_string_literal_with_apostrophe() -> None:
@@ -1134,3 +1498,344 @@ def test_identifier_quote_uses_backticks() -> None:
         "end": "`",
         "escape_by_doubling": False,
     }
+
+
+def test_where_latest_partition_filters_null_partitions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that get_max_partition_id excludes __NULL__ and __UNPARTITIONED__.
+
+    When a table has NULL values in the partitioning column, BigQuery creates a
+    partition named __NULL__. If no explicit WHERE filter is applied during
+    the initial scan, BigQuery may also report an __UNPARTITIONED__ partition.
+    Both of these special IDs sort lexicographically higher than numeric
+    YYYYMMDD strings and would otherwise become max(partition_id), causing
+    PARSE_DATE('%Y%m%d', '__NULL__') to fail.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    database = mock.MagicMock()
+    engine = mock.MagicMock()
+    engine_ctx = mock.MagicMock()
+    engine_ctx.__enter__.return_value = engine
+    mocker.patch.object(BigQueryEngineSpec, "get_engine", return_value=engine_ctx)
+
+    # Mock the partition metadata query: __NULL__ partitions are filtered out
+    cursor_mock = mock.MagicMock()
+    cursor_mock.fetchone.return_value = ("20251231",)
+    raw_conn_mock = mock.MagicMock()
+    raw_conn_mock.cursor.return_value = cursor_mock
+    database.get_raw_connection.return_value.__enter__.return_value = raw_conn_mock
+    database.get_dialect.return_value = BigQueryDialect()
+
+    # Mock time_partitioning to identify the partition column
+    client = mocker.patch.object(BigQueryEngineSpec, "_get_client").return_value
+    bq_table_mock = mock.MagicMock()
+    bq_table_mock.time_partitioning.field = "partition_date"
+    client.get_table.return_value = bq_table_mock
+
+    table = Table("test_table", "test_dataset", "test_project")
+
+    # Ensure the generated SQL filters out __NULL__ and __UNPARTITIONED__
+    max_partition = BigQueryEngineSpec.get_max_partition_id(database, table)
+    assert max_partition == "20251231"
+
+    # The returned SQL should be the result of filtering, not one of the special IDs
+    executed_sql = cursor_mock.execute.call_args[0][0]
+    assert "__NULL__" in executed_sql or "NOT IN" in executed_sql
+    assert "__UNPARTITIONED__" in executed_sql or "NOT IN" in executed_sql
+
+
+def test_where_latest_partition_skips_where_clause_when_max_is_none(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that where_latest_partition leaves the query untouched when the table
+    has only reserved partitions and get_max_partition_id returns None.
+
+    Without the guard, the filter would compile to
+    PARSE_DATE('%Y%m%d', None), which fails at query time.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    database = mock.MagicMock()
+
+    # All partitions are reserved, so the aggregate returns NULL
+    cursor_mock = mock.MagicMock()
+    cursor_mock.fetchone.return_value = (None,)
+    raw_conn_mock = mock.MagicMock()
+    raw_conn_mock.cursor.return_value = cursor_mock
+    database.get_raw_connection.return_value.__enter__.return_value = raw_conn_mock
+    database.get_dialect.return_value = BigQueryDialect()
+
+    client = mocker.patch.object(BigQueryEngineSpec, "_get_client").return_value
+    bq_table_mock = mock.MagicMock()
+    bq_table_mock.time_partitioning.field = "partition_date"
+    client.get_table.return_value = bq_table_mock
+
+    table = Table("test_table", "test_dataset", "test_project")
+    query = select(column("foo"))
+
+    filtered = BigQueryEngineSpec.where_latest_partition(database, table, query)
+
+    # No WHERE clause was appended: the query is returned unchanged
+    assert filtered is query
+    assert not query.whereclause
+
+
+def _struct_schema() -> list[SchemaField]:
+    return [
+        SchemaField("date", "DATE"),
+        SchemaField(
+            "calendar",
+            "RECORD",
+            fields=[
+                SchemaField("day_num_of_month", "INTEGER"),
+                SchemaField("day", "STRING"),
+                SchemaField("client_year", "INTEGER"),
+                SchemaField(
+                    "client",
+                    "RECORD",
+                    fields=[
+                        SchemaField("week_number", "INTEGER"),
+                        SchemaField("week_start_date", "DATE"),
+                    ],
+                ),
+            ],
+        ),
+        SchemaField("currency", "STRING"),
+        SchemaField("event_count", "INTEGER"),
+    ]
+
+
+def _top_level_columns(schema: list[SchemaField]) -> list[ResultSetColumnType]:
+    return [
+        ResultSetColumnType(
+            name=field.name,
+            column_name=field.name,
+            type=field.field_type,
+            is_dttm=field.field_type == "DATE",
+        )
+        for field in schema
+    ]
+
+
+EXPANDED_STRUCT_NAMES = [
+    "date",
+    "calendar",
+    "calendar.day_num_of_month",
+    "calendar.day",
+    "calendar.client_year",
+    "calendar.client",
+    "calendar.client.week_number",
+    "calendar.client.week_start_date",
+    "currency",
+    "event_count",
+]
+
+
+def test_expand_nested_columns_adds_struct_fields() -> None:
+    """
+    STRUCT members dropped by ``cursor.description`` are added as dotted columns.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _struct_schema()
+    columns = _top_level_columns(schema)
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema))
+
+    result = BigQueryEngineSpec.expand_nested_columns(cursor, columns)
+
+    assert [col["column_name"] for col in result] == EXPANDED_STRUCT_NAMES
+    assert result[0] is columns[0]
+    assert result[1] is columns[1]
+    assert result[8] is columns[2]
+    assert result[9] is columns[3]
+    by_name = {col["column_name"]: col for col in result}
+    assert by_name["calendar.day"]["type"] == "STRING"
+    assert by_name["calendar.day"]["type_generic"] == GenericDataType.STRING
+    assert by_name["calendar.day"]["is_dttm"] is False
+    assert by_name["calendar.day"]["nested_field"] is True
+    assert "nested_field" not in by_name["calendar"]
+    assert by_name["calendar.day_num_of_month"]["type_generic"] == (
+        GenericDataType.NUMERIC
+    )
+    assert by_name["calendar.client"]["type"] == "RECORD"
+    assert by_name["calendar.client"]["type_generic"] is None
+    week_start = by_name["calendar.client.week_start_date"]
+    assert week_start["type"] == "DATE"
+    assert week_start["is_dttm"] is True
+    assert week_start["type_generic"] == GenericDataType.TEMPORAL
+
+
+def test_expand_nested_columns_skips_repeated_record_children() -> None:
+    """
+    Children of an ARRAY<STRUCT> are not selectable as ``a.b`` and are skipped;
+    REPEATED members are typed as arrays, like the inspector does.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = [
+        SchemaField(
+            "calendar",
+            "RECORD",
+            fields=[
+                SchemaField("tags", "STRING", mode="REPEATED"),
+                SchemaField("dates", "DATE", mode="REPEATED"),
+                SchemaField(
+                    "items",
+                    "RECORD",
+                    mode="REPEATED",
+                    fields=[SchemaField("sku", "STRING")],
+                ),
+            ],
+        ),
+        SchemaField(
+            "trailer",
+            "RECORD",
+            mode="REPEATED",
+            fields=[SchemaField("key", "STRING"), SchemaField("value", "STRING")],
+        ),
+    ]
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema))
+
+    result = BigQueryEngineSpec.expand_nested_columns(
+        cursor, _top_level_columns(schema)
+    )
+
+    assert [col["column_name"] for col in result] == [
+        "calendar",
+        "calendar.tags",
+        "calendar.dates",
+        "calendar.items",
+        "trailer",
+    ]
+    for col in result[1:4]:
+        assert col["type"] == "ARRAY"
+        assert col["type_generic"] is None
+        assert col["is_dttm"] is False
+        assert col["nested_field"] is True
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        SimpleNamespace(_query_rows=None, query_job=None),
+        SimpleNamespace(),
+        SimpleNamespace(
+            _query_rows=None,
+            query_job=SimpleNamespace(result=mock.Mock(side_effect=AssertionError)),
+        ),
+    ],
+)
+def test_expand_nested_columns_without_schema_is_noop(cursor: Any) -> None:
+    """
+    Without a result schema on the cursor the columns are returned unchanged.
+
+    ``query_job`` is never read, since it costs an API call.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    columns = _top_level_columns(_struct_schema())
+
+    assert BigQueryEngineSpec.expand_nested_columns(cursor, columns) is columns
+
+
+def test_expand_nested_columns_schema_length_mismatch_is_noop() -> None:
+    """
+    A schema that does not line up with the columns is ignored.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _struct_schema()
+    columns = _top_level_columns(schema)
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema[:2]))
+
+    assert BigQueryEngineSpec.expand_nested_columns(cursor, columns) == columns
+
+
+def test_expand_nested_columns_reads_real_dbapi_cursor(mocker: MockerFixture) -> None:
+    """
+    The nested schema is read from the DB-API cursor without an extra API call.
+    """
+    from google.cloud.bigquery.dbapi import Connection
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = _struct_schema()
+    client = mocker.MagicMock()
+    client.query_and_wait.return_value = SimpleNamespace(
+        schema=schema, total_rows=0, num_dml_affected_rows=None, job_id=None
+    )
+    cursor = Connection(client=client).cursor()
+    cursor.execute("SELECT * FROM t")
+
+    result = BigQueryEngineSpec.expand_nested_columns(
+        cursor, _top_level_columns(schema)
+    )
+
+    assert [col["column_name"] for col in result] == EXPANDED_STRUCT_NAMES
+    client.get_job.assert_not_called()
+
+
+def test_expand_nested_columns_keeps_user_alias() -> None:
+    """
+    A selected column already named like a STRUCT member is not duplicated.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    schema = [
+        SchemaField(
+            "calendar",
+            "RECORD",
+            fields=[SchemaField("day", "STRING"), SchemaField("year", "INTEGER")],
+        ),
+        SchemaField("calendar.day", "STRING"),
+    ]
+    columns = _top_level_columns(schema)
+    cursor = SimpleNamespace(_query_rows=SimpleNamespace(schema=schema))
+
+    result = BigQueryEngineSpec.expand_nested_columns(cursor, columns)
+
+    assert [col["column_name"] for col in result] == [
+        "calendar",
+        "calendar.year",
+        "calendar.day",
+    ]
+    assert result[2] is columns[1]
+
+
+def test_get_catalog_names_quota_exceeded(mocker: MockerFixture) -> None:
+    """
+    Test that a BigQuery quota error is surfaced as a typed DBAPI error.
+    """
+    from google.api_core.exceptions import Forbidden
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIOperationalError
+
+    client = mock.Mock()
+    client.list_projects.side_effect = Forbidden(
+        "Quota exceeded: Your user exceeded quota for concurrent projects.list requests"
+    )
+    mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
+
+    with pytest.raises(SupersetDBAPIOperationalError, match="quota exceeded"):
+        BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())
+
+
+def test_get_catalog_names_other_forbidden_propagates(mocker: MockerFixture) -> None:
+    """
+    Test that non-quota 403 errors are not rewritten.
+    """
+    from google.api_core.exceptions import Forbidden
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock()
+    client.list_projects.side_effect = Forbidden("permission denied")
+    mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
+
+    with pytest.raises(Forbidden):
+        BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())

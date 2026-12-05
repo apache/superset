@@ -20,6 +20,7 @@ import functools
 import inspect
 import logging
 import textwrap
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,11 +32,108 @@ from flask_appbuilder.const import API_URI_RIS_KEY
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 
+from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.extensions import stats_logger_manager
 from superset.utils import json
 from superset.utils.core import get_user_id, LoggerLevel, to_int
 
 logger = logging.getLogger(__name__)
+
+# The ``logs`` table has an integer column for the dashboard, chart or canvas a
+# request touched. This maps the model behind a REST API's ``datamodel`` to that
+# column so every route on the matching API populates it without per-endpoint
+# plumbing.
+LOG_OBJECT_ID_COLUMNS: dict[str, str] = {
+    "Dashboard": "dashboard_id",
+    "Slice": "slice_id",
+    "Canvas": "canvas_id",
+}
+
+# ``dashboard_id`` and ``slice_id`` are named parameters of
+# ``AbstractEventLogger.log``, and ``slice_id`` can also be read out of
+# ``form_data``, so both are resolved by hand below. Every other column in
+# ``LOG_OBJECT_ID_COLUMNS`` is derived generically and travels to ``log()`` as a
+# keyword argument, which keeps the abstract signature -- and so every
+# downstream logger -- unchanged as columns are added.
+LOG_NAMED_OBJECT_ID_COLUMNS: frozenset[str] = frozenset({"dashboard_id", "slice_id"})
+
+# Route parameters that identify the single object a REST API route acts on.
+OBJECT_ID_VIEW_ARGS: tuple[str, ...] = (
+    "pk",
+    "id_or_slug",
+    "id_or_uuid",
+    "uuid",
+    "uuid_str",
+)
+
+
+def _resolve_object_id(model: Any, identifier: Any) -> int | None:
+    """
+    Turn a route identifier (id, UUID or slug) into the model's integer id.
+
+    Slugs and UUIDs are looked up bypassing the soft-delete visibility filter so
+    that restore and purge routes can still identify the archived row they act
+    on. Lookup failures never propagate: an unlogged id must not fail a request.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+
+    try:
+        return int(identifier)
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        criterion = model.uuid == uuid.UUID(str(identifier))
+    except ValueError:
+        if not hasattr(model, "slug"):
+            return None
+        criterion = model.slug == str(identifier)
+
+    try:
+        return (
+            db.session.query(model.id)
+            .filter(criterion)
+            .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {model}})
+            .scalar()
+        )
+    except SQLAlchemyError:
+        logger.debug(
+            "Could not resolve %s %r for event logging", model.__name__, identifier
+        )
+        return None
+
+
+def get_object_ids_from_view_args(
+    view: Any, view_args: dict[str, Any]
+) -> dict[str, Any]:
+    """
+    Derive the object-id log field (``dashboard_id``, ``slice_id``,
+    ``canvas_id``) for a REST API route.
+
+    ``view`` is the API instance the logged route was called on and
+    ``view_args`` are the keyword arguments Flask passed to it. The result is
+    empty unless the API is backed by a model that ``logs`` has a column for.
+
+    A single-object route (``/<pk>``, ``/<id_or_slug>``, ``/<uuid>``, ...)
+    yields e.g. ``{"dashboard_id": 42}``. A bulk route identified by a rison
+    list of ids yields ``{"dashboard_ids": [...]}`` for the JSON payload
+    instead, since the integer column can only hold one id.
+    """
+    model = getattr(getattr(view, "datamodel", None), "obj", None)
+    column = LOG_OBJECT_ID_COLUMNS.get(getattr(model, "__name__", ""))
+    if column is None:
+        return {}
+
+    for key in OBJECT_ID_VIEW_ARGS:
+        if key in view_args:
+            object_id = _resolve_object_id(model, view_args[key])
+            return {column: object_id} if object_id is not None else {}
+
+    ids = view_args.get("rison")
+    if isinstance(ids, list) and ids and all(isinstance(i, int) for i in ids):
+        return {f"{column}s": ids}
+    return {}
 
 
 def collect_request_payload(include_request_data: bool = True) -> dict[str, Any]:
@@ -52,7 +150,19 @@ def collect_request_payload(include_request_data: bool = True) -> dict[str, Any]
 
         if request.is_json:
             json_payload = request.get_json(cache=True, silent=True) or {}
-            payload.update(json_payload)
+            # The JSON body is expected to be a dict, but a malformed/
+            # unexpected request (e.g. a JSON list or scalar) can slip
+            # through to here before payload validation runs. Guard against
+            # that so a bad request body only ever results in a 4xx from
+            # validation, never a 500 from logging instrumentation.
+            if isinstance(json_payload, dict):
+                payload.update(json_payload)
+            else:
+                logger.debug(
+                    "Skipping non-dict JSON request body in request payload "
+                    "logging: %r",
+                    type(json_payload),
+                )
 
     # save URL match pattern in addition to the request path
     url_rule = str(request.url_rule)
@@ -234,6 +344,16 @@ class AbstractEventLogger(ABC):
 
         slice_id = to_int(slice_id)
 
+        # Columns beyond the two the abstract ``log()`` names. Passing them as
+        # keyword arguments means a logger that has never heard of them simply
+        # collects them in ``**kwargs``, exactly as it already does for
+        # ``database_id``.
+        extra_object_ids = {
+            column: to_int(payload.get(column))
+            for column in LOG_OBJECT_ID_COLUMNS.values()
+            if column not in LOG_NAMED_OBJECT_ID_COLUMNS
+        }
+
         if log_to_statsd:
             stats_logger_manager.instance.incr(action)
 
@@ -254,6 +374,7 @@ class AbstractEventLogger(ABC):
             referrer=referrer,
             curated_payload=self.curate_payload(payload),
             curated_form_data=self.curate_form_data(form_data),
+            **extra_object_ids,
             **database_params,
         )
 
@@ -321,7 +442,19 @@ class AbstractEventLogger(ABC):
             with self.log_context(
                 action=action_str, object_ref=object_ref_str, **wrapper_kwargs
             ) as log:
-                log(**kwargs)
+                # Resolve the object's id before the route runs so that delete
+                # and purge can still identify the row they are about to remove.
+                # Read the URL's own view args (Flask fills request.view_args
+                # from the route regardless of what a decorator above this one
+                # does to the wrapped function's signature) rather than only
+                # this wrapper's own kwargs, which a decorator like
+                # with_dashboard can empty out by calling the wrapped function
+                # positionally (e.g. f(self, dash)) after resolving the id.
+                view = args[0] if args else None
+                route_args = dict(kwargs)
+                if has_request_context() and request:
+                    route_args.update(request.view_args or {})
+                log(**kwargs, **get_object_ids_from_view_args(view, route_args))
                 if allow_extra_payload:
                     # add a payload updater to the decorated function
                     value = f(*args, add_extra_log_payload=log, **kwargs)
@@ -413,6 +546,7 @@ class DBEventLogger(AbstractEventLogger):
 
         records = kwargs.get("records", [])
         curated_payload = kwargs.get("curated_payload")
+        canvas_id = kwargs.get("canvas_id")
 
         # If no records but curated_payload exists, use it as a single record
         # This enables MCP middleware logging which passes curated_payload
@@ -431,6 +565,9 @@ class DBEventLogger(AbstractEventLogger):
                 json=json_string,
                 dashboard_id=dashboard_id or record.get("dashboard_id"),
                 slice_id=slice_id or record.get("slice_id"),
+                # Each record first: a beacon batch names the canvas its first
+                # event was on, and a batch can span a canvas switch.
+                canvas_id=record.get("canvas_id") or canvas_id,
                 duration_ms=duration_ms,
                 referrer=referrer,
                 user_id=user_id,

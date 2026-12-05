@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter
+from collections import Counter, deque
 from functools import partial
 from typing import Any, cast, Optional
 from uuid import UUID
@@ -41,19 +41,39 @@ from superset.commands.dataset.exceptions import (
     DatasetMetricsExistsValidationError,
     DatasetMetricsNotFoundValidationError,
     DatasetNotFoundError,
+    DatasetSoftDeletedTwinExistsError,
+    DatasetSqlRenderValidationError,
     DatasetUpdateFailedError,
     MultiCatalogDisabledValidationError,
+    TEMPLATE_RENDER_ERRORS,
+    TemplateParamsInvalidValidationError,
 )
-from superset.commands.utils import compute_subjects
+from superset.commands.utils import compute_subjects, raise_if_managed_externally
 from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
+from superset.connectors.sqla.partition_mapping import (
+    follow_partition_column_renames,
+    is_unfinished,
+    stored_expression_error,
+    validate_partition_mapping,
+    validate_transform,
+)
 from superset.daos.dataset import DatasetDAO
-from superset.datasets.schemas import FolderSchema
+from superset.datasets.schemas import (
+    FolderSchema,
+    get_default_time_filter,
+    validate_default_time_filter,
+)
 from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
     SupersetSecurityException,
 )
 from superset.models.core import Database
+from superset.models.helpers import (
+    parse_template_params,
+    template_params_equivalent,
+    template_params_for_access_check,
+)
 from superset.sql.parse import Table
 from superset.utils.decorators import on_error, transaction
 
@@ -68,17 +88,46 @@ DEFAULT_FOLDER_UUIDS = frozenset(
 )
 
 
+def _template_params_differ(requested: str | None, stored: str | None) -> bool:
+    """
+    Could replacing ``stored`` params with ``requested`` change what a
+    templated SQL renders?
+
+    An identical value is never a change -- including a legacy value that is
+    not a JSON object (the editor echoes the stored params back on every save,
+    so a metadata-only edit must not be treated as a repoint just because the
+    stored params predate object validation). Otherwise, compared the way
+    execution reads them, so re-serialized JSON with the same values is no
+    change while values of different JSON types (e.g. ``1`` vs ``true``, which
+    Jinja distinguishes) are a change.
+    """
+    if requested == stored:
+        return False
+    return not template_params_equivalent(requested, stored)
+
+
 class UpdateDatasetCommand(UpdateMixin, BaseCommand):
     def __init__(
         self,
         model_id: int,
         data: dict[str, Any],
         override_columns: Optional[bool] = False,
+        *,
+        preserve_existing_metrics: bool = False,
+        preserve_existing_columns: bool = False,
+        delete_metric_ids: set[int] | None = None,
     ):
         self._model_id = model_id
         self._properties = data.copy()
         self._model: Optional[SqlaTable] = None
         self.override_columns = override_columns
+        self._delete_metric_ids = delete_metric_ids
+        self._preserve_existing_metrics = preserve_existing_metrics
+        # Whether the request moves the dataset to another database, catalog or
+        # schema. Set by `_validate_dataset_source` from the request as sent,
+        # before catalog normalization writes derived values into it.
+        self._location_changed: bool | None = None
+        self._preserve_existing_columns = preserve_existing_columns
         self._properties["override_columns"] = override_columns
 
     @transaction(
@@ -94,7 +143,12 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model
-        return DatasetDAO.update(self._model, attributes=self._properties)
+        return DatasetDAO.update(
+            self._model,
+            attributes=self._properties,
+            preserve_existing_metrics=self._preserve_existing_metrics,
+            delete_metric_ids=self._delete_metric_ids,
+        )
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
@@ -110,14 +164,68 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         except SupersetSecurityException as ex:
             raise DatasetForbiddenError() from ex
 
+        raise_if_managed_externally(self._model, DatasetForbiddenError)
+
+        if self._preserve_existing_columns and "columns" in self._properties:
+            self._properties["columns"] = self._with_existing_columns(
+                self._properties["columns"]
+            )
+
         # Validate/Populate editors
         compute_subjects(self._model, self._properties, exceptions)
 
         self._validate_dataset_source(exceptions)
         self._validate_semantics(exceptions)
+        self._validate_default_time_filter(exceptions)
+        if (
+            self._delete_metric_ids is not None
+            and not DatasetDAO.validate_metrics_exist(
+                self._model_id, list(self._delete_metric_ids)
+            )
+        ):
+            exceptions.append(DatasetMetricsNotFoundValidationError())
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+
+    def _with_existing_columns(
+        self, columns: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """
+        Complete an additive ``columns`` payload with the stored columns it omits.
+
+        A ``columns`` payload replaces the dataset's column list, so a caller
+        that only means to add or edit one column would otherwise have to echo
+        every other column back, and a column another writer added or renamed
+        after the caller read the dataset would be dropped or reverted. Filling
+        the gaps from the model loaded by this command keeps those changes, and
+        hands every downstream check (duplicates, partition mapping, folders)
+        the complete list it expects.
+
+        Payload entries that carry an ``id`` but no ``column_name`` take the
+        stored name, since validation keys on it.
+        """
+        model = cast(SqlaTable, self._model)
+        names_by_id = {column.id: column.column_name for column in model.columns}
+        completed: list[dict[str, Any]] = []
+        for column in columns:
+            if "id" in column and "column_name" not in column:
+                column = {**column, "column_name": names_by_id.get(column["id"])}
+            completed.append(column)
+        payload_ids = {column["id"] for column in columns if "id" in column}
+        for existing in model.columns:
+            if existing.id in payload_ids:
+                continue
+            stub: dict[str, Any] = {
+                "id": existing.id,
+                "column_name": existing.column_name,
+            }
+            # The partition mapping check reads the mapped column's transform
+            # from the payload, so carry the stored one rather than hide it.
+            if existing.partition_value_transform is not None:
+                stub["partition_value_transform"] = existing.partition_value_transform
+            completed.append(stub)
+        return completed
 
     def _validate_dataset_source(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model
@@ -128,11 +236,18 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         database_changed = new_db_connection is not None
 
         # Detect a caller-supplied change to the source binding, inspected
-        # before the catalog normalization below injects derived values.
-        source_changed = database_changed or any(
-            field in self._properties
-            and self._properties[field] != getattr(self._model, field)
-            for field in ("catalog", "schema", "table_name")
+        # before the catalog normalization below injects derived values. The
+        # connection, catalog and schema decide where a virtual dataset's SQL
+        # resolves its tables; ``table_name`` only names the table a physical
+        # dataset reads (for a virtual one it is a label). An empty catalog or
+        # schema means "none", as in ``/datasource/save/``: the editor can send
+        # ``None`` back for a stored ``""``, which is not a move.
+        location_changed = self._location_changed = self._moves_location(
+            database_changed
+        )
+        source_changed = location_changed or (
+            "table_name" in self._properties
+            and self._properties["table_name"] != self._model.table_name
         )
 
         catalog, schema, table = self._resolve_catalog_schema_table(db, exceptions)
@@ -149,6 +264,13 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             table,
             self._model_id,
         ):
+            # Same hidden-twin guidance as the create path: when the blocking
+            # row is a SOFT-DELETED dataset, raise the targeted 422 naming
+            # the twin's uuid and the restore pointer instead of the opaque
+            # "already exists" (the twin is invisible in the caller's list).
+            soft_twin: SqlaTable | None
+            if soft_twin := DatasetDAO.find_soft_deleted_logical_duplicate(db, table):
+                raise DatasetSoftDeletedTwinExistsError(str(soft_twin.uuid))
             exceptions.append(DatasetExistsValidationError(table))
 
         # Repointing a physical dataset (or converting a virtual dataset to a
@@ -164,7 +286,16 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         ):
             self._validate_table_access(db, table, exceptions)
 
-        self._validate_sql_access(db, catalog, schema, exceptions)
+        self._validate_sql_access(db, catalog, schema, location_changed, exceptions)
+
+    def _moves_location(self, database_changed: bool) -> bool:
+        """Whether the request moves the dataset to another database or location."""
+        model = cast(SqlaTable, self._model)
+        return database_changed or any(
+            field in self._properties
+            and (self._properties[field] or None) != (getattr(model, field) or None)
+            for field in ("catalog", "schema")
+        )
 
     def _get_new_database_connection(
         self, database_id: int | None, exceptions: list[ValidationError]
@@ -223,7 +354,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         exceptions: list[ValidationError],
     ) -> None:
         try:
-            security_manager.raise_for_access(database=new_db_connection, table=table)
+            security_manager.raise_for_access(
+                database=new_db_connection, table=table, allow_editorship=False
+            )
         except SupersetSecurityException as ex:
             exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
         else:
@@ -233,39 +366,76 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         self, db: Database, table: Table, exceptions: list[ValidationError]
     ) -> None:
         try:
-            security_manager.raise_for_access(database=db, table=table)
+            security_manager.raise_for_access(
+                database=db, table=table, allow_editorship=False
+            )
         except SupersetSecurityException as ex:
             exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
 
-    def _validate_sql_access(
+    def _validate_sql_access(  # pylint: disable=too-many-arguments
         self,
         db: Database,
         catalog: str | None,
         schema: str | None,
+        location_changed: bool,
         exceptions: list[ValidationError],
     ) -> None:
-        """Validate SQL query access if SQL is being updated."""
+        """Validate access to the tables a virtual dataset's SQL will read.
+
+        A virtual dataset's executed tables depend on its SQL text, its
+        template params, and the connection, catalog and schema that
+        unqualified names resolve against, so a change to any of them
+        re-authorizes the SQL -- a params-only edit can repoint a templated
+        ``FROM`` and a schema-only edit can repoint ``SELECT * FROM t``. The
+        check uses the effective (post-update) values so it matches execution.
+        """
         # we know we have a valid model
         self._model = cast(SqlaTable, self._model)
 
-        sql = self._properties.get("sql")
-        if sql and sql != self._model.sql:
-            try:
-                security_manager.raise_for_access(
-                    database=db,
-                    sql=sql,
-                    catalog=catalog,
-                    schema=schema,
+        effective_sql = self._properties.get("sql", self._model.sql)
+        if not effective_sql:
+            return  # physical dataset; the table binding is gated elsewhere
+
+        sql_changed = "sql" in self._properties and (
+            self._properties["sql"] != self._model.sql
+        )
+        params_changed = "template_params" in self._properties and (
+            _template_params_differ(
+                self._properties["template_params"], self._model.template_params
+            )
+        )
+        if not (sql_changed or params_changed or location_changed):
+            return
+
+        try:
+            template_params = parse_template_params(
+                self._properties.get("template_params", self._model.template_params)
+            )
+        except ValueError:
+            # Fail closed: params execution would read differently can't be
+            # authorized.
+            exceptions.append(TemplateParamsInvalidValidationError())
+            return
+        try:
+            security_manager.raise_for_access(
+                database=db,
+                sql=effective_sql,
+                catalog=catalog,
+                schema=schema,
+                template_params=template_params_for_access_check(template_params),
+                allow_editorship=False,
+            )
+        except SupersetSecurityException as ex:
+            exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
+        except SupersetParseError as ex:
+            exceptions.append(
+                ValidationError(
+                    f"Invalid SQL: {ex.error.message}",
+                    field_name="sql",
                 )
-            except SupersetSecurityException as ex:
-                exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
-            except SupersetParseError as ex:
-                exceptions.append(
-                    ValidationError(
-                        f"Invalid SQL: {ex.error.message}",
-                        field_name="sql",
-                    )
-                )
+            )
+        except TEMPLATE_RENDER_ERRORS as ex:
+            exceptions.append(DatasetSqlRenderValidationError(ex))
 
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model
@@ -280,6 +450,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         if predicate := self._properties.get("fetch_values_predicate"):
             self._validate_fetch_values_predicate(predicate, exceptions)
+
+        self._validate_partition_mapping(exceptions)
 
         if folders := self._properties.get("folders"):
             valid_uuids: set[UUID] = set()
@@ -389,6 +561,350 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                     )
                 )
 
+    def _validate_partition_mapping(self, exceptions: list[ValidationError]) -> None:
+        """
+        Validate the dataset's partition filter mapping.
+
+        Only the blocking (Tier 1) issues become validation errors. Tier 2
+        issues -- an unparseable transform, a transform missing `:value` --
+        deliberately let the save through and leave the mapping inactive, per
+        the PRD, so a half-written transform doesn't cost the owner the rest of
+        their edits. They are surfaced by the editor, not by rejecting the PUT.
+
+        The transform is authored by a dataset owner, the same principal and
+        trust level as a calculated-column expression, so it also goes through
+        `validate_stored_expression` -- the parser gate that already governs
+        stored expressions. That gate only applies to a transform that parses:
+        it rejects an unparseable expression outright, which would turn a Tier-2
+        issue into a blocking one and undo the paragraph above. Skipping it
+        there costs nothing -- an unparseable transform is never emitted into a
+        query -- and it is not a hole for templating, because Jinja in a
+        transform is already a Tier-1 blocking issue of its own.
+
+        Not gated on the feature flag. Reading a mapping is, but storing one is
+        not: with this check skipped while the flag was off, a PUT could store a
+        reference to a column the dataset does not have, or a transform no
+        flag-on save would accept, and nothing complained until the flag went on.
+
+        The engine gate (`supports_partition_filter_mapping`) does narrow it,
+        but only for the column references. On an engine without the
+        capability the editor hides every mapping control and the query path
+        ignores the mapping, so a stored mapping whose partition column a sync
+        removed would otherwise reject every later save with nothing the owner
+        can edit to clear it. The transform is still held to the safety checks
+        and the stored-expression gate: the engine is a property of the
+        database connection, which can change under the dataset without a
+        dataset save, and a transform let through here would then be live
+        without ever having been vetted.
+
+        And only what *this request* gets wrong is refused. A problem the stored
+        mapping already has -- written before this check, or by a path that
+        never ran it -- is not the request's doing, and refusing the request
+        over it made every later save fail, including a description-only one
+        that says nothing about the mapping and gives the owner no field to fix.
+        That is also what keeps the ungated check harmless on a deployment that
+        never turns the flag on: an editor that echoes the stored mapping back
+        unchanged never trips it.
+        """
+        self._model = cast(SqlaTable, self._model)
+
+        # Before anything below reads the names: a rename the mapping has not
+        # followed reads as a reference to a column that is gone.
+        self._properties = follow_partition_column_renames(
+            self._model, self._properties
+        )
+
+        columns = self._properties.get("columns")
+        column_names = (
+            {column["column_name"] for column in columns}
+            if columns is not None
+            else {column.column_name for column in self._model.columns}
+        )
+
+        partition_column = self._properties.get(
+            "partition_column", self._model.partition_column
+        )
+        partition_mapped_column = self._properties.get(
+            "partition_mapped_column", self._model.partition_mapped_column
+        )
+        main_dttm_col = self._properties.get("main_dttm_col", self._model.main_dttm_col)
+        if not partition_column:
+            return
+
+        # A column payload drops every column it omits, and `update_columns`
+        # then runs `DatasetDAO.clear_dangling_partition_mapping` to drop a
+        # mapping whose columns went with them -- but that happens later, during
+        # `run()`. Validate the state that cleanup leaves behind, or a metadata
+        # sync that legitimately removes the mapped column is rejected before
+        # the cleanup meant to handle it ever runs, which is exactly the
+        # orphaned case the cleanup exists for.
+        #
+        # Only a *stored* reference is forgiven. Asking in this very request to
+        # map onto a column the same request does not define is a mistake worth
+        # reporting, not something to quietly clean up.
+        if columns is not None:
+            if (
+                "partition_column" not in self._properties
+                and partition_column not in column_names
+            ):
+                return
+            if (
+                "partition_mapped_column" not in self._properties
+                and partition_mapped_column
+                and partition_mapped_column not in column_names
+            ):
+                partition_mapped_column = None
+
+        database = self._properties.get("database") or self._model.database
+        catalog = self._properties.get("catalog", self._model.catalog)
+        schema = self._properties.get("schema", self._model.schema)
+
+        effective_mapped_column = partition_mapped_column or main_dttm_col
+        transform = self._effective_column_attribute(
+            columns, effective_mapped_column, "partition_value_transform"
+        )
+
+        unchanged_fields = self._unchanged_mapping_fields(
+            self._mapping_inputs(
+                columns,
+                partition_column,
+                partition_mapped_column,
+                effective_mapped_column,
+                transform,
+                database.backend,
+            )
+        )
+        issues = (
+            validate_partition_mapping(
+                column_names=column_names,
+                partition_column=partition_column,
+                partition_mapped_column=partition_mapped_column,
+                main_dttm_col=main_dttm_col,
+                transform=transform,
+                engine=database.backend,
+                partition_expression=self._effective_column_attribute(
+                    columns, partition_column, "expression"
+                ),
+            )
+            if database.db_engine_spec.supports_partition_filter_mapping
+            else validate_transform(transform, database.backend)
+        )
+        for issue in issues:
+            if issue.blocking and issue.field not in unchanged_fields:
+                exceptions.append(
+                    ValidationError(str(issue.message), field_name=issue.field)
+                )
+
+        # Everything except a transform that is not SQL yet. A half-typed
+        # transform is a Tier-2 issue above -- the mapping saves and stays
+        # inactive -- and this gate fails closed on anything that does not
+        # parse, so asking it would refuse the save mid-keystroke. Narrower
+        # than "parses as a single expression": a set-operation or a
+        # multi-statement transform fails that too, and has to reach this gate.
+        if (
+            transform
+            and not self._is_stored_transform(
+                transform, columns, effective_mapped_column, database
+            )
+            and not is_unfinished(transform, database.backend)
+        ):
+            # `stored_expression_error` rather than `validate_stored_expression`
+            # alone, which it already includes: it is the gate preview, import
+            # and the legacy save path all use, and running a narrower one here
+            # left a normal PUT the only door into this field that skipped the
+            # function denylist. A transform stored through that door is spliced
+            # into the probe as SQL and run by the engine, so it has to clear
+            # the same bar everywhere.
+            if reason := stored_expression_error(database, catalog, schema, transform):
+                exceptions.append(
+                    ValidationError(reason, field_name="partition_value_transform")
+                )
+
+    def _mapping_inputs(  # pylint: disable=too-many-arguments
+        self,
+        columns: list[dict[str, Any]] | None,
+        partition_column: str | None,
+        partition_mapped_column: str | None,
+        transform_column: str | None,
+        transform: str | None,
+        engine: str,
+    ) -> dict[str, tuple[Any, ...]]:
+        """
+        What each mapping field's blocking issues are about, keyed by field.
+
+        A column is identified by id rather than by name, so a column renamed in
+        place is still the same column; one with no id (new in this request) or
+        not on the dataset at all is identified by its name. `columns` is the
+        request's column payload, or `None` to read the stored columns.
+
+        Each key holds everything its field's checks read: the partition
+        column's expression (a templated one is refused), and the column the
+        transform sits on as well as its text, so the same text moved to another
+        column is not mistaken for the stored transform.
+        """
+        model = cast(SqlaTable, self._model)
+        stored_expressions = {column.id: column.expression for column in model.columns}
+        if columns is None:
+            ids_by_name = {column.column_name: column.id for column in model.columns}
+            expressions = {
+                column.column_name: column.expression for column in model.columns
+            }
+        else:
+            named = [column for column in columns if column.get("column_name")]
+            ids_by_name = {column["column_name"]: column.get("id") for column in named}
+            # A column the payload names by id but sends without an expression
+            # keeps the stored one.
+            expressions = {
+                column["column_name"]: column["expression"]
+                if "expression" in column
+                else stored_expressions.get(column.get("id"))
+                for column in named
+            }
+
+        def identity(name: str | None) -> Any:
+            if not name:
+                return None
+            column_id = ids_by_name.get(name)
+            return column_id if column_id is not None else ("name", name)
+
+        return {
+            "partition_column": (
+                identity(partition_column),
+                identity(partition_mapped_column),
+                expressions.get(partition_column) if partition_column else None,
+            ),
+            "partition_mapped_column": (identity(partition_mapped_column),),
+            "partition_value_transform": (
+                identity(transform_column),
+                transform,
+                engine,
+            ),
+        }
+
+    def _unchanged_mapping_fields(
+        self, requested: dict[str, tuple[Any, ...]]
+    ) -> set[str]:
+        """
+        The mapping fields whose blocking issues `_validate_partition_mapping`
+        forgives: those whose inputs the request leaves as stored.
+
+        Such an issue was not introduced by the request -- the stored mapping
+        has it too -- so refusing the request over it would only make the
+        dataset unsaveable. Comparing the inputs rather than the rendered
+        message keeps a followed rename from reading as a new problem, and keeps
+        a different invalid input that happens to render the same message from
+        reading as the stored one.
+        """
+        model = cast(SqlaTable, self._model)
+        if not model.partition_column:
+            return set()
+        stored_transform_column = model.partition_mapped_column or model.main_dttm_col
+        stored = self._mapping_inputs(
+            None,
+            model.partition_column,
+            model.partition_mapped_column,
+            stored_transform_column,
+            self._effective_column_attribute(
+                None, stored_transform_column, "partition_value_transform"
+            ),
+            model.database.backend,
+        )
+        return {field for field, inputs in requested.items() if stored[field] == inputs}
+
+    def _is_stored_transform(
+        self,
+        transform: str,
+        columns: list[dict[str, Any]] | None,
+        mapped_column: str | None,
+        database: Database,
+    ) -> bool:
+        """
+        Whether `transform` is the stored one, on the same column, against the
+        same source.
+
+        The expression gate depends on where the transform runs as well as on
+        its text, so moving the dataset re-asks it even for an unchanged
+        transform. So does moving the mapping: the same text parked on a
+        different column is a transform this request introduces. The column is
+        matched by id, so a rename the mapping followed is still the same one.
+
+        Whether the source moved is read from the request as sent (see
+        `_moves_location`): by now catalog normalization may have written the
+        database's default catalog into it, which is not a move.
+        """
+        model = cast(SqlaTable, self._model)
+        stored_name = model.partition_mapped_column or model.main_dttm_col
+        stored_ids = {
+            column.id for column in model.columns if column.column_name == stored_name
+        }
+        if columns is None:
+            requested_ids = {
+                column.id
+                for column in model.columns
+                if column.column_name == mapped_column
+            }
+        else:
+            requested_ids = {
+                column["id"]
+                for column in columns
+                if column.get("column_name") == mapped_column and "id" in column
+            }
+        return (
+            bool(stored_ids)
+            and requested_ids == stored_ids
+            and transform
+            == self._effective_column_attribute(
+                None, stored_name, "partition_value_transform"
+            )
+            and not (
+                self._location_changed
+                if self._location_changed is not None
+                else self._moves_location(database.id != model.database_id)
+            )
+        )
+
+    def _effective_column_attribute(
+        self,
+        columns: list[dict[str, Any]] | None,
+        column_name: str | None,
+        attribute: str,
+    ) -> str | None:
+        """
+        One attribute of a named column, as this request will leave it.
+
+        Reads from the payload when the request carries columns, and from the
+        persisted model otherwise -- a PUT that changes only `partition_column`
+        still has to be validated against the transform already stored, and
+        against the expression of the column it now names.
+
+        An entry that omits the attribute keeps whatever the row it writes to
+        already holds: `DatasetDAO.update_columns` only sets the keys it is given.
+        Which row that is depends on the write. `_upsert_columns` goes by `id`
+        and treats an entry without one as new; `_override_columns` goes by
+        `column_name` and ignores the `id`. An explicit `None` is a clear.
+        """
+        if not column_name:
+            return None
+        model = cast(SqlaTable, self._model)
+        stored_key, stored_value = "column_name", column_name
+        if columns is not None:
+            entry = next(
+                (col for col in columns if col.get("column_name") == column_name),
+                None,
+            )
+            if entry is None:
+                return None
+            if attribute in entry:
+                return entry[attribute]
+            if not self.override_columns:
+                if "id" not in entry:
+                    return None
+                stored_key, stored_value = "id", entry["id"]
+        for existing in model.columns:
+            if getattr(existing, stored_key) == stored_value:
+                return getattr(existing, attribute)
+        return None
+
     def _validate_fetch_values_predicate(
         self,
         predicate: str,
@@ -417,6 +933,21 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 )
             )
 
+    def _validate_default_time_filter(self, exceptions: list[ValidationError]) -> None:
+        """
+        Validate a new or changed ``extra.default_time_filter``. An unchanged value
+        is not checked again, so it never blocks an unrelated edit.
+        """
+        if "extra" not in self._properties:
+            return
+        model = cast(SqlaTable, self._model)
+        time_range = get_default_time_filter(self._properties["extra"])
+        if time_range and time_range != get_default_time_filter(model.extra):
+            try:
+                validate_default_time_filter(time_range)
+            except ValidationError as ex:
+                exceptions.append(ex)
+
     @staticmethod
     def _get_duplicates(data: list[dict[str, Any]], key: str) -> list[str]:
         duplicates = [
@@ -441,11 +972,13 @@ def validate_folders(  # noqa: C901
     if not is_feature_enabled("DATASET_FOLDERS"):
         raise ValidationError("Dataset folders are not enabled")
 
-    queue: list[tuple[FolderSchema, list[UUID]]] = [(folder, []) for folder in folders]
-    seen_uuids = set()
-    seen_fqns = set()  # fully qualified folder names
+    queue: deque[tuple[FolderSchema, tuple[UUID, ...]]] = deque(
+        (folder, ()) for folder in folders
+    )
+    seen_uuids: set[UUID] = set()
+    seen_fqns: set[tuple[UUID | str, ...]] = set()  # fully qualified folder names
     while queue:
-        obj, path = queue.pop(0)
+        obj, path = queue.popleft()
         uuid, name = obj["uuid"], obj.get("name")
 
         if uuid in path:
@@ -457,8 +990,8 @@ def validate_folders(  # noqa: C901
 
         # folders can have duplicate name as long as they're not siblings
         if name:
-            fqn = tuple(path + [name])
-            if name and fqn in seen_fqns:
+            fqn = (*path, name)
+            if fqn in seen_fqns:
                 raise ValidationError(f"Duplicate folder name: {name}")
             seen_fqns.add(fqn)
 
@@ -479,5 +1012,5 @@ def validate_folders(  # noqa: C901
 
         # traverse children
         if children := obj.get("children"):
-            path.append(uuid)
-            queue.extend((folder, path) for folder in children)
+            child_path = (*path, uuid)
+            queue.extend((folder, child_path) for folder in children)

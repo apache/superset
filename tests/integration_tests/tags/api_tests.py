@@ -124,15 +124,19 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
                 db.session.delete(tag)
                 db.session.commit()
 
-    def test_get_tag(self):
+    def test_get_tag(self) -> None:
         """
         Query API: Test get query
         """
-        with freeze_time(datetime.now()):
-            tag = self.insert_tag(
+        with freeze_time("2024-01-01 12:00:00"):
+            tag: Tag = Tag(
                 name="test get tag",
-                tag_type="custom",
+                type=TagType.custom,
             )
+            # Defaults capture real datetime.now at import, beyond freezegun's patch.
+            tag.created_on = tag.changed_on = datetime.now()
+            db.session.add(tag)
+            db.session.commit()
             self.login(ADMIN_USERNAME)
             uri = f"api/v1/tag/{tag.id}"
             rv = self.client.get(uri)
@@ -316,7 +320,15 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
     @pytest.mark.usefixtures("create_tags")
     def test_delete_tagged_objects(self):
         self.login(ADMIN_USERNAME)
-        dashboard_id = 1
+        # Use a dashboard that exists: removing a tag from an object that cannot
+        # be found (missing or archived) is refused, since there is nothing to
+        # authorize against.
+        dashboard_id: int = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.dashboard_title == "World Bank's Data")
+            .one()
+            .id
+        )
         dashboard_type = ObjectType.dashboard
         tag_names = ["example_tag_1", "example_tag_2"]
         tags = db.session.query(Tag).filter(Tag.name.in_(tag_names))

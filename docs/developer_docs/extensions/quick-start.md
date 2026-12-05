@@ -291,6 +291,13 @@ module.exports = (env, argv) => {
             singleton: true,
             import: false, // Resolved to a per-extension instance by the loader
           },
+          '@apache-superset/core/components': {
+            // A subpath needs a key of its own; the entry above does not
+            // cover it, and without this the components are bundled into
+            // the extension and lose the host's theme.
+            singleton: true,
+            import: false,
+          },
         },
       }),
     ],
@@ -513,4 +520,4 @@ Now that you have a working extension, explore:
 - **[Deployment](./deployment.md)** - Packaging and deploying your extension
 - **[Security](./security.md)** - Security best practices for extensions
 
-For a complete real-world example, examine the query insights extension in the Superset codebase.
+No complete real-world extension is bundled in this repository yet. For working examples, browse the [community extension registry](./registry.md). The scaffold built in this guide mirrors the templates shipped in [`superset-extensions-cli/src/superset_extensions_cli/templates`](https://github.com/apache/superset/tree/master/superset-extensions-cli/src/superset_extensions_cli/templates), the closest in-repo reference for the expected project layout.

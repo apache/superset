@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { QueryMode, TimeGranularity, VizType } from '@superset-ui/core';
+import {
+  AdhocColumn,
+  QueryMode,
+  TimeGranularity,
+  VizType,
+} from '@superset-ui/core';
 import buildQueryCached, {
   buildQuery as buildQueryUncached,
 } from '../src/buildQuery';
@@ -26,6 +31,213 @@ const basicFormData: TableChartFormData = {
   viz_type: VizType.Table,
   datasource: '11__table',
 };
+
+test('omits dormant grain only for known non-temporal selected columns', () => {
+  const query = buildQueryUncached({
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['orders'],
+    groupby: ['country'],
+    temporal_columns_lookup: { country: false },
+    time_grain_sqla: TimeGranularity.DAY,
+  }).queries[0];
+  expect(query.columns).toEqual(['country']);
+  expect(query.extras).not.toHaveProperty('time_grain_sqla');
+});
+
+test.each<Partial<TableChartFormData>>([
+  { groupby: ['unknown'], temporal_columns_lookup: {} },
+  { groupby: ['unknown'] },
+  {
+    groupby: ['country', 'unknown'],
+    temporal_columns_lookup: { country: false },
+  },
+  {
+    groupby: [
+      { expressionType: 'SQL', sqlExpression: 'year(ds)', label: 'year' },
+    ],
+  },
+  { granularity_sqla: 'metric_time' },
+  {
+    groupby: ['metric_time', 'other_time'],
+    temporal_columns_lookup: { metric_time: true, other_time: true },
+  },
+  {
+    extra_form_data: { interactive_groupby: ['metric_time'] },
+    temporal_columns_lookup: { metric_time: true },
+  },
+  { datasource: '11__table' },
+  { query_mode: QueryMode.Raw },
+])(
+  'preserves grain for active, ambiguous or out-of-scope input %j',
+  overrides => {
+    const query = buildQueryUncached({
+      ...basicFormData,
+      datasource: '2__semantic_view',
+      metrics: ['orders'],
+      groupby: [],
+      time_grain_sqla: TimeGranularity.DAY,
+      ...overrides,
+    }).queries[0];
+    expect(query.extras?.time_grain_sqla).toBe(TimeGranularity.DAY);
+  },
+);
+
+test.each([
+  undefined,
+  null,
+  '',
+  'invalid',
+  'P2D',
+  'date',
+  'P1W/1970-01-04T00:00:00Z',
+])('does not normalize unrecognized or absent grain %s', grain => {
+  const form = {
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['orders'],
+    groupby: [],
+    time_grain_sqla: grain,
+  } as unknown as TableChartFormData;
+  expect(buildQueryUncached(form).queries[0].extras?.time_grain_sqla).toBe(
+    grain,
+  );
+});
+
+test.each([TimeGranularity.DAY, TimeGranularity.MONTH, TimeGranularity.HOUR])(
+  'omits dormant semantic grain %s without changing the saved form',
+  grain => {
+    const form: TableChartFormData = {
+      ...basicFormData,
+      datasource: '2__semantic_view',
+      metrics: ['count_lifetime_orders'],
+      groupby: [],
+      time_grain_sqla: grain,
+      time_range: '2026-01-01 : 2026-02-01',
+      row_limit: 123,
+    };
+    const original = structuredClone(form);
+    Object.freeze(form.groupby);
+    Object.freeze(form.metrics);
+    Object.freeze(form);
+    const result = buildQueryUncached(form);
+
+    expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
+    expect(result.queries[0]).toMatchObject({
+      columns: [],
+      metrics: ['count_lifetime_orders'],
+      time_range: form.time_range,
+      row_limit: 123,
+    });
+    expect(form).toEqual(original);
+    expect(result.form_data).toEqual(original);
+  },
+);
+
+test('normalizes final dormant override in all semantic derived queries', () => {
+  const form: TableChartFormData = {
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    groupby: [],
+    metrics: ['orders'],
+    percent_metrics: ['orders'],
+    percent_metric_calculation: 'all_records',
+    show_totals: true,
+    server_pagination: true,
+    server_page_length: 10,
+    row_limit: 50,
+    time_grain_sqla: TimeGranularity.DAY,
+    extra_form_data: Object.freeze({ time_grain_sqla: TimeGranularity.MONTH }),
+  };
+  const original = structuredClone(form);
+  Object.freeze(form);
+  const { queries } = buildQueryUncached(form);
+
+  expect(queries).toHaveLength(4);
+  queries.forEach(query => {
+    expect(query.extras).not.toHaveProperty('time_grain_sqla');
+  });
+  expect(queries[1].is_rowcount).toBe(true);
+  expect(form).toEqual(original);
+});
+
+test('normalizes totals independently of the active semantic main axis', () => {
+  const { queries } = buildQueryUncached({
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['orders'],
+    groupby: ['metric_time'],
+    temporal_columns_lookup: { metric_time: true },
+    time_grain_sqla: TimeGranularity.MONTH,
+    show_totals: true,
+  });
+
+  expect(queries[0].extras?.time_grain_sqla).toBe(TimeGranularity.MONTH);
+  expect(queries[1].columns).toEqual([]);
+  expect(queries[1].extras).not.toHaveProperty('time_grain_sqla');
+});
+
+test('keeps the selected semantic grain through axis removal and re-addition', () => {
+  const form: TableChartFormData = {
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['orders'],
+    groupby: ['metric_time'],
+    temporal_columns_lookup: { metric_time: true },
+    time_grain_sqla: TimeGranularity.MONTH,
+  };
+  expect(buildQueryUncached(form).queries[0].extras?.time_grain_sqla).toBe(
+    TimeGranularity.MONTH,
+  );
+  expect(
+    buildQueryUncached({ ...form, groupby: [] }).queries[0].extras,
+  ).not.toHaveProperty('time_grain_sqla');
+  expect(buildQueryUncached(form).queries[0].extras?.time_grain_sqla).toBe(
+    TimeGranularity.MONTH,
+  );
+  expect(form.time_grain_sqla).toBe(TimeGranularity.MONTH);
+});
+
+test.each([
+  ['json', 2],
+  ['csv', 1],
+  ['xlsx', 1],
+])(
+  'show_totals with result_format %s builds %i query(ies), so a download is one file',
+  (resultFormat, expectedQueries) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      groupby: ['col1'],
+      metrics: ['aaa'],
+      query_mode: QueryMode.Aggregate,
+      show_totals: true,
+      result_format: resultFormat,
+    } as TableChartFormData);
+
+    expect(queries).toHaveLength(expectedQueries);
+  },
+);
+
+test.each([
+  ['json', 2],
+  ['csv', 2],
+  ['xlsx', 2],
+])(
+  'percent_metric_calculation all_records with result_format %s builds %i queries, keeping the percent denominator for a download',
+  (resultFormat, expectedQueries) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      groupby: ['col1'],
+      metrics: ['aaa'],
+      percent_metrics: ['aaa'],
+      percent_metric_calculation: 'all_records',
+      query_mode: QueryMode.Aggregate,
+      result_format: resultFormat,
+    } as TableChartFormData);
+
+    expect(queries).toHaveLength(expectedQueries);
+  },
+);
 
 const extraQueryFormData: TableChartFormData = {
   ...basicFormData,
@@ -49,6 +261,322 @@ const extraQueryFormData: TableChartFormData = {
     } as any,
   ],
 };
+test.each([TimeGranularity.DAY, TimeGranularity.MONTH])(
+  'preserves semantic temporal references with grain %s',
+  grain => {
+    const query = buildQueryUncached({
+      ...basicFormData,
+      datasource: '2__semantic_view',
+      metrics: ['average_order_value'],
+      groupby: ['metric_time'],
+      time_grain_sqla: grain,
+      temporal_columns_lookup: { metric_time: true },
+    }).queries[0];
+
+    expect(query.columns).toEqual([
+      {
+        timeGrain: grain,
+        columnType: 'BASE_AXIS',
+        sqlExpression: 'metric_time',
+        label: 'metric_time',
+        expressionType: 'SQL',
+        isColumnReference: true,
+      },
+    ]);
+    expect(query.metrics).toEqual(['average_order_value']);
+  },
+);
+
+test('preserves semantic reference when a filter overrides the chart grain', () => {
+  const query = buildQueryUncached({
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    groupby: ['metric_time'],
+    time_grain_sqla: TimeGranularity.DAY,
+    extra_form_data: { time_grain_sqla: TimeGranularity.MONTH },
+    temporal_columns_lookup: { metric_time: true },
+  }).queries[0];
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: TimeGranularity.MONTH,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'metric_time',
+      label: 'metric_time',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+  ]);
+});
+
+test('applies grain to every temporal dimension and keeps the first axis first', () => {
+  const grain = TimeGranularity.MONTH;
+  const customColumn: AdhocColumn = {
+    expressionType: 'SQL',
+    sqlExpression: 'year(created_at)',
+    label: 'created_year',
+  };
+  const query = buildQueryUncached({
+    ...basicFormData,
+    groupby: ['category', customColumn, 'EndDate', 'StartDate'],
+    metrics: ['count'],
+    time_grain_sqla: grain,
+    temporal_columns_lookup: { EndDate: true, StartDate: true },
+  }).queries[0];
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: grain,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'EndDate',
+      label: 'EndDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+    'category',
+    customColumn,
+    {
+      timeGrain: grain,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'StartDate',
+      label: 'StartDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+  ]);
+});
+
+test('applies dashboard grain override to every temporal dimension', () => {
+  const query = buildQueryUncached({
+    ...basicFormData,
+    groupby: ['StartDate', 'EndDate'],
+    metrics: ['count'],
+    time_grain_sqla: TimeGranularity.DAY,
+    extra_form_data: { time_grain_sqla: TimeGranularity.MONTH },
+    temporal_columns_lookup: { StartDate: true, EndDate: true },
+  }).queries[0];
+
+  expect(query.columns).toEqual([
+    {
+      timeGrain: TimeGranularity.MONTH,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'StartDate',
+      label: 'StartDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+    {
+      timeGrain: TimeGranularity.MONTH,
+      columnType: 'BASE_AXIS',
+      sqlExpression: 'EndDate',
+      label: 'EndDate',
+      expressionType: 'SQL',
+      isColumnReference: true,
+    },
+  ]);
+});
+
+test.each(['2__semantic_view', '11__table'])(
+  'retains raw temporal columns without a grain for %s',
+  datasource => {
+    const query = buildQueryUncached({
+      ...basicFormData,
+      datasource,
+      groupby: ['metric_time'],
+      temporal_columns_lookup: { metric_time: true },
+    }).queries[0];
+
+    expect(query.columns).toEqual(['metric_time']);
+  },
+);
+
+test('semantic raw table drops ordering for a column no longer selected', () => {
+  const query = buildQueryUncached({
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at', 'song_name'],
+    order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+  }).queries[0];
+
+  expect(query.columns).toEqual(['played_at', 'song_name']);
+  expect(query.orderby).toEqual([['played_at', false]]);
+});
+
+test.each([
+  { percentMetrics: [], label: 'groupby only' },
+  { percentMetrics: ['count'], label: 'percent metric only' },
+])(
+  'semantic aggregate clears raw ordering with $label',
+  ({ percentMetrics }) => {
+    const query = buildQueryUncached({
+      ...basicFormData,
+      datasource: '2__semantic_view',
+      query_mode: QueryMode.Aggregate,
+      groupby: ['song_name'],
+      metrics: [],
+      percent_metrics: percentMetrics,
+      all_columns: ['played_at'],
+      order_by_cols: ['["played_at",false]'],
+    }).queries[0];
+
+    expect(query.columns).toEqual(['song_name']);
+    expect(query.orderby).toEqual([]);
+  },
+);
+
+test.each([
+  { key: 'song_name', metrics: [], label: 'groupby column' },
+  { key: 'count', metrics: ['count'], label: 'metric' },
+])(
+  'semantic aggregate retains valid paginated $label ordering',
+  ({ key, metrics }) => {
+    const query = buildQueryUncached(
+      {
+        ...basicFormData,
+        datasource: '2__semantic_view',
+        query_mode: QueryMode.Aggregate,
+        groupby: ['song_name'],
+        metrics,
+        server_pagination: true,
+      },
+      { ownState: { sortBy: [{ key, desc: true }] } },
+    ).queries[0];
+
+    expect(query.orderby).toEqual([[key, false]]);
+  },
+);
+
+test('semantic aggregate retains a paginated temporal column sort', () => {
+  const query = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '2__semantic_view',
+      query_mode: QueryMode.Aggregate,
+      groupby: ['metric_time'],
+      metrics: [],
+      time_grain_sqla: TimeGranularity.MONTH,
+      temporal_columns_lookup: { metric_time: true },
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key: 'metric_time', desc: true }] } },
+  ).queries[0];
+
+  expect(query.orderby).toEqual([['metric_time', false]]);
+});
+
+test('semantic aggregate retains an explicit sort-by metric outside selected metrics', () => {
+  const query = buildQueryUncached({
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    query_mode: QueryMode.Aggregate,
+    groupby: ['song_name'],
+    metrics: ['sum'],
+    timeseries_limit_metric: 'count',
+  }).queries[0];
+
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
+test.each([
+  { percentMetrics: [], label: 'groupby only' },
+  { percentMetrics: ['count'], label: 'percent metric only' },
+])(
+  'semantic aggregate rejects stale paginated raw ordering with $label',
+  ({ percentMetrics }) => {
+    const query = buildQueryUncached(
+      {
+        ...basicFormData,
+        datasource: '2__semantic_view',
+        query_mode: QueryMode.Aggregate,
+        groupby: ['song_name'],
+        metrics: [],
+        percent_metrics: percentMetrics,
+        server_pagination: true,
+        all_columns: ['played_at'],
+        order_by_cols: ['["played_at",false]'],
+      },
+      { ownState: { sortBy: [{ key: 'played_at', desc: true }] } },
+    ).queries[0];
+
+    expect(query.columns).toEqual(['song_name']);
+    expect(query.orderby).toEqual([]);
+  },
+);
+
+test.each([
+  {
+    label: 'dataset raw',
+    datasource: '11__table',
+    queryMode: QueryMode.Raw,
+    metrics: [],
+    expectedOrderby: [['artist_name', false]],
+  },
+  {
+    label: 'semantic aggregate',
+    datasource: '2__semantic_view',
+    queryMode: QueryMode.Aggregate,
+    metrics: ['count'],
+    expectedOrderby: [['count', false]],
+  },
+])(
+  'preserves $label ordering outside the semantic raw filter',
+  ({ datasource, queryMode, metrics, expectedOrderby }) => {
+    const query = buildQueryUncached({
+      ...basicFormData,
+      datasource,
+      query_mode: queryMode,
+      metrics,
+      groupby: ['song_name'],
+      all_columns: ['played_at'],
+      order_by_cols: ['["artist_name",false]'],
+    }).queries[0];
+
+    expect(query.orderby).toEqual(expectedOrderby);
+  },
+);
+
+test.each([TimeGranularity.DAY, TimeGranularity.MONTH])(
+  'preserves ordinary dataset temporal SQL with grain %s',
+  grain => {
+    const query = buildQueryUncached({
+      ...basicFormData,
+      groupby: ['metric_time'],
+      time_grain_sqla: grain,
+      temporal_columns_lookup: { metric_time: true },
+    }).queries[0];
+
+    expect(query.columns).toEqual([
+      {
+        timeGrain: grain,
+        columnType: 'BASE_AXIS',
+        sqlExpression: 'metric_time',
+        label: 'metric_time',
+        expressionType: 'SQL',
+        isColumnReference: true,
+      },
+    ]);
+  },
+);
+
+test('does not mark a semantic SQL expression as a declared column reference', () => {
+  const expression: AdhocColumn = {
+    expressionType: 'SQL',
+    sqlExpression: 'metric_time + 1',
+    label: 'shifted_time',
+  };
+  const query = buildQueryUncached({
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    groupby: [expression],
+    time_grain_sqla: TimeGranularity.DAY,
+    temporal_columns_lookup: { shifted_time: true, metric_time: true },
+  }).queries[0];
+
+  expect(query.columns).toEqual([expression]);
+  expect(query.columns?.[0]).not.toHaveProperty('isColumnReference');
+});
+
 describe('plugin-chart-table', () => {
   describe('buildQuery', () => {
     test('should add post-processing and ignore duplicate metrics', () => {
@@ -105,6 +633,48 @@ describe('plugin-chart-table', () => {
       expect(query.columns).toEqual(['rawcol']);
       expect(query.post_processing).toEqual([]);
     });
+
+    test.each([
+      { orderDesc: true, expectedAscending: false },
+      { orderDesc: false, expectedAscending: true },
+    ])(
+      'orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
+      ({ orderDesc, expectedAscending }) => {
+        const query = buildQueryCached({
+          ...basicFormData,
+          query_mode: QueryMode.Aggregate,
+          groupby: ['col1'],
+          metrics: ['first_metric', 'sort_metric'],
+          timeseries_limit_metric: 'sort_metric',
+          order_desc: orderDesc,
+        }).queries[0];
+        expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
+      },
+    );
+
+    test('orders by the first metric descending in aggregate mode without a sort-by metric', () => {
+      const query = buildQueryCached({
+        ...basicFormData,
+        query_mode: QueryMode.Aggregate,
+        groupby: ['col1'],
+        metrics: ['first_metric', 'second_metric'],
+        order_desc: false,
+      }).queries[0];
+      expect(query.orderby).toEqual([['first_metric', false]]);
+    });
+
+    test('maps order_by_cols to orderby in raw records mode', () => {
+      const query = buildQueryCached({
+        ...basicFormData,
+        query_mode: QueryMode.Raw,
+        columns: ['col1', 'col2'],
+        order_by_cols: ['["col1", true]', '["col2", false]'],
+      }).queries[0];
+      expect(query.orderby).toEqual([
+        ['col1', true],
+        ['col2', false],
+      ]);
+    });
     test('should prefer extra_form_data.time_grain_sqla over formData.time_grain_sqla', () => {
       const query = buildQueryCached({
         ...basicFormData,
@@ -120,6 +690,7 @@ describe('plugin-chart-table', () => {
         sqlExpression: 'col1',
         label: 'col1',
         expressionType: 'SQL',
+        isColumnReference: true,
       });
     });
     test('should fallback to formData.time_grain_sqla if extra_form_data.time_grain_sqla is not set', () => {
@@ -136,6 +707,7 @@ describe('plugin-chart-table', () => {
         sqlExpression: 'col1',
         label: 'col1',
         expressionType: 'SQL',
+        isColumnReference: true,
       });
     });
     test('should retain percent-metric post-processing on the summary (show_totals) query', () => {
@@ -626,4 +1198,188 @@ describe('plugin-chart-table', () => {
       });
     });
   });
+});
+
+test('preserves saved semantic pagination and ordering until an explicit edit', () => {
+  const saved: TableChartFormData = Object.freeze({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    query_mode: QueryMode.Aggregate,
+    metrics: ['count'],
+    groupby: ['category'],
+    server_pagination: true,
+    server_page_length: 2,
+    row_limit: 100,
+  });
+  const ownState = Object.freeze({
+    currentPage: 1,
+    pageSize: 2,
+    sortBy: [{ key: 'category', desc: false }],
+  });
+  const { queries } = buildQueryUncached(saved, { ownState });
+  expect(queries[0]).toMatchObject({
+    row_offset: 2,
+    row_limit: 2,
+    orderby: [['category', true]],
+  });
+  expect(queries[1]).toMatchObject({ is_rowcount: true, row_offset: 0 });
+  expect(saved.server_pagination).toBe(true);
+  expect(ownState.currentPage).toBe(1);
+
+  const edited = buildQueryUncached(
+    { ...saved, server_pagination: false },
+    { ownState },
+  );
+  expect(edited.queries[0].row_offset ?? 0).toBe(0);
+  expect(edited.queries).toHaveLength(1);
+  expect(saved.server_pagination).toBe(true);
+});
+
+test.each(['csv', 'xlsx'])(
+  'retains semantic %s download offset behavior',
+  resultFormat => {
+    const { queries } = buildQueryUncached(
+      {
+        ...basicFormData,
+        datasource: '1__semantic_view',
+        server_pagination: true,
+        server_page_length: 2,
+        row_limit: 100,
+        result_format: resultFormat,
+      },
+      { ownState: { currentPage: 1, pageSize: 2 } },
+    );
+    expect(queries[0]).toMatchObject({ row_offset: 0, row_limit: 100 });
+  },
+);
+
+const pagedPercentFormData = {
+  query_mode: QueryMode.Aggregate,
+  groupby: ['state'],
+  metrics: ['count'],
+  percent_metrics: ['sum__num'],
+  show_totals: true,
+  server_pagination: true,
+  server_page_length: 10,
+  row_limit: 100,
+};
+
+test('paged row-limit percentages request the totals of the row-limit window', () => {
+  const { queries } = buildQueryUncached(
+    { ...basicFormData, ...pagedPercentFormData } as TableChartFormData,
+    {
+      ownState: {
+        currentPage: 2,
+        pageSize: 10,
+        searchText: 'C',
+        searchColumn: 'state',
+      },
+    },
+  );
+
+  // [page, row count, window totals, summary row]
+  expect(queries).toHaveLength(4);
+  const [page, rowcount, window, summary] = queries;
+  expect(page).toMatchObject({ row_offset: 20, row_limit: 10 });
+  expect(page.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+    options: { window_row_limit: 100 },
+  });
+  expect(rowcount.is_rowcount).toBe(true);
+  expect(window).toMatchObject({
+    is_window_totals: true,
+    row_limit: 100,
+    row_offset: 0,
+    post_processing: [],
+  });
+  // The window is the rows being paged through: same grouping, filters
+  // (including the search) and ordering as the page.
+  expect(window.columns).toEqual(page.columns);
+  expect(window.filters).toEqual(page.filters);
+  expect(window.orderby).toEqual(page.orderby);
+  // Only the percent metrics are summed.
+  expect(window.metrics).toEqual(['sum__num']);
+  // The summary row keeps its own denominator.
+  expect(summary.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+  });
+  expect(
+    (summary.post_processing?.[0] as { options?: object })?.options,
+  ).not.toHaveProperty('window_row_limit');
+});
+
+test.each([
+  ['unpaged', { server_pagination: false }],
+  ['all records', { percent_metric_calculation: 'all_records' }],
+  ['csv download', { result_format: 'csv' }],
+  ['no percent metrics', { percent_metrics: [] }],
+])('%s requests no window totals', (_name, overrides) => {
+  const { queries } = buildQueryUncached({
+    ...basicFormData,
+    ...pagedPercentFormData,
+    ...overrides,
+  } as TableChartFormData);
+
+  expect(queries.some(query => query.is_window_totals)).toBe(false);
+  queries.forEach(query =>
+    (query.post_processing ?? []).forEach(rule =>
+      expect(
+        (rule as { options?: object } | undefined)?.options ?? {},
+      ).not.toHaveProperty('window_row_limit'),
+    ),
+  );
+});
+
+test.each([
+  ['a row limit of 0', { row_limit: 0 }],
+  ['no row limit', { row_limit: undefined }],
+])(
+  'with %s, the page still declares the window the server resolves',
+  (_name, overrides) => {
+    const { queries } = buildQueryUncached({
+      ...basicFormData,
+      ...pagedPercentFormData,
+      ...overrides,
+    } as TableChartFormData);
+
+    // [page, row count, window totals, summary row]
+    expect(queries).toHaveLength(4);
+    const [page, , window] = queries;
+    // 0 asks for the effective row limit; the server resolves it and sets
+    // the page's window to match, so shares are never of the page alone.
+    expect(page.post_processing?.[0]).toMatchObject({
+      operation: 'contribution',
+      options: { window_row_limit: 0 },
+    });
+    expect(window).toMatchObject({ is_window_totals: true, row_limit: 0 });
+  },
+);
+
+test('the window orders by an ad hoc display metric through its definition', () => {
+  const displayCount = {
+    expressionType: 'SQL' as const,
+    sqlExpression: 'COUNT(*)',
+    label: 'Display Count',
+  };
+  const { queries } = buildQueryUncached(
+    {
+      ...basicFormData,
+      ...pagedPercentFormData,
+      metrics: [displayCount],
+    } as TableChartFormData,
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 10,
+        sortBy: [{ key: 'Display Count', desc: true }],
+      },
+    },
+  );
+
+  const window = queries.find(query => query.is_window_totals);
+  expect(queries[0].orderby).toEqual([['Display Count', false]]);
+  // The window selects only the percent metric, so the sort carries the
+  // display metric's definition rather than a label it cannot resolve.
+  expect(window?.metrics).toEqual(['sum__num']);
+  expect(window?.orderby).toEqual([[displayCount, false]]);
 });

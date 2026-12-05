@@ -18,6 +18,7 @@
  */
 import {
   AdhocColumn,
+  DatasourceType,
   buildQueryContext,
   ensureIsArray,
   getColumnLabel,
@@ -31,11 +32,13 @@ import {
   QueryObject,
   QueryObjectExtras,
   removeDuplicates,
+  PostProcessingContribution,
   PostProcessingRule,
   BuildQuery,
 } from '@superset-ui/core';
 import {
   getTotalsMetrics,
+  omitDormantTimeGrain,
   isTimeComparison,
   timeCompareOperator,
   toTotalsAggregate,
@@ -43,6 +46,11 @@ import {
 import { isEmpty } from 'lodash-es';
 import { TableChartFormData } from './types';
 import { updateTableOwnState } from './utils/externalAPIs';
+import {
+  convertAgGridFiltersToSQL,
+  type AgGridFilterModel,
+  type SQLAlchemyFilter,
+} from './utils/agGridFilterConverter';
 
 /**
  * Infer query mode from form data. If `all_columns` is set, then raw records mode,
@@ -58,6 +66,25 @@ export function getQueryMode(formData: TableChartFormData) {
   const rawColumns = formData?.all_columns;
   const hasRawColumns = rawColumns && rawColumns.length > 0;
   return hasRawColumns ? QueryMode.Raw : QueryMode.Aggregate;
+}
+
+/**
+ * The chart row limit when a paged request shows "Row limit"
+ * percentages: they are shares of the first `row_limit` rows, so the request
+ * carries a window-totals query for them (download requests, built
+ * separately, do not). 0 (no row limit) asks for the effective limit, which
+ * the server resolves. `undefined` when there is no window. `transformProps`
+ * uses it to know that query occupies the slot before the totals query.
+ */
+export function getPercentWindowRowLimit(
+  formData: TableChartFormData,
+): number | undefined {
+  return getQueryMode(formData) === QueryMode.Aggregate &&
+    ensureIsArray(formData.percent_metrics).length > 0 &&
+    (formData.percent_metric_calculation || 'row_limit') === 'row_limit' &&
+    formData.server_pagination
+    ? Number(formData.row_limit) || 0
+    : undefined;
 }
 
 export const buildQueryUncached: BuildQuery<TableChartFormData> = (
@@ -88,7 +115,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       return acc.concat([metric, ...newMetrics]);
     }, []);
 
-  return buildQueryContext(formDataCopy, baseQueryObject => {
+  const context = buildQueryContext(formDataCopy, baseQueryObject => {
     let { metrics, orderby = [], columns = [] } = baseQueryObject;
     const { extras = {} } = baseQueryObject;
     let postProcessing: PostProcessingRule[] = [];
@@ -98,7 +125,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // up; without it the totals row renders 0.000%. We deliberately reuse only
     // this rule and not the full `postProcessing` array, which may also contain
     // a time-comparison operator that must not run on the single totals row.
-    let contributionPostProcessing: PostProcessingRule | undefined;
+    let contributionPostProcessing: PostProcessingContribution | undefined;
     const nonCustomNorInheritShifts = ensureIsArray(
       formData.time_compare,
     ).filter((shift: string) => shift !== 'custom' && shift !== 'inherit');
@@ -134,9 +161,6 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     if (extra_form_data?.time_compare) {
       timeOffsets = [extra_form_data.time_compare];
     }
-
-    let temporalColumnAdded = false;
-    let temporalColumn = null;
 
     if (queryMode === QueryMode.Aggregate) {
       metrics = metrics || [];
@@ -181,36 +205,41 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       }
 
       const temporalColumnsLookup = formData?.temporal_columns_lookup;
-      // Filter out the column if needed and prepare the temporal column object
-
-      columns = columns.filter(col => {
-        const shouldBeAdded =
+      let firstTemporalColumn: AdhocColumn | undefined;
+      columns = columns.map(col => {
+        if (
           isPhysicalColumn(col) &&
           time_grain_sqla &&
-          temporalColumnsLookup?.[col];
-
-        if (shouldBeAdded && !temporalColumnAdded) {
-          temporalColumn = {
+          temporalColumnsLookup?.[col]
+        ) {
+          const temporalColumn: AdhocColumn = {
             timeGrain: time_grain_sqla,
             columnType: 'BASE_AXIS',
             sqlExpression: col,
             label: col,
             expressionType: 'SQL',
-          } as AdhocColumn;
-          temporalColumnAdded = true;
-          return false; // Do not include this in the output; it's added separately
+            isColumnReference: true,
+          };
+          firstTemporalColumn ??= temporalColumn;
+          return temporalColumn;
         }
-        return true;
+        return col;
       });
 
-      // So we ensure the temporal column is added first
-      if (temporalColumn) {
-        columns = [temporalColumn, ...columns];
+      if (firstTemporalColumn) {
+        columns = [
+          firstTemporalColumn,
+          ...columns.filter(column => column !== firstTemporalColumn),
+        ];
       }
     }
 
     const moreProps: Partial<QueryObject> = {};
     const ownState = options?.ownState ?? {};
+    // AG Grid header filters applied to a download query as structured filters
+    // (see the isDownloadQuery branch). Tracked so the totals/summary query can
+    // exclude them and keep its prior "start from pre-filter extras" behavior.
+    const agGridDownloadSimpleFilters: SQLAlchemyFilter[] = [];
     // Server pagination sizing, shared between the per-page request below and
     // the filter-change reset further down.
     const pageSize =
@@ -231,6 +260,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       ['csv', 'xlsx'].includes(formData?.result_format || '') ||
       (formData?.result_format === 'json' &&
         formData?.result_type === 'results');
+    const isFileExport = ['csv', 'xlsx'].includes(
+      formData?.result_format || '',
+    );
 
     if (isDownloadQuery) {
       moreProps.row_limit = Number(formDataCopy.row_limit) || 0;
@@ -454,43 +486,6 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       ];
     }
 
-    /**
-     * Helper to determine if a column is a metric (needs HAVING) or dimension (needs WHERE)
-     */
-    const isMetricColumn = (colId: string): boolean => {
-      const metricLabels = new Set(
-        (metrics || []).map(m =>
-          typeof m === 'string' ? m : getMetricLabel(m),
-        ),
-      );
-      return metricLabels.has(colId) || colId.startsWith('%');
-    };
-
-    /**
-     * Helper to classify SQL clauses into WHERE (for dimensions) and HAVING (for metrics)
-     */
-    const classifySQLClauses = (
-      sqlClauses: Record<string, string>,
-    ): { whereClause?: string; havingClause?: string } => {
-      const whereClauses: string[] = [];
-      const havingClauses: string[] = [];
-
-      Object.entries(sqlClauses).forEach(([colId, sqlClause]) => {
-        if (isMetricColumn(colId)) {
-          havingClauses.push(sqlClause);
-        } else {
-          whereClauses.push(sqlClause);
-        }
-      });
-
-      return {
-        whereClause:
-          whereClauses.length > 0 ? whereClauses.join(' AND ') : undefined,
-        havingClause:
-          havingClauses.length > 0 ? havingClauses.join(' AND ') : undefined,
-      };
-    };
-
     if (formData.server_pagination) {
       // Add search filter if search text exists
       if (ownState.searchText && ownState?.searchColumn) {
@@ -649,20 +644,57 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         ];
       }
 
-      // Apply AG Grid filters as SQL WHERE/HAVING clauses
-      if (ownState.sqlClauses) {
-        const { whereClause, havingClause } = classifySQLClauses(
-          ownState.sqlClauses as Record<string, string>,
+      // Apply AG Grid header filters. Simple single-condition, non-metric
+      // filters are sent as structured `{ col, op, val }` filters so the
+      // backend (SQLAlchemy) quotes each identifier for the target dialect.
+      // Unlike a raw `extras.where` string, this works for column names with
+      // spaces or reserved words across ClickHouse/Postgres/MySQL/BigQuery --
+      // a raw fragment like `Destination Address Street ILIKE '%x%'` fails
+      // backend clause validation, and no fixed quote character is valid for
+      // every dialect. Compound (AND/OR) and metric (HAVING) filters remain
+      // free-form SQL, matching the live in-grid path.
+      if (ownState.agGridFilterModel) {
+        // Percent metrics (`%<label>`) and time-comparison columns
+        // (`% <label>`) are classified as metrics inside convertAgGridFiltersToSQL
+        // via a `%`-prefix check, so only the plain metric labels are needed here.
+        const metricColumns = (metrics || []).map(m =>
+          typeof m === 'string' ? m : getMetricLabel(m),
         );
+        const { simpleFilters, complexWhere, havingClause } =
+          convertAgGridFiltersToSQL(
+            ownState.agGridFilterModel as AgGridFilterModel,
+            metricColumns,
+          );
 
-        if (whereClause || havingClause) {
+        if (simpleFilters.length > 0) {
+          // Drop any placeholder TEMPORAL_RANGE filters on the same columns so
+          // an AG Grid date filter fully replaces the "No filter" default.
+          const filteredCols = new Set(simpleFilters.map(f => f.col));
+          const existingFilters = (queryObject.filters || []).filter(
+            filter =>
+              !(
+                filter &&
+                typeof filter === 'object' &&
+                typeof filter.col === 'string' &&
+                filter.op === 'TEMPORAL_RANGE' &&
+                filteredCols.has(filter.col)
+              ),
+          );
+          agGridDownloadSimpleFilters.push(...simpleFilters);
+          queryObject.filters = [
+            ...existingFilters,
+            ...simpleFilters,
+          ] as QueryObject['filters'];
+        }
+
+        if (complexWhere || havingClause) {
           queryObject.extras = {
             ...queryObject.extras,
             transpile_to_dialect: true,
-            ...(whereClause && {
+            ...(complexWhere && {
               where: queryObject.extras?.where
-                ? `${queryObject.extras.where} AND ${whereClause}`
-                : whereClause,
+                ? `${queryObject.extras.where} AND ${complexWhere}`
+                : complexWhere,
             }),
             ...(havingClause && {
               having: queryObject.extras?.having
@@ -672,6 +704,29 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           } as QueryObjectExtras;
         }
       }
+    }
+
+    // Build the "all records" percent-metric denominator query AFTER all
+    // filter mutations (interactive group-by, search, AG Grid WHERE/HAVING)
+    // above, so its denominator reflects the same filtered result set as the
+    // main query instead of a stale pre-filter snapshot.
+    const calculationMode = formData.percent_metric_calculation || 'row_limit';
+
+    if (
+      calculationMode === 'all_records' &&
+      percentMetrics &&
+      percentMetrics.length > 0
+    ) {
+      extraQueries.push({
+        ...queryObject,
+        columns: [],
+        metrics: percentMetrics,
+        post_processing: [],
+        row_limit: 0,
+        row_offset: 0,
+        orderby: [],
+        is_timeseries: false,
+      });
     }
 
     // Create totals query AFTER all filters (including AG Grid filters) are applied
@@ -713,39 +768,38 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? getTotalsMetrics(metrics ?? [], totalsAggregate)
           : undefined;
 
-    if (showAggregateTotals || rawSummaryColumns.length > 0) {
-      // Create a copy of extras without the AG Grid WHERE clause
-      // AG Grid filters in extras.where can reference calculated columns
-      // which aren't available in the totals subquery
-      const totalsExtras = { ...queryObject.extras };
-      if (ownState.agGridComplexWhere) {
-        // Remove AG Grid WHERE clause from totals query
-        const whereClause = totalsExtras.where;
-        if (whereClause) {
-          // Remove the AG Grid filter part from the WHERE clause using string methods
-          const agGridWhere = ownState.agGridComplexWhere;
-          let newWhereClause = whereClause;
-
-          // Try to remove with " AND " before
-          newWhereClause = newWhereClause.replace(` AND ${agGridWhere}`, '');
-          // Try to remove with " AND " after
-          newWhereClause = newWhereClause.replace(`${agGridWhere} AND `, '');
-          // If it's the only clause, remove it entirely
-          if (newWhereClause === agGridWhere) {
-            newWhereClause = '';
-          }
-
-          if (newWhereClause.trim()) {
-            totalsExtras.where = newWhereClause;
-          } else {
-            delete totalsExtras.where;
-          }
-        }
+    if (
+      !isFileExport &&
+      (showAggregateTotals || rawSummaryColumns.length > 0)
+    ) {
+      // Start from the original, pre-filter extras (captured before any AG Grid
+      // complexWhere/havingClause fragments were merged in above) rather than
+      // trying to subtract those fragments back out of the now-combined
+      // `queryObject.extras` string. AG Grid filters can reference calculated
+      // columns that aren't available once the totals subquery drops all
+      // grouping columns (columns: []), and that applies to HAVING just as much
+      // as WHERE — starting clean avoids having to special-case each source.
+      // The structured simpleFilters are stripped separately below.
+      const totalsExtras = { ...extras };
+      if (!totalsExtras.where) {
+        delete totalsExtras.where;
+      }
+      if (!totalsExtras.having) {
+        delete totalsExtras.having;
       }
 
       extraQueries.push({
         ...queryObject,
         columns: [],
+        // Exclude AG Grid download filters here for the same reason the extras
+        // above start clean: the totals subquery drops grouping columns, so its
+        // result set is computed without the interactive AG Grid filtering.
+        filters: (queryObject.filters || []).filter(
+          filter =>
+            !agGridDownloadSimpleFilters.includes(
+              filter as unknown as SQLAlchemyFilter,
+            ),
+        ),
         ...(totalsMetrics ? { metrics: totalsMetrics } : {}),
         extras: totalsExtras, // Use extras with AG Grid WHERE removed
         row_limit: 0,
@@ -766,22 +820,85 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // in case of server pagination
     // we must use row limit from form data
     if (formData.server_pagination && !isDownloadQuery) {
+      // "Row limit" percentages are shares of the first `row_limit` rows, and
+      // this request holds one page of them. Declare that window on the page's
+      // contribution rule and ask for its totals, in the slot the all-records
+      // query uses in the other mode. The summary row keeps the plain rule.
+      const windowRowLimit = getPercentWindowRowLimit(formData);
+      const windowContribution: PostProcessingContribution | undefined =
+        windowRowLimit !== undefined && contributionPostProcessing
+          ? {
+              ...contributionPostProcessing,
+              options: {
+                ...contributionPostProcessing.options,
+                window_row_limit: windowRowLimit,
+              },
+            }
+          : undefined;
       return [
-        { ...queryObject },
+        windowContribution
+          ? {
+              ...queryObject,
+              post_processing: queryObject.post_processing.map(rule =>
+                rule === contributionPostProcessing ? windowContribution : rule,
+              ),
+            }
+          : { ...queryObject },
         {
           ...queryObject,
           time_offsets: [],
-          row_limit: Number(formData?.row_limit ?? 0),
+          row_limit: Number(formData?.row_limit) || 0,
           row_offset: 0,
           post_processing: [],
           is_rowcount: true,
         },
+        ...(windowContribution
+          ? [
+              {
+                ...queryObject,
+                // Only the percent metrics are summed; the grouping, filters
+                // and ordering stay the page's.
+                metrics: ensureIsArray(percentMetrics),
+                // An interactive sort names a metric by its label. The window
+                // does not select the display metrics, so an ad hoc metric is
+                // ordered by its definition instead.
+                orderby: (queryObject.orderby ?? []).map(
+                  (orderBy): QueryFormOrderBy => {
+                    if (orderBy.length === 0) return orderBy;
+                    const [column, ascending] = orderBy;
+                    const metric =
+                      typeof column === 'string'
+                        ? ensureIsArray(queryObject.metrics).find(
+                            candidate =>
+                              typeof candidate !== 'string' &&
+                              getMetricLabel(candidate) === column,
+                          )
+                        : undefined;
+                    return [metric ?? column, ascending];
+                  },
+                ),
+                row_limit: windowRowLimit,
+                row_offset: 0,
+                post_processing: [],
+                is_window_totals: true,
+              },
+            ]
+          : []),
         ...extraQueries,
       ];
     }
 
     return [queryObject, ...extraQueries];
   });
+  if (
+    context.datasource.type === DatasourceType.SemanticView &&
+    queryMode === QueryMode.Aggregate
+  ) {
+    context.queries = context.queries.map(query =>
+      omitDormantTimeGrain(query, formData.temporal_columns_lookup),
+    );
+  }
+  return context;
 };
 
 // Use this closure to cache changing of external filters, if we have server pagination we need reset page to 0, after
