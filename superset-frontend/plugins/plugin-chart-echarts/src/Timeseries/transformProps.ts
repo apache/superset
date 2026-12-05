@@ -2238,6 +2238,7 @@ export default function transformProps(
           .filter(key => keys.includes(key))
           .forEach(key => {
             const value = forecastValues[key];
+            const seriesDimsKey = getSeriesDimsKey(key);
             // A zero-valued series is left out of a stacked tooltip, unless
             // it carries non-zero tooltip-only values.
             if (
@@ -2246,7 +2247,7 @@ export default function transformProps(
               !hasNonZeroTooltipValue(
                 tooltipMetricSpecs,
                 tooltipValues,
-                getSeriesDimsKey(key),
+                seriesDimsKey,
                 xValue,
               )
             ) {
@@ -2280,7 +2281,7 @@ export default function transformProps(
                 : getTooltipMetricRows(
                     tooltipMetricSpecs,
                     tooltipValues,
-                    getSeriesDimsKey(key),
+                    seriesDimsKey,
                     xValue,
                   )),
             ]);
