@@ -286,6 +286,20 @@ _CTE_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 # including one defined later, rather than only itself and the earlier ones.
 CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
 
+# Reserved words that a dialect evaluates as niladic functions when written
+# without parentheses, but that sqlglot parses as plain column references. Each
+# keyword maps to the names of the functions it is equivalent to, so a
+# disallowed-function entry for either spelling matches. Only unquoted,
+# unqualified references count; a quoted or table-qualified ``user`` is a column.
+NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
+    Dialects.ORACLE: {"USER": set()},
+    Dialects.POSTGRES: {
+        "USER": {"CURRENT_USER"},
+        "CURRENT_ROLE": {"CURRENT_USER"},
+    },
+    Dialects.TSQL: {"USER": {"USER_NAME"}},
+}
+
 
 @lru_cache(maxsize=None)
 def folds_unquoted_object_names(engine: str) -> bool:
@@ -2637,7 +2651,45 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         for param in self._parsed.find_all(exp.SessionParameter):
             present.add(param.name.upper())
 
+        present |= self._get_bare_function_names()
+
         return {function for function in functions if function.upper() in present}
+
+    def _get_bare_function_names(self) -> set[str]:
+        """
+        Return the names of functions referenced without call syntax.
+
+        Covers niladic functions written without parentheses and statement
+        forms that sqlglot does not parse into ``exp.Func`` nodes.
+
+        :return: Uppercased function names
+        """
+        names: set[str] = set()
+
+        # Niladic functions written without parentheses (e.g. ``SELECT user`` in
+        # Postgres) parse as column references, so match the dialect's reserved
+        # keywords when they appear unquoted and unqualified.
+        if keywords := NILADIC_FUNCTION_KEYWORDS.get(self._dialect):
+            for column in self._parsed.find_all(exp.Column):
+                identifier = column.this
+                if (
+                    isinstance(identifier, exp.Identifier)
+                    and not identifier.quoted
+                    and not column.table
+                    and (name := identifier.name.upper()) in keywords
+                ):
+                    names.add(name)
+                    names.update(keywords[name])
+
+        # Statements such as ``KILL 123`` parse to statement nodes, and syntax
+        # sqlglot does not model falls back to ``exp.Command``; neither is an
+        # ``exp.Func``, so match them by their leading keyword.
+        if self._parsed.find(exp.Kill):
+            names.add("KILL")
+        for command in self._parsed.find_all(exp.Command):
+            names.add(command.name.upper())
+
+        return names
 
     def check_tables_present(
         self, tables: set[str], default_schema: str | None = None
