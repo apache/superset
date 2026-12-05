@@ -55,7 +55,7 @@ export interface ItemStateManager {
           prev: Record<string, FilterRemoval>,
         ) => Record<string, FilterRemoval>),
   ) => void;
-  setErroredIds: (ids: string[]) => void;
+  setErroredIds: (ids: string[] | ((prev: string[]) => string[])) => void;
   setOrderedIds: (ids: string[]) => void;
   setRenderedIds: (ids: string[] | ((prev: string[]) => string[])) => void;
   resetState: () => void;

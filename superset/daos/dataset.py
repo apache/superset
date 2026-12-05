@@ -35,6 +35,7 @@ from superset.connectors.sqla.models import (
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
     FEATURE_FLAG as PARTITION_FILTER_MAPPING_FLAG,
+    follow_partition_column_renames,
 )
 from superset.constants import EPOCH_FORMATS
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
@@ -47,6 +48,7 @@ from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
+from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
 from superset.views.base import DatasourceFilter
 
@@ -513,6 +515,12 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         delete_metric_ids removes only explicitly selected metrics, without
         replacing or replaying the remaining metrics.
         """
+        # Before anything reads the mapping: every pass below compares the
+        # mapping's names against the surviving columns, so a rename it has not
+        # followed looks exactly like a deletion.
+        if item is not None and attributes:
+            attributes = follow_partition_column_renames(item, attributes)
+
         # Snapshot the keys: the column and metric branches below `pop` theirs
         # out of `attributes`, so by the time the partition-mapping cleanup runs
         # the dict no longer says what the request contained.
@@ -992,23 +1000,38 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     @staticmethod
     def get_table_by_catalog_schema_and_name(
         database_id: int,
-        schema: str | None,
         table_name: str,
-        catalog: str | None = None,
+        schema: str | type[_Unset] | None = _Unset,
+        catalog: str | type[_Unset] | None = _Unset,
+        skip_base_filter: bool = False,
     ) -> SqlaTable | None:
-        # Filter by the full ``(database_id, catalog, schema, table_name)``
-        # uniqueness key so callers can disambiguate datasets that share a
-        # ``table_name`` across schemas or catalogs (#30377).
-        return (
-            db.session.query(SqlaTable)
-            .filter_by(
-                database_id=database_id,
-                catalog=catalog,
-                schema=schema,
-                table_name=table_name,
-            )
-            .one_or_none()
+        # Filter by ``database_id`` and ``table_name`` as well as any additional
+        # identification attributes provided (``catalog`` or ``schema``).
+        # The full identification tuple, using ``database_id`` with ``catalog``
+        # and ``schema``, can be used to disambiguate datasets sharing the same
+        # ``table_name`` (#30377), while partial criteria may match multiple
+        # datasets (#35662).
+        query = db.session.query(SqlaTable).filter(
+            SqlaTable.database_id == database_id,
+            SqlaTable.table_name == table_name,
         )
+        query = DatasetDAO._apply_base_filter(query, skip_base_filter)
+
+        if catalog is not _Unset:
+            query = query.filter(
+                SqlaTable.catalog.is_(None)
+                if catalog is None
+                else SqlaTable.catalog == catalog
+            )
+
+        if schema is not _Unset:
+            query = query.filter(
+                SqlaTable.schema.is_(None)
+                if schema is None
+                else SqlaTable.schema == schema
+            )
+
+        return query.one_or_none()
 
     @classmethod
     def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
@@ -1110,9 +1133,12 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         table_refs.add(table_ref.qualify(schema=default_schema))
                 if table_refs:
                     ds_to_tables[ds_id] = table_refs
-            except Exception:  # noqa: BLE001
-                logger.warning(
-                    "Failed to parse SQL for virtual dataset %d", ds_id, exc_info=True
+            except Exception as ex:  # noqa: BLE001
+                # Unparseable SQL is an expected, handled condition (the dataset
+                # simply gets no inherited RLS) and this runs on every list load,
+                # so keep it out of WARNING-level logs.
+                logger.debug(
+                    "Failed to parse SQL for virtual dataset %d: %s", ds_id, ex
                 )
         return ds_to_tables, ds_db_map
 
