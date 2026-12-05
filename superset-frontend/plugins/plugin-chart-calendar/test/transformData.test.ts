@@ -204,6 +204,7 @@ test.each([
   ['equal bounds', utc(2024, 1, 1, 9), utc(2024, 1, 1, 9), 1],
   ['equal bounds on a day boundary', utc(2024, 1, 1), utc(2024, 1, 1), 1],
   ['end before start', utc(2024, 1, 4), utc(2024, 1, 1), 1],
+  ['straddling the 1970 epoch', utc(1969, 12, 31, 12), utc(1970, 1, 1, 12), 2],
 ])('day domain counts calendar days touched: %s', (_name, from, to, n) => {
   const { range } = transformData([], ['m'], from, to, 'day', 'day');
   expect(range).toEqual(n);
