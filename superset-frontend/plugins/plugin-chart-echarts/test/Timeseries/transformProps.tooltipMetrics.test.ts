@@ -305,6 +305,51 @@ test('keeps tooltip-only rows beneath their plotted row in a stacked tooltip', (
   ]);
 });
 
+test('keeps a zero-valued series in a stacked tooltip when it has a non-zero tooltip value', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      groupby: ['state'],
+      stack: 'Stack',
+    },
+    data: [
+      {
+        ds: X,
+        CA: 0,
+        NY: 5,
+        TX: 0,
+        'profit, CA': 333,
+        'profit, NY': 777,
+        'profit, TX': 0,
+      },
+    ],
+    labelMap: {
+      CA: ['CA'],
+      NY: ['NY'],
+      TX: ['TX'],
+      'profit, CA': ['profit', 'CA'],
+      'profit, NY': ['profit', 'NY'],
+      'profit, TX': ['profit', 'TX'],
+    },
+  });
+
+  const rows = tooltipRows(transformed, [
+    { seriesName: 'CA', value: [X, 0] },
+    { seriesName: 'NY', value: [X, 5] },
+    { seriesName: 'TX', value: [X, 0] },
+  ]);
+
+  // CA is kept for its non-zero tooltip value; TX, zero throughout, is still
+  // left out as before
+  expect(rows).toEqual([
+    ['NY', '5'],
+    ['profit', '777'],
+    ['CA', '0'],
+    ['profit', '333'],
+  ]);
+});
+
 test('matches a single plotted metric renamed to its time offset', () => {
   const transformed = transform({
     formData: {

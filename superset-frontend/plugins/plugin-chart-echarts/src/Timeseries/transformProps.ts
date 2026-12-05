@@ -140,6 +140,7 @@ import {
 import {
   createTooltipMetricSpecs,
   getTooltipMetricRows,
+  hasNonZeroTooltipValue,
   type TooltipValues,
 } from './tooltipMetricRows';
 import { getDefaultTooltip, getTooltipOnlyMetrics } from '../utils/tooltip';
@@ -2237,7 +2238,19 @@ export default function transformProps(
           .filter(key => keys.includes(key))
           .forEach(key => {
             const value = forecastValues[key];
-            if (value.observation === 0 && stack) {
+            const seriesDimsKey = getSeriesDimsKey(key);
+            // A zero-valued series is left out of a stacked tooltip, unless
+            // it carries non-zero tooltip-only values.
+            if (
+              value.observation === 0 &&
+              stack &&
+              !hasNonZeroTooltipValue(
+                tooltipMetricSpecs,
+                tooltipValues,
+                seriesDimsKey,
+                xValue,
+              )
+            ) {
               return;
             }
             const row = formatForecastTooltipSeries({
@@ -2268,7 +2281,7 @@ export default function transformProps(
                 : getTooltipMetricRows(
                     tooltipMetricSpecs,
                     tooltipValues,
-                    getSeriesDimsKey(key),
+                    seriesDimsKey,
                     xValue,
                   )),
             ]);
