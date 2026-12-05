@@ -315,6 +315,17 @@ test('With toggle switch - shows a toggle button when feature flag is turned on'
   expect(screen.getByRole('switch')).toBeInTheDocument();
 });
 
+test('With toggle switch - the switch has an accessible name and is not nested in a button', async () => {
+  mockedIsFeatureEnabled.mockReturnValue(true);
+
+  await renderWelcome();
+  const toggle = screen.getByRole('switch', { name: 'Thumbnails' });
+  expect(toggle.parentElement?.closest('button')).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Thumbnails' }),
+  ).not.toBeInTheDocument();
+});
+
 test('With toggle switch - does not show thumbnails when switch is off', async () => {
   mockedIsFeatureEnabled.mockReturnValue(true);
 
@@ -381,4 +392,11 @@ test('Should not make data fetch calls if `welcome.main.replacement` is defined'
   expect(fetchMock.callHistory.calls(dashboardsEndpoint)).toHaveLength(0);
   expect(fetchMock.callHistory.calls(recentActivityEndpoint)).toHaveLength(0);
   expect(fetchMock.callHistory.calls(savedQueryEndpoint)).toHaveLength(0);
+});
+
+test('renders a screen-reader page heading', async () => {
+  await renderWelcome();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Home' }),
+  ).toBeInTheDocument();
 });

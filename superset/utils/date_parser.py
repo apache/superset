@@ -506,8 +506,8 @@ def get_comparable_bounds(
 ) -> tuple[datetime, datetime]:
     """Use legacy wall-clock ordering for mixed bounds without mutating them."""
     if (since.utcoffset() is None) != (until.utcoffset() is None):
-        # No common timezone exists at the parser layer. The query layer
-        # resolves naive bounds in the dataset timezone.
+        # No common timezone exists at the parser layer, so mixed bounds are
+        # ordered by their wall-clock values.
         return since.replace(tzinfo=None), until.replace(tzinfo=None)
     return since, until
 
@@ -763,14 +763,9 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                         normalize_time_bound(_until).replace(tzinfo=timezone.utc),
                     )
                 )
-                duration = _until - _since
-                if duration < timedelta(0):
-                    raise ValueError(_("From date cannot be larger than to date"))
-                # Explicit ranges use exact SQL instants, including sub-day spans.
-                return _since - duration, _since
 
             time_unit = ""
-            delta_in_days = None
+            duration: timedelta | None = None
             if instant_time_comparison_range == InstantTimeComparison.YEAR:
                 time_unit = "YEAR"
             elif instant_time_comparison_range == InstantTimeComparison.MONTH:
@@ -782,22 +777,21 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                     since_comparison, until_comparison = get_comparable_bounds(
                         _since, _until
                     )
-                    delta_in_days = (until_comparison - since_comparison).days
+                    duration = until_comparison - since_comparison
                 time_unit = "DAY"
 
             if time_unit:
+                if duration is not None and _since is not None:
+                    if duration < timedelta(0):
+                        raise ValueError(_("From date cannot be larger than to date"))
+                    return _since - duration, _since
+
                 iso_since = _since.isoformat() if _since else relative_start
                 iso_until = _until.isoformat() if _until else relative_end
 
                 since_and_until = [
-                    (
-                        f"DATEADD(DATETIME('{iso_since}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
-                    (
-                        f"DATEADD(DATETIME('{iso_until}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
+                    f"DATEADD(DATETIME('{iso_since}'), -1, {time_unit})",
+                    f"DATEADD(DATETIME('{iso_until}'), -1, {time_unit})",
                 ]
 
                 _since, _until = map(datetime_eval, since_and_until)

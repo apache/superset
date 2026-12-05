@@ -1162,3 +1162,16 @@ def test_get_since_until_inherited_comparison_with_mixed_offset_bounds() -> None
         datetime(2024, 1, 29, 20, tzinfo=timezone.utc),
         datetime(2024, 3, 31, 16, tzinfo=timezone.utc),
     )
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+@pytest.mark.parametrize(
+    "duration", [timedelta(hours=4, minutes=30), timedelta(hours=36)]
+)
+def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> None:
+    """An inherited comparison ends at the start and has the same duration."""
+    start = datetime(2024, 4, 2, 12)
+    end = start + duration
+    assert get_since_until(
+        f"{start.isoformat()} : {end.isoformat()}", instant_time_comparison_range="r"
+    ) == (start - duration, start)

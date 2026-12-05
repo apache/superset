@@ -29,6 +29,7 @@ from flask import Flask
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
+from superset.common.utils.time_range_utils import get_since_until_from_query_object
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.constants import CacheRegion
 from superset.jinja_context import ExtraCache
@@ -1463,6 +1464,39 @@ def test_review_instant_inherited_prefers_main_timestamp_column(app: Flask) -> N
         )
     assert query.from_dttm == datetime(2024, 3, 31, 23, 30, tzinfo=timezone.utc)
     assert query.to_dttm == datetime(2024, 4, 1, 4, tzinfo=timezone.utc)
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+@pytest.mark.parametrize("with_axis", [False, True])
+def test_instant_inherited_uses_selected_date_filter_column(
+    app: Flask, with_axis: bool
+) -> None:
+    """A selected DATE filter uses calendar boundaries without a granularity."""
+    table, _ = _dataset()
+    table.columns.append(TableColumn(column_name="d", type="DATE", is_dttm=True))
+    time_range = "2024-04-01T00:00:00+08:00 : 2024-04-03T00:00:00+08:00"
+    filters = [{"col": "d", "op": "TEMPORAL_RANGE", "val": time_range}]
+    columns = []
+    if with_axis:
+        columns.append({"columnType": "BASE_AXIS", "label": "d", "sqlExpression": "d"})
+        filters.insert(
+            0, {"col": "ts", "op": "TEMPORAL_RANGE", "val": "2024-05-01 : 2024-05-05"}
+        )
+
+    expected = (
+        datetime(2024, 3, 30, tzinfo=timezone.utc),
+        datetime(2024, 4, 1, tzinfo=timezone.utc),
+    )
+    with app.app_context():
+        query = QueryObjectFactory(app.config, Mock()).create(
+            ChartDataResultType.FULL,
+            datasource_model_instance=table,
+            columns=columns,
+            filters=filters,
+            extras={"instant_time_comparison_range": "r"},
+        )
+        assert (query.from_dttm, query.to_dttm) == expected
+        assert get_since_until_from_query_object(query) == expected
 
 
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)

@@ -37,7 +37,10 @@ from superset.utils.date_parser import get_since_until
 
 
 def get_time_range_normalizer(
-    datasource: Any, time_column: str | None = None
+    datasource: Any,
+    time_column: str | None = None,
+    *,
+    filter_column: object = None,
 ) -> Callable[[datetime, datetime], tuple[datetime, datetime]] | None:
     """Bind inherited comparisons to the destination column's SQL semantics."""
     normalize = getattr(datasource, "_inherit_time_bounds", None)
@@ -46,6 +49,11 @@ def get_time_range_normalizer(
     columns = getattr(datasource, "columns", ())
     if not isinstance(columns, (list, tuple)):
         return None
+    if time_column is None:
+        if isinstance(filter_column, Mapping):
+            filter_column = filter_column.get("sqlExpression")
+        if isinstance(filter_column, str):
+            time_column = filter_column
     time_col = next((col for col in columns if col.column_name == time_column), None)
     return partial(normalize, time_col=time_col)
 
@@ -58,20 +66,28 @@ def get_time_range_from_filters(
     """Select the original range expression without evaluating relative dates."""
     if time_range is not None:
         return time_range
-    temporal_filters: list[Mapping[str, object]] = [
+    selected = get_time_range_filter(filters, columns)
+    return cast(str, selected["val"]) if selected is not None else NO_TIME_RANGE
+
+
+def get_time_range_filter(
+    filters: Sequence[Mapping[str, object]] | None,
+    columns: list[Column] | None,
+) -> Mapping[str, object] | None:
+    """Return the filter whose range supplies the query bounds."""
+    temporal_filters = [
         filter_
         for filter_ in filters or []
         if filter_.get("op") == FilterOperator.TEMPORAL_RANGE
         and isinstance(filter_.get("val"), str)
     ]
     if not temporal_filters:
-        return NO_TIME_RANGE
-    x_axis_label: str | None = get_x_axis_label(columns)
-    selected: Mapping[str, object] = next(
+        return None
+    x_axis_label = get_x_axis_label(columns)
+    return next(
         (filter_ for filter_ in temporal_filters if filter_.get("col") == x_axis_label),
         temporal_filters[0],
     )
-    return cast(str, selected.get("val"))
 
 
 def get_since_until_from_time_range(
@@ -167,17 +183,21 @@ def get_since_until_from_query_object(
         )
 
     time_range = None
+    filter_column = None
     for flt in query_object.filter:
         if flt.get("op") == FilterOperator.TEMPORAL_RANGE and isinstance(
             flt.get("val"), str
         ):
             time_range = cast(str, flt.get("val"))
+            filter_column = flt.get("col")
 
     return get_since_until_from_time_range(
         time_range=time_range,
         time_shift=query_object.time_shift,
         extras=query_object.extras,
         time_range_normalizer=get_time_range_normalizer(
-            query_object.datasource, query_object.granularity
+            query_object.datasource,
+            query_object.granularity,
+            filter_column=filter_column,
         ),
     )

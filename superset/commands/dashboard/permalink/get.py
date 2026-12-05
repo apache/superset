@@ -26,6 +26,7 @@ from superset.daos.key_value import KeyValueDAO
 from superset.dashboards.permalink.exceptions import (
     DashboardPermalinkGetFailedError,
     DashboardPermalinkInvalidKeyError,
+    DashboardPermalinkNotFoundError,
 )
 from superset.dashboards.permalink.types import DashboardPermalinkValue
 from superset.key_value.exceptions import (
@@ -53,8 +54,9 @@ class GetDashboardPermalinkCommand(BaseDashboardPermalinkCommand):
             return None
         except KeyValueParseKeyError as ex:
             raise DashboardPermalinkInvalidKeyError() from ex
+        except DashboardNotFoundError as ex:
+            raise DashboardPermalinkNotFoundError(message=ex.message) from ex
         except (
-            DashboardNotFoundError,
             KeyValueCodecDecodeException,
             KeyValueGetFailedError,
         ) as ex:
