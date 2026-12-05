@@ -383,7 +383,9 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
     if not celery_task_id:
         return
     # Refresh under the row lock so a concurrent subscription join committed
-    # since pickup is not overwritten by the whole-blob write below.
+    # since pickup is not overwritten by the whole-blob write below. Pending
+    # changes are flushed first so the refresh cannot discard them.
+    db.session.flush()
     (
         db.session.query(type(task))
         .filter(type(task).id == task.id)

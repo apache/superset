@@ -182,6 +182,7 @@ def test_persist_celery_task_id_writes_and_commits() -> None:
     with patch("superset.tasks.scheduler.db") as db:
         _persist_celery_task_id(task, "celery-9")
 
+    db.session.flush.assert_called_once()
     db.session.query.assert_called_once_with(type(task))
     db.session.query.return_value.filter.return_value.with_for_update.assert_called_once()
     task.update_framework_private.assert_called_once_with(
