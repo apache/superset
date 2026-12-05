@@ -130,6 +130,7 @@ from superset.security.manager import (
 )
 from superset.semantic_layers.access import (
     is_semantic_image_unavailable,
+    semantic_image_refusal_message,
     SemanticLayersDisabledError,
 )
 from superset.semantic_layers.import_export import SemanticReferenceError
@@ -1328,7 +1329,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if not chart:
             return self.response_404()
         if is_semantic_image_unavailable(chart):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(chart))
 
         chart_url = get_url_path("Superset.slice", slice_id=chart.id)
         screenshot_obj = ChartScreenshot(chart_url, chart.digest)
@@ -1423,7 +1424,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if not chart:
             return self.response_404()
         if is_semantic_image_unavailable(chart):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(chart))
 
         if cache_payload := ChartScreenshot.get_from_cache_key(digest):
             # The digest is caller-supplied and cache entries are shared
@@ -1503,7 +1504,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if not chart:
             return self.response_404()
         if is_semantic_image_unavailable(chart):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(chart))
 
         current_user = get_current_user()
         if chart.digest != digest:
