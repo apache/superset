@@ -70,6 +70,24 @@ class ImportFormatValidationError(ValidationError):
     """The bundle has malformed serialized content."""
 
 
+def _is_missing_password_rejection(messages: Any) -> bool:
+    """
+    Whether a validation error is the expected "must provide a password for
+    a masked field, pass the replacement value" rejection raised by
+    ``ImportV1DatabaseSchema.validate_password``, as opposed to a format/
+    schema validation failure. This is the user's recoverable mistake of
+    forgetting to supply the password for a masked field, not a bug.
+    """
+    schema_errors = messages.get("_schema", []) if isinstance(messages, dict) else []
+    schema_errors = (
+        schema_errors if isinstance(schema_errors, list) else [schema_errors]
+    )
+    return any(
+        "Must provide a password for the database" in str(message)
+        for message in schema_errors
+    )
+
+
 def load_yaml(file_name: str, content: str) -> dict[str, Any]:
     """Try to load a YAML file"""
     try:
@@ -335,7 +353,17 @@ def load_configs(
                 schema.load(config)
                 configs[file_name] = config
             except ValidationError as exc:
-                logger.warning(
+                # Missing password on a masked field is the expected,
+                # user-recoverable outcome of importing without supplying a
+                # replacement value, not a server-side problem, so it's
+                # logged at DEBUG; other validation failures (format/schema
+                # issues) stay at WARNING since they can be bugs.
+                log = (
+                    logger.debug
+                    if _is_missing_password_rejection(exc.messages)
+                    else logger.warning
+                )
+                log(
                     "Schema validation failed for %s (prefix: %s): %s",
                     file_name,
                     prefix,

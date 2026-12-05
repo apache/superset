@@ -29,6 +29,7 @@ from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.importers.v1.utils import (
+    _is_missing_password_rejection,
     ImportFormatValidationError,
     load_configs,
     load_metadata,
@@ -139,14 +140,20 @@ class ImportModelsCommand(BaseCommand):
                 # Extract detailed error information
                 if hasattr(ex, "messages") and isinstance(ex.messages, dict):
                     for file_name, errors in ex.messages.items():
-                        # The "already exists, pass overwrite=true" check is
-                        # the expected outcome of a user re-importing without
-                        # the flag, not a server-side problem, so it's logged
-                        # at DEBUG; other validation failures (format/schema
-                        # issues) stay at WARNING since they can be bugs.
+                        # The "already exists, pass overwrite=true" check and
+                        # the "must provide a password for a masked field"
+                        # check are both expected, user-recoverable outcomes
+                        # (re-importing without the flag, or without
+                        # supplying a replacement for a masked secret), not
+                        # server-side problems, so they're logged at DEBUG;
+                        # other validation failures (format/schema issues)
+                        # stay at WARNING since they can be bugs.
                         log = (
                             logger.debug
-                            if self._is_overwrite_rejection(errors)
+                            if (
+                                self._is_overwrite_rejection(errors)
+                                or _is_missing_password_rejection(errors)
+                            )
                             else logger.warning
                         )
                         log("Validation failed for %s: %s", file_name, errors)
