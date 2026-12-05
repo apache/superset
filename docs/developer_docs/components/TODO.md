@@ -5,25 +5,24 @@ sidebar_class_name: hidden
 
 # Components TODO
 
-These components were found but not yet supported for documentation generation.
-Future phases will add support for these sources.
+These story files belong to sources that are disabled for documentation
+generation.
 
 ## Summary
 
-- **Total skipped:** 19 story files
-- **Reason:** Import path resolution not yet implemented
+- **Total skipped:** 22 story files
+- **Reason:** The source is disabled in the generator's `SOURCES` configuration
 
 ## Skipped by Source
 
 ### App Components
 
-9 components
+8 components
 
 - [ ] `superset-frontend/src/components/AlteredSliceTag/AlteredSliceTag.stories.tsx`
 - [ ] `superset-frontend/src/components/Chart/DrillDetail/DrillDetailTableControls.stories.tsx`
 - [ ] `superset-frontend/src/components/CopyToClipboard/CopyToClipboard.stories.tsx`
 - [ ] `superset-frontend/src/components/ErrorMessage/ErrorAlert.stories.tsx`
-- [ ] `superset-frontend/src/components/FacePile/FacePile.stories.tsx`
 - [ ] `superset-frontend/src/components/FilterableTable/FilterableTable.stories.tsx`
 - [ ] `superset-frontend/src/components/RowCountLabel/RowCountLabel.stories.tsx`
 - [ ] `superset-frontend/src/components/Tag/Tag.stories.tsx`
@@ -31,9 +30,10 @@ Future phases will add support for these sources.
 
 ### Dashboard Components
 
-2 components
+3 components
 
 - [ ] `superset-frontend/src/dashboard/components/AnchorLink/AnchorLink.stories.tsx`
+- [ ] `superset-frontend/src/dashboard/components/PropertiesModal/sections/AccessSection.stories.tsx`
 - [ ] `superset-frontend/src/dashboard/components/nativeFilters/FilterBar/FilterControls/FilterDivider.stories.tsx`
 
 ### Explore Components
@@ -47,10 +47,13 @@ Future phases will add support for these sources.
 
 ### Feature Components
 
-2 components
+5 components
 
 - [ ] `superset-frontend/src/features/datasets/AddDataset/DatasetPanel/DatasetPanel.stories.tsx`
 - [ ] `superset-frontend/src/features/home/LanguagePicker.stories.tsx`
+- [ ] `superset-frontend/src/features/subjects/SubjectPicker/SubjectPicker.stories.tsx`
+- [ ] `superset-frontend/src/features/subjects/SubjectPile/SubjectPile.stories.tsx`
+- [ ] `superset-frontend/src/features/subjects/SubjectSelectLabel/SubjectSelectLabel.stories.tsx`
 
 ### Filter Components
 
@@ -61,10 +64,11 @@ Future phases will add support for these sources.
 
 ## How to Add Support
 
-1. Determine the correct import path for the source
-2. Update `generate-superset-components.mjs` to handle the source
-3. Add source to `SUPPORTED_SOURCES` array
-4. Re-run the generator
+1. Identify the source in `SOURCES` in `generate-superset-components.mjs`.
+2. Make the source's imports and required context (such as Redux or routing)
+   available to the Developer Portal.
+3. Set `enabled` to `true` for that source and re-run the generator.
+4. Check that the generated examples render in the Developer Portal.
 
 ---
 

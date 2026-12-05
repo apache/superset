@@ -1714,13 +1714,13 @@ sidebar_class_name: hidden
 
 # Components TODO
 
-These components were found but not yet supported for documentation generation.
-Future phases will add support for these sources.
+These story files belong to sources that are disabled for documentation
+generation.
 
 ## Summary
 
 - **Total skipped:** ${skippedFiles.length} story files
-- **Reason:** Import path resolution not yet implemented
+- **Reason:** The source is disabled in the generator's \`SOURCES\` configuration
 
 ## Skipped by Source
 
@@ -1728,10 +1728,11 @@ ${sections}
 
 ## How to Add Support
 
-1. Determine the correct import path for the source
-2. Update \`generate-superset-components.mjs\` to handle the source
-3. Add source to \`SUPPORTED_SOURCES\` array
-4. Re-run the generator
+1. Identify the source in \`SOURCES\` in \`generate-superset-components.mjs\`.
+2. Make the source's imports and required context (such as Redux or routing)
+   available to the Developer Portal.
+3. Set \`enabled\` to \`true\` for that source and re-run the generator.
+4. Check that the generated examples render in the Developer Portal.
 
 ---
 
