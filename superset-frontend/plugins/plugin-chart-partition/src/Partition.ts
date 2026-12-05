@@ -33,6 +33,31 @@ import {
 // Horizontal gap, in px, between the cursor and the tooltip.
 const TOOLTIP_OFFSET = 15;
 
+// Label for SQL NULL dimension values, matching the ECharts plugins.
+export const NULL_STRING = '<NULL>';
+
+/**
+ * Display name for a node's own (leaf) dimension value. SQL NULL becomes
+ * NULL_STRING so it gets a visible label like every other group.
+ */
+export function formatNodeName(value: unknown): string {
+  return value === null || value === undefined ? NULL_STRING : String(value);
+}
+
+/**
+ * Escape text for the tooltip markup. The tooltip HTML goes through
+ * sanitizeHtml, which would otherwise strip labels such as <NULL> as
+ * unknown tags.
+ */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface PartitionDataNode {
   // A plain string for the metric row and the first grouping level;
   // an array of the full ancestor path (e.g. ["a", "a.1", "a.1.1"])
@@ -256,16 +281,17 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
       // below the first grouping level; normalize to this node's own
       // leaf value so sorting, tooltips, on-chart labels, and the
       // categorical color key all key off a plain string.
-      n.name = Array.isArray(n.data.name)
+      const leafName = Array.isArray(n.data.name)
         ? n.data.name[n.data.name.length - 1]
         : n.data.name;
+      n.name = formatNodeName(leafName);
       // If the parent is a metric and we still have
       // the time column, perform a date-time format
       if (n.parent && hasDateNode(n.parent)) {
         // Format timestamp values
         n.weight = equalDateSize ? 1 : n.value;
-        n.value = n.name;
-        n.name = timeFormat(n.name);
+        n.value = leafName;
+        n.name = leafName == null ? NULL_STRING : timeFormat(leafName);
       }
       if (useLogScale) n.weight = Math.log(n.weight + 1);
       n.disp =
@@ -354,7 +380,7 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
             '></div>' +
             '</td>' +
             `<td>${getCategory(n.depth)}</td>` +
-            `<td>${n.name}</td>` +
+            `<td>${escapeHtml(n.name)}</td>` +
             `<td>${n.disp}</td>` +
             '</tr>';
         });
@@ -369,7 +395,7 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
           `<div style='border: thin solid grey; background-color: ${d.color};'` +
           '></div>' +
           '</td>' +
-          `<td>${d.name}</td>` +
+          `<td>${escapeHtml(d.name)}</td>` +
           `<td>${d.disp}</td>` +
           '</tr>';
       }
