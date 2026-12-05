@@ -307,6 +307,14 @@ msgid "%s (Unavailable)"
 msgstr ""
 
 #, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
+#, python-format
 msgid "%s (copy from %s)"
 msgstr ""
 
@@ -413,6 +421,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s chart, dashboard or filter uses this semantic view and will show an error until it is restored."
+msgid_plural "%s charts, dashboards or filters use this semantic view and will show an error until it is restored."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1183,6 +1197,9 @@ msgstr ""
 msgid "A semantic query filter is invalid. Check its operator and values, then try again."
 msgstr ""
 
+msgid "A semantic view with the same name and definition already exists in this semantic layer. Delete or rename it before restoring this one."
+msgstr ""
+
 msgid "A semantic view's provider query is produced when the chart runs and returned with its data."
 msgstr ""
 
@@ -1304,6 +1321,9 @@ msgid "Access"
 msgstr ""
 
 msgid "Access token"
+msgstr ""
+
+msgid "Accessible"
 msgstr ""
 
 msgid "Account"
@@ -1968,6 +1988,12 @@ msgstr ""
 msgid "An alert named \"%(name)s\" already exists"
 msgstr ""
 
+msgid "An alert or report uses this semantic view. Remove or repoint it before archiving the view."
+msgstr ""
+
+msgid "An archived semantic view has the same name and definition. Restore it from Recently Archived, or delete it permanently."
+msgstr ""
+
 msgid "An enclosed time range (both start and end) must be specified when using a Time Comparison."
 msgstr ""
 
@@ -2182,6 +2208,10 @@ msgstr ""
 
 #, python-format
 msgid "An error occurred while importing %s: %s"
+msgstr ""
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
 msgstr ""
 
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
@@ -2446,6 +2476,9 @@ msgstr ""
 msgid "Apply another dashboard filter"
 msgstr ""
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr ""
 
@@ -2493,6 +2526,12 @@ msgstr ""
 msgid "Archive selected dashboards?"
 msgstr ""
 
+#, python-format
+msgid "Archive the other semantic view, %s? You can restore it from Recently Archived."
+msgid_plural "Archive the other semantic views, %s? You can restore them from Recently Archived."
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "Archive the other semantic views?"
 msgstr ""
 
@@ -2502,6 +2541,12 @@ msgstr ""
 #, python-format
 msgid "Archived %s item(s)"
 msgstr ""
+
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Archived by"
 msgstr ""
@@ -8430,6 +8475,12 @@ msgstr ""
 
 msgid "Imported"
 msgstr ""
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "In"
 msgstr ""
@@ -17079,6 +17130,12 @@ msgid "This section contains validation errors"
 msgstr ""
 
 #, python-format
+msgid "This semantic layer cannot be deleted because it still contains %s archived semantic view. Open Recently Archived and delete it permanently first."
+msgid_plural "This semantic layer cannot be deleted because it still contains %s archived semantic views. Open Recently Archived and delete them permanently first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
 msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
 msgstr[0] ""
@@ -17086,6 +17143,18 @@ msgstr[1] ""
 
 msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s archived semantic views. Open Recently Archived and delete them permanently before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s archived semantic view. Turn soft delete back on to delete it permanently from Recently Archived before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s archived semantic views. Turn soft delete back on to delete them permanently from Recently Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "This semantic layer still contains %(count)s semantic view. Delete it before deleting the semantic layer."
@@ -20553,3 +20622,4 @@ msgstr[1] ""
 
 msgid "№"
 msgstr ""
+
