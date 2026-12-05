@@ -481,6 +481,30 @@ class RLSMethod(enum.Enum):
     AS_PREDICATE_SPLICE = enum.auto()
 
 
+def resolve_rls_table(
+    table_node: exp.Table,
+    catalog: str | None,
+    schema: str | None,
+    catalog_schemas: Mapping[str, str | None] | None = None,
+) -> Table:
+    """
+    The fully qualified table RLS rules for a table reference are keyed under.
+
+    Unqualified parts default to ``catalog`` and ``schema``. A table naming a catalog
+    but no schema (``catalog..table``) is read from the schema its catalog gives it,
+    when ``catalog_schemas`` says (``None`` when it doesn't, which is not the schema
+    the statement's own tables default to).
+    """
+    table_schema = table_node.db if table_node.db else schema
+    if not table_node.db and table_node.catalog and catalog_schemas is not None:
+        table_schema = catalog_schemas.get(table_node.catalog.lower())
+    return Table(
+        table_node.name,
+        table_schema,
+        table_node.catalog if table_node.catalog else catalog,
+    )
+
+
 class RLSTransformer:
     """
     AST transformer to apply RLS rules.
@@ -501,22 +525,9 @@ class RLSTransformer:
     def get_predicate(self, table_node: exp.Table) -> exp.Expression | None:
         """
         Get the combined RLS predicate for a table.
-
-        A table naming a catalog but no schema (``catalog..table``) is read from the
-        schema its catalog gives it, when ``catalog_schemas`` says (``None`` when it
-        doesn't, which is not the schema the statement's own tables default to).
         """
-        table_schema = table_node.db if table_node.db else self.schema
-        if (
-            not table_node.db
-            and table_node.catalog
-            and self.catalog_schemas is not None
-        ):
-            table_schema = self.catalog_schemas.get(table_node.catalog.lower())
-        table = Table(
-            table_node.name,
-            table_schema,
-            table_node.catalog if table_node.catalog else self.catalog,
+        table = resolve_rls_table(
+            table_node, self.catalog, self.schema, self.catalog_schemas
         )
         if predicates := self.rules.get(table):
             return sqlglot.and_(*predicates)
@@ -3413,11 +3424,21 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if not predicates and not subquery_predicates:
             return False
 
-        if method == RLSMethod.AS_PREDICATE_SPLICE:
-            self._apply_rls_splice(catalog, schema, predicates)
-            return any(predicates.values())
-
         parsed_predicates = self._parse_rls_predicates(predicates)
+        parsed_subquery_predicates = (
+            self._parse_rls_predicates(subquery_predicates)
+            if subquery_predicates is not None
+            else None
+        )
+
+        if method == RLSMethod.AS_PREDICATE_SPLICE:
+            return self._apply_rls_splice(
+                catalog,
+                schema,
+                parsed_predicates,
+                parsed_subquery_predicates,
+                catalog_schemas,
+            )
 
         transformers = {
             RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
@@ -3425,12 +3446,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
         if method not in transformers:
             raise ValueError(f"Invalid RLS method: {method}")
-
-        parsed_subquery_predicates = (
-            self._parse_rls_predicates(subquery_predicates)
-            if subquery_predicates is not None
-            else None
-        )
 
         transformer = transformers[method](
             catalog, schema, parsed_predicates, catalog_schemas
@@ -3500,16 +3515,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         self,
         catalog: str | None,
         schema: str | None,
-        predicates: dict[Table, list[str]],
-    ) -> None:
+        predicates: dict[Table, list[exp.Expression]],
+        subquery_predicates: dict[Table, list[exp.Expression]] | None,
+        catalog_schemas: Mapping[str, str | None] | None,
+    ) -> bool:
         """
         Apply RLS via text splicing on the original SQL.
 
         Requires the source SQL substring to be available. Raises ``ValueError``
         if it isn't — the caller must ensure the statement was constructed from
         a source string (the standard ``SQLScript`` path does this).
+
+        :returns: True if any rule was applied, False otherwise.
         """
-        from superset.sql.rls_splice import apply_rls_splice
+        from superset.sql.rls_splice import apply_rls_splice, RLSRules
 
         if self._source_sql is None:
             raise ValueError(
@@ -3517,14 +3536,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "this SQLStatement was constructed without one."
             )
 
-        spliced = apply_rls_splice(
+        spliced, applied = apply_rls_splice(
             self._source_sql,
-            catalog,
-            schema,
-            predicates,
+            RLSRules(
+                catalog=catalog,
+                schema=schema,
+                predicates=predicates,
+                subquery_predicates=subquery_predicates,
+                catalog_schemas=catalog_schemas,
+                cte_forward_references=self.engine in CTE_FORWARD_REFERENCE_ENGINES,
+            ),
             dialect=self._dialect,
         )
         self._raw_sql = spliced
+        return applied
 
 
 class KQLSplitState(enum.Enum):

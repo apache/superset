@@ -6030,6 +6030,139 @@ def test_rls_predicate_splice_then_limit_keeps_rls() -> None:
     assert "LIMIT 101" in formatted
 
 
+def _splice(
+    sql: str,
+    rules: dict[Table, list[str]],
+    engine: str = "base",
+    **kwargs: Any,
+) -> tuple[SQLStatement, bool]:
+    statement = SQLStatement(sql, engine)
+    applied = statement.apply_rls(
+        kwargs.pop("catalog", None),
+        kwargs.pop("schema", "public"),
+        rules,
+        RLSMethod.AS_PREDICATE_SPLICE,
+        **kwargs,
+    )
+    return statement, applied
+
+
+@pytest.mark.parametrize(
+    "rule_table, catalog_schemas",
+    [
+        (Table("secret", "dbo", "cat"), {"cat": "dbo"}),
+        (Table("secret", None, "cat"), {"cat": None}),
+    ],
+)
+def test_splice_catalog_qualified_table_read(
+    rule_table: Table,
+    catalog_schemas: dict[str, str | None],
+) -> None:
+    """
+    A ``catalog..table`` read takes its schema from ``catalog_schemas``, as in
+    the AST methods, not the statement's default schema.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM cat..secret",
+        {rule_table: ["tenant_id = 42"]},
+        catalog="cat",
+        catalog_schemas=catalog_schemas,
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM cat..secret WHERE secret.tenant_id = 42"
+    )
+
+
+def test_splice_applies_subquery_predicates() -> None:
+    """
+    A table read in an uncorrelated sub-query gets ``subquery_predicates``.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM a WHERE id IN (SELECT id FROM secret)",
+        {Table("a", "public"): [], Table("secret", "public"): []},
+        subquery_predicates={
+            Table("a", "public"): [],
+            Table("secret", "public"): ["tenant_id = 42"],
+        },
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM a WHERE id IN "
+        "(SELECT id FROM secret WHERE secret.tenant_id = 42)"
+    )
+
+
+def test_splice_subquery_predicates_leave_outer_reads_to_predicates() -> None:
+    """
+    Reads outside a sub-query keep using ``predicates``.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret WHERE id IN (SELECT id FROM secret)",
+        {Table("secret", "public"): ["r = 1"]},
+        subquery_predicates={Table("secret", "public"): ["r = 1", "g = 1"]},
+    )
+    assert applied
+    assert statement.format() == (
+        "SELECT * FROM secret WHERE secret.r = 1 AND (id IN "
+        "(SELECT id FROM secret WHERE secret.r = 1 AND secret.g = 1))"
+    )
+
+
+@pytest.mark.parametrize(
+    "predicates, expected",
+    [
+        (
+            ["a = 1 OR b = 2"],
+            "SELECT * FROM secret WHERE (secret.a = 1 OR secret.b = 2) AND (x = 1)",
+        ),
+        (
+            ["a = 1 OR b = 2", "c = 3"],
+            "SELECT * FROM secret WHERE (secret.a = 1 OR secret.b = 2) "
+            "AND secret.c = 3 AND (x = 1)",
+        ),
+    ],
+)
+def test_splice_or_predicate_keeps_grouping(
+    predicates: list[str],
+    expected: str,
+) -> None:
+    """
+    An ``OR`` predicate is parenthesised before it is ``AND``-ed with anything.
+    """
+    statement, applied = _splice(
+        "SELECT * FROM secret WHERE x = 1",
+        {Table("secret", "public"): predicates},
+    )
+    assert applied
+    assert statement.format() == expected
+
+
+def test_splice_cte_reference_is_not_a_table_read() -> None:
+    """
+    A reference to a CTE is not a read of the table it shares a name with, so
+    nothing is applied (as with the AST methods).
+    """
+    sql = 'WITH "Secret" AS (SELECT 1 AS n) SELECT * FROM Secret'
+    statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
+    assert not applied
+    assert statement.format() == sql
+
+
+def test_splice_accepts_parsed_predicates() -> None:
+    """
+    Predicates already parsed into expressions are spliced like strings.
+    """
+    statement = SQLStatement("SELECT * FROM secret", "base")
+    assert statement.apply_rls(
+        None,
+        "public",
+        {Table("secret", "public"): [parse_one("tenant_id = 42")]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == "SELECT * FROM secret WHERE secret.tenant_id = 42"
+
+
 @pytest.mark.parametrize(
     "sql, table, expected",
     [

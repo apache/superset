@@ -14,7 +14,6 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-
 """
 RLS predicate injection via text splicing.
 
@@ -24,12 +23,15 @@ dialect-specific functions like ``LAST_DAY`` into something else), this approach
   1. Parses the SQL with sqlglot — only to understand structure (scope tree).
   2. Uses sqlglot's tokenizer to get byte-accurate positions for every token
      in the original SQL string.
-  3. For each ``SELECT`` scope that references a table with an RLS predicate,
-     finds the exact byte offset to inject at — either the end of an existing
-     ``WHERE`` clause, or just before ``GROUP BY`` / ``ORDER BY`` / ``HAVING``
-     / ``LIMIT`` / the closing paren of a subquery.
+  3. Finds the table reads RLS applies to the same way the AST-based methods
+     do (``_find_scope_table_reads``, ``resolve_rls_table`` and, for reads in
+     sub-queries, ``_find_subquery_scopes``), and for each one finds the exact
+     byte offset to inject at — either the end of an existing ``WHERE``
+     clause, or just before ``GROUP BY`` / ``ORDER BY`` / ``HAVING`` /
+     ``LIMIT`` / the closing paren of a subquery.
   4. Splices the predicate text directly into the original string at that
-     offset — never calling ``.sql()``, so the generator never runs.
+     offset — never calling ``.sql()`` on the query, so the generator never
+     runs on it.
 
 Result: everything outside the splice points is the original SQL, byte for
 byte. Dialect-specific functions, comments, and formatting are all preserved
@@ -42,34 +44,28 @@ Known limitations:
   - Predicate strings are spliced in as raw SQL. They must come from a trusted
     source (the RLS config), not user input.
   - Predicate **column qualification** (prefixing bare columns with the table
-    alias) currently round-trips the predicate through the sqlglot generator
-    via ``_qualify_predicate``. Predicates that contain dialect-specific
-    functions can therefore still be transpiled by the generator at that step,
-    even though the surrounding query is preserved byte-for-byte. The
-    surrounding-query fidelity guarantee does not extend to the predicate
-    string itself.
-  - A JOIN splice always inserts/extends an ``ON`` clause, same as
-    ``RLSAsPredicateTransformer`` (this module's AST-based counterpart, which
-    has this same limitation on ``master`` today). For a join kind that
-    doesn't accept ``ON`` in the target dialect (e.g. ``NATURAL JOIN``, or
-    ``CROSS JOIN`` outside of MySQL-family dialects where it's a syntax
-    error), this produces invalid SQL rather than silently dropping the
-    predicate — a loud failure, not a bypass, but still worth a dedicated fix
-    in both transformers rather than one-off here.
+    alias) renders the predicate through the sqlglot generator. Predicates
+    that contain dialect-specific functions can therefore still be transpiled
+    at that step, even though the surrounding query is preserved byte-for-byte.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import DialectType
 from sqlglot.optimizer.scope import traverse_scope
 from sqlglot.tokens import Token, TokenType
 
-if TYPE_CHECKING:
-    from superset.sql.parse import Table
-
+from superset.sql.parse import (
+    _find_scope_table_reads,
+    _find_subquery_scopes,
+    resolve_rls_table,
+    Table,
+)
 
 # Token types that end a WHERE clause / FROM section at the current paren depth,
 # indicating where a new predicate must be inserted just before.
@@ -98,6 +94,101 @@ _JOIN_STARTS = {
 }
 
 
+@dataclass(frozen=True)
+class RLSRules:
+    """
+    The RLS rules to apply to a statement, and how to resolve its table names.
+
+    :param catalog: The default catalog for non-qualified table names.
+    :param schema: The default schema for non-qualified table names.
+    :param predicates: Parsed predicates per fully qualified table.
+    :param subquery_predicates: Parsed predicates for tables read inside an
+        uncorrelated sub-query, or ``None`` to use ``predicates`` there too.
+    :param catalog_schemas: See ``resolve_rls_table``.
+    :param cte_forward_references: See ``is_cte``.
+    """
+
+    catalog: str | None
+    schema: str | None
+    predicates: Mapping[Table, list[exp.Expression]]
+    subquery_predicates: Mapping[Table, list[exp.Expression]] | None = None
+    catalog_schemas: Mapping[str, str | None] | None = None
+    cte_forward_references: bool = False
+
+
+def find_rls_reads(
+    tree: exp.Expression,
+    rules: RLSRules,
+    dialect: DialectType,
+) -> list[tuple[exp.Table, exp.Expression]]:
+    """
+    Find every table read in ``tree`` that has RLS predicates, with its predicate.
+
+    The reads are the ones the AST-based RLS methods rewrite: those
+    ``_find_scope_table_reads`` reports, each counted once. A read inside an
+    uncorrelated sub-query takes its predicates from ``subquery_predicates``
+    when given. The predicate returned is the ``AND`` of the table's
+    predicates, with every column qualified by the read's alias (or name).
+    """
+    scopes = traverse_scope(tree)
+    subquery_scopes = (
+        _find_subquery_scopes(scopes)
+        if rules.subquery_predicates is not None
+        else set()
+    )
+    seen: set[int] = set()
+    reads: list[tuple[exp.Table, exp.Expression]] = []
+    for scope in scopes:
+        table_rules = (
+            rules.subquery_predicates
+            if rules.subquery_predicates is not None and id(scope) in subquery_scopes
+            else rules.predicates
+        )
+        for source in _find_scope_table_reads(
+            scope, dialect, rules.cte_forward_references
+        ):
+            # dedupe by identity: a correlated LATERAL reaches one node twice
+            if id(source) in seen:
+                continue
+            seen.add(id(source))
+            table = resolve_rls_table(
+                source, rules.catalog, rules.schema, rules.catalog_schemas
+            )
+            if predicates := table_rules.get(table):
+                reads.append((source, _qualify_predicate(predicates, source)))
+    return reads
+
+
+def _qualify_predicate(
+    predicates: list[exp.Expression],
+    table_node: exp.Table,
+) -> exp.Expression:
+    """
+    ``AND`` the predicates together and qualify their columns with the table's
+    alias (or name), mirroring ``RLSAsPredicateTransformer``.
+    """
+    predicate = sqlglot.and_(*predicates)
+    table_alias = table_node.args.get("alias")
+    qualifier = (table_alias and table_alias.this) or table_node.this
+    for column in predicate.find_all(exp.Column):
+        column.set("table", qualifier.copy())
+    return predicate
+
+
+def _predicate_sql(predicates: list[exp.Expression], dialect: DialectType) -> str:
+    """
+    Render predicates as one condition that can be ``AND``-ed with another.
+
+    Duplicates are dropped, and an ``OR`` is parenthesised so ``pred AND (...)``
+    keeps it whole.
+    """
+    unique = list({p.sql(dialect=dialect): p for p in predicates}.values())
+    combined = sqlglot.and_(*unique)
+    if isinstance(combined, exp.Connector) and not isinstance(combined, exp.And):
+        combined = exp.paren(combined, copy=False)
+    return combined.sql(dialect=dialect)
+
+
 def _splice_priority(text: str) -> int:
     """
     Priority for applying splices at the same offset.
@@ -123,67 +214,35 @@ def _after_previous_token(tokens: list[Token], index: int) -> int:
     return tokens[index - 1].end + 1
 
 
-def _table_from_node(
-    node: exp.Table,
-    catalog: str | None,
-    schema: str | None,
-) -> Table:
-    """
-    Build a fully qualified ``Table`` from a sqlglot ``exp.Table`` node, defaulting
-    unqualified parts to the supplied catalog/schema.
-    """
-    # Imported lazily to avoid a circular import with ``superset.sql.parse``.
-    from superset.sql.parse import Table
-
-    return Table(
-        table=node.name,
-        schema=node.db if node.db else schema,
-        catalog=node.catalog if node.catalog else catalog,
-    )
-
-
 def apply_rls_splice(
     sql: str,
-    catalog: str | None,
-    schema: str | None,
-    predicates: dict[Table, list[str]],
-    dialect: str | None = None,
-) -> str:
+    rules: RLSRules,
+    dialect: DialectType = None,
+) -> tuple[str, bool]:
     """
     Inject RLS predicates into ``sql`` by splicing text at the right positions.
 
     :param sql: The original SQL query. Returned unchanged except at splice points.
-    :param catalog: The default catalog for non-qualified table names.
-    :param schema: The default schema for non-qualified table names.
-    :param predicates: Mapping of ``Table`` to predicate SQL strings. Each entry
-        maps a fully qualified table to one or more raw predicate strings to
-        ``AND`` together when that table is referenced in a SELECT scope.
+    :param rules: The rules to apply.
     :param dialect: The sqlglot dialect used for *parsing only* — to understand
         scope structure and locate token positions. The generator is never
-        called, so this does not affect output formatting.
+        called on the query, so this does not affect its formatting.
     :return: The query with RLS predicates injected into every relevant SELECT
-        scope.
+        scope, and whether any predicate was injected.
     """
-    if not predicates or not any(predicates.values()):
-        return sql
+    if not any(rules.predicates.values()) and not (
+        rules.subquery_predicates and any(rules.subquery_predicates.values())
+    ):
+        return sql, False
 
     resolved_dialect = sqlglot.Dialect.get_or_raise(dialect)
     tokens = list(resolved_dialect.tokenize(sql))
     tree = sqlglot.parse_one(sql, dialect=dialect)
+    reads = find_rls_reads(tree, rules, dialect)
+    if not reads:
+        return sql, False
 
-    splices: list[tuple[int, str]] = []
-    for scope in traverse_scope(tree):
-        splices.extend(
-            _splices_for_scope(
-                sql,
-                tokens,
-                scope,
-                predicates,
-                catalog,
-                schema,
-                dialect,
-            )
-        )
+    splices = _splices_for_reads(sql, tokens, reads, dialect)
 
     # Apply splices in reverse offset order so earlier positions stay valid.
     # For equal offsets, apply predicate/WHERE/ON inserts before ")" inserts.
@@ -191,20 +250,17 @@ def apply_rls_splice(
     result = sql
     for offset, text in splices:
         result = result[:offset] + text + result[offset:]
-    return result
+    return result, True
 
 
-def _splices_for_scope(
+def _splices_for_reads(
     sql: str,
     tokens: list[Token],
-    scope: object,
-    predicates: dict[Table, list[str]],
-    catalog: str | None,
-    schema: str | None,
-    dialect: str | None,
+    reads: list[tuple[exp.Table, exp.Expression]],
+    dialect: DialectType,
 ) -> list[tuple[int, str]]:
     """
-    Compute all splices for a single SELECT scope.
+    Compute the splices that apply each read's predicate.
 
     This mirrors ``RLSAsPredicateTransformer`` semantics:
       - predicates for FROM tables are applied to the SELECT WHERE clause as
@@ -212,41 +268,33 @@ def _splices_for_scope(
       - predicates for JOIN tables are applied to each JOIN ON clause as
         ``pred AND (existing_on)`` (or ``ON pred`` when ON is absent)
     """
-    from_predicates: list[str] = []
-    from_table_ends: list[int] = []
-    join_splices: list[tuple[int, str]] = []
+    # FROM reads, grouped by the SELECT whose WHERE they extend.
+    where_groups: dict[int, tuple[list[int], list[exp.Expression]]] = {}
+    splices: list[tuple[int, str]] = []
 
-    for source in scope.sources.values():  # type: ignore[attr-defined]
-        source_type, table_end, pred_sql = _classify_source_predicate(
-            source,
-            predicates,
-            catalog,
-            schema,
-            dialect,
+    for source, predicate in reads:
+        table_end = _table_end(source)
+        if table_end is None:
+            continue
+
+        if isinstance(source.parent, exp.From):
+            ends, predicates = where_groups.setdefault(id(source.parent), ([], []))
+            ends.append(table_end)
+            predicates.append(predicate)
+        elif isinstance(source.parent, exp.Join):
+            splices.extend(
+                _find_join_splice(
+                    sql, tokens, table_end, _predicate_sql([predicate], dialect)
+                )
+            )
+
+    for ends, predicates in where_groups.values():
+        splices.extend(
+            _find_where_splice(
+                sql, tokens, max(ends), _predicate_sql(predicates, dialect)
+            )
         )
-        if source_type == "none" or table_end is None or pred_sql is None:
-            continue
-
-        if source_type == "from":
-            from_predicates.append(pred_sql)
-            from_table_ends.append(table_end)
-            continue
-
-        join_splice = _find_join_splice(sql, tokens, table_end, pred_sql)
-        if join_splice:
-            join_splices.extend(join_splice)
-
-    if not from_predicates:
-        return join_splices
-
-    combined_predicates = " AND ".join(dict.fromkeys(from_predicates))
-    from_splice = _find_where_splice(
-        sql,
-        tokens,
-        max(from_table_ends),
-        combined_predicates,
-    )
-    return [*join_splices, *from_splice]
+    return splices
 
 
 def _table_end(source: exp.Table) -> int | None:
@@ -255,62 +303,6 @@ def _table_end(source: exp.Table) -> int | None:
     if meta is None:
         return None
     return meta.get("end")
-
-
-def _classify_source_predicate(
-    source: object,
-    predicates: dict[Table, list[str]],
-    catalog: str | None,
-    schema: str | None,
-    dialect: str | None,
-) -> tuple[str, int | None, str | None]:
-    """
-    Return source kind (from/join/none), table end offset, and predicate SQL.
-    """
-    if not isinstance(source, exp.Table):
-        return ("none", None, None)
-
-    table = _table_from_node(source, catalog, schema)
-    table_predicates = [
-        _qualify_predicate(predicate, source, dialect)
-        for predicate in predicates.get(table, [])
-        if predicate
-    ]
-    if not table_predicates:
-        return ("none", None, None)
-
-    table_end = _table_end(source)
-    if table_end is None:
-        return ("none", None, None)
-
-    pred_sql = " AND ".join(dict.fromkeys(table_predicates))
-    if isinstance(source.parent, exp.From):
-        return ("from", table_end, pred_sql)
-    if isinstance(source.parent, exp.Join):
-        return ("join", table_end, pred_sql)
-    return ("none", None, None)
-
-
-def _qualify_predicate(
-    predicate: str,
-    table_node: exp.Table,
-    dialect: str | None,
-) -> str:
-    """
-    Qualify predicate columns with the table alias/name, mirroring
-    ``RLSAsPredicateTransformer``.
-
-    Note: this re-renders the predicate via the sqlglot generator, so the
-    splice-mode fidelity guarantee does not extend to the predicate text
-    itself. Predicates containing dialect-specific functions may be transpiled
-    here even though the surrounding query is preserved byte-for-byte.
-    """
-    parsed = sqlglot.parse_one(predicate, dialect=dialect)
-    table = table_node.alias_or_name
-    table_expr = exp.to_identifier(table)
-    for column in parsed.find_all(exp.Column):
-        column.set("table", table_expr.copy())
-    return parsed.sql(dialect=dialect)
 
 
 def _scan_until_scope_boundary(
