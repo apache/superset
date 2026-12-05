@@ -1495,7 +1495,7 @@ def test_get_dataset_id_macro(mocker: MockerFixture) -> None:
     DatasetDAO.get_table_by_catalog_schema_and_name.return_value = None
     with pytest.raises(DatasetNotFoundError) as excinfo:
         get_dataset_id_macro(database, "my_dataset")
-    assert "No dataset named 'my_dataset' match the criteria" in str(excinfo.value)
+    assert "No dataset named 'my_dataset' matches the criteria" in str(excinfo.value)
 
     # Assert MultipleResultsFound -> DatasetInvalidError translation
     DatasetDAO.get_table_by_catalog_schema_and_name.side_effect = MultipleResultsFound
