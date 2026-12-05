@@ -1070,7 +1070,7 @@ ruff==0.9.7
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
-semver==3.0.4
+semver==3.2.0
     # via apache-superset-extensions-cli
 setuptools==84.2.1
     # via
