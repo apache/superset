@@ -525,12 +525,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
-msgid "%s of the selected items is a semantic view, which cannot be archived: it will be deleted permanently and cannot be recovered."
-msgid_plural "%s of the selected items are semantic views, which cannot be archived: they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-msgstr[1] ""
-
-#, python-format
 msgid "%s operator(s)"
 msgstr ""
 
@@ -2499,15 +2493,14 @@ msgstr ""
 msgid "Archive selected dashboards?"
 msgstr ""
 
+msgid "Archive the other semantic views?"
+msgstr ""
+
 msgid "Archived"
 msgstr ""
 
 #, python-format
 msgid "Archived %s item(s)"
-msgstr ""
-
-#, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
 msgstr ""
 
 msgid "Archived by"
@@ -2521,6 +2514,9 @@ msgstr ""
 
 #, python-format
 msgid "Archived: %s"
+msgstr ""
+
+msgid "Archiving is blocked while an alert or report uses a selected semantic view. Charts and dashboards on archived semantic views show an error until the views are restored."
 msgstr ""
 
 msgid "Archiving or deleting this chart will be blocked while the following alerts or reports use it. Detach or delete them first."
@@ -3046,10 +3042,19 @@ msgstr ""
 msgid "CSS template not found."
 msgstr ""
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr ""
 
 msgid "CSS templates could not be deleted."
+msgstr ""
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
 msgstr ""
 
 msgid "CSV Export"
@@ -3158,6 +3163,9 @@ msgid "Candlestick draws a filled body between open and close. OHLC draws ticks 
 msgstr ""
 
 msgid "Cannot access the query"
+msgstr ""
+
+msgid "Cannot archive semantic views"
 msgstr ""
 
 #, python-format
@@ -4594,6 +4602,9 @@ msgstr ""
 
 #, python-format
 msgid "Could not check which charts and dashboards depend on the selected %s. Deleting them may break charts and dashboards."
+msgstr ""
+
+msgid "Could not check which charts and dashboards use this semantic view. Archiving it may make them unavailable."
 msgstr ""
 
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
@@ -8378,6 +8389,9 @@ msgstr ""
 msgid "Import %s"
 msgstr ""
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr ""
 
@@ -10559,6 +10573,10 @@ msgid "No semantic layers are available to you. Ask your administrator to set up
 msgstr ""
 
 #, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
+
+#, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
 msgstr ""
 
@@ -12670,6 +12688,9 @@ msgstr ""
 msgid "Retry fetching results"
 msgstr ""
 
+msgid "Retry filter"
+msgstr ""
+
 msgid "Retry generation failures before delivery starts. Alerts re-check their condition on each attempt. Delivery failures are not replayed."
 msgstr ""
 
@@ -13611,6 +13632,9 @@ msgstr ""
 msgid "Select file"
 msgstr ""
 
+msgid "Select files"
+msgstr ""
+
 msgid "Select filter"
 msgstr ""
 
@@ -13834,10 +13858,16 @@ msgid_plural "Semantic source is used by %(count)s dependent assets and cannot b
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Semantic view"
+msgstr ""
+
 msgid "Semantic view could not be created."
 msgstr ""
 
 msgid "Semantic view could not be deleted."
+msgstr ""
+
+msgid "Semantic view could not be restored."
 msgstr ""
 
 msgid "Semantic view could not be updated."
@@ -14369,6 +14399,9 @@ msgid "Skip rows is required"
 msgstr ""
 
 msgid "Skip spaces after delimiter"
+msgstr ""
+
+msgid "Skip to main content"
 msgstr ""
 
 msgid "Skipped"
@@ -15300,6 +15333,18 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr ""
 
+#, python-format
+msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr ""
 
@@ -15947,10 +15992,6 @@ msgstr ""
 msgid "The radius of point features, in the units specified below. The final rendered size is this value multiplied by Point Radius Scale."
 msgstr ""
 
-#, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr ""
-
 msgid "The report has been created"
 msgstr ""
 
@@ -16540,6 +16581,12 @@ msgstr ""
 msgid "There was an issue exporting the selected queries"
 msgstr ""
 
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
+
 msgid "There was an issue exporting the selected themes"
 msgstr ""
 
@@ -17045,6 +17092,9 @@ msgid "This semantic layer still contains %(count)s semantic view. Delete it bef
 msgid_plural "This semantic layer still contains %(count)s semantic views. Delete them before deleting the semantic layer."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This semantic layer still contains semantic views. Delete them before deleting the semantic layer."
+msgstr ""
 
 msgid "This semantic provider cannot apply the requested offset. Turn off pagination or use a supported limit and offset."
 msgstr ""
@@ -19180,6 +19230,9 @@ msgstr ""
 msgid "You don't have permission to export images"
 msgstr ""
 
+msgid "You don't have permission to import CSS templates."
+msgstr ""
+
 msgid "You don't have permission to modify the value."
 msgstr ""
 
@@ -20288,6 +20341,9 @@ msgstr ""
 msgid "semantic layer"
 msgstr ""
 
+msgid "semantic view"
+msgstr ""
+
 msgid "send_failed_reports requires retry_on_failure to be enabled"
 msgstr ""
 
@@ -20497,4 +20553,3 @@ msgstr[1] ""
 
 msgid "№"
 msgstr ""
-
