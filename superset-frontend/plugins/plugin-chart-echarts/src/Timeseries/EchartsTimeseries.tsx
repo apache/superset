@@ -202,8 +202,7 @@ export default function EchartsTimeseries({
     (formData.vizType === VizType.Line ||
       formData.vizType === VizType.Scatter) &&
     formData.showSelectorLegend !== false &&
-    (showHighlightLegend ||
-      (deselectedSeries.length > 0 && deselectedOpacity !== 1));
+    showHighlightLegend;
   const [highlightMode, setHighlightMode] = useState(false);
   const toggleHighlightMode = useCallback(
     () => setHighlightMode(enabled => !enabled),
