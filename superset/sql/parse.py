@@ -2006,26 +2006,32 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except sqlglot.errors.SqlglotError:
             return none_result
 
-        # Top-level semicolon offsets (depth 0).
-        boundaries: list[int] = []
+        # Split at top-level (depth 0) semicolons, skipping pieces with no tokens
+        # (only whitespace and comments), which hold no statement.
+        sources: list[str | None] = []
+        start = 0
+        has_tokens = False
         depth = 0
         for tok in tokens:
+            if tok.token_type == sqlglot.tokens.TokenType.SEMICOLON and depth == 0:
+                if has_tokens:
+                    sources.append(script[start : tok.start].strip())
+                start = tok.end + 1
+                has_tokens = False
+                continue
+            has_tokens = True
             if tok.token_type == sqlglot.tokens.TokenType.L_PAREN:
                 depth += 1
             elif tok.token_type == sqlglot.tokens.TokenType.R_PAREN:
                 # Clamp at 0 so malformed SQL with unbalanced ')' can't drive
                 # depth negative and misclassify later semicolons as nested.
                 depth = max(0, depth - 1)
-            elif tok.token_type == sqlglot.tokens.TokenType.SEMICOLON and depth == 0:
-                boundaries.append(tok.start)
+        if has_tokens:
+            sources.append(script[start:].strip())
 
-        starts = [0, *(b + 1 for b in boundaries)]
-        ends = [*boundaries, len(script)]
-        sources = [script[s:e].strip() for s, e in zip(starts, ends, strict=True)]
-        sources = [s for s in sources if s]
         if len(sources) != expected_count:
             return none_result
-        return list(sources)
+        return sources
 
     @classmethod
     def _parse_statement(

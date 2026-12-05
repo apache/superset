@@ -6422,6 +6422,37 @@ def test_splice_outer_join_without_condition_uses_subquery(sql: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "script, sources",
+    [
+        ("SELECT * FROM secret;\n-- trailing comment", ["SELECT * FROM secret"]),
+        ("SELECT * FROM secret; /* trailing */", ["SELECT * FROM secret"]),
+        (
+            "SELECT 1;\n-- only a comment\n;\nSELECT * FROM secret",
+            ["SELECT 1", "SELECT * FROM secret"],
+        ),
+        ("-- leading\nSELECT * FROM secret;", ["-- leading\nSELECT * FROM secret"]),
+    ],
+)
+def test_splice_script_with_comment_only_text(script: str, sources: list[str]) -> None:
+    """
+    Text holding only comments between or after statements doesn't count as a
+    statement, so every statement keeps its source SQL and is spliced.
+    """
+    parsed = SQLScript(script, "base")
+    assert [statement._source_sql for statement in parsed.statements] == sources
+    for statement in parsed.statements:
+        statement.apply_rls(
+            None,
+            "public",
+            {Table("secret", "public"): ["tenant_id = 42"]},
+            RLSMethod.AS_PREDICATE_SPLICE,
+        )
+    assert parsed.statements[-1].format() == (
+        sources[-1] + " WHERE secret.tenant_id = 42"
+    )
+
+
+@pytest.mark.parametrize(
     "sql, table, expected",
     [
         (
