@@ -21,6 +21,8 @@ import pytest
 import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
+from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import HTTPConnectionPool
 from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from superset.reports.notifications.exceptions import (
@@ -747,9 +749,11 @@ def test_send_refused_connection_is_retried(monkeypatch, mock_header_data) -> No
     """A connection that was never opened delivered nothing, so it is retried."""
     refused = requests.exceptions.ConnectionError(
         MaxRetryError(
-            pool=None,
+            pool=HTTPConnectionPool("localhost"),
             url="/webhook",
-            reason=NewConnectionError(None, "Connection refused"),
+            reason=NewConnectionError(
+                HTTPConnection("localhost"), "Connection refused"
+            ),
         )
     )
     calls = _count_posts_raising(monkeypatch, mock_header_data, refused)
