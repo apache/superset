@@ -29,7 +29,10 @@ import { RootState } from 'src/dashboard/types';
 import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
 import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
 import { dashboardFilterLimits, hasLimits } from 'src/utils/timeRangeLimits';
-import { scopeDatasetIds } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import {
+  scopeDatasetIds,
+  useChartDatasetIds,
+} from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import useEffectEvent from 'src/hooks/useEffectEvent';
 import {
   BaseModalWrapper,
@@ -139,7 +142,7 @@ function FiltersConfigModal({
   const limitsPayload = useSelector(
     (state: RootState) => state.timeRangeLimits.payload,
   );
-  const charts = useSelector((state: RootState) => state.charts);
+  const chartDatasetIds = useChartDatasetIds();
   const [timeRangeDefaultsCheck, setTimeRangeDefaultsCheck] =
     useState<Promise<Record<string, string | undefined>>>();
 
@@ -156,7 +159,7 @@ function FiltersConfigModal({
             ? dashboardFilterLimits(
                 limitsPayload,
                 dashboardId,
-                scopeDatasetIds(charts, filter.chartsInScope),
+                scopeDatasetIds(chartDatasetIds, filter.chartsInScope),
               ).levels
             : levels,
         ),
@@ -164,7 +167,13 @@ function FiltersConfigModal({
     } else {
       setTimeRangeDefaultsCheck(undefined);
     }
-  }, [filterConfigMap, timeRangeLimits, limitsPayload, charts, dashboardId]);
+  }, [
+    filterConfigMap,
+    timeRangeLimits,
+    limitsPayload,
+    chartDatasetIds,
+    dashboardId,
+  ]);
   const customizationState = useItemStateManager(
     initialCustomizationOrder,
     chartCustomizationConfigMap,

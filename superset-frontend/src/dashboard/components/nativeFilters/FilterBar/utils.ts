@@ -28,7 +28,7 @@ import {
   type TimeRangeLimits,
 } from '@superset-ui/core';
 import { isEqual, omit } from 'lodash-es';
-import { useSelector } from 'react-redux';
+import { shallowEqual, useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { testWithId } from 'src/utils/testUtils';
@@ -336,21 +336,35 @@ export const selectOptionQueryHeld = (state: RootState) => {
 export const useOptionQueryHeld = () =>
   useSelector<RootState, boolean>(selectOptionQueryHeld);
 
+/** Each dashboard chart's table dataset id, `null` for any other datasource. */
+export const selectChartDatasetIds = (
+  state: RootState,
+): Record<number, number | null> =>
+  Object.fromEntries(
+    Object.entries(state.charts ?? {}).map(([chartId, chart]) => [
+      chartId,
+      tableDatasetId(chart?.form_data?.datasource),
+    ]),
+  );
+
+/**
+ * The chart dataset ids, kept equal across chart actions that change no
+ * chart's datasource.
+ */
+export const useChartDatasetIds = () =>
+  useSelector(selectChartDatasetIds, shallowEqual);
+
 /**
  * The datasets of the tables behind `chartIds`, the datasets that judge a
  * Time Range filter with that scope; `null` (every dataset) when the scope
  * isn't known.
  */
 export const scopeDatasetIds = (
-  charts: RootState['charts'],
+  datasetIds: Record<number, number | null>,
   chartIds: number[] | undefined,
 ): Set<number | null> | null =>
   chartIds
-    ? new Set(
-        chartIds.map(chartId =>
-          tableDatasetId(charts[chartId]?.form_data?.datasource),
-        ),
-      )
+    ? new Set(chartIds.map(chartId => datasetIds[chartId] ?? null))
     : null;
 
 /**
@@ -375,7 +389,7 @@ export const selectFilterTimeRangeLimits = (
   return dashboardFilterLimits(
     payload,
     dashboardId ?? undefined,
-    scopeDatasetIds(state.charts, chartsInScope),
+    scopeDatasetIds(selectChartDatasetIds(state), chartsInScope),
   );
 };
 

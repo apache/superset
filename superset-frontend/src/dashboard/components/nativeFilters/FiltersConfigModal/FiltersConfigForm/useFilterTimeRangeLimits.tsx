@@ -48,7 +48,10 @@ import {
   FILTERS_WITH_ADHOC_FILTERS,
   limitsUnavailableMessage,
 } from 'src/dashboard/components/nativeFilters/utils';
-import { scopeDatasetIds } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import {
+  scopeDatasetIds,
+  useChartDatasetIds,
+} from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import type { NativeFiltersForm } from '../types';
 import type { DashboardTimeRangeLimitsState } from '../useDashboardTimeRangeLimits';
 import { timeRangeCheckMessage } from '../utils';
@@ -83,7 +86,7 @@ export function useScopedTimeRangeLimits(
   const layout = useSelector(
     (state: RootState) => state.dashboardLayout.present,
   );
-  const charts = useSelector((state: RootState) => state.charts);
+  const chartDatasetIds = useChartDatasetIds();
   const payload = useSelector(
     (state: RootState) => state.timeRangeLimits.payload,
   );
@@ -104,10 +107,10 @@ export function useScopedTimeRangeLimits(
       limits: dashboardFilterLimits(
         payload,
         timeRangeLimits.limits.dashboardId,
-        scopeDatasetIds(charts, chartsInScope),
+        scopeDatasetIds(chartDatasetIds, chartsInScope),
       ),
     };
-  }, [timeRangeLimits, payload, scope, chartIds, layout, charts]);
+  }, [timeRangeLimits, payload, scope, chartIds, layout, chartDatasetIds]);
 }
 
 /** What the dashboard's time range limits mean for the edited filter. */
