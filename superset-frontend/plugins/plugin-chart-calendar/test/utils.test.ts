@@ -200,3 +200,14 @@ test('convertUTCTimestampToLocal resolves a skipped local midnight forward withi
     ]);
   });
 });
+
+test('convertUTCTimestampToLocal keeps the UTC time of day', () => {
+  withTimeZone('Australia/Sydney', () => {
+    const local = new Date(
+      convertUTCTimestampToLocal(Date.UTC(2024, 0, 15, 13, 45)),
+    );
+    expect([local.getDate(), local.getHours(), local.getMinutes()]).toEqual([
+      15, 13, 45,
+    ]);
+  });
+});

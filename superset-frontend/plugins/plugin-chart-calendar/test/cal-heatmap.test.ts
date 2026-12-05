@@ -216,3 +216,19 @@ test('afterLoadData keeps one point per day across a skipped local midnight', ()
     );
   });
 });
+
+test('afterLoadData keeps hourly points on their UTC hour across a fall-back day', () => {
+  withTimeZone('America/New_York', () => {
+    const points: Record<string, number> = {};
+    for (let hour = 0; hour < 24; hour += 1) {
+      points[String(Date.UTC(2024, 10, 3, hour) / 1000)] = 1;
+    }
+
+    const placed = new CalHeatMap().options.afterLoadData(points);
+    const hours = Object.keys(placed).map(key =>
+      new Date(Number(key) * 1000).getHours(),
+    );
+
+    expect(hours).toEqual(Array.from({ length: 24 }, (_, hour) => hour));
+  });
+});
