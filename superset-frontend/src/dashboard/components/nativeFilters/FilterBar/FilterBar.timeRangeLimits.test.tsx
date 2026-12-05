@@ -690,6 +690,49 @@ test('limits loaded with no rule: Clear all and Apply filters clear the time ran
   }
 });
 
+test('limits on outside its scope: Clear all and Apply filters clear the time range filter', async () => {
+  setupLimits();
+  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  try {
+    const state = timeRangeState({ value: 'Last week' });
+    renderLimitsBar({
+      ...state,
+      timeRangeLimits: {
+        ...state.timeRangeLimits,
+        payload: {
+          global: LIMITS_UNSET,
+          dashboard: LIMITS_UNSET,
+          datasets: [{ id: 999, name: 'elsewhere', policy: LIMITS_SPAN_90 }],
+          timezone: 'UTC',
+        },
+      },
+    });
+    await until(() =>
+      expect(screen.getByText('Pick last week')).toBeInTheDocument(),
+    );
+    updateDataMaskSpy.mockClear();
+
+    await act(async () => {
+      await userEvent.click(screen.getByTestId(getTestId('clear-button')));
+    });
+
+    await act(async () => {
+      await userEvent.click(applyButton());
+    });
+
+    expect(updateDataMaskSpy).toHaveBeenCalledWith(
+      TIME_FILTER_ID,
+      expect.objectContaining({
+        extraFormData: {},
+        filterState: expect.objectContaining({ value: undefined }),
+      }),
+    );
+  } finally {
+    updateDataMaskSpy.mockRestore();
+    teardownLimits();
+  }
+});
+
 test('flag off: Clear all and Apply filters clear the time range filter', async () => {
   setupLimits();
   window.featureFlags = {};

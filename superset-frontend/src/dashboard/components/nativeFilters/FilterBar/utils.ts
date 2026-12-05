@@ -43,6 +43,7 @@ import {
   dashboardFilterLimits,
   describeFailure,
   describeLimit,
+  hasLimits,
   tableDatasetId,
   type ChartRangeFailure,
   type LimitCheck,
@@ -376,6 +377,28 @@ export const selectFilterTimeRangeLimits = (
     dashboardId ?? undefined,
     scopeDatasetIds(state.charts, chartsInScope),
   );
+};
+
+/**
+ * The ids of the Time Range filters "Clear all" keeps: the ones whose own
+ * limits set a rule, or every one while the limits are loading or failed.
+ */
+export const selectTimeFiltersKeptOnClear = (
+  state: RootState,
+  filters: { id: string; filterType?: string; chartsInScope?: number[] }[],
+): string[] => {
+  if (selectTimeRangeLimitsMode(state) === 'off') {
+    return [];
+  }
+  return filters
+    .filter(({ filterType, chartsInScope }) => {
+      if (filterType !== 'filter_time') {
+        return false;
+      }
+      const limits = selectFilterTimeRangeLimits(state, chartsInScope);
+      return !limits || hasLimits(limits.levels);
+    })
+    .map(({ id }) => id);
 };
 
 export const useFilterTimeRangeLimits = (

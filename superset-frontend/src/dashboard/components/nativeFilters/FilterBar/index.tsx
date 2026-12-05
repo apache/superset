@@ -82,6 +82,7 @@ import {
   clearedCustomizationTarget,
   getAppliedFilterLogPayload,
   getFiltersToApply,
+  selectTimeFiltersKeptOnClear,
   stripLimitFlags,
   useServerMarks,
   useTimeRangeLimitsMode,
@@ -298,6 +299,10 @@ const FilterBar: FC<FiltersBarProps> = ({
 
   const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
   const limitsMode = useTimeRangeLimitsMode();
+  const timeFiltersKeptOnClear = useSelector<RootState, string[]>(
+    state => selectTimeFiltersKeptOnClear(state, nativeFilterValues),
+    isEqual,
+  );
   const serverMarks = useServerMarks();
   const invalidDrafts = useInvalidTimeRangeDrafts();
   const inScopeFilterIds = useMemo(
@@ -779,7 +784,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       // Only clear in-scope filters
       if (!inScopeFilterIds.has(id)) return;
       // The time range limits need a Time Range filter value
-      if (filterType === 'filter_time' && limitsMode !== 'off') return;
+      if (timeFiltersKeptOnClear.includes(id)) return;
 
       // Cleared values stage as explicit null ([null, null] for ranges), never
       // undefined: the select plugin's init effect treats undefined as
@@ -849,7 +854,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     visibleChartCustomizationValues,
     clearAllTriggers,
     dispatch,
-    limitsMode,
+    timeFiltersKeptOnClear,
   ]);
 
   const handleClearAllComplete = useCallback((filterId: string) => {
