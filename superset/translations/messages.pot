@@ -2867,6 +2867,9 @@ msgstr ""
 msgid "Bar orientation"
 msgstr ""
 
+msgid "Bar series on a numeric x-axis use a categorical axis by default, so bars do not overflow and tick labels line up with the data. Enable to use a continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr ""
 
@@ -4530,6 +4533,9 @@ msgid "Continue"
 msgstr ""
 
 msgid "Continuous"
+msgstr ""
+
+msgid "Continuous numeric axis"
 msgstr ""
 
 msgid "Contours"
