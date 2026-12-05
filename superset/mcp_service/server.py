@@ -455,6 +455,7 @@ def _tool_allowed_for_current_user(tool: Any) -> bool:
             _get_app_context_manager,
             get_user_from_request,
             is_tool_visible_to_current_user,
+            is_tool_visible_without_user,
             MCPNoAuthSourceError,
         )
 
@@ -463,13 +464,12 @@ def _tool_allowed_for_current_user(tool: Any) -> bool:
                 try:
                     g.user = get_user_from_request()
                 except MCPNoAuthSourceError:
-                    # No auth source configured → only pass public tools
-                    # (those with no class-level permission requirement).
-                    func = getattr(tool, "fn", tool)
-                    return not getattr(func, "_class_permission_name", None)
+                    return is_tool_visible_without_user(tool)
                 except (PermissionError, ValueError):
                     # Rejected API-key, JWT, or guest credentials deny all tools,
                     # matching RBACToolVisibilityMiddleware's fail-closed path.
+                    return False
+                if g.user is None:
                     return False
             return is_tool_visible_to_current_user(tool)
 
@@ -487,26 +487,15 @@ def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
     return [tool for tool in tools if _tool_allowed_for_current_user(tool)]
 
 
-async def _filter_visible_tools_fail_open(tools: Sequence[Any]) -> Sequence[Any]:
-    """Run the permission filter in the metadata thread, failing open on error.
-
-    ``run_in_metadata_thread`` reloads the caller's ORM user itself before the
-    filter ever runs (e.g. a metadata-pool-exhaustion failure), so a bare
-    ``await run_in_metadata_thread(...)`` here would raise before any fail-open
-    handling inside the filter gets a chance to run. Call-time RBAC still
-    enforces permissions, so an unexpected failure here shows every tool
-    rather than breaking search, matching
-    ``RBACToolVisibilityMiddleware.on_list_tools``.
-    """
+async def _filter_visible_tools(tools: Sequence[Any]) -> Sequence[Any]:
+    """Return no search candidates if the permission filter cannot run."""
     try:
         return await run_in_metadata_thread(
             _filter_tools_by_current_user_permission, tools
         )
     except Exception:  # noqa: BLE001
-        logger.warning(
-            "MCP tool search: failed to filter tools, showing all", exc_info=True
-        )
-        return tools
+        logger.warning("MCP tool search: failed to filter tools", exc_info=True)
+        return []
 
 
 def _create_search_result_serializer(
@@ -837,7 +826,7 @@ def _create_search_transform(  # noqa: C901
             async def _get_visible_tools(self, ctx: Context) -> Sequence[Any]:
                 """Return only tools visible to the current authenticated user."""
                 tools = await super()._get_visible_tools(ctx)
-                return await _filter_visible_tools_fail_open(tools)
+                return await _filter_visible_tools(tools)
 
             async def _search(
                 self, tools: Sequence[Tool], query: str
@@ -866,7 +855,7 @@ def _create_search_transform(  # noqa: C901
             tools = await super()._get_visible_tools(ctx)
             # Permission lookups need a metadata connection; see
             # RBACToolVisibilityMiddleware.on_list_tools.
-            return await _filter_visible_tools_fail_open(tools)
+            return await _filter_visible_tools(tools)
 
         async def _search(self, tools: Sequence[Tool], query: str) -> Sequence[Tool]:
             """Promote visible exact names and contiguous name runs before the limit."""
