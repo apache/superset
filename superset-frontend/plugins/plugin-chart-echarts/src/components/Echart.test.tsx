@@ -24,6 +24,7 @@ import Echart, {
   isReportScreenshotMode,
 } from './Echart';
 import type { EchartsProps } from '../types';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 
 type Handler = (params: unknown) => void;
 type Listener = {
@@ -158,6 +159,23 @@ beforeEach(() => {
       value.mockClear();
     }
   });
+});
+
+test('reports distinct legend names even when the native legend is hidden', () => {
+  const reportLegendNames = jest.fn();
+
+  render(
+    <ChartLegendNamesContext.Provider value={reportLegendNames}>
+      {renderEchart({
+        echartOptions: {
+          legend: { show: false, data: ['West', { name: 'East' }, 'West'] },
+        },
+      })}
+    </ChartLegendNamesContext.Provider>,
+    { useRedux: true, initialState },
+  );
+
+  expect(reportLegendNames).toHaveBeenLastCalledWith(['West', 'East']);
 });
 
 test('replaces stale query event handlers without clearing regular event handlers', async () => {
