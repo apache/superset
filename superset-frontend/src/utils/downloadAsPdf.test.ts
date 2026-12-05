@@ -180,3 +180,29 @@ test('forwards both bound toast callbacks to forceLoadAllCharts', async () => {
     addInfoToast,
   );
 });
+
+test('excludes map controls whose CSS icons break the PDF serialization', async () => {
+  const element = document.createElement('div');
+  jest.spyOn(document, 'querySelector').mockReturnValue(element);
+  const domToPdf = jest.requireMock('dom-to-pdf').default as jest.Mock;
+  domToPdf.mockResolvedValue(undefined);
+
+  await downloadAsPdf(
+    '.some-selector',
+    'test-file',
+    true,
+  )({} as SyntheticEvent);
+
+  expect(domToPdf).toHaveBeenCalledWith(
+    element,
+    expect.objectContaining({
+      excludeClassNames: expect.arrayContaining([
+        'header-controls',
+        'maplibregl-ctrl-attrib',
+        'maplibregl-ctrl-logo',
+        'mapboxgl-ctrl-attrib',
+        'mapboxgl-ctrl-logo',
+      ]),
+    }),
+  );
+});
