@@ -626,6 +626,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       col: key,
                       op: '==' as any,
                       val: extractTextFromHTML(cellValue),
+                      grain: isTemporalColumn ? timeGrain : undefined,
                     },
               ],
               groupbyFieldName: 'groupby',

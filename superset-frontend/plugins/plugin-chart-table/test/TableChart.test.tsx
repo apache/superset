@@ -3927,48 +3927,68 @@ describe('Drill-to-Detail Temporal Range Logic', () => {
     const tbody = screen.getAllByRole('rowgroup')[1];
     fireEvent.contextMenu(tbody.querySelectorAll('td')[0]);
 
-    const [, , { drillToDetail }] = onContextMenu.mock.calls[0];
-    return drillToDetail.find((f: any) => f.col === '__timestamp');
+    const [, , { drillToDetail, drillBy }] = onContextMenu.mock.calls[0];
+    return {
+      drillToDetail: drillToDetail.find((f: any) => f.col === '__timestamp'),
+      drillBy: drillBy.filters.find((f: any) => f.col === '__timestamp'),
+    };
   };
 
   test('uses TEMPORAL_RANGE for monthly grain', () => {
-    const filter = renderChartAndOpenContextMenu(TimeGranularity.MONTH);
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+    );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toContain(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toContain(
       '2020-01-01T12:34:56.000Z : 2020-02-01T00:00:00.000Z',
     );
   });
 
+  test('includes the selected grain in temporal drill-by filters', () => {
+    const { drillBy } = renderChartAndOpenContextMenu(TimeGranularity.MONTH);
+
+    expect(drillBy).toEqual(
+      expect.objectContaining({
+        col: '__timestamp',
+        op: '==',
+        grain: TimeGranularity.MONTH,
+      }),
+    );
+  });
+
   test('uses the full bucket for week ending sunday grain', () => {
-    const filter = renderChartAndOpenContextMenu(
+    const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.WEEK_ENDING_SUNDAY,
       '2020-01-05T00:00:00',
     );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toBe(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toBe(
       '2019-12-30T00:00:00.000Z : 2020-01-06T00:00:00.000Z',
     );
   });
 
   test('uses the full bucket for week ending saturday grain', () => {
-    const filter = renderChartAndOpenContextMenu(
+    const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.WEEK_ENDING_SATURDAY,
       '2020-01-04T00:00:00',
     );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toBe(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toBe(
       '2019-12-29T00:00:00.000Z : 2020-01-05T00:00:00.000Z',
     );
   });
 
   test('correctly handles NULL values by emitting IS NULL instead of 1970 timestamp', () => {
-    const filter = renderChartAndOpenContextMenu(TimeGranularity.MONTH, null);
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+      null,
+    );
 
-    expect(filter.op).toBe('IS NULL');
-    expect(filter.val).toBeNull();
+    expect(drillToDetail.op).toBe('IS NULL');
+    expect(drillToDetail.val).toBeNull();
   });
 });
 

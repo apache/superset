@@ -698,6 +698,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         clientY: number,
       ) => {
         const drillToDetailFilters: BinaryQueryObjectFilterClause[] = [];
+        const isTemporalColumn = filteredColumnsMeta.some(
+          column =>
+            column.key === cellPoint.key &&
+            column.dataType === GenericDataType.Temporal,
+        );
         filteredColumnsMeta.forEach(col => {
           if (!col.isMetric) {
             const dataRecordValue = value[col.key];
@@ -760,6 +765,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       ? 'IS NULL'
                       : '==') as any,
                     val: extractTextFromHTML(cellPoint.value),
+                    grain: isTemporalColumn ? timeGrain : undefined,
                   },
                 ],
                 groupbyFieldName: 'groupby',
