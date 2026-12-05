@@ -126,11 +126,11 @@ from superset.time_range_limits.enforcement import (
     check_chart_date_ranges,
     data_mask_is_readable,
     has_temporal_column,
+    limits_unavailable_error,
     report_dashboard_charts,
     report_time_data_mask,
     Target,
     time_filter_ids_in_scope,
-    unavailable_error,
 )
 from superset.time_range_limits.policy import (
     FEATURE_FLAG as TIME_RANGE_LIMITS_FLAG,
@@ -2407,7 +2407,7 @@ class BaseReportState:
                     datasource, datetime.now(), dashboard
                 )
             except TimeRangeLimitsInvalidError as ex:
-                unavailable = unavailable_error(datasource, dashboard)
+                unavailable = limits_unavailable_error(datasource, dashboard)
                 raise ReportScheduleTimeRangeLimitsUnavailableError(
                     [unavailable.error]
                 ) from ex

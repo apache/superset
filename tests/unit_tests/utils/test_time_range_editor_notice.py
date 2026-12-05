@@ -295,7 +295,7 @@ def test_payload_db_error_is_null_and_a_warning(
         "superset.daos.key_value.KeyValueDAO.get_entry",
         side_effect=OperationalError("SELECT", {}, Exception("gone")),
     )
-    with caplog.at_level(logging.WARNING, logger="superset.time_range_limits.policy"):
+    with caplog.at_level(logging.WARNING, logger="superset.time_range_limits.notice"):
         payload = dashboard_limits_payload(edited_by(mocker, 2), NOW)
 
     assert payload["editor_notice"] is None

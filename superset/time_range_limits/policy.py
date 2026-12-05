@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import operator
 import os
 import re
 from collections.abc import Callable, Sequence
@@ -664,20 +665,7 @@ def never_longer(value: Rule, limit: Rule) -> bool:
     days away from ``now``. A day-or-longer ``value``
     under a sub-day ``limit`` never compares.
     """
-    value_measure, limit_measure = _measure(value), _measure(limit)
-    if value_measure is None or limit_measure is None:
-        return False
-    value_kind, value_amount = value_measure
-    limit_kind, limit_amount = limit_measure
-    if value_kind == limit_kind:
-        return value_amount <= limit_amount
-    if limit_kind == "seconds":
-        return False
-    shortest = _min_days(limit_amount) if limit_kind == "months" else limit_amount
-    if value_kind == "seconds":
-        return value_amount <= shortest * _SECONDS_PER_DAY
-    longest = _max_days(value_amount) if value_kind == "months" else value_amount
-    return longest <= shortest
+    return _compare_lengths(value, limit, operator.le)
 
 
 def always_shorter(value: Rule, limit: Rule) -> bool:
@@ -685,20 +673,26 @@ def always_shorter(value: Rule, limit: Rule) -> bool:
     Whether ``value`` is shorter than ``limit``, whatever the calendar: the
     strict form of ``never_longer``, so the two can never tie.
     """
+    return _compare_lengths(value, limit, operator.lt)
+
+
+def _compare_lengths(
+    value: Rule, limit: Rule, compare: Callable[[float, float], bool]
+) -> bool:
     value_measure, limit_measure = _measure(value), _measure(limit)
     if value_measure is None or limit_measure is None:
         return False
     value_kind, value_amount = value_measure
     limit_kind, limit_amount = limit_measure
     if value_kind == limit_kind:
-        return value_amount < limit_amount
+        return compare(value_amount, limit_amount)
     if limit_kind == "seconds":
         return False
     shortest = _min_days(limit_amount) if limit_kind == "months" else limit_amount
     if value_kind == "seconds":
-        return value_amount < shortest * _SECONDS_PER_DAY
+        return compare(value_amount, shortest * _SECONDS_PER_DAY)
     longest = _max_days(value_amount) if value_kind == "months" else value_amount
-    return longest < shortest
+    return compare(longest, shortest)
 
 
 def _override_field(value: Rule, limit: Rule) -> str | None:
@@ -1905,8 +1899,6 @@ def check_restored_limits(
     """
     if not feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
         return
-    from marshmallow import ValidationError
-
     from superset.commands.exceptions import TimeRangeLimitsRestoreError
 
     stored = stored_limits(live)

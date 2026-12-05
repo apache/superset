@@ -21,7 +21,7 @@ from __future__ import annotations
 import copy
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import Any, cast, Literal, NamedTuple, TYPE_CHECKING
 
@@ -39,7 +39,11 @@ from superset.common.utils.time_range_utils import (
     is_valid_date,
     is_valid_date_range,
 )
-from superset.constants import EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS, TimeGrain
+from superset.constants import (
+    EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
+    NO_TIME_RANGE,
+    TimeGrain,
+)
 from superset.dashboards.layout import _first_container_path
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager, security_manager
@@ -438,7 +442,7 @@ def _has_time_request(value: Any) -> bool:
                 and item is not None
                 and item != ""
                 and not (
-                    key in {"time_range", "time_range_b"} and item == _NO_TIME_RANGE
+                    key in {"time_range", "time_range_b"} and item == NO_TIME_RANGE
                 )
                 and not (
                     key in {"time_offsets", "time_compare", "time_compare_b"}
@@ -571,7 +575,6 @@ def _semantic_query_ranges(  # pylint: disable=too-many-arguments
     """The ranges of one query the mapper sends: the main one or a time
     comparison, see ``_semantic_view_ranges``."""
     from superset.common.utils.time_range_utils import get_time_range_from_filters
-    from superset.constants import NO_TIME_RANGE
 
     filters = query_object.filter or []
     kind = "time_range" if query_object.time_range else "adhoc_filter"
@@ -1375,17 +1378,17 @@ def _query_checks(
     ``(query, result type, ranges, is the totals query)`` of each query whose SQL
     runs. The contribution totals query runs as ``full`` whatever its result type.
     """
-    totals_index = _contribution_totals_index(query_context.queries)
-    checks = []
-    for index, query_object in enumerate(query_context.queries):
-        result_type = query_object.result_type or query_context.result_type
-        if index == totals_index:
-            result_type = ChartDataResultType.FULL
-        elif result_type in _UNCHECKED_RESULT_TYPES:
-            continue
-        ranges = get_query_ranges(query_context.datasource, query_object, result_type)
-        checks.append((query_object, result_type, ranges, index == totals_index))
-    return checks
+    return [
+        (
+            query_object,
+            result_type,
+            get_query_ranges(query_context.datasource, query_object, result_type),
+            is_totals,
+        )
+        for _index, query_object, result_type, is_totals in _checked_queries(
+            query_context
+        )
+    ]
 
 
 def sourced_query_checks(
@@ -1395,19 +1398,33 @@ def sourced_query_checks(
     ``_query_checks`` with each query's index and each range's origins, read
     with ``get_sourced_query_ranges``.
     """
+    return [
+        (
+            index,
+            query_object,
+            result_type,
+            get_sourced_query_ranges(
+                query_context.datasource, query_object, result_type
+            ),
+            is_totals,
+        )
+        for index, query_object, result_type, is_totals in _checked_queries(
+            query_context
+        )
+    ]
+
+
+def _checked_queries(
+    query_context: QueryContext,
+) -> Iterator[tuple[int, QueryObject, ChartDataResultType, bool]]:
     totals_index = _contribution_totals_index(query_context.queries)
-    checks = []
     for index, query_object in enumerate(query_context.queries):
         result_type = query_object.result_type or query_context.result_type
         if index == totals_index:
             result_type = ChartDataResultType.FULL
         elif result_type in _UNCHECKED_RESULT_TYPES:
             continue
-        ranges = get_sourced_query_ranges(
-            query_context.datasource, query_object, result_type
-        )
-        checks.append((index, query_object, result_type, ranges, index == totals_index))
-    return checks
+        yield index, query_object, result_type, index == totals_index
 
 
 def check_query_context_date_ranges(query_context: QueryContext) -> None:
@@ -1594,7 +1611,7 @@ def column_values_window(datasource: Explorable) -> TimeWindow | None:
                 datasource.type,
                 datasource.id,
             )
-            raise unavailable_error(datasource, None) from ex
+            raise limits_unavailable_error(datasource, None) from ex
         if limits is None or (window := value_list_window(limits, now)) is None:
             return None
         since, until = window
@@ -1707,7 +1724,7 @@ def _chart_id(limit_slice_id: Any, form_data: dict[str, Any]) -> int | None:
     )
 
 
-def unavailable_error(
+def limits_unavailable_error(
     datasource: Explorable, dashboard: Dashboard | None
 ) -> TimeRangeLimitsUnavailableError:
     """
@@ -1779,7 +1796,7 @@ def _check_limits(
             datasource.id,
             dashboard.id if dashboard is not None else None,
         )
-        raise unavailable_error(datasource, dashboard) from ex
+        raise limits_unavailable_error(datasource, dashboard) from ex
     if limits is None:
         return
 
@@ -1844,7 +1861,6 @@ _TIME_FILTER_TYPES = {
     "filter_timecolumn": "granularity_sqla",
     "filter_timegrain": "time_grain_sqla",
 }
-_NO_TIME_RANGE = "No filter"
 _NATIVE_FILTER_PREFIX = "NATIVE_FILTER-"
 # A deck.gl layer the filter's scope selects, as ``getChartIdsInFilterScope`` reads it.
 _LAYER_KEY = re.compile(r"chart-([0-9]+)-layer-[0-9]+")
@@ -1915,7 +1931,7 @@ def time_filter_value(filter_type: str, data_mask: Any) -> Any:
             if isinstance(extra, dict)
             else None
         )
-    if not value or not isinstance(value, str) or value == _NO_TIME_RANGE:
+    if not value or not isinstance(value, str) or value == NO_TIME_RANGE:
         return None
     return value
 
@@ -2069,7 +2085,7 @@ def report_time_data_mask(native_filters: Any) -> dict[str, Any]:
         value = values[0]
         if filter_type == "filter_time":
             if not value or not isinstance(value, str):
-                value = _NO_TIME_RANGE
+                value = NO_TIME_RANGE
         elif not isinstance(value, str):
             continue
         mask[filter_id] = {
@@ -2424,13 +2440,13 @@ def chart_range_label(
     label = values[0] if values else time_range
     if failing is not None:
         candidates = [*values]
-        if isinstance(time_range, str) and time_range != _NO_TIME_RANGE:
+        if isinstance(time_range, str) and time_range != NO_TIME_RANGE:
             candidates.append(time_range)
         label = next(
             (value for value in candidates if _resolves_to(value, *failing)), label
         )
     return (
-        label if isinstance(label, str) and label != _NO_TIME_RANGE and label else None
+        label if isinstance(label, str) and label != NO_TIME_RANGE and label else None
     )
 
 

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, TYPE_CHECKING
 from uuid import UUID, uuid3
 
@@ -28,7 +29,6 @@ from superset.key_value.types import JsonKeyValueCodec, KeyValueResource
 from superset.key_value.utils import get_uuid_namespace
 from superset.time_range_limits.policy import (
     load_global_limits,
-    logger,
     never_longer,
     parse_rule,
     policy_as_dict,
@@ -41,6 +41,8 @@ from superset.utils.decorators import on_error, transaction
 
 if TYPE_CHECKING:
     from superset.models.dashboard import Dashboard
+
+logger = logging.getLogger(__name__)
 
 
 def _notice_key(user_id: int) -> UUID:
