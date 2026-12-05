@@ -32,13 +32,15 @@ import { EventHandlers } from '../types';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 import { formatSeriesName } from '../utils/series';
 import {
+  getSelectedCrossFilterKeys,
+  toJsonSafeFilterValue,
+} from '../utils/crossFilter';
+import {
   BubbleDatum,
   ENTITY_INDEX,
   getBubbleCrossFilterDataMask,
-  getSelectedBubbleKeys,
   isBubbleDatum,
   SERIES_INDEX,
-  toJsonSafeFilterValue,
 } from './crossFilter';
 
 const noop = () => {};
@@ -100,7 +102,9 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
   const { entity, series, dateFormat } = formData;
 
   const crossFilterHandlers: EventHandlers = useMemo(() => {
-    const selectedKeys = getSelectedBubbleKeys(filterState?.selectedValues);
+    const selectedKeys = getSelectedCrossFilterKeys(
+      filterState?.selectedValues,
+    );
     const seriesColumn = series || undefined;
 
     const crossFilterFor = (datum: BubbleDatum) =>

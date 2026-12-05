@@ -42,7 +42,7 @@ dependencies = [
     # ``google-auth`` 2.53+ dropped it, so Superset must declare it
     # explicitly to keep fresh ``pip install apache-superset`` working
     # without the ``base.txt`` lock file (#40962).
-    "cachetools>=8.0.0, <9",
+    "cachetools>=8.0.2, <9",
     "celery>=5.7.0, <6.0.0",
     "click>=8.5.1",
     "click-option-group",
@@ -94,7 +94,7 @@ dependencies = [
     "parsedatetime",
     "paramiko>=5.1.0, <6.0",
     "Pillow>=13.0.0, <14", # raise floor to match resolved pin
-    "pydantic>=2.14.2",
+    "pydantic>=2.14.4",
     "pyparsing>=3.3.3, <4",
     "python-dateutil",
     "python-dotenv", # optional dependencies for Flask but required for Superset, see https://flask.palletsprojects.com/en/stable/installation/#optional-dependencies
@@ -210,7 +210,7 @@ excel-export = ["boto3"]
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
 excel-export-gcs = ["google-cloud-storage>=3.17.1"]
 fastmcp = [
-    "fastmcp>=4.2.0,<5.0",
+    "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped
     # authlib from its dependencies (#46566). authlib.jose is deprecated in
     # favour of joserfc, so stay below the next major in case it is removed.
@@ -279,7 +279,7 @@ ocient = [
     "geojson",
 ]
 openobserve = ["sqlalchemy-openobserve>=0.1.1, <0.2"]
-opteryx = ["opteryx-sqlalchemy>=0.0.13, <0.1"]
+opteryx = ["opteryx-sqlalchemy>=0.0.16, <0.1"]
 oracle = ["oracledb>=26.0.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
