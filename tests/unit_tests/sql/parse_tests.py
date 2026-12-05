@@ -9024,15 +9024,24 @@ def _compact_sql(statement: SQLStatement) -> str:
         ),
         pytest.param(
             "SELECT a.x, (SELECT name FROM b WHERE b.id = a.bid) AS n FROM a",
-            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = a.bid)) AS n "
-            "FROM a WHERE a.r = 1",
+            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = a.bid)) AS n FROM a WHERE a.r = 1",
             id="correlated-subquery",
         ),
         pytest.param(
             "SELECT * FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.k = a.k)",
             "SELECT * FROM a WHERE a.r = 1 AND (EXISTS(SELECT 1 FROM b "
-            "WHERE b.r = 1 AND (b.k = a.k)))",
+            "WHERE b.r = 1 AND b.g = 1 AND (b.k = a.k)))",
             id="correlated-exists",
+        ),
+        # A correlated sub-query over a table that carries no rule of its own is
+        # left as written: ``get_predicate`` returns ``None`` for it, so a lookup
+        # table whose columns a rule never names keeps working.
+        pytest.param(
+            "SELECT a.x, (SELECT name FROM lookup WHERE lookup.k = a.k) AS n FROM a",
+            "SELECT a.x, (SELECT name FROM lookup WHERE lookup.k = a.k) AS n "
+            "FROM a WHERE a.r = 1",
+            id="correlated-over-table-without-a-rule",
         ),
         pytest.param(
             "SELECT a.x, (SELECT name FROM b AS a WHERE a.id = 1) AS n FROM a",
@@ -9062,9 +9071,9 @@ def _compact_sql(statement: SQLStatement) -> str:
         pytest.param(
             "SELECT a.x, (SELECT name FROM b WHERE b.id = a.bid "
             "AND b.k IN (SELECT k FROM a)) AS n FROM a",
-            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = a.bid "
-            "AND b.k IN (SELECT k FROM a WHERE a.r = 1 AND a.g = 1))) AS n "
-            "FROM a WHERE a.r = 1",
+            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = a.bid AND b.k IN (SELECT k FROM a WHERE a.r = 1 AND a.g = 1))) "
+            "AS n FROM a WHERE a.r = 1",
             id="uncorrelated-inside-correlated",
         ),
         pytest.param(
@@ -9105,8 +9114,8 @@ def _compact_sql(statement: SQLStatement) -> str:
             "WITH c AS (SELECT * FROM a) "
             "SELECT c.x, (SELECT name FROM b WHERE b.id = c.bid) AS n FROM c",
             "WITH c AS (SELECT * FROM a WHERE a.r = 1) "
-            "SELECT c.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = c.bid)) AS n "
-            "FROM c",
+            "SELECT c.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = c.bid)) AS n FROM c",
             id="correlated-to-outer-cte",
         ),
         pytest.param(
@@ -9178,10 +9187,12 @@ def test_rls_subquery_predicates_as_subquery() -> None:
         ),
     ],
 )
-def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
+def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
     """
-    The body of a ``LATERAL`` or ``CROSS APPLY`` feeds the statement's output like
-    a join, so its reads get ``predicates``, not ``subquery_predicates``.
+    The enclosing query's own predicates never reach a table read inside a
+    ``LATERAL``/``CROSS APPLY`` body, so that read gets ``subquery_predicates``.
+    The enclosing table the body references keeps ``predicates`` (no double
+    application), since the outer query already scopes it.
     """
     statement = SQLStatement(sql, engine)
     statement.apply_rls(
@@ -9195,8 +9206,11 @@ def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
         },
     )
     sql = _compact_sql(statement)
-    assert "b.r = 1" in sql
-    assert "g = 1" not in sql
+    # the lateral body's read of ``b`` gets the completing predicate
+    assert "b.r = 1 AND b.g = 1" in sql
+    # the enclosing ``a`` keeps only its own predicate, applied once
+    assert "a.r = 1" in sql
+    assert "a.g = 1" not in sql
 
 
 @pytest.mark.parametrize(
