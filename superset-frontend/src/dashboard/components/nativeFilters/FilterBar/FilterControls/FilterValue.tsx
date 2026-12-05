@@ -141,6 +141,12 @@ const FilterValue: FC<FilterValueProps> = ({
   const dependencies = useFilterDependencies(id, dataMaskSelected);
   const transitiveParentIds = useTransitiveParentIds(id);
   const shouldRefresh = useShouldFilterRefresh();
+  // A dashboard refresh passes its own `force` on to the filters, so an
+  // auto-refresh in fetch mode reads filter options from the cache like the
+  // charts do.
+  const isFilterRefreshForced = useSelector<RootState, boolean>(
+    state => state.dashboardState.isFiltersRefreshForced ?? true,
+  );
 
   // Derive only the defaultToFirstItem flag per filter to avoid re-renders
   // when unrelated filter config fields change.
@@ -312,7 +318,7 @@ const FilterValue: FC<FilterValueProps> = ({
         ? Promise.resolve(queriesDataPlaceholder)
         : requestChartDataResolved({
             formData: newFormData,
-            force: shouldRefresh,
+            force: shouldRefresh && isFilterRefreshForced,
             ownState: filterOwnState,
             requestParams: { async_mode_override: asyncModeOverride },
           });
@@ -348,6 +354,7 @@ const FilterValue: FC<FilterValueProps> = ({
     hasDataSource,
     isRefreshing,
     shouldRefresh,
+    isFilterRefreshForced,
     dataMaskSelected,
     setHasDepsFilterValue,
     transitiveParentIds,
