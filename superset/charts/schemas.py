@@ -149,6 +149,13 @@ def validate_prophet_periods(value: int) -> None:
 MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
+
+def validate_chart_name(value: str) -> None:
+    """Reject chart names that contain only whitespace."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
+
+
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -324,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=Length(1, 250),
+        validate=[Length(1, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -391,7 +398,7 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=Length(0, 250),
+        validate=[Length(0, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
