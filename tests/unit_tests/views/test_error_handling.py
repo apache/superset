@@ -1074,3 +1074,36 @@ class TestRefreshCsrfToken:
         payload = json.loads(response.data)
         assert payload["errors"][0]["error_type"] == SupersetErrorType.CSRF_ERROR.value
         assert "expired" in payload["errors"][0]["message"]
+
+
+def test_handle_metadata_db_error_hides_sql_and_rolls_back() -> None:
+    """
+    A metadata-database schema error is a generic 500 that never echoes the SQL,
+    and the session is rolled back.
+    """
+    from unittest.mock import MagicMock
+
+    from superset.views.error_handling import handle_metadata_db_error
+
+    class Api:
+        response_500 = staticmethod(lambda message: {"status": 500, "message": message})
+
+        @handle_metadata_db_error
+        def get(self) -> Any:
+            raise ProgrammingError(
+                "SELECT tables.new_col FROM tables", {"p": 1}, Exception("no column")
+            )
+
+        @handle_metadata_db_error
+        def boom(self) -> Any:
+            raise KeyError("unrelated")
+
+    with patch("superset.db") as mock_db:
+        mock_db.session = MagicMock()
+        result = Api().get()
+        mock_db.session.rollback.assert_called_once()
+
+    assert result == {"status": 500, "message": "Fatal error"}
+    assert "SELECT" not in str(result)
+    with pytest.raises(KeyError):
+        Api().boom()
