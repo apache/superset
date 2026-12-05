@@ -56,3 +56,20 @@ test('a custom icon without aria-hidden keeps its image role and name', () => {
 
   expect(screen.getByRole('img', { name: 'redo' })).toBeInTheDocument();
 });
+
+test('a custom icon given an aria-label is named by it, not its file name', () => {
+  render(
+    <ThemeProvider theme={mockTheme}>
+      <BaseIconComponent
+        customIcons
+        component={StubSvg}
+        fileName="redo"
+        aria-label="Redo last change"
+      />
+    </ThemeProvider>,
+  );
+
+  const icon = screen.getByRole('img', { name: 'Redo last change' });
+  expect(icon.tagName).toBe('SPAN');
+  expect(icon.querySelector('svg')).not.toHaveAttribute('aria-label');
+});
