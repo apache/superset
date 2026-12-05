@@ -2181,6 +2181,59 @@ def test_druid_parses_json_value_returning(sql: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "'$.a'",
+        "CONCAT('$.', d)",
+    ],
+)
+def test_postgres_parses_json_value_returning(path: str) -> None:
+    """
+    Regression for #36954: the same ``JSON_VALUE ... RETURNING <type>`` clause
+    failed for Postgres with "Error parsing near 'returning'". sqlglot parses it
+    for the Postgres dialect since 30.23.0 and keeps the JSON path as written, so
+    this pins both against a future upgrade.
+    """
+    sql = f"SELECT JSON_VALUE(h, {path} RETURNING BIGINT) AS x FROM t"  # noqa: S608
+    formatted = SQLScript(sql, "postgresql").format()
+    assert f"JSON_VALUE(h, {path} RETURNING BIGINT)" in formatted
+
+
+@pytest.mark.parametrize(
+    "operator",
+    [
+        "MATCH",
+        "MATCH_ANY",
+        "MATCH_ALL",
+        "MATCH_PHRASE",
+        "MATCH_PHRASE_PREFIX",
+        "MATCH_PHRASE_EDGE",
+        "MATCH_REGEXP",
+    ],
+)
+def test_doris_parses_full_text_search_operators(operator: str) -> None:
+    """
+    Regression for #36770: Doris full-text search operators failed in SQL Lab
+    with "Invalid expression / Unexpected token". sqlglot parses them for the
+    Doris dialect since 30.23.0, so this pins them against a future upgrade.
+    """
+    sql = f"SELECT * FROM t WHERE c {operator} 'word1 word2'"  # noqa: S608
+    assert f"c {operator} 'word1 word2'" in SQLScript(sql, "pydoris").format()
+
+
+def test_doris_parses_match_with_analyzer() -> None:
+    """
+    Doris also takes a parenthesized operand and ``USING ANALYZER`` after it.
+    """
+    sql = "SELECT * FROM t WHERE c NOT MATCH_ANY ('x') USING ANALYZER 'standard'"
+    formatted = SQLScript(sql, "pydoris").format()
+    assert re.search(
+        r"NOT c MATCH_ANY\s*\(\s*'x'\s*\)\s*USING ANALYZER 'standard'",
+        formatted,
+    )
+
+
+@pytest.mark.parametrize(
     "engine",
     ["oracle", "postgresql", "trino", "presto", "hive", "base"],
 )
@@ -2411,6 +2464,70 @@ def test_is_mutating_replace_function_is_read(engine: str) -> None:
     ).is_mutating()
 
 
+@pytest.mark.parametrize("engine", ["hive", "spark"])
+def test_load_data_target_table_is_extracted(engine: str) -> None:
+    """
+    `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its target
+    table but builds no SELECT scope, so the target table has to be read
+    directly off the node for the per-table extraction to see it.
+    """
+    assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).tables == {
+        Table("t")
+    }
+    assert SQLStatement(
+        "LOAD DATA LOCAL INPATH '/tmp/x' OVERWRITE INTO TABLE db.t", engine
+    ).tables == {Table("t", "db")}
+
+
+@pytest.mark.parametrize("engine", ["hive", "spark"])
+def test_load_data_is_mutating(engine: str) -> None:
+    """
+    `LOAD DATA ... INTO TABLE` is a structured node, not an opaque command, so
+    the classifier recognizes it as a table-writing statement directly.
+    """
+    assert SQLStatement("LOAD DATA INPATH '/tmp/x' INTO TABLE t", engine).is_mutating()
+
+
+def test_import_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
+    writing tables into the current database, so it is classified as a
+    table-writing statement. A read-only pragma keeps its read classification.
+    """
+    assert SQLStatement("PRAGMA import_database('/tmp/db')", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+
+
+def test_copy_database_pragma_is_mutating() -> None:
+    """
+    DuckDB `PRAGMA copy_database(src, dst)` copies the tables and data of one
+    attached database into another, so it is classified as a table-writing
+    statement alongside `import_database`.
+    """
+    assert SQLStatement("PRAGMA copy_database(src_db, dst_db)", "duckdb").is_mutating()
+
+
+def test_read_only_pragmas_stay_read() -> None:
+    """
+    The pragma name is what classifies it, not the node type. A bare read-only
+    pragma (`database_list`) and an argument-taking read-only pragma
+    (`table_info('t')`, which parses to the same `exp.Anonymous` body as the
+    write pragmas) both keep their read classification.
+    """
+    assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
+    assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
+
+
+def test_plain_select_stays_read_and_table_correct() -> None:
+    """
+    A plain `SELECT` keeps its read classification and single-table extraction
+    alongside the added statement forms.
+    """
+    statement = SQLStatement("SELECT * FROM t", "hive")
+    assert statement.tables == {Table("t")}
+    assert not statement.is_mutating()
+
+
 @pytest.mark.parametrize(
     "sql, expected",
     [
@@ -2637,6 +2754,23 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT pg_create_restore_point('rp1')", True),
         ("SELECT pg_drop_replication_slot('slot1')", True),
         ("SELECT pg_rotate_logfile()", True),
+        # pg_terminate_backend ends another session outright (same class as
+        # pg_cancel_backend).
+        ("SELECT pg_terminate_backend(1234)", True),
+        # Advisory-lock functions acquire or release a server-side lock that
+        # outlives the statement and every other session can observe, so the
+        # call changes shared state despite reading like a boolean probe.
+        ("SELECT pg_advisory_lock(1)", True),
+        ("SELECT pg_advisory_lock_shared(1)", True),
+        ("SELECT pg_advisory_unlock(1)", True),
+        ("SELECT pg_advisory_unlock_shared(1)", True),
+        ("SELECT pg_advisory_unlock_all()", True),
+        ("SELECT pg_advisory_xact_lock(1)", True),
+        ("SELECT pg_advisory_xact_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_lock(1)", True),
+        ("SELECT pg_try_advisory_lock_shared(1)", True),
+        ("SELECT pg_try_advisory_xact_lock(1)", True),
+        ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.
@@ -2830,6 +2964,185 @@ def test_check_functions_present_session_parameter(
     `SELECT @@version` / `SELECT @@hostname` in MySQL.
     """
     assert SQLScript(sql, engine).check_functions_present(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, functions, expected",
+    [
+        # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
+        # under an `exp.Dot` carrying the package identifier. The walk also
+        # records the package token, so a denylist naming the package matches.
+        (
+            "SELECT UTL_HTTP.REQUEST('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Case-insensitivity holds for the package token too.
+        (
+            "SELECT utl_http.request('http://x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # A schema-qualified package call (`SYS.UTL_HTTP.REQUEST`) still records
+        # the immediate package token.
+        (
+            "SELECT SYS.UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # The dotted `package.function` form is recorded as well, so a denylist
+        # may target a single function in the package rather than all of it.
+        (
+            "SELECT UTL_HTTP.REQUEST('x') FROM dual",
+            {"utl_http.request"},
+            {"utl_http.request"},
+        ),
+        # The leaf name is still recorded alongside the package token, so a
+        # denylist naming the bare function keeps matching (existing behavior).
+        (
+            "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM dual",
+            {"fopen"},
+            {"fopen"},
+        ),
+        # A database link is folded into the dot chain by the parser; the
+        # chain is cut at the `@` so the package and function still match.
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT UTL_HTTP.REQUEST@lnk.example.com('http://x') FROM dual",
+            {"utl_http", "utl_http.request", "request"},
+            {"utl_http", "utl_http.request", "request"},
+        ),
+        (
+            "SELECT DBMS_XMLGEN.GETXML@lnk.example.com('select 1') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        (
+            "SELECT DBURITYPE@lnk.x('/HR/EMP').getclob() FROM dual",
+            {"dburitype"},
+            {"dburitype"},
+        ),
+        (
+            "SELECT getxml@lnk('x') FROM dual",
+            {"getxml"},
+            {"getxml"},
+        ),
+        # Quoted identifiers.
+        (
+            'SELECT "UTL_HTTP"."REQUEST"(\'x\') FROM dual',
+            {"utl_http"},
+            {"utl_http"},
+        ),
+        # Parenthesis-less calls parse as a column; the package and dotted
+        # pair are recorded, never the bare leaf.
+        (
+            "SELECT UTL_INADDR.GET_HOST_NAME FROM dual",
+            {"utl_inaddr", "utl_inaddr.get_host_name", "get_host_name"},
+            {"utl_inaddr", "utl_inaddr.get_host_name"},
+        ),
+        (
+            "SELECT UTL_FILE.FCLOSE_ALL FROM dual",
+            {"utl_file"},
+            {"utl_file"},
+        ),
+        (
+            "SELECT SYS.UTL_INADDR.GET_HOST_NAME@lnk.example.com FROM dual",
+            {"utl_inaddr.get_host_name"},
+            {"utl_inaddr.get_host_name"},
+        ),
+        # Negative control: a column qualified by a table or alias in the
+        # statement is a column reference, not a package call.
+        (
+            "SELECT utl_file.col FROM files utl_file",
+            {"utl_file"},
+            set(),
+        ),
+        (
+            "WITH utl_http AS (SELECT 1 AS request FROM dual) "
+            "SELECT utl_http.request FROM utl_http",
+            {"utl_http", "utl_http.request"},
+            set(),
+        ),
+        # Negative control: a package call whose package is not denylisted does
+        # not match just because it is dotted.
+        (
+            "SELECT my_app.helper('x') FROM dual",
+            {"utl_http", "utl_file"},
+            set(),
+        ),
+        # Negative control: a dotted non-call reference (schema.table.column)
+        # has no `exp.Anonymous` node and is never flagged.
+        (
+            "SELECT my_schema.my_table.col FROM my_schema.my_table",
+            {"my_schema", "my_table"},
+            set(),
+        ),
+    ],
+)
+def test_get_disallowed_functions_package_qualified(
+    sql: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    `get_disallowed_functions` recognises Oracle-style package-qualified calls
+    (`UTL_HTTP.REQUEST(...)`) by recording the package token and the dotted
+    `package.function` form in addition to the bare leaf name, without
+    affecting ordinary non-dotted calls or dotted non-call references.
+    """
+    assert SQLStatement(sql, "oracle").get_disallowed_functions(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("SELECT user.f(1)", "mysql"),
+        ("SELECT version.f(1)", "postgresql"),
+        ("SELECT t.version FROM t", "postgresql"),
+    ],
+)
+def test_get_disallowed_functions_qualifier_not_recorded_off_oracle(
+    sql: str, engine: str
+) -> None:
+    """
+    Outside Oracle, a schema or table qualifier is never recorded as a package,
+    so a UDF in a schema that shares a denylisted name is not refused.
+    """
+    assert (
+        SQLStatement(sql, engine).get_disallowed_functions({"user", "version"}) == set()
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT UTL_HTTP.REQUEST('http://x') FROM dual", {"utl_http"}),
+        ("SELECT DBMS_LDAP.INIT('host', 389) FROM dual", {"dbms_ldap"}),
+        (
+            "SELECT UTL_INADDR.GET_HOST_ADDRESS FROM dual",
+            {"utl_inaddr"},
+        ),
+        ("SELECT count(*) FROM my_table", set()),
+    ],
+)
+def test_get_disallowed_functions_oracle_config_default(
+    sql: str, expected: set[str]
+) -> None:
+    """
+    The shipped Oracle ``DISALLOWED_SQL_FUNCTIONS`` entry catches the file /
+    network / LDAP packages, including the parenthesis-less form, while leaving
+    a benign analytics query untouched.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+    assert (
+        SQLStatement(sql, "oracle").get_disallowed_functions(
+            DISALLOWED_SQL_FUNCTIONS["oracle"]
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -9695,3 +10008,142 @@ def test_extract_tables_cte_folds_only_ascii(
         expected.add(Table(reference))
     assert SQLStatement(sql, "oracle").tables == expected
     assert extract_tables_from_sql(sql, "oracle") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN INSERT INTO t VALUES (1); END;",
+        "BEGIN UPDATE t SET n=1; END;",
+        "BEGIN DELETE FROM t WHERE TRUE; END;",
+        "BEGIN MERGE t USING s ON FALSE WHEN NOT MATCHED THEN INSERT ROW; END;",
+        "BEGIN CREATE TABLE t(n INT64); END;",
+        "BEGIN ALTER TABLE t ADD COLUMN n INT64; END;",
+        "BEGIN DROP TABLE t; END;",
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF;",
+        "WHILE TRUE DO UPDATE t SET n=1; END WHILE;",
+        "LOOP DELETE FROM t WHERE TRUE; END LOOP;",
+        "BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN INSERT INTO t VALUES (1); END;",
+    ],
+)
+def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
+    """Writes inside opaque BigQuery scripting commands must not look read-only."""
+    assert SQLScript(sql, "bigquery").has_mutation()
+    assert not SQLScript(
+        "BEGIN SELECT REPLACE('INSERT', 'UPDATE', 'DELETE'), t.update, `MERGE` "
+        "FROM t; -- DELETE FROM t\nEND;",
+        "bigquery",
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT CASE WHEN a THEN REPLACE(b, 'x', 'y') ELSE b END FROM t",
+        "SELECT CASE a WHEN 1 THEN b ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "SELECT CASE WHEN a THEN CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END ELSE REPLACE(c, 'y', 'z') END FROM t",
+        "SELECT CASE WHEN a THEN (SELECT CASE WHEN b THEN REPLACE(c, 'x', 'y') "
+        "ELSE c END FROM s) ELSE b END FROM t",
+        "SELECT CASE WHEN a THEN t.case ELSE t.end END, "
+        "CASE WHEN b THEN REPLACE(c, 'x', 'y') ELSE c END FROM t",
+        "SELECT CASE WHEN a THEN 'END CASE; INSERT' "
+        "/* END IF; INSERT */ ELSE REPLACE(b, 'x', 'y') END FROM t",
+        "IF REPLACE('a', 'a', 'b') = 'b' THEN SELECT 1; END IF",
+        "WHILE REPLACE('a', 'a', 'b') = 'a' DO SELECT 1; END WHILE",
+        "CASE WHEN TRUE THEN SELECT REPLACE('a', 'a', 'b'); ELSE SELECT 2; END CASE",
+    ],
+)
+def test_bigquery_script_case_expressions_are_read_only(body: str) -> None:
+    """Expression branches and control-flow predicates are not statement heads."""
+    assert not SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "IF CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN INSERT INTO t VALUES (1); "
+        "END IF",
+        "CASE WHEN TRUE THEN INSERT INTO t VALUES (1); ELSE SELECT 1; END CASE",
+        "CASE 1 WHEN 0 THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN CASE WHEN TRUE THEN INSERT INTO t VALUES (1); "
+        "END CASE; END CASE",
+        "CASE WHEN CASE WHEN TRUE THEN TRUE ELSE FALSE END THEN "
+        "INSERT INTO t VALUES (1); END CASE",
+        "SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; INSERT INTO t VALUES (1)",
+        "IF TRUE THEN SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END IF; "
+        "INSERT INTO t VALUES (1)",
+        "LOOP SELECT CASE WHEN TRUE THEN 1 ELSE 2 END; END LOOP; "
+        "INSERT INTO t VALUES (1)",
+        "CASE WHEN TRUE THEN SELECT 1; END CASE; INSERT INTO t VALUES (1)",
+        "SELECT t.case FROM t; IF TRUE THEN INSERT INTO t VALUES (1); END IF",
+        "label: LOOP INSERT INTO t VALUES (1); END LOOP label",
+        "`case`: BEGIN INSERT INTO t VALUES (1); END `case`",
+        "CASE WHEN TRUE THEN IF TRUE THEN SELECT 1; END IF; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+        "CASE WHEN TRUE THEN LOOP SELECT 1; END LOOP; "
+        "ELSE INSERT INTO t VALUES (1); END CASE",
+    ],
+)
+def test_bigquery_script_case_statements_preserve_mutations(body: str) -> None:
+    """CASE statements and writes after closing expressions remain mutating."""
+    assert SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "head, tail", [("IF", "THEN SELECT 1; END IF"), ("WHILE", "DO SELECT 1; END WHILE")]
+)
+def test_bigquery_script_function_predicates_are_read_only(
+    head: str, tail: str
+) -> None:
+    """A command's opaque body can start with a predicate, not a statement."""
+    assert not SQLScript(
+        f"{head} REPLACE('a', 'a', 'b') = 'b' {tail};", "bigquery"
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SHOW CREATE TABLE t;",
+        "SHOW TABLES;",
+    ],
+)
+def test_bigquery_non_scripting_command_body_is_not_scanned(sql: str) -> None:
+    """Only control-flow bodies are scanned; ``SHOW CREATE TABLE`` stays read-only."""
+    assert not SQLScript(sql, "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize("operation", ["INTO", "OVERWRITE"])
+def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
+    """Loading external files writes data, even without an INSERT AST node."""
+    sql = (
+        f"LOAD DATA {operation} t "
+        "FROM FILES(format='CSV', uris=['gs://bucket/data.csv']); SELECT 1;"
+    )
+    assert SQLStatement(sql.split(";")[0], "bigquery").is_mutating()
+    assert SQLScript(sql, "bigquery").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t", True),
+        ("mssql", "BEGIN SELECT 1 END; SELECT 2", True),
+        (
+            "mysql",
+            "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;",
+            True,
+        ),
+        ("bigquery", "BEGIN SELECT 1; END;", True),
+        ("mssql", "IF 1=1 SELECT 1 ELSE SELECT 2", False),
+        ("postgresql", "SELECT 'BEGIN INSERT' AS n; SELECT 2", False),
+        ("postgresql", "SHOW server_version", False),
+        ("mysql", "SHOW TABLES FROM some_schema", False),
+        ("kustokql", "print 1", False),
+    ],
+)
+def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
+    """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
+    assert SQLScript(sql, engine).has_opaque_scripting_body() is expected

@@ -29,6 +29,7 @@ mandatory leaves, leaving optional/styling fields behind a drill-in.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
@@ -46,6 +47,80 @@ from pydantic import (
 from superset_core.widgets import MetricControl
 
 FilterScalar = str | int | float | bool
+
+# The option keys ECharts calls as functions and otherwise draws as text: any
+# string that starts like a function is refused there.
+_FUNCTION_KEYS = frozenset({"formatter", "valueFormatter"})
+# JavaScript source rather than a template: `function (p) {...}` or an arrow
+# function. ECharts template strings (`{c} USD`) don't match.
+_JAVASCRIPT_FUNCTION = re.compile(
+    r"^\s*(?:async\s+)?(?:function\b\s*[^\s(]*\s*\(|(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>)"
+)
+# Elsewhere a string may be prose (`"2023 => 2024"`, `"function (beta) x"`),
+# so only a whole function counts: one with a braced body, or an arrow whose
+# body is braced or uses its parameters.
+_WHOLE_FUNCTION = re.compile(
+    r"^\s*(?:async\s+)?function\b\s*[^\s(]*\s*\([^)]*\)\s*\{[\s\S]*\}\s*$"
+)
+_ARROW_FUNCTION = re.compile(
+    r"^\s*(?:async\s+)?(?:\((?P<params>[^)]*)\)|(?P<param>[A-Za-z0-9_$]+))\s*=>\s*(?P<body>[\s\S]+)$"
+)
+# JavaScript's `\w` is ASCII, so the server reads a name as the renderer does.
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_$]+")
+FUNCTION_ALTERNATIVES = (
+    'use {"$template": "<Handlebars>"} where ECharts takes a formatter, a '
+    "$bind marker for a value from the query, or an ECharts template string "
+    "such as '{c} USD'"
+)
+
+
+def _is_function(text: str) -> bool:
+    if _WHOLE_FUNCTION.match(text):
+        return True
+    if not (arrow := _ARROW_FUNCTION.match(text)):
+        return False
+    body = arrow["body"].strip()
+    if body.startswith("{") and body.endswith("}"):
+        return True
+    if arrow["param"] is not None:
+        return arrow["param"] in set(_IDENTIFIER.findall(body))
+    # Every name in the list, so destructured and defaulted parameters count.
+    params = set(_IDENTIFIER.findall(arrow["params"]))
+    return not params or not params.isdisjoint(_IDENTIFIER.findall(body))
+
+
+def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]:
+    """Dotted paths of the strings in ``value`` that are JavaScript functions.
+
+    A JSON option can't carry a function: ECharts draws the source text as a
+    label or tooltip, or ignores it where it wanted a callback, so such a
+    string is refused rather than stored.
+    """
+    if isinstance(value, str):
+        if key in _FUNCTION_KEYS:
+            function = bool(_JAVASCRIPT_FUNCTION.match(value))
+        else:
+            function = _is_function(value)
+        return [path] if function else []
+    if isinstance(value, dict):
+        # Query values and Handlebars, not JavaScript; the renderer skips them.
+        if "$bind" in value or isinstance(value.get("$template"), str):
+            return []
+        return [
+            found
+            for name, item in value.items()
+            for found in javascript_functions(
+                item, f"{path}.{name}" if path else name, name
+            )
+        ]
+    if isinstance(value, list):
+        return [
+            found
+            for index, item in enumerate(value)
+            for found in javascript_functions(item, f"{path}[{index}]")
+        ]
+    return []
+
 
 ColumnOperator = Literal[
     "=",
@@ -524,6 +599,16 @@ class EchartsControls(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @field_validator("echarts_options")
+    @classmethod
+    def _no_javascript(cls, options: dict[str, Any]) -> dict[str, Any]:
+        if found := javascript_functions(options):
+            raise ValueError(
+                f"{found[0]} is a JavaScript function, which a JSON option "
+                f"cannot carry; {FUNCTION_ALTERNATIVES}"
+            )
+        return options
+
     data_binding: DataBinding = Field(
         alias="dataBinding",
         title="Data",
@@ -660,6 +745,70 @@ class FilterSelectControls(BaseModel):
         ),
         json_schema_extra={"x-hidden": True},
     )
+
+
+def parse_time_range(value: str) -> str:
+    """``value`` if Explore can resolve it as a time range, else ``ValueError``.
+
+    Checked where the range is written, so an unresolvable or reversed range is
+    refused up front instead of failing every query the filter reaches.
+    """
+    # pylint: disable=import-outside-toplevel
+    from marshmallow import ValidationError as MarshmallowValidationError
+
+    from superset.utils.date_parser import get_since_until
+
+    try:
+        get_since_until(time_range=value)
+    # Mixed naive/aware datetimes raise TypeError, years past 9999 OverflowError.
+    except (MarshmallowValidationError, ValueError, TypeError, OverflowError) as ex:
+        detail = (
+            " ".join(str(message) for message in ex.messages)
+            if isinstance(ex, MarshmallowValidationError)
+            and isinstance(ex.messages, list)
+            else str(ex)
+        )
+        raise ValueError(f"{value!r} is not a valid time range: {detail}") from ex
+    return value
+
+
+class FilterTimeRangeControls(BaseModel):
+    """Controls for the ``filter.time_range`` widget, a time range filter on
+    one temporal column. ``datasetId`` and ``column`` are enriched as for
+    ``filter.select``, with only the dataset's temporal columns offered."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    dataset_id: int = Field(
+        alias="datasetId",
+        title="Dataset ID",
+        description="Numeric id of the dataset this filter targets.",
+        json_schema_extra={"x-dynamic": True},
+    )
+    # Defaulted for the same reason as `FilterSelectControls.column`.
+    column: str = Field(
+        default="",
+        min_length=1,
+        title="Column",
+        description="The temporal column this filter constrains.",
+        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+    )
+    default_time_range: str = Field(
+        default="",
+        alias="defaultTimeRange",
+        max_length=255,
+        title="Default time range",
+        description=(
+            "Starting range, applied the first time this filter renders, such "
+            "as `Last month`, `Last quarter` or `2024-01-01 : 2024-07-01`. "
+            "Empty means no range."
+        ),
+    )
+
+    @field_validator("default_time_range")
+    @classmethod
+    def _resolvable_default(cls, value: str) -> str:
+        return parse_time_range(value) if value else value
 
 
 class FilterBarControls(BaseModel):
