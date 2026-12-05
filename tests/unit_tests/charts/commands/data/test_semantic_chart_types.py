@@ -83,6 +83,38 @@ def test_supported_semantic_chart_types_unchanged(viz_type: str) -> None:
     ChartDataCommand(context).validate()
 
 
+@pytest.mark.parametrize(
+    "option",
+    [
+        "time_series",
+        "agg_mean",
+        "agg_sum",
+        "point_diff",
+        "point_percent",
+        "point_factor",
+        "adv_anal",
+    ],
+)
+@pytest.mark.parametrize("datasource_type", ["semantic_view", "table"])
+def test_partition_time_options(option: str, datasource_type: str) -> None:
+    """Partition time options are refused on semantic views, not on datasets."""
+    context: Mock = _context("partition", datasource_type)
+    context.form_data = {"viz_type": "partition", "time_series_option": option}
+    if datasource_type == "table":
+        ChartDataCommand(context).validate()
+        return
+    with pytest.raises(QueryObjectValidationError, match="Partition time-series"):
+        ChartDataCommand(context).validate()
+    context.get_payload.assert_not_called()
+
+
+def test_partition_not_time_series_is_allowed() -> None:
+    """The default Partition option validates on semantic views."""
+    context: Mock = _context("partition")
+    context.form_data = {"viz_type": "partition", "time_series_option": "not_time"}
+    ChartDataCommand(context).validate()
+
+
 def test_access_failure_precedes_chart_type_refusal() -> None:
     """Do not disclose the visualization restriction before access checks."""
     context: Mock = _context("histogram_v2")
