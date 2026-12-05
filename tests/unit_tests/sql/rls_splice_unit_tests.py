@@ -31,6 +31,8 @@ from superset.sql.rls_splice import (
     _table_end,
     apply_rls_splice,
     RLSRules,
+    RLSSpliceError,
+    verify_rls_splice,
 )
 
 
@@ -178,13 +180,47 @@ def test_scan_join_clause_stops_at_outer_closing_paren() -> None:
     assert tokens[boundary_index].token_type == sqlglot.tokens.TokenType.R_PAREN
 
 
-def test_splices_for_reads_skips_read_without_table_metadata() -> None:
+def test_splices_for_reads_rejects_read_without_table_metadata() -> None:
     source = exp.Table(this=exp.Identifier(this="foo"))
     exp.From(this=source)
     sql = "SELECT 1"
-    assert (
+    with pytest.raises(RLSSpliceError, match="No position"):
         _splices_for_reads(
             sql, _tokenize(sql), [(source, sqlglot.parse_one("x"))], None
         )
-        == []
-    )
+
+
+_SELECT = "SELECT * FROM secret"
+_JOIN = "SELECT * FROM a JOIN secret"
+_IN = "SELECT * FROM a WHERE x IN (SELECT 1 FROM secret)"
+
+
+@pytest.mark.parametrize(
+    "before, after, error",
+    [
+        (_SELECT, "SELECT * FROM secret WHERE secret.tenant_id = 42", None),
+        (_SELECT, "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x)", None),
+        (_SELECT, "SELECT * FROM secret", "not filtered"),
+        (_SELECT, "SELECT * FROM secret WHERE secret.tenant_id = 7", "not filtered"),
+        (
+            _SELECT,
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 OR 1 = 1",
+            "not filtered",
+        ),
+        (_SELECT, "SELECT * FROM secret, secret AS s2", "different tables"),
+        (_SELECT, "SELECT * FROM other", "different tables"),
+        (_SELECT, "SELECT * FROM (secret)", "not filtered"),
+        (_JOIN, "SELECT * FROM a JOIN secret", "not filtered"),
+        (_JOIN, "SELECT * FROM a JOIN secret ON secret.tenant_id = 42", None),
+        (_IN, _IN, "not filtered"),
+    ],
+)
+def test_verify_rls_splice(before: str, after: str, error: str | None) -> None:
+    rules = _rules({Table("secret"): ["tenant_id = 42"]})
+    before_tree = sqlglot.parse_one(before)
+    after_tree = sqlglot.parse_one(after)
+    if error is None:
+        verify_rls_splice(before_tree, after_tree, rules, None)
+    else:
+        with pytest.raises(RLSSpliceError, match=error):
+            verify_rls_splice(before_tree, after_tree, rules, None)

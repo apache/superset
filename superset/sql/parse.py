@@ -2630,11 +2630,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         return self._parsed.sql(dialect=self._dialect, comments=False)
 
-    def _set_verbatim_sql(self, sql: str) -> None:
+    def _set_verbatim_sql(self, sql: str, tree: exp.Expression) -> None:
         """
-        Parse ``sql`` into the statement's tree and keep the text for ``format()``.
+        Make ``tree``, parsed from ``sql``, the statement's tree, and keep the text
+        for ``format()``.
         """
-        self._parsed = self._parse_statement(sql, self.engine)
+        self._parsed = tree
         self._source_sql = sql
         self._raw_sql = sql
         self._raw_sql_key = self._tree_key()
@@ -3463,14 +3464,42 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         )
 
         if method == RLSMethod.AS_PREDICATE_SPLICE:
-            return self._apply_rls_splice(
+            spliced = self._apply_rls_splice(
                 catalog,
                 schema,
                 parsed_predicates,
                 parsed_subquery_predicates,
                 catalog_schemas,
             )
+            if spliced is not None:
+                return spliced
+            # The predicates can't be spliced into this statement's text; filter
+            # it with the sub-query method instead.
+            method = RLSMethod.AS_SUBQUERY
 
+        return self._apply_rls_ast(
+            catalog,
+            schema,
+            parsed_predicates,
+            method,
+            parsed_subquery_predicates,
+            catalog_schemas,
+        )
+
+    def _apply_rls_ast(
+        self,
+        catalog: str | None,
+        schema: str | None,
+        parsed_predicates: dict[Table, list[exp.Expression]],
+        method: RLSMethod,
+        parsed_subquery_predicates: dict[Table, list[exp.Expression]] | None,
+        catalog_schemas: Mapping[str, str | None] | None,
+    ) -> bool:
+        """
+        Apply RLS rules to the statement's tree with an AST transformer.
+
+        See ``apply_rls``; the predicates are parsed already.
+        """
         transformers = {
             RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
             RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
@@ -3549,45 +3578,53 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         predicates: dict[Table, list[exp.Expression]],
         subquery_predicates: dict[Table, list[exp.Expression]] | None,
         catalog_schemas: Mapping[str, str | None] | None,
-    ) -> bool:
+    ) -> bool | None:
         """
         Apply RLS via text splicing on the original SQL.
 
-        Requires the source SQL substring to be available. Raises ``ValueError``
-        if it isn't — the caller must ensure the statement was constructed from
-        a source string (the standard ``SQLScript`` path does this).
+        Splicing needs the statement's source SQL, as it still stands (a statement
+        built from an AST has none, and one changed since parsing no longer
+        matches it), and a statement whose reads it can filter.
 
-        :returns: True if any rule was applied, False otherwise.
+        :returns: True if any rule was applied, False otherwise, or ``None`` when
+            the predicates can't be spliced into this statement.
         """
-        from superset.sql.rls_splice import apply_rls_splice, RLSRules
-
-        if self._source_sql is None:
-            raise ValueError(
-                "Splice-mode RLS requires the source SQL string; "
-                "this SQLStatement was constructed without one."
-            )
-
-        spliced, applied = apply_rls_splice(
-            self._source_sql,
-            RLSRules(
-                catalog=catalog,
-                schema=schema,
-                predicates=predicates,
-                subquery_predicates=subquery_predicates,
-                catalog_schemas=catalog_schemas,
-                cte_forward_references=self.engine in CTE_FORWARD_REFERENCE_ENGINES,
-            ),
-            dialect=self._dialect,
+        from superset.sql.rls_splice import (
+            apply_rls_splice,
+            RLSRules,
+            RLSSpliceError,
+            verify_rls_splice,
         )
-        if applied:
-            # Every reader of the statement -- ``format()``, ``as_create_table()``,
-            # ``format_select_clause()``, ... -- sees the spliced predicates.
-            self._set_verbatim_sql(spliced)
-        elif self._source_matches_tree():
-            # Nothing to filter: keep the statement as written.
-            self._raw_sql = self._source_sql
-            self._raw_sql_key = self._tree_key()
-        return applied
+
+        if self._source_sql is None or not self._source_matches_tree():
+            return None
+
+        rules = RLSRules(
+            catalog=catalog,
+            schema=schema,
+            predicates=predicates,
+            subquery_predicates=subquery_predicates,
+            catalog_schemas=catalog_schemas,
+            cte_forward_references=self.engine in CTE_FORWARD_REFERENCE_ENGINES,
+        )
+        try:
+            spliced, applied = apply_rls_splice(
+                self._source_sql, rules, dialect=self._dialect
+            )
+            if not applied:
+                # Nothing to filter: keep the statement as written.
+                self._raw_sql = self._source_sql
+                self._raw_sql_key = self._tree_key()
+                return False
+            spliced_tree = self._parse_statement(spliced, self.engine)
+            verify_rls_splice(self._parsed, spliced_tree, rules, self._dialect)
+        except (RLSSpliceError, SupersetParseError, sqlglot.errors.SqlglotError):
+            return None
+
+        # Every reader of the statement -- ``format()``, ``as_create_table()``,
+        # ``format_select_clause()``, ... -- sees the spliced predicates.
+        self._set_verbatim_sql(spliced, spliced_tree)
+        return True
 
 
 class KQLSplitState(enum.Enum):

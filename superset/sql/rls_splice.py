@@ -37,6 +37,13 @@ Result: everything outside the splice points is the original SQL, byte for
 byte. Dialect-specific functions, comments, and formatting are all preserved
 exactly.
 
+After splicing, the result is parsed again and checked: every read that has
+predicates must have them ``AND``-ed into the condition that filters it (its
+``SELECT``'s ``WHERE``, or its join's ``ON``). A statement whose reads can't be
+filtered that way (a parenthesised table read, ``FROM (t)``, for example)
+raises ``RLSSpliceError``, and ``SQLStatement.apply_rls`` then filters it with
+the AST-based sub-query method instead.
+
 Known limitations:
   - SQL that fails to parse under the chosen dialect raises a ``ParseError``.
     A thin dialect subclass is still required for parsing — but only for
@@ -51,6 +58,7 @@ Known limitations:
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -63,6 +71,7 @@ from sqlglot.tokens import Token, TokenType
 from superset.sql.parse import (
     _find_scope_table_reads,
     _find_subquery_scopes,
+    _flatten_and,
     resolve_rls_table,
     Table,
 )
@@ -92,6 +101,12 @@ _JOIN_STARTS = {
     TokenType.STRAIGHT_JOIN,
     TokenType.JOIN_MARKER,
 }
+
+
+class RLSSpliceError(Exception):
+    """
+    The predicates can't be spliced into this statement.
+    """
 
 
 @dataclass(frozen=True)
@@ -288,18 +303,23 @@ def _splices_for_reads(
     for source, predicate in reads:
         table_end = _table_end(source)
         if table_end is None:
-            continue
+            raise RLSSpliceError(f"No position for table {source.name}")
 
-        if isinstance(source.parent, exp.From):
-            ends, predicates = where_groups.setdefault(id(source.parent), ([], []))
+        parent = source.parent
+        select = parent.parent if parent else None
+        if isinstance(parent, exp.From) and isinstance(select, exp.Select):
+            ends, predicates = where_groups.setdefault(id(select), ([], []))
             ends.append(table_end)
             predicates.append(predicate)
-        elif isinstance(source.parent, exp.Join):
+        elif isinstance(parent, exp.Join) and isinstance(select, exp.Select):
             splices.extend(
                 _find_join_splice(
                     sql, tokens, table_end, _predicate_sql([predicate], dialect)
                 )
             )
+        else:
+            # e.g. a parenthesised read, ``FROM (t)``: no WHERE or ON of its own
+            raise RLSSpliceError(f"No condition to extend for table {source.name}")
 
     for ends, predicates in where_groups.values():
         splices.extend(
@@ -308,6 +328,72 @@ def _splices_for_reads(
             )
         )
     return splices
+
+
+def verify_rls_splice(
+    before: exp.Expression,
+    after: exp.Expression,
+    rules: RLSRules,
+    dialect: DialectType,
+) -> None:
+    """
+    Check that the spliced statement filters every read the original has.
+
+    ``after`` (the spliced SQL, parsed) must read the same tables with the same
+    predicates as ``before``, and each of its reads must have its predicate
+    ``AND``-ed into the condition that filters the read.
+
+    :raises RLSSpliceError: When it doesn't.
+    """
+
+    def signature(
+        reads: list[tuple[exp.Table, exp.Expression]],
+    ) -> Counter[tuple[Table, str]]:
+        return Counter(
+            (
+                resolve_rls_table(
+                    node, rules.catalog, rules.schema, rules.catalog_schemas
+                ),
+                predicate.sql(dialect=dialect, comments=False),
+            )
+            for node, predicate in reads
+        )
+
+    after_reads = find_rls_reads(after, rules, dialect)
+    if signature(after_reads) != signature(find_rls_reads(before, rules, dialect)):
+        raise RLSSpliceError("The spliced statement reads different tables")
+
+    for node, predicate in after_reads:
+        condition = _filtering_condition(node)
+        if condition is None:
+            raise RLSSpliceError(f"Table {node.name} is not filtered")
+        conjuncts = {
+            leaf.sql(dialect=dialect, comments=False)
+            for leaf in _flatten_and(condition)
+        }
+        if any(
+            leaf.sql(dialect=dialect, comments=False) not in conjuncts
+            for leaf in _flatten_and(predicate)
+        ):
+            raise RLSSpliceError(f"Table {node.name} is not filtered")
+
+
+def _filtering_condition(node: exp.Table) -> exp.Expression | None:
+    """
+    The condition a table read's predicate belongs in, if it has one.
+
+    That is the ``ON`` of the read's join, or else the ``WHERE`` of its
+    ``SELECT``.
+    """
+    parent = node.parent
+    select = parent.parent if parent else None
+    if not isinstance(select, exp.Select):
+        return None
+    if isinstance(parent, exp.Join):
+        return parent.args.get("on")
+    if isinstance(parent, exp.From) and (where := select.args.get("where")):
+        return where.this
+    return None
 
 
 def _table_end(source: exp.Table) -> int | None:

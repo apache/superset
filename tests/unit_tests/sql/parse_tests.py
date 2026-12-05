@@ -5857,20 +5857,34 @@ def test_rls_predicate_splice(
     assert statement.format() == expected
 
 
-def test_rls_predicate_splice_requires_source() -> None:
+def test_rls_predicate_splice_without_source_uses_subquery() -> None:
     """
-    Splice mode requires the original SQL substring; constructing a statement
-    purely from an AST should make splice mode raise.
+    A statement constructed purely from an AST has no source SQL to splice, so
+    its rules are applied with the sub-query method.
     """
     ast = parse_one("SELECT * FROM some_table")
     statement = SQLStatement(ast=ast, engine="postgresql")
-    with pytest.raises(ValueError, match="Splice-mode RLS requires the source SQL"):
-        statement.apply_rls(
-            "catalog1",
-            "schema1",
-            {Table("some_table", "schema1", "catalog1"): ["id = 42"]},
-            RLSMethod.AS_PREDICATE_SPLICE,
-        )
+    assert statement.apply_rls(
+        "catalog1",
+        "schema1",
+        {Table("some_table", "schema1", "catalog1"): ["id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == (
+        "SELECT\n  *\nFROM (\n  SELECT\n    *\n  FROM some_table\n  WHERE\n"
+        '    id = 42\n) AS "some_table"'
+    )
+
+
+def test_rls_predicate_splice_without_source_or_predicates() -> None:
+    """
+    With no predicates to apply, a statement without source SQL is left as is.
+    """
+    statement = SQLStatement(ast=parse_one("SELECT * FROM t"), engine="postgresql")
+    assert not statement.apply_rls(
+        None, None, {Table("t"): []}, RLSMethod.AS_PREDICATE_SPLICE
+    )
+    assert statement.format() == "SELECT\n  *\nFROM t"
 
 
 def test_rls_predicate_splice_preserves_dialect_function() -> None:
@@ -6279,6 +6293,64 @@ def test_splice_before_trailing_comment(sql: str, expected: str) -> None:
     assert applied
     assert statement.format() == expected
     assert "tenant_id = 42" in statement.format(comments=False)
+
+
+def _as_subquery(sql: str, rules: dict[Table, list[str]], engine: str = "base") -> str:
+    statement = SQLStatement(sql, engine)
+    statement.apply_rls(None, "public", rules, RLSMethod.AS_SUBQUERY)
+    return statement.format()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM (secret)",
+        "SELECT * FROM ((secret))",
+        "SELECT * FROM a JOIN (secret JOIN b ON secret.id = b.id) ON a.id = b.id",
+    ],
+)
+def test_splice_parenthesised_table_read(sql: str) -> None:
+    """
+    A parenthesised table read has no WHERE or ON of its own to splice into, so
+    the statement is filtered with the sub-query method.
+    """
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    assert statement.format() == _as_subquery(sql, rules)
+    assert "tenant_id = 42" in statement.format()
+
+
+def test_splice_after_tree_change_uses_subquery() -> None:
+    """
+    Once the tree has changed, the source SQL no longer describes the statement,
+    so the rules are applied to the tree with the sub-query method.
+    """
+    statement = SQLStatement("SELECT * FROM secret", "base")
+    statement.set_limit_value(10, LimitMethod.FORCE_LIMIT)
+    assert statement.apply_rls(
+        None,
+        "public",
+        {Table("secret", "public"): ["tenant_id = 42"]},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    formatted = statement.format()
+    assert "tenant_id = 42" in formatted
+    assert "LIMIT 10" in formatted
+
+
+def test_splice_unparseable_result_uses_subquery(mocker: MockerFixture) -> None:
+    """
+    When the spliced SQL doesn't parse, the sub-query method is used instead.
+    """
+    mocker.patch(
+        "superset.sql.rls_splice.apply_rls_splice",
+        return_value=("SELECT * FROM secret WHERE (", True),
+    )
+    rules = {Table("secret", "public"): ["tenant_id = 42"]}
+    statement, applied = _splice("SELECT * FROM secret", rules)
+    assert applied
+    assert statement.format() == _as_subquery("SELECT * FROM secret", rules)
 
 
 @pytest.mark.parametrize(
