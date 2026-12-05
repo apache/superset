@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -31,14 +31,16 @@ from superset import db, security_manager
 from superset.canvas.definition.ops import (
     AppliedOperation,
     apply_operations,
+    checked_props,
     FieldGroup,
     named_touches,
     OperationError,
     overlapping,
     Touch,
+    WidgetContentError,
 )
 from superset.canvas.definition.pending import PendingWidgetResolver
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import AddOp, Operation
 from superset.canvas.definition.scopes import resolve_scopes
@@ -322,6 +324,42 @@ class ApplyCanvasOperationsCommand(BaseCommand):
             )
 
 
+def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]:
+    """
+    ``pending`` with each widget's props at its type's current schema version,
+    as its type's own ``validate_control_values`` accepts them, or
+    ``DefinitionInvalidError`` naming every widget whose type is gone or whose
+    props its type refuses.
+    """
+    widget_types = get_widget_types()
+    checked: dict[str, StoredWidget] = {}
+    issues: list[Issue] = []
+    for widget_id, stored in pending.items():
+        widget = widget_types.get(stored.widget_type)
+        try:
+            if widget is None:
+                raise WidgetContentError(
+                    "widget_type",
+                    {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
+                )
+            props = checked_props(widget, stored.props, stored.schema_version)
+        except WidgetContentError as ex:
+            issues += [
+                Issue(pointer("widgets", widget_id) + path, message)
+                for path, messages in ex.messages.items()
+                for message in messages
+            ]
+            continue
+        checked[widget_id] = replace(
+            stored, props=props, schema_version=widget.schema_version
+        )
+    if issues:
+        raise DefinitionInvalidError(
+            "The widgets this write saves are invalid", issues=issues
+        )
+    return checked
+
+
 def save_widgets(
     pending: dict[str, StoredWidget],
     canvas: Canvas,
@@ -332,13 +370,37 @@ def save_widgets(
     if nobody saved it since it was loaded. A new widget is edited by the
     canvas's editors and read through the canvases that place it.
 
+    A widget saved since it was loaded is a ``DraftConflictError``, before any
+    other check. Every widget is then checked by its type (``checked_widgets``):
+    a draft's widgets are written at its commit, which replays none of the
+    operations that changed their props, and their type may have changed or
+    gone since. Raises ``DefinitionInvalidError`` naming each widget refused.
+
     Returns the changes to existing widgets as ``set_props`` and ``rename``
     operations on each placement of them in ``definition``, for the log.
     """
-    changed: list[str] = []
+    saved = {w: s.revision for w, s in pending.items() if s.revision is not None}
+    rows: dict[str, Widget] = {}
+    if saved:
+        by_uuid = {UUID(widget_id): widget_id for widget_id in saved}
+        rows = {
+            by_uuid[UUID(str(row.uuid))]: row
+            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))
+        }
+    # A conflict first: a stale copy may also fail its type's check, and the
+    # fix for a conflict is a fresh draft, not a fix to the widget.
+    changed = sorted(
+        widget_id
+        for widget_id, revision in saved.items()
+        if widget_id not in rows or rows[widget_id].revision != revision
+    )
+    if changed:
+        raise DraftConflictError(
+            canvas.revision, widgets=changed, current_canvas_revision=canvas.revision
+        )
     updated: list[str] = []
     changes: list[AppliedOperation] = []
-    for widget_id, widget in pending.items():
+    for widget_id, widget in checked_widgets(pending).items():
         if widget.revision is None:
             db.session.add(
                 Widget(
@@ -352,14 +414,7 @@ def save_widgets(
                 )
             )
             continue
-        row = (
-            db.session.query(Widget)
-            .filter(Widget.uuid == UUID(widget_id))
-            .one_or_none()
-        )
-        if row is None or row.revision != widget.revision:
-            changed.append(widget_id)
-            continue
+        row = rows[widget_id]
         try:
             security_manager.raise_for_editorship(row)
         except SupersetSecurityException as ex:
@@ -371,12 +426,6 @@ def save_widgets(
         row.schema_version = widget.schema_version
         row.revision = widget.revision + 1
         updated.append(widget_id)
-    if changed:
-        raise DraftConflictError(
-            canvas.revision,
-            widgets=sorted(changed),
-            current_canvas_revision=canvas.revision,
-        )
     # Read before the flush, which leaves the session unusable if it fails.
     revision = canvas.revision
     try:

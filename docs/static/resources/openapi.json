@@ -1559,6 +1559,21 @@
       },
       "ChartDataBoxplotOptionsSchema": {
         "properties": {
+          "density_bandwidth": {
+            "description": "Multiplier on the automatically chosen density bandwidth. Defaults to 1.0 and is used only when density_points is supplied.",
+            "example": 1.0,
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "type": "number"
+          },
+          "density_points": {
+            "description": "Number of density curve points per group and metric. Omit or use null to keep ordinary boxplot output. Violin chart requests use 100 points.",
+            "example": 100,
+            "maximum": 500,
+            "minimum": 20,
+            "nullable": true,
+            "type": "integer"
+          },
           "groupby": {
             "items": {
               "description": "Columns by which to group the query.",
@@ -4578,7 +4593,7 @@
               },
               "type": "object"
             },
-            "description": "Display labels keyed by member chart ID, then by the raw column or metric ID that chart uses. Only charts the caller can access and labels configured for their saved dimensions and metrics are included; omitted for semantic views, when there are none, or when the caller has datasource access and already receives verbose_map.",
+            "description": "Display labels keyed by member chart ID, then by the raw column or metric ID that chart uses. Only charts the caller can access and labels configured for their saved dimensions and metrics are included. Semantic views get them only for embedded guests. Omitted when there are none, or when the caller has datasource access and already receives verbose_map.",
             "type": "object"
           },
           "column_formats": {
@@ -32859,6 +32874,7 @@
       "delete": {
         "parameters": [
           {
+            "description": "The rule id",
             "in": "path",
             "name": "pk",
             "required": true,
@@ -32881,7 +32897,13 @@
                 }
               }
             },
-            "description": "Item deleted"
+            "description": "Rule deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
           },
           "404": {
             "$ref": "#/components/responses/404"
@@ -38057,73 +38079,20 @@
           "404": {
             "$ref": "#/components/responses/404"
           },
-          "409": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "archived_count": {
-                      "description": "Archived dependents are named only to users who could restore them from Recently Archived; the others are included in inaccessible_count. The counts overlap and must not be added together.",
-                      "type": "integer"
-                    },
-                    "dependents": {
-                      "items": {
-                        "properties": {
-                          "archived": {
-                            "type": "boolean"
-                          },
-                          "id": {
-                            "type": "integer"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "enum": [
-                              "chart",
-                              "dashboard",
-                              "alert",
-                              "report"
-                            ],
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "type",
-                          "id",
-                          "name",
-                          "archived"
-                        ],
-                        "type": "object"
-                      },
-                      "maxItems": 20,
-                      "type": "array"
-                    },
-                    "inaccessible_count": {
-                      "type": "integer"
-                    },
                     "message": {
                       "type": "string"
-                    },
-                    "total": {
-                      "type": "integer"
                     }
                   },
-                  "required": [
-                    "message",
-                    "total",
-                    "dependents",
-                    "inaccessible_count",
-                    "archived_count"
-                  ],
                   "type": "object"
                 }
               }
             },
-            "description": "Semantic layer has dependent assets"
-          },
-          "422": {
-            "$ref": "#/components/responses/422"
+            "description": "The semantic layer still contains semantic views, or it could not be deleted"
           }
         },
         "security": [

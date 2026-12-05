@@ -34,6 +34,49 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
+msgid "2 (smoother)"
+msgstr ""
+
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
+msgid "Box"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+msgid "Curve smoothness"
+msgstr ""
+
+msgid "Density requires numeric values"
+msgstr ""
+
+msgid "Distribution style"
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
+msgid "Show inner box"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 #, python-format
 msgid ""
 "\n"
@@ -1185,6 +1228,9 @@ msgstr ""
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid "A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed."
+msgstr ""
+
 msgid "A semantic query filter is invalid. Check its operator and values, then try again."
 msgstr ""
 
@@ -1693,9 +1739,6 @@ msgstr ""
 msgid "Affected Datasets"
 msgstr ""
 
-msgid "Affected semantic views"
-msgstr ""
-
 msgid "After"
 msgstr ""
 
@@ -1942,9 +1985,6 @@ msgid "Alphabetical"
 msgstr ""
 
 msgid "Already at this version"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
@@ -5268,6 +5308,10 @@ msgid "Dataset"
 msgstr ""
 
 #, python-format
+msgid "Dataset \"%(name)s\" already exists in Recently Archived. Restore it to use the existing dataset, or delete it permanently before creating a new dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr ""
 
@@ -5809,9 +5853,6 @@ msgid "Deleting credentials removes both access and refresh tokens from Superset
 msgstr ""
 
 msgid "Deleting this dataset is permanent. The affected charts and dashboards will remain, but they may no longer work."
-msgstr ""
-
-msgid "Deleting this semantic layer also permanently deletes any semantic views it contains. This cannot be undone. The affected views could not be listed."
 msgstr ""
 
 #, python-format
@@ -13796,6 +13837,9 @@ msgstr ""
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 
+msgid "Semantic views in this layer"
+msgstr ""
+
 msgid "Send Failed Reports"
 msgstr ""
 
@@ -16954,8 +16998,20 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr ""
 
-msgid "This semantic layer has no dependent semantic views. This cannot be undone."
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
+
+#, python-format
+msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
+msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s semantic view. Delete it before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s semantic views. Delete them before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This semantic provider cannot apply the requested offset. Turn off pagination or use a supported limit and offset."
 msgstr ""
@@ -17028,12 +17084,6 @@ msgstr ""
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr ""
-
-#, python-format
-msgid "This will also permanently delete its %s semantic view. This cannot be undone."
-msgid_plural "This will also permanently delete its %s semantic views. This cannot be undone."
-msgstr[0] ""
-msgstr[1] ""
 
 msgid "This will be applied to the whole table. Arrows (↑ and ↓) will be added to main columns for increase and decrease. Basic conditional formatting can be overwritten by conditional formatting below."
 msgstr ""
@@ -19492,6 +19542,10 @@ msgstr[1] ""
 msgid "cannot be empty"
 msgstr ""
 
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
 msgid "canvases"
 msgstr ""
 
@@ -19662,6 +19716,14 @@ msgid "deckGL"
 msgstr ""
 
 msgid "default"
+msgstr ""
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
 msgstr ""
 
 msgid "descendant"
@@ -19976,6 +20038,10 @@ msgstr ""
 msgid "multi-value type icon"
 msgstr ""
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr ""
 
@@ -20109,6 +20175,9 @@ msgstr ""
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 msgid "query_context must be a JSON object"
