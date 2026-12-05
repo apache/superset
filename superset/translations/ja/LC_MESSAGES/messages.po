@@ -11012,7 +11012,7 @@ msgid "Main navigation"
 msgstr "メインナビゲーション"
 
 msgid "Make draft"
-msgstr ""
+msgstr "下書きにする"
 
 msgid ""
 "Make sure that the controls are configured properly and the datasource "
@@ -11023,7 +11023,7 @@ msgid "Make the x-axis categorical"
 msgstr "X軸をカテゴリー型にする"
 
 msgid "Make this dashboard a draft?"
-msgstr ""
+msgstr "このダッシュボードを下書きにしますか？"
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -11700,10 +11700,10 @@ msgid "Move only"
 msgstr "移動のみ"
 
 msgid "Move widget"
-msgstr ""
+msgstr "ウィジェットを移動"
 
 msgid "Moved"
-msgstr ""
+msgstr "移動しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -12073,7 +12073,7 @@ msgid "No entities have this tag currently assigned"
 msgstr "現在、このタグが割り当てられているエンティティはありません"
 
 msgid "No extension provides a page with this name."
-msgstr ""
+msgstr "この名前のページを提供する拡張機能はありません。"
 
 msgid "No filter"
 msgstr "フィルターなし"
@@ -12219,7 +12219,7 @@ msgstr "利用可能なセマンティックレイヤーがありません。管
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
-msgstr ""
+msgstr "他のアセットが %s に依存しているため、セマンティックビューは削除されませんでした。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12360,7 +12360,7 @@ msgid "Not available"
 msgstr "利用不可"
 
 msgid "Not available while editing. Save or discard your changes to export."
-msgstr ""
+msgstr "編集中は利用できません。エクスポートするには、変更を保存するか破棄してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12409,7 +12409,7 @@ msgid "Nothing here yet"
 msgstr "ここにはまだ何もありません"
 
 msgid "Nothing to save yet"
-msgstr ""
+msgstr "まだ保存するものはありません"
 
 msgid "Nothing triggered"
 msgstr "トリガーされた項目はありません"
@@ -12772,7 +12772,7 @@ msgid "Open in Superset"
 msgstr ""
 
 msgid "Open page"
-msgstr ""
+msgstr "ページを開く"
 
 msgid "Open price"
 msgstr "始値"
@@ -12784,7 +12784,7 @@ msgid "Opening value for each period."
 msgstr "各期間の始値。"
 
 msgid "Opens a page contributed by an extension."
-msgstr ""
+msgstr "拡張機能が提供するページを開きます。"
 
 msgid ""
 "Operate the database in asynchronous mode, meaning that the queries are "
@@ -13052,7 +13052,7 @@ msgid "Page navigation"
 msgstr "ページナビゲーション"
 
 msgid "Page not found"
-msgstr ""
+msgstr "ページが見つかりません"
 
 msgid "Paired t-test Table"
 msgstr "対応のあるt検定テーブル"
@@ -13060,7 +13060,7 @@ msgstr "対応のあるt検定テーブル"
 msgid ""
 "Paired t-test is not yet supported on semantic views. Use a Table chart "
 "to inspect the metric by time."
-msgstr ""
+msgstr "対応のある t 検定はセマンティックビューではまだサポートされていません。時間ごとのメトリクスを確認するにはテーブルチャートを使用してください。"
 
 msgid "Pandas resample method"
 msgstr "Pandasリサンプル方法"
@@ -13415,7 +13415,7 @@ msgid "Pixels"
 msgstr "ピクセル"
 
 msgid "Placements you edited were changed since your revision."
-msgstr ""
+msgstr "編集した配置が、あなたのリビジョン以降に変更されています。"
 
 msgid "Plain"
 msgstr "プレーン"
@@ -13680,7 +13680,7 @@ msgid "Preview"
 msgstr "プレビュー"
 
 msgid "Preview temporarily unavailable"
-msgstr ""
+msgstr "プレビューは一時的に利用できません"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13985,7 +13985,7 @@ msgid "Rearranged layout"
 msgstr "レイアウトを再配置しました"
 
 msgid "Rearranged the layout"
-msgstr ""
+msgstr "レイアウトを再配置しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14034,7 +14034,7 @@ msgid "Recurring (every)"
 msgstr "繰り返し (毎)"
 
 msgid "Redo"
-msgstr ""
+msgstr "やり直す"
 
 msgid "Redo the action"
 msgstr "操作をやり直す"
@@ -14228,10 +14228,10 @@ msgid "Remove sheet"
 msgstr "シートを削除"
 
 msgid "Remove widget"
-msgstr ""
+msgstr "ウィジェットを削除"
 
 msgid "Removed"
-msgstr ""
+msgstr "削除しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14293,7 +14293,7 @@ msgstr "チャート名を変更しました"
 
 #, python-format
 msgid "Renamed to “%s”"
-msgstr ""
+msgstr "「%s」に名前を変更しました"
 
 msgid "Render HTML"
 msgstr "HTMLをレンダリング"
@@ -14608,10 +14608,10 @@ msgstr "サイズ変更"
 
 #, python-format
 msgid "Resize widget from the %s corner"
-msgstr ""
+msgstr "%s の隅からウィジェットのサイズを変更"
 
 msgid "Resized"
-msgstr ""
+msgstr "サイズを変更しました"
 
 msgid "Resource already has an attached report."
 msgstr "リソースには既にレポートが添付されています。"
@@ -14637,7 +14637,7 @@ msgstr "このバージョンを復元しますか？"
 
 #, python-format
 msgid "Restored %s"
-msgstr ""
+msgstr "%s を復元しました"
 
 #, python-format
 msgid ""
@@ -14649,7 +14649,7 @@ msgid_plural ""
 msgstr[0] ""
 
 msgid "Restored an earlier version"
-msgstr ""
+msgstr "以前のバージョンを復元しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14668,7 +14668,7 @@ msgstr "復元されたバージョン"
 
 #, python-format
 msgid "Restored version %s"
-msgstr ""
+msgstr "バージョン %s を復元しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14685,7 +14685,7 @@ msgstr "復元すると新しいバージョンが作成されます。既存の
 msgid ""
 "Restoring saves a new version, so no history is lost. Drafts started "
 "before the restore can no longer be published."
-msgstr ""
+msgstr "復元すると新しいバージョンとして保存されるため、履歴は失われません。復元前に開始した下書きは公開できなくなります。"
 
 #, python-format
 msgid ""
@@ -15310,7 +15310,7 @@ msgid ""
 msgstr "保存されているセマンティック選択は、古いID形式を使用しています。リセットして、メトリクスとディメンションを明示的に選択し直してから、チャートを保存してください。表示タイトルを自動的に復元することはできません。APIリクエストの場合は、現在のメンバーIDを選択し、データソースのメタデータまたはMCPのlist_metricsから取得したsemantic_selection_versionを指定してください。"
 
 msgid "Saving your changes…"
-msgstr ""
+msgstr "変更を保存しています…"
 
 msgid "Saving..."
 msgstr "保存中..."
@@ -16532,7 +16532,7 @@ msgid "Show the numbers along the value axis."
 msgstr "値軸に沿って数値を表示します。"
 
 msgid "Show the published canvas"
-msgstr ""
+msgstr "公開済みのキャンバスを表示"
 
 msgid "Show total"
 msgstr "合計を表示"
@@ -17652,13 +17652,13 @@ msgid "Text embedded in email"
 msgstr "メールに埋め込まれるテキスト"
 
 msgid "That change could not be saved."
-msgstr ""
+msgstr "その変更を保存できませんでした。"
 
 msgid "That change could not be undone."
-msgstr ""
+msgstr "その変更を元に戻せませんでした。"
 
 msgid "That draft could not be started."
-msgstr ""
+msgstr "その下書きを開始できませんでした。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -17849,14 +17849,14 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed since this draft started; start a new draft."
-msgstr ""
+msgstr "この下書きの開始後にキャンバスが変更されています。新しい下書きを開始してください。"
 
 msgid "The canvas changed too much since your revision; reload it."
-msgstr ""
+msgstr "あなたのリビジョン以降にキャンバスが大きく変更されています。再読み込みしてください。"
 
 #, python-format
 msgid "The canvas will be restored to %s."
-msgstr ""
+msgstr "キャンバスは %s に復元されます。"
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
@@ -17864,7 +17864,7 @@ msgid ""
 msgstr "色の割り当てに使用されるソースノードのカテゴリー。ノードが複数のカテゴリーに関連付けられている場合、最初のカテゴリーのみが使用されます。"
 
 msgid "The chart could not be loaded."
-msgstr ""
+msgstr "チャートを読み込めませんでした。"
 
 msgid ""
 "The chart data is too large to download. Please try reducing the date "
@@ -18151,7 +18151,7 @@ msgid "The distance between cells, in pixels"
 msgstr "セル間の距離(ピクセル)"
 
 msgid "The draft changed since your revision; reload it."
-msgstr ""
+msgstr "あなたのリビジョン以降に下書きが変更されています。再読み込みしてください。"
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -18185,7 +18185,7 @@ msgstr "拡張機能 %(id)s を読み込めませんでした。"
 msgid ""
 "The extension may not be installed, may be switched off, or may have "
 "failed to load. Check the browser console and the Extensions screen."
-msgstr ""
+msgstr "拡張機能がインストールされていないか、オフになっているか、読み込みに失敗した可能性があります。ブラウザのコンソールと拡張機能画面を確認してください。"
 
 msgid ""
 "The extent of the map on application start. FIT DATA automatically sets "
@@ -18199,12 +18199,12 @@ msgstr "ポイントラベルに使用するプロパティ"
 msgid ""
 "The filters from the link you opened could not be loaded, so this link "
 "shares the default view."
-msgstr ""
+msgstr "開いたリンクのフィルターを読み込めなかったため、このリンクではデフォルトのビューが共有されます。"
 
 msgid ""
 "The filters from this link have expired, so you’re seeing the default "
 "view."
-msgstr ""
+msgstr "このリンクのフィルターの有効期限が切れているため、デフォルトのビューが表示されています。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -18575,7 +18575,7 @@ msgid "The port number is invalid."
 msgstr "ポート番号が無効です。"
 
 msgid "The preview could not be loaded. Try again."
-msgstr ""
+msgstr "プレビューを読み込めませんでした。もう一度お試しください。"
 
 msgid "The primary metric is used to define the arc segment sizes"
 msgstr "主要メトリクスは、円セグメントのサイズを定義するために使用されます"
@@ -19125,10 +19125,10 @@ msgstr "X軸の目盛りの配置方法"
 msgid ""
 "The widget was changed by someone else. Reload it and apply your change "
 "to revision %(revision)s."
-msgstr ""
+msgstr "ウィジェットが他のユーザーによって変更されています。再読み込みして、リビジョン %(revision)s に対して変更を適用してください。"
 
 msgid "The widget's query failed"
-msgstr ""
+msgstr "ウィジェットのクエリが失敗しました"
 
 msgid "The width of the Isoline in pixels"
 msgstr "等値線の幅 (ピクセル単位)"
@@ -19166,7 +19166,7 @@ msgid "Theme could not be updated."
 msgstr "テーマを更新できませんでした。"
 
 msgid "Theme does not exist"
-msgstr ""
+msgstr "テーマが存在しません"
 
 msgid "Theme imported"
 msgstr "テーマをインポートしました"
@@ -19339,7 +19339,7 @@ msgstr "タスクのキャンセル中に問題が発生しました: %s"
 
 #, python-format
 msgid "There was an issue creating the canvas: %s"
-msgstr ""
+msgstr "キャンバスの作成中に問題が発生しました: %s"
 
 #, python-format
 msgid "There was an issue deleting %s"
@@ -19371,7 +19371,7 @@ msgstr "選択した注釈の削除中に問題が発生しました: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected canvases: %s"
-msgstr ""
+msgstr "選択したキャンバスの削除中に問題が発生しました: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -19495,7 +19495,7 @@ msgstr "この%(schedule)sは別のユーザーとして実行されます。内
 msgid ""
 "This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
-msgstr ""
+msgstr "この %(type)s は %(charts)s と %(dashboards)s にリンクされています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19596,13 +19596,13 @@ msgid "This cannot be undone."
 msgstr "この操作は元に戻せません。"
 
 msgid "This canvas changed while you were editing, so your change was undone."
-msgstr ""
+msgstr "編集中にこのキャンバスが変更されたため、あなたの変更は取り消されました。"
 
 msgid "This canvas does not exist, or you do not have access to it"
-msgstr ""
+msgstr "このキャンバスは存在しないか、アクセス権がありません"
 
 msgid "This canvas is empty"
-msgstr ""
+msgstr "このキャンバスは空です"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -19887,7 +19887,7 @@ msgid "This defines the element to be plotted on the chart"
 msgstr "チャートにプロットされる要素を定義します"
 
 msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
-msgstr ""
+msgstr "これによりキャンバスが全員に対して削除されます。キャンバス上のウィジェットは削除されません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19897,10 +19897,10 @@ msgid ""
 msgstr "このディメンションは現在の選択と互換性がありません。互換性のあるディメンションを選択してください。"
 
 msgid "This draft is no longer available"
-msgstr ""
+msgstr "この下書きは利用できなくなりました"
 
 msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
+msgstr "この下書きは他の場所で公開、破棄、または期限切れになりました。"
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -20113,7 +20113,7 @@ msgid ""
 msgstr "このピボットテーブルでは、テーブルごとの従来の集計設定が使用されていました。アップグレード前のバージョンによっては、この設定が古い、または正しくない場合があります。現在は正しく計算されるため、合計や小計が以前と異なって表示される場合があります。内容を確認したうえで、この通知を承認するか、チャートを保存してください。"
 
 msgid "This placement has no data binding."
-msgstr ""
+msgstr "この配置にはデータバインディングがありません。"
 
 #, python-format
 msgid ""
@@ -20270,7 +20270,7 @@ msgid_plural "This may be triggered by:"
 msgstr[0] "原因として以下が考えられます:"
 
 msgid "This widget is unavailable"
-msgstr ""
+msgstr "このウィジェットは利用できません"
 
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
@@ -20572,7 +20572,7 @@ msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr "このデータセットに対するプレビューリクエストが多すぎます。しばらく待ってからもう一度お試しください。"
 
 msgid "Too many preview requests. Wait a moment and try again."
-msgstr ""
+msgstr "プレビューのリクエストが多すぎます。しばらく待ってからもう一度お試しください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21245,7 +21245,7 @@ msgid "Untitled Query"
 msgstr "無題のクエリ"
 
 msgid "Untitled canvas"
-msgstr ""
+msgstr "無題のキャンバス"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21266,7 +21266,7 @@ msgid "Untitled query"
 msgstr "無題のクエリ"
 
 msgid "Untitled tab"
-msgstr ""
+msgstr "無題のタブ"
 
 msgid "Unverified"
 msgstr "未検証"
@@ -21691,7 +21691,7 @@ msgstr "バージョン"
 
 #, python-format
 msgid "Version %s"
-msgstr ""
+msgstr "バージョン %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21763,7 +21763,7 @@ msgid "Viewers"
 msgstr "閲覧者"
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
-msgstr ""
+msgstr "ENABLE_VIEWERS 機能フラグが無効な間は閲覧者を追加できません"
 
 msgid ""
 "Viewers is a list of subjects who can view the dashboard. If no viewers "
@@ -21965,7 +21965,7 @@ msgstr "列「%(column_name)s」を解決できません。"
 msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
-msgstr ""
+msgstr "このリンクのフィルターを読み込めなかったため、デフォルトのビューが表示されています。"
 
 #, python-format
 msgid "We have the following keys: %s"
@@ -22328,19 +22328,19 @@ msgid "Why do I need to create a database?"
 msgstr "なぜデータベースを作成する必要があるのですか？"
 
 msgid "Widget could not be created."
-msgstr ""
+msgstr "ウィジェットを作成できませんでした。"
 
 msgid "Widget could not be deleted."
-msgstr ""
+msgstr "ウィジェットを削除できませんでした。"
 
 msgid "Widget could not be updated."
-msgstr ""
+msgstr "ウィジェットを更新できませんでした。"
 
 msgid "Widget parameters are invalid."
-msgstr ""
+msgstr "ウィジェットのパラメーターが無効です。"
 
 msgid "Widgets this draft changes were changed since; start a new draft."
-msgstr ""
+msgstr "この下書きが変更するウィジェットが、その後変更されています。新しい下書きを開始してください。"
 
 msgid "Width"
 msgstr "幅"
@@ -22697,7 +22697,7 @@ msgid "You do not have permission to access this datasource"
 msgstr "このデータソースにアクセスする権限がありません"
 
 msgid "You do not have permission to change this layout."
-msgstr ""
+msgstr "このレイアウトを変更する権限がありません。"
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -22715,10 +22715,10 @@ msgid ""
 msgstr ""
 
 msgid "You do not have permission to modify this semantic view."
-msgstr ""
+msgstr "このセマンティックビューを変更する権限がありません。"
 
 msgid "You do not have permission to open this page."
-msgstr ""
+msgstr "このページを開く権限がありません。"
 
 msgid "You do not have permission to perform this operation"
 msgstr "この操作を実行する権限がありません"
@@ -22945,7 +22945,7 @@ msgid "Your account is activated. You can sign in with your credentials."
 msgstr "アカウントが有効化されました。登録済みのアカウント情報でサインインできます。"
 
 msgid "Your changes were accepted but are not live yet."
-msgstr ""
+msgstr "変更は受け付けられましたが、まだ反映されていません。"
 
 msgid "Your changes will be lost if you leave without saving."
 msgstr "保存せずに離れると、変更内容が失われます。"
@@ -23277,10 +23277,10 @@ msgid "bottom"
 msgstr "下"
 
 msgid "bottom left"
-msgstr ""
+msgstr "左下"
 
 msgid "bottom right"
-msgstr ""
+msgstr "右下"
 
 msgid "button (cmd + z) until you save your changes."
 msgstr "変更を保存するまでは、ボタン (Cmd + Z) で操作可能です。"
@@ -23298,7 +23298,7 @@ msgid "cannot be empty"
 msgstr "空にできません"
 
 msgid "canvases"
-msgstr ""
+msgstr "キャンバス"
 
 msgid "cell bar"
 msgstr "セルバー"
@@ -23356,7 +23356,7 @@ msgid "create a new chart"
 msgstr "新しいチャートを作成"
 
 msgid "create a semantic view"
-msgstr ""
+msgstr "セマンティックビューを作成"
 
 msgid "create dataset from SQL query"
 msgstr "SQL クエリからデータセットを作成"
@@ -24158,10 +24158,10 @@ msgid "top"
 msgstr "上"
 
 msgid "top left"
-msgstr ""
+msgstr "左上"
 
 msgid "top right"
-msgstr ""
+msgstr "右上"
 
 msgid "undo"
 msgstr "元に戻す"
