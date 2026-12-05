@@ -532,6 +532,7 @@ const ExploreChartPanel = ({
       renderChart,
       theme.sizeUnit,
       timeRangeReason,
+      timeRangeRetrying,
       onTimeRangeReasonRetry,
       withTimeRangeAlert,
     ],

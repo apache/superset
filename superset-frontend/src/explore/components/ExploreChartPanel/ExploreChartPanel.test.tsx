@@ -301,3 +301,22 @@ describe('ChartContainer', () => {
     ).toBeInTheDocument();
   });
 });
+
+test('the time range reason Retry shows loading while it retries', () => {
+  const props = createProps({
+    timeRangeReason: 'Range is longer than 90 days.',
+    onTimeRangeReasonRetry: jest.fn(),
+    timeRangeRetrying: false,
+  });
+  const { rerender } = render(<ChartContainer {...props} />, {
+    useRedux: true,
+  });
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  expect(retry).not.toHaveClass('ant-btn-loading');
+
+  rerender(<ChartContainer {...props} timeRangeRetrying />);
+
+  expect(screen.getByRole('button', { name: /Retry/ })).toHaveClass(
+    'ant-btn-loading',
+  );
+});
