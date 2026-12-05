@@ -239,7 +239,7 @@ marshmallow-union==0.1.15.post1
     # via apache-superset (pyproject.toml)
 mdurl==0.1.2
     # via markdown-it-py
-msgpack==1.2.3
+msgpack==1.2.4
     # via
     #   -r requirements/base.in
     #   apache-superset (pyproject.toml)
