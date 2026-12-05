@@ -48,8 +48,18 @@ import {
   EmbeddedContextProviders,
   getThemeController,
 } from './EmbeddedContextProviders';
-import { embeddedApi } from './api';
+import {
+  embeddedApi,
+  getLoadTrackerInput,
+  markDashboardLoadFailed,
+  subscribeDashboardLoadFailed,
+} from './api';
 import { getDataMaskChangeTrigger } from './utils';
+import {
+  advanceTracker,
+  type LoadTrackerInput,
+  type TrackerState,
+} from './loadTracker';
 import { validateMessageEvent } from './originValidation';
 import {
   measureGuestToken,
@@ -110,9 +120,10 @@ const LazyDashboardPage = lazyWithRetry(
     ),
 );
 
-const EmbeddedLazyDashboardPage = () => {
+export const EmbeddedLazyDashboardPage = () => {
   const uiConfig = useUiConfig();
   const emitDataMasks = uiConfig?.emitDataMasks;
+  const emitLoadEvents = uiConfig?.emitLoadEvents;
 
   // Emit data mask changes to the parent window. Subscribing inside an effect
   // (rather than during render) ensures the unsubscribe runs on unmount,
@@ -135,7 +146,64 @@ const EmbeddedLazyDashboardPage = () => {
     });
   }, [emitDataMasks]);
 
-  return <LazyDashboardPage idOrSlug={bootstrapData.embedded!.dashboard_id} />;
+  // Emit dashboard load status changes and chart failures to the parent window.
+  useEffect(() => {
+    if (!emitLoadEvents) return undefined;
+    log('setting up Switchboard load event emitter');
+
+    let tracker: TrackerState | undefined;
+    let previousState: LoadTrackerInput | undefined;
+
+    const emitLoadChanges = () => {
+      const state = getLoadTrackerInput();
+      // Skip store changes that cannot affect the load state.
+      if (
+        previousState &&
+        previousState.charts === state.charts &&
+        previousState.dashboardLayout === state.dashboardLayout &&
+        previousState.dashboardState?.activeTabs ===
+          state.dashboardState?.activeTabs &&
+        previousState.dashboardInfo?.id === state.dashboardInfo?.id &&
+        previousState.nativeFilters === state.nativeFilters &&
+        previousState.dataMask === state.dataMask &&
+        previousState.dashboardLoadFailed === state.dashboardLoadFailed
+      ) {
+        return;
+      }
+      previousState = state;
+
+      const { next, loadEvent, failures } = advanceTracker(tracker, state);
+      tracker = next;
+      if (loadEvent) {
+        Switchboard.emit('observeDashboardLoad', loadEvent);
+      }
+      failures.forEach(failure => {
+        Switchboard.emit('observeChartFailure', failure);
+      });
+    };
+
+    // Send the starting status right away, then follow the store and the
+    // dashboard load failure, which is kept outside the store.
+    emitLoadChanges();
+    const unsubscribeStore = store.subscribe(emitLoadChanges);
+    const unsubscribeLoadFailed = subscribeDashboardLoadFailed(emitLoadChanges);
+    return () => {
+      unsubscribeStore();
+      unsubscribeLoadFailed();
+    };
+  }, [emitLoadEvents]);
+
+  // A dashboard that fails to load reports 'failed' instead of 'loading'
+  // forever. The error boundary sits here, not around this component, so the
+  // load event subscription above outlives a dashboard that throws.
+  return (
+    <ErrorBoundary onError={markDashboardLoadFailed}>
+      <LazyDashboardPage
+        idOrSlug={bootstrapData.embedded!.dashboard_id}
+        onLoadError={markDashboardLoadFailed}
+      />
+    </ErrorBoundary>
+  );
 };
 
 const EmbeddedRoute = () => (
@@ -151,9 +219,7 @@ const EmbeddedRoute = () => (
       `}
     />
     <Suspense fallback={<Loading />}>
-      <ErrorBoundary>
-        <EmbeddedLazyDashboardPage />
-      </ErrorBoundary>
+      <EmbeddedLazyDashboardPage />
       <ToastContainer position="top" />
     </Suspense>
   </EmbeddedContextProviders>
@@ -324,6 +390,10 @@ window.addEventListener('message', function embeddedPageInitializer(event) {
     Switchboard.defineMethod('getActiveTabs', embeddedApi.getActiveTabs);
     Switchboard.defineMethod('getDataMask', embeddedApi.getDataMask);
     Switchboard.defineMethod('getChartStates', embeddedApi.getChartStates);
+    Switchboard.defineMethod(
+      'getDashboardLoadState',
+      embeddedApi.getDashboardLoadState,
+    );
     Switchboard.defineMethod('setDataMask', embeddedApi.setDataMask);
     Switchboard.defineMethod(
       'getChartDataPayloads',
