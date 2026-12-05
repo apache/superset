@@ -23,6 +23,7 @@ import {
   AxisType,
   buildCustomFormatters,
   CategoricalColorNamespace,
+  ComparisonType,
   CurrencyFormatter,
   ensureIsArray,
   getCustomFormatter,
@@ -289,6 +290,45 @@ export default function transformProps(
   const MetricDisplayNameB: string =
     getMetricDisplayName(metricsB[0], verboseMap) || '';
 
+  // Mirrors the `rename` post-processing that `renameOperator` (and its
+  // backend mirror in `form_data_query_context.py`) builds for a query: with a
+  // single displayed metric, a truthy truncate flag, and no time comparison,
+  // the metric top level is dropped from the pivoted columns. The response
+  // series names are then the dimension values alone, so the metric display
+  // name must not be prepended when composing display names (#38190) —
+  // otherwise toggling `Truncate Metric` leaves the rendered names unchanged.
+  const isMetricPrefixDropped = (
+    queryMetrics: QueryFormMetric[],
+    dimensions: string[],
+    truncateMetric?: boolean,
+    timeCompare?: string | string[],
+    comparisonType?: ComparisonType,
+  ) =>
+    dimensions.length > 0 &&
+    ensureIsArray(queryMetrics).length === 1 &&
+    !!truncateMetric &&
+    ensureIsArray(timeCompare).length === 0 &&
+    ![
+      ComparisonType.Difference,
+      ComparisonType.Percentage,
+      ComparisonType.Ratio,
+    ].includes(comparisonType as ComparisonType);
+
+  const metricPrefixDroppedA = isMetricPrefixDropped(
+    metrics,
+    groupby,
+    chartProps.rawFormData?.truncate_metric,
+    chartProps.rawFormData?.time_compare,
+    chartProps.rawFormData?.comparison_type,
+  );
+  const metricPrefixDroppedB = isMetricPrefixDropped(
+    metricsB,
+    groupbyB,
+    chartProps.rawFormData?.truncate_metric_b,
+    chartProps.rawFormData?.time_compare_b,
+    chartProps.rawFormData?.comparison_type_b,
+  );
+
   const dataTypes = getColtypesMapping(queriesData[0]);
   const rawXAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
 
@@ -548,7 +588,7 @@ export default function transformProps(
 
     let displayName: string;
 
-    if (groupby.length > 0) {
+    if (groupby.length > 0 && !metricPrefixDroppedA) {
       // When we have groupby, format as "metric, dimension". Each series
       // belongs to the metric recorded in its label-map tuple
       // ([metric, ...dimensions]) — always using the first metric would
@@ -565,7 +605,9 @@ export default function transformProps(
         ? entryName
         : `${metricPart}, ${entryName}`;
     } else {
-      // When no groupby, format as just the entry name with optional query identifier
+      // When no groupby, format as just the entry name with optional query identifier.
+      // With `truncate_metric` the backend already dropped the metric part, so
+      // the entry name is the full series name (#38190).
       displayName = showQueryIdentifiers ? `${entryName} (Query A)` : entryName;
     }
     if (labelMapValues) {
@@ -661,7 +703,7 @@ export default function transformProps(
 
     let displayName: string;
 
-    if (groupbyB.length > 0) {
+    if (groupbyB.length > 0 && !metricPrefixDroppedB) {
       // When we have groupby, format as "metric, dimension". Each series
       // belongs to the metric recorded in its label-map tuple
       // ([metric, ...dimensions]) — always using the first metric would
@@ -678,7 +720,9 @@ export default function transformProps(
         ? entryName
         : `${metricPart}, ${entryName}`;
     } else {
-      // When no groupby, format as just the entry name with optional query identifier
+      // When no groupby, format as just the entry name with optional query identifier.
+      // With `truncate_metric` the backend already dropped the metric part, so
+      // the entry name is the full series name (#38190).
       displayName = showQueryIdentifiers ? `${entryName} (Query B)` : entryName;
     }
     if (labelMapValuesB) {
