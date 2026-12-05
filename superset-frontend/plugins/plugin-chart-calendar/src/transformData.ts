@@ -72,9 +72,8 @@ export const calendarDelta = (start: Date, end: Date) => {
 };
 
 /**
- * Ports the legacy CalHeatmapViz.get_data reshape: per-metric value maps
- * keyed by unix seconds, plus the domain range computed from the query's
- * time bounds exactly like the backend's relativedelta arithmetic.
+ * Build per-metric values keyed by unix seconds and count the calendar
+ * periods intersecting the query's inclusive-start, exclusive-end range.
  */
 export default function transformData(
   records: Record<string, unknown>[],
@@ -100,21 +99,35 @@ export default function transformData(
   });
 
   const start = new Date(fromDttm);
-  const end = new Date(toDttm);
-  const delta = calendarDelta(start, end);
-  const diffSecs = (toDttm - fromDttm) / 1000;
+  // Count the block just before the end, since the end itself is excluded.
+  // Round up first so a fraction of a millisecond still counts.
+  const end = new Date(Math.max(fromDttm, Math.ceil(toDttm) - 1));
+  const millisecondsPerHour = 60 * 60 * 1000;
+  const millisecondsPerDay = 24 * millisecondsPerHour;
+  const startDay = Math.floor(start.getTime() / millisecondsPerDay);
+  const endDay = Math.floor(end.getTime() / millisecondsPerDay);
 
   let range: number;
   if (domain === 'year') {
     range = end.getUTCFullYear() - start.getUTCFullYear() + 1;
   } else if (domain === 'month') {
-    range = delta.years * 12 + delta.months + 1;
+    range =
+      (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+      end.getUTCMonth() -
+      start.getUTCMonth() +
+      1;
   } else if (domain === 'week') {
-    range = delta.years * 53 + delta.weeks + 1;
+    // Match the vendor's Monday-start week domains.
+    const startWeek = startDay - ((start.getUTCDay() + 6) % 7);
+    const endWeek = endDay - ((end.getUTCDay() + 6) % 7);
+    range = (endWeek - startWeek) / 7 + 1;
   } else if (domain === 'day') {
-    range = Math.floor(diffSecs / (24 * 60 * 60)) + 1;
+    range = endDay - startDay + 1;
   } else {
-    range = Math.floor(diffSecs / (60 * 60)) + 1;
+    range =
+      Math.floor(end.getTime() / millisecondsPerHour) -
+      Math.floor(start.getTime() / millisecondsPerHour) +
+      1;
   }
 
   return { data, start: fromDttm, domain, subdomain, range };

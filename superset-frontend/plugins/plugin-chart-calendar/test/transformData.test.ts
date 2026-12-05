@@ -48,8 +48,8 @@ test('throws when time bounds are missing', () => {
 
 test.each([
   ['year', Date.UTC(2022, 5, 15), Date.UTC(2024, 1, 1), 3],
-  // Jan 15 -> Apr 10 is 2 whole months + 26 days => 2 + 1
-  ['month', Date.UTC(2024, 0, 15), Date.UTC(2024, 3, 10), 3],
+  // Jan 15 -> Apr 10 touches four month blocks: January through April.
+  ['month', Date.UTC(2024, 0, 15), Date.UTC(2024, 3, 10), 4],
   ['day', jan1, Date.UTC(2024, 0, 8, 12), 8],
   ['hour', jan1, Date.UTC(2024, 0, 1, 5, 30), 6],
 ])('computes the %s domain range', (domain, start, end, expected) => {
@@ -64,8 +64,8 @@ test.each([
   expect(range).toEqual(expected);
 });
 
-test('computes week ranges with relativedelta semantics', () => {
-  // 2024-01-01 -> 2024-03-20: 2 full months + 19 days => weeks = 2
+test('computes week ranges from the Monday-start calendar periods touched', () => {
+  // January 1 through March 20 spans twelve Monday-start week blocks.
   const { range } = transformData(
     [],
     ['m'],
@@ -74,7 +74,7 @@ test('computes week ranges with relativedelta semantics', () => {
     'week',
     'day',
   );
-  expect(range).toEqual(0 * 53 + 2 + 1);
+  expect(range).toEqual(12);
 });
 
 test('calendarDelta matches dateutil for month-end clamping', () => {
