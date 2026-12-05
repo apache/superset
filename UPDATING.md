@@ -633,6 +633,16 @@ assists people when migrating to a new version.
   truncation is observed. Output row counts do not prove complete input coverage.
   `fetch_row_limit` reports the executed query limit, including server caps.
 
+- MCP `query_dataset` reports `total_rows=null` unless the result is known to be
+  complete. It previously copied the number of returned rows, so a result cut at
+  `row_limit` looked complete. New `truncated` (`true`, `false`, or `null` when a
+  server row cap leaves completeness unknown), `row_limit` and `filter_status`
+  fields report truncation and whether the engine applied each filter, and
+  `strict_filters: true` returns `FilterNotApplied` instead of rows when any
+  filter is not confirmed. The tool asks for `row_limit + 1` rows to detect
+  truncation, so cached chart-data results for these queries miss once after
+  upgrading.
+
 - MCP `duplicate_dashboard` deep-copies charts by default. Callers that intentionally
   share charts with the source dashboard must pass `duplicate_slices=false`.
   MCP `list_dashboards`, `list_charts`, `list_datasets`, `list_reports` and
