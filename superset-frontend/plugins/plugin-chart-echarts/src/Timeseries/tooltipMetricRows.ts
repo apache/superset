@@ -114,3 +114,21 @@ export function getTooltipMetricRows(
   }
   return rows;
 }
+
+/**
+ * Whether a plotted series has a non-zero tooltip-only value at the hovered
+ * x-axis value. Stacked tooltips leave out zero-valued series, but not when
+ * they carry tooltip-only values the user would otherwise lose.
+ */
+export function hasNonZeroTooltipValue(
+  metricSpecs: TooltipMetricSpec[],
+  tooltipValues: TooltipValues,
+  seriesKey: string,
+  xValue: unknown,
+): boolean {
+  const xKey = String(xValue);
+  return metricSpecs.some(({ key }) => {
+    const value = tooltipValues.get(key)?.get(seriesKey)?.get(xKey);
+    return typeof value === 'number' && Number.isFinite(value) && value !== 0;
+  });
+}
