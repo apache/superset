@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useSyncExternalStore } from 'react';
 import { logging } from '@apache-superset/core/utils';
 import { commands as commandsApi } from '@apache-superset/core';
 import { Disposable } from '../models';
@@ -25,6 +26,17 @@ type Command = commandsApi.Command;
 const commandsMap: Map<string, Command> = new Map();
 
 const commandRegistry: Map<string, (...args: any[]) => any> = new Map();
+
+const syncListeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  syncListeners.add(listener);
+  return () => syncListeners.delete(listener);
+};
+let snapshot: Command[] = [];
+const notifyChanged = () => {
+  snapshot = Array.from(commandsMap.values());
+  syncListeners.forEach(l => l());
+};
 
 export const registerCommand: typeof commandsApi.registerCommand = (
   command: Command,
@@ -42,10 +54,12 @@ export const registerCommand: typeof commandsApi.registerCommand = (
   commandsMap.set(id, command);
   const boundCallback = thisArg ? callback.bind(thisArg) : callback;
   commandRegistry.set(id, boundCallback);
+  notifyChanged();
 
   return new Disposable(() => {
     commandsMap.delete(id);
     commandRegistry.delete(id);
+    notifyChanged();
   });
 };
 
@@ -70,7 +84,16 @@ const getCommand: typeof commandsApi.getCommand = (
 export const resetContributions = (): void => {
   commandsMap.clear();
   commandRegistry.clear();
+  notifyChanged();
 };
+
+/** The registered commands, re-rendering the caller as they come and go. */
+export const useCommands = (): Command[] =>
+  useSyncExternalStore(
+    subscribe,
+    () => snapshot,
+    () => snapshot,
+  );
 
 export const commands: typeof commandsApi = {
   registerCommand,
