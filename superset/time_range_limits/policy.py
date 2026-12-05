@@ -429,7 +429,7 @@ def parse_rule(name: str, value: Any, eligible: set[str] | None) -> Rule | None:
         return None
     if not isinstance(value, dict) or set(value) != {"quantity", "time_grain"}:
         raise _invalid(
-            name, "must be null or an object with exactly quantity and time_grain"
+            name, _("must be null or an object with exactly quantity and time_grain")
         )
 
     quantity = value["quantity"]
@@ -437,7 +437,11 @@ def parse_rule(name: str, value: Any, eligible: set[str] | None) -> Rule | None:
     if type(quantity) is not int or not low <= quantity <= _MAX_QUANTITY:
         raise _invalid(
             f"{name}.quantity",
-            f"must be a whole number from {low} to {_MAX_QUANTITY}",
+            _(
+                "must be a whole number from %(low)s to %(high)s",
+                low=low,
+                high=_MAX_QUANTITY,
+            ),
         )
 
     grain = value["time_grain"]
@@ -470,7 +474,7 @@ def parse_time_range_limits(
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        raise TimeRangeLimitsInvalidError("Time range limits must be an object")
+        raise TimeRangeLimitsInvalidError(_("Time range limits must be an object"))
     if missing := [
         f"{name}.{key}"
         for name in RULES
@@ -479,17 +483,17 @@ def parse_time_range_limits(
         if key not in raw[name]
     ] + sorted(_KEYS - set(raw)):
         raise TimeRangeLimitsInvalidError(
-            f"Missing time range limits key(s): {', '.join(missing)}",
+            _("Missing time range limits key(s): %(keys)s", keys=", ".join(missing)),
             field=missing[0],
         )
     if unknown := sorted(map(str, set(raw) - _KEYS)):
         raise TimeRangeLimitsInvalidError(
-            f"Unknown time range limits key(s): {', '.join(unknown)}",
+            _("Unknown time range limits key(s): %(keys)s", keys=", ".join(unknown)),
             field=unknown[0],
         )
     version = raw["schema_version"]
     if type(version) is not int or version != 1:
-        raise _invalid("schema_version", "must be 1")
+        raise _invalid("schema_version", _("must be 1"))
 
     eligible = (
         {value for value, _label in get_eligible_time_grains()} if check_units else None
@@ -576,8 +580,10 @@ def load_global() -> TimeRangeLimits | None:
         and limits.max_look_forward.quantity == 0
     ):
         raise TimeRangeLimitsInvalidError(
-            "TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward can't "
-            "both be 0"
+            _(
+                "TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward "
+                "can't both be 0"
+            )
         )
     return limits
 

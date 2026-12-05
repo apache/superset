@@ -511,6 +511,56 @@ def test_parse_quantity_message() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [],
+        {"schema_version": 1},
+        {**policy(), "zeta": 1},
+        {**policy(), "schema_version": 2},
+        policy((10000, "P1W")),
+        {**policy(), "max_span": {"quantity": 1}},
+        {**policy(), "max_span": 5},
+    ],
+)
+def test_parse_messages_are_translated(mocker: MockerFixture, raw: Any) -> None:
+    from superset.time_range_limits.policy import (
+        parse_time_range_limits,
+        TimeRangeLimitsInvalidError,
+    )
+
+    mocker.patch(
+        "superset.time_range_limits.policy._",
+        side_effect=lambda text, **kwargs: "translated " + (text % kwargs),
+    )
+
+    with pytest.raises(TimeRangeLimitsInvalidError) as excinfo:
+        parse_time_range_limits(raw)
+    assert "translated " in str(excinfo.value)
+
+
+def test_load_global_zero_window_message_is_translated(
+    mocker: MockerFixture,
+) -> None:
+    from superset.time_range_limits.policy import (
+        load_global,
+        TimeRangeLimitsInvalidError,
+    )
+
+    mocker.patch(
+        "superset.time_range_limits.policy._",
+        side_effect=lambda text, **kwargs: "translated " + (text % kwargs),
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {"TIME_RANGE_LIMITS_GLOBAL": policy(None, (0, "P1D"), (0, "P1D"))},
+    )
+
+    with pytest.raises(TimeRangeLimitsInvalidError) as excinfo:
+        load_global()
+    assert str(excinfo.value).startswith("translated TIME_RANGE_LIMITS_GLOBAL")
+
+
 def test_parse_time_grain_message() -> None:
     from superset.time_range_limits.policy import (
         parse_time_range_limits,

@@ -10479,6 +10479,10 @@ msgstr ""
 msgid "Missing URL parameters"
 msgstr ""
 
+#, python-format
+msgid "Missing time range limits key(s): %(keys)s"
+msgstr ""
+
 msgid "Mixed Chart"
 msgstr ""
 
@@ -15503,6 +15507,9 @@ msgstr ""
 msgid "THU"
 msgstr ""
 
+msgid "TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward can't both be 0"
+msgstr ""
+
 msgid "TTL must be a positive integer."
 msgstr ""
 
@@ -17936,6 +17943,9 @@ msgstr ""
 msgid "Time range limits could not be verified. Retry the request."
 msgstr ""
 
+msgid "Time range limits must be an object"
+msgstr ""
+
 msgid "Time range not allowed"
 msgstr ""
 
@@ -18518,6 +18528,10 @@ msgid "Unknown error"
 msgstr ""
 
 msgid "Unknown input format"
+msgstr ""
+
+#, python-format
+msgid "Unknown time range limits key(s): %(keys)s"
 msgstr ""
 
 msgid "Unknown tokens will be highlighted as warnings."
@@ -20820,8 +20834,18 @@ msgstr ""
 msgid "multi-value type icon"
 msgstr ""
 
+msgid "must be 1"
+msgstr ""
+
+#, python-format
+msgid "must be a whole number from %(low)s to %(high)s"
+msgstr ""
+
 #, python-format
 msgid "must be at least %s"
+msgstr ""
+
+msgid "must be null or an object with exactly quantity and time_grain"
 msgstr ""
 
 msgid "must have a value"
