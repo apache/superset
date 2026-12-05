@@ -3164,11 +3164,18 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         from superset.models.slice import Slice
 
-        # Drill to Detail: no slice/chart context, dataset must belong to the dashboard
+        # Drill to Detail: no slice/chart context, dataset must belong to the
+        # dashboard. The chartless drill-to-detail rows are the same rows the
+        # ``/datasource/samples`` endpoint returns, and that endpoint guards
+        # them with the ``can_samples`` permission on ``Datasource`` (its
+        # ``@has_access_api`` decorator). Require the same permission here so
+        # the chartless ``/api/v1/chart/data`` path and ``/datasource/samples``
+        # grant this data to exactly the same principals.
         if (
             form_data.get("slice_id") is None
             and form_data.get("chart_id") is None
             and dashboard.has_member_datasource(datasource)
+            and self.can_access("can_samples", "Datasource")
         ):
             return True
 
