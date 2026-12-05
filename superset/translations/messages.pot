@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-04 12:11+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3151,10 +3151,16 @@ msgstr ""
 msgid "Calculation type"
 msgstr ""
 
+msgid "Calendar"
+msgstr ""
+
 msgid "Calendar Heatmap"
 msgstr ""
 
 msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
+msgid "Calendar date picker"
 msgstr ""
 
 msgid "Can not move top level tab into nested tabs"
@@ -4354,6 +4360,9 @@ msgid "Configure %s"
 msgstr ""
 
 msgid "Configure Advanced Time Range "
+msgstr ""
+
+msgid "Configure Time Range: Calendar..."
 msgstr ""
 
 msgid "Configure Time Range: Current..."
@@ -7159,10 +7168,10 @@ msgstr ""
 msgid "Export as PDF"
 msgstr ""
 
-msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
+msgid "Export cancelled"
 msgstr ""
 
-msgid "Export cancelled"
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export dashboards?"
@@ -14119,6 +14128,9 @@ msgstr ""
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr ""
 
+msgid "Show a plain date range picker that selects whole days, with the end date included, instead of all time range options. The default value is still set with all options."
+msgstr ""
+
 msgid "Show a summary row of total aggregations: the selected metrics in aggregate mode, or an aggregation of numeric columns in raw records mode. Note that row limit does not apply to the result."
 msgstr ""
 
@@ -14654,6 +14666,9 @@ msgid "Start Longitude & Latitude"
 msgstr ""
 
 msgid "Start Time"
+msgstr ""
+
+msgid "Start and end date (end date included)"
 msgstr ""
 
 msgid "Start angle"
@@ -16973,6 +16988,9 @@ msgid "This pivot table used a legacy per-table aggregation setting that could b
 msgstr ""
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid "This range includes a time of day, so it is not made of whole days. Pick dates to use whole days."
 msgstr ""
 
 #, python-format
