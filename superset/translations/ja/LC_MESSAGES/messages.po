@@ -1899,7 +1899,7 @@ msgstr "%s「%s」を追加しました"
 #, python-format
 msgid "Added %s widget"
 msgid_plural "Added %s widgets"
-msgstr[0] ""
+msgstr[0] "ウィジェットを %s 件追加しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -6572,7 +6572,7 @@ msgstr "テンプレートを削除"
 #, python-format
 msgid "Delete the other semantic view, %s? This cannot be undone."
 msgid_plural "Delete the other semantic views, %s? This cannot be undone."
-msgstr[0] ""
+msgstr[0] "他のセマンティックビュー %s を削除しますか？この操作は元に戻せません。"
 
 msgid "Delete the other semantic views?"
 msgstr ""
@@ -6608,7 +6608,7 @@ msgstr[0] "%(num)d 個の注釈レイヤーを削除しました"
 #, python-format
 msgid "Deleted %(num)d canvas"
 msgid_plural "Deleted %(num)d canvases"
-msgstr[0] ""
+msgstr[0] "キャンバスを %(num)d 件削除しました"
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6666,7 +6666,7 @@ msgstr "%s 個の項目を削除しました"
 #, python-format
 msgid "Deleted %s semantic view"
 msgid_plural "Deleted %s semantic views"
-msgstr[0] ""
+msgstr[0] "セマンティックビューを %s 件削除しました"
 
 #, python-format
 msgid "Deleted group: %s"
@@ -7473,7 +7473,7 @@ msgstr "編集済み"
 #, python-format
 msgid "Edited %s widget"
 msgid_plural "Edited %s widgets"
-msgstr[0] ""
+msgstr[0] "ウィジェットを %s 件編集しました"
 
 msgid "Edited widget content"
 msgstr ""
@@ -14241,7 +14241,7 @@ msgstr "%s '%s' を削除しました"
 #, python-format
 msgid "Removed %s widget"
 msgid_plural "Removed %s widgets"
-msgstr[0] ""
+msgstr[0] "ウィジェットを %s 件削除しました"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14646,7 +14646,7 @@ msgid ""
 msgid_plural ""
 "Restored %s; %s widgets no longer exist or are no longer yours to place, "
 "so they were left out."
-msgstr[0] ""
+msgstr[0] "%s を復元しました。%s 件のウィジェットは存在しないか、配置する権限がないため、対象から外れました。"
 
 msgid "Restored an earlier version"
 msgstr ""
@@ -14694,7 +14694,7 @@ msgid ""
 msgid_plural ""
 "Restoring will remove %s charts added after this version from this "
 "dashboard. The charts themselves will not be deleted."
-msgstr[0] ""
+msgstr[0] "復元すると、このバージョンより後に追加されたチャート %s 件がこのダッシュボードから削除されます。チャート自体は削除されません。"
 
 msgid ""
 "Result aggregation is not supported for Pivot Tables on semantic views. "
@@ -18399,7 +18399,7 @@ msgstr ""
 #, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
 msgid_plural "The new, unsaved %s expires in %s days (%s)."
-msgstr[0] ""
+msgstr[0] "新しい未保存の %s は %s 日後（%s）に有効期限が切れます。"
 
 #, python-format
 msgid "The new, unsaved %s expires today at %s."
@@ -18820,7 +18820,7 @@ msgstr ""
 #, python-format
 msgid "The stored %s expires in %s day (%s)."
 msgid_plural "The stored %s expires in %s days (%s)."
-msgstr[0] ""
+msgstr[0] "保存済みの %s は %s 日後（%s）に有効期限が切れます。"
 
 #, python-format
 msgid "The stored %s expires today at %s."
