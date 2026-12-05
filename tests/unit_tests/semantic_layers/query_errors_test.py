@@ -777,10 +777,16 @@ def test_provider_execution_error_http(
             and record.levelno == logging.ERROR
         ]
         assert len(records) == 1
-        assert records[0].getMessage() == (
-            "Semantic provider query execution failed "
-            "view_id=None layer_uuid=None (builtins.ValueError)"
+        assert (
+            records[0]
+            .getMessage()
+            .startswith(
+                "Semantic provider query execution failed "
+                "view_id=None layer_uuid=None error=ValueError\n"
+                "Traceback (exception text and source omitted):\n"
+            )
         )
+        assert '  File "' in records[0].getMessage()
         assert records[0].exc_info is None
         assert "private-provider" not in caplog.text
     date_view.get_table.assert_called_once()
@@ -794,6 +800,8 @@ def test_provider_execution_error_http(
         "INVALID_FILTER",
         "INVALID_QUERY",
         "UNRELATED_FIELDS",
+        "TIME_RANGE_REQUIRED",
+        "TIME_DIMENSION_REQUIRED",
         "private-unknown-code",
     ],
 )
@@ -807,6 +815,33 @@ def test_rejection_contract_does_not_retain_arbitrary_text(code: str) -> None:
     assert str(error) == "Semantic query rejected."
     assert "private" not in repr(error)
     assert error.code in SemanticQueryErrorCode
+
+
+@pytest.mark.parametrize(
+    "code,guidance",
+    [
+        ("TIME_RANGE_REQUIRED", "Choose a time range"),
+        ("TIME_DIMENSION_REQUIRED", "Add the date to the chart"),
+    ],
+)
+def test_time_refusals_give_actionable_client_messages(
+    app_context: None, code: str, guidance: str
+) -> None:
+    """A portable provider code becomes translated, actionable HTTP 400 text."""
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(code)
+    assert error.code.value == code
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert guidance in str(captured.value.to_dict())
+    provider.assert_called_once_with()
 
 
 @pytest.mark.parametrize("fault", [ValueError, RuntimeError, TimeoutError])
