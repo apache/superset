@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-04 12:09+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7212,10 +7212,10 @@ msgstr ""
 msgid "Export as PDF"
 msgstr ""
 
-msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
+msgid "Export cancelled"
 msgstr ""
 
-msgid "Export cancelled"
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export dashboards?"
@@ -15350,6 +15350,18 @@ msgid "The Global Task Framework is not enabled. Set GLOBAL_TASK_FRAMEWORK=True 
 msgstr ""
 
 msgid "The Length filter requires a numeric value."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
 msgstr ""
 
 msgid "The SQL query mutator removed all executable statements from this query."
