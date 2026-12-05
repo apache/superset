@@ -161,4 +161,6 @@ export enum ListViewFilterOperator {
   DashboardDeletedRecency = 'dashboard_deleted_recency',
   DatasetDeletedState = 'dataset_deleted_state',
   DatasetDeletedRecency = 'dataset_deleted_recency',
+  SemanticViewDeletedState = 'semantic_view_deleted_state',
+  SemanticViewDeletedRecency = 'semantic_view_deleted_recency',
 }
