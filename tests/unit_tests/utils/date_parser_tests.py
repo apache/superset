@@ -559,6 +559,23 @@ def test_datediff_with_mixed_quarter_bounds(unit: str) -> None:
     assert result == 61
 
 
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+def test_inherited_comparison_with_mixed_quarter_bounds() -> None:
+    """The inherited window can end at an aware quarter start."""
+    with freezegun.freeze_time("2024-04-03 00:00:00"):
+        start, end = get_since_until(
+            "DATETRUNC(DATETIME('2024-05-31T12:00:00+00:00'), QUARTER) : now",
+            instant_time_comparison_range="r",
+        )
+
+    assert start is not None
+    assert end is not None
+    start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+    end = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+    assert start == datetime(2024, 3, 30, tzinfo=timezone.utc)
+    assert end == datetime(2024, 4, 1, tzinfo=timezone.utc)
+
+
 @patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
 def test_datetime_eval() -> None:
     result = datetime_eval("datetime('now')")

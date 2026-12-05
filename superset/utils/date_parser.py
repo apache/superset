@@ -499,8 +499,8 @@ def get_comparable_bounds(
 ) -> tuple[datetime, datetime]:
     """Use legacy wall-clock ordering for mixed bounds without mutating them."""
     if (since.utcoffset() is None) != (until.utcoffset() is None):
-        # No common timezone exists at the parser layer. The query layer
-        # resolves naive bounds in the dataset timezone.
+        # No common timezone exists at the parser layer, so mixed bounds are
+        # ordered by their wall-clock values.
         return since.replace(tzinfo=None), until.replace(tzinfo=None)
     return since, until
 
@@ -741,7 +741,7 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
 
         if feature_flag_manager.is_feature_enabled("CHART_PLUGINS_EXPERIMENTAL"):
             time_unit = ""
-            delta_in_days = None
+            duration: timedelta | None = None
             if instant_time_comparison_range == InstantTimeComparison.YEAR:
                 time_unit = "YEAR"
             elif instant_time_comparison_range == InstantTimeComparison.MONTH:
@@ -753,9 +753,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                     since_comparison, until_comparison = get_comparable_bounds(
                         _since, _until
                     )
-                    delta_in_days = (until_comparison - since_comparison).days
+                    duration = until_comparison - since_comparison
                 time_unit = "DAY"
 
+            delta_in_days = duration.days if duration is not None else None
             if time_unit:
                 strtfime_since = (
                     _since.strftime("%Y-%m-%dT%H:%M:%S") if _since else relative_start
