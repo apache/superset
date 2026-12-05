@@ -17,8 +17,10 @@
 
 """The Playwright semantic stub loads as an extension and serves host queries."""
 
+import sys
 from collections.abc import Callable, Iterator
-from typing import Any
+from dataclasses import replace
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import pytest
@@ -34,6 +36,8 @@ from superset_core.semantic_layers.types import (
     Filter,
     Metric,
     Operator,
+    OrderDirection,
+    OrFilter,
     PredicateType,
     SemanticQuery,
     SemanticResult,
@@ -44,6 +48,7 @@ from werkzeug.test import TestResponse
 from superset.semantic_layers.models import (
     SemanticLayer as SemanticLayerModel,
 )
+from superset.semantic_layers.transport import build_provider_transport
 from tests.unit_tests.semantic_layers.conftest import make_execution_context, STUB_TYPE
 
 
@@ -67,16 +72,17 @@ def _chart_data(client: FlaskClient, filters: list[dict[str, Any]]) -> TestRespo
 
 
 def test_stub_registers_through_the_extension_loader(
-    stub_layer: type[SemanticLayer[Any, Any]],
+    stub_layer: type[Any],
 ) -> None:
     """The stub carries the extension-prefixed type that seeding code uses."""
-    assert stub_layer.name == "E2E Semantic Stub"
+    assert vars(stub_layer)["name"] == "E2E Semantic Stub"
     assert {
         view.name
         for view in stub_layer.from_configuration(
             {},
             cache_token="test",  # noqa: S106
             context=make_execution_context(),
+            transport=build_provider_transport(),
         ).get_semantic_views({})
     } == {"orders"}
 
@@ -91,12 +97,14 @@ def test_stub_rejects_configuration_and_unknown_views(
             {"account": "unexpected"},
             cache_token="test",  # noqa: S106
             context=context,
+            transport=build_provider_transport(),
         )
     with pytest.raises(ValueError, match="no semantic view"):
         stub_layer.from_configuration(
             {},
             cache_token="test",  # noqa: S106
             context=context,
+            transport=build_provider_transport(),
         ).get_semantic_view("missing", {})
 
 
@@ -160,14 +168,17 @@ def test_unsupported_operator_fails_loudly(
     assert "does not support" in str(response.json)
 
 
-class _OrderedFilters(set[Filter]):
+_FilterT = TypeVar("_FilterT")
+
+
+class _OrderedFilters(set[_FilterT]):
     """Exercise both legal set iteration orders without depending on hash seeds."""
 
-    def __init__(self, filters: tuple[Filter, ...]) -> None:
+    def __init__(self, filters: tuple[_FilterT, ...]) -> None:
         super().__init__(filters)
-        self._ordered: tuple[Filter, ...] = filters
+        self._ordered: tuple[_FilterT, ...] = filters
 
-    def __iter__(self) -> Iterator[Filter]:
+    def __iter__(self) -> Iterator[_FilterT]:
         return iter(self._ordered)
 
 
@@ -192,11 +203,14 @@ def test_unsupported_filter_is_rejected_even_when_other_filter_matches_no_rows(
         Operator.LIKE if invalid_kind == "operator" else Operator.EQUALS,
         "B%",
     )
-    filters: set[Filter] = _OrderedFilters(
+    ordered: tuple[Filter, ...] = (
         (invalid, empty) if invalid_first else (empty, invalid)
     )
+    filters: set[Filter] = _OrderedFilters(ordered)
     query: SemanticQuery = SemanticQuery(
-        metrics=[metric], dimensions=[dimensions["category"]], filters=filters
+        metrics=[metric],
+        dimensions=[dimensions["category"]],
+        filters=_OrderedFilters(ordered),
     )
     execute: Callable[[], SemanticResult] = {
         "values": lambda: stub_view.get_values(dimensions["category"], filters),
@@ -218,3 +232,119 @@ def test_supported_filter_can_return_an_empty_result(
     assert response.status_code == 200, response.json
     assert response.json is not None
     assert response.json["result"][0]["data"] == []
+
+
+def test_or_filter_group_is_supported(stub_view: SemanticViewABC) -> None:
+    """OR leaves combine inside a group, with top-level filters still ANDed."""
+    region: Dimension = next(d for d in stub_view.get_dimensions() if d.id == "region")
+    group: OrFilter = OrFilter(
+        frozenset(
+            {
+                Filter(PredicateType.WHERE, region, Operator.EQUALS, "East"),
+                Filter(PredicateType.WHERE, region, Operator.EQUALS, "West"),
+            }
+        )
+    )
+    query: SemanticQuery = SemanticQuery(
+        metrics=[],
+        dimensions=[region],
+        filters={group},
+        order=[(region, OrderDirection.ASC)],
+    )
+    assert stub_view.get_table(query).results.to_pylist() == [
+        {"region": "East"},
+        {"region": "West"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "operator,value",
+    [
+        (Operator.NOT_IN, frozenset({"Books", "Games"})),
+        (Operator.NOT_EQUALS, "Books"),
+        (Operator.NOT_LIKE, "B%"),
+        (Operator.NOT_ILIKE, "b%"),
+    ],
+)
+def test_exclusion_group_retains_nulls_and_outer_filter(
+    stub_view: SemanticViewABC,
+    monkeypatch: pytest.MonkeyPatch,
+    operator: Operator,
+    value: str | frozenset[str],
+) -> None:
+    """NULLs survive user exclusions but cannot bypass an outer region filter."""
+    monkeypatch.setattr(
+        sys.modules[type(stub_view).__module__],
+        "ROWS",
+        (
+            {"category": None, "region": "West", "amount": 11},
+            {"category": None, "region": "East", "amount": 100},
+            {"category": "Books", "region": "West", "amount": 5},
+            {"category": "Music", "region": "West", "amount": 3},
+            {"category": "Music", "region": "East", "amount": 1000},
+        ),
+    )
+    dimensions: dict[str, Dimension] = {d.id: d for d in stub_view.get_dimensions()}
+    total: Metric = next(m for m in stub_view.get_metrics() if m.name == "total_amount")
+    exclusion: Filter = Filter(
+        PredicateType.WHERE, dimensions["category"], operator, value
+    )
+    null: Filter = Filter(
+        PredicateType.WHERE, dimensions["category"], Operator.IS_NULL, None
+    )
+    outer: Filter = Filter(
+        PredicateType.WHERE, dimensions["region"], Operator.EQUALS, "West"
+    )
+    query: SemanticQuery = SemanticQuery(
+        [total], [], filters={OrFilter(frozenset({exclusion, null})), outer}
+    )
+    assert stub_view.get_table(query).results.to_pylist() == [{"total_amount": 14}]
+    query = replace(query, filters={exclusion, outer})
+    assert stub_view.get_table(query).results.to_pylist() == [{"total_amount": 3}]
+
+
+def test_invalid_or_leaf_is_validated_before_matching(
+    stub_view: SemanticViewABC,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A matching OR sibling must not hide an unsupported operator."""
+    monkeypatch.setattr(
+        sys.modules[type(stub_view).__module__],
+        "_matches",
+        lambda row, leaf: pytest.fail("a row was matched before validation"),
+    )
+    region: Dimension = next(d for d in stub_view.get_dimensions() if d.id == "region")
+    group: OrFilter = OrFilter(
+        frozenset(
+            {
+                Filter(PredicateType.WHERE, region, Operator.NOT_IN, frozenset()),
+                Filter(PredicateType.WHERE, region, Operator.LIKE, "%"),
+            }
+        )
+    )
+    with pytest.raises(SemanticQueryRejectedError) as error:
+        stub_view.get_table(SemanticQuery([], [region], filters={group}))
+    assert error.value.code == SemanticQueryErrorCode.UNSUPPORTED_QUERY
+
+
+@pytest.mark.parametrize(
+    "operator,value",
+    [("NOT IN", ["Books"]), ("!=", "Books"), ("NOT LIKE", "B%"), ("NOT ILIKE", "b%")],
+)
+def test_exclusion_through_host_mapper(
+    client: FlaskClient,
+    full_api_access: None,
+    stub_view: SemanticViewABC,
+    operator: str,
+    value: str | list[str],
+) -> None:
+    """The actual chart-data mapper sends normalized exclusion groups to the stub."""
+    response: TestResponse = _chart_data(
+        client, [{"col": "category", "op": operator, "val": value}]
+    )
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    assert response.json["result"][0]["data"] == [
+        {"category": "Games", "total_amount": 7},
+        {"category": "Music", "total_amount": 3},
+    ]

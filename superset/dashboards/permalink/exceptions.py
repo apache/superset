@@ -29,3 +29,14 @@ class DashboardPermalinkCreateFailedError(CreateFailedError):
 
 class DashboardPermalinkGetFailedError(CommandException):
     message = _("An error occurred while accessing the value.")
+
+
+class DashboardPermalinkInvalidKeyError(DashboardPermalinkGetFailedError):
+    status = 404
+    message = _("Invalid permalink key")
+
+
+class DashboardPermalinkNotFoundError(DashboardPermalinkGetFailedError):
+    """The permalink's dashboard is missing or archived."""
+
+    status = 404

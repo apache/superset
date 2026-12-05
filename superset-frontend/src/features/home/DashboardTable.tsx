@@ -26,7 +26,7 @@ import {
 import { useFavoriteStatus, useListViewResource } from 'src/views/CRUD/hooks';
 import { Dashboard, DashboardTableProps, TableTab } from 'src/views/CRUD/types';
 import handleResourceExport from 'src/utils/export';
-import { archiveConfirmDescription } from 'src/utils/softDeleteCopy';
+import { archiveConfirmContent, archiveTitle } from 'src/utils/softDeleteCopy';
 import { useHistory } from 'react-router-dom';
 import {
   getItem,
@@ -60,6 +60,7 @@ function DashboardTable({
   otherTabData,
   otherTabFilters,
   otherTabTitle,
+  onActivityRefresh,
 }: DashboardTableProps) {
   const history = useHistory();
   const defaultTab = getItem(
@@ -133,6 +134,19 @@ function DashboardTable({
     }
     setLoaded(true);
   }, [activeTab]);
+
+  // Only notify the Home page's activity feed once the delete-triggered
+  // refresh actually runs (i.e. after the delete call succeeds), instead of
+  // firing immediately alongside the fire-and-forget delete request.
+  const handleRefreshData = (config?: Parameters<typeof refreshData>[0]) => {
+    refreshData(config);
+    onActivityRefresh?.();
+  };
+
+  const handleGetData = (tab: TableTab) => {
+    getData(tab);
+    onActivityRefresh?.();
+  };
 
   const handleBulkDashboardExport = async (dashboardsToExport: Dashboard[]) => {
     const ids = dashboardsToExport.map(({ id }) => id);
@@ -249,7 +263,7 @@ function DashboardTable({
           recoverable={softDelete}
           description={
             softDelete ? (
-              archiveConfirmDescription(t('dashboard'))
+              archiveConfirmContent('dashboard', t('dashboard'))
             ) : (
               <>
                 {t('Are you sure you want to delete')}{' '}
@@ -260,12 +274,12 @@ function DashboardTable({
           onConfirm={() => {
             handleDashboardDelete(
               dashboardToDelete,
-              refreshData,
+              handleRefreshData,
               addSuccessToast,
               addDangerToast,
               activeTab,
               user?.userId,
-              getData,
+              handleGetData,
             );
             setDashboardToDelete(null);
           }}
@@ -273,9 +287,7 @@ function DashboardTable({
           open={!!dashboardToDelete}
           title={
             softDelete
-              ? t('Archive %(name)s?', {
-                  name: dashboardToDelete.dashboard_title,
-                })
+              ? archiveTitle(dashboardToDelete.dashboard_title)
               : t('Please confirm')
           }
         />

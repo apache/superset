@@ -22,11 +22,7 @@ from .db2 import Db2EngineSpec
 
 
 class IBMiEngineSpec(Db2EngineSpec):
-    """IBM Db2 for i (AS/400) engine spec.
-
-    Note: Documentation is in Db2EngineSpec's compatible_databases section.
-    This spec exists for runtime support of the ibmi driver.
-    """
+    """IBM Db2 for i (AS/400) engine spec."""
 
     engine = "ibmi"
     engine_name = "IBM Db2 for i"
@@ -50,7 +46,7 @@ class IBMiEngineSpec(Db2EngineSpec):
             "username": "IBM i user profile",
             "password": "User password",
             "host": "Hostname or IP address",
-            "database": "Library/schema name",
+            "database": "RDB name",
         },
         "docs_url": "https://github.com/IBM/sqlalchemy-ibmi",
         "sqlalchemy_docs_url": "https://github.com/IBM/sqlalchemy-ibmi",

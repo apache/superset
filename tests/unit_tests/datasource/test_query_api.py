@@ -19,9 +19,11 @@
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pytest
 from marshmallow import ValidationError
+from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat
 
@@ -173,6 +175,29 @@ def test_arrow_serializer_round_trips() -> None:
     pd.testing.assert_frame_equal(restored, df)
 
 
+@pytest.mark.parametrize("scalar", [int, np.int64], ids=["python-int", "numpy-int64"])
+def test_to_arrow_ipc_object_big_integers_int64(scalar: type) -> None:
+    """Nullable integers kept as exact objects serialize as int64 across the
+    signed range, with nulls preserved."""
+    import pyarrow as pa
+
+    from superset.common.query_context_processor import QueryContextProcessor
+
+    values = [2**63 - 1, None, -(2**63), 2**53 + 1, 7]
+    frame = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [None if v is None else scalar(v) for v in values], dtype=object
+            )
+        }
+    )
+
+    table = pa.ipc.open_stream(QueryContextProcessor._to_arrow_ipc(frame)).read_all()
+
+    assert table.schema.field("value").type == pa.int64()
+    assert table.column("value").to_pylist() == values
+
+
 def test_chart_data_schema_rejects_arrow() -> None:
     """`ARROW` lives on the shared enum so `get_data` can serialize it, but
     `_send_chart_response` has no Arrow branch — accepting it on chart/data
@@ -267,3 +292,44 @@ def test_rejects_unsupported_time_grain(app) -> None:
         with pytest.raises(AssertionError):
             api._execute_and_respond(resolved, payload)
     assert "Unsupported time_grain" in m.call_args.kwargs["message"]
+
+
+@pytest.mark.parametrize("budget", [100, None, 0])
+@pytest.mark.parametrize("datasource_type", ["table", "query"])
+def test_column_values_cache_key_tracks_fetch_memory_budget(
+    mocker: MockerFixture,
+    app_context: None,
+    budget: int | None,
+    datasource_type: str,
+) -> None:
+    """Column-value suggestions must not reuse rows capped by another budget."""
+    from unittest.mock import PropertyMock
+
+    from flask import current_app
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.datasource.api import _column_values_cache_key
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+
+    database = Database(id=1, database_name="test_db", sqlalchemy_uri="sqlite://")
+    datasource = (
+        SqlaTable(id=1, table_name="t", database=database)
+        if datasource_type == "table"
+        else Query(id=1, database=database, sql="SELECT * FROM t")
+    )
+    mocker.patch.object(
+        type(database),
+        "db_engine_spec",
+        new_callable=PropertyMock,
+        return_value=BigQueryEngineSpec,
+    )
+    mocker.patch(
+        "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
+    )
+    mocker.patch.dict(current_app.config, {"BQ_FETCH_MAX_MB": 200})
+    query = {"col": "n", "limit": 100000}
+    capped_key = _column_values_cache_key(datasource, query)
+    current_app.config["BQ_FETCH_MAX_MB"] = budget
+    assert _column_values_cache_key(datasource, query) != capped_key

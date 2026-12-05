@@ -255,6 +255,48 @@ test('renders disabled without schema or helper message', async () => {
   ).not.toBeInTheDocument();
 });
 
+test('enables the table select for an empty-string schema (e.g. Spanner default schema)', async () => {
+  fetchMock.get(catalogApiRoute, { result: [] });
+  fetchMock.get(schemaApiRoute, { result: [''] });
+  fetchMock.get(tablesApiRoute, getTableMockFunction(4));
+
+  const props = createProps();
+  render(<TableSelector {...props} schema="" />, {
+    useRedux: true,
+    store,
+  });
+  const tableSelect = screen.getByRole('combobox', {
+    name: 'Select table or type to search tables',
+  });
+  await waitFor(() => {
+    expect(tableSelect).toBeEnabled();
+  });
+  await waitFor(() => {
+    expect(fetchMock.callHistory.called(tablesApiRoute)).toBe(true);
+  });
+});
+
+test('keeps the table select disabled for a null schema while schemas load', async () => {
+  fetchMock.get(catalogApiRoute, { result: [] });
+  // Schemas never resolve, so DatabaseSelector can't reset the null schema
+  fetchMock.get(schemaApiRoute, new Promise(() => {}));
+  fetchMock.get(tablesApiRoute, getTableMockFunction(4));
+  const props = createProps();
+  // DatasourceEditor passes a NULL dataset schema through as null
+  render(<TableSelector {...props} schema={null as unknown as string} />, {
+    useRedux: true,
+    store,
+  });
+  const tableSelect = screen.getByRole('combobox', {
+    name: 'Select table or type to search tables',
+  });
+  await waitFor(() => {
+    expect(fetchMock.callHistory.called(schemaApiRoute)).toBe(true);
+  });
+  expect(tableSelect).toBeDisabled();
+  expect(fetchMock.callHistory.called(tablesApiRoute)).toBe(false);
+});
+
 test('table multi select retain all the values selected', async () => {
   fetchMock.get(catalogApiRoute, { result: [] });
   fetchMock.get(schemaApiRoute, { result: ['test_schema'] });

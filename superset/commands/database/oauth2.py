@@ -23,11 +23,16 @@ from uuid import UUID
 
 import jwt
 from marshmallow import ValidationError
+from requests.exceptions import HTTPError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
-from superset.commands.database.exceptions import DatabaseNotFoundError
-from superset.daos.database import DatabaseUserOAuth2TokensDAO
+from superset.commands.database.exceptions import (
+    DatabaseNotFoundError,
+    OAuth2TokenNotFoundError,
+    OAuth2TokensDeleteFailedError,
+)
+from superset.daos.database import DatabaseDAO, DatabaseUserOAuth2TokensDAO
 from superset.daos.key_value import KeyValueDAO
 from superset.databases.schemas import OAuth2ProviderResponseSchema
 from superset.exceptions import OAuth2Error, OAuth2RejectedError
@@ -86,13 +91,23 @@ class OAuth2StoreTokenCommand(BaseCommand):
                 self._parameters["code"],
                 code_verifier=code_verifier,
             )
+        except HTTPError as ex:
+            status = getattr(ex.response, "status_code", None)
+            if status is not None and 400 <= status < 500:
+                # the provider rejected the grant (expired/replayed code, bad
+                # client credentials, ...); nothing the server can retry
+                logger.warning(
+                    "OAuth2 token exchange rejected by provider: database_id=%s "
+                    "engine=%s status=%s",
+                    self._database.id,
+                    engine_spec.engine,
+                    status,
+                )
+                raise OAuth2RejectedError("Token exchange failed") from None
+            self._log_token_exchange_error(engine_spec.engine, ex)
+            raise OAuth2Error("Token exchange failed") from None
         except Exception as ex:
-            logger.error(
-                "OAuth2 token exchange failed: database_id=%s engine=%s error_type=%s",
-                self._database.id,
-                engine_spec.engine,
-                type(ex).__name__,
-            )
+            self._log_token_exchange_error(engine_spec.engine, ex)
             raise OAuth2Error("Token exchange failed") from None
 
         # delete old tokens
@@ -117,6 +132,15 @@ class OAuth2StoreTokenCommand(BaseCommand):
                 "access_token_expiration": expiration,
                 "refresh_token": token_response.get("refresh_token"),
             },
+        )
+
+    def _log_token_exchange_error(self, engine: str, ex: Exception) -> None:
+        database = cast(Database, self._database)
+        logger.error(
+            "OAuth2 token exchange failed: database_id=%s engine=%s error_type=%s",
+            database.id,
+            engine,
+            type(ex).__name__,
         )
 
     def validate(self) -> None:
@@ -151,3 +175,47 @@ class OAuth2StoreTokenCommand(BaseCommand):
             self._database = database
         else:
             raise DatabaseNotFoundError("Database not found")
+
+
+class OAuth2DeleteTokensCommand(BaseCommand):
+    """
+    Command to delete OAuth2 tokens for a DB connection.
+
+    Supports deleting specific tokens by ID(s) or all existing tokens.
+    """
+
+    def __init__(
+        self,
+        database_id: int,
+        token_ids: list[int] | None = None,
+        *,
+        delete_all: bool = False,
+    ) -> None:
+        self._database_id = database_id
+        self._token_ids = token_ids
+        self._delete_all = delete_all
+        self._database: Database | None = None
+        self._tokens: list[DatabaseUserOAuth2Tokens] = []
+
+    @transaction(on_error=partial(on_error, reraise=OAuth2TokensDeleteFailedError))
+    def run(self) -> None:
+        self.validate()
+        if self._delete_all:
+            assert self._database is not None
+            DatabaseUserOAuth2TokensDAO.delete_all_tokens(self._database.id)
+        else:
+            DatabaseUserOAuth2TokensDAO.delete(self._tokens)
+
+    def validate(self) -> None:
+        if self._delete_all == (self._token_ids is not None):
+            raise ValueError("Specify token_ids or delete_all=True, exclusively.")
+        self._database = DatabaseDAO.find_by_id(self._database_id)
+        if self._database is None:
+            raise DatabaseNotFoundError()
+        if self._token_ids is not None:
+            token_ids = list(dict.fromkeys(self._token_ids))
+            self._tokens = DatabaseUserOAuth2TokensDAO.find_by_database_and_ids(
+                self._database.id, token_ids
+            )
+            if not self._tokens or len(self._tokens) != len(token_ids):
+                raise OAuth2TokenNotFoundError()

@@ -35,6 +35,7 @@ from superset.app import SupersetApp
 from superset.common.db_query_status import QueryStatus
 from superset.db_engine_specs import BaseEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 from superset.errors import ErrorLevel, SupersetErrorType
 from superset.exceptions import OAuth2Error, SupersetErrorException
 from superset.models.core import Database
@@ -48,6 +49,7 @@ from superset.sql_lab import (
     get_sql_results,
     SqlLabException,
 )
+from superset.superset_typing import FetchedRows
 from superset.utils import json as superset_json
 from superset.utils.rls import apply_rls, get_predicates_for_table
 from tests.conftest import with_config
@@ -124,6 +126,123 @@ def test_execute_query(mocker: MockerFixture, app: None) -> None:
         query,
     )
     SupersetResultSet.assert_called_with([(42,)], cursor.description, db_engine_spec)
+
+
+@pytest.mark.parametrize(
+    ("fetched", "expected_rows", "expected_factor"),
+    [
+        # The engine dropped rows below the limit to stay within its memory cap.
+        (FetchedRows([(1,), (2,)], truncated=True), [(1,), (2,)], "MEMORY"),
+        (FetchedRows([(1,), (2,)], truncated=False), [(1,), (2,)], "NOT_LIMITED"),
+        ([(1,), (2,)], [(1,), (2,)], "NOT_LIMITED"),
+        # Dropping only the probe row still displays every row up to the limit.
+        (
+            FetchedRows([(1,), (2,), (3,), (4,), (5,)], truncated=True),
+            [(1,), (2,), (3,), (4,), (5,)],
+            None,
+        ),
+        # The extra probe row came back: the limit, not memory, cut the result.
+        ([(1,), (2,), (3,), (4,), (5,), (6,)], [(1,), (2,), (3,), (4,), (5,)], None),
+        (
+            FetchedRows([(1,), (2,), (3,), (4,), (5,), (6,)], truncated=True),
+            [(1,), (2,), (3,), (4,), (5,)],
+            None,
+        ),
+    ],
+)
+def test_execute_query_reports_memory_truncation(
+    mocker: MockerFixture,
+    app: None,
+    fetched: list[tuple[int]],
+    expected_rows: list[tuple[int]],
+    expected_factor: str | None,
+) -> None:
+    """
+    A result cut short by an engine fetch memory cap (e.g. ``BQ_FETCH_MAX_MB``)
+    is reported as limited by memory, not as ``NOT_LIMITED``.
+    """
+    from superset.sqllab.limiting_factor import LimitingFactor
+
+    query = mocker.MagicMock()
+    query.executed_sql = "SELECT n FROM t"
+    query.limit = 5
+    query.limiting_factor = LimitingFactor.DROPDOWN
+    db_engine_spec = query.database.db_engine_spec
+    db_engine_spec.fetch_data.return_value = fetched
+    cursor = mocker.MagicMock()
+    result_set = mocker.patch("superset.sql_lab.SupersetResultSet")
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+
+    execute_query(query, cursor=cursor, log_params={})
+
+    db_engine_spec.fetch_data.assert_called_once_with(cursor, 6)
+    assert list(result_set.call_args.args[0]) == expected_rows
+    assert query.limiting_factor == (expected_factor or LimitingFactor.DROPDOWN)
+
+
+@pytest.mark.parametrize("wrap_fetched_rows", [False, True])
+def test_execute_query_exact_limit_without_truncation_is_not_limited(
+    mocker: MockerFixture, app: None, wrap_fetched_rows: bool
+) -> None:
+    """An exact-size PostgreSQL result does not imply dropdown truncation."""
+    from superset.sqllab.limiting_factor import LimitingFactor
+
+    query = mocker.MagicMock()
+    query.database.db_engine_spec = PostgresEngineSpec
+    query.executed_sql = "SELECT n FROM t"
+    query.limit = 5
+    query.limiting_factor = LimitingFactor.DROPDOWN
+    rows = [(1,), (2,), (3,), (4,), (5,)]
+    fetched = FetchedRows(rows, truncated=False) if wrap_fetched_rows else rows
+    fetch = mocker.patch.object(PostgresEngineSpec, "fetch_data", return_value=fetched)
+    mocker.patch.object(PostgresEngineSpec, "execute_with_cursor")
+    mocker.patch("superset.sql_lab.db.session.refresh")
+    result_set = mocker.patch("superset.sql_lab.SupersetResultSet")
+    cursor = mocker.MagicMock()
+
+    execute_query(query, cursor=cursor, log_params={})
+
+    fetch.assert_called_once_with(cursor, 6)
+    assert list(result_set.call_args.args[0]) == rows
+    assert query.limiting_factor == LimitingFactor.NOT_LIMITED
+
+
+def test_execute_query_converts_stopped_exception_to_sqllab_query_stopped(
+    mocker: MockerFixture, app: None
+) -> None:
+    """
+    This is the generic mechanism `ClickHouseConnectEngineSpec.
+    execute_with_cursor` relies on to refuse dispatching an already-STOPPED
+    query without needing to import or construct `SqlLabQueryStoppedException`
+    itself (which would be circular -- `sql_lab.py` already imports from
+    `superset.db_engine_specs`): any exception a `db_engine_spec`'s
+    `execute_with_cursor` raises is caught here, `query` is refreshed, and if
+    its status is STOPPED it's converted into `SqlLabQueryStoppedException`
+    -- regardless of the exception's type or message. Verified directly
+    against `execute_query` (not assumed) so a future change to this
+    mechanism would be caught here first.
+    """
+    from superset.sql_lab import SqlLabQueryStoppedException
+
+    query = mocker.MagicMock()
+    query.executed_sql = "SELECT 42 AS answer"
+    query.status = QueryStatus.STOPPED
+    query.limit = 1
+    database = query.database
+    database.allow_dml = False
+    db_engine_spec = database.db_engine_spec
+    db_engine_spec.execute_with_cursor.side_effect = Exception(
+        "refused to dispatch an already-stopped query"
+    )
+
+    cursor = mocker.MagicMock()
+    # Refreshing a MagicMock is a no-op; `query.status` is already set above
+    # to simulate QueryDAO.stop_query() having committed STOPPED during the
+    # window between the per-block loop's own earlier check and this call.
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+
+    with pytest.raises(SqlLabQueryStoppedException):
+        execute_query(query, cursor=cursor, log_params={})
 
 
 def test_get_query_rolls_back_session_before_retrying(
@@ -556,8 +675,30 @@ def test_execute_sql_statements_raises_when_mutator_strips_single_block(
         )
 
 
+def test_get_sql_results_unexpected_error_keeps_traceback(
+    mocker: MockerFixture, app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only OAuth2 redirects may bypass the task's unexpected-error logging."""
+    mocker.patch(
+        "superset.sql_lab.execute_sql_statements", side_effect=RuntimeError("boom")
+    )
+    mocker.patch("superset.sql_lab.get_query", return_value=mocker.MagicMock())
+    payload = {"status": QueryStatus.FAILED, "error": "boom"}
+    mocker.patch("superset.sql_lab.handle_query_error", return_value=payload)
+
+    with app.app_context(), caplog.at_level("DEBUG", logger="superset.sql_lab"):
+        assert get_sql_results(query_id=1, rendered_query="SELECT 1") == payload
+
+    assert any(
+        r.name == "superset.sql_lab" and r.levelname == "ERROR" and r.exc_info
+        for r in caplog.records
+    )
+
+
 @freeze_time("2021-04-01T00:00:00Z")
-def test_get_sql_results_oauth2(mocker: MockerFixture, app) -> None:
+def test_get_sql_results_oauth2(
+    mocker: MockerFixture, app, caplog: pytest.LogCaptureFixture
+) -> None:
     """
     Test that `get_sql_results` works with OAuth2.
     """
@@ -615,7 +756,14 @@ def test_get_sql_results_oauth2(mocker: MockerFixture, app) -> None:
         )
         mocker.patch("superset.sql_lab.get_query", return_value=query)
 
-        payload = get_sql_results(query_id=1, rendered_query="SELECT 1")
+        with caplog.at_level("DEBUG", logger="superset.sql_lab"):
+            payload = get_sql_results(query_id=1, rendered_query="SELECT 1")
+        oauth_records = [r for r in caplog.records if r.name == "superset.sql_lab"]
+        assert not any(
+            r.levelname in {"WARNING", "ERROR", "CRITICAL"} or r.exc_info
+            for r in oauth_records
+        )
+        assert any("OAuth2 authorization required" in r.message for r in oauth_records)
         assert payload["status"] == QueryStatus.FAILED
         assert payload["error"] == "You don't have permission to access the data."
         assert len(payload["errors"]) == 1
@@ -2072,6 +2220,7 @@ def test_apply_rls(mocker: MockerFixture) -> None:
                 "examples",
                 exclude_dataset_id=None,
                 include_global_guest_rls=True,
+                any_schema=False,
             ),
             mocker.call(
                 Table("t2", "public", "examples"),
@@ -2079,6 +2228,7 @@ def test_apply_rls(mocker: MockerFixture) -> None:
                 "examples",
                 exclude_dataset_id=None,
                 include_global_guest_rls=True,
+                any_schema=False,
             ),
         ]
     )
@@ -2103,6 +2253,50 @@ FROM (
 ) AS "t2"
         """.strip()
     )
+
+
+@pytest.mark.parametrize(
+    "sql,expected_tables",
+    [
+        ("SELECT * FROM SALES_DB.marts.orders", ["orders"]),
+        ("SELECT * FROM sales_db.marts.orders", ["orders"]),
+        ("SELECT * FROM Sales_Db.marts.orders", ["orders"]),
+        (
+            "SELECT * FROM SALES_DB.marts.a JOIN sales_db.marts.b ON a.id = b.id",
+            ["a", "b"],
+        ),
+        (
+            "SELECT * FROM sales_db.marts.a JOIN Sales_Db.marts.b ON a.id = b.id",
+            ["a", "b"],
+        ),
+    ],
+)
+def test_apply_rls_snowflake_catalog_case(
+    mocker: MockerFixture, sql: str, expected_tables: list[str]
+) -> None:
+    """
+    RLS applies to every table when the catalog is written in another case.
+
+    The rules are keyed by the physical (uppercase) catalog, so the statement must
+    spell the catalog the same way, or the lookup misses and the predicate is
+    silently dropped (also in a join, where ``apply_rls`` still returns True).
+    """
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = "SALES_DB"
+    database.db_engine_spec = SnowflakeEngineSpec
+
+    def predicates(table: Table, *args: Any, **kwargs: Any) -> list[str]:
+        assert table.catalog == "SALES_DB"
+        return [f"{table.table}_flag = 1"]
+
+    mocker.patch("superset.utils.rls.get_predicates_for_table", side_effect=predicates)
+
+    parsed_statement = SQLStatement(sql, "snowflake")
+    assert apply_rls(database, "SALES_DB", "marts", parsed_statement) is True
+
+    formatted = parsed_statement.format()
+    for table in expected_tables:
+        assert f"{table}_flag = 1" in formatted
 
 
 def test_get_predicates_for_table(mocker: MockerFixture) -> None:
@@ -2713,3 +2907,44 @@ def test_sync_payload_limit_stop_response_matches_recorded_outcome(
         assert query.results_key is None
         backend.delete.assert_called_once_with(key)
     engine.dispose()
+
+
+@pytest.mark.parametrize("app", [{"SQL_MAX_ROW": 0}], indirect=True)
+@pytest.mark.parametrize("truncated", [False, True])
+def test_execute_query_preserves_rows_with_zero_query_limit(
+    mocker: MockerFixture, truncated: bool
+) -> None:
+    """A disabled API row cap must neither fetch one row nor empty the result."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sql_lab import apply_limit
+    from superset.sqllab.limiting_factor import LimitingFactor
+    from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+
+    query = MagicMock()
+    query.select_as_cta_used = False
+    query.executed_sql = "SELECT n FROM t LIMIT 4"
+    spec = query.database.db_engine_spec
+    spec.get_limit_from_sql.return_value = 4
+    context = MagicMock(query=query, database=query.database)
+    context.limit = SqlJsonExecutionContext._get_limit_param({})
+    ExecuteSqlCommand._set_query_limit(
+        MagicMock(_execution_context=context), query.executed_sql
+    )
+    assert query.limit == 0
+    assert query.limiting_factor == LimitingFactor.DROPDOWN
+    statement = SQLStatement(query.executed_sql, "bigquery")
+    apply_limit(query, statement)
+    assert statement.get_limit_value() == 4
+    rows = [(1,), (2,), (3,), (4,)]
+    spec.fetch_data.return_value = FetchedRows(rows, truncated=truncated)
+    mocker.patch("superset.sql_lab.db.session.refresh")
+    result_set = mocker.patch("superset.sql_lab.SupersetResultSet")
+    cursor = MagicMock()
+
+    execute_query(query, cursor=cursor, log_params={})
+
+    assert list(result_set.call_args.args[0]) == rows
+    spec.fetch_data.assert_called_once_with(cursor, None)
+    assert query.limiting_factor == (
+        LimitingFactor.MEMORY if truncated else LimitingFactor.NOT_LIMITED
+    )
