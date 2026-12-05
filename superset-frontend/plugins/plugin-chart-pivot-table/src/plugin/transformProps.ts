@@ -35,7 +35,12 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
 } from '@superset-ui/chart-controls';
-import { DateFormatter, PivotTableQueryFormData, QueryData } from '../types';
+import {
+  DateFormatter,
+  MetricsLayoutEnum,
+  PivotTableQueryFormData,
+  QueryData,
+} from '../types';
 import { getResultAggregation } from './resultAggregation';
 import buildGroupbyCombinations, {
   additiveReducerFor,
@@ -107,11 +112,6 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   const groupbyCombinations = buildGroupbyCombinations(pivotFormData);
   const metricsArr = ensureIsArray(formData.metrics);
   let data: QueryData[];
-  // The rows that conditional formatting derives its color scale from. Only the
-  // leaf (detail) cells belong in that domain: the totals are aggregates of the
-  // very cells being shaded, so letting them in makes the grand total the max
-  // and leaves every detail cell nearly unshaded.
-  let colorScaleRows: DataRecord[];
   const resultAggregation = getResultAggregation(
     pivotFormData.aggregateFunction,
   );
@@ -125,10 +125,9 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     const [rows, columns] = pivotFormData.transposePivot
       ? [pivotFormData.groupbyColumns, pivotFormData.groupbyRows]
       : [pivotFormData.groupbyRows, pivotFormData.groupbyColumns];
-    colorScaleRows = queriesData[0].data;
     data = [
       {
-        data: colorScaleRows,
+        data: queriesData[0].data,
         groupby: {
           rows: ensureIsArray(rows),
           columns: ensureIsArray(columns),
@@ -156,11 +155,6 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       data: synthesized[i] as DataRecord[],
       groupby: combination,
     }));
-    // The query returned the leaf rows and nothing else, so no totals can leak
-    // into the domain. Use those raw rows rather than the synthesized leaf
-    // level, whose reduction coerces values through `Number` and drops
-    // non-numeric ones -- that would shift the domain for additive metrics.
-    colorScaleRows = leafRows;
   } else {
     // Non-additive: a single GROUPING SETS query returned all rollup levels
     // tagged with GROUPING() markers; split the combined result back into one
@@ -178,13 +172,6 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       data: splitRows[i] as DataRecord[],
       groupby: combination,
     }));
-    // This result *does* carry the rollup levels, so pick out the leaf level --
-    // the one grouping every dimension, same definition the splitter uses.
-    const leafIndex = levelLabels.findIndex(labels => {
-      const grouped = new Set(labels);
-      return allGroupbyLabels.every(label => grouped.has(label));
-    });
-    colorScaleRows = (splitRows[leafIndex] as DataRecord[]) ?? [];
   }
   // The full-granularity query has the most colnames -- use it for column/type
   // metadata and formatters.
@@ -264,9 +251,70 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       config.colorScheme !== ColorSchemeEnum.Green &&
       config.colorScheme !== ColorSchemeEnum.Red,
   );
+  // Conditional formatting colors the values the pivot draws as body cells --
+  // the leaf cells plus whichever subtotal cells are switched on -- so the
+  // color scale has to be built from that same set of values, not from the
+  // raw rows of the response. Feeding it raw rows makes the scale disagree
+  // with the cells: the additive path returns leaf rows only, so subtotal
+  // cells fall outside the scale's [min, max] and get no color at all (or
+  // clamp to full opacity under a bounded comparator), while the GROUPING SETS
+  // path also returns the rollup levels behind the "Total" row/column and the
+  // grand total, which inflate the domain and wash out the leaf cells.
+  //
+  // `data` holds one frame per rollup level, so keep exactly the levels that
+  // PivotData places in a colored body cell (`TableRenderers` never color
+  // formats the "Total" row/column or the grand-total corner):
+  //   - The metric pseudo-dimension is always on one axis. On that axis every
+  //     level's key carries the metric, so the full level is a body cell and
+  //     a shorter one (including the bare `[metric]` key) is a subtotal,
+  //     drawn only when that axis's subtotals are on.
+  //   - On the other axis, a fully collapsed key (`[]`) is the uncolored
+  //     Total row/column, the full level is a body cell, and anything in
+  //     between is a subtotal, drawn only when that axis's subtotals are on.
+  //   - When that other axis has no dimensions at all, `[]` is its only level,
+  //     so it is kept as the leaf.
+  // `groupby` is already display-oriented (transposePivot applied), so row
+  // levels pair with `rowSubTotals` and column levels with `colSubTotals`.
+  //
+  // The result-aggregation path is left as is: it passes a single leaf frame
+  // through and PivotData reduces every subtotal itself, so there is no
+  // per-level frame to draw those values from here.
+  const displayRowCount = ensureIsArray(
+    transposePivot ? groupbyColumns : groupbyRows,
+  ).length;
+  const displayColumnCount = ensureIsArray(
+    transposePivot ? groupbyRows : groupbyColumns,
+  ).length;
+  const metricsOnRows = metricsLayout === MetricsLayoutEnum.ROWS;
+  const isBodyLevel = (
+    depth: number,
+    fullDepth: number,
+    subtotalsShown: boolean,
+    carriesMetric: boolean,
+  ) => {
+    if (depth === fullDepth) return true;
+    if (depth === 0 && !carriesMetric) return false;
+    return subtotalsShown;
+  };
+  const isColorFormattedLevel = ({ groupby }: QueryData) =>
+    isBodyLevel(
+      groupby.rows.length,
+      displayRowCount,
+      Boolean(rowSubTotals),
+      metricsOnRows,
+    ) &&
+    isBodyLevel(
+      groupby.columns.length,
+      displayColumnCount,
+      Boolean(colSubTotals),
+      !metricsOnRows,
+    );
+  const colorFormattedValues = data
+    .filter(isColorFormattedLevel)
+    .flatMap(({ data: levelData }) => levelData);
   const metricColorFormatters = getColorFormatters(
     pivotConditionalFormatting,
-    colorScaleRows,
+    colorFormattedValues,
     theme,
   );
 
