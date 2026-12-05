@@ -343,7 +343,7 @@ curl -f http://localhost:8088/health && echo "✅ Superset ready"
 ### LLM Session Best Practices
 
 - Always validate environment setup first using the health checks above
-- Use focused validation commands: `pre-commit run` (not `--all-files`)
+- Use focused validation commands: `prek run` (not `--all-files`)
 - **Read [LLMS.md](https://github.com/apache/superset/blob/master/LLMS.md) first** - Contains comprehensive development guidelines, coding standards, and critical refactor information
 - **Check platform-specific files** when available:
   - `CLAUDE.md` - For Claude/Anthropic tools
@@ -693,11 +693,11 @@ The current status of the usability of each flag (stable vs testing, etc) can be
 
 ## Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/). To install run the following:
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/). To install run the following:
 
 ```bash
 pip3 install -r requirements/development.txt
-pre-commit install
+prek install
 ```
 
 A series of checks will now run when you make a git commit.

@@ -160,17 +160,6 @@ jobs:
       - name: Install helm-docs
         run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
 
-      # Spike: run the existing .pre-commit-config.yaml through prek (a Rust
-      # reimplementation of pre-commit) instead of pre-commit itself, to see
-      # whether it's viable to speed up this job. CI-only — contributors keep
-      # installing/running `pre-commit` locally exactly as documented; nothing
-      # here changes that.
-      - name: Install prek
-        # From PyPI via Setup Python's uv: the curl|sh release installer had no
-        # retry, and a failed fetch left this step green so the next step died
-        # with `prek: command not found`. uv retries and fails loudly here.
-        run: uv pip install --system prek==0.6.0
-
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
