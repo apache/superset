@@ -1097,6 +1097,10 @@ def test_get_group_limit_without_sort_by_ranks_by_first_metric(
     all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
     }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
 
     query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
@@ -1112,12 +1116,12 @@ def test_get_group_limit_without_sort_by_ranks_by_first_metric(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
-        ranking_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
     )
 
     assert result == GroupLimit(
         top=5,
-        dimensions=[all_dimensions["category"]],
+        dimensions=[ranking["category"]],
         metric=all_metrics["order_count"],
         direction=direction,
         group_others=False,
@@ -1138,6 +1142,10 @@ def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
     all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
     }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
 
     query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
@@ -1153,7 +1161,7 @@ def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
-        ranking_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
     )
 
     assert result
@@ -1174,6 +1182,10 @@ def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
     all_dimensions: dict[str, Dimension] = {
         dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
     }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
 
     query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
@@ -1188,7 +1200,7 @@ def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
-        ranking_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
     )
 
     assert result

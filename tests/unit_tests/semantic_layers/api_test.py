@@ -1026,6 +1026,51 @@ def test_delete_semantic_layer_forbidden(
 
 
 @SEMANTIC_LAYERS_APP
+def test_delete_semantic_layer_with_views_is_refused(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A layer that still contains views is refused with the reason as a 422."""
+    from superset.commands.semantic_layer.exceptions import (
+        SemanticLayerDeleteViewsExistFailedError,
+    )
+
+    mock_command: MagicMock = mocker.patch(
+        "superset.semantic_layers.api.DeleteSemanticLayerCommand",
+    )
+    mock_command.return_value.run.side_effect = (
+        SemanticLayerDeleteViewsExistFailedError(3)
+    )
+    logger: MagicMock = mocker.patch("superset.semantic_layers.api.logger")
+
+    response: TestResponse = client.delete(f"/api/v1/semantic_layer/{uuid_lib.uuid4()}")
+
+    assert response.status_code == 422
+    assert response.json == {
+        "message": "This semantic layer still contains 3 semantic views. "
+        "Delete them before deleting the semantic layer."
+    }
+    logger.error.assert_not_called()
+
+
+def test_semantic_layer_delete_openapi_has_no_conflict() -> None:
+    """A layer delete is refused while views exist, so it never returns 409."""
+    api: SemanticLayerRestApi = object.__new__(SemanticLayerRestApi)
+    operations: dict[str, Any] = {}
+    api.operation_helper(
+        path="/api/v1/semantic_layer/delete",
+        operations=operations,
+        methods=["DELETE"],
+        func=api.delete,
+    )
+    responses: dict[Any, Any] = operations["delete"]["responses"]
+    assert 409 not in responses
+    assert "409" not in responses
+    assert "semantic views" in responses[422]["description"]
+
+
+@SEMANTIC_LAYERS_APP
 def test_delete_semantic_layer_failed(
     client: Any,
     full_api_access: None,
@@ -1048,10 +1093,6 @@ def test_delete_semantic_layer_failed(
     [
         ("/api/v1/semantic_view/1", "DeleteSemanticViewCommand"),
         ("/api/v1/semantic_view/?q=(1,2)", "BulkDeleteSemanticViewCommand"),
-        (
-            "/api/v1/semantic_layer/00000000-0000-0000-0000-000000000001",
-            "DeleteSemanticLayerCommand",
-        ),
     ],
 )
 def test_semantic_delete_reports_dependents_as_conflict(
@@ -1115,14 +1156,13 @@ def test_semantic_delete_reports_dependents_as_conflict(
     [
         (SemanticViewRestApi, "delete"),
         (SemanticViewRestApi, "bulk_delete"),
-        (SemanticLayerRestApi, "delete"),
     ],
 )
 def test_semantic_delete_openapi_conflict_schema(
-    api_class: type[SemanticViewRestApi] | type[SemanticLayerRestApi], method: str
+    api_class: type[SemanticViewRestApi], method: str
 ) -> None:
     """The generated operation documents every field in the 409 response."""
-    api: SemanticViewRestApi | SemanticLayerRestApi = object.__new__(api_class)
+    api: SemanticViewRestApi = object.__new__(api_class)
     operations: dict[str, Any] = {}
     api.operation_helper(
         path="/api/v1/semantic_source/delete",
