@@ -15,10 +15,16 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from urllib.parse import urlparse
+
 import pytest
 from flask import Flask
 
-from superset.utils.link_redirect import is_safe_redirect_url, process_html_links
+from superset.utils.link_redirect import (
+    is_safe_redirect_url,
+    normalize_redirect_url,
+    process_html_links,
+)
 
 
 @pytest.fixture
@@ -188,3 +194,33 @@ def test_unsafe_backslash_protocol_relative(app: Flask, url: str) -> None:
     schemes, so any leading mix of slash and backslash is navigated as a
     protocol-relative URL and must be rejected."""
     assert not is_safe_redirect_url(url)
+
+
+# --------------------------------------------------------------------------- #
+# normalize_redirect_url
+# --------------------------------------------------------------------------- #
+
+
+def test_normalize_rewrites_backslashes(app: Flask) -> None:
+    assert normalize_redirect_url("http://host\\path") == "http://host/path"
+
+
+def test_normalize_strips_control_chars(app: Flask) -> None:
+    assert normalize_redirect_url("/a%09b\tc") == "/abc"
+
+
+def test_validated_and_normalized_target_share_host(app: Flask) -> None:
+    """A backslash before the ``@`` makes urllib read the authority one way
+    and the normalized form another. ``is_safe_redirect_url`` validates the
+    normalized form, so a caller that emits that same normalized form keeps
+    the host the check approved; emitting the raw input would not."""
+    url = "http://superset.example.com\\@elsewhere.example/"
+
+    # The check approves it because the normalized authority is the configured
+    # host.
+    assert is_safe_redirect_url(url)
+
+    # The form a caller must emit resolves to the host the check approved ...
+    assert urlparse(normalize_redirect_url(url)).hostname == "superset.example.com"
+    # ... whereas the raw input, parsed as urllib and the browser do, does not.
+    assert urlparse(url).hostname != "superset.example.com"
