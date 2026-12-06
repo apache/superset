@@ -61,7 +61,16 @@ interface SemanticLayerOption {
 interface AvailableView {
   name: string;
   already_added: boolean;
+  /** Set only for callers who may restore the archived twin. */
+  archived?: boolean;
 }
+
+/** Name why a view cannot be added: it exists, or its twin is archived. */
+const viewOptionLabel = (view: AvailableView): string => {
+  if (view.archived) return t('%s (archived)', view.name);
+  if (view.already_added) return t('%s (already added)', view.name);
+  return view.name;
+};
 
 /** Keep manual text when discovery has no choices; drop invalid enum selections. */
 export function reconcileDynamicFieldValues(
@@ -753,7 +762,7 @@ export default function AddSemanticViewModal({
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(v => ({
           value: v.name,
-          label: v.already_added ? `${v.name} (${t('already added')})` : v.name,
+          label: viewOptionLabel(v),
           disabled: v.already_added,
         })),
     [availableViews],
