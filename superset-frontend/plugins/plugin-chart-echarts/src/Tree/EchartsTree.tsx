@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { ContextMenuFilters } from '@superset-ui/core';
 import { TreeTransformedProps } from './types';
 import Echart from '../components/Echart';
@@ -50,18 +50,21 @@ export default function EchartsTree(props: TreeTransformedProps) {
     coltypeMapping,
   } = props;
   const { id: idColumn, name: nameColumn } = formData;
+  // The click handler is bound until the next render. A second click reads
+  // this ref, which is updated when the mask is emitted.
+  const selectedKeysRef = useRef<string[]>([]);
+  selectedKeysRef.current = getSelectedCrossFilterKeys(
+    filterState?.selectedValues,
+  );
 
   const eventHandlers: EventHandlers = useMemo(() => {
-    const selectedKeys = getSelectedCrossFilterKeys(
-      filterState?.selectedValues,
-    );
     const crossFilterFor = (datum: TreeNodeDatum) =>
       getTreeCrossFilterDataMask({
         idColumn,
         idValue: datum.nodeId,
         nameColumn: nameColumn || undefined,
         nameValue: datum.nodeName,
-        selectedKeys,
+        selectedKeys: selectedKeysRef.current,
         coltypeMapping,
       });
 
@@ -70,7 +73,11 @@ export default function EchartsTree(props: TreeTransformedProps) {
         if (!emitCrossFilters || !isTreeNodeDatum(event.data)) {
           return;
         }
-        setDataMask(crossFilterFor(event.data).dataMask);
+        const { dataMask } = crossFilterFor(event.data);
+        selectedKeysRef.current = getSelectedCrossFilterKeys(
+          dataMask.filterState?.selectedValues,
+        );
+        setDataMask(dataMask);
       },
       contextmenu: (event: TreeEvent) => {
         if (!onContextMenu || !isTreeNodeDatum(event.data)) {
@@ -101,7 +108,6 @@ export default function EchartsTree(props: TreeTransformedProps) {
   }, [
     coltypeMapping,
     emitCrossFilters,
-    filterState?.selectedValues,
     idColumn,
     nameColumn,
     onContextMenu,
