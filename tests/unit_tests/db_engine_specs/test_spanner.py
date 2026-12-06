@@ -276,3 +276,65 @@ def test_other_engines_do_not_check_views_when_table_is_missing() -> None:
 
     assert DatasetDAO.validate_table_exists(database, Table("t", "main")) is False
     database.has_view.assert_not_called()
+
+
+def test_get_physical_table_metadata_accepts_spanner_system_view() -> None:
+    """Metadata lookup falls back to has_unreflected_view when has_table/has_view miss."""
+    from superset.connectors.sqla.utils import get_physical_table_metadata
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    table = Table("TABLES", "INFORMATION_SCHEMA")
+    database = Mock(spec=Database)
+    database.db_engine_spec = SpannerEngineSpec
+    database.has_table.return_value = False
+    database.has_view.return_value = False
+
+    inspector = MagicMock()
+    database.get_inspector.return_value = nullcontext(inspector)
+    connection = inspector.engine.connect.return_value.__enter__.return_value
+    connection.execute.return_value.scalars.return_value = ["TABLES"]
+
+    expected_cols = [
+        {
+            "name": "TABLE_NAME",
+            "column_name": "TABLE_NAME",
+            "type": "STRING",
+            "is_dttm": False,
+            "type_generic": None,
+        }
+    ]
+    database.get_columns.return_value = expected_cols
+
+    cols = get_physical_table_metadata(database, table, normalize_columns=False)
+
+    assert cols == expected_cols
+    database.has_table.assert_called_once_with(table)
+    database.has_view.assert_called_once_with(table)
+    database.get_inspector.assert_called_once_with(catalog=None, schema=table.schema)
+    database.get_columns.assert_called_once_with(table)
+
+
+def test_get_physical_table_metadata_raises_for_missing_spanner_view() -> None:
+    """Missing views still raise NoSuchTableError when has_unreflected_view is False."""
+    from superset.connectors.sqla.utils import get_physical_table_metadata
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    table = Table("MISSING_VIEW", "INFORMATION_SCHEMA")
+    database = Mock(spec=Database)
+    database.db_engine_spec = SpannerEngineSpec
+    database.has_table.return_value = False
+    database.has_view.return_value = False
+
+    inspector = MagicMock()
+    database.get_inspector.return_value = nullcontext(inspector)
+    connection = inspector.engine.connect.return_value.__enter__.return_value
+    connection.execute.return_value.scalars.return_value = ["TABLES"]
+
+    with pytest.raises(NoSuchTableError):
+        get_physical_table_metadata(database, table, normalize_columns=False)
+
+    database.get_columns.assert_not_called()
