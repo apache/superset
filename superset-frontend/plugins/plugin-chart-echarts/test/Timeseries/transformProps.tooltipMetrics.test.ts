@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps } from '@superset-ui/core';
+import {
+  AnnotationSourceType,
+  AnnotationStyle,
+  AnnotationType,
+  ChartProps,
+} from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
 import transformProps from '../../src/Timeseries/transformProps';
 import { EchartsTimeseriesChartProps } from '../../src/types';
@@ -42,11 +47,13 @@ function transform({
   data,
   labelMap = {},
   verboseMap = {},
+  annotationData,
 }: {
   formData: Record<string, unknown>;
   data: Row[];
   labelMap?: Record<string, string[]>;
   verboseMap?: Record<string, string>;
+  annotationData?: Record<string, unknown>;
 }) {
   return transformProps(
     new ChartProps({
@@ -59,7 +66,16 @@ function transform({
       },
       width: 800,
       height: 600,
-      queriesData: [{ data, label_map: labelMap, colnames: [], coltypes: [] }],
+      queriesData: [
+        {
+          data,
+          label_map: labelMap,
+          colnames: [],
+          coltypes: [],
+          ...(annotationData && { annotation_data: annotationData }),
+        },
+      ],
+      annotationData,
       theme: supersetTheme,
       datasource: { verboseMap, columnFormats: {}, currencyFormats: {} },
     }) as unknown as EchartsTimeseriesChartProps,
@@ -79,11 +95,11 @@ const legendNames = (transformed: ReturnType<typeof transformProps>) =>
     .map(String)
     .sort();
 
-/** Renders the tooltip and returns its rows as arrays of cell text. */
-function tooltipRows(
+/** Renders the tooltip and returns its `<tr>` elements. */
+function tooltipRowElements(
   transformed: ReturnType<typeof transformProps>,
   params: TooltipParam[],
-): string[][] {
+): HTMLTableRowElement[] {
   const { formatter } = transformed.echartOptions.tooltip as {
     formatter: (tooltipParams: unknown) => string;
   };
@@ -91,11 +107,28 @@ function tooltipRows(
   container.innerHTML = formatter(
     params.map(param => ({ ...param, seriesId: param.seriesName })),
   );
-  return [...container.querySelectorAll('tr')].map(row =>
-    [...row.querySelectorAll('td')].map(cell =>
-      (cell.textContent ?? '').trim(),
-    ),
-  );
+  return [...container.querySelectorAll('tr')];
+}
+
+const cellTexts = (row: HTMLTableRowElement) =>
+  [...row.querySelectorAll('td')].map(cell => (cell.textContent ?? '').trim());
+
+/** Renders the tooltip and returns its rows as arrays of cell text. */
+function tooltipRows(
+  transformed: ReturnType<typeof transformProps>,
+  params: TooltipParam[],
+): string[][] {
+  return tooltipRowElements(transformed, params).map(cellTexts);
+}
+
+/** Renders the tooltip and returns the cell text of its bold, focused rows. */
+function focusedTooltipRows(
+  transformed: ReturnType<typeof transformProps>,
+  params: TooltipParam[],
+): string[][] {
+  return tooltipRowElements(transformed, params)
+    .filter(row => row.style.fontWeight === '700')
+    .map(cellTexts);
 }
 
 test('does not plot a tooltip-only metric or list it in the legend', () => {
@@ -593,4 +626,166 @@ test('does not repeat a tooltip metric that is also plotted', () => {
 
   expect(seriesNames(transformed)).toEqual(['rev']);
   expect(rows).toEqual([['rev', '10']]);
+});
+
+test('bolds the focused series and its percentage in a stacked tooltip with a total', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      groupby: ['state'],
+      stack: 'Stack',
+      show_tooltip_total: true,
+      show_tooltip_percentage: true,
+    },
+    data: [
+      {
+        ds: X,
+        CA: 10,
+        NY: 30,
+        'profit, CA': 333,
+        'profit, NY': 777,
+      },
+    ],
+    labelMap: {
+      CA: ['CA'],
+      NY: ['NY'],
+      'profit, CA': ['profit', 'CA'],
+      'profit, NY': ['profit', 'NY'],
+    },
+  });
+  const params = [
+    { seriesName: 'CA', value: [X, 10] as [number, number] },
+    { seriesName: 'NY', value: [X, 30] as [number, number] },
+  ];
+
+  transformed.onFocusedSeries('CA');
+
+  // groups are reversed whole, so each tooltip-only row stays beneath its
+  // plotted row, and the focus moves with the CA group
+  expect(tooltipRows(transformed, params)).toEqual([
+    ['NY', '30', '75.00%'],
+    ['profit', '777'],
+    ['CA', '10', '25.00%'],
+    ['profit', '333'],
+    ['Total', '40', '100.00%'],
+  ]);
+  expect(focusedTooltipRows(transformed, params)).toEqual([
+    ['CA', '10', '25.00%'],
+  ]);
+});
+
+test('bolds the focused series in an unstacked tooltip', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      groupby: ['state'],
+    },
+    data: [
+      {
+        ds: X,
+        CA: 10,
+        NY: 30,
+        'profit, CA': 333,
+        'profit, NY': 777,
+      },
+    ],
+    labelMap: {
+      CA: ['CA'],
+      NY: ['NY'],
+      'profit, CA': ['profit', 'CA'],
+      'profit, NY': ['profit', 'NY'],
+    },
+  });
+  const params = [
+    { seriesName: 'CA', value: [X, 10] as [number, number] },
+    { seriesName: 'NY', value: [X, 30] as [number, number] },
+  ];
+
+  transformed.onFocusedSeries('NY');
+
+  expect(focusedTooltipRows(transformed, params)).toEqual([['NY', '30']]);
+});
+
+test('adds no tooltip-only rows beneath an annotation row', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      annotation_layers: [
+        {
+          annotationType: AnnotationType.Timeseries,
+          name: 'My Timeseries',
+          show: true,
+          showLabel: true,
+          sourceType: AnnotationSourceType.Line,
+          style: AnnotationStyle.Solid,
+          titleColumn: '',
+          value: 3,
+        },
+      ],
+    },
+    data: [{ ds: X, rev: 10, profit: 333 }],
+    annotationData: {
+      'My Timeseries': { records: [{ x: X, y: 50 }] },
+    },
+  });
+
+  const rows = tooltipRows(transformed, [
+    { seriesName: 'rev', value: [X, 10] },
+    { seriesName: 'My Timeseries', value: [X, 50] },
+  ]);
+
+  expect(rows).toEqual([
+    ['rev', '10'],
+    ['profit', '333'],
+    ['My Timeseries', '50'],
+  ]);
+});
+
+test('matches each renamed comparison series when several time offsets are compared', () => {
+  const transformed = transform({
+    formData: {
+      metrics: ['rev'],
+      tooltip_metrics: ['profit'],
+      groupby: ['state'],
+      time_compare: ['1 week ago', '1 year ago'],
+      comparison_type: 'values',
+    },
+    data: [
+      {
+        ds: X,
+        CA: 10,
+        '1 week ago, CA': 9,
+        '1 year ago, CA': 8,
+        'profit, CA': 333,
+        'profit__1 week ago, CA': 111,
+        'profit__1 year ago, CA': 222,
+      },
+    ],
+    labelMap: {
+      CA: ['CA'],
+      '1 week ago, CA': ['1 week ago', 'CA'],
+      '1 year ago, CA': ['1 year ago', 'CA'],
+      'profit, CA': ['profit', 'CA'],
+      'profit__1 week ago, CA': ['profit__1 week ago', 'CA'],
+      'profit__1 year ago, CA': ['profit__1 year ago', 'CA'],
+    },
+  });
+
+  const rows = tooltipRows(transformed, [
+    { seriesName: 'CA', value: [X, 10] },
+    { seriesName: '1 week ago, CA', value: [X, 9] },
+    { seriesName: '1 year ago, CA', value: [X, 8] },
+  ]);
+
+  expect(rows).toEqual([
+    ['CA', '10'],
+    ['profit', '333'],
+    ['1 week ago, CA', '9'],
+    ['profit', '111'],
+    ['1 year ago, CA', '8'],
+    ['profit', '222'],
+  ]);
 });
