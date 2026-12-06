@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ThemedAgGridReact } from '@superset-ui/core/components';
 import {
   ClientSideRowModelApiModule,
@@ -28,7 +35,9 @@ import ExpandedRow from './ExpandedRow';
 import { keyOf } from './childrenState';
 import {
   ChildGridContext,
+  childGridHeightCap,
   createMarker,
+  ESTIMATED_LINE_HEIGHT,
   estimateExpandedHeight,
   isMarker,
   markerRowId,
@@ -162,45 +171,72 @@ export default function ChildTable({
     () => ({ parentPath, reportHeight }),
     [parentPath, reportHeight],
   );
+  const maxHeight = childGridHeightCap(
+    treeTable!.childGridMaxHeight,
+    levelIndex,
+  );
+  const [measuredCapped, setMeasuredCapped] = useState<boolean>();
+  const capped =
+    maxHeight !== undefined &&
+    (measuredCapped ??
+      (rowData.length + 1) * ESTIMATED_LINE_HEIGHT > maxHeight);
+  const measure = useCallback(
+    (api: GridApi) => {
+      if (maxHeight === undefined) return;
+      let content = api.getSizesForCurrentTheme().headerHeight;
+      api.forEachNode(node => {
+        content += node.rowHeight ?? 0;
+      });
+      setMeasuredCapped(content > maxHeight);
+    },
+    [maxHeight],
+  );
   return (
-    <ThemedAgGridReact
-      modules={GRID_MODULES}
-      domLayout="autoHeight"
-      rowModelType="clientSide"
-      pagination={false}
-      suppressMovableColumns
-      suppressMultiSort
-      ensureDomOrder
-      embedFullWidthRows
-      tabToNextHeader={tabToNextHeader}
-      context={gridContext}
-      rowData={rowData}
-      columnDefs={colDefs}
-      getRowId={({ data }) =>
-        isMarker(data)
-          ? markerRowId(data.parentIndex)
-          : `row-${rowIndex.current.get(data)}`
-      }
-      isFullWidthRow={({ rowNode }) => isMarker(rowNode.data)}
-      fullWidthCellRenderer={ExpandedRow}
-      getRowHeight={({ data }) =>
-        isMarker(data)
-          ? (heights.current.get(markerRowId(data.parentIndex)) ??
-            estimateExpandedHeight(
-              level.detail_fields.length,
-              hasChildren,
-              entriesRef.current.get(areaKey(data.path)),
-            ))
-          : undefined
-      }
-      onGridReady={({ api }) => {
-        unregister.current?.();
-        unregister.current = registerGrid(parentPath, api as GridApi);
-        onReady(api);
-        api.sizeColumnsToFit();
-      }}
-      onGridSizeChanged={({ api }) => api.sizeColumnsToFit()}
-      onSortChanged={onSortChanged}
-    />
+    <div style={capped ? { height: maxHeight } : undefined}>
+      <ThemedAgGridReact
+        modules={GRID_MODULES}
+        domLayout={capped ? 'normal' : 'autoHeight'}
+        rowModelType="clientSide"
+        pagination={false}
+        suppressMovableColumns
+        suppressMultiSort
+        ensureDomOrder
+        embedFullWidthRows
+        tabToNextHeader={tabToNextHeader}
+        context={gridContext}
+        rowData={rowData}
+        columnDefs={colDefs}
+        getRowId={({ data }) =>
+          isMarker(data)
+            ? markerRowId(data.parentIndex)
+            : `row-${rowIndex.current.get(data)}`
+        }
+        isFullWidthRow={({ rowNode }) => isMarker(rowNode.data)}
+        fullWidthCellRenderer={ExpandedRow}
+        getRowHeight={({ data }) =>
+          isMarker(data)
+            ? (heights.current.get(markerRowId(data.parentIndex)) ??
+              estimateExpandedHeight(
+                level.detail_fields.length,
+                hasChildren,
+                entriesRef.current.get(areaKey(data.path)),
+                childGridHeightCap(
+                  treeTable!.childGridMaxHeight,
+                  levelIndex + 1,
+                ),
+              ))
+            : undefined
+        }
+        onGridReady={({ api }) => {
+          unregister.current?.();
+          unregister.current = registerGrid(parentPath, api as GridApi);
+          onReady(api);
+          api.sizeColumnsToFit();
+        }}
+        onGridSizeChanged={({ api }) => api.sizeColumnsToFit()}
+        onModelUpdated={({ api }) => measure(api as GridApi)}
+        onSortChanged={onSortChanged}
+      />
+    </div>
   );
 }

@@ -336,6 +336,10 @@ msgstr ""
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -10695,6 +10699,10 @@ msgstr ""
 msgid "None -> None"
 msgstr ""
 
+#, python-format
+msgid "None of the %(parents)s on this page has %(children)s. Check the \"Linked to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 msgid "None of this dashboard's charts can be downloaded directly. Ask an administrator to enable background exports."
 msgstr ""
 
@@ -16043,6 +16051,10 @@ msgid "The role has been duplicated successfully."
 msgstr ""
 
 msgid "The role has been updated successfully."
+msgstr ""
+
+#, python-format
+msgid "The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit."
 msgstr ""
 
 msgid "The row limit selected for this pane was reached. There may be more matching rows."

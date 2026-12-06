@@ -78,6 +78,8 @@ export interface TreeTableTransformedProps {
   colnames: string[];
   coltypes: GenericDataType[];
   rowcount: number;
+  /** The row limit cut off parents beyond `rowcount`. */
+  rowLimitReached?: boolean;
   columns: TreeTableColumn[];
   pageSize: number;
   currentPage: number;

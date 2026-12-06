@@ -113,6 +113,37 @@ export function toEntries(
   return Object.assign(entries, { ambiguous });
 }
 
+/**
+ * The depths (parent path lengths) where at least two parents have answered
+ * and none has a child, which suggests a wrong link column. A depth with any
+ * child, a pending or failed answer, or the child date filter is left out, and
+ * so is a depth where a visible row (`visible[depth - 1]`) has no answer.
+ */
+export function depthsWithoutChildren(
+  entries: Map<string, ChildrenEntry>,
+  visible: string[][][],
+): Set<number> {
+  const counts = new Map<number, number>();
+  const excluded = new Set<number>();
+  entries.forEach((entry, key) => {
+    const depth = (JSON.parse(key) as string[]).length;
+    if (entry.status !== 'empty' || entry.inRange) excluded.add(depth);
+    else counts.set(depth, (counts.get(depth) ?? 0) + 1);
+  });
+  return new Set(
+    [...counts]
+      .filter(
+        ([depth, count]) =>
+          count > 1 &&
+          !excluded.has(depth) &&
+          (visible[depth - 1] ?? []).every(path =>
+            entries.has(JSON.stringify(path)),
+          ),
+      )
+      .map(([depth]) => depth),
+  );
+}
+
 /** Append a Load more answer to the entry's rows, in order, and clear `more`. */
 export function appendMore(
   entry: ChildrenEntry,
