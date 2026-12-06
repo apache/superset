@@ -826,7 +826,7 @@ pyarrow==26.0.1
     #   apache-superset-core
     #   db-dtypes
     #   pandas-gbq
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via
     #   -c requirements/base-constraint.txt
     #   pyasn1-modules
