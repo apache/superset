@@ -17,6 +17,7 @@
 """Task DAO for Global Task Framework (GTF)"""
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, cast, Literal, TypedDict
 from uuid import UUID
@@ -723,6 +724,34 @@ class TaskDAO(BaseDAO[Task]):
         return [required_by_uuid for (required_by_uuid,) in rows]
 
     @classmethod
+    def _retry_once_on_deque_race(cls, read: Callable[[], Any]) -> Any:
+        """Run ``read``, retrying once on a transient SQLAlchemy event-dispatch race.
+
+        ``with_for_update()``/``populate_existing()`` refreshes dispatch through
+        class-level event listener collections backed by a plain ``deque``. A
+        concurrent ``event.listen``/``remove`` call on another thread (e.g. a
+        different request registering a mapper event) can mutate that deque
+        while this thread iterates it, raising
+        ``RuntimeError: deque mutated during iteration``. This mirrors the
+        retry used for the same race in
+        ``QueryObject._get_datasource_database_retrying``: the race is
+        inherent to SQLAlchemy's event dispatch under a threaded app server
+        and clears on its own, so retrying once avoids surfacing a transient
+        500 to chart-data requests.
+        """
+        try:
+            return read()
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "Retrying task row-locked read after a transient "
+                "event-dispatch race: %s",
+                ex,
+            )
+            return read()
+
+    @classmethod
     def _with_current_subscription_state(
         cls, task_uuid: UUID, properties: TaskProperties
     ) -> TaskProperties:
@@ -735,11 +764,13 @@ class TaskDAO(BaseDAO[Task]):
         """
         from superset.tasks.utils import preserve_subscription_state
 
-        current_raw = (
-            db.session.query(Task.properties)
-            .filter(Task.uuid == task_uuid)
-            .with_for_update()
-            .scalar()
+        current_raw = cls._retry_once_on_deque_race(
+            lambda: (
+                db.session.query(Task.properties)
+                .filter(Task.uuid == task_uuid)
+                .with_for_update()
+                .scalar()
+            )
         )
         if current_raw is None:
             return properties
@@ -766,12 +797,14 @@ class TaskDAO(BaseDAO[Task]):
 
         if object_session(task) is not None and task.id is not None:
             db.session.flush()
-            (
-                db.session.query(Task)
-                .filter(Task.id == task.id)
-                .with_for_update()
-                .populate_existing()
-                .one()
+            cls._retry_once_on_deque_race(
+                lambda: (
+                    db.session.query(Task)
+                    .filter(Task.id == task.id)
+                    .with_for_update()
+                    .populate_existing()
+                    .one()
+                )
             )
         task.update_properties(
             cast(
