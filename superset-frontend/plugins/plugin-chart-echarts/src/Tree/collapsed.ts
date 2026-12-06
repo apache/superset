@@ -112,8 +112,7 @@ export function withCollapsedFlags(
     return options;
   }
   const data = (first as { data?: unknown[] }).data ?? [];
-  const [root, ...restData] = data;
-  if (!isCollapsibleNode(root)) {
+  if (!data.some(isCollapsibleNode)) {
     return options;
   }
   return {
@@ -121,7 +120,9 @@ export function withCollapsedFlags(
     series: [
       {
         ...first,
-        data: [applyCollapsedFlags(root, collapsed), ...restData],
+        data: data.map(item =>
+          isCollapsibleNode(item) ? applyCollapsedFlags(item, collapsed) : item,
+        ),
       },
       ...rest,
     ],

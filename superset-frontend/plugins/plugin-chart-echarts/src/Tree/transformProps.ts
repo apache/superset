@@ -186,11 +186,52 @@ export default function transformProps(
     return tree;
   }
 
+  // Rows left after a filter that removed the configured root. Each row is its
+  // own node, so one id split by drill by stays visible instead of keeping
+  // only the first group.
+  function buildForest(): TreeNodeOption[] {
+    const indexesById = new Map<string, number[]>();
+    data.forEach((row, index) => {
+      const rowId = row[id];
+      if (rowId == null) {
+        return;
+      }
+      const key = rowId.toString();
+      const indexes = indexesById.get(key) ?? [];
+      indexes.push(index);
+      indexesById.set(key, indexes);
+    });
+
+    const childNodes: TreeNodeOption[][] = data.map(() => []);
+    const rootIndexes: number[] = [];
+    data.forEach((row, index) => {
+      const parentId = row[parent];
+      const parentIndexes =
+        parentId == null ? undefined : indexesById.get(parentId.toString());
+      const parents = parentIndexes?.filter(
+        parentIndex => parentIndex !== index,
+      );
+      if (!parents?.length) {
+        rootIndexes.push(index);
+        return;
+      }
+      parents.forEach(parentIndex => {
+        childNodes[parentIndex].push(toChildNode(row, childNodes[index]));
+      });
+    });
+    return rootIndexes.map(index =>
+      toChildNode(data[index], childNodes[index]),
+    );
+  }
+
   const applyCrossFilterStyle = (node: TreeNodeOption): TreeNodeOption => {
     const key = getTreeCrossFilterKey(
       name ? (node.nodeName ?? null) : node.nodeId,
     );
-    const dimmed = selectedKeys.length > 0 && !selectedKeys.includes(key);
+    const dimmed =
+      Boolean(emitCrossFilters) &&
+      selectedKeys.length > 0 &&
+      !selectedKeys.includes(key);
     return {
       ...node,
       ...(dimmed
@@ -202,11 +243,17 @@ export default function transformProps(
     };
   };
 
-  let finalTree: TreeNodeOption | undefined;
+  let trees: TreeNodeOption[] = [];
+  const rootIsPresent =
+    !!rootNodeId &&
+    data.some(node => node[id] != null && node[id]!.toString() === rootNodeId);
 
-  if (rootNodeId) {
-    finalTree = createTree(rootNodeId);
+  if (rootNodeId && rootIsPresent) {
+    trees = [createTree(rootNodeId)];
+  } else if (rootNodeId) {
+    trees = buildForest();
   } else {
+    let finalTree: TreeNodeOption | undefined;
     /*
       to select root node,
       1.find parent nodes with only 1 child.
@@ -236,9 +283,12 @@ export default function transformProps(
         }
       }
     });
+    if (finalTree) {
+      trees = [finalTree];
+    }
   }
 
-  const treeData = finalTree ? applyCrossFilterStyle(finalTree) : {};
+  const styledTrees = trees.map(applyCrossFilterStyle);
   // Disable animation during refresh to prevent expand/collapse layout animation
   const seriesAnimation = isRefreshing
     ? false
@@ -248,7 +298,7 @@ export default function transformProps(
     {
       type: 'tree',
       cursor: emitCrossFilters ? 'pointer' : 'default',
-      data: [treeData],
+      data: styledTrees.length ? styledTrees : [{}],
       label: {
         ...DEFAULT_TREE_SERIES_OPTION.label,
         position: nodeLabelPosition,

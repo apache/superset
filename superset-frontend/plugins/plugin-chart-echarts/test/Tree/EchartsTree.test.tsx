@@ -40,18 +40,19 @@ const { mock: mockedEchart } = jest.requireMock(
 
 const node = { nodeId: '2', nodeName: 'first_child' };
 
-function setup() {
+function setup(emitCrossFilters = true) {
   const setDataMask = jest.fn();
   const props = {
     echartOptions: {},
     height: 600,
     width: 800,
     refs: {},
-    emitCrossFilters: true,
+    emitCrossFilters,
     formData: {
       id: 'id_column',
       name: 'name_column',
       vizType: 'tree_chart',
+      initialTreeDepth: 2,
     } as unknown as EchartsTreeFormData,
     setDataMask,
   } as TreeTransformedProps;
@@ -90,4 +91,12 @@ test('a second click on the same handler clears the filter', () => {
       },
     }),
   );
+});
+
+test('a click does not filter when cross-filtering is off', () => {
+  const { eventHandlers, setDataMask } = setup(false);
+
+  eventHandlers.click({ data: node });
+
+  expect(setDataMask).not.toHaveBeenCalled();
 });

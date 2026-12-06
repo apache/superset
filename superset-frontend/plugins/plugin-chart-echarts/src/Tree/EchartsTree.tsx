@@ -54,7 +54,7 @@ export default function EchartsTree(props: TreeTransformedProps) {
     onContextMenu,
     coltypeMapping,
   } = props;
-  const { id: idColumn, name: nameColumn } = formData;
+  const { id: idColumn, name: nameColumn, initialTreeDepth } = formData;
   // Updated in the click handler so a second click does not wait for render.
   const selectedKeysRef = useRef<string[]>([]);
   useEffect(() => {
@@ -65,6 +65,11 @@ export default function EchartsTree(props: TreeTransformedProps) {
   const [collapsedFlags, setCollapsedFlags] = useState(
     () => new Map<string, boolean>(),
   );
+  // A new initial depth must win over flags captured from an earlier click.
+  // Filter updates do not change this value, so those flags stay.
+  useEffect(() => {
+    setCollapsedFlags(new Map());
+  }, [initialTreeDepth]);
   const echartRef = useRef<EchartsHandler | null>(null);
 
   const rememberCollapsed = useCallback(() => {
@@ -92,15 +97,18 @@ export default function EchartsTree(props: TreeTransformedProps) {
 
     return {
       click: (event: TreeEvent) => {
-        if (!emitCrossFilters || !isTreeNodeDatum(event.data)) {
+        if (!isTreeNodeDatum(event.data)) {
+          return;
+        }
+        // The tree view toggles expand before this handler runs.
+        rememberCollapsed();
+        if (!emitCrossFilters) {
           return;
         }
         const { dataMask } = crossFilterFor(event.data);
         selectedKeysRef.current = getSelectedCrossFilterKeys(
           dataMask.filterState?.selectedValues,
         );
-        // The tree view toggles expand before this handler runs.
-        rememberCollapsed();
         setDataMask(dataMask);
       },
       contextmenu: (event: TreeEvent) => {

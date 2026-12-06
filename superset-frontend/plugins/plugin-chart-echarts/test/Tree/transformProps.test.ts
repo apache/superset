@@ -505,4 +505,103 @@ describe('EchartsTree transformProps', () => {
     expect(series.data[0].itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
     expect(series.data[0].children[0].itemStyle).toBeUndefined();
   });
+
+  test('does not dim nodes when cross-filtering is off', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '1',
+            relation_column: null,
+            name_column: 'root',
+            count: 10,
+          },
+          {
+            id_column: '2',
+            relation_column: '1',
+            name_column: 'first_child',
+            count: 10,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+      emitCrossFilters: false,
+      filterState: { selectedValues: [getTreeCrossFilterKey('first_child')] },
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as {
+      data: { itemStyle?: { opacity?: number } }[];
+    }[];
+
+    expect(series.data[0].itemStyle).toBeUndefined();
+  });
+
+  test('uses the remaining node when the configured root was filtered out', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '7',
+            relation_column: '2',
+            name_column: 'San Francisco',
+            count: 8,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as {
+      data: { name?: string; nodeId?: string; children?: unknown[] }[];
+    }[];
+
+    expect(series.data).toHaveLength(1);
+    expect(series.data[0].name).toBe('San Francisco');
+    expect(series.data[0].nodeId).toBe('7');
+    expect(series.data[0].children).toEqual([]);
+  });
+
+  test('keeps every group when drill by splits one id', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '7',
+            relation_column: '2',
+            name_column: 'Sales',
+            count: 3,
+          },
+          {
+            id_column: '7',
+            relation_column: '2',
+            name_column: 'Support',
+            count: 5,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as { data: { name?: string }[] }[];
+
+    expect(series.data.map(node => node.name)).toEqual(['Sales', 'Support']);
+  });
 });
