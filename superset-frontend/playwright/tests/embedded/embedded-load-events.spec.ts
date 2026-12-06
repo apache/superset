@@ -31,6 +31,11 @@
  * A second dashboard holds only the chart that loads, for the 'ready' case.
  * Embedding the main dashboard with a guest token for the second one covers
  * the 'failed' case: the token grants no access, so the dashboard never loads.
+ * A third dashboard holds the chart that loads plus a native filter with a
+ * value that is not applied yet (no extraFormData), on a column the dataset
+ * does not have, so the filter's own query fails and the value is never
+ * applied. It covers filters that cannot apply their value: with the filter
+ * bar shown (the query fails) and hidden (the bar never mounts).
  */
 import { test, expect, Page } from '@playwright/test';
 import {
@@ -47,6 +52,10 @@ import {
 import { apiDeleteChart } from '../../helpers/api/chart';
 import { getDatasetByName } from '../../helpers/api/dataset';
 import { DashboardLoadState, EmbeddedPage } from '../../pages/EmbeddedPage';
+import {
+  buildFilterJsonMetadata,
+  buildSelectFilter,
+} from '../dashboard/dashboard-test-helpers';
 import {
   EmbedAppServer,
   SUPERSET_DOMAIN,
@@ -138,6 +147,9 @@ test.describe('Embedded dashboard load events', () => {
   // The dashboard with only the chart that loads
   let readyEmbedUuid: string;
   let readyDashboardId: number;
+  // The dashboard with the chart that loads and a filter that cannot apply
+  let filterEmbedUuid: string;
+  let filterDashboardId: number;
 
   test.beforeAll(async ({ browser }) => {
     skipUnlessSdkBundleBuilt();
@@ -199,9 +211,46 @@ test.describe('Embedded dashboard load events', () => {
       });
       readyDashboardId = (await readyDashResponse.json()).id;
 
+      // A filter whose value is set but not applied yet, as in a permalink
+      // captured before the filter bar applied it. Its column does not exist,
+      // so the filter's options query fails and the value is never applied.
+      const brokenFilter = {
+        ...buildSelectFilter({
+          datasetId: dataset.id,
+          column: 'column_that_does_not_exist',
+          chartsInScope: [goodChartId],
+          name: 'Broken filter',
+        }),
+        defaultDataMask: {
+          filterState: { value: ['CA'] },
+          extraFormData: {},
+        },
+      };
+      const filterDashResponse = await apiPostDashboard(setupPage, {
+        dashboard_title: `load_events_filter_${RUN_ID}`,
+        published: true,
+        position_json: JSON.stringify(
+          buildSingleRowDashboardLayout([
+            {
+              id: goodChartId,
+              sliceName: GOOD_CHART_NAME,
+              width: 6,
+              height: 50,
+            },
+          ]),
+        ),
+        json_metadata: JSON.stringify(
+          buildFilterJsonMetadata({
+            chartsInScope: [goodChartId],
+            nativeFilters: [brokenFilter],
+          }),
+        ),
+      });
+      filterDashboardId = (await filterDashResponse.json()).id;
+
       // Charts only load on a dashboard they belong to
       await apiPut(setupPage, `api/v1/chart/${goodChartId}`, {
-        dashboards: [dashboardId, readyDashboardId],
+        dashboards: [dashboardId, readyDashboardId, filterDashboardId],
       });
       await apiPut(setupPage, `api/v1/chart/${brokenChartId}`, {
         dashboards: [dashboardId],
@@ -214,6 +263,11 @@ test.describe('Embedded dashboard load events', () => {
         readyDashboardId,
       );
       readyEmbedUuid = readyEmbedded.uuid;
+      const filterEmbedded = await apiEnableEmbedding(
+        setupPage,
+        filterDashboardId,
+      );
+      filterEmbedUuid = filterEmbedded.uuid;
       accessToken = await getAccessToken(setupPage);
     } finally {
       await context.close();
@@ -224,7 +278,7 @@ test.describe('Embedded dashboard load events', () => {
     const context = await createAdminContext(browser);
     try {
       const cleanupPage = await context.newPage();
-      for (const id of [dashboardId, readyDashboardId]) {
+      for (const id of [dashboardId, readyDashboardId, filterDashboardId]) {
         if (id !== undefined) {
           await apiDeleteDashboard(cleanupPage, id, {
             failOnStatusCode: false,
@@ -399,6 +453,60 @@ test.describe('Embedded dashboard load events', () => {
     // Asking directly gives the same answer as the last event
     expect(await embeddedPage.getDashboardLoadState()).toEqual(last);
   });
+
+  for (const { name, hideFilters } of [
+    { name: 'its query fails', hideFilters: false },
+    { name: 'the filter bar is hidden', hideFilters: true },
+  ]) {
+    test(`host receives ready when a filter cannot apply its value because ${name}`, async ({
+      page,
+    }) => {
+      const embeddedPage = new EmbeddedPage(page);
+      await embeddedPage.exposeTokenFetcher(async () =>
+        getGuestToken(page, filterDashboardId, { accessToken }),
+      );
+      await embeddedPage.goto({
+        appUrl: appServer.url,
+        uuid: filterEmbedUuid,
+        supersetDomain: SUPERSET_DOMAIN,
+        emitLoadEvents: true,
+        hideFilters,
+      });
+      await embeddedPage.waitForIframe();
+
+      // Without the fix the status stays loading forever, since the
+      // filter's value is never applied.
+      await expect
+        .poll(
+          async () => {
+            const events = await embeddedPage.getLoadEvents();
+            return events[events.length - 1]?.status;
+          },
+          { timeout: EMBEDDED.DASHBOARD_RENDER },
+        )
+        .toBe('ready');
+
+      const events = await embeddedPage.getLoadEvents();
+      const last: DashboardLoadState = events[events.length - 1];
+      expect(last).toEqual({
+        status: 'ready',
+        totalCharts: 1,
+        loadedCharts: 1,
+        failedCharts: 0,
+      });
+      // The SDK passes on status changes only
+      events.slice(1).forEach((event, index) => {
+        expect(event.status).not.toBe(events[index].status);
+      });
+      if (!hideFilters) {
+        // The filter bar shows the filter's error in place of the control
+        await expect(
+          embeddedPage.iframe.getByText('Cannot load filter'),
+        ).toBeVisible();
+      }
+      expect(await embeddedPage.getDashboardLoadState()).toEqual(last);
+    });
+  }
 
   test('nothing is sent when emitLoadEvents is off', async ({ page }) => {
     const embeddedPage = new EmbeddedPage(page);

@@ -73,6 +73,10 @@ import {
 } from '../../utils';
 import { useFilterDependencies, useTransitiveParentIds } from './state';
 import { useFilterOutlined } from '../useFilterOutlined';
+import {
+  clearNativeFilterLoadError,
+  markNativeFilterLoadError,
+} from 'src/dashboard/util/nativeFilterLoadErrors';
 
 const HEIGHT = 32;
 
@@ -297,6 +301,16 @@ const FilterValue: FC<FilterValueProps> = ({
       setInViewFirstTime(true);
     }
   }, [inView, inViewFirstTime, setInViewFirstTime, isRequiredFirst]);
+
+  // A filter whose query failed shows an error instead of its control, so
+  // its value is never applied. Record that while the error is shown, so the
+  // embedded load tracker does not wait on this filter forever.
+  const filterId = filter.id;
+  useEffect(() => {
+    if (!error) return undefined;
+    markNativeFilterLoadError(filterId);
+    return () => clearNativeFilterLoadError(filterId);
+  }, [error, filterId]);
 
   useEffect(() => {
     if (!inViewFirstTime) {

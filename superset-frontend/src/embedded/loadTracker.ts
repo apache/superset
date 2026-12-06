@@ -62,6 +62,14 @@ export type LoadTrackerInput = Pick<
 > & {
   /** Set when the dashboard itself failed to load; that is not in the store. */
   dashboardLoadFailed?: boolean;
+  /**
+   * Set when the filter bar is turned off (`show_filters=false`, e.g. the
+   * SDK's `filters: { visible: false }`). The filter bar is what applies a
+   * filter's value, so without it no value will ever be applied.
+   */
+  filterBarHidden?: boolean;
+  /** Ids of native filters whose own query failed, so they cannot apply a value. */
+  failedNativeFilterIds?: ReadonlySet<string>;
 };
 
 /** What the tracker remembers between store updates. */
@@ -168,11 +176,26 @@ function hasFilterValue(value: unknown): boolean {
  * not been turned into a query filter yet. The filter bar applies it once the
  * filter has loaded, which makes the charts query again, so the charts'
  * first results would be unfiltered.
+ *
+ * A filter that can never apply its value counts as settled, so it does not
+ * hold the dashboard at 'loading' forever: every filter when the filter bar
+ * is turned off, and a filter whose own query failed (the filter bar shows
+ * its error instead of the control).
  */
 function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
+  if (state.filterBarHidden) return false;
   return Object.values(state.nativeFilters?.filters ?? {}).some(filter => {
     if (filter?.type !== NativeFilterType.NativeFilter) return false;
+    if (state.failedNativeFilterIds?.has(filter.id)) return false;
     const mask = state.dataMask?.[filter.id];
+    // defaultToFirstItem has no value until its options query picks one
+    // (null if there are no options).
+    if (
+      filter.controlValues?.defaultToFirstItem &&
+      mask?.filterState?.value === undefined
+    ) {
+      return true;
+    }
     return (
       hasFilterValue(mask?.filterState?.value) &&
       Object.keys(mask?.extraFormData ?? {}).length === 0

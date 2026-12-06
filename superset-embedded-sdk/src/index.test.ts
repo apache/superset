@@ -769,6 +769,58 @@ describe("embedDashboard", () => {
     dashboard.unmount();
   });
 
+  test("observeDashboardLoad drops a replay that repeats a live event", async () => {
+    // the replay reply is held back until the live event has arrived
+    let resolveReplay!: (state: typeof readyState) => void;
+    vi.mocked(mockSwitchboard.get).mockReturnValue(
+      new Promise((resolve) => {
+        resolveReplay = resolve;
+      }),
+    );
+    const observer = vi.fn();
+    const dashboard = await embedDashboard({
+      id: "test-id",
+      supersetDomain: "https://superset.example.com",
+      mountPoint,
+      fetchGuestToken: vi.fn().mockResolvedValue(fakeToken()),
+      dashboardUiConfig: { emitLoadEvents: true },
+    });
+    dashboard.observeDashboardLoad(observer);
+
+    definedMethod(mockSwitchboard, "observeDashboardLoad")(readyState);
+    resolveReplay(readyState);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(observer).toHaveBeenCalledTimes(1);
+    expect(observer).toHaveBeenCalledWith(readyState);
+    dashboard.unmount();
+  });
+
+  test("observeDashboardLoad passes on status changes only", async () => {
+    const observer = vi.fn();
+    const loadingState = {
+      status: "loading",
+      totalCharts: 3,
+      loadedCharts: 1,
+      failedCharts: 0,
+    } as const;
+    const dashboard = await embedDashboard({
+      id: "test-id",
+      supersetDomain: "https://superset.example.com",
+      mountPoint,
+      fetchGuestToken: vi.fn().mockResolvedValue(fakeToken()),
+    });
+    dashboard.observeDashboardLoad(observer);
+
+    const send = definedMethod(mockSwitchboard, "observeDashboardLoad");
+    send(loadingState);
+    send({ ...loadingState, loadedCharts: 2 });
+    send(readyState);
+
+    expect(observer.mock.calls).toEqual([[loadingState], [readyState]]);
+    dashboard.unmount();
+  });
+
   test("observeChartFailure hands the host each failed chart", async () => {
     const observer = vi.fn();
     const failure = {
