@@ -38,8 +38,10 @@ from superset.commands.chart.importers.v1.utils import (
 from superset.commands.dashboard.exceptions import DashboardImportError
 from superset.commands.dashboard.importers.v1.utils import (
     find_chart_uuids,
+    find_component_theme_uuids,
     find_native_filter_datasets,
     import_dashboard,
+    update_component_theme_refs,
     update_id_refs,
 )
 from superset.commands.database.importers.v1.utils import import_database
@@ -142,6 +144,8 @@ class ImportDashboardsCommand(ImportModelsCommand):
                 # discover theme associated with dashboard
                 if config.get("theme_uuid"):
                     theme_uuids.add(config["theme_uuid"])
+                # discover themes assigned to individual layout components
+                theme_uuids.update(find_component_theme_uuids(config["position"]))
 
         # discover charts used as annotation sources by those charts, which can
         # be in the bundle without being in any dashboard layout
@@ -327,6 +331,7 @@ class ImportDashboardsCommand(ImportModelsCommand):
                     config.get("metadata") or {}, semantic_info
                 )
                 config = update_id_refs(config, chart_ids, dataset_info)
+                update_component_theme_refs(config.get("position") or {}, theme_ids)
                 # Handle theme UUID to ID mapping
                 if "theme_uuid" in config and config["theme_uuid"] in theme_ids:
                     config["theme_id"] = theme_ids[config["theme_uuid"]]
