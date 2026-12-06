@@ -5167,6 +5167,45 @@ describe('natural sort of a category x-axis (#35853)', () => {
     ]);
   });
 
+  function sortedDims(dims: string[]): string[] {
+    const chartProps = categoryChartProps(
+      dims.map((dim, i) => ({ dim, metric: i })),
+    );
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    return (series[0].data as [string, number][]).map(row => row[0]);
+  }
+
+  test('sorts decimal dimension values numerically (numeric mode)', () => {
+    // A lexicographic fallback would give ['1.5', '10.25', '2'].
+    expect(sortedDims(['10.25', '2', '1.5'])).toEqual(['1.5', '2', '10.25']);
+  });
+
+  test('sorts negative integer dimension values numerically', () => {
+    // A lexicographic fallback would give ['-1', '-10', '-2'].
+    expect(sortedDims(['-1', '-2', '-10'])).toEqual(['-10', '-2', '-1']);
+  });
+
+  test('sorts negative decimal dimension values numerically (numeric mode)', () => {
+    expect(sortedDims(['2', '-1.5', '-3'])).toEqual(['-3', '-1.5', '2']);
+  });
+
+  test('sorts a column mixing signs, integers and decimals numerically', () => {
+    expect(sortedDims(['10', '-2.5', '0.75', '-10', '3'])).toEqual([
+      '-10',
+      '-2.5',
+      '0.75',
+      '3',
+      '10',
+    ]);
+  });
+
+  test('falls back to lexicographic order when a decimal column has a non-numeric value', () => {
+    // 'n/a' rules out numeric mode for the whole column, so '10.5' sorts
+    // before '2' as a string rather than after it as a number.
+    expect(sortedDims(['2', 'n/a', '10.5'])).toEqual(['10.5', '2', 'n/a']);
+  });
+
   test('does not reorder a temporal x-axis', () => {
     const ts1 = 1745784000000;
     const ts2 = 1745870400000;
