@@ -965,16 +965,12 @@ export function exploreJSON(
     }
 
     // Both requests of a multi-dataset chart share one signal that follows the
-    // chart's controller and is also aborted when either request fails, so a
-    // failed run does not leave its sibling (or the sibling's async tasks)
-    // running for a result that will be discarded.
-    //
-    // When one side fails, aborting the sibling produces an AbortError. That
-    // abort must not race the real failure into the chart (or the webpack
-    // error overlay): store the first non-abort error before aborting, and
-    // swallow the sibling's AbortError by returning a pending promise so
-    // Promise.all settles only with the real failure. A user Stop still
-    // surfaces as AbortError because neither side has stored a failure.
+    // chart's controller (Stop / superseded run). Do not abort the sibling when
+    // one side fails: `pairController.abort()` produces AbortError ("signal is
+    // aborted without reason"), which the webpack error overlay surfaces even
+    // when Promise.all prefers the real backend error. Promise.all already
+    // rejects on the first failure, so the in-flight sibling result is ignored.
+    // A user Stop still aborts both via the main controller listener below.
     const pairController = new AbortController();
     const abortPair = () => pairController.abort();
     const pairRequestParams: RequestParams = {
@@ -989,20 +985,16 @@ export function exploreJSON(
         (error as { statusText?: string }).statusText === 'abort');
     const handlePairRequestError = (error: unknown): Promise<QueryData[]> => {
       if (isPairAbortError(error)) {
+        // Stop / superseded run. If a side already failed, keep that error
+        // instead of letting the abort replace it in the chart catch.
         if (pairFailure !== undefined) {
-          // Sibling was cancelled because the other request failed. Park this
-          // branch so the AbortError cannot win the Promise.all race or show
-          // up as an unhandled rejection in the error overlay.
-          return new Promise<QueryData[]>(() => {});
+          return Promise.reject(pairFailure);
         }
         return Promise.reject(error);
       }
-      // Record the failure before aborting so a synchronous abort listener on
-      // the sibling (async-task wait) already sees pairFailure and parks.
       if (pairFailure === undefined) {
         pairFailure = error;
       }
-      abortPair();
       return Promise.reject(error);
     };
     if (multiDatasetRequests) {

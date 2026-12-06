@@ -1232,7 +1232,7 @@ const stubMultiDatasetRequests = (): void => {
 const dispatchedTypes = (dispatchMock: jest.Mock): string[] =>
   dispatchMock.mock.calls.map(([action]) => action?.type);
 
-test('exploreJSON aborts the sibling request and reports the error when one dataset request fails', async () => {
+test('exploreJSON reports the real error when one dataset request fails without aborting the sibling', async () => {
   jest.restoreAllMocks();
   await runChartActionTest(
     async () => {
@@ -1242,7 +1242,8 @@ test('exploreJSON aborts the sibling request and reports the error when one data
         `glob:*${MOCK_URL}*`,
         ({ options }) => {
           const { target } = JSON.parse(String(options.body));
-          // B never answers on its own: only an abort can end it.
+          // B stays pending: a failure must not abort the sibling (AbortError
+          // overlay). Promise.all still settles on A's rejection.
           return target === 'A'
             ? {
                 status: 500,
@@ -1260,8 +1261,8 @@ test('exploreJSON aborts the sibling request and reports the error when one data
         .calls()
         .filter(request => request.url.includes(MOCK_URL));
       expect(requests).toHaveLength(2);
-      expect(requests[0].options.signal?.aborted).toBe(true);
-      expect(requests[1].options.signal?.aborted).toBe(true);
+      expect(requests[0].options.signal?.aborted).toBe(false);
+      expect(requests[1].options.signal?.aborted).toBe(false);
       const types = dispatchedTypes(dispatchMock);
       expect(types).toContain(actions.CHART_UPDATE_FAILED);
       expect(types).not.toContain(actions.CHART_UPDATE_SUCCEEDED);
@@ -1374,7 +1375,7 @@ test('exploreJSON runs both dataset requests through the async task flow and com
   );
 });
 
-test('exploreJSON aborts the other async task chain when one fails', async () => {
+test('exploreJSON reports an async task failure without aborting the sibling wait', async () => {
   jest.restoreAllMocks();
   await runChartActionTest(
     async () => {
@@ -1396,22 +1397,17 @@ test('exploreJSON aborts the other async task chain when one fails', async () =>
         (job: unknown, _refetch: unknown, signal?: AbortSignal) => {
           waitSignal = signal;
           const { task_ids: taskIds } = job as asyncEvent.AsyncJob;
+          // B never settles; a failure must not abort it (AbortError overlay).
           return taskIds[0] === 'task-A'
             ? Promise.reject({ error: 'Task A failed', errors: [] })
-            : new Promise<never>((_resolve, reject) => {
-                signal?.addEventListener('abort', () =>
-                  reject(
-                    Object.assign(new Error('aborted'), { name: 'AbortError' }),
-                  ),
-                );
-              });
+            : new Promise<never>(() => {});
         },
       );
       const dispatchMock = jest.fn();
 
       await runMultiDatasetExploreJSON(dispatchMock);
 
-      expect(waitSignal?.aborted).toBe(true);
+      expect(waitSignal?.aborted).toBe(false);
       const failure = dispatchMock.mock.calls
         .map(([action]) => action)
         .find(action => action?.type === actions.CHART_UPDATE_FAILED);
@@ -1488,7 +1484,7 @@ test('exploreJSON reports a Query B AVG-on-string 400 instead of an AbortError o
         ({ options }) => {
           const { target } = JSON.parse(String(options.body));
           // Dataset B returns the real backend shape for AVG on a string
-          // column. Dataset A stays pending until the sibling abort ends it.
+          // column. Dataset A stays pending; the failure must not abort it.
           return target === 'B'
             ? {
                 status: 400,
