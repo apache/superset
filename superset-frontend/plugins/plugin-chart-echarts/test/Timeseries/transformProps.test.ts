@@ -61,6 +61,7 @@ import {
   LabelPositionEnum,
 } from '../../src/types';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
+import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/EchartsTimeseries';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
 import { BASE_TIMESTAMP, createTestData } from './helpers';
 
@@ -182,7 +183,11 @@ type CustomLegendResult = {
       name: string;
       selected: boolean;
     }[];
-    orientation: LegendOrientation.Top | LegendOrientation.Bottom;
+    orientation:
+      | LegendOrientation.Top
+      | LegendOrientation.Bottom
+      | LegendOrientation.Left
+      | LegendOrientation.Right;
     showSelectors: boolean;
   };
 };
@@ -1504,7 +1509,12 @@ test('hides legend selector buttons when showSelectorLegend is false', () => {
   ).toBe(false);
 });
 
-test.each([LegendOrientation.Top, LegendOrientation.Bottom])(
+test.each([
+  LegendOrientation.Top,
+  LegendOrientation.Bottom,
+  LegendOrientation.Left,
+  LegendOrientation.Right,
+])(
   'uses the custom HTML legend for a %s-oriented Plain legend',
   legendOrientation => {
     const transformed = transformProps(
@@ -1525,11 +1535,7 @@ test.each([LegendOrientation.Top, LegendOrientation.Bottom])(
   },
 );
 
-test.each([
-  [LegendType.Scroll, LegendOrientation.Top],
-  [LegendType.Plain, LegendOrientation.Left],
-  [LegendType.Plain, LegendOrientation.Right],
-] as const)(
+test.each([[LegendType.Scroll, LegendOrientation.Top]] as const)(
   'keeps %s/%s legends on the native ECharts path',
   (legendType, legendOrientation) => {
     const transformed = transformProps(
@@ -1547,6 +1553,55 @@ test.each([
     expect((transformed.echartOptions.legend as { show?: boolean }).show).toBe(
       true,
     );
+  },
+);
+
+test('builds interactive items for a Right-oriented custom legend', () => {
+  const transformed = transformProps(
+    createTestChartProps({
+      width: 800,
+      height: 400,
+      formData: {
+        ...formData,
+        legendOrientation: LegendOrientation.Right,
+        legendType: LegendType.Plain,
+        showLegend: true,
+      },
+    }),
+  );
+
+  expect(getCustomLegend(transformed)).toEqual({
+    grid: expect.any(Object),
+    items: [
+      {
+        color: expect.any(String),
+        icon: expect.any(Object),
+        interactive: true,
+        name: 'San Francisco',
+        selected: true,
+      },
+      {
+        color: expect.any(String),
+        icon: expect.any(Object),
+        interactive: true,
+        name: 'New York',
+        selected: true,
+      },
+    ],
+    orientation: LegendOrientation.Right,
+    showSelectors: true,
+  });
+});
+
+test.each([
+  [0, 0],
+  [100, 40],
+  [500, 200],
+  [800, 320],
+] as const)(
+  'getTimeseriesLegendMaxWidth caps legend at 40%% of %ipx chart width',
+  (chartWidth, expectedMaxWidth) => {
+    expect(getTimeseriesLegendMaxWidth(chartWidth)).toBe(expectedMaxWidth);
   },
 );
 
@@ -4579,6 +4634,118 @@ test('tooltip does not apply a metric currency format to a grouped Percentage ti
   expect(result).not.toContain('$ 0.25');
 });
 
+test('tooltip does not apply a metric currency format to a Percentage comparison labeled `<metric>, <offset>`', () => {
+  // A hidden sort-only metric makes renameOperator keep the metric prefix on the
+  // comparison column, so the label_map entry leads with `<metric>, <offset>`.
+  const chartProps = createTestChartProps({
+    formData: {
+      metric: 'revenue',
+      metrics: ['revenue'],
+      groupby: ['region'],
+      richTooltip: true,
+      time_compare: ['1 year ago'],
+      timeCompare: ['1 year ago'],
+      comparison_type: ComparisonType.Percentage,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            'revenue, East': 100,
+            'revenue, 1 year ago, East': 0.25,
+            __timestamp: BASE_TIMESTAMP,
+          },
+        ],
+        {
+          label_map: {
+            'revenue, East': ['revenue', 'East'],
+            'revenue, 1 year ago, East': ['revenue, 1 year ago', 'East'],
+          },
+        },
+      ),
+    ],
+    datasource: {
+      verboseMap: {},
+      columnFormats: {},
+      currencyFormats: {
+        revenue: { symbol: 'USD', symbolPosition: 'prefix' },
+      },
+    },
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+
+  const result = tooltip.formatter([
+    {
+      seriesId: 'revenue, 1 year ago, East',
+      seriesName: 'revenue, 1 year ago, East',
+      value: [BASE_TIMESTAMP, 0.25],
+    },
+  ]);
+
+  expect(result).toContain('25.00%');
+  expect(result).not.toContain('$ 0.25');
+});
+
+test('tooltip does not apply a metric currency format to an ungrouped Percentage comparison with a sort-only metric', () => {
+  // Without dimensions the flat `revenue, 1 year ago` label is split into a
+  // two-part label_map tuple, so only the whole label marks it as derived.
+  const chartProps = createTestChartProps({
+    formData: {
+      metric: 'revenue',
+      metrics: ['revenue'],
+      groupby: [],
+      richTooltip: true,
+      timeseries_limit_metric: 'sales',
+      x_axis_sort: 'sales',
+      time_compare: ['1 year ago'],
+      timeCompare: ['1 year ago'],
+      comparison_type: ComparisonType.Percentage,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            revenue: 100,
+            'revenue, 1 year ago': 0.25,
+            sales: 3,
+            __timestamp: BASE_TIMESTAMP,
+          },
+        ],
+        {
+          label_map: {
+            revenue: ['revenue'],
+            'revenue, 1 year ago': ['revenue', '1 year ago'],
+            sales: ['sales'],
+          },
+        },
+      ),
+    ],
+    datasource: {
+      verboseMap: {},
+      columnFormats: {},
+      currencyFormats: {
+        revenue: { symbol: 'USD', symbolPosition: 'prefix' },
+      },
+    },
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+
+  const result = tooltip.formatter([
+    {
+      seriesId: 'revenue, 1 year ago',
+      seriesName: 'revenue, 1 year ago',
+      value: [BASE_TIMESTAMP, 0.25],
+    },
+  ]);
+
+  expect(result).toContain('25.00%');
+  expect(result).not.toContain('$ 0.25');
+});
+
 test('tooltip does not apply a metric currency format to a Ratio time comparison', () => {
   // A Ratio comparison is `source / compare`, a plain multiplier, so the derived row is
   // no more in the metric's currency than a Percentage one is — but it is not a
@@ -5054,6 +5221,46 @@ test.each([
 });
 
 test.each([
+  [false, { minInterval: 60000, maxInterval: undefined }],
+  [true, { minInterval: 0, maxInterval: 60000 }],
+])(
+  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
+  (forceMaxInterval, expected) => {
+    const queriesData: ChartDataResponseResult[] = [
+      createTestQueryData(
+        createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
+          intervalMs: 60000,
+        }),
+        {
+          colnames: ['Series A', '__timestamp'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Temporal],
+        },
+      ),
+    ];
+
+    const chartProps = createTestChartProps({
+      formData: {
+        ...baseFormDataHorizontalBar,
+        orientation: OrientationType.Vertical,
+        timeGrainSqla: TimeGranularity.MINUTE,
+        forceMaxInterval,
+      },
+      queriesData,
+    });
+
+    const { echartOptions } = transformProps(chartProps);
+    const xAxis = echartOptions.xAxis as {
+      type?: string;
+      minInterval?: number;
+      maxInterval?: number;
+    };
+    expect(xAxis.type).toBe('time');
+    expect(xAxis.minInterval).toBe(expected.minInterval);
+    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+  },
+);
+
+test.each([
   ['a numeric string', '86400000', 86400000],
   ['a decimal value', 0.5, 0.5],
 ])('accepts %s as a minimum interval', (_label, value, expected) => {
@@ -5216,3 +5423,71 @@ test.each([0, 30])(
     ]);
   },
 );
+
+describe('stack total labels with forecast confidence bands', () => {
+  const rows = [
+    {
+      __timestamp: BASE_TIMESTAMP,
+      a: 1,
+      a__yhat: null,
+      a__yhat_lower: 0.5,
+      a__yhat_upper: 1.5,
+      b: 2,
+    },
+    {
+      __timestamp: BASE_TIMESTAMP + 300000000,
+      a: 3,
+      a__yhat: null,
+      a__yhat_lower: 2.5,
+      a__yhat_upper: 3.5,
+      b: 4,
+    },
+  ];
+
+  const totalLabels = (formData: Partial<EchartsTimeseriesFormData>) => {
+    const chartProps = createTestChartProps({
+      formData: {
+        x_axis: '__timestamp',
+        metrics: ['a', 'b'],
+        groupby: [],
+        stack: StackControlsValue.Stack,
+        showValue: true,
+        onlyTotal: true,
+        ...formData,
+      } as Partial<EchartsTimeseriesFormData>,
+      queriesData: [createTestQueryData(rows)],
+    });
+    const series = transformProps(chartProps).echartOptions.series as {
+      id?: string;
+      label?: { formatter?: (params: unknown) => string };
+      data: unknown[];
+    }[];
+    // ECharts passes each series' position in the rendered series array.
+    return rows.map((_, dataIndex) =>
+      series
+        .map((entry, seriesIndex) => ({
+          id: entry.id,
+          label: entry.label?.formatter?.({
+            value: entry.data[dataIndex],
+            dataIndex,
+            seriesIndex,
+          }),
+        }))
+        .filter(({ label }) => label !== '' && label !== undefined),
+    );
+  };
+
+  test('puts the stack total on the topmost series, not on one shifted by the dropped bands', () => {
+    expect(totalLabels({})).toEqual([
+      [{ id: 'a', label: '3' }],
+      [{ id: 'a', label: '7' }],
+    ]);
+  });
+
+  test('keeps the total when the stacked chart is also an area', () => {
+    expect(totalLabels({ area: true })).toEqual([
+      [{ id: 'a', label: '3' }],
+      [{ id: 'a', label: '7' }],
+    ]);
+  });
+});

@@ -23,18 +23,31 @@ import type { CallbackDataParams } from 'echarts/types/src/util/types';
 import { isEmpty } from 'lodash-es';
 import {
   CategoricalColorNamespace,
+  DataRecordValue,
   NumberFormats,
   getColumnLabel,
   getValueFormatter,
   tooltipHtml,
   tooltipMarker,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import { HistogramChartProps, HistogramTransformedProps } from './types';
 import { LegendOrientation, LegendType, Refs } from '../types';
 import { defaultGrid, defaultYAxis } from '../defaults';
-import { getLegendProps, getLegendScrollDataIndex } from '../utils/series';
+import { OpacityEnum } from '../constants';
+import {
+  getColtypesMapping,
+  getLegendProps,
+  getLegendScrollDataIndex,
+} from '../utils/series';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPercentFormatter } from '../utils/formatters';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import {
+  HistogramBin,
+  getHistogramCrossFilterKey,
+  parseBinKey,
+} from './crossFilter';
 
 export default function transformProps(
   chartProps: HistogramChartProps,
@@ -43,6 +56,8 @@ export default function transformProps(
   let focusedSeries: number | undefined;
   const {
     datasource: { currencyFormats = {}, columnFormats = {} },
+    emitCrossFilters,
+    filterState,
     formData,
     height,
     hooks,
@@ -52,7 +67,12 @@ export default function transformProps(
     theme,
     width,
   } = chartProps;
-  const { onLegendStateChanged, onLegendScroll } = hooks;
+  const {
+    onContextMenu,
+    onLegendScroll,
+    onLegendStateChanged,
+    setDataMask = () => {},
+  } = hooks;
   const {
     colorScheme,
     column,
@@ -67,7 +87,10 @@ export default function transformProps(
     yAxisTitle,
     yAxisFormat,
   } = formData;
-  const { data } = queriesData[0];
+  const queryData = queriesData[0] ?? { data: [] };
+  const data = queryData.data ?? [];
+  const coltypeMapping = getColtypesMapping(queryData);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
 
   const formatter = (format: string) =>
@@ -83,23 +106,60 @@ export default function transformProps(
 
   const percentFormatter = getPercentFormatter(NumberFormats.PERCENT_2_POINT);
   const groupbySet = new Set(groupby.map(getColumnLabel));
-  const xAxisData: string[] = Object.keys(data[0])
-    .filter(key => !groupbySet.has(key))
-    .map(key => {
-      const array = key.split(' - ').map(value => parseFloat(value));
-      return `${xAxisFormatter(array[0])} - ${xAxisFormatter(array[1])}`;
-    });
-  const barSeries: BarSeriesOption[] = data.map(datum => {
+  const firstRow = data[0];
+  const binKeys = firstRow
+    ? Object.keys(firstRow).filter(
+        key => !groupbySet.has(key) && parseBinKey(key) !== undefined,
+      )
+    : [];
+  const bins: HistogramBin[] = binKeys.map((key, index) => {
+    const edges = parseBinKey(key);
+    const start = edges?.start ?? Number.NaN;
+    const end = edges?.end ?? Number.NaN;
+    const startLabel = xAxisFormatter(start);
+    const endLabel = xAxisFormatter(end);
+    return {
+      start,
+      end,
+      isLast: index === binKeys.length - 1,
+      label: `${startLabel} - ${endLabel}`,
+      endLabel,
+    };
+  });
+  const xAxisData = bins.map(bin => bin.label);
+  const seriesGroupby: DataRecordValue[][] = [];
+  const rows = data.map(datum => ({
+    datum,
+    groupbyValues: groupby.map(
+      key => datum[getColumnLabel(key)] as DataRecordValue,
+    ),
+  }));
+  // Bin edges come from the current result. A key from older edges matches
+  // no bar, so dimming every bar would hide that the selection is stale.
+  const hasMatchingSelection =
+    selectedKeys.length > 0 &&
+    rows.some(({ groupbyValues }) =>
+      bins.some(bin =>
+        selectedKeys.includes(getHistogramCrossFilterKey(bin, groupbyValues)),
+      ),
+    );
+  const barSeries: BarSeriesOption[] = rows.map(({ datum, groupbyValues }) => {
+    seriesGroupby.push(groupbyValues);
     const seriesName =
-      groupby.length > 0
-        ? groupby.map(key => datum[getColumnLabel(key)]).join(', ')
-        : getColumnLabel(column);
-    const seriesData = Object.keys(datum)
-      .filter(key => groupbySet.has(key) === false)
-      .map(key => datum[key] as number);
+      groupby.length > 0 ? groupbyValues.join(', ') : getColumnLabel(column);
+    const seriesData = bins.map((bin, index) => {
+      const filterKey = getHistogramCrossFilterKey(bin, groupbyValues);
+      const isDimmed =
+        hasMatchingSelection && !selectedKeys.includes(filterKey);
+      const value = datum[binKeys[index]] as number;
+      return isDimmed
+        ? { value, itemStyle: { opacity: OpacityEnum.SemiTransparent } }
+        : { value };
+    });
     return {
       name: seriesName,
       type: 'bar',
+      cursor: emitCrossFilters ? 'pointer' : 'default',
       data: seriesData,
       itemStyle: {
         color: colorFn(seriesName, sliceId),
@@ -143,7 +203,7 @@ export default function transformProps(
           ),
         );
       }
-      const totalRow = ['Total', yAxisFormatter.format(total)];
+      const totalRow = [t('Total'), yAxisFormatter.format(total)];
       if (!normalize) {
         totalRow.push(percentFormatter.format(1));
       }
@@ -216,5 +276,12 @@ export default function transformProps(
     onFocusedSeries,
     onLegendStateChanged,
     onLegendScroll,
+    onContextMenu,
+    setDataMask,
+    emitCrossFilters,
+    filterState,
+    coltypeMapping,
+    bins,
+    seriesGroupby,
   };
 }
