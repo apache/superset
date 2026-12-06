@@ -69,6 +69,7 @@ under the License.
         if (params.get('hideTab') === 'true') uiConfig.hideTab = true;
         if (params.get('hideChartControls') === 'true') uiConfig.hideChartControls = true;
         if (params.get('emitLoadEvents') === 'true') uiConfig.emitLoadEvents = true;
+        if (params.get('hideFilters') === 'true') uiConfig.filters = { visible: false };
 
         // Load events the SDK delivers, read by Playwright assertions
         window.__loadEvents = [];

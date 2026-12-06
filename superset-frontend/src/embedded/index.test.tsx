@@ -151,6 +151,10 @@ jest.mock('./api', () => ({
   getLoadTrackerInput: () => ({
     ...mockStoreState.current,
     dashboardLoadFailed: mockLoadFailed.current,
+    // The real module, from the same registry as the page under test.
+    failedNativeFilterIds: jest
+      .requireActual('src/dashboard/util/nativeFilterLoadErrors')
+      .getNativeFilterLoadErrors(),
   }),
   markDashboardLoadFailed: () => {
     if (mockLoadFailed.current) return;
@@ -603,6 +607,46 @@ test.each([
   notifyStore();
 
   expect(advanceTracker).toHaveBeenCalledTimes(1);
+});
+
+test('sends ready once a pending filter fails to load its query', async () => {
+  mockUiConfig.emitLoadEvents = true;
+  // Chart 1 loaded, but a default filter value has not been applied yet.
+  mockStoreState.current = {
+    ...failedDashboardState,
+    charts: { 1: { id: 1, chartStatus: 'success' } },
+    nativeFilters: {
+      filters: {
+        'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', type: 'NATIVE_FILTER' },
+      },
+    },
+    dataMask: {
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: ['CA'] },
+        extraFormData: {},
+      },
+    },
+  };
+  await renderEmbeddedPage();
+  expect(mockEmit).toHaveBeenLastCalledWith(
+    'observeDashboardLoad',
+    expect.objectContaining({ status: 'loading' }),
+  );
+  mockEmit.mockClear();
+
+  // No store change comes with the filter error; the page listens for it.
+  const { markNativeFilterLoadError, clearNativeFilterLoadError } =
+    jest.requireActual('src/dashboard/util/nativeFilterLoadErrors');
+  markNativeFilterLoadError('NATIVE_FILTER-1');
+
+  expect(mockEmit.mock.calls).toEqual([
+    [
+      'observeDashboardLoad',
+      { status: 'ready', totalCharts: 1, loadedCharts: 1, failedCharts: 0 },
+    ],
+  ]);
+  clearNativeFilterLoadError('NATIVE_FILTER-1');
 });
 
 test('sends failed when the dashboard fails to load', async () => {

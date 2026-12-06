@@ -291,6 +291,36 @@ test('summarizeLoadState waits for a selected NULL or an open range to be applie
   );
 });
 
+test('summarizeLoadState does not wait for filters when the filter bar is off', () => {
+  // With show_filters=false the filter bar never mounts, so nothing will
+  // apply the default value; waiting would hold 'loading' forever.
+  const loaded = makeState({ charts: { 1: { status: 'success' } } });
+  expect(
+    summarizeLoadState({ ...withFilter(loaded, ['CA']), filterBarHidden: true })
+      .status,
+  ).toBe('ready');
+});
+
+test('summarizeLoadState does not wait for a filter whose query failed', () => {
+  // The filter bar shows an error in place of the filter, so its value is
+  // never applied.
+  const loaded = makeState({ charts: { 1: { status: 'success' } } });
+  const pending = withFilter(loaded, ['CA']);
+  expect(
+    summarizeLoadState({
+      ...pending,
+      failedNativeFilterIds: new Set(['NATIVE_FILTER-1']),
+    }).status,
+  ).toBe('ready');
+  // A failure of some other filter does not settle this one.
+  expect(
+    summarizeLoadState({
+      ...pending,
+      failedNativeFilterIds: new Set(['NATIVE_FILTER-2']),
+    }).status,
+  ).toBe('loading');
+});
+
 test('summarizeLoadState is failed when the dashboard failed to load', () => {
   const state = {
     ...makeState({ hydrated: false }),

@@ -307,11 +307,15 @@ dashboard.observeChartFailure(({ chartId, chartName, errorMessage }) => {
 
 `ready` and `partial` wait for native filters with a default value to be applied, so the charts' results are already filtered. Without that wait, a dashboard with a default filter would go `ready`, then `loading` while the charts query again with the filter, then `ready` again.
 
+A filter that cannot apply its value is not waited for, so it never holds the status at `loading`. That covers every filter when the filter bar is turned off with `filters: { visible: false }`, and a filter whose own query fails (the filter bar shows an error in its place). In both cases the charts load without that filter's value.
+
 Only the charts in the tab or tabs the user is looking at are counted. Charts in other tabs are ignored until the user opens that tab. A dashboard without tabs counts every chart. A chart whose query was cancelled counts as loaded.
+
+A chart counts as loaded once its data has arrived, even if it is below the visible area and not drawn yet. If your Superset has the `DASHBOARD_VIRTUALIZATION_DEFER_DATA` feature flag on (it is off by default), charts below the visible area do not query at all until they are scrolled into view, so the status stays `loading` until the user scrolls to them.
 
 ### When the callbacks are called
 
-- `observeDashboardLoad` is called once with the current state as soon as it is registered, then whenever the status changes, for example from `loading` to `ready`. A callback registered after the dashboard finished still gets the final status. Going from 3 of 10 charts loaded to 4 of 10 does not call it. Use `getDashboardLoadState()` for the latest counts.
+- `observeDashboardLoad` is called once with the current state as soon as it is registered, then whenever the status changes, for example from `loading` to `ready`. A callback registered after the dashboard finished still gets the final status. It is never called twice in a row with the same status. Going from 3 of 10 charts loaded to 4 of 10 does not call it. Use `getDashboardLoadState()` for the latest counts.
 - `observeChartFailure` is called once for each failed chart query, with the chart's `chartId`, its `chartName` as shown on the dashboard and the `errorMessage` shown on the chart. A chart that is reloaded and fails again is reported again.
 - When a chart fails during the initial load, the status changes from `loading` to `partial`; if a chart is reloaded after the dashboard was ready and fails, the status changes from `ready` to `partial`. The failure is reported in both cases.
 - Register the callbacks right after `embedDashboard` resolves. A chart failure that happens before `observeChartFailure` is registered is dropped; `observeDashboardLoad` is not affected, since it replays the current state.

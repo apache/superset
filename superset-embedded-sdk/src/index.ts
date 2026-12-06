@@ -693,13 +693,21 @@ export async function embedDashboard({
   // last status change still gets it; like the events, only with
   // emitLoadEvents on
   const observeDashboardLoad = (callbackFn: ObserveDashboardLoadCallbackFn) => {
-    defineHostMethod("observeDashboardLoad", callbackFn);
+    // pass on status changes only, so the replay and a live event that
+    // race each other don't deliver the same status twice
+    let lastStatus: DashboardLoadStatus | undefined;
+    const onLoadState = (loadState: DashboardLoadState) => {
+      if (loadState.status === lastStatus) return;
+      lastStatus = loadState.status;
+      callbackFn(loadState);
+    };
+    defineHostMethod("observeDashboardLoad", onLoadState);
     if (!dashboardUiConfig?.emitLoadEvents) return;
     portGet<DashboardLoadState>("getDashboardLoadState").then(
       (loadState) => {
         // skip if a later call replaced this callback
-        if (hostMethods.observeDashboardLoad === callbackFn) {
-          callbackFn(loadState);
+        if (hostMethods.observeDashboardLoad === onLoadState) {
+          onLoadState(loadState);
         }
       },
       // older Superset without load events, or the iframe went away

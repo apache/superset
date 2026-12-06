@@ -26,7 +26,10 @@ import {
   FILTER_BAR_BOUNDED_CLASS,
   FILTER_BAR_SCROLL_CLASS,
 } from 'src/dashboard/util/embeddedLayout';
-import { getDashboardPermalink as getDashboardPermalinkUtil } from '../utils/urlUtils';
+import {
+  getDashboardPermalink as getDashboardPermalinkUtil,
+  getUrlParam,
+} from '../utils/urlUtils';
 import { DashboardChartStates } from '../dashboard/types/chartState';
 import { hasStatefulCharts } from '../dashboard/util/chartStateConverter';
 import { getChartDataPayloads as getChartDataPayloadsUtil } from './utils';
@@ -37,6 +40,8 @@ import {
 } from './loadTracker';
 import { updateDataMask } from '../dataMask/actions';
 import { releaseFilterKeyPublish } from '../dashboard/util/sharedFilterStateHold';
+import { getNativeFilterLoadErrors } from '../dashboard/util/nativeFilterLoadErrors';
+import { URL_PARAMS } from '../constants';
 
 const bootstrapData = getBootstrapData();
 
@@ -227,10 +232,17 @@ export const subscribeDashboardLoadFailed = (listener: () => void) => {
   };
 };
 
-/** The store state plus the failure flag, as the load tracker reads it. */
+/**
+ * The store state plus what the load tracker needs from outside the store:
+ * the dashboard failure flag, whether the filter bar is turned off (the same
+ * `show_filters` check that decides whether the dashboard mounts it) and the
+ * native filters whose query failed.
+ */
 export const getLoadTrackerInput = (): LoadTrackerInput => ({
   ...store.getState(),
   dashboardLoadFailed,
+  filterBarHidden: getUrlParam(URL_PARAMS.showFilters) === false,
+  failedNativeFilterIds: getNativeFilterLoadErrors(),
 });
 
 // Works whether or not the emitLoadEvents setting is on, so hosts can also

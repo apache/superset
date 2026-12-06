@@ -946,6 +946,7 @@ describe('DashboardBuilder', () => {
         hideNav: false,
         hideChartControls: false,
         emitDataMasks: false,
+        emitLoadEvents: false,
         showRowLimitWarning: false,
       });
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({

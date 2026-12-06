@@ -61,6 +61,7 @@ import {
   type TrackerState,
 } from './loadTracker';
 import { validateMessageEvent } from './originValidation';
+import { subscribeNativeFilterLoadErrors } from 'src/dashboard/util/nativeFilterLoadErrors';
 import {
   measureGuestToken,
   guestAuthenticationMessage,
@@ -166,7 +167,8 @@ export const EmbeddedLazyDashboardPage = () => {
         previousState.dashboardInfo?.id === state.dashboardInfo?.id &&
         previousState.nativeFilters === state.nativeFilters &&
         previousState.dataMask === state.dataMask &&
-        previousState.dashboardLoadFailed === state.dashboardLoadFailed
+        previousState.dashboardLoadFailed === state.dashboardLoadFailed &&
+        previousState.failedNativeFilterIds === state.failedNativeFilterIds
       ) {
         return;
       }
@@ -182,20 +184,25 @@ export const EmbeddedLazyDashboardPage = () => {
       });
     };
 
-    // Send the starting status right away, then follow the store and the
-    // dashboard load failure, which is kept outside the store.
+    // Send the starting status right away, then follow the store, the
+    // dashboard load failure and native filter query failures, which are
+    // kept outside the store.
     emitLoadChanges();
     const unsubscribeStore = store.subscribe(emitLoadChanges);
     const unsubscribeLoadFailed = subscribeDashboardLoadFailed(emitLoadChanges);
+    const unsubscribeFilterErrors =
+      subscribeNativeFilterLoadErrors(emitLoadChanges);
     return () => {
       unsubscribeStore();
       unsubscribeLoadFailed();
+      unsubscribeFilterErrors();
     };
   }, [emitLoadEvents]);
 
   // A dashboard that fails to load reports 'failed' instead of 'loading'
-  // forever. The error boundary sits here, not around this component, so the
-  // load event subscription above outlives a dashboard that throws.
+  // forever. This boundary sits inside this component so the load event
+  // subscription above outlives a dashboard that throws; EmbeddedRoute keeps
+  // an outer one for errors in this component itself.
   return (
     <ErrorBoundary onError={markDashboardLoadFailed}>
       <LazyDashboardPage
@@ -219,7 +226,11 @@ const EmbeddedRoute = () => (
       `}
     />
     <Suspense fallback={<Loading />}>
-      <EmbeddedLazyDashboardPage />
+      {/* Catches errors in EmbeddedLazyDashboardPage itself; the inner
+          boundary keeps the load events running when the dashboard throws. */}
+      <ErrorBoundary>
+        <EmbeddedLazyDashboardPage />
+      </ErrorBoundary>
       <ToastContainer position="top" />
     </Suspense>
   </EmbeddedContextProviders>

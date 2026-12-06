@@ -88,6 +88,7 @@ export class EmbeddedPage {
     hideTab?: boolean;
     hideChartControls?: boolean;
     emitLoadEvents?: boolean;
+    hideFilters?: boolean;
     debug?: boolean;
   }): Promise<void> {
     const searchParams = new URLSearchParams({
@@ -98,6 +99,7 @@ export class EmbeddedPage {
     if (params.hideTab) searchParams.set('hideTab', 'true');
     if (params.hideChartControls) searchParams.set('hideChartControls', 'true');
     if (params.emitLoadEvents) searchParams.set('emitLoadEvents', 'true');
+    if (params.hideFilters) searchParams.set('hideFilters', 'true');
     if (params.debug) searchParams.set('debug', 'true');
 
     await this.page.goto(`${params.appUrl}/?${searchParams.toString()}`);
