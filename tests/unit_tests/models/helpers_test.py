@@ -5385,7 +5385,7 @@ def test_process_sql_expression_rejects_disallowed_function(
     from superset.exceptions import SupersetDisallowedSQLFunctionException
     from superset.models.helpers import SqlExpressionContext
 
-    _patch_disallowed(mocker, functions={"postgresql": {"version"}})
+    _patch_disallowed(mocker, functions={database.db_engine_spec.engine: {"version"}})
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         table._process_sql_expression(
@@ -5404,12 +5404,67 @@ def test_process_sql_expression_rejects_disallowed_function_in_aggregate(
     from superset.exceptions import SupersetDisallowedSQLFunctionException
     from superset.models.helpers import SqlExpressionContext
 
-    _patch_disallowed(mocker, functions={"postgresql": {"version"}})
+    _patch_disallowed(mocker, functions={database.db_engine_spec.engine: {"version"}})
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         table._process_sql_expression(
             "MAX(version())",
             SqlExpressionContext("postgresql", "", None),
+        )
+
+
+def test_process_sql_expression_rejects_backend_keyed_function_for_doris(
+    mocker: MockerFixture,
+) -> None:
+    """Adhoc metrics honor the URL backend even when the spec uses another name."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.doris import DorisEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+
+    _patch_disallowed(mocker, functions={"doris": {"version"}})
+    database = Database(database_name="test", sqlalchemy_uri="doris://host/db")
+    assert database.backend == "doris"
+    assert database.db_engine_spec is DorisEngineSpec
+    assert database.db_engine_spec.engine == "pydoris"
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "version()",
+        "label": "version",
+    }
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table.adhoc_metric_to_sqla(metric, {})
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "remote('host', db, tbl)",
+        "url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_process_sql_expression_rejects_function_configured_for_parent_spec(
+    mocker: MockerFixture, expression: str
+) -> None:
+    """``clickhousedb`` subclasses ``clickhouse``: a function listed only under
+    ``clickhouse`` must still be rejected for a ``clickhousedb`` database."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+    from superset.models.helpers import SqlExpressionContext
+
+    _patch_disallowed(mocker, functions={"clickhouse": {"remote", "url"}})
+    database = Database(
+        database_name="ch", sqlalchemy_uri="clickhousedb://user:pw@host:8123/db"
+    )
+    assert database.db_engine_spec is ClickHouseConnectEngineSpec
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table._process_sql_expression(
+            expression,
+            SqlExpressionContext(database.backend, "", None),
         )
 
 

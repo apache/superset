@@ -22,6 +22,7 @@ import { forwardRef, MouseEvent, ReactNode, RefObject } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { useNonTextContrastColor } from '@superset-ui/core/components';
 
 export type DateLabelProps = {
   name?: string;
@@ -38,8 +39,9 @@ const LabelContainer = styled.button<{
   isActive?: boolean;
   isPlaceholder?: boolean;
   accessible?: boolean;
+  restBorderColor: string;
 }>`
-  ${({ theme, isActive, isPlaceholder, accessible }) => css`
+  ${({ theme, isActive, isPlaceholder, accessible, restBorderColor }) => css`
     appearance: none;
     font: inherit;
     width: 100%;
@@ -53,7 +55,7 @@ const LabelContainer = styled.button<{
 
     background-color: ${theme.colorBgContainer};
 
-    border: 1px solid ${isActive ? theme.colorPrimary : theme.colorBorder};
+    border: 1px solid ${isActive ? theme.colorPrimary : restBorderColor};
     border-radius: ${theme.borderRadius}px;
 
     cursor: pointer;
@@ -99,19 +101,27 @@ export const DateLabel = forwardRef(
   (
     { triggerRef, ...props }: DateLabelProps,
     ref: RefObject<HTMLSpanElement>,
-  ) => (
-    <LabelContainer ref={triggerRef} type="button" {...props}>
-      <span
-        id={`date-label-${props.name}`}
-        className="date-label-content"
-        ref={ref}
+  ) => {
+    const restBorderColor = useNonTextContrastColor('colorBorder');
+    return (
+      <LabelContainer
+        ref={triggerRef}
+        type="button"
+        restBorderColor={restBorderColor}
+        {...props}
       >
-        {typeof props.label === 'string' ? t(props.label) : props.label}
-      </span>
-      <Icons.CalendarOutlined
-        iconSize="s"
-        aria-hidden={props.accessible || undefined}
-      />
-    </LabelContainer>
-  ),
+        <span
+          id={`date-label-${props.name}`}
+          className="date-label-content"
+          ref={ref}
+        >
+          {typeof props.label === 'string' ? t(props.label) : props.label}
+        </span>
+        <Icons.CalendarOutlined
+          iconSize="s"
+          aria-hidden={props.accessible || undefined}
+        />
+      </LabelContainer>
+    );
+  },
 );

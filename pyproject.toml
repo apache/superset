@@ -36,7 +36,7 @@ classifiers = [
 dependencies = [
     # no bounds for apache-superset-core until we have a stable version
     "apache-superset-core",
-    "backoff>=1.8.0",
+    "python-backoff>=3.1.0, <4",
     # cachetools is used directly by ``superset.db_engine_specs.aws_iam`` (TTLCache).
     # It used to be installed transitively via ``google-auth`` (<2.53), but
     # ``google-auth`` 2.53+ dropped it, so Superset must declare it
@@ -126,7 +126,7 @@ dependencies = [
     "watchdog>=7.1.0",
     "wtforms>=3.3.0, <4",
     "wtforms-json",
-    "xlsxwriter>=3.3.1, <3.4",
+    "xlsxwriter>=3.3.3, <3.4",
 ]
 
 [project.optional-dependencies]
@@ -139,7 +139,7 @@ athena = ["pyathena[pandas]>=4.2.1, <5"]
 # superset/db_engine_specs/aurora.py's known_incompatibilities metadata.
 aurora-data-api = ["preset-sqlalchemy-aurora-data-api>=0.2.8,<0.3"]
 bigquery = [
-    "pandas-gbq>=0.35.3",
+    "pandas-gbq>=0.35.4",
     # 1.17.1 is likely the final release: googleapis/python-bigquery-sqlalchemy
     # was archived 2026-05-16. Both 1.17.0 and 1.17.1 support SQLAlchemy 1.4/2.0.
     "sqlalchemy-bigquery>=1.18.0",
@@ -318,7 +318,7 @@ tdengine = [
     "taospy>=2.8.10",
     "taos-ws-py>=0.7.1"
 ]
-teradata = ["teradatasql>=20.0.0.75"]
+teradata = ["teradatasql>=20.0.0.76"]
 # TimescaleDB is a genuine Postgres extension, not a fork - connects via the
 # plain postgresql dialect, same driver as postgres.
 timescaledb = ["apache-superset[postgres]"]
