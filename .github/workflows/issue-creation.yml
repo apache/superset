@@ -1,14 +1,21 @@
 name: supersetbot orglabel based on author
 
+# The org label follows the author, which an edit can't change, so only a new
+# issue or PR needs it. Running on `edited` spent a full job on every title or
+# description tweak.
 on:
   issues:
-    types: [opened, edited]
+    types: [opened]
 
   pull_request:
-    types: [opened, edited]
+    types: [opened]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   superbot-orglabel:
