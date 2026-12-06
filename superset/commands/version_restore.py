@@ -47,7 +47,11 @@ from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.utils.decorators import on_error, transaction
 from superset.versioning.queries import find_active_by_uuid, resolve_version
-from superset.versioning.restore import restore_version, RestoreResult
+from superset.versioning.restore import (
+    _find_target_version,
+    restore_version,
+    RestoreResult,
+)
 from superset.versioning.utils import capture_enabled
 
 
@@ -244,4 +248,39 @@ class BaseRestoreVersionCommand(BaseCommand):
         # a permission denial.
         if entity.is_managed_externally:
             raise self.forbidden_exc()
+        # ``raise_for_editorship`` authorizes editing *this* entity, but the
+        # snapshot being restored can bind a different data source than the
+        # live entity currently does. The create/update path re-runs a
+        # data-access check on the submitted content for exactly this reason;
+        # the restore path applies the same check to the snapshot's content,
+        # so a restore cannot reach data an equivalent update would refuse.
+        self._validate_restore_access(entity)
         return entity
+
+    def _resolve_target_version(self, entity: Any) -> Any | None:
+        """Return the version row the restore would apply, or ``None``.
+
+        Resolves ``version_uuid`` to its stable ``transaction_id`` and loads
+        the snapshot row, reusing the same ``(id, uuid)`` pinning and
+        DELETE-row exclusion as the restore write path. Subclasses read the
+        snapshot's stored fields to re-authorize the content being restored.
+        Returns ``None`` when the version does not resolve (the restore will
+        then surface the documented 404); a DELETE target is likewise treated
+        as nothing to authorize.
+        """
+        resolved = resolve_version(
+            self.model_cls, self._uuid, self._version_uuid, entity=entity
+        )
+        if resolved is None:
+            return None
+        _, transaction_id = resolved
+        return _find_target_version(self.model_cls, entity, transaction_id)
+
+    def _validate_restore_access(self, entity: Any) -> None:
+        """Re-authorize data access to the content being restored.
+
+        The base is a no-op; entities whose stored content binds a data
+        source (datasets, charts) override this to run the same data-access
+        check their create/update command applies, against the snapshot's
+        values rather than the live entity's.
+        """
