@@ -1420,7 +1420,7 @@ msgid "A rule with this name already exists."
 msgstr "この名前のルールはすでに存在します。"
 
 msgid "A saved query with this name already exists"
-msgstr ""
+msgstr "この名前の保存済みクエリはすでに存在します"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1532,7 +1532,7 @@ msgid "AI"
 msgstr ""
 
 msgid "AI assistant"
-msgstr ""
+msgstr "AI アシスタント"
 
 msgid "AND"
 msgstr "かつ"
@@ -1574,7 +1574,7 @@ msgid "AWS access key ID"
 msgstr ""
 
 msgid "AWS region, e.g. us-east-1"
-msgstr ""
+msgstr "AWS リージョン（例: us-east-1）"
 
 msgid "AWS secret access key"
 msgstr ""
@@ -1696,7 +1696,7 @@ msgid "Add a dataset"
 msgstr "データセットを追加"
 
 msgid "Add a datasource"
-msgstr ""
+msgstr "データソースを追加"
 
 msgid "Add a new tab"
 msgstr "新しいタブを追加"
@@ -1733,7 +1733,7 @@ msgid "Add another notification method"
 msgstr "別の通知方法を追加"
 
 msgid "Add at least one level."
-msgstr ""
+msgstr "レベルを少なくとも1つ追加してください。"
 
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "「データソースの編集」モーダルで計算列をデータセットに追加"
@@ -1816,7 +1816,7 @@ msgid "Add item"
 msgstr "項目を追加"
 
 msgid "Add level"
-msgstr ""
+msgstr "レベルを追加"
 
 msgid "Add metric"
 msgstr "メトリクスを追加"
@@ -2905,7 +2905,7 @@ msgid ""
 msgstr "ダッシュボードにカスタムCSSを適用します。クラス名や要素セレクターを使用して、特定のコンポーネントを指定できます。"
 
 msgid "Apply date filter to children"
-msgstr ""
+msgstr "子に日付フィルターを適用"
 
 msgid "Apply filters"
 msgstr "フィルターを適用"
@@ -3105,7 +3105,7 @@ msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
 msgid "Ask the chat to add widgets to it."
-msgstr ""
+msgstr "チャットにウィジェットの追加を依頼してください。"
 
 msgid "Assign a set of parameters as"
 msgstr "パラメーターセットの割り当て先"
@@ -3122,19 +3122,19 @@ msgid "Asynchronous query execution"
 msgstr "非同期クエリ実行"
 
 msgid "Athena work group to run queries against"
-msgstr ""
+msgstr "クエリを実行する Athena ワークグループ"
 
 msgid "Attribution"
 msgstr "属性"
 
 msgid "Audit info"
-msgstr ""
+msgstr "監査情報"
 
 msgid "August"
 msgstr "8月"
 
 msgid "Authentication method"
-msgstr ""
+msgstr "認証方式"
 
 msgid "Authorization Request URI"
 msgstr "認可リクエストURI"
@@ -3247,7 +3247,7 @@ msgid "Back to all"
 msgstr "すべてに戻る"
 
 msgid "Back to current"
-msgstr ""
+msgstr "現在に戻る"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3284,7 +3284,7 @@ msgid "Base"
 msgstr "基本"
 
 msgid "Base background"
-msgstr ""
+msgstr "ベースの背景"
 
 msgid "Base exponent"
 msgstr "基本の指数"
@@ -3361,7 +3361,7 @@ msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "ブロック %(block_num)s / %(block_count)s"
 
 msgid "Border"
-msgstr ""
+msgstr "枠線"
 
 msgid "Border color"
 msgstr "枠線の色"
@@ -3727,7 +3727,7 @@ msgstr ""
 "/api/v1/dataset/<uuid>/restore）するとデータセットは保持されますが、それでもデータベースは削除できません。"
 
 msgid "Cannot delete semantic views"
-msgstr ""
+msgstr "セマンティックビューは削除できません"
 
 msgid "Cannot delete system themes"
 msgstr "システムテーマを削除できません"
@@ -3759,22 +3759,22 @@ msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "時間文字列 [%(human_readable)s] を解析できません"
 
 msgid "Canvas"
-msgstr ""
+msgstr "キャンバス"
 
 msgid "Canvas could not be created."
-msgstr ""
+msgstr "キャンバスを作成できませんでした。"
 
 msgid "Canvas could not be deleted."
-msgstr ""
+msgstr "キャンバスを削除できませんでした。"
 
 msgid "Canvas could not be updated."
-msgstr ""
+msgstr "キャンバスを更新できませんでした。"
 
 msgid "Canvas parameters are invalid."
-msgstr ""
+msgstr "キャンバスのパラメータが無効です。"
 
 msgid "Canvases"
-msgstr ""
+msgstr "キャンバス"
 
 msgid "Captcha"
 msgstr "キャプチャ"
@@ -3940,7 +3940,7 @@ msgid "Changed color palette"
 msgstr "カラーパレットを変更しました"
 
 msgid "Changed details"
-msgstr ""
+msgstr "変更された詳細"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -3948,13 +3948,13 @@ msgid "Changed filter on '%s'"
 msgstr "'%s' のフィルターを変更しました"
 
 msgid "Changed filter scopes"
-msgstr ""
+msgstr "変更されたフィルタースコープ"
 
 msgid "Changed on"
 msgstr "最終更新日"
 
 msgid "Changed settings"
-msgstr ""
+msgstr "変更された設定"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3989,7 +3989,7 @@ msgid "Changing this Dashboard is forbidden"
 msgstr "このダッシュボードの変更は禁止されています"
 
 msgid "Changing this canvas is forbidden"
-msgstr ""
+msgstr "このキャンバスの変更は禁止されています"
 
 msgid "Changing this chart is forbidden"
 msgstr "このチャートの変更は禁止されています"
@@ -4032,7 +4032,7 @@ msgid "Changing this theme is forbidden"
 msgstr "このテーマの変更は許可されていません"
 
 msgid "Changing this widget is forbidden."
-msgstr ""
+msgstr "このウィジェットの変更は禁止されています。"
 
 msgid "Character to interpret as decimal point"
 msgstr "小数点として解釈する文字"
@@ -4175,7 +4175,7 @@ msgid "Chart type"
 msgstr "チャート種類"
 
 msgid "Chart type must be a string."
-msgstr ""
+msgstr "チャートタイプは文字列でなければなりません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -4250,7 +4250,7 @@ msgid "Checking for affected charts and dashboards…"
 msgstr "影響を受けるチャートとダッシュボードを確認しています…"
 
 msgid "Checking which charts will be removed…"
-msgstr ""
+msgstr "削除されるチャートを確認しています…"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4379,7 +4379,7 @@ msgid "Choose the format for legend values"
 msgstr "凡例値の表示形式を選択"
 
 msgid "Choose the initial row order for this level."
-msgstr ""
+msgstr "このレベルの初期の行順序を選択してください。"
 
 msgid "Choose the position of the legend"
 msgstr "凡例の表示位置を選択"
@@ -4582,7 +4582,7 @@ msgid "Closing value for each period."
 msgstr "各期間の終値。"
 
 msgid "Cluster"
-msgstr ""
+msgstr "クラスター"
 
 msgid "Cluster label aggregator"
 msgstr "クラスターラベル集計"
@@ -4705,10 +4705,10 @@ msgid "Color for breakpoint"
 msgstr "境界点の色"
 
 msgid "Color for decrease"
-msgstr ""
+msgstr "減少時の色"
 
 msgid "Color for increase"
-msgstr ""
+msgstr "増加時の色"
 
 #, python-format
 msgid "Color for interval up to %s"
@@ -5074,7 +5074,7 @@ msgid "Configure your how you overlay is displayed here."
 msgstr "オーバーレイの表示方法をここで設定します。"
 
 msgid "Configured"
-msgstr ""
+msgstr "設定済み"
 
 msgid "Confirm"
 msgstr "確認"
@@ -5146,7 +5146,7 @@ msgid "Contact the report owner for error details."
 msgstr "エラーの詳細については、レポートの所有者に問い合わせてください。"
 
 msgid "Container background"
-msgstr ""
+msgstr "コンテナの背景"
 
 msgid "Contains"
 msgstr "含む"
@@ -5412,7 +5412,7 @@ msgid ""
 msgstr "データベース接続で偽装するユーザーを特定できませんでした。実行すると誤ったユーザーとして接続されてしまうため、クエリは実行されませんでした。"
 
 msgid "Could not save this schedule"
-msgstr ""
+msgstr "このスケジュールを保存できませんでした"
 
 msgid "Could not validate the user in the current session."
 msgstr "現在のセッションのユーザーを検証できませんでした。"
@@ -5481,7 +5481,7 @@ msgid "Country Map"
 msgstr "国別地図"
 
 msgid "Coverage"
-msgstr ""
+msgstr "カバレッジ"
 
 msgid "Create"
 msgstr "作成"
@@ -5865,7 +5865,7 @@ msgid "Dashboard color configuration could not be updated."
 msgstr "ダッシュボードの配色設定を更新できませんでした。"
 
 msgid "Dashboard content"
-msgstr ""
+msgstr "ダッシュボードのコンテンツ"
 
 msgid "Dashboard could not be deleted."
 msgstr "ダッシュボードを削除できませんでした。"
@@ -6325,7 +6325,7 @@ msgid "Default color"
 msgstr "既定の色"
 
 msgid "Default column expansion depth"
-msgstr ""
+msgstr "デフォルトの列展開の深さ"
 
 msgid "Default datetime column"
 msgstr "既定の日時列"
@@ -6348,16 +6348,16 @@ msgid ""
 msgstr "既定の最小列幅(ピクセル単位)。他の列のスペース状況により、実際の幅はこれより大きくなる場合があります"
 
 msgid "Default row expansion depth"
-msgstr ""
+msgstr "デフォルトの行展開の深さ"
 
 msgid "Default schema (database) to connect to"
-msgstr ""
+msgstr "接続先のデフォルトスキーマ（データベース）"
 
 msgid "Default sort"
-msgstr ""
+msgstr "デフォルトの並べ替え"
 
 msgid "Default time filter"
-msgstr ""
+msgstr "デフォルトの時間フィルター"
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "「フィルターに既定値を設定する」にチェックがある場合、既定値の指定は必須です"
@@ -6518,10 +6518,10 @@ msgid "Delete annotation"
 msgstr "注釈を削除"
 
 msgid "Delete canvas"
-msgstr ""
+msgstr "キャンバスを削除"
 
 msgid "Delete canvas?"
-msgstr ""
+msgstr "キャンバスを削除しますか？"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6575,7 +6575,7 @@ msgid_plural "Delete the other semantic views, %s? This cannot be undone."
 msgstr[0] ""
 
 msgid "Delete the other semantic views?"
-msgstr ""
+msgstr "他のセマンティックビューを削除しますか？"
 
 msgid "Delete theme"
 msgstr "テーマを削除"
@@ -6797,7 +6797,7 @@ msgid "Detach or delete them first."
 msgstr "先にそれらを切り離すか削除してください。"
 
 msgid "Detail fields"
-msgstr ""
+msgstr "詳細フィールド"
 
 msgid "Details"
 msgstr "詳細"
@@ -7105,16 +7105,16 @@ msgid "Draft"
 msgstr "下書き"
 
 msgid "Draft dashboard access"
-msgstr ""
+msgstr "下書きダッシュボードへのアクセス"
 
 msgid "Draft discarded"
-msgstr ""
+msgstr "下書きを破棄しました"
 
 msgid "Draft published"
-msgstr ""
+msgstr "下書きを公開しました"
 
 msgid "Draft. Only you can see these changes."
-msgstr ""
+msgstr "下書きです。これらの変更はあなただけが表示できます。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -7209,7 +7209,7 @@ msgid "Drop a temporal column here or click"
 msgstr "ここに時間列をドロップするかクリックしてください"
 
 msgid "Drop a widget here"
-msgstr ""
+msgstr "ここにウィジェットをドロップ"
 
 msgid "Drop columns/metrics here or click"
 msgstr "ここに列またはメトリクスをドロップするかクリックしてください"
