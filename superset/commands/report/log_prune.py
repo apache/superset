@@ -30,6 +30,13 @@ from superset.utils.decorators import transaction
 logger = logging.getLogger(__name__)
 
 
+def _get_retention_cutoff(log_retention: int) -> datetime | None:
+    try:
+        return naive_utcnow() - timedelta(days=log_retention)
+    except OverflowError:
+        return None
+
+
 class AsyncPruneReportScheduleLogCommand(BaseCommand):
     """
     Prunes logs from all report schedules
@@ -42,9 +49,15 @@ class AsyncPruneReportScheduleLogCommand(BaseCommand):
 
         for report_schedule in db.session.query(ReportSchedule).all():
             if report_schedule.log_retention is not None:
-                from_date: datetime = naive_utcnow() - timedelta(
-                    days=report_schedule.log_retention
-                )
+                from_date = _get_retention_cutoff(report_schedule.log_retention)
+                if from_date is None:
+                    logger.warning(
+                        "Skipping log pruning for report schedule id: %s; "
+                        "log retention %s exceeds the supported date range",
+                        str(report_schedule.id),
+                        str(report_schedule.log_retention),
+                    )
+                    continue
                 try:
                     row_count = ReportScheduleDAO.bulk_delete_logs(
                         report_schedule,
