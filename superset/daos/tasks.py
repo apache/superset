@@ -435,8 +435,10 @@ class TaskDAO(BaseDAO[Task]):
             .filter(Task.id == task.id)
             .with_for_update()
             .populate_existing()
-            .one()
+            .one_or_none()
         )
+        if task is None:
+            return None
 
         # Already aborting - idempotent success
         if task.status == TaskStatus.ABORTING.value:
