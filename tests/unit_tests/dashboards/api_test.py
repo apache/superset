@@ -85,6 +85,46 @@ def test_schema_column_selection_with_data_key(
     assert "dashboard_title" not in result
 
 
+def test_dump_dashboard_retrying_retries_transient_deque_mutation(
+    mock_dashboard: MagicMock,
+) -> None:
+    """A transient "deque mutated during iteration" RuntimeError raised while
+    dumping the schema is retried once and the real result is returned."""
+    from superset.dashboards.api import DashboardRestApi
+
+    schema = DashboardGetResponseSchema(only=["id", "dashboard_title"])
+    real_dump = schema.dump
+    calls = {"n": 0}
+
+    def flaky_dump(obj: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("deque mutated during iteration")
+        return real_dump(obj, **kwargs)
+
+    with patch.object(schema, "dump", side_effect=flaky_dump):
+        result = DashboardRestApi._dump_dashboard_retrying(schema, mock_dashboard)
+
+    assert calls["n"] == 2
+    assert result["id"] == 1
+    assert result["dashboard_title"] == "Test Dashboard"
+
+
+def test_dump_dashboard_retrying_does_not_retry_unrelated_runtime_error(
+    mock_dashboard: MagicMock,
+) -> None:
+    """Unrelated RuntimeErrors propagate after a single attempt."""
+    from superset.dashboards.api import DashboardRestApi
+
+    schema = DashboardGetResponseSchema(only=["id", "dashboard_title"])
+
+    with patch.object(schema, "dump", side_effect=RuntimeError("boom")) as dump_mock:
+        with pytest.raises(RuntimeError, match="boom"):
+            DashboardRestApi._dump_dashboard_retrying(schema, mock_dashboard)
+
+    assert dump_mock.call_count == 1
+
+
 def test_schema_full_response_includes_thumbnail(
     mock_dashboard: MagicMock,
 ) -> None:
