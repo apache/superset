@@ -298,3 +298,10 @@ test('renders StyledItem with role=undefined when onClick is not defined', () =>
 
   expect(styledItems.length).toBe(0);
 });
+
+test('renders the id item', () => {
+  render(
+    <MetadataBar items={[ITEMS[0], { type: MetadataType.Id, value: 42 }]} />,
+  );
+  expect(screen.getByText('ID: 42')).toBeInTheDocument();
+});

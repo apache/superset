@@ -131,6 +131,13 @@ const config = (contentType: ContentType) => {
         ),
       };
 
+    case MetadataType.Id:
+      return {
+        icon: Icons.NumberOutlined,
+        title: t('ID: %s', contentType.value),
+        tooltip: <Info header={t('ID')} text={String(contentType.value)} />,
+      };
+
     default:
       throw new Error(`Invalid type provided: ${type}`);
   }
