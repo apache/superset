@@ -184,6 +184,26 @@ def _resolve_user(user_id: int | None, guest_token: "GuestToken | None") -> User
     return security_manager.get_anonymous_user()
 
 
+def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
+    """Whether ``df`` has the shape only a window-totals query produces.
+
+    One row of sums whose every column is one of the page's metrics -- so no
+    grouping column of any kind (ad hoc, temporal) -- holding every column the
+    page's ``contribution`` rules divide.
+    """
+    divided = {
+        column
+        for rule in page.post_processing or []
+        if rule.get("operation") == "contribution"
+        for column in (rule.get("options") or {}).get("columns") or []
+    }
+    return (
+        len(df.index) == 1
+        and set(df.columns) <= set(page.metric_names)
+        and divided <= set(df.columns)
+    )
+
+
 def _inject_contribution_totals(
     query_obj: "QueryObject", totals_cache_key: str
 ) -> None:
@@ -198,7 +218,7 @@ def _inject_contribution_totals(
     populated instead of re-running the totals query. ``contribution_totals`` is
     stripped from the cache key, so this affects only the result, not the key.
     """
-    from superset.common.query_context_processor import is_summable
+    from superset.common.query_context_processor import declares_window, is_summable
     from superset.common.utils.query_cache_manager import QueryCacheManager
 
     cache = QueryCacheManager.get(key=totals_cache_key, region=CacheRegion.DATA)
@@ -213,6 +233,14 @@ def _inject_contribution_totals(
             f"Contribution totals not found in cache under {totals_cache_key}"
         )
     df = cache.df
+    if declares_window(query_obj) and not _is_window_totals_frame(df, query_obj):
+        # The prerequisite did not compute window totals -- e.g. a worker from
+        # before this protocol ran the window query as an ordinary grouped read,
+        # which may also be truncated. Fail rather than cache page shares of a
+        # wrong denominator under the page's window-declaring key.
+        raise SupersetException(
+            f"Window totals expected but not found under {totals_cache_key}"
+        )
     totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
     for post_processing in query_obj.post_processing or []:
         if post_processing.get("operation") == "contribution":
