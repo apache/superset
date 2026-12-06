@@ -288,21 +288,26 @@ def test_tables_sorted_case_insensitively(
     Test that tables and views are sorted case-insensitively, with names that
     differ only by case listed lowercase first.
     """
+    database_without_catalog.get_all_table_names_in_schema.return_value = {
+        ("bar", "schema1", None),
+        ("FOO", "schema1", None),
+        ("Baz", "schema1", None),
+        ("apple", "schema1", None),
+    }
+    database_without_catalog.get_all_view_names_in_schema.return_value = {
+        ("foo", "schema1", None),
+        ("Foo", "schema1", None),
+    }
     mocker.patch.object(
         security_manager,
         "get_datasources_accessible_by_user",
-        side_effect=[
-            {
-                DatasourceName("bar", "schema1"),
-                DatasourceName("FOO", "schema1"),
-                DatasourceName("Baz", "schema1"),
-                DatasourceName("apple", "schema1"),
-            },
-            {
-                DatasourceName("foo", "schema1"),
-                DatasourceName("Foo", "schema1"),
-            },
-            set(),  # Empty set for materialized views
+        return_value=[
+            DatasourceName("bar", "schema1"),
+            DatasourceName("FOO", "schema1"),
+            DatasourceName("Baz", "schema1"),
+            DatasourceName("apple", "schema1"),
+            DatasourceName("foo", "schema1"),
+            DatasourceName("Foo", "schema1"),
         ],
     )
 
