@@ -36,6 +36,7 @@ import {
   isPhysicalColumn,
   isTimeseriesAnnotationLayer,
   isXAxisSet,
+  QueryFormColumn,
   QueryFormData,
   QueryFormMetric,
   resolveAutoCurrency,
@@ -299,7 +300,7 @@ export default function transformProps(
   // otherwise toggling `Truncate Metric` leaves the rendered names unchanged.
   const isMetricPrefixDropped = (
     queryMetrics: QueryFormMetric[],
-    dimensions: string[],
+    dimensions: QueryFormColumn[],
     truncateMetric?: boolean,
     timeCompare?: string | string[],
     comparisonType?: ComparisonType,
