@@ -2485,6 +2485,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return views
 
     @classmethod
+    def has_unreflected_view(  # pylint: disable=unused-argument
+        cls,
+        database: Database,
+        table: Table,
+    ) -> bool:
+        """
+        Whether the table is a view that table reflection cannot find.
+
+        Called when reflection reports that a table does not exist. Engine specs
+        can override this for views the driver does not reflect, such as built-in
+        system views. By default no such views exist.
+
+        :param database: The database to inspect
+        :param table: The table that reflection did not find
+        :returns: True if the view exists
+        """
+        return False
+
+    @classmethod
     def get_materialized_view_names(
         cls,
         database: Database,

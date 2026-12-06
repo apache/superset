@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 import re
 from typing import Any, TYPE_CHECKING
 
@@ -22,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.engine.reflection import Inspector
 
 from superset.db_engine_specs.base import BaseEngineSpec
+from superset.exceptions import OAuth2RedirectError
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Dialect
@@ -30,6 +32,8 @@ if TYPE_CHECKING:
     from superset.sql.parse import Table
     from superset.superset_typing import ResultSetColumnType
 
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_SCHEMAS = {"INFORMATION_SCHEMA", "SPANNER_SYS"}
 
@@ -62,6 +66,25 @@ class SpannerEngineSpec(BaseEngineSpec):
                 return set(connection.execute(statement, {"schema": schema}).scalars())
         except Exception as ex:
             raise cls.get_dbapi_mapped_exception(ex) from ex
+
+    @classmethod
+    def has_unreflected_view(cls, database: "Database", table: "Table") -> bool:
+        """Check the built-in system views, which the driver does not reflect."""
+        if table.schema not in SYSTEM_SCHEMAS:
+            return False
+
+        try:
+            with database.get_inspector(
+                catalog=table.catalog, schema=table.schema
+            ) as inspector:
+                return table.table in cls.get_view_names(
+                    database, inspector, table.schema
+                )
+        except OAuth2RedirectError:
+            raise
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Has view failed", exc_info=True)
+            return False
 
     @classmethod
     def get_datatype(cls, type_code: Any) -> str | None:

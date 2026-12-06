@@ -148,7 +148,7 @@ def test_spanner_preview_preserves_googlesql_identifiers() -> None:
     assert preview == sql
 
 
-# get_table() misses SPANNER_SYS views, so create checks the view list instead
+# get_table() misses SPANNER_SYS views, so create asks the engine spec
 @pytest.mark.parametrize(
     ("table_name", "exists"),
     [
@@ -159,7 +159,7 @@ def test_spanner_preview_preserves_googlesql_identifiers() -> None:
 def test_create_physical_spanner_dataset_checks_system_views(
     mocker: MockerFixture, table_name: str, exists: bool
 ) -> None:
-    """get_table() misses SPANNER_SYS views, so create checks the view list instead."""
+    """get_table() misses SPANNER_SYS views, so create asks the engine spec."""
     from superset.commands.dataset.create import CreateDatasetCommand
     from superset.commands.dataset.exceptions import (
         DatasetInvalidError,
@@ -175,7 +175,6 @@ def test_create_physical_spanner_dataset_checks_system_views(
     database.db_engine_spec = SpannerEngineSpec
     database.get_default_catalog.return_value = None
     database.get_table.side_effect = NoSuchTableError(table_name)
-    database.has_view.side_effect = lambda target: Database.has_view(database, target)
 
     inspector = MagicMock()
     database.get_inspector.return_value = nullcontext(inspector)
@@ -220,3 +219,60 @@ def test_spanner_get_system_view_names_maps_query_errors() -> None:
 
     with pytest.raises(RuntimeError, match="boom"):
         SpannerEngineSpec.get_view_names(MagicMock(), inspector, "INFORMATION_SCHEMA")
+
+
+def test_spanner_has_unreflected_view_ignores_user_schemas() -> None:
+    """Only the built-in system schemas are checked, so no query is run."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.sql.parse import Table
+
+    database = MagicMock()
+
+    assert SpannerEngineSpec.has_unreflected_view(database, Table("t", "")) is False
+    database.get_inspector.assert_not_called()
+
+
+def test_spanner_has_unreflected_view_returns_false_on_error() -> None:
+    """A failed system view lookup is logged and treated as not found."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.sql.parse import Table
+
+    database = MagicMock()
+    database.get_inspector.side_effect = RuntimeError("boom")
+
+    assert (
+        SpannerEngineSpec.has_unreflected_view(
+            database, Table("SOME_VIEW", "SPANNER_SYS")
+        )
+        is False
+    )
+
+
+def test_spanner_has_unreflected_view_reraises_oauth2_redirect() -> None:
+    """An OAuth2 redirect must reach the caller instead of being swallowed."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+    from superset.exceptions import OAuth2RedirectError
+    from superset.sql.parse import Table
+
+    database = MagicMock()
+    database.get_inspector.side_effect = OAuth2RedirectError("url", "tab", "redirect")
+
+    with pytest.raises(OAuth2RedirectError):
+        SpannerEngineSpec.has_unreflected_view(
+            database, Table("SOME_VIEW", "SPANNER_SYS")
+        )
+
+
+def test_other_engines_do_not_check_views_when_table_is_missing() -> None:
+    """Engines that don't override the hook keep the old answer: not found."""
+    from superset.daos.dataset import DatasetDAO
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    database = Mock(spec=Database)
+    database.db_engine_spec = BaseEngineSpec
+    database.get_table.side_effect = NoSuchTableError("t")
+
+    assert DatasetDAO.validate_table_exists(database, Table("t", "main")) is False
+    database.has_view.assert_not_called()

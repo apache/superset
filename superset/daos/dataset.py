@@ -203,7 +203,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             database.get_table(table)
             return True
         except NoSuchTableError:
-            return database.has_view(table)
+            return database.db_engine_spec.has_unreflected_view(database, table)
         except SQLAlchemyError as ex:  # pragma: no cover
             logger.warning("Got an error %s validating table: %s", str(ex), table)
             return False
