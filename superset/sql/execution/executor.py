@@ -1751,12 +1751,15 @@ class SQLExecutor:
 
         :param sql: SQL query
         :param opts: Query options
-        :returns: Cache key string, or ``None`` if the query must not be
-            cached because the connection carries per-user identity but
-            the effective user could not be determined -- caching in that
-            case would risk serving one user's results to another.
+        :returns: Cache key, or ``None`` when the policy or connection
+            identity prevents result reuse.
         """
         from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
+
+        # The mutator runs after cache lookup. Read-only requests must always
+        # reach validation of the SQL that will actually execute.
+        if opts.read_only:
+            return None
 
         # Include relevant options in the cache key
         key_parts = [
@@ -1766,11 +1769,6 @@ class SQLExecutor:
             opts.schema or "",
             str(opts.limit) if opts.limit is not None else "",
         ]
-        # Unrestricted entries may contain results from a different final SQL
-        # block: the mutator runs after the cache lookup.
-        if opts.read_only:
-            key_parts.append("read_only")
-
         engine_spec = self.database.db_engine_spec
         if engine_spec.has_fetch_memory_cap():
             key_parts.append(f"fetch_memory_cap:{engine_spec.get_fetch_memory_cap()}")
@@ -1809,19 +1807,18 @@ class SQLExecutor:
         :param rendered_sql: Rendered SQL to execute
         :raises: Re-raises any exception after marking query as failed
         """
-        from superset.sql.execution.celery_task import execute_sql_task
+        from superset.sql.execution.celery_task import execute_sql_task, ReadOnlyQuery
         from superset.utils.core import get_username
         from superset.utils.dates import now_as_float
 
         try:
             task = execute_sql_task.delay(
                 query.id,
-                rendered_sql,
+                ReadOnlyQuery(read_only_sql=rendered_sql)
+                if read_only
+                else rendered_sql,
                 username=get_username(),
                 start_time=now_as_float(),
-                # Old workers can still consume ordinary jobs. They must reject
-                # a read-only job if they cannot enforce its policy.
-                **({"read_only": True} if read_only else {}),
             )
             task.forget()  # Don't track task result in Celery backend
         except Exception as ex:

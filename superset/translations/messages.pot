@@ -11016,6 +11016,9 @@ msgstr ""
 msgid "Only proceed if you trust the destination or its source."
 msgstr ""
 
+msgid "Only recognized read-only queries are allowed in this mode."
+msgstr ""
+
 msgid "Only show the total value on the stacked chart, and not show on the selected category"
 msgstr ""
 

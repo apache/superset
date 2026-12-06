@@ -157,9 +157,23 @@ def test_read_only_d1_reordered_comment_reaches_sqlite(
     assert sent == ["SELECT 1\n-- report"]
 
 
+def test_read_only_cursor_preserves_driver_capabilities() -> None:
+    from superset.sql.execution.executor import _ReadOnlyCursor
+
+    driver = MagicMock(spec_set=["arraysize", "callproc", "execute"])
+    cursor = _ReadOnlyCursor(driver, "SELECT 1", "sqlite")
+    cursor.arraysize = 10
+    assert driver.arraysize == 10
+    assert not hasattr(cursor, "execute_async")
+    assert not hasattr(cursor, "callproc")
+    driver.callproc.assert_not_called()
+
+
 @pytest.mark.parametrize("after_split", [False, True])
 @pytest.mark.parametrize("as_one", [False, True])
-@pytest.mark.parametrize("final_sql", ["SELECT 2", "UPDATE sample SET value = 2"])
+@pytest.mark.parametrize(
+    "final_sql", ["SELECT 2", "SELECT 1; SELECT 2", "UPDATE sample SET value = 2"]
+)
 def test_read_only_survives_celery_submission_and_worker_mutation(
     mocker: MockerFixture,
     database_with_dml: Database,
@@ -204,7 +218,7 @@ def test_read_only_survives_celery_submission_and_worker_mutation(
     conn.commit.assert_not_called()
 
 
-def test_read_only_has_separate_cached_results(
+def test_read_only_rechecks_the_mutator_instead_of_reusing_results(
     mocker: MockerFixture, database_with_dml: Database
 ) -> None:
     from cachelib import SimpleCache
@@ -212,15 +226,57 @@ def test_read_only_has_separate_cached_results(
     from superset.extensions import cache_manager
 
     cache = SimpleCache()
-    mocker.patch.object(cache_manager.data_cache, "get", side_effect=cache.get)
-    mocker.patch.object(cache_manager.data_cache, "set", side_effect=cache.set)
+    get = mocker.patch.object(cache_manager.data_cache, "get", side_effect=cache.get)
+    store = mocker.patch.object(cache_manager.data_cache, "set", side_effect=cache.set)
     connect = mock_query_execution(mocker, database_with_dml, [(1,)], ["value"])
     sql = "SELECT 1"
-    for read_only, cached in [(False, False), (True, False), (True, True)]:
-        result = database_with_dml.execute(sql, QueryOptions(read_only=read_only))
-        assert result.status == QueryStatus.SUCCESS
-        assert result.is_cached is cached
-    assert connect.call_count == 2
+    assert database_with_dml.execute(sql).status == QueryStatus.SUCCESS
+    assert database_with_dml.execute(sql).is_cached
+    get.reset_mock()
+    store.reset_mock()
+
+    opts = QueryOptions(read_only=True)
+    assert database_with_dml.execute(sql, opts).status == QueryStatus.SUCCESS
+    mocker.patch.object(
+        database_with_dml,
+        "mutate_sql_based_on_config",
+        return_value="SELECT 1; SELECT 2",
+    )
+    result = database_with_dml.execute(sql, opts)
+    assert result.status == QueryStatus.FAILED
+    assert "read-only" in (result.error_message or "")
+    get.assert_not_called()
+    store.assert_not_called()
+    assert connect.call_count == 3
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_celery_message_keeps_the_legacy_task_signature(
+    database_with_dml: Database,
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    read_only: bool,
+) -> None:
+    from superset.extensions import cache_manager
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    get = mocker.patch.object(cache_manager.data_cache, "get", return_value=None)
+    mocker.patch.object(SQLExecutor, "_create_query_record", return_value=mock_query)
+    delay = mocker.patch.object(execute_sql_task, "delay")
+    result = database_with_dml.execute_async(
+        "SELECT 1", QueryOptions(read_only=read_only)
+    )
+    assert result.status == QueryStatus.PENDING
+    sql = SQLScript("SELECT 1", "sqlite").format()
+    assert delay.call_args.args == (
+        mock_query.id,
+        {"read_only_sql": sql} if read_only else sql,
+    )
+    assert delay.call_args.kwargs.keys() == {"username", "start_time"}
+    if read_only:
+        get.assert_not_called()
+    else:
+        get.assert_called_once()
 
 
 def test_read_only_preserves_rls_at_dispatch(

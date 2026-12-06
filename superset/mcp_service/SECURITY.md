@@ -310,7 +310,12 @@ database permissions.
 
 With `read_only=True`, the executor requires exactly one read-only statement per
 request and rejects multi-statement scripts even when every statement is a
-`SELECT`.
+`SELECT`. These requests skip the SQL result cache so the executor checks the
+current query mutator's output on every run.
+
+During a rolling upgrade, a worker from before read-only support marks a
+read-only job as failed. Upgrade workers before enabling the option if these
+jobs need to run without interruption.
 
 The executor accepts modeled relational queries, including read-only CTEs and
 set operations. It rejects writes, unrecognized syntax and opaque function
