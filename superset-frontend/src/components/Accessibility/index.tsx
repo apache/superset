@@ -20,3 +20,4 @@ export {
   default as VisuallyHidden,
   type VisuallyHiddenProps,
 } from './VisuallyHidden';
+export { default as SkipLink } from './SkipLink';

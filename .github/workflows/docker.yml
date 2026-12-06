@@ -13,6 +13,13 @@ permissions:
   contents: read
   pull-requests: read
 
+# A newer push to a PR replaces that PR's queued or running build. Pushes to
+# master and release branches get their own group (run_id), so every commit
+# there still gets its images; the job-level groups below handle those.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
     runs-on: ubuntu-slim
@@ -119,6 +126,8 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: --import=${{ github.workspace }}/.github/actions/setup-supersetbot/supersetbot-tags-cache.mjs
+          SUPERSETBOT_TAGS_CACHE_DIR: ${{ runner.temp }}/supersetbot-tags
         run: |
           set -euo pipefail
           # Asserts against the actual buildx command line `supersetbot docker
@@ -129,8 +138,11 @@ jobs:
           #
           # Every `supersetbot docker` invocation, --dry-run included, lists
           # all of the repo's tags through the GitHub API (to find the latest
-          # release; ~6 pages, so ~186 GETs across this step) and has no
-          # octokit retry plugin, so a single transient 5xx or dropped
+          # release; ~6 pages per call, ~276 GETs for this step's 46 calls).
+          # NODE_OPTIONS loads supersetbot-tags-cache.mjs, which serves repeat
+          # reads from SUPERSETBOT_TAGS_CACHE_DIR so the step makes ~6 GETs
+          # against the repo-wide GITHUB_TOKEN quota instead. supersetbot has
+          # no octokit retry plugin, so a single transient 5xx or dropped
           # connection (which octokit reports as status 500) fails the step.
           # Retry an invocation only when it died on such a GitHub API error.
           # Any other failure is returned as-is, and the assertions below run
@@ -474,6 +486,17 @@ jobs:
           assert_release_tag py311 "6.1.0-py311"
           assert_release_tag py312 "6.1.0-py312"
           assert_release_ref_swap
+          # Every assertion above ran supersetbot, so a working tags cache
+          # has hits here. None means the preload stopped applying (e.g.
+          # supersetbot no longer uses global fetch) and each call pages the
+          # tag list again; warn rather than fail, the commands are still valid.
+          tags_log="${SUPERSETBOT_TAGS_CACHE_DIR:-}/requests.log"
+          tags_hits="$(grep -c '^hit ' "$tags_log" 2>/dev/null || true)"
+          tags_misses="$(grep -c '^miss ' "$tags_log" 2>/dev/null || true)"
+          echo "supersetbot tags cache: ${tags_misses:-0} misses, ${tags_hits:-0} hits"
+          if [ "${tags_hits:-0}" -eq 0 ]; then
+            echo "::warning::supersetbot tags cache had no hits; every supersetbot call is paging the repo's tags through the shared GITHUB_TOKEN quota again (see supersetbot-tags-cache.mjs)"
+          fi
           echo "Docker build command verified for Python versions, cache refs, cache export, publish guard, master tags, per-platform plans/cache refs/tags, release tags, and the release ref swap"
 
   # Master publishes are multi-platform. Building linux/arm64 under QEMU on
@@ -964,7 +987,7 @@ jobs:
         # informational fail-build: false below -- one is findings, the
         # other is the scan itself not completing.
         continue-on-error: true
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ env.IMAGE_TAG }}
           output-format: sarif
@@ -981,7 +1004,7 @@ jobs:
           contains(fromJson('["superset", "lean"]'), matrix.build_preset) &&
           steps.grype-scan.outputs.sarif != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ steps.grype-scan.outputs.sarif }}
           # Both `superset` and `lean` are scanned now; without a distinct
@@ -1069,12 +1092,16 @@ jobs:
           docker compose -f docker-compose-image-tag.yml up superset-init --exit-code-from superset-init
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: [docker-build, docker-compose-image-tag]
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     permissions:
       actions: read
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
