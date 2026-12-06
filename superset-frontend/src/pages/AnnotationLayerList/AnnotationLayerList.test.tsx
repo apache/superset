@@ -127,11 +127,12 @@ test('sends only editable fields when saving the same layer twice', async () => 
   const { id, name } = mocklayers[1];
   const descr = 'Layer description';
   const endpoint = `/api/v1/annotation_layer/${id}`;
-  fetchMock.get(endpoint, { result: { id, name, descr } });
-  fetchMock.put(endpoint, ({ options }) => ({
-    id,
-    result: { ...JSON.parse(options.body as string), layer: id },
-  }));
+  let savedFields = { name, descr };
+  fetchMock.get(endpoint, () => ({ result: { id, ...savedFields } }));
+  fetchMock.put(endpoint, ({ options }) => {
+    savedFields = JSON.parse(options.body as string) as typeof savedFields;
+    return { id, result: { ...savedFields, layer: id } };
+  });
   renderAnnotationLayersList();
 
   let currentName = name;
