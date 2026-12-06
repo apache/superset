@@ -228,7 +228,7 @@ const EmbeddedRoute = () => (
     <Suspense fallback={<Loading />}>
       {/* Catches errors in EmbeddedLazyDashboardPage itself; the inner
           boundary keeps the load events running when the dashboard throws. */}
-      <ErrorBoundary>
+      <ErrorBoundary onError={markDashboardLoadFailed}>
         <EmbeddedLazyDashboardPage />
       </ErrorBoundary>
       <ToastContainer position="top" />
