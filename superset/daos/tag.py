@@ -21,7 +21,11 @@ from flask import g
 from sqlalchemy.exc import NoResultFound
 
 from superset.commands.tag.exceptions import TagNotFoundError
-from superset.commands.tag.utils import to_object_model, to_object_type
+from superset.commands.tag.utils import (
+    is_missing_object,
+    to_object_model,
+    to_object_type,
+)
 from superset.daos.base import BaseDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
@@ -386,7 +390,18 @@ class TagDAO(BaseDAO[Tag]):
                     object_id,
                     skip_base_filter=True,
                 )
-                if model and not current_user_can_modify_object(model):
+                if model is None:
+                    # An archived object has nothing to authorize against, so
+                    # keep its association rather than remove it unchecked; it
+                    # keeps its tags on restore. A row on a missing id is
+                    # stale, so drop it: an object created later with that id
+                    # must not inherit the tag.
+                    if not is_missing_object(
+                        object_type,  # type: ignore
+                        object_id,
+                    ):
+                        continue
+                elif not current_user_can_modify_object(model):
                     continue
                 # delete objects that were removed
                 TagDAO.delete_tagged_object(

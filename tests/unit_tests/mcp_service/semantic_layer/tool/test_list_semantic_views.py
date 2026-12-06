@@ -86,7 +86,15 @@ def sources(session, monkeypatch):
         (SemanticLayer, ["uuid", "type", "perm"]),
         (
             SemanticView,
-            ["id", "uuid", "name", "description", "perm", "semantic_layer_uuid"],
+            [
+                "id",
+                "uuid",
+                "name",
+                "description",
+                "perm",
+                "semantic_layer_uuid",
+                "deleted_at",
+            ],
         ),
     ]:
         tables[model] = Table(
