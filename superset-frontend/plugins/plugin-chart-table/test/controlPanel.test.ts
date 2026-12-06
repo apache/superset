@@ -389,3 +389,107 @@ test('aggregate mode shows the aggregate-only controls and hides the raw-only co
   expect(getModeVisibility('all_columns')(props)).toBe(false);
   expect(getModeVisibility('order_by_cols')(props)).toBe(false);
 });
+
+function findPercentMetricsControl(): CustomControlItem {
+  const item = (config.controlPanelSections || [])
+    .flatMap(section => section?.controlSetRows || [])
+    .flat()
+    .find(
+      c =>
+        typeof c === 'object' &&
+        c !== null &&
+        'name' in c &&
+        (c as { name: string }).name === 'percent_metrics',
+    ) as CustomControlItem | undefined;
+  if (!item) {
+    throw new Error('percent_metrics control not found');
+  }
+  return item;
+}
+
+const PAGED_ROW_LIMIT_PERCENTAGES = {
+  query_mode: { value: QueryMode.Aggregate },
+  groupby: { value: ['region'] },
+  metrics: { value: ['revenue'] },
+  percent_metrics: { value: ['revenue'] },
+  server_pagination: { value: true },
+  percent_metric_calculation: { value: 'row_limit' },
+  row_limit: { value: 1000 },
+  time_compare: { value: [] },
+  comparison_type: { value: 'values' },
+};
+
+function percentMetricsWarning(
+  controls: Record<string, unknown>,
+): string | undefined {
+  const mapStateToProps = findPercentMetricsControl().config.mapStateToProps!;
+  return mapStateToProps(
+    {
+      controls,
+      datasource: { columns: [], metrics: [] },
+    } as unknown as ControlPanelState,
+    {
+      value: (controls.percent_metrics as ControlState)?.value,
+    } as ControlState,
+  ).warning;
+}
+
+test('percent_metrics warns that time comparison fails with paged row-limit percentages', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/time comparison, so this chart will show an error/);
+});
+
+test('percent_metrics does not claim an error when time comparison has no metric to compare', () => {
+  // The chart compares only its regular metrics, so with none the request
+  // carries no time offsets and the backend does not refuse it.
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      metrics: { value: [] },
+      time_compare: { value: ['1 year ago'] },
+    }),
+  ).toMatch(/Some data sources and databases can't compute this/);
+});
+
+test('percent_metrics notes that some sources cannot compute paged row-limit percentages', () => {
+  expect(percentMetricsWarning(PAGED_ROW_LIMIT_PERCENTAGES)).toMatch(
+    /Some data sources and databases can't compute this/,
+  );
+});
+
+test('percent_metrics warns about paged row-limit percentages with a row limit of 0', () => {
+  expect(
+    percentMetricsWarning({
+      ...PAGED_ROW_LIMIT_PERCENTAGES,
+      row_limit: { value: 0 },
+    }),
+  ).toMatch(/not just the current page/);
+});
+
+test.each([
+  ['server pagination is off', { server_pagination: { value: false } }],
+  [
+    'percentages use all records',
+    { percent_metric_calculation: { value: 'all_records' } },
+  ],
+  ['there are no percentage metrics', { percent_metrics: { value: [] } }],
+])('percent_metrics has no warning when %s', (_, override) => {
+  expect(
+    percentMetricsWarning({ ...PAGED_ROW_LIMIT_PERCENTAGES, ...override }),
+  ).toBeUndefined();
+});
+
+test('percent_metrics recomputes its warning at render, from the current controls', () => {
+  const { shouldMapStateToProps } = findPercentMetricsControl().config;
+  expect(
+    shouldMapStateToProps?.(
+      {} as ControlPanelState,
+      {} as ControlPanelState,
+      {} as ControlState,
+    ),
+  ).toBe(true);
+});

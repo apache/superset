@@ -27,6 +27,7 @@ on:
     paths:
       - ".github/workflows/testcontainers.yml"
       - "tests/testcontainers/**"
+      - "!tests/testcontainers/versioning/**"
       - "superset/db_engine_specs/**"
       - "pyproject.toml"
       - "requirements/development.in"
@@ -165,6 +166,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfbclient2
+      - name: Pre-pull Db2 image
+        # testcontainers pulls the fixture's image only when it is missing
+        # locally, in a single attempt (neither it nor docker-py retries a
+        # pull), and one transient dial timeout to icr.io failed ~1.6% of
+        # db2 runs before any test ran. Pull it here instead, retrying only
+        # the pull; each ~30s dial timeout plus the 30s/60s wait spans
+        # icr.io's 60s DNS TTL, so a retry can reach a different address
+        # (it serves one rotating A record). The image name comes from
+        # Db2Container itself so it cannot drift from the fixture's.
+        if: matrix.dialect == 'db2'
+        run: |
+          image="$(python -c 'from testcontainers.community.db2 import Db2Container; print(Db2Container().image)')"
+          for delay in 30 60; do
+            docker pull "$image" && exit 0
+            echo "::warning::docker pull $image failed; retrying in ${delay}s"
+            sleep "$delay"
+          done
+          docker pull "$image" && exit 0
+          echo "::error::docker pull $image failed after 3 attempts"
+          exit 1
       - name: Run testcontainers db_engine_specs tests (${{ matrix.dialect }})
         # nightly_only dialects are already excluded from the matrix itself
         # on pull_request runs (see the compute-matrix job above), so this
@@ -182,10 +203,16 @@ jobs:
           retention-days: 7
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: [testcontainers]
-    if: always() && (github.event_name != 'schedule' || github.repository == 'apache/superset')
+    if: always() && (github.event_name != 'schedule' || github.repository == 'apache/superset') && github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     permissions:
       actions: read
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

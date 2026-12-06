@@ -43,6 +43,7 @@ from superset.models.sql_types import parse_currency_string
 from superset.subjects.schemas import SubjectReferenceField
 from superset.utils import json
 from superset.utils.core import FilterOperator
+from superset.utils.date_parser import get_since_until
 from superset.utils.number_format import is_valid_d3_format
 from superset.utils.schema import DiscardIsManagedExternallyMixin
 
@@ -91,10 +92,12 @@ def validate_python_date_format(dt_format: str) -> bool:
 def validate_d3format(value: str | None) -> None:
     if not is_valid_d3_format(value):
         raise ValidationError(
-            _(
-                "Invalid number format: must be a d3-format specifier or a "
-                "supported named format"
-            )
+            [
+                _(
+                    "Invalid number format: must be a d3-format specifier or a "
+                    "supported named format"
+                )
+            ]
         )
 
 
@@ -115,6 +118,36 @@ def validate_partition_key(value: str) -> None:
         raise ValidationError(
             str(_("A partition key must be a whole number within the 64-bit range."))
         )
+
+
+def get_default_time_filter(extra: Any) -> str | None:
+    """
+    Return a dataset's ``extra.default_time_filter`` from its ``extra``, given as
+    a JSON string or a dict. Like Explore, treat unparseable metadata,
+    non-string values and empty strings as unset.
+    """
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except ValueError:
+            return None
+    time_range = extra.get("default_time_filter") if isinstance(extra, dict) else None
+    return time_range if isinstance(time_range, str) and time_range else None
+
+
+def validate_default_time_filter(time_range: str) -> None:
+    """
+    Reject a dataset default time filter that the time range parser cannot
+    evaluate, since every new chart on the dataset would fail to query.
+    """
+    try:
+        get_since_until(time_range=time_range)
+    except (ValueError, ValidationError) as ex:
+        # `str`, because marshmallow reads a lazy string as a list of messages.
+        raise ValidationError(
+            str(_("Invalid default time filter: %(range)s", range=time_range)),
+            field_name="extra",
+        ) from ex
 
 
 class ResolveIsCertifiedMixin(Schema):
@@ -521,6 +554,16 @@ class ImportV1DatasetSchema(Schema):
         return data
 
     @validates_schema
+    def validate_extra_default_time_filter(
+        self, data: dict[str, Any], **kwargs: Any
+    ) -> None:
+        """
+        Reject a default time filter that new charts could not query.
+        """
+        if time_range := get_default_time_filter(data.get("extra")):
+            validate_default_time_filter(time_range)
+
+    @validates_schema
     def validate_unique_child_uuids(self, data: dict[str, Any], **kwargs: Any) -> None:
         """
         Reject a payload where two metrics (or two columns) share a UUID.
@@ -571,7 +614,10 @@ class ImportV1DatasetSchema(Schema):
     metrics = fields.List(fields.Nested(ImportV1MetricSchema))
     version = fields.String(required=True)
     database_uuid = fields.UUID(required=True)
-    data = fields.URL()
+    # Dataset import fetches remote data through http/https openers only, so
+    # constrain the accepted schemes here to match (the default also admits
+    # ftp/ftps).
+    data = fields.URL(schemes={"http", "https"})
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     external_url = fields.String(allow_none=True)
     normalize_columns = fields.Boolean(load_default=False)
