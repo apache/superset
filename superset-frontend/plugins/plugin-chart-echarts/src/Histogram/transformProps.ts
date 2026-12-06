@@ -30,6 +30,7 @@ import {
   tooltipHtml,
   tooltipMarker,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import { HistogramChartProps, HistogramTransformedProps } from './types';
 import { LegendOrientation, LegendType, Refs } from '../types';
 import { defaultGrid, defaultYAxis } from '../defaults';
@@ -41,10 +42,10 @@ import {
 } from '../utils/series';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPercentFormatter } from '../utils/formatters';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import {
   HistogramBin,
   getHistogramCrossFilterKey,
-  getSelectedHistogramKeys,
   parseBinKey,
 } from './crossFilter';
 
@@ -89,7 +90,7 @@ export default function transformProps(
   const queryData = queriesData[0] ?? { data: [] };
   const data = queryData.data ?? [];
   const coltypeMapping = getColtypesMapping(queryData);
-  const selectedKeys = getSelectedHistogramKeys(filterState?.selectedValues);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
 
   const formatter = (format: string) =>
@@ -202,7 +203,7 @@ export default function transformProps(
           ),
         );
       }
-      const totalRow = ['Total', yAxisFormatter.format(total)];
+      const totalRow = [t('Total'), yAxisFormatter.format(total)];
       if (!normalize) {
         totalRow.push(percentFormatter.format(1));
       }
