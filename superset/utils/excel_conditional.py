@@ -806,16 +806,6 @@ def _apply_fill_or_scale(
         text_color,
     ):
         return
-    if operator in _CELL_IS_OPERATORS and same_column:
-        _add_cell_is_rule(
-            sheet,
-            cell_range,
-            _CELL_IS_OPERATORS[operator],
-            [_excel_literal(rule.get("targetValue"))],
-            rgb,
-            text_color=text_color,
-        )
-        return
     if operator in _CELL_IS_OPERATORS or operator in _RANGE_OPERATORS:
         formula = _condition_formula(source_ref, rule)
         if formula:
