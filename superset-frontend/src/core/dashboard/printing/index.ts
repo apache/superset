@@ -18,6 +18,7 @@
  */
 
 export * from './types';
+export { default as CanvasPrintView } from './CanvasPrintView';
 export {
   captureCanvasSnapshot,
   type CanvasSource,

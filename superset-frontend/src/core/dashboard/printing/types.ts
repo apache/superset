@@ -35,6 +35,7 @@ export type DashboardNode = dashboardApi.DashboardNode;
 
 /** Bumped whenever a consumer would need to change to read a document. */
 export const PRINT_CONTRACT_VERSION = 1;
+export type PrintReadiness = 'loading' | 'ready' | 'failed';
 
 /**
  * One source's live value on `dashboard.VALUE_CHANGED_EVENT` at capture time,
