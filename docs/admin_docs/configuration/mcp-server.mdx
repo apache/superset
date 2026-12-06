@@ -1511,6 +1511,17 @@ because they may be intentional content.
 
 ### Error Sanitization
 
+MCP tool errors preserve actionable Superset validation and command messages for
+signed-in users, including when `EMBEDDED_SUPERSET` is enabled. Embedded guests
+receive sanitized errors under the same rules as the chart-data API. The error
+middleware uses the principal resolved by the tool worker even after its Flask
+context closes. If no principal was resolved, it falls back to the request's
+sanitization check and redacts details when the principal cannot be determined.
+
+When dashboard-scoped SQL cannot resolve its default catalog or schema, the
+tool refuses the query with a fixed message and logs the exception server-side.
+Driver hostnames, SQL statements, and parameters are not included in that refusal.
+
 The `GlobalErrorHandlerMiddleware` automatically redacts sensitive information from all error messages before they reach the LLM client. The following are replaced with generic messages:
 
 - **Database connection strings** — replaced with a generic connection error message
