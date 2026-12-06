@@ -650,7 +650,11 @@ class TaskDAO(BaseDAO[Task]):
         """
         if not uuids:
             return []
-        return cls._query().filter(Task.uuid.in_(uuids)).all()
+        # Share-lock so TaskPruneCommand cannot delete a prerequisite (and
+        # cascade away the new edge) before the submitting transaction commits.
+        return (
+            cls._query().filter(Task.uuid.in_(uuids)).with_for_update(read=True).all()
+        )
 
     @classmethod
     def add_dependencies(cls, task_id: int, depends_on_task_ids: list[int]) -> None:

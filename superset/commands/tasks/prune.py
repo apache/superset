@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timedelta
 
 import sqlalchemy as sa
+from sqlalchemy.orm import aliased
 from superset_core.tasks.types import TaskStatus
 
 from superset import db
@@ -67,9 +68,23 @@ class TaskPruneCommand(BaseCommand):
 
         # Select all IDs that need to be deleted
         # Only delete completed tasks (success, failure, or aborted)
+        from superset.models.task_dependencies import TaskDependency
         from superset.models.tasks import Task
+        from superset.tasks.constants import TERMINAL_STATES
+
+        # A prerequisite must outlive its non-terminal dependents: deleting it
+        # cascades the edge away and the dependent would then run unchecked.
+        dependent = aliased(Task)
+        pending_dependents = (
+            sa.select(TaskDependency.depends_on_task_id)
+            .join(dependent, dependent.id == TaskDependency.task_id)
+            .where(dependent.status.notin_(TERMINAL_STATES))
+        )
 
         select_stmt = sa.select(Task.id).where(
+            ~sa.exists(
+                pending_dependents.where(TaskDependency.depends_on_task_id == Task.id)
+            ),
             Task.ended_at < datetime.now() - timedelta(days=self.retention_period_days),
             Task.status.in_(
                 [
@@ -96,21 +111,54 @@ class TaskPruneCommand(BaseCommand):
 
         next_logging_threshold = 1
 
+        # End the selection transaction so each batch starts a fresh one.
+        db.session.commit()
+        read_committed = db.session.get_bind().dialect.name in ("mysql", "postgresql")
+
         # Iterate over the IDs in batches
-        for i in range(0, total_rows, batch_size):
+        for i in range(0, len(ids_to_delete), batch_size):
             batch_ids = ids_to_delete[i : i + batch_size]
 
-            # Delete the selected batch using IN clause
-            result = db.session.execute(sa.delete(Task).where(Task.id.in_(batch_ids)))
+            # Under REPEATABLE READ the recheck below would read a snapshot taken
+            # before the lock wait and miss an edge committed by submit.
+            if read_committed:
+                db.session.connection(
+                    execution_options={"isolation_level": "READ COMMITTED"}
+                )
 
-            # Update the total number of deleted records
-            total_deleted += result.rowcount
+            # Recheck under lock: a dependent may have been submitted since the
+            # selection above (submit share-locks its prerequisites).
+            db.session.execute(
+                sa.select(Task.id).where(Task.id.in_(batch_ids)).with_for_update()
+            )
+            keep_ids = set(
+                db.session.execute(
+                    pending_dependents.where(
+                        TaskDependency.depends_on_task_id.in_(batch_ids)
+                    ).with_for_update(read=True)
+                )
+                .scalars()
+                .all()
+            )
+            batch_ids = [task_id for task_id in batch_ids if task_id not in keep_ids]
+            total_rows -= len(keep_ids)
+
+            # Delete the selected batch using IN clause
+            if batch_ids:
+                result = db.session.execute(
+                    sa.delete(Task).where(Task.id.in_(batch_ids))
+                )
+
+                # Update the total number of deleted records
+                total_deleted += result.rowcount
 
             # Explicitly commit the transaction given that if an error occurs, we want to ensure that the  # noqa: E501
             # records that have been deleted so far are committed
             db.session.commit()
 
             # Log the number of deleted records every 1% increase in progress
+            if not total_rows:
+                continue
             percentage_complete = (total_deleted / total_rows) * 100
             if percentage_complete >= next_logging_threshold:
                 logger.info(
