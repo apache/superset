@@ -312,6 +312,11 @@ const renderFilterTypeOption = (option: TypeOption) => (
   </span>
 );
 
+const customTimePresets = useSelector<
+  { dashboardInfo?: { metadata?: { custom_time_presets?: string[] } } },
+  string[] | undefined
+>(state => state.dashboardInfo?.metadata?.custom_time_presets);
+
 // TODO: Rename the filter plugins and remove this mapping
 const FILTER_TYPE_NAME_MAPPING = {
   [t('Select filter')]: t('Value'),
@@ -1843,6 +1848,9 @@ const FiltersConfigForm = (
                                         >
                                           <DateFilterComponent
                                             name="time_range"
+                                            customTimePresets={
+                                              customTimePresets
+                                            }
                                             onChange={timeRange => {
                                               setNativeFilterFieldValues(
                                                 form,

@@ -60,7 +60,6 @@ import {
   DateLabel,
 } from './components';
 import { CurrentCalendarFrame } from './components/CurrentCalendarFrame';
-import { useSelector } from 'react-redux';
 
 const StyledRangeType = styled(Select)`
   width: 272px;
@@ -153,22 +152,17 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
     displayFormat,
+    customTimePresets,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
-
-  const customPresets =
-    useSelector<
-      { dashboardInfo?: { metadata?: { custom_time_presets?: string[] } } },
-      string[] | undefined
-    >(state => state.dashboardInfo?.metadata?.custom_time_presets) ?? [];
 
   const value = props.value ?? defaultTimeFilter;
   const [actualTimeRange, setActualTimeRange] = useState<string>(value);
 
   const [show, setShow] = useState<boolean>(false);
   const guessedFrame = useMemo(
-    () => guessFrame(value, customPresets),
-    [value, customPresets],
+    () => guessFrame(value, customTimePresets),
+    [value, customTimePresets],
   );
   const [frame, setFrame] = useState<FrameType>(guessedFrame);
   const [lastFetchedTimeRange, setLastFetchedTimeRange] = useState(value);
@@ -333,7 +327,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       />
       {frame !== 'No filter' && <Divider />}
       {frame === 'Common' && (
-        <CommonFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <CommonFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          customTimePresets={customTimePresets}
+        />
       )}
       {frame === 'Calendar' && (
         <CalendarFrame value={timeRangeValue} onChange={setTimeRangeValue} />

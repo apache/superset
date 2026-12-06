@@ -18,8 +18,6 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { Radio, RadioChangeEvent } from '@superset-ui/core/components/Radio';
-import { useSelector } from 'react-redux';
-import { RootState } from 'src/dashboard/types';
 import {
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_SET,
@@ -31,12 +29,9 @@ import {
 } from 'src/explore/components/controls/DateFilterControl/types';
 
 export function CommonFrame(props: FrameComponentProps) {
-  const dashboardMetadata = useSelector(
-    (state: RootState) => state.dashboardInfo?.metadata,
-  );
-  const dashboardCustomPresets = dashboardMetadata?.custom_time_presets || [];
+  const customPresets = props.customTimePresets ?? [];
 
-  const customOptions = dashboardCustomPresets.map((preset: string) => ({
+  const customOptions = customPresets.map((preset: string) => ({
     value: preset,
     label: preset,
   }));
@@ -46,7 +41,7 @@ export function CommonFrame(props: FrameComponentProps) {
   let commonRange = 'Last week';
   if (
     COMMON_RANGE_SET.has(props.value as CommonRangeType) ||
-    dashboardCustomPresets.includes(props.value)
+    customPresets.includes(props.value)
   ) {
     commonRange = props.value;
   } else {
