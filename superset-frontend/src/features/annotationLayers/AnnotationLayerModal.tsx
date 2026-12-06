@@ -94,11 +94,11 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
   show,
   layer = null,
 }) => {
-  const [disableSave, setDisableSave] = useState<boolean>(true);
   const [currentLayer, setCurrentLayer] =
     useState<AnnotationLayerObject | null>();
   const [isHidden, setIsHidden] = useState<boolean>(true);
   const isEditMode = layer !== null;
+  const disableSave = !currentLayer?.name?.trim();
 
   // annotation layer fetch logic
   const {
@@ -131,6 +131,10 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
   };
 
   const onSave = () => {
+    if (disableSave) {
+      return;
+    }
+
     if (isEditMode) {
       // Edit
       if (currentLayer?.id) {
@@ -177,14 +181,6 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
     setCurrentLayer(data);
   };
 
-  const validate = () => {
-    if (currentLayer?.name?.length) {
-      setDisableSave(false);
-    } else {
-      setDisableSave(true);
-    }
-  };
-
   // Initialize
   useEffect(() => {
     if (
@@ -212,14 +208,6 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
       setCurrentLayer(resource);
     }
   }, [resource]);
-
-  // Validation
-  useEffect(() => {
-    validate();
-  }, [
-    currentLayer ? currentLayer.name : '',
-    currentLayer ? currentLayer.descr : '',
-  ]);
 
   // Show/hide
   if (isHidden && show) {
