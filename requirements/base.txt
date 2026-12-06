@@ -44,7 +44,7 @@ cachelib==0.17.0
     # via
     #   flask-caching
     #   flask-session
-cachetools==8.0.1
+cachetools==8.0.3
     # via apache-superset (pyproject.toml)
 cattrs==25.1.1
     # via requests-cache
@@ -103,7 +103,7 @@ email-validator==2.2.0
     # via flask-appbuilder
 et-xmlfile==2.0.0
     # via openpyxl
-filelock==3.20.3
+filelock==4.3.2
     # via -r requirements/base.in
 flask==3.1.3
     # via
@@ -195,7 +195,7 @@ jinja2==3.1.6
     # via
     #   flask
     #   flask-babel
-jsonpath-ng==1.13.0
+jsonpath-ng==1.17.0
     # via apache-superset (pyproject.toml)
 jsonschema==4.23.0
     # via
@@ -239,8 +239,10 @@ marshmallow-union==0.1.15.post1
     # via apache-superset (pyproject.toml)
 mdurl==0.1.2
     # via markdown-it-py
-msgpack==1.2.3
-    # via apache-superset (pyproject.toml)
+msgpack==1.2.4
+    # via
+    #   -r requirements/base.in
+    #   apache-superset (pyproject.toml)
 msgspec==0.19.0
     # via flask-session
 nh3==0.3.7
@@ -289,17 +291,17 @@ pyarrow==26.0.1
     #   -r requirements/base.in
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via pyasn1-modules
 pyasn1-modules==0.4.2
     # via google-auth
 pycparser==2.22
     # via cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via pydantic
 pygeohash==3.2.2
     # via apache-superset (pyproject.toml)
@@ -461,7 +463,7 @@ wtforms-json==0.3.5
     # via apache-superset (pyproject.toml)
 xlrd==2.0.2
     # via pandas
-xlsxwriter==3.3.1
+xlsxwriter==3.3.4
     # via
     #   apache-superset (pyproject.toml)
     #   pandas

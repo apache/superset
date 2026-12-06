@@ -16,21 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-declare module 'dom-to-pdf' {
-  interface Image {
-    type: string;
-    quality: number;
-  }
+import { supersetTheme } from '@apache-superset/core/theme';
+import { render } from '@superset-ui/core/spec';
+import { TimePicker, TimeRangePicker } from '.';
 
-  interface Options {
-    margin: number;
-    filename: string;
-    image: Image;
-    html2canvas: object;
-    excludeClassNames?: string[];
-  }
-
-  function domToPdf(elementToPrint: Element, options?: Options): Promise<any>;
-
-  export default domToPdf;
-}
+test.each([
+  ['TimePicker', <TimePicker key="time" />],
+  ['TimeRangePicker', <TimeRangePicker key="range" />],
+])('%s border uses colorTextTertiary for non-text contrast', (_, element) => {
+  const { container } = render(element);
+  const root = container.querySelector('.ant-picker') as Element;
+  expect(getComputedStyle(root).getPropertyValue('--ant-color-border')).toBe(
+    supersetTheme.colorTextTertiary,
+  );
+});
