@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- On databases configured to disallow DML, SQL Lab now re-checks the
+  regenerated statement text that is actually sent to the engine against the
+  statement-type policy, in addition to the up-front check on the parsed query.
+  As a result, a `SQL_QUERY_MUTATOR` that introduces a data-modifying statement
+  can cause those queries to be rejected on such databases. With
+  `MUTATE_AFTER_SPLIT=False` the mutator sees the whole query, so a mutator that
+  adds a data-modifying statement there will cause every query on a DML-disabled
+  database to be rejected. This is operator configuration; adjust the mutator if
+  it intentionally rewrites queries on DML-disabled databases.
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
