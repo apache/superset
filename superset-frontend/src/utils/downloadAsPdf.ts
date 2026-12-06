@@ -25,6 +25,9 @@ import { logging } from '@apache-superset/core/utils';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { createEnhancedClone, filterCssVariables } from './downloadAsImage';
 import { forceLoadAllCharts, restoreVirtualization } from './downloadUtils';
+import preparePdfCapture, { truncationWarning } from './preparePdfCapture';
+import extractPdfTable from './extractPdfTable';
+import buildTablePdf, { canDrawInPdf } from './tableToPdf';
 
 const pdfCompressionLevel = getBootstrapData().common.pdf_compression_level;
 
@@ -344,11 +347,59 @@ export default function downloadAsPdf(
     const unexportableCanvases = markUnexportableCanvases(elementToPrint);
     const filename = `${generateFileStem(description)}.pdf`;
 
-    return renderElementToPdf(
+    // A table chart is drawn as real PDF content (sharp, selectable text, repeated
+    // header on each page) instead of a picture of the on-screen table. Anything
+    // else, or a table the PDF fonts cannot draw, takes the picture-based path.
+    const tableExport = extractPdfTable(
       elementToPrint as HTMLElement,
-      filename,
-      (pdfCompressionLevel as ImageCompression) || 'NONE',
-    )
+      description,
+    );
+    if (tableExport && canDrawInPdf(tableExport.table)) {
+      try {
+        const { doc, shownRows, shownColumns } = buildTablePdf(
+          tableExport.table,
+        );
+        doc.save(filename);
+        const warning = truncationWarning(
+          shownRows < tableExport.totalRows
+            ? [shownRows, tableExport.totalRows]
+            : null,
+          shownColumns < tableExport.totalColumns
+            ? [shownColumns, tableExport.totalColumns]
+            : null,
+        );
+        if (warning) {
+          addWarningToast?.(warning);
+        }
+        if (didForceLoad) {
+          restoreVirtualization();
+        }
+        return undefined;
+      } catch (e) {
+        logging.error('Table PDF generation failed, using the screenshot', e);
+      }
+    }
+
+    // renderElementToPdf clones the element synchronously before its first
+    // await, so the layout changes are only needed for that call and are
+    // reverted straight after it starts.
+    const { restore, warning } = preparePdfCapture(
+      elementToPrint as HTMLElement,
+    );
+    let capture: Promise<void>;
+    try {
+      capture = renderElementToPdf(
+        elementToPrint as HTMLElement,
+        filename,
+        (pdfCompressionLevel as ImageCompression) || 'NONE',
+      );
+    } finally {
+      restore();
+    }
+    if (warning) {
+      addWarningToast?.(warning);
+    }
+    return capture
       .catch((e: Error) => {
         logging.error('PDF generation failed', e);
         addWarningToast?.(PDF_DOWNLOAD_FAILED_MESSAGE);

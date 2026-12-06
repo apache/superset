@@ -24,6 +24,7 @@ import downloadAsPdf, {
   renderElementToPdf,
 } from './downloadAsPdf';
 import { forceLoadAllCharts } from './downloadUtils';
+import buildTablePdf, { canDrawInPdf } from './tableToPdf';
 
 const mockSave = jest.fn();
 const mockAddPage = jest.fn();
@@ -63,6 +64,19 @@ jest.mock('@superset-ui/core', () => ({
   getTimeFormatter: jest.fn(),
   TimeFormats: {},
   SupersetClient: {},
+}));
+
+jest.mock('./tableToPdf', () => ({
+  __esModule: true,
+  default: jest.fn(() => ({
+    doc: { save: jest.fn() },
+    shownRows: 5,
+    shownColumns: 1,
+  })),
+  canDrawInPdf: jest.fn(() => true),
+  PDF_MAX_ROWS: 1000,
+  PDF_MAX_COLUMNS: 30,
+  PDF_PRINT_GRAYS: jest.requireActual('./tableToPdf').PDF_PRINT_GRAYS,
 }));
 
 jest.mock('./downloadUtils', () => ({
@@ -653,4 +667,68 @@ test('computes page break offsets from the expanded clone rather than the live c
   } finally {
     element.remove();
   }
+});
+
+const tableChart = (rows: number) => {
+  const element = document.createElement('div');
+  const table = document.createElement('table');
+  table
+    .createTHead()
+    .insertRow()
+    .appendChild(document.createElement('th')).textContent = 'name';
+  const body = table.createTBody();
+  for (let r = 0; r < rows; r += 1) {
+    body.insertRow().insertCell().textContent = `row ${r}`;
+  }
+  element.appendChild(table);
+  return element;
+};
+
+test('draws a table chart as a real PDF and warns when fewer rows fit than the table has', async () => {
+  jest.spyOn(document, 'querySelector').mockReturnValue(tableChart(250));
+  const addWarningToast = jest.fn();
+
+  await downloadAsPdf(
+    '.some-selector',
+    'test-file',
+    true,
+    addWarningToast,
+  )({} as SyntheticEvent);
+
+  expect(buildTablePdf).toHaveBeenCalledWith(
+    expect.objectContaining({ title: 'test-file' }),
+  );
+  expect(mockToCanvas).not.toHaveBeenCalled();
+  expect(addWarningToast).toHaveBeenCalledWith(
+    'The PDF shows %s of %s rows. Use CSV or Excel export to get all the data.',
+  );
+});
+
+test('falls back to the picture-based export when the table cannot be drawn as text, and leaves the page as it was', async () => {
+  const element = tableChart(250);
+  jest.spyOn(document, 'querySelector').mockReturnValue(element);
+  (canDrawInPdf as jest.Mock).mockReturnValueOnce(false);
+  let hiddenDuringCapture = 0;
+  mockToCanvas.mockImplementation(() => {
+    hiddenDuringCapture = element.querySelectorAll(
+      'tr[style*="display: none"]',
+    ).length;
+    return Promise.resolve({ width: 600, height: 800 });
+  });
+  const addWarningToast = jest.fn();
+
+  await downloadAsPdf(
+    '.some-selector',
+    'test-file',
+    true,
+    addWarningToast,
+  )({} as SyntheticEvent);
+
+  expect(hiddenDuringCapture).toBe(50);
+  expect(element.querySelectorAll('tr[style*="display: none"]')).toHaveLength(
+    0,
+  );
+  expect(addWarningToast).toHaveBeenCalledWith(
+    'The PDF shows %s of %s rows. Use CSV or Excel export to get all the data.',
+  );
 });
