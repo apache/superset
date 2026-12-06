@@ -4132,7 +4132,7 @@ class TestDatabaseApi(SupersetTestCase):
                             "$.oauth2_client_info.secret": "OAuth2 client secret",
                         },
                         "supports_file_upload": True,
-                        "supports_dynamic_catalog": False,
+                        "supports_dynamic_catalog": True,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
