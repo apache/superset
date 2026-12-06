@@ -9,7 +9,7 @@ permissions: {}
 jobs:
   check-hold-label:
     # Skip before allocating a runner so PRs without a hold pass the check for free.
-    if: contains(github.event.pull_request.labels.*.name, 'hold!')
+    if: contains(join(github.event.pull_request.labels.*.name, ','), 'hold')
     runs-on: ubuntu-slim
     steps:
       - name: Block merge while the hold label is present
