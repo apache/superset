@@ -65,6 +65,7 @@ from superset.jinja_context import (
 )
 from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.sql.parse import Table
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
@@ -4360,3 +4361,61 @@ def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) ->
     processor.set_context(i18n="a template param, not a function")
 
     assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"
+
+
+@pytest.mark.parametrize(
+    "template, method, table",
+    [
+        (
+            "{{ presto.latest_partition('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partitions('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition('t', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other.t') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+    ],
+)
+def test_partition_macros_read_the_default_location(
+    mocker: MockerFixture, template: str, method: str, table: Table
+) -> None:
+    """
+    Partition macros resolve a table name against the catalog and schema set
+    with ``set_default_location``, not the connection's default schema.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+    processor = PrestoTemplateProcessor(database=database)
+    processor.set_default_location("warehouse", "selected")
+
+    processor.process_template(template)
+
+    getattr(database.db_engine_spec, method).assert_called_once()
+    assert getattr(database.db_engine_spec, method).call_args.kwargs["table"] == table
+
+
+def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None:
+    """A SQL Lab query's catalog and schema are the default location."""
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    query = mocker.MagicMock(catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, query=query)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )

@@ -1646,3 +1646,52 @@ class TestDestructiveDDLBlocking:
             assert data["success"] is False
             assert "Destructive DDL" in data["error"]
             ddl_mocks.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_ddl_guard_reads_partitions_in_the_selected_schema(app_context) -> None:
+    """
+    The destructive-SQL guard renders the template, which runs partition
+    macros; they read the table in the request's schema, the one the access
+    check qualified, not the table of the same name in the default schema.
+    """
+    import sys
+
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.extensions import feature_flag_manager
+    from superset.mcp_service.sql_lab.schemas import ExecuteSqlRequest
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    execute_sql_mod = sys.modules["superset.mcp_service.sql_lab.tool.execute_sql"]
+    database = Database(database_name="presto_db", sqlalchemy_uri="presto://host/hive")
+    request = ExecuteSqlRequest(
+        database_id=1,
+        sql="SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+        catalog="hive",
+        schema_name="selected",
+    )
+    ctx = MagicMock()
+
+    async def _noop(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    ctx.error = _noop
+    with (
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+        patch.object(
+            feature_flag_manager,
+            "get_feature_flags",
+            return_value={"ENABLE_TEMPLATE_PROCESSING": True},
+        ),
+    ):
+        result = await execute_sql_mod._validate_non_destructive_sql(
+            request, ctx, database, request.sql, {}
+        )
+
+    assert result is None
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
