@@ -54,6 +54,14 @@ assists people when migrating to a new version.
   `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
   restores the cascade. The dependent-asset check (HTTP 409) now applies only
   when deleting semantic views.
+- The `reap_orphaned_tasks` beat job now also fails GTF tasks that stay
+  `PENDING` with no worker ever picking them up (no heartbeat and no Celery
+  id, e.g. the Celery message was lost or never sent), so their dedup key is
+  freed. A task is failed once it has been queued longer than
+  `GTF_QUEUED_TASK_TIMEOUT` (default `3600` seconds); time a DAG dependent
+  spends waiting on prerequisites does not count. Set it above the longest
+  broker backlog you expect, or to `None` or `0` to keep the previous
+  behavior of never failing such tasks.
 
 - Disallowed SQL functions are combined across each engine spec's inheritance
   hierarchy. ClickHouse Connect (`clickhousedb`) uses the ClickHouse list;

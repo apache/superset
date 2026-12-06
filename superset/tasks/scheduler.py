@@ -484,7 +484,8 @@ def execute_task(
     # terminal, instead of parking this worker slot. Crucially this runs BEFORE
     # _persist_celery_task_id and the heartbeat, so a merely-deferred PENDING task
     # carries no heartbeat and can't be mistaken for abandoned active work by the
-    # reaper (which ignores null-heartbeat tasks). all_success semantics: if any
+    # reaper's orphan scan. The unclaimed scan skips it while a prerequisite is
+    # active or ended within GTF_QUEUED_TASK_TIMEOUT. all_success semantics: if any
     # prerequisite ended non-success, fail without running (cascades to dependents).
     unmet = unmet_prerequisite(task)
     if unmet is DAG_WAITING:
@@ -501,9 +502,9 @@ def execute_task(
         # Re-sends the same task id/args/kwargs. self.retry raises the Retry
         # sentinel Celery expects; if it instead fails to publish the replacement
         # message (broker down), that would escape as a non-Retry exception and
-        # leave this task PENDING with no heartbeat — unreapable, the same shape as
-        # a failed enqueue. So only the Retry sentinel is allowed to propagate;
-        # any other error fails the task terminally.
+        # leave this task PENDING with no heartbeat until the unclaimed scan fails
+        # it, the same shape as a failed enqueue. So only the Retry sentinel is
+        # allowed to propagate; any other error fails the task terminally.
         try:
             raise self.retry(countdown=countdown, max_retries=None)
         except Retry:

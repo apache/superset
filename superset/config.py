@@ -3979,11 +3979,11 @@ GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
 # heartbeat, no Celery id) this many seconds after creation, e.g. when the
 # Celery message was lost or never sent, so their dedup key is freed. Time a DAG
 # dependent spends waiting on prerequisites does not count. Set it above the
-# longest broker backlog you expect. The cutoff uses the earlier of the database
-# clock (UTC) and the local clock against created_on (local time), so on hosts
-# ahead of UTC a task is failed later, never earlier. Web and worker hosts must
-# share one timezone, since created_on is written by the host that creates the
-# task. None or 0 disables it.
+# longest broker backlog you expect. created_on is stored in local time, so the
+# cutoff is converted to local time and a DST change never fails a task early
+# (after the clocks go back it can fail up to an hour late). Web and worker hosts
+# must share one timezone, since created_on is written by the host that creates
+# the task. None or 0 disables it.
 GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------

@@ -17,7 +17,7 @@
 """Task DAO for Global Task Framework (GTF)"""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast, Literal, TypedDict
 from uuid import UUID
 
@@ -223,15 +223,20 @@ class TaskDAO(BaseDAO[Task]):
 
         Cutoffs are anchored on the *database* clock (naive UTC, like the
         prerequisite ``ended_at``). ``created_on`` is the creating host's naive
-        local time, so its cutoff takes the earlier of the database clock and
-        this host's local clock: a host timezone behind UTC then cannot fail a
-        healthy queued task early.
+        local time, so the UTC cutoff is converted to this host's local time,
+        which covers a DST jump forward. The local clock minus the timeout is
+        used instead when it is earlier, as it is after the clocks went back
+        inside the window, so a task is never failed before the timeout passes.
 
         Skips the base filter: internal maintenance over all tasks, not a
         user-facing listing.
         """
         timeout = timedelta(seconds=queued_timeout_seconds)
         db_now = cls._db_utcnow()
+        utc_cutoff = (db_now - timeout).replace(tzinfo=timezone.utc)
+        created_cutoff = min(
+            utc_cutoff.astimezone().replace(tzinfo=None), datetime.now() - timeout
+        )
         prerequisite = aliased(Task)
         pending_prerequisite = (
             db.session.query(TaskDependency.id)
@@ -250,7 +255,7 @@ class TaskDAO(BaseDAO[Task]):
             .filter(
                 Task.status == TaskStatus.PENDING.value,
                 _unclaimed(),
-                Task.__table__.c.created_on < min(db_now, datetime.now()) - timeout,
+                Task.__table__.c.created_on < created_cutoff,
                 ~pending_prerequisite,
             )
             .all()
