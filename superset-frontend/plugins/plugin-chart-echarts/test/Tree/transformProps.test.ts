@@ -20,6 +20,8 @@ import { ChartProps } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
 import transformProps from '../../src/Tree/transformProps';
 import { EchartsTreeChartProps } from '../../src/Tree/types';
+import { OpacityEnum } from '../../src/constants';
+import { getTreeCrossFilterKey } from '../../src/Tree/crossFilter';
 
 describe('EchartsTree transformProps', () => {
   const formData = {
@@ -82,16 +84,28 @@ describe('EchartsTree transformProps', () => {
               data: [
                 {
                   name: 'root',
+                  nodeId: '1',
+                  nodeName: 'root',
                   children: [
                     {
                       name: 'first_child',
+                      nodeId: '2',
+                      nodeName: 'first_child',
                       value: 10,
                       children: [
                         {
                           name: 'second_child',
+                          nodeId: '3',
+                          nodeName: 'second_child',
                           value: 10,
                           children: [
-                            { name: 'third_child', value: 10, children: [] },
+                            {
+                              name: 'third_child',
+                              nodeId: '4',
+                              nodeName: 'third_child',
+                              value: 10,
+                              children: [],
+                            },
                           ],
                         },
                       ],
@@ -149,18 +163,26 @@ describe('EchartsTree transformProps', () => {
               data: [
                 {
                   name: 'root',
+                  nodeId: '1',
+                  nodeName: 'root',
                   children: [
                     {
                       name: 'first_child',
+                      nodeId: '4',
+                      nodeName: 'first_child',
                       value: 40,
                       children: [
                         {
                           name: 'second_child',
+                          nodeId: '2',
+                          nodeName: 'second_child',
                           value: 20,
                           children: [],
                         },
                         {
                           name: 'second_child',
+                          nodeId: '3',
+                          nodeName: 'second_child',
                           value: 30,
                           children: [],
                         },
@@ -235,13 +257,19 @@ describe('EchartsTree transformProps', () => {
               data: [
                 {
                   name: 'first_child',
+                  nodeId: '2',
+                  nodeName: 'first_child',
                   children: [
                     {
                       name: 'second_child',
+                      nodeId: '3',
+                      nodeName: 'second_child',
                       value: 10,
                       children: [
                         {
                           name: 'third_child',
+                          nodeId: '4',
+                          nodeName: 'third_child',
                           value: 20,
                           children: [],
                         },
@@ -311,17 +339,21 @@ describe('EchartsTree transformProps', () => {
               data: [
                 {
                   name: '1',
+                  nodeId: '1',
                   children: [
                     {
                       name: '2',
+                      nodeId: '2',
                       value: 10,
                       children: [
                         {
                           name: '3',
+                          nodeId: '3',
                           value: 10,
                           children: [
                             {
                               name: '4',
+                              nodeId: '4',
                               value: 20,
                               children: [],
                             },
@@ -397,18 +429,26 @@ describe('EchartsTree transformProps', () => {
               data: [
                 {
                   name: 'root',
+                  nodeId: '1',
+                  nodeName: 'root',
                   children: [
                     {
                       name: 'first_child',
+                      nodeId: '4',
+                      nodeName: 'first_child',
                       value: 40,
                       children: [
                         {
                           name: 'second_child',
+                          nodeId: '2',
+                          nodeName: 'second_child',
                           value: 20,
                           children: [],
                         },
                         {
                           name: 'second_child',
+                          nodeId: '3',
+                          nodeName: 'second_child',
                           value: 30,
                           children: [],
                         },
@@ -422,5 +462,146 @@ describe('EchartsTree transformProps', () => {
         }),
       }),
     );
+  });
+
+  test('dims every node except the selected name', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '1',
+            relation_column: null,
+            name_column: 'root',
+            count: 10,
+          },
+          {
+            id_column: '2',
+            relation_column: '1',
+            name_column: 'first_child',
+            count: 10,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+      emitCrossFilters: true,
+      filterState: { selectedValues: [getTreeCrossFilterKey('first_child')] },
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as {
+      cursor?: string;
+      data: {
+        itemStyle?: { opacity?: number };
+        children: { itemStyle?: { opacity?: number } }[];
+      }[];
+    }[];
+
+    expect(series.cursor).toBe('pointer');
+    expect(series.data[0].itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
+    expect(series.data[0].children[0].itemStyle).toBeUndefined();
+  });
+
+  test('does not dim nodes when cross-filtering is off', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '1',
+            relation_column: null,
+            name_column: 'root',
+            count: 10,
+          },
+          {
+            id_column: '2',
+            relation_column: '1',
+            name_column: 'first_child',
+            count: 10,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+      emitCrossFilters: false,
+      filterState: { selectedValues: [getTreeCrossFilterKey('first_child')] },
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as {
+      data: { itemStyle?: { opacity?: number } }[];
+    }[];
+
+    expect(series.data[0].itemStyle).toBeUndefined();
+  });
+
+  test('uses the remaining node when the configured root was filtered out', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '7',
+            relation_column: '2',
+            name_column: 'San Francisco',
+            count: 8,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as {
+      data: { name?: string; nodeId?: string; children?: unknown[] }[];
+    }[];
+
+    expect(series.data).toHaveLength(1);
+    expect(series.data[0].name).toBe('San Francisco');
+    expect(series.data[0].nodeId).toBe('7');
+    expect(series.data[0].children).toEqual([]);
+  });
+
+  test('keeps every group when drill by splits one id', () => {
+    const queriesData = [
+      {
+        colnames: ['id_column', 'relation_column', 'name_column', 'count'],
+        data: [
+          {
+            id_column: '7',
+            relation_column: '2',
+            name_column: 'Sales',
+            count: 3,
+          },
+          {
+            id_column: '7',
+            relation_column: '2',
+            name_column: 'Support',
+            count: 5,
+          },
+        ],
+      },
+    ];
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      queriesData,
+    });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTreeChartProps,
+    );
+    const [series] = echartOptions.series as { data: { name?: string }[] }[];
+
+    expect(series.data.map(node => node.name)).toEqual(['Sales', 'Support']);
   });
 });
