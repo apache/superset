@@ -128,6 +128,25 @@ assists people when migrating to a new version.
   otherwise these sessions are rejected: API fetches return 401, while browser
   captures can redirect to login and fail.
 
+- Two new permissions let a user see dashboards and charts without giving edit
+  rights or data access. Both are granted to Alpha by default:
+  - `all_published_dashboards_view`: see every published dashboard. The user
+    still sees an unpublished (draft) dashboard only if they are one of its
+    editors.
+  - `all_charts_view`: see every chart.
+
+  Neither permission lets a user edit an object; only its editors can. Neither
+  grants data access either: querying a chart still requires access to its
+  dataset, which Alpha already has through `all_datasource_access`.
+
+  **This changes what Alpha users can see.** Previously, adding viewers to a
+  dashboard or chart hid it from any Alpha user who wasn't on that viewer list.
+  Now Alpha users see every published dashboard and every chart, whether or not
+  it has a viewer list. `superset init` rebuilds the built-in Alpha role, so
+  removing these permissions from it won't survive an upgrade. To keep the old
+  behavior, give those users a custom role (a copy of Alpha) without
+  `all_published_dashboards_view` and `all_charts_view` instead.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a
