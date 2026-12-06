@@ -756,3 +756,27 @@ def test_chart_dataframe_decimal_fallback(
     df = Database.load_into_dataframe(database, description, [(v,) for v in values])
 
     assert df["value"].tolist() == expected
+
+
+def test_time_of_day_column_is_not_temporal() -> None:
+    """
+    A column of ``datetime.time`` values (no date part) is reported as TIME and
+    not flagged as a temporal column, while a datetime column still is.
+    """
+    from datetime import time
+
+    data = [
+        (time(9, 30), datetime(2024, 1, 1, 9, 30)),
+        (time(17, 0), datetime(2024, 1, 2, 17, 0)),
+    ]
+    description = [
+        ("opens_at", None, None, None, None, None, False),
+        ("created_at", None, None, None, None, None, False),
+    ]
+    result_set = SupersetResultSet(data, description, BaseEngineSpec)  # type: ignore
+
+    columns = {col["column_name"]: col for col in result_set.columns}
+    assert columns["opens_at"]["type"] == "TIME"
+    assert columns["opens_at"]["is_dttm"] is False
+    assert columns["created_at"]["type"] == "DATETIME"
+    assert columns["created_at"]["is_dttm"] is True

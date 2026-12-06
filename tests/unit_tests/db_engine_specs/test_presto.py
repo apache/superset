@@ -115,7 +115,7 @@ def test_convert_dttm_base_spec_keeps_microseconds() -> None:
         ("char(255)", types.CHAR, {"length": 255}, GenericDataType.STRING, False),
         ("char", types.String, None, GenericDataType.STRING, False),
         ("integer", types.Integer, None, GenericDataType.NUMERIC, False),
-        ("time", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("time", types.Time, None, GenericDataType.STRING, False),
         ("timestamp", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("boolean", types.BOOLEAN, None, GenericDataType.BOOLEAN, False),
         ("tinyint", TinyInteger, None, GenericDataType.NUMERIC, False),

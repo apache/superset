@@ -80,7 +80,7 @@ def test_epoch_to_dttm(
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
     ],

@@ -280,10 +280,12 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
             Interval(),
             GenericDataType.TEMPORAL,
         ),
+        # Time of day only (``time``, ``time(3) with time zone``): no date part,
+        # so not a temporal column. ``^timestamp.*`` above claims TIMESTAMP first.
         (
             re.compile(r"^time.*", re.IGNORECASE),
             types.Time(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (re.compile(r"^array.*", re.IGNORECASE), Array(), GenericDataType.STRING),
         (re.compile(r"^map.*", re.IGNORECASE), Map(), GenericDataType.STRING),

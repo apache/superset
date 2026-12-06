@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [#TBD](https://github.com/apache/superset/pull/TBD): Columns of type `TIME` (time of
+  day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
+  temporal. New datasets and newly synced columns of that type are not marked
+  "Is temporal" and are not offered as time columns, since a date range filter on them
+  can never match. Existing dataset columns keep their stored `is_dttm` flag, so a
+  `TIME` column already marked temporal stays that way until it is unchecked in the
+  dataset editor. `TIMESTAMP`, `DATETIME` and `DATE` columns are unaffected.
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
