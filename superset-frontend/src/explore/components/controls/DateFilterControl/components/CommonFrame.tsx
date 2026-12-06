@@ -31,10 +31,16 @@ import {
 export function CommonFrame(props: FrameComponentProps) {
   const customPresets = props.customTimePresets ?? [];
 
-  const customOptions = customPresets.map((preset: string) => ({
-    value: preset,
-    label: preset,
-  }));
+  const existingPresets = new Set(
+    COMMON_RANGE_OPTIONS.map(option => option.value),
+  );
+
+  const customOptions = Array.from(new Set(customPresets))
+    .filter(preset => !existingPresets.has(preset))
+    .map(preset => ({
+      value: preset,
+      label: preset,
+    }));
 
   const activeOptions = [...COMMON_RANGE_OPTIONS, ...customOptions];
 
