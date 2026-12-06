@@ -123,6 +123,41 @@ test('renders a modal', async () => {
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
 
+test('sends only editable fields when saving the same layer twice', async () => {
+  const { id, name } = mocklayers[1];
+  const descr = 'Layer description';
+  const endpoint = `/api/v1/annotation_layer/${id}`;
+  fetchMock.get(endpoint, { result: { id, name, descr } });
+  fetchMock.put(endpoint, ({ options }) => ({
+    id,
+    result: { ...JSON.parse(options.body as string), layer: id },
+  }));
+  renderAnnotationLayersList();
+
+  let currentName = name;
+  for (const updatedName of ['First edit', 'Second edit']) {
+    const row = await screen.findByRole('row', { name: /layer 1/ });
+    fireEvent.click(within(row).getByTestId('edit-action'));
+    const modal = within(await screen.findByRole('dialog'));
+    const nameInput = await modal.findByDisplayValue(currentName);
+    fireEvent.change(nameInput, { target: { value: updatedName } });
+    fireEvent.click(modal.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    currentName = updatedName;
+  }
+
+  const updates = fetchMock.callHistory.calls(endpoint, { method: 'PUT' });
+  const bodies = updates.map(({ options }) =>
+    JSON.parse(options.body as string),
+  );
+  expect(bodies).toEqual([
+    { name: 'First edit', descr },
+    { name: 'Second edit', descr },
+  ]);
+});
+
 test.each(['Add', 'Save'])(
   'disables %s for a whitespace-only annotation layer name',
   async action => {

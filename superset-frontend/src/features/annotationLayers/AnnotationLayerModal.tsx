@@ -138,10 +138,8 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
     if (isEditMode) {
       // Edit
       if (currentLayer?.id) {
-        const update_id = currentLayer.id;
-        delete currentLayer.id;
-        delete currentLayer.created_by;
-        updateResource(update_id, currentLayer).then(response => {
+        const { id, name, descr } = currentLayer;
+        updateResource(id, { name, descr }).then(response => {
           if (!response) {
             return;
           }
