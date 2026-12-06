@@ -44,7 +44,7 @@ params:
   column: expected_earn
   datasource: 42__table
   groupby: []
-  link_length: '10'
+  bins: 10
   row_limit: null
   slice_id: 1366
   url_params: {}
