@@ -26,3 +26,4 @@ export const PROPORTION = {
 };
 
 export const COMPLIANCE_RATIO_COLUMN = '__ratio__';
+export const DEFAULT_METRIC_SEPARATOR = '/';

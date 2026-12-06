@@ -36,16 +36,19 @@ export interface BigNumberDatum {
 
 export type HeaderAlignment = 'left' | 'center' | 'right';
 
-export type BigNumberTotalFormData = QueryFormData & {
+export type BigNumberBaseFormData = QueryFormData & {
   metric?: QueryFormMetric;
-  secondaryMetric?: QueryFormMetric | null;
-  secondaryMetricSeparator?: string;
   yAxisFormat?: string;
   forceTimestampFormatting?: boolean;
   headerAlignment?: HeaderAlignment;
 };
 
-export type BigNumberWithTrendlineFormData = BigNumberTotalFormData & {
+export type BigNumberTotalFormData = BigNumberBaseFormData & {
+  secondaryMetric?: QueryFormMetric | null;
+  secondaryMetricSeparator?: string;
+};
+
+export type BigNumberWithTrendlineFormData = BigNumberBaseFormData & {
   colorPicker: {
     r: number;
     g: number;
