@@ -185,6 +185,7 @@ const AsyncSelect = forwardRef(
     // fullscreen); an explicit callback below would otherwise shadow it.
     const { getPopupContainer: configGetPopupContainer, direction } =
       useContext(ConfigProvider.ConfigContext);
+    const { componentDisabled } = ConfigProvider.useConfig();
     const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
@@ -803,6 +804,19 @@ const AsyncSelect = forwardRef(
       }
     };
 
+    const closeDropdown = () => handleOnDropdownVisibleChange(false);
+
+    // With `open` controlled, antd does not report closing when the select
+    // becomes disabled while open, so sync the state here. A select can be
+    // disabled by its own prop or by antd context (ConfigProvider, Form).
+    const isDisabled = props.disabled ?? componentDisabled;
+    useEffect(() => {
+      if (isDisabled && isDropdownVisible) {
+        handleOnDropdownVisibleChange(false);
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isDisabled]);
+
     const popupRender = (
       originNode: ReactElement & { ref?: RefObject<HTMLElement> },
     ) =>
@@ -813,6 +827,8 @@ const AsyncSelect = forwardRef(
         fullSelectOptions.length,
         helperText,
         error ? <Error error={error} /> : undefined,
+        undefined,
+        isSingleMode ? undefined : closeDropdown,
       );
 
     const handleClear = () => {
@@ -1020,6 +1036,9 @@ const AsyncSelect = forwardRef(
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
           placement={popupPlacement}
+          // Controlled so the multi-select "Done" action can close the popup;
+          // a mousedown inside the popup would otherwise keep it open.
+          open={isDropdownVisible}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.
