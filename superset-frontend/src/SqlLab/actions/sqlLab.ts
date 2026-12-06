@@ -24,6 +24,7 @@ import type { QueryColumn, SupersetError } from '@superset-ui/core';
 import {
   DatasourceType,
   FeatureFlag,
+  QueryState,
   SupersetClient,
   isFeatureEnabled,
   COMMON_ERR_MESSAGES,
@@ -1051,16 +1052,36 @@ export function removeAllOtherQueryEditors(
   };
 }
 
+// States in which a query can still be stopped on the server. `fetching`
+// is left out: the server has finished by then and only the results
+// download is left.
+const STOPPABLE_QUERY_STATES: string[] = [
+  QueryState.Pending,
+  QueryState.Scheduled,
+  QueryState.Started,
+  QueryState.Running,
+];
+
 export function removeQuery(query: Query): SqlLabThunkAction<Promise<unknown>> {
   return function (dispatch: RootDispatch) {
     const queryEditorId = query.sqlEditorId ?? query.id;
-    const sync = isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)
-      ? SupersetClient.delete({
-          endpoint: encodeURI(
-            `/tabstateview/${queryEditorId}/query/${query.id}`,
-          ),
-        })
-      : Promise.resolve();
+    // Removing a query from the history must not leave it running. Stop it
+    // through the regular stop endpoint first, while its row still exists
+    // for the server to find; postStopQuery reports its own failures, so
+    // the removal goes ahead either way.
+    const stop =
+      query.state && STOPPABLE_QUERY_STATES.includes(query.state)
+        ? dispatch(postStopQuery(query))
+        : Promise.resolve();
+    const sync = stop.then(() =>
+      isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)
+        ? SupersetClient.delete({
+            endpoint: encodeURI(
+              `/tabstateview/${queryEditorId}/query/${query.id}`,
+            ),
+          })
+        : undefined,
+    );
 
     return sync
       .then(() => {

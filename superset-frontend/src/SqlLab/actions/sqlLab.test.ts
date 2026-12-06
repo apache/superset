@@ -31,7 +31,11 @@ import {
   initialState,
   queryId,
 } from 'src/SqlLab/fixtures';
-import { SupersetClient, isFeatureEnabled } from '@superset-ui/core';
+import {
+  QueryState,
+  SupersetClient,
+  isFeatureEnabled,
+} from '@superset-ui/core';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { EMPTY_STATE_QE_ID } from 'src/SqlLab/hooks/useQueryEditor';
 import { api } from 'src/hooks/apiResources/queryApi';
@@ -3356,4 +3360,151 @@ test('postStopQuery keeps the error toast when a target commit wins before publi
     }),
   ]);
   post.mockRestore();
+});
+
+test.each([
+  QueryState.Running,
+  QueryState.Pending,
+  QueryState.Scheduled,
+  QueryState.Started,
+])('removeQuery stops a %s query before deleting it', async state => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  const calls: string[] = [];
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockImplementation(async ({ endpoint }) => {
+      calls.push(`POST ${endpoint}`);
+      return {} as Response;
+    });
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockImplementation(async ({ endpoint }) => {
+      calls.push(`DELETE ${endpoint}`);
+      return {} as Response;
+    });
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    sqlEditorId: 'editor1',
+    state,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    // The stop goes first, while the server still has the query's row.
+    expect(calls).toEqual([
+      'POST /api/v1/query/stop',
+      `DELETE /tabstateview/editor1/query/${queryId}`,
+    ]);
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: JSON.stringify({ client_id: queryId }),
+      }),
+    );
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        actions.stopQuery(runningQuery),
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test.each([
+  QueryState.Success,
+  QueryState.Failed,
+  QueryState.Stopped,
+  QueryState.TimedOut,
+  QueryState.Fetching,
+])('removeQuery does not try to stop a %s query', async state => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({} as Response);
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(
+      actions.removeQuery({ ...queryFixture, id: queryId, state }),
+    );
+
+    expect(post).not.toHaveBeenCalled();
+    expect(del).toHaveBeenCalledTimes(1);
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test('removeQuery stops a running query without backend persistence', async () => {
+  isFeatureEnabledMock.mockReturnValue(false);
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({} as Response);
+  const del = jest.spyOn(SupersetClient, 'delete');
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    state: QueryState.Running,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ endpoint: '/api/v1/query/stop' }),
+    );
+    expect(del).not.toHaveBeenCalled();
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test('removeQuery still removes a query the server could not stop', async () => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValue({ status: 500, json: async () => ({}) });
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    state: QueryState.Running,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: ADD_TOAST,
+          payload: expect.objectContaining({ toastType: ToastType.Danger }),
+        }),
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
 });
