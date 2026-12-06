@@ -279,7 +279,7 @@ def test_other_engines_do_not_check_views_when_table_is_missing() -> None:
 
 
 def test_get_physical_table_metadata_accepts_spanner_system_view() -> None:
-    """Metadata lookup falls back to has_unreflected_view when has_table/has_view miss."""
+    """Metadata lookup asks the engine spec when has_table and has_view miss."""
     from superset.connectors.sqla.utils import get_physical_table_metadata
     from superset.db_engine_specs.spanner import SpannerEngineSpec
     from superset.models.core import Database
