@@ -22,6 +22,8 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select, update
+from sqlalchemy.orm.session import Session
 from superset_core.tasks.types import TaskStatus
 
 from superset.exceptions import (
@@ -174,13 +176,60 @@ def test_persist_celery_task_id_writes_and_commits() -> None:
     from superset.tasks.scheduler import _persist_celery_task_id
 
     task = MagicMock()
+    # The row is reloaded by id under a lock before the write; a mock's class has
+    # no mapped ``id`` column, so give it a plain one to filter on.
+    type(task).id = 7
     with patch("superset.tasks.scheduler.db") as db:
         _persist_celery_task_id(task, "celery-9")
 
+    db.session.flush.assert_called_once()
+    db.session.query.assert_called_once_with(type(task))
+    db.session.query.return_value.filter.return_value.with_for_update.assert_called_once()
     task.update_framework_private.assert_called_once_with(
         {"celery_task_id": "celery-9"}
     )
     db.session.commit.assert_called_once()
+
+
+def test_persist_celery_task_id_keeps_subscription_added_after_pickup(
+    session: Session,
+) -> None:
+    """A tab that joins after the worker loaded the task survives the id write."""
+    from superset.models.tasks import Task
+    from superset.tasks.scheduler import _persist_celery_task_id
+    from superset.utils import json
+
+    Task.metadata.create_all(session.get_bind())
+    task = Task(
+        task_type="chart_data",
+        task_key="shared-chart",
+        scope="shared",
+        status=TaskStatus.PENDING.value,
+        dedup_key="shared-chart-dedup",
+    )
+    task.update_properties({"private": {"subscription": {"tabs": ["tab-1"]}}})
+    session.add(task)
+    session.commit()
+    # The worker's copy of the task now holds only tab-1.
+    assert task.properties_dict["private"]["subscription"] == {"tabs": ["tab-1"]}
+
+    # A second tab joins by writing the row directly; the worker's copy is stale.
+    joined = json.dumps({"private": {"subscription": {"tabs": ["tab-1", "tab-2"]}}})
+    session.execute(
+        update(Task.__table__)
+        .where(Task.__table__.c.id == task.id)
+        .values(properties=joined)
+    )
+
+    _persist_celery_task_id(task, "celery-9")
+
+    stored = json.loads(
+        session.execute(
+            select(Task.__table__.c.properties).where(Task.__table__.c.id == task.id)
+        ).scalar_one()
+    )
+    assert stored["private"]["subscription"] == {"tabs": ["tab-1", "tab-2"]}
+    assert stored["private"]["framework"] == {"celery_task_id": "celery-9"}
 
 
 def test_persist_celery_task_id_is_noop_without_an_id() -> None:
