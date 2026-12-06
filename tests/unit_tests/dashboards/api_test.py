@@ -331,3 +331,38 @@ def test_export_status_is_never_cached(
 
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
+
+
+@pytest.mark.parametrize(
+    "method, path, command_name",
+    [
+        ("post", "/api/v1/dashboard/", "CreateDashboardCommand"),
+        ("put", "/api/v1/dashboard/1", "UpdateDashboardCommand"),
+        ("post", "/api/v1/dashboard/1/copy/", "CopyDashboardCommand"),
+    ],
+)
+def test_dashboard_api_rejects_whitespace_title_before_running_command(
+    method: str,
+    path: str,
+    command_name: str,
+    client: Any,
+    full_api_access: None,
+    mock_dashboard: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """All three routes return a complete field error before attempting a write."""
+    command = mocker.patch(f"superset.dashboards.api.{command_name}")
+    mocker.patch(
+        "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+        return_value=mock_dashboard,
+    )
+
+    response = getattr(client, method)(
+        path, json={"dashboard_title": "\t\u00a0 ", "json_metadata": "{}"}
+    )
+
+    assert response.status_code == 400
+    assert response.json == {
+        "message": {"dashboard_title": ["Name cannot consist of whitespace only."]}
+    }
+    command.assert_not_called()
