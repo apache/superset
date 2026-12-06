@@ -967,17 +967,43 @@ export function exploreJSON(
     // Both requests of a multi-dataset chart share one signal that follows the
     // chart's controller and is also aborted when either request fails, so a
     // failed run does not leave its sibling (or the sibling's async tasks)
-    // running for a result that will be discarded. Promise.all reports the
-    // first failure, so the sibling's resulting AbortError is never surfaced.
+    // running for a result that will be discarded.
+    //
+    // When one side fails, aborting the sibling produces an AbortError. That
+    // abort must not race the real failure into the chart (or the webpack
+    // error overlay): store the first non-abort error before aborting, and
+    // swallow the sibling's AbortError by returning a pending promise so
+    // Promise.all settles only with the real failure. A user Stop still
+    // surfaces as AbortError because neither side has stored a failure.
     const pairController = new AbortController();
     const abortPair = () => pairController.abort();
     const pairRequestParams: RequestParams = {
       ...requestParams,
       signal: pairController.signal,
     };
-    const abortPairAndRethrow = (error: unknown): never => {
+    let pairFailure: unknown;
+    const isPairAbortError = (error: unknown): boolean =>
+      !!error &&
+      typeof error === 'object' &&
+      ((error as { name?: string }).name === 'AbortError' ||
+        (error as { statusText?: string }).statusText === 'abort');
+    const handlePairRequestError = (error: unknown): Promise<QueryData[]> => {
+      if (isPairAbortError(error)) {
+        if (pairFailure !== undefined) {
+          // Sibling was cancelled because the other request failed. Park this
+          // branch so the AbortError cannot win the Promise.all race or show
+          // up as an unhandled rejection in the error overlay.
+          return new Promise<QueryData[]>(() => {});
+        }
+        return Promise.reject(error);
+      }
+      // Record the failure before aborting so a synchronous abort listener on
+      // the sibling (async-task wait) already sees pairFailure and parks.
+      if (pairFailure === undefined) {
+        pairFailure = error;
+      }
       abortPair();
-      throw error;
+      return Promise.reject(error);
     };
     if (multiDatasetRequests) {
       if (controller.signal.aborted) {
@@ -1001,7 +1027,7 @@ export function exploreJSON(
               clientId,
             },
             pairController.signal,
-          ).catch(abortPairAndRethrow),
+          ).catch(handlePairRequestError),
           requestChartDataResolved(
             {
               formData: multiDatasetRequests.requestB,
@@ -1013,7 +1039,7 @@ export function exploreJSON(
               clientId,
             },
             pairController.signal,
-          ).catch(abortPairAndRethrow),
+          ).catch(handlePairRequestError),
         ])
           .finally(() =>
             controller.signal.removeEventListener('abort', abortPair),
@@ -1107,14 +1133,23 @@ export function exploreJSON(
             statusText?: string;
           },
         ) => {
-          // Ignore abort errors - they're expected when filters change quickly
+          // Ignore abort errors - they're expected when filters change quickly.
+          // A multi-dataset sibling abort can still arrive here if something
+          // bypassed handlePairRequestError; prefer the stored real failure.
           const isAbort =
             response?.name === 'AbortError' || response?.statusText === 'abort';
           if (isAbort) {
-            // Abort is expected: filters changed, chart unmounted, etc.
-            return dispatch(
-              chartUpdateStopped(key as string | number, controller),
-            );
+            if (pairFailure !== undefined) {
+              response = pairFailure as Error & {
+                name?: string;
+                statusText?: string;
+              };
+            } else {
+              // Abort is expected: filters changed, chart unmounted, etc.
+              return dispatch(
+                chartUpdateStopped(key as string | number, controller),
+              );
+            }
           }
 
           // Drop stale failures the same way we drop stale successes,

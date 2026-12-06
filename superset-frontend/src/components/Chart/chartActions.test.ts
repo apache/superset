@@ -1474,3 +1474,44 @@ test('exploreJSON shows the formula warning as a toast when the buckets do not a
     { v1: true },
   );
 });
+
+test('exploreJSON reports a Query B AVG-on-string 400 instead of an AbortError overlay', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      stubMultiDatasetRequests();
+      fetchMock.removeRoute(MOCK_URL);
+      const avgOnTextMessage =
+        'Error: function avg(text) does not exist\nLINE 1: ... AVG("DEPT_..."\nHINT:  No function matches the given name and argument types.';
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { target } = JSON.parse(String(options.body));
+          // Dataset B returns the real backend shape for AVG on a string
+          // column. Dataset A stays pending until the sibling abort ends it.
+          return target === 'B'
+            ? {
+                status: 400,
+                body: { message: avgOnTextMessage },
+              }
+            : new Promise<never>(() => {});
+        },
+        { name: MOCK_URL },
+      );
+      const dispatchMock = jest.fn();
+
+      await runMultiDatasetExploreJSON(dispatchMock);
+
+      const types = dispatchedTypes(dispatchMock);
+      expect(types).toContain(actions.CHART_UPDATE_FAILED);
+      expect(types).not.toContain(actions.CHART_UPDATE_STOPPED);
+      const failure = dispatchMock.mock.calls
+        .map(([action]) => action)
+        .find(action => action?.type === actions.CHART_UPDATE_FAILED);
+      expect(failure.queriesResponse[0].error).toContain(
+        'function avg(text) does not exist',
+      );
+    },
+    { v1: true },
+  );
+});
