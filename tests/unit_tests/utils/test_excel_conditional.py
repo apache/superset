@@ -72,8 +72,8 @@ def _workbook_with_seq_and_sales() -> bytes:
     return raw.getvalue()
 
 
-def test_apply_conditional_formatting_writes_cell_is_rule() -> None:
-    """A greater-than rule becomes an Excel CellIs rule on the sales column."""
+def test_apply_conditional_formatting_writes_formula_rule() -> None:
+    """A greater-than rule becomes a formula that skips blank cells."""
     styled = apply_conditional_formatting(
         _workbook_with_sales(10, 50, 5),
         [
@@ -91,8 +91,10 @@ def test_apply_conditional_formatting_writes_cell_is_rule() -> None:
     assert len(rules) == 1
     cf_range, rule = rules[0]
     assert cf_range == "A2:A4"
-    assert rule.type == "cellIs"
-    assert rule.operator == "greaterThan"
+    assert rule.type == "expression"
+    formula = "".join(str(part) for part in (rule.formula or []))
+    assert "NOT(ISBLANK(A2))" in formula
+    assert "A2>8" in formula
 
 
 def test_apply_cell_bars_when_show_cell_bars_and_no_custom_rules() -> None:
@@ -242,8 +244,33 @@ def test_background_rule_on_sales_replaces_default_bars() -> None:
         show_cell_bars=True,
     )
     rules = _cf_rules(load_workbook(io.BytesIO(styled)).active)
-    assert any(rule.type == "cellIs" for _, rule in rules)
+    assert any(rule.type == "expression" for _, rule in rules)
     assert not any(rule.type == "dataBar" for _, rule in rules)
+
+
+def test_legacy_to_text_color_keeps_default_bars() -> None:
+    """Saved charts with toTextColor paint text and still show default bars."""
+    styled = apply_conditional_formatting(
+        _workbook_with_sales(10, 20),
+        [
+            {
+                "column": "sales",
+                "operator": ">",
+                "targetValue": 8,
+                "colorScheme": "#FF0000",
+                "toTextColor": True,
+                "useGradient": False,
+            }
+        ],
+        show_cell_bars=True,
+    )
+    rules = _cf_rules(load_workbook(io.BytesIO(styled)).active)
+    text_rules = [rule for _, rule in rules if rule.type == "expression"]
+    assert len(text_rules) == 1
+    assert text_rules[0].dxf is not None
+    assert text_rules[0].dxf.font is not None
+    assert text_rules[0].dxf.fill is None
+    assert any(rule.type == "dataBar" for _, rule in rules)
 
 
 def test_column_formatting_paints_target_from_source() -> None:
@@ -584,8 +611,8 @@ def test_range_operator_writes_formula_rule() -> None:
     assert "A2<=10" in formula
 
 
-def test_text_color_cell_is_uses_font_not_fill() -> None:
-    """TEXT_COLOR CellIs rules stamp font color and leave fill empty."""
+def test_text_color_formula_uses_font_not_fill() -> None:
+    """TEXT_COLOR rules stamp font color and leave fill empty."""
     styled = apply_conditional_formatting(
         _workbook_with_sales(12),
         [
@@ -599,7 +626,7 @@ def test_text_color_cell_is_uses_font_not_fill() -> None:
         ],
     )
     _, rule = _cf_rules(load_workbook(io.BytesIO(styled)).active)[0]
-    assert rule.type == "cellIs"
+    assert rule.type == "expression"
     assert rule.dxf is not None
     assert rule.dxf.font is not None
     assert str(rule.dxf.font.color.rgb).endswith("FF0000")
@@ -748,8 +775,9 @@ def test_polish_explore_xlsx_table_cf_on_xlsxwriter_workbook() -> None:
     assert sheet["A3"].value == 50
     rules = _cf_rules(sheet)
     assert len(rules) == 1
-    assert rules[0][1].type == "cellIs"
-    assert rules[0][1].operator == "greaterThan"
+    assert rules[0][1].type == "expression"
+    formula = "".join(str(part) for part in (rules[0][1].formula or []))
+    assert "A2>8" in formula
     assert rules[0][0] == "A2:A4"
     assert sheet["A2"].number_format == "#,##0.0"
     assert sheet["A2"].alignment.horizontal == "right"
@@ -902,7 +930,7 @@ def test_polish_explore_xlsx_skips_pivot_percent_display_override() -> None:
     assert sheet["A2"].number_format != "#,##0.00"
     rules = _cf_rules(sheet)
     assert len(rules) == 1
-    assert rules[0][1].type == "cellIs"
+    assert rules[0][1].type == "expression"
 
 
 def test_write_explore_xlsx_default_table_bars_skip_openpyxl(
@@ -996,7 +1024,7 @@ def test_write_explore_xlsx_small_frame_keeps_custom_rule() -> None:
         export_kwargs={"index": False},
     )
     sheet = load_workbook(io.BytesIO(payload)).active
-    assert [rule.type for _, rule in _cf_rules(sheet)] == ["cellIs"]
+    assert [rule.type for _, rule in _cf_rules(sheet)] == ["expression"]
 
 
 def test_polish_explore_xlsx_skips_openpyxl_above_row_cap(

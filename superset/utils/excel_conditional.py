@@ -21,7 +21,7 @@ in ``QueryContextProcessor.get_data`` before client post-processing, so this
 module is applied there as well as on the reports path.
 
 Rules from ``form_data["conditional_formatting"]`` become native Excel
-conditional formatting (CellIs / formula / color scale / data bar).
+conditional formatting (formula / color scale / data bar).
 ``columnFormatting`` paints a different column (or the entire row) from
 the column named in ``column``. When ``show_cell_bars`` is on, numeric
 columns still get data bars so the download matches the Table chart's
@@ -40,12 +40,7 @@ from typing import Any, Mapping, Optional
 
 import pandas as pd
 from openpyxl import load_workbook
-from openpyxl.formatting.rule import (
-    CellIsRule,
-    ColorScaleRule,
-    DataBarRule,
-    FormulaRule,
-)
+from openpyxl.formatting.rule import ColorScaleRule, DataBarRule, FormulaRule
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook import Workbook
@@ -435,24 +430,6 @@ def _add_formula_rule(
     sheet.conditional_formatting.add(
         cell_range,
         FormulaRule(formula=[formula], fill=fill, font=font),
-    )
-
-
-def _add_cell_is_rule(
-    sheet: Worksheet,
-    cell_range: str,
-    operator: str,
-    formula: list[str],
-    rgb: str,
-    *,
-    text_color: bool,
-) -> None:
-    """Attach a CellIsRule with fill or font color to ``cell_range``."""
-    fill = None if text_color else _solid_fill(rgb)
-    font = Font(color=rgb) if text_color else None
-    sheet.conditional_formatting.add(
-        cell_range,
-        CellIsRule(operator=operator, formula=formula, fill=fill, font=font),
     )
 
 
@@ -889,6 +866,8 @@ def _is_numeric_header(sheet: Worksheet, col_idx: int, header_row: int) -> bool:
 
 def _rule_hides_default_bars(rule: dict[str, Any]) -> bool:
     """Background / CELL_BAR CF on a column replaces Table default cell bars."""
+    if bool(rule.get("toTextColor")):
+        return False
     object_fmt = rule.get("objectFormatting") or ""
     return object_fmt != _OBJECT_TEXT
 
@@ -970,8 +949,6 @@ def _stamp_conditional_formatting(
 ) -> None:
     """Stamp rules and default data bars onto an already-open worksheet."""
     header_row = max(header_rows, 1)
-    for rule in rules:
-        if isinstance(rule, dict):
     for rule in reversed(rules):
         if isinstance(rule, dict):
             _apply_rule(sheet, header_row, rule, verbose_map)
