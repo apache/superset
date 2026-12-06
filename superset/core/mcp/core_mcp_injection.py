@@ -212,12 +212,16 @@ class _ToolPermissionProfile:
         method_permission_name: FAB action checked with the class permission.
         manual_class_permissions: Resource classes accepted as alternative token
             scopes for multi-resource tools (``manual_class_permissions``).
+        requires_data_model_metadata_access: Whether the tool is hidden from
+            users who cannot view data-model metadata
+            (``requires_data_model_metadata_access``).
     """
 
     protected: bool
     class_permission_name: str | None
     method_permission_name: str
     manual_class_permissions: frozenset[str]
+    requires_data_model_metadata_access: bool
 
     @classmethod
     def from_function(cls, func: Callable[..., Any]) -> "_ToolPermissionProfile":
@@ -226,6 +230,9 @@ class _ToolPermissionProfile:
             CLASS_PERMISSION_ATTR,
             METHOD_PERMISSION_ATTR,
         )
+        from superset.mcp_service.privacy import (
+            tool_requires_data_model_metadata_access,
+        )
 
         return cls(
             protected=bool(getattr(func, "_mcp_auth_protected", False)),
@@ -233,6 +240,9 @@ class _ToolPermissionProfile:
             method_permission_name=getattr(func, METHOD_PERMISSION_ATTR, "read"),
             manual_class_permissions=frozenset(
                 getattr(func, "_manual_class_permissions", ())
+            ),
+            requires_data_model_metadata_access=(
+                tool_requires_data_model_metadata_access(func)
             ),
         )
 
@@ -243,19 +253,21 @@ class _ToolPermissionProfile:
 
         * it is protected whenever the original is protected;
         * it checks the same ``class_permission_name`` and
-          ``method_permission_name`` whenever the original checks one (FAB
-          permissions are not ordered, so a different pair can grant the tool
-          to a different set of roles); it may add a class permission the
-          original lacks; and
+          ``method_permission_name`` as the original, including none when the
+          original checks none (FAB permissions are not ordered, so a different
+          pair can grant the tool to a different set of roles, and a class
+          permission also adds its ``superset:<resource>:<action>`` token scope
+          as a grant);
         * its ``manual_class_permissions`` are a subset of the original's, since
-          each listed class is an extra token scope that unlocks the tool.
+          each listed class is an extra token scope that unlocks the tool; and
+        * it requires data-model metadata access whenever the original does.
 
         Returns an empty list when the profile is at least as restrictive.
         """
         problems: list[str] = []
         if original.protected and not self.protected:
             problems.append("protect=False, but the original tool is protected")
-        if original.class_permission_name is not None and (
+        if (
             self.class_permission_name,
             self.method_permission_name,
         ) != (original.class_permission_name, original.method_permission_name):
@@ -270,15 +282,32 @@ class _ToolPermissionProfile:
                 f"manual_class_permissions adds {sorted(extra)} beyond the "
                 f"original's {sorted(original.manual_class_permissions)}"
             )
+        if (
+            original.requires_data_model_metadata_access
+            and not self.requires_data_model_metadata_access
+        ):
+            problems.append(
+                "it does not require data-model metadata access, but the "
+                "original tool does"
+            )
         return problems
 
 
 @dataclass(frozen=True)
 class _ToolReplacement:
-    """A host tool that an ``@tool(replaces=...)`` registration has replaced."""
+    """A host tool that an ``@tool(replaces=...)`` registration has replaced.
 
-    replaced_by: str
+    Attributes:
+        replaced_by: The replacement function. Compared by identity, since
+            closures from one factory share ``__module__`` and ``__qualname__``.
+        original: The permission profile of the replaced host tool.
+        original_function_name: The replaced host tool's function ``__name__``,
+            which name-keyed allow-lists (e.g. ``MCP_GUEST_ALLOWED_TOOLS``) use.
+    """
+
+    replaced_by: Callable[..., Any]
     original: _ToolPermissionProfile
+    original_function_name: str
 
 
 # Host tool name -> the replacement registered for it. Keeps the original's
@@ -288,7 +317,7 @@ _tool_replacements: dict[str, _ToolReplacement] = {}
 
 
 def _function_identity(func: Callable[..., Any]) -> str:
-    """A stable identity for a tool function, used to tell replacements apart."""
+    """A readable label for a tool function, used in messages and logs."""
     return f"{func.__module__}.{func.__qualname__}"
 
 
@@ -308,10 +337,11 @@ def _check_tool_replacement(
     replaces: str,
     func: Callable[..., Any],
     replacement: _ToolPermissionProfile,
-) -> _ToolPermissionProfile:
+) -> tuple[_ToolPermissionProfile, str]:
     """Validate ``@tool(replaces=...)`` before anything is registered.
 
-    Returns the permission profile of the tool being replaced.
+    Returns the permission profile and the function ``__name__`` of the tool
+    being replaced.
 
     Raises:
         ToolReplacementError: If ``replaces`` names an extension tool, a tool that
@@ -326,16 +356,16 @@ def _check_tool_replacement(
 
     identity = _function_identity(func)
     if previous := _tool_replacements.get(replaces):
-        if previous.replaced_by != identity:
+        if previous.replaced_by is not func:
             raise ToolReplacementError(
                 f"MCP tool {replaces!r} is already replaced by "
-                f"{previous.replaced_by}; {identity} cannot replace it too. "
-                "Only one extension may replace a given host tool."
+                f"{_function_identity(previous.replaced_by)}; {identity} cannot "
+                "replace it too. Only one extension may replace a given host tool."
             )
-        # The same function registering again (e.g. its module was
-        # re-imported): compare against the original host tool, not against
-        # the earlier registration of this replacement.
+        # The same function registering again: compare against the original
+        # host tool, not against the earlier registration of this replacement.
         original = previous.original
+        original_function_name = previous.original_function_name
     else:
         registered = _find_registered_tools(mcp, replaces)
         if not registered:
@@ -344,13 +374,14 @@ def _check_tool_replacement(
                 "is registered"
             )
         original = _ToolPermissionProfile.from_function(registered[0].fn)
+        original_function_name = registered[0].fn.__name__
 
     if problems := replacement.weaker_than(original):
         raise ToolReplacementError(
             f"{identity} cannot replace MCP tool {replaces!r} because it is less "
             f"restrictive than the original: {'; '.join(problems)}"
         )
-    return original
+    return original, original_function_name
 
 
 def _prepare_tool_replacement(
@@ -360,14 +391,16 @@ def _prepare_tool_replacement(
     *,
     name: str | None,
     replacement: _ToolPermissionProfile,
-) -> _ToolPermissionProfile:
-    """Validate a replacement and give ``func`` the replaced tool's name.
+) -> tuple[_ToolPermissionProfile, str]:
+    """Validate a replacement and give ``func`` the replaced function's name.
 
     The restricted-principal allow-list (e.g. ``MCP_GUEST_ALLOWED_TOOLS``) is
-    keyed on the function name, so renaming the function exposes the
+    keyed on the function ``__name__``, which can differ from the registered
+    tool name. Copying the host function's ``__name__`` exposes the
     replacement to exactly the principals the original was exposed to.
 
-    Returns the permission profile of the tool being replaced.
+    Returns the permission profile and the function ``__name__`` of the tool
+    being replaced.
     """
     if name is not None and name != replaces:
         raise ToolReplacementError(
@@ -375,9 +408,11 @@ def _prepare_tool_replacement(
             "registered under the replaced tool's name, so name must be omitted "
             "or equal replaces"
         )
-    original = _check_tool_replacement(mcp, replaces, func, replacement)
-    func.__name__ = replaces
-    return original
+    original, original_function_name = _check_tool_replacement(
+        mcp, replaces, func, replacement
+    )
+    func.__name__ = original_function_name
+    return original, original_function_name
 
 
 def _swap_in_replacement(
@@ -386,22 +421,32 @@ def _swap_in_replacement(
     func: Callable[..., Any],
     replaces: str,
     original: _ToolPermissionProfile,
-) -> None:
-    """Remove the replaced tool from the registry and register ``tool``."""
+    original_function_name: str,
+) -> bool:
+    """Remove the replaced tool from the registry and register ``tool``.
+
+    Returns False, registering nothing, when the tool is no longer registered.
+    """
     try:
         mcp.local_provider.remove_tool(replaces)
     except KeyError:
         # Only reachable when the same replacement registers again after the
-        # tool was removed (e.g. by MCP_DISABLED_TOOLS).
+        # tool was removed (e.g. by MCP_DISABLED_TOOLS or a config guard).
+        # Keep it removed rather than serving a disabled tool again.
         logger.warning(
-            "MCP tool %r was not registered when %s re-registered its replacement",
+            "MCP tool %r was not registered when %s re-registered its "
+            "replacement; leaving it unregistered",
             replaces,
             _function_identity(func),
         )
+        return False
     mcp.add_tool(tool)
     _tool_replacements[replaces] = _ToolReplacement(
-        replaced_by=_function_identity(func), original=original
+        replaced_by=func,
+        original=original,
+        original_function_name=original_function_name,
     )
+    return True
 
 
 def create_tool_decorator(  # noqa: C901
@@ -480,8 +525,13 @@ def create_tool_decorator(  # noqa: C901
                 actual_method = "write" if "mutate" in tool_tags else "read"
 
             original_profile: _ToolPermissionProfile | None = None
+            original_function_name = ""
             if replaces is not None:
-                original_profile = _prepare_tool_replacement(
+                from superset.mcp_service.privacy import (
+                    tool_requires_data_model_metadata_access,
+                )
+
+                original_profile, original_function_name = _prepare_tool_replacement(
                     mcp,
                     func,
                     replaces,
@@ -494,6 +544,9 @@ def create_tool_decorator(  # noqa: C901
                         ),
                         manual_class_permissions=frozenset(
                             getattr(func, "_manual_class_permissions", ())
+                        ),
+                        requires_data_model_metadata_access=(
+                            tool_requires_data_model_metadata_access(func)
                         ),
                     ),
                 )
@@ -541,7 +594,15 @@ def create_tool_decorator(  # noqa: C901
 
             protected_status = "protected" if protect else "public"
             if replaces is not None and original_profile is not None:
-                _swap_in_replacement(mcp, tool, func, replaces, original_profile)
+                if not _swap_in_replacement(
+                    mcp,
+                    tool,
+                    func,
+                    replaces,
+                    original_profile,
+                    original_function_name,
+                ):
+                    return wrapped_func
                 logger.info(
                     "Replaced MCP tool %s with %s (%s, %s)",
                     tool_name,

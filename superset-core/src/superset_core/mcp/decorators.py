@@ -95,11 +95,13 @@ def tool(
             restrictive as the host tool:
 
             - if the host tool is protected, the replacement must be too;
-            - if the host tool declares a class_permission_name, the replacement
-              must declare the same class_permission_name and resolve to the
-              same method_permission_name;
+            - the replacement must declare the same class_permission_name as
+              the host tool (none if the host tool declares none) and resolve
+              to the same method_permission_name;
             - any manual_class_permissions on the replacement must also be
-              declared on the host tool.
+              declared on the host tool;
+            - if the host tool requires data-model metadata access, the
+              replacement must too.
 
             Only one extension may replace a given host tool; a second one fails
             at registration. Replacing an extension tool is not supported.
