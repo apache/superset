@@ -1308,11 +1308,16 @@ class RBACToolVisibilityMiddleware(Middleware):
         # User and permission lookups need a metadata connection. Tool workers
         # can hold every pooled connection while they wait on this loop, so the
         # loop must never wait for one itself.
-        try:
-            return await run_in_metadata_thread(self._visible_tools, tools)
-        except Exception:  # noqa: BLE001
-            logger.warning("MCP tool list: failed to filter tools", exc_info=True)
-            return []
+        for attempt in range(2):
+            try:
+                return await run_in_metadata_thread(self._visible_tools, tools)
+            except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, OperationalError) and attempt == 0:
+                    # Re-enter the metadata worker with a fresh session.
+                    continue
+                logger.warning("MCP tool list: failed to filter tools", exc_info=True)
+                break
+        return []
 
     @staticmethod
     def _visible_tools(tools: list[Tool]) -> list[Tool]:
