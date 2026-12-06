@@ -13,6 +13,13 @@ permissions:
   contents: read
   pull-requests: read
 
+# A newer push to a PR replaces that PR's queued or running build. Pushes to
+# master and release branches get their own group (run_id), so every commit
+# there still gets its images; the job-level groups below handle those.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
     runs-on: ubuntu-26.04
@@ -1085,12 +1092,16 @@ jobs:
           docker compose -f docker-compose-image-tag.yml up superset-init --exit-code-from superset-init
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: [docker-build, docker-compose-image-tag]
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     permissions:
       actions: read
     steps:
       - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        with:
-          expand-composite-actions: true

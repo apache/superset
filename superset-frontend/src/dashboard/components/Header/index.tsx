@@ -107,6 +107,7 @@ import { logEvent } from '../../../logger/actions';
 import { dashboardInfoChanged } from '../../actions/dashboardInfo';
 import { ChartState } from 'src/explore/types';
 import { useChartIds } from '../../util/charts/useChartIds';
+import isDashboardLoading from '../../util/isDashboardLoading';
 import { useDashboardMetadataBar } from './useDashboardMetadataBar';
 import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
@@ -306,11 +307,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     shallowEqual,
   );
   const isLoading = useSelector((state: HeaderRootState) =>
-    Object.values(state.charts).some(chart => {
-      const start = chart.chartUpdateStartTime ?? 0;
-      const end = chart.chartUpdateEndTime ?? 0;
-      return start > end;
-    }),
+    isDashboardLoading(state.charts),
   );
   const ctrlYTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ctrlZTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
