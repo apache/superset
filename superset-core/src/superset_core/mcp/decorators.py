@@ -58,6 +58,7 @@ def tool(
     class_permission_name: str | None = None,
     method_permission_name: str | None = None,
     annotations: ToolAnnotations | None = None,
+    replaces: str | None = None,
 ) -> Any:  # Use Any to avoid mypy issues with dependency injection
     """
     Decorator to register an MCP tool with optional authentication.
@@ -87,12 +88,28 @@ def tool(
             Defaults to "write" if tags includes "mutate", else "read".
         annotations: MCP tool annotations (title, readOnlyHint, destructiveHint, etc.)
             These hints help MCP clients understand tool behavior and safety.
+        replaces: Name of a host tool to replace. The host tool is removed and
+            the decorated function is registered under that exact name (without
+            extension prefixing), so AI clients keep calling it by its original
+            name. Registration fails unless the replacement is at least as
+            restrictive as the host tool:
+
+            - if the host tool is protected, the replacement must be too;
+            - if the host tool declares a class_permission_name, the replacement
+              must declare the same class_permission_name and resolve to the
+              same method_permission_name;
+            - any manual_class_permissions on the replacement must also be
+              declared on the host tool.
+
+            Only one extension may replace a given host tool; a second one fails
+            at registration. Replacing an extension tool is not supported.
 
     Returns:
         Decorator function that registers and wraps the tool, or the wrapped function
 
     Raises:
         NotImplementedError: If called before host implementation is initialized
+        ValueError: If ``replaces`` cannot be honored (see above)
 
     Example:
         @tool(name="my_tool", description="Does something useful", tags=["utility"])
@@ -120,6 +137,11 @@ def tool(
         def create_chart(name: str) -> dict:
             '''Create a new chart'''
             return {"name": name}
+
+        @tool(replaces="health_check")  # Replace a host tool, keeping its name
+        def lightweight_health_check() -> dict:
+            '''Cheaper replacement for the built-in health check'''
+            return {"status": "ok"}
     """
     raise NotImplementedError(
         "MCP tool decorator not initialized. "
