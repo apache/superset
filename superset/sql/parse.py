@@ -553,15 +553,32 @@ class RLSAsPredicateTransformer(RLSTransformer):
         if not predicate:
             return node
 
+        # A table in parentheses, ``(tbl)`` or ``((tbl)) AS t``, and the table heading
+        # a parenthesised join group, ``(tbl JOIN other ON ...)``, parse as a
+        # ``Subquery`` wrapping the table. Attach the predicate where the outermost
+        # wrapper sits, as for a bare table, qualified by the name visible there.
+        table_alias = node.args.get("alias")
+        target: exp.Expression = node
+        while isinstance(target.parent, exp.Subquery) and target.arg_key == "this":
+            target = target.parent
+            if wrapper_alias := target.args.get("alias"):
+                if node.args.get("joins"):
+                    # The alias names the whole join group and hides the table's
+                    # own name, so no qualifier reaches only this table's columns.
+                    raise ValueError(
+                        "Cannot apply a predicate to a table heading an aliased "
+                        "join group"
+                    )
+                table_alias = wrapper_alias
+
         # Qualify with the parsed alias node, not the ``node.alias`` string (which drops
         # quoting and could inject SQL); use the table when the alias has no name.
-        table_alias = node.args.get("alias")
         qualifier = (table_alias and table_alias.this) or node.this
         for column in predicate.find_all(exp.Column):
             column.set("table", qualifier.copy())
 
-        if isinstance(node.parent, exp.From):
-            select = node.parent.parent
+        if isinstance(target.parent, exp.From):
+            select = target.parent.parent
             if where := select.args.get("where"):
                 predicate = exp.And(
                     this=predicate,
@@ -569,14 +586,19 @@ class RLSAsPredicateTransformer(RLSTransformer):
                 )
             select.set("where", exp.Where(this=predicate))
 
-        elif isinstance(node.parent, exp.Join):
-            join = node.parent
+        elif isinstance(target.parent, exp.Join):
+            join = target.parent
             if on := join.args.get("on"):
                 predicate = exp.And(
                     this=predicate,
                     expression=exp.Paren(this=on),
                 )
             join.set("on", predicate)
+
+        else:
+            raise ValueError(
+                "Cannot apply a predicate to a table read outside FROM or JOIN"
+            )
 
         return node
 
