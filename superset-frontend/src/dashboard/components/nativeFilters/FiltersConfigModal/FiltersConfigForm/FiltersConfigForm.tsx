@@ -312,11 +312,6 @@ const renderFilterTypeOption = (option: TypeOption) => (
   </span>
 );
 
-const customTimePresets = useSelector<
-  { dashboardInfo?: { metadata?: { custom_time_presets?: string[] } } },
-  string[] | undefined
->(state => state.dashboardInfo?.metadata?.custom_time_presets);
-
 // TODO: Rename the filter plugins and remove this mapping
 const FILTER_TYPE_NAME_MAPPING = {
   [t('Select filter')]: t('Value'),
@@ -363,6 +358,10 @@ const FiltersConfigForm = (
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,
   );
+  const customTimePresets = useSelector<
+    { dashboardInfo?: { metadata?: { custom_time_presets?: string[] } } },
+    string[] | undefined
+  >(state => state.dashboardInfo?.metadata?.custom_time_presets);
   const asyncModeOverride = useAsyncModeOverride();
   const { addDangerToast } = useToasts();
   const [undoFormValues, setUndoFormValues] = useState<Record<
