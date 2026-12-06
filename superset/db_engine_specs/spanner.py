@@ -46,6 +46,8 @@ class SpannerEngineSpec(BaseEngineSpec):
     default_driver = "spanner"
     drivers = {"spanner": "Google Cloud Spanner"}
 
+    _time_grain_expressions = {None: "{col}"}
+
     @classmethod
     def get_view_names(
         cls,
