@@ -187,6 +187,21 @@ def test_validate_query_names_reports_unknown_names() -> None:
     assert "Unknown order_by: 'bogus_order'" in joined
 
 
+def test_validate_query_names_says_a_metric_is_not_a_filter_column() -> None:
+    """A metric named as a filter column is known, so it isn't called unknown."""
+    errors: list[str] = validate_query_names(
+        {"revenue"},
+        {"region"},
+        filters=[{"col": "revenue"}, {"col": "bogus_col"}, {"col": "region"}],
+    )
+
+    assert errors == [
+        "Filter column 'revenue' is a metric; filters apply only to columns and "
+        "dimensions. Select a column or dimension, or remove the filter.",
+        "Unknown filter column: 'bogus_col'",
+    ]
+
+
 def test_validate_query_names_accepts_valid_names() -> None:
     assert (
         validate_query_names(

@@ -436,6 +436,43 @@ test('removes duplicated values', async () => {
   expect(values[3]).toHaveTextContent('d');
 });
 
+test('retains all typed values in multiple mode with allowNewOptions', async () => {
+  // 2 predefined options + 3 typed values puts the selection count at
+  // eligible + 1, which must not be read as "Select all" mode and collapse
+  // one extra tag behind an undercounted "+ 1 ..." placeholder.
+  render(
+    <Select
+      {...defaultProps}
+      mode="multiple"
+      allowNewOptions
+      maxTagCount={2}
+      options={OPTIONS.slice(0, 2)}
+    />,
+  );
+  const typedValues = ['v1', 'v2', 'v3'];
+  for (const typedValue of typedValues) {
+    // eslint-disable-next-line no-await-in-loop
+    await type(typedValue);
+    // The new option is created by the debounced search handler, so wait for
+    // it to appear before confirming it with Enter.
+    // eslint-disable-next-line no-await-in-loop
+    await findSelectOption(typedValue);
+    // userEvent's `{enter}` has no keyCode, which rc-select's option list
+    // needs; the keyUp releases rc-select's Enter lock for the next value.
+    fireEvent.keyDown(getSelect(), {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+    });
+    fireEvent.keyUp(getSelect(), { key: 'Enter', code: 'Enter', keyCode: 13 });
+  }
+  const values = await findAllSelectValues();
+  expect(values.length).toBe(3);
+  expect(values[0]).toHaveTextContent('v1');
+  expect(values[1]).toHaveTextContent('v2');
+  expect(values[2]).toHaveTextContent('+ 1 ...');
+});
+
 test('typing an unquoted comma splits the value into a chip', async () => {
   render(<Select {...defaultProps} mode="multiple" allowNewOptions />);
   await type('Australia');
@@ -583,6 +620,23 @@ test('clear all the values', async () => {
       {...defaultProps}
       mode="multiple"
       value={[OPTIONS[0], OPTIONS[1]]}
+      onClear={onClear}
+    />,
+  );
+  await clearAll();
+  expect(onClear).toHaveBeenCalled();
+  const values = await findAllSelectValues();
+  expect(values.length).toBe(0);
+});
+
+test('cleans up temporary new option when clearAll is called in allowNewOptions mode', async () => {
+  const onClear = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      mode="multiple"
+      allowNewOptions
+      value={[{ label: 'Custom Tag', value: 'Custom Tag', isNewOption: true }]}
       onClear={onClear}
     />,
   );
@@ -1841,6 +1895,180 @@ test('does not fire onChange if the same value is selected in single mode', asyn
   await open();
   await userEvent.click(await findSelectOption(optionText));
   expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+test('does not fire onChange when pasting unmatched text in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementByClassName('.ant-select-content-has-value')).toBeNull();
+});
+
+test('does not fire onChange when pasting unmatched text with an existing selection in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={OPTIONS[0]} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting the already-selected value in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={OPTIONS[0]} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting unmatched text in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} mode="multiple" onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentA,NonExistentB',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementsByClassName('.ant-select-selection-item')).toHaveLength(0);
+});
+
+test('does not fire onChange when pasting only already-selected values in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      mode="multiple"
+      value={[OPTIONS[0]]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('fires onChange when pasting an option with numeric value 0 in single mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[
+        { label: 'Zero', value: 0 },
+        { label: 'One', value: 1 },
+      ]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'Zero',
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    0,
+    expect.objectContaining({ value: 0 }),
+  );
+});
+
+test('fires onChange when pasting the null option into an empty single select', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      options={[OPTIONS[0], NULL_OPTION]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => NULL_OPTION.label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ label: NULL_OPTION.label, value: null }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting an option into a null-valued single select', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={null} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ value: OPTIONS[0].value }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting values in multiple mode with labelInValue false', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      mode="multiple"
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => `${OPTIONS[0].label},${OPTIONS[1].label}`,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    [OPTIONS[0].value, OPTIONS[1].value],
+    expect.anything(),
+  );
 });
 
 // Reference for the bug this tests: https://github.com/apache/superset/pull/33043#issuecomment-2809419640

@@ -25,27 +25,46 @@ import builtins
 import logging
 import textwrap
 import threading
+import time
+import weakref
 from ast import literal_eval
+from collections.abc import Collection
 from contextlib import (
     AbstractContextManager,
-    closing,
     contextmanager,
     ExitStack,
     nullcontext,
     suppress,
 )
+from contextvars import ContextVar
 from copy import deepcopy
+from dataclasses import dataclass, field
 from functools import lru_cache
 from inspect import signature
-from typing import Any, Callable, cast, Iterator, Optional, TYPE_CHECKING, TypeVar
+from time import monotonic
+from typing import (
+    Any,
+    Callable,
+    cast,
+    Iterator,
+    NoReturn,
+    Optional,
+    TYPE_CHECKING,
+    TypeVar,
+)
 
 import numpy
 import pandas as pd
 import sqlalchemy as sqla
 import sshtunnel
+from cachelib.file import FileSystemCache
+from cachelib.redis import RedisCache
+from cachelib.simple import SimpleCache
 from flask import current_app as app, g, has_app_context
 from flask_appbuilder import Model
+from flask_babel import gettext as __
 from marshmallow.exceptions import ValidationError
+from redis.exceptions import WatchError
 from sqlalchemy import (
     Boolean,
     Column,
@@ -58,24 +77,36 @@ from sqlalchemy import (
     Table as SqlaTable,
     Text,
 )
-from sqlalchemy.engine import Connection, Dialect, Engine
+from sqlalchemy.engine import Connection, Dialect, Engine, ExceptionContext
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchModuleError
+from sqlalchemy.exc import DBAPIError, NoSuchModuleError, SQLAlchemyError
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapper, relationship
-from sqlalchemy.pool import NullPool
+from sqlalchemy.orm import (
+    Mapper,
+    object_session,
+    relationship,
+    Session,
+    SessionTransaction,
+)
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.pool import NullPool, QueuePool
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.sql import ColumnElement, expression, Select
 from superset_core.common.models import Database as CoreDatabase
 
 from superset import db, db_engine_specs, is_feature_enabled
 from superset.commands.database.exceptions import DatabaseInvalidError
-from superset.constants import LRU_CACHE_MAX_SIZE, PASSWORD_MASK
+from superset.constants import (
+    EMBEDDED_CREDENTIALS_KEY,
+    LRU_CACHE_MAX_SIZE,
+    PASSWORD_MASK,
+)
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import MetricType, TimeGrain
-from superset.exceptions import SupersetGenericDBErrorException
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
     cache_manager,
     encrypted_field_factory,
@@ -101,8 +132,10 @@ from superset.utils.oauth2 import (
     execute_with_oauth2_retry,
     get_oauth2_access_token,
     is_oauth2_retry_active,
+    oauth2_client_info_configured,
     OAuth2ClientConfigSchema,
 )
+from superset.utils.timing_metrics import metric_suffix, timed
 
 metadata = Model.metadata  # pylint: disable=no-member
 logger = logging.getLogger(__name__)
@@ -116,6 +149,350 @@ T = TypeVar("T")
 # different kwargs naturally falls through to a fresh engine.
 _ENGINE_CACHE: dict[tuple[int, str, str], Engine] = {}
 _ENGINE_CACHE_LOCK = threading.Lock()
+_DEFAULT_SCHEMA_CACHE_TIMEOUT = 3600
+# Wall-clock discovery times can be compared across workers. Renewals retain the
+# original time, including when discovery precedes the first cache-key lookup.
+_DEFAULT_SCHEMA_DISCOVERIES: weakref.WeakKeyDictionary[Engine, tuple[str, float]] = (
+    weakref.WeakKeyDictionary()
+)
+# Renew shared discovery without writing on every warm cache-key lookup. Holds the
+# monotonic time at which an engine may next attempt to publish.
+_DEFAULT_SCHEMA_NEXT_PUBLISH_AT: weakref.WeakKeyDictionary[Engine, float] = (
+    weakref.WeakKeyDictionary()
+)
+# Backoff after an unsuccessful publication, so a cache outage costs one attempt
+# per interval rather than one per lookup.
+_DEFAULT_SCHEMA_RETRY_INTERVAL = 60
+_DEFAULT_SCHEMA_CACHE_LOCK = threading.Lock()
+# Reads coalesce per key, independently of unrelated reads and publications.
+# Bound occupied slots even when a backend never returns, across retry windows.
+_DEFAULT_SCHEMA_CACHE_IO_CONDITION = threading.Condition()
+_DEFAULT_SCHEMA_CACHE_WAIT = 0.2
+_DEFAULT_SCHEMA_CACHE_MAX_FLIGHTS = 16
+
+
+@dataclass
+class _DefaultSchemaCacheFlight:
+    """Share a read's deadline and retain late results until expiry."""
+
+    cache_key: str | None
+    deadline: float
+    completed: threading.Event = field(default_factory=threading.Event)
+    result: str | None = None
+    publication_key: str | None = None
+    expires_at: float = 0
+
+
+_DEFAULT_SCHEMA_CACHE_FLIGHTS: dict[str | None, _DefaultSchemaCacheFlight] = {}
+_DEFAULT_SCHEMA_CACHE_READS: ContextVar[list[tuple[Engine, str]] | None] = ContextVar(
+    "default_schema_cache_reads", default=None
+)
+
+
+@contextmanager
+def track_default_schema_cache_reads() -> Iterator[list[tuple[Engine, str]]]:
+    """Record shared discovery so result writers can detect live contradictions."""
+    reads: list[tuple[Engine, str]] = []
+    token = _DEFAULT_SCHEMA_CACHE_READS.set(reads)
+    try:
+        yield reads
+    finally:
+        _DEFAULT_SCHEMA_CACHE_READS.reset(token)
+
+
+# Engines that authenticate an embedded guest with the fallback credential. A failed
+# sign-in on them is logged for administrators (see
+# ``Database._log_rejected_embedded_credential``).
+_EMBEDDED_FALLBACK_ENGINES: weakref.WeakSet[Engine] = weakref.WeakSet()
+# Set on an exception once its rejection is logged, so a path that both dispatches
+# ``handle_error`` and catches the error itself logs it once.
+_EMBEDDED_REJECTION_LOGGED = "_superset_embedded_rejection_logged"
+
+
+def _default_schema_cache_has_room() -> bool:
+    """Evict completed results, never occupied slots, before admitting another key.
+
+    The caller holds ``_DEFAULT_SCHEMA_CACHE_IO_CONDITION``.
+    """
+    if len(_DEFAULT_SCHEMA_CACHE_FLIGHTS) >= _DEFAULT_SCHEMA_CACHE_MAX_FLIGHTS:
+        for key, pending in list(_DEFAULT_SCHEMA_CACHE_FLIGHTS.items()):
+            if pending.completed.is_set():
+                del _DEFAULT_SCHEMA_CACHE_FLIGHTS[key]
+    return len(_DEFAULT_SCHEMA_CACHE_FLIGHTS) < _DEFAULT_SCHEMA_CACHE_MAX_FLIGHTS
+
+
+def _reserve_default_schema_cache_flight(
+    cache_key: str | None, deadline: float, publication_key: str | None
+) -> tuple[_DefaultSchemaCacheFlight | None, bool]:
+    """Select or reserve a flight under ``_DEFAULT_SCHEMA_CACHE_IO_CONDITION``."""
+    if cache_key is None and any(
+        not pending.completed.is_set()
+        for pending in _DEFAULT_SCHEMA_CACHE_FLIGHTS.values()
+    ):
+        # Warm engines already have a schema; publication is best effort.
+        return None, False
+    pending = _DEFAULT_SCHEMA_CACHE_FLIGHTS.get(cache_key)
+    if pending is None:
+        publishing = _DEFAULT_SCHEMA_CACHE_FLIGHTS.get(None)
+        if publishing is not None and publishing.publication_key == cache_key:
+            # Publication has no schema result for readers. Skip duplicate I/O
+            # without spending the read budget waiting for a guaranteed miss.
+            return None, False
+    if pending is not None:
+        if not pending.completed.is_set():
+            return pending, False
+        if time.monotonic() < pending.expires_at:
+            return pending, False
+        del _DEFAULT_SCHEMA_CACHE_FLIGHTS[cache_key]
+    if time.monotonic() >= deadline or not _default_schema_cache_has_room():
+        return None, False
+    flight = _DefaultSchemaCacheFlight(
+        cache_key, deadline, publication_key=publication_key
+    )
+    _DEFAULT_SCHEMA_CACHE_FLIGHTS[cache_key] = flight
+    return flight, True
+
+
+def _run_default_schema_cache_operation(
+    operation: Callable[[], str | None],
+    *,
+    cache_key: str | None = None,
+    publication_key: str | None = None,
+) -> str | None:
+    """Coalesce reads within a bounded deadline; skip contended publications."""
+    application = app._get_current_object()
+    deadline = time.monotonic() + _DEFAULT_SCHEMA_CACHE_WAIT
+    with _DEFAULT_SCHEMA_CACHE_IO_CONDITION:
+        flight, start = _reserve_default_schema_cache_flight(
+            cache_key, deadline, publication_key
+        )
+        if flight is None:
+            return None
+        if not start:
+            pending = flight
+            remaining = min(deadline, pending.deadline) - time.monotonic()
+            if _DEFAULT_SCHEMA_CACHE_IO_CONDITION.wait_for(
+                pending.completed.is_set, timeout=max(0, remaining)
+            ):
+                return pending.result
+            return None
+
+    def finish() -> None:
+        """Release completed I/O slots, preserving successful reads that ran late."""
+        with _DEFAULT_SCHEMA_CACHE_IO_CONDITION:
+            completed_at = time.monotonic()
+            if (
+                cache_key is None
+                or flight.result is None
+                or completed_at <= flight.deadline
+            ):
+                del _DEFAULT_SCHEMA_CACHE_FLIGHTS[cache_key]
+            else:
+                flight.expires_at = completed_at + _DEFAULT_SCHEMA_RETRY_INTERVAL
+            flight.completed.set()
+            _DEFAULT_SCHEMA_CACHE_IO_CONDITION.notify_all()
+
+    def run() -> None:
+        """Keep the result available to every request that joined this flight."""
+        try:
+            with application.app_context():
+                flight.result = operation()
+        finally:
+            finish()
+
+    worker = threading.Thread(target=run, name="default-schema-cache", daemon=True)
+    try:
+        worker.start()
+    except Exception:  # pylint: disable=broad-except
+        finish()
+        logger.debug("Unable to start the default schema cache operation")
+        return None
+    if flight.completed.wait(timeout=max(0, deadline - time.monotonic())):
+        return flight.result
+    return None
+
+
+def _decode_default_schema_discovery(value: Any) -> tuple[str, float] | None:
+    """Read timestamped discovery, accepting untimestamped legacy cache entries."""
+    if isinstance(value, str):
+        return value, float("-inf")
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("schema"), str)
+        and isinstance(value.get("discovered_at"), (int, float))
+    ):
+        return value["schema"], value["discovered_at"]
+    return None
+
+
+def _record_default_schema_discovery(engine: Engine, schema: str) -> float:
+    """Retain when the dialect discovered this schema, not when it is renewed."""
+    with _DEFAULT_SCHEMA_CACHE_LOCK:
+        discovery = _DEFAULT_SCHEMA_DISCOVERIES.get(engine)
+        if discovery is None or discovery[0] != schema:
+            discovery = (schema, time.time())
+            _DEFAULT_SCHEMA_DISCOVERIES[engine] = discovery
+        return discovery[1]
+
+
+def _read_default_schema(cache_key: str) -> str | None:
+    """Read shared discovery without holding a request on an unresponsive cache."""
+
+    def read() -> str | None:
+        """Treat backend errors and invalid values as a cache miss."""
+        try:
+            discovery = _decode_default_schema_discovery(
+                cache_manager.cache.get(cache_key)
+            )
+            return discovery[0] if discovery is not None else None
+        except Exception:  # pylint: disable=broad-except
+            logger.debug("Unable to read the default schema cache")
+            return None
+
+    return _run_default_schema_cache_operation(read, cache_key=cache_key)
+
+
+def _replace_default_schema(
+    cache_key: str, value: dict[str, Any], expected: Any, timeout: int
+) -> bool:
+    """Replace a discovery only if the observed shared value is still current."""
+    cache = cache_manager.cache
+    backend = cache.cache
+    if isinstance(backend, RedisCache):
+        # Read from the primary: replicas cannot participate in WATCH/MULTI.
+        key = f"{backend._get_prefix()}{cache_key}"  # pylint: disable=protected-access
+        with backend._write_client.pipeline() as pipe:  # pylint: disable=protected-access
+            try:
+                pipe.watch(key)
+                if backend.serializer.loads(pipe.get(key)) != expected:
+                    return False
+                pipe.multi()
+                pipe.set(key, backend.serializer.dumps(value), ex=timeout)
+                pipe.execute()
+                return True
+            except WatchError:
+                return False
+    if isinstance(backend, SimpleCache):
+        # SimpleCache is process-local; use its own reentrant operation lock.
+        with backend._lock:  # pylint: disable=protected-access
+            if cache.get(cache_key) != expected:
+                return False
+            return bool(cache.set(cache_key, value, timeout=timeout))
+    compare_and_set = getattr(backend, "compare_and_set", None)
+    if callable(compare_and_set):
+        return bool(compare_and_set(cache_key, value, expected, timeout=timeout))
+    # An unknown backend can add missing entries, but cannot safely renew them.
+    return False
+
+
+def _publish_default_schema(
+    cache_key: str, schema: str, discovered_at: float, timeout: int
+) -> str | None:
+    """Publish discovery without renewing an older, contradictory schema."""
+    # FileSystemCache.add checks for existence before an unconditional set.
+    # It cannot safely create discoveries shared by multiple workers.
+    backend = cache_manager.cache.cache
+    if isinstance(backend, FileSystemCache):
+        return None
+    value = {"schema": schema, "discovered_at": discovered_at}
+    supports_add = True
+    try:
+        if isinstance(backend, RedisCache):
+            # Cachelib's add uses separate SETNX/EXPIRE calls. A late EXPIRE
+            # must not extend a newer worker's contradictory publication.
+            created = backend._write_client.set(  # pylint: disable=protected-access
+                f"{backend._get_prefix()}{cache_key}",  # pylint: disable=protected-access
+                backend.serializer.dumps(value),
+                nx=True,
+                ex=timeout,
+            )
+        else:
+            created = cache_manager.cache.add(cache_key, value, timeout=timeout)
+        if created:
+            return schema
+    except (AttributeError, NotImplementedError):
+        supports_add = False
+    shared_value = cache_manager.cache.get(cache_key)
+    if shared_value is None and supports_add:
+        return None
+    shared = _decode_default_schema_discovery(shared_value)
+    if shared is not None and shared[1] >= discovered_at:
+        if shared[0] != schema:
+            # A stale worker must neither replace nor extend newer discovery.
+            return shared[0]
+        value["discovered_at"] = shared[1]
+    return (
+        schema
+        if _replace_default_schema(cache_key, value, shared_value, timeout)
+        else None
+    )
+
+
+def _publish_default_schema_if_due(engine: Engine, cache_key: str, schema: str) -> None:
+    """
+    Publish or renew shared discovery when the engine's interval has elapsed.
+
+    A failed publication is retried after a short backoff. Cache I/O runs outside the
+    process-wide lock; concurrent lookups skip it while one attempt is in flight.
+    """
+    discovered_at = _record_default_schema_discovery(engine, schema)
+    with _DEFAULT_SCHEMA_CACHE_LOCK:
+        timestamp = monotonic()
+        due_at = _DEFAULT_SCHEMA_NEXT_PUBLISH_AT.get(engine)
+        if due_at is not None and timestamp < due_at:
+            return
+        _DEFAULT_SCHEMA_NEXT_PUBLISH_AT[engine] = (
+            timestamp + _DEFAULT_SCHEMA_RETRY_INTERVAL
+        )
+
+    def publish() -> None:
+        """Complete publication and backoff bookkeeping outside the request."""
+        interval: float = _DEFAULT_SCHEMA_RETRY_INTERVAL
+        try:
+            published_schema = _publish_default_schema(
+                cache_key, schema, discovered_at, _DEFAULT_SCHEMA_CACHE_TIMEOUT
+            )
+            if published_schema is not None:
+                interval = _DEFAULT_SCHEMA_CACHE_TIMEOUT / 2
+                with _DEFAULT_SCHEMA_CACHE_IO_CONDITION:
+                    pending = _DEFAULT_SCHEMA_CACHE_FLIGHTS.get(cache_key)
+                    if pending is not None and pending.completed.is_set():
+                        # Do not let a retained late read contradict this publication.
+                        pending.result = published_schema
+        except Exception:  # pylint: disable=broad-except
+            logger.debug("Unable to write the default schema cache")
+        with _DEFAULT_SCHEMA_CACHE_LOCK:
+            _DEFAULT_SCHEMA_NEXT_PUBLISH_AT[engine] = timestamp + interval
+
+    _run_default_schema_cache_operation(publish, publication_key=cache_key)
+
+
+def _log_embedded_rejection(
+    database_id: int | None,
+    database_name: str,
+    *exceptions: BaseException | None,
+) -> None:
+    """
+    Log one rejected embedded sign-in, however many paths report it.
+
+    Only the exception class is logged: the driver's message can carry the username.
+    """
+    raised = [ex for ex in exceptions if ex is not None]
+    if not raised or any(
+        getattr(ex, _EMBEDDED_REJECTION_LOGGED, False) for ex in raised
+    ):
+        return
+    for ex in raised:
+        setattr(ex, _EMBEDDED_REJECTION_LOGGED, True)
+    # Name the driver's own exception class whether or not SQLAlchemy wrapped it.
+    original = getattr(raised[0], "orig", None) or raised[0]
+    logger.warning(
+        "Embedded fallback credential rejected for database %s (id=%s): %s",
+        database_name,
+        database_id,
+        type(original).__name__,
+    )
+
 
 if TYPE_CHECKING:
     from superset_core.queries.types import AsyncQueryHandle, QueryOptions, QueryResult
@@ -423,7 +800,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
     @property
     def driver(self) -> str:
-        return self.url_object.get_driver_name()
+        try:
+            return self.url_object.get_driver_name()
+        except NoSuchModuleError:
+            # Driverless connections must still open in the URI repair form.
+            return ""
 
     @property
     def masked_encrypted_extra(self) -> str | None:
@@ -435,14 +816,14 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         # the sqlalchemy_uri
         # When returning the parameters we should use the masked SQLAlchemy URI and the
         # masked ``encrypted_extra`` to prevent exposing sensitive credentials.
-        masked_uri = make_url_safe(self.sqlalchemy_uri)
-        encrypted_config = {}
-        if (masked_encrypted_extra := self.masked_encrypted_extra) is not None:
-            with suppress(TypeError, json.JSONDecodeError):
-                encrypted_config = json.loads(masked_encrypted_extra)
         try:
-            parameters = self.db_engine_spec.get_parameters_from_uri(  # type: ignore
-                masked_uri,
+            make_url_safe(self.sqlalchemy_uri)
+            encrypted_config = {}
+            if (masked_encrypted_extra := self.masked_encrypted_extra) is not None:
+                with suppress(TypeError, json.JSONDecodeError):
+                    encrypted_config = json.loads(masked_encrypted_extra)
+            parameters = self.db_engine_spec.get_parameters_from_database(
+                self,
                 encrypted_extra=encrypted_config,
             )
         except Exception:  # pylint: disable=broad-except
@@ -462,13 +843,20 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def metadata_cache_timeout(self) -> dict[str, Any]:
         return self.get_extra().get("metadata_cache_timeout", {})
 
+    def _metadata_cache_timeout_value(self, key: str) -> int | None:
+        """Older database forms stored these timeouts as strings."""
+        try:
+            return int(self.metadata_cache_timeout[key])
+        except (KeyError, TypeError, ValueError):
+            return None
+
     @property
     def catalog_cache_enabled(self) -> bool:
         return "catalog_cache_timeout" in self.metadata_cache_timeout
 
     @property
     def catalog_cache_timeout(self) -> int | None:
-        return self.metadata_cache_timeout.get("catalog_cache_timeout")
+        return self._metadata_cache_timeout_value("catalog_cache_timeout")
 
     @property
     def schema_cache_enabled(self) -> bool:
@@ -476,7 +864,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
     @property
     def schema_cache_timeout(self) -> int | None:
-        return self.metadata_cache_timeout.get("schema_cache_timeout")
+        return self._metadata_cache_timeout_value("schema_cache_timeout")
 
     @property
     def table_cache_enabled(self) -> bool:
@@ -484,7 +872,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
     @property
     def table_cache_timeout(self) -> int | None:
-        return self.metadata_cache_timeout.get("table_cache_timeout")
+        return self._metadata_cache_timeout_value("table_cache_timeout")
 
     @property
     def default_schemas(self) -> list[str]:
@@ -505,6 +893,58 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         except Exception:  # pylint: disable=broad-except
             engine_information["oauth2_enabled"] = False
         return engine_information
+
+    def stored_sensitive_fields(self) -> dict[str, str]:
+        """
+        Label of each sensitive field stored in `encrypted_extra`, by concrete path.
+
+        Only string values count, sorted by path. Paths declared exactly use their
+        declared label, any other path its last segment. A missing or malformed
+        `encrypted_extra` gives an empty dict.
+        """
+        config = self._stored_encrypted_extra()
+        spec = self.db_engine_spec
+        labels = spec.encrypted_extra_sensitive_field_labels()
+        return {
+            path: labels.get(path, path.rsplit(".", 1)[-1])
+            for path in json.get_sensitive_field_paths(
+                config, spec.encrypted_extra_sensitive_field_paths()
+            )
+        }
+
+    def stored_secret_expirations(self) -> dict[str, dict[str, Any]]:
+        """
+        Expiry of each JWT stored at a sensitive field of `encrypted_extra`.
+
+        Keyed by concrete path like `stored_sensitive_fields`, as
+        `{"expires_at": <ISO 8601 UTC>, "expired": <bool>}`, read from the token's
+        unverified `exp` claim. Other values, and a missing or malformed
+        `encrypted_extra`, give no entry.
+        """
+        return json.get_sensitive_field_expirations(
+            self._stored_encrypted_extra(),
+            self.db_engine_spec.encrypted_extra_sensitive_field_paths(),
+        )
+
+    def _stored_encrypted_extra(self) -> dict[str, Any]:
+        """
+        `encrypted_extra` parsed as a dict; ``{}`` when missing or malformed.
+
+        The result is kept until the stored value changes, so the callers on one
+        request, such as the connection endpoint, share a single parse.
+        """
+        raw = self.encrypted_extra
+        cached = getattr(self, "_parsed_encrypted_extra", None)
+        if cached is not None and cached[0] == raw:
+            return cached[1]
+        try:
+            parsed = json.loads(raw or "{}")
+        except (TypeError, json.JSONDecodeError):
+            parsed = {}
+        if not isinstance(parsed, dict):
+            parsed = {}
+        self._parsed_encrypted_extra = (raw, parsed)
+        return parsed
 
     @classmethod
     def get_password_masked_url_from_uri(  # pylint: disable=invalid-name
@@ -671,6 +1111,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                                 dbapi_connection: Any,
                                 connection_record: Any,  # pylint: disable=unused-argument
                             ) -> None:
+                                self.db_engine_spec.prepare_connection(dbapi_connection)
                                 cursor = dbapi_connection.cursor()
                                 try:
                                     from superset.sql.execution.cancellation import (
@@ -679,8 +1120,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                                         query_executed,
                                     )
 
-                                    with cancellable_cursor(
-                                        self, cursor, catalog, schema
+                                    with (
+                                        self.db_engine_spec.cursor_context(cursor),
+                                        cancellable_cursor(
+                                            self, cursor, catalog, schema
+                                        ),
                                     ):
                                         for prequery in prequeries:
                                             check_query_deadline()
@@ -729,14 +1173,35 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         sqlalchemy_url, connect_args = self.db_engine_spec.adjust_engine_params(
             uri=sqlalchemy_url,
             connect_args=connect_args,
-            catalog=catalog,
+            catalog=self.db_engine_spec.get_catalog_for_connection(
+                self, sqlalchemy_url, catalog
+            ),
             schema=schema,
         )
         engine_kwargs["connect_args"] = connect_args
 
         effective_username = self.get_impersonation_username(sqlalchemy_url)
 
-        oauth2_config = self.get_oauth2_config()
+        embedded_fallback = self.embedded_fallback_applies()
+        # Ahead of `get_oauth2_config()`, which raises on an incomplete client.
+        if self.embedded_guest_missing_oauth2_client():
+            # Impersonating a guest here would run on whatever identity the engine
+            # derives from the URL -- for Snowflake, the base account, with no error
+            # or warning.
+            self.refuse_embedded_guest(
+                '"Impersonate logged in user" is turned on but the connection has '
+                "no usable OAuth2 client information, so there is no identity to "
+                'serve embedded viewers under. Either turn off "Impersonate logged '
+                'in user" on the connection, which serves embedded viewers under '
+                "the connection's own credential, or configure OAuth2 client "
+                "information (on the connection or in DATABASE_OAUTH2_CLIENTS) and "
+                "add embedded guest credentials. An imported connection can also "
+                "arrive in this state when its OAuth2 and embedded guest settings "
+                "were not carried over."
+            )
+        # Embedded guests do not use OAuth2 tokens or redirect URLs, including when
+        # a worker restores their identity without a request context.
+        oauth2_config = None if embedded_fallback else self.get_oauth2_config()
         access_token = (
             get_oauth2_access_token(
                 oauth2_config,
@@ -750,7 +1215,47 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         masked_url = self.get_password_masked_url(sqlalchemy_url)
         logger.debug("Database._get_sqla_engine(). Masked URL: %s", str(masked_url))
 
-        if self.impersonate_user:
+        if embedded_fallback:
+            embedded_credentials = self.get_embedded_fallback_credentials()
+            if embedded_credentials is None:
+                # Falling through to the base credential here is the failure mode this
+                # whole feature exists to prevent: an embedded viewer would silently
+                # query as whichever user the connection URL carries. That happens on
+                # a per-user OAuth2 connection with no (or a half-filled)
+                # credential configured -- none of which the viewer or
+                # the dashboard author can see. Refuse instead.
+                self.refuse_embedded_guest(
+                    'the connection uses OAuth2 with "Impersonate logged in user" '
+                    "turned on but has no complete embedded guest credential. Add "
+                    'one under "Embedded guest credentials" on the connection: a '
+                    "username with a password or a key pair."
+                )
+
+            # Deliberately *instead of* impersonation, not alongside it, and this is
+            # load-bearing twice over. First, an engine spec that opts in sets its
+            # OAuth2 authenticator during impersonation whether or not a token exists,
+            # so skipping it is what lets the stored credential authenticate at all.
+            # Second, `effective_username` above resolves to `g.user.username`, and a
+            # `GuestUser` carries whatever username the guest token claims -- so going
+            # through impersonation would let whoever mints the token choose the
+            # connection identity.
+            #
+            # How the credential reaches the driver is the engine's business -- a
+            # password on the URL, a PEM key in connect_args. Both the URL and the
+            # engine kwargs participate in the cache key below, keeping guest and
+            # OAuth engines separate even when they use the same database username.
+            sqlalchemy_url, engine_kwargs = (
+                self.db_engine_spec.apply_embedded_credentials(
+                    self,
+                    embedded_credentials,
+                    sqlalchemy_url,
+                    engine_kwargs,
+                )
+            )
+            # Hooks must receive the selected connection identity, not the
+            # username claim supplied by the guest token.
+            effective_username = sqlalchemy_url.username
+        elif self.impersonate_user:
             sqlalchemy_url, engine_kwargs = self.db_engine_spec.impersonate_user(
                 self,
                 effective_username,
@@ -760,6 +1265,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             )
 
         self.update_params_from_encrypted_extra(engine_kwargs)
+
+        # Overrides of ``adjust_engine_params`` that skip ``super()`` (e.g. Doris)
+        # never apply the spec's enforced connection arguments, and
+        # ``encrypted_extra`` can replace ``connect_args`` wholesale, so re-apply
+        # them last. A non-dict ``connect_args`` (``null``, list of pairs) is
+        # coerced into a fresh dict.
+        if enforced_connect_args := self.db_engine_spec.get_enforced_connect_args(
+            sqlalchemy_url
+        ):
+            engine_kwargs["connect_args"] = {
+                **dict(engine_kwargs.get("connect_args") or {}),
+                **enforced_connect_args,
+            }
 
         if DB_CONNECTION_MUTATOR := app.config["DB_CONNECTION_MUTATOR"]:  # noqa: N806
             source = source or get_query_source_from_request()
@@ -808,12 +1326,63 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             engine = create_engine(sqlalchemy_url, **engine_kwargs)
         except Exception as ex:
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
+        if cacheable:
+            # Private engines' per-call session SQL is not captured by URL or kwargs.
+            # Only reusable engines can share schema discovery. Hash the effective
+            # identity so cache keys and values contain no connection credentials.
+            engine.update_execution_options(
+                superset_engine_identity=cache_util.generate_cache_key(
+                    {
+                        "url": sqlalchemy_url.render_as_string(hide_password=False),
+                        "kwargs": repr(sorted(engine_kwargs.items())),
+                    }
+                )
+            )
+            engine_ref = weakref.ref(engine)
+
+            def record_schema_discovery(
+                dbapi_connection: Any, connection_record: Any
+            ) -> None:
+                """Record discovery even if execution precedes key collection."""
+                if (selected := engine_ref()) is not None:
+                    schema = selected.dialect.default_schema_name
+                    if schema is not None:
+                        _record_default_schema_discovery(selected, schema)
+
+            sqla.event.listen(engine, "connect", record_schema_discovery)
         sqla.event.listen(engine, "handle_error", mark_database_engine_error)
+        if embedded_fallback:
+            self._log_rejected_embedded_credential(engine)
         self.db_engine_spec.register_engine_events(engine)
         if cache_key is not None:
             with _ENGINE_CACHE_LOCK:
                 _ENGINE_CACHE[cache_key] = engine
         return engine
+
+    def _log_rejected_embedded_credential(self, engine: Engine) -> None:
+        """
+        Log when the database refuses an embedded guest's fallback credential.
+
+        Viewers only ever see a generic error, so this is how an administrator
+        finds a wrong password, an expired token or a mismatched key. Only the
+        exception class is logged: the driver's message can carry the username.
+        """
+        # Captured now: a cached engine can outlive this instance's session.
+        database_id, database_name = self.id, self.database_name
+        _EMBEDDED_FALLBACK_ENGINES.add(engine)
+
+        def log_rejection(context: ExceptionContext) -> None:
+            # No connection means the failure happened while connecting, not in
+            # a statement.
+            if context.connection is None:
+                _log_embedded_rejection(
+                    database_id,
+                    database_name,
+                    context.original_exception,
+                    context.sqlalchemy_exception,
+                )
+
+        sqla.event.listen(engine, "handle_error", log_rejection)
 
     def add_database_to_signature(
         self,
@@ -850,11 +1419,62 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 source=source,
             ) as engine:
                 with check_for_oauth2(self):
-                    with closing(engine.raw_connection()) as conn:
-                        yield conn
+                    try:
+                        raw_connection = engine.raw_connection()
+                    except Exception as ex:
+                        # SQLAlchemy 2 doesn't dispatch ``handle_error`` for a
+                        # failed ``raw_connection()``, which is how chart data on
+                        # a physical table connects, so log a rejected embedded
+                        # sign-in here too (sc-127710).
+                        if engine in _EMBEDDED_FALLBACK_ENGINES:
+                            _log_embedded_rejection(self.id, self.database_name, ex)
+                        raise
+                    try:
+                        self.db_engine_spec.prepare_connection(
+                            raw_connection.dbapi_connection
+                        )
+                        yield raw_connection
+                    except BaseException:
+                        # The caller's error is the one worth reporting; a failure
+                        # while releasing the connection must not replace it.
+                        self._close_raw_connection(engine, raw_connection, False)
+                        raise
+                    else:
+                        self._close_raw_connection(engine, raw_connection, True)
 
         with self._open_with_oauth2_retry(open_connection) as conn:
             yield conn
+
+    @staticmethod
+    def _close_raw_connection(
+        engine: Engine, raw_connection: Connection, raise_on_error: bool
+    ) -> None:
+        """
+        Release a pooled connection, keeping driver errors typed.
+
+        Returning a connection to the pool rolls it back, which runs on the
+        database and can fail (for example, a database that has reached its
+        request limit rejects the rollback). The driver raises that error as is,
+        outside SQLAlchemy's error wrapping, so callers catching
+        ``SQLAlchemyError`` never see it. It is re-raised as a ``DBAPIError``, or
+        only logged when another error is already propagating.
+        """
+        try:
+            raw_connection.close()
+        except SQLAlchemyError:
+            if raise_on_error:
+                raise
+            logger.warning("Failed to release database connection", exc_info=True)
+        except Exception as ex:  # pylint: disable=broad-except
+            dbapi = getattr(engine.dialect, "dbapi", None)
+            base_error = getattr(dbapi, "Error", None)
+            if base_error is None or not isinstance(ex, base_error):
+                raise
+            logger.warning(
+                "Failed to release database connection: %s", ex, exc_info=True
+            )
+            if raise_on_error:
+                raise DBAPIError.instance(None, None, ex, base_error) from ex
 
     @contextmanager
     def _open_with_oauth2_retry(
@@ -896,6 +1516,75 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         """
         return self.db_engine_spec.get_default_schema(self, catalog)
 
+    def get_default_schema_from_engine(self, catalog: str | None) -> str | None:
+        """Read the selected engine's default, discovering it only when unknown.
+
+        An inspector's default_schema_name is the value retained on the dialect,
+        but constructing the inspector checks out a connection. Reusing that
+        value lets cache keys collect their full macro/RLS context offline. This
+        shortcut is reserved for cache-key collection; other schema lookups use
+        the engine spec's inspector policy. Shared discovery survives worker
+        restarts for one hour, scoped to the database, catalog and effective
+        engine identity. Cache failures leave local discovery available.
+        Warm lookups renew shared discovery at most once per half-hour per engine.
+        Only a newer discovery can replace a differing timestamped shared value;
+        discovery times use the workers' wall clocks, which must be synchronized.
+        A failed publication is retried after a short backoff, outside
+        the process-wide lock. Shared-cache reads have independent per-key flights,
+        bounded waits and a process-wide slot limit. Late results survive until expiry;
+        hung operations retain their slots until I/O returns. SSH tunnels do not
+        share discovery because their local connection URLs contain ephemeral ports.
+        Cold-engine discovery retains the inspector's OAuth2 retry policy.
+        """
+
+        @contextmanager
+        def open_schema() -> Iterator[str | None]:
+            """Resolve before yielding so login failures can be retried."""
+            with self.get_sqla_engine(catalog=catalog) as engine:
+                identity = engine.get_execution_options().get(
+                    "superset_engine_identity"
+                )
+                cache_key = (
+                    cache_util.generate_cache_key(
+                        {
+                            "database_id": self.id,
+                            "catalog": catalog,
+                            "engine": identity,
+                        },
+                        key_prefix="database_default_schema:",
+                    )
+                    if self.id is not None
+                    and isinstance(identity, str)
+                    and not self.ssh_tunnel
+                    else None
+                )
+                schema = engine.dialect.default_schema_name
+                if schema is None and cache_key is not None:
+                    cached_schema = _read_default_schema(cache_key)
+                    if cached_schema is not None:
+                        if (reads := _DEFAULT_SCHEMA_CACHE_READS.get()) is not None:
+                            reads.append((engine, cached_schema))
+                        yield cached_schema
+                        return
+                if schema is None:
+                    schema = sqla.inspect(engine).default_schema_name
+                if schema is not None and cache_key is not None:
+                    _publish_default_schema_if_due(engine, cache_key, schema)
+                yield schema
+
+        with self._open_with_oauth2_retry(open_schema) as schema:
+            return schema
+
+    def get_search_path(
+        self, catalog: str | None, tables: Collection[str] = ()
+    ) -> tuple[list[str], dict[str, list[str]]]:
+        """
+        Resolve tables referenced without a schema the way the connection does.
+
+        See ``BaseEngineSpec.get_search_path``.
+        """
+        return self.db_engine_spec.get_search_path(self, catalog, tables)
+
     def get_default_schema_for_query(
         self, query: Query, template_params: Optional[dict[str, Any]] = None
     ) -> str | None:
@@ -929,10 +1618,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
         Builds a transient (unsaved) ``Query`` probe so the engine spec resolves
         the schema exactly as execution does -- running engine-specific per-query
-        security gates too -- then expunges it so the ``database`` backref's
-        ``cascade="all, delete-orphan"`` cannot autoflush this incomplete row
-        into the session. Centralizes the probe construction shared by the SQL
-        Lab executor, the cost-estimate command, and datasource denylist checks
+        security gates too. The database relationship is set without backref
+        events: the probe must neither enter the session nor mark the database
+        dirty and evict its cached engines on a later flush. Centralizes the
+        probe construction shared by the SQL Lab executor, the cost-estimate
+        command, and datasource denylist checks
         so the schema-resolution behavior stays in sync across these
         security-sensitive paths.
 
@@ -945,15 +1635,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         from superset.models.sql_lab import Query
 
         probe_query = Query(
-            database=self,
             sql=sql,
             schema=schema or None,
             catalog=catalog,
             client_id=utils.shortid()[:10],
             user_id=utils.get_user_id(),
         )
-        if probe_query in db.session:
-            db.session.expunge(probe_query)
+        set_committed_value(probe_query, "database", self)
         return self.get_default_schema_for_query(probe_query, template_params)
 
     @staticmethod
@@ -998,6 +1686,22 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             )
         return sql_
 
+    @contextmanager
+    def _timed_raw_connection(
+        self, engine_suffix: str, catalog: str | None, schema: str | None
+    ) -> Iterator[Any]:
+        """
+        Open a raw connection, timing the attempt even when it fails.
+
+        Only establishing the connection is timed, not the body that uses it.
+        """
+        with ExitStack() as stack:
+            with timed(f"database.connect.{engine_suffix}"):
+                conn = stack.enter_context(
+                    self.get_raw_connection(catalog=catalog, schema=schema)
+                )
+            yield conn
+
     def _execute_sql_with_mutation_and_logging(
         self,
         sql: str,
@@ -1032,25 +1736,33 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                     security_manager,
                 )
 
-        with self.get_raw_connection(catalog=catalog, schema=schema) as conn:
+        engine_suffix = metric_suffix(self.db_engine_spec.engine)
+        with self._timed_raw_connection(
+            engine_suffix, catalog=catalog, schema=schema
+        ) as conn:
             cursor = conn.cursor()
             rows = None
             description = None
-
-            # Give an active GTF chart-data task a chance to capture an engine
-            # cancel id off the live cursor before the (blocking) execute below,
-            # so a concurrent abort/timeout can kill the query. No-op otherwise.
-            from superset.tasks.query_cancel import notify_cursor
-
-            notify_cursor(cursor)
 
             from superset.sql.execution.cancellation import (
                 cancellable_cursor,
                 check_query_deadline,
                 query_executed,
             )
+            from superset.tasks.query_cancel import (
+                CursorPhase,
+                notify_cursor,
+                tracked_cursor,
+            )
 
-            with cancellable_cursor(self, cursor, catalog, schema):
+            # Let an active GTF chart-data task follow the operation this cursor
+            # runs, so a concurrent abort/timeout can cancel it, and stop before
+            # the next fetch or statement once the abort is accepted. No-op
+            # otherwise.
+            with (
+                tracked_cursor(cursor, self),
+                cancellable_cursor(self, cursor, catalog, schema),
+            ):
                 for i, statement in enumerate(script.statements):
                     check_query_deadline()
                     # Execute a single statement as-is; statement.format()
@@ -1069,12 +1781,16 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         database=self,
                         object_ref=__name__,
                     ):
-                        self.db_engine_spec.execute(cursor, sql_, self)
+                        notify_cursor(cursor, self, CursorPhase.SUBMITTING)
+                        with timed(f"database.execute.{engine_suffix}"):
+                            self.db_engine_spec.execute(cursor, sql_, self)
                         query_executed()
+                        notify_cursor(cursor, self, CursorPhase.SUBMITTED)
 
                     # Fetch results from last statement if requested
                     if fetch_last_result and i == len(script.statements) - 1:
-                        rows = self.db_engine_spec.fetch_data(cursor)
+                        with timed(f"database.fetch.{engine_suffix}"):
+                            rows = self.db_engine_spec.fetch_data(cursor)
                         # Some asynchronous DB-API drivers expose placeholder metadata
                         # until fetching waits for the operation to finish.
                         description = cursor.description
@@ -1123,7 +1839,10 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
         df = None
         if rows is not None:
-            df = self.load_into_dataframe(description, rows)
+            with timed(
+                f"database.dataframe.{metric_suffix(self.db_engine_spec.engine)}"
+            ):
+                df = self.load_into_dataframe(description, rows)
 
         if mutator:
             df = mutator(df)
@@ -1170,6 +1889,12 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         if is_feature_enabled("OPTIMIZE_SQL") and is_virtual:
             script = SQLScript(sql, self.db_engine_spec.engine).optimize()
             sql = script.format()
+
+        # Presto/Trino require OFFSET before LIMIT; normalize the compiled SQL
+        # so pagination stays valid regardless of the installed driver's dialect
+        # (e.g. PyHive emits the ANSI ``LIMIT ... OFFSET`` order these engines
+        # reject). No-op for engines that don't need it.
+        sql = self.db_engine_spec.apply_offset_before_limit(sql)
 
         return sql
 
@@ -1433,6 +2158,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     # pylint: disable=invalid-name
     def update_params_from_encrypted_extra(self, params: dict[str, Any]) -> None:
         self.db_engine_spec.update_params_from_encrypted_extra(self, params)
+        # Superset's own settings, never driver arguments, whatever the engine's
+        # handler copies across. A connection switched to an engine whose handler
+        # copies all of `encrypted_extra` would otherwise fail every connect.
+        params.pop(EMBEDDED_CREDENTIALS_KEY, None)
+        params.pop("oauth2_client_info", None)
 
     def get_table(self, table: Table) -> SqlaTable:
         extra = self.get_extra()
@@ -1580,15 +2310,15 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
     def has_view(self, table: Table) -> bool:
         with self.get_sqla_engine(catalog=table.catalog, schema=table.schema) as engine:
-            connection = engine.connect()
-            try:
-                views = engine.dialect.get_view_names(
-                    connection=connection,
-                    schema=table.schema,
-                )
-            except Exception:  # pylint: disable=broad-except
-                logger.warning("Has view failed", exc_info=True)
-                views = []
+            with engine.connect() as connection:
+                try:
+                    views = engine.dialect.get_view_names(
+                        connection=connection,
+                        schema=table.schema,
+                    )
+                except Exception:  # pylint: disable=broad-except
+                    logger.warning("Has view failed", exc_info=True)
+                    views = []
 
         return table.table in views
 
@@ -1607,10 +2337,156 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         label_expected = label or sqla_col.name
         # add quotes to tables
         if self.db_engine_spec.get_allows_alias_in_select(self):
-            label = self.db_engine_spec.make_label_compatible(label_expected)
+            label = self.db_engine_spec.make_label_compatible(label_expected, self)
             sqla_col = sqla_col.label(label)
         sqla_col.key = label_expected
         return sqla_col
+
+    def embedded_fallback_applies(self) -> bool:
+        """
+        Is this request one the embedded fallback credential governs?
+
+        True when every condition *except* the presence of a stored credential holds:
+
+        1. the deployment opted in via ``EMBEDDED_CREDENTIAL_FALLBACK``;
+        2. the engine opted in via ``supports_embedded_credential_fallback``;
+        3. the current principal is an embedded guest, and embedding is enabled;
+        4. the connection uses per-user OAuth2 with impersonation enabled, rather
+           than an ordinary service-account connection.
+
+        Split out from :meth:`get_embedded_fallback_credentials` so that the two
+        callers cannot drift: the credential lookup adds the stored-credential
+        condition on top, while ``_get_sqla_engine`` uses this to tell "no fallback
+        here, carry on" apart from "a guest this connection has no credential for",
+        which it refuses rather than serving on the base credential.
+        """
+        return self._is_embedded_guest_on_impersonating_connection() and (
+            self._has_embedded_oauth2_client()
+        )
+
+    def refuse_embedded_guest(self, reason: str) -> NoReturn:
+        """
+        Refuse an embedded guest's query on this connection.
+
+        Only embedded guests reach this, and their error responses are redacted to
+        a generic message unless the error type is one Superset authors itself
+        (`superset.utils.error_sanitization`). So the viewer gets a fixed message
+        under an allowlisted type that names nothing about the connection, and the
+        administrator gets ``reason``, which says how to fix the connection, in
+        the server log.
+        """
+        logger.warning(
+            "Refused an embedded viewer's query on database connection %r (id %s): %s",
+            self.database_name,
+            self.id,
+            reason,
+        )
+        raise SupersetErrorException(
+            SupersetError(
+                message=__(
+                    "This chart can't be shown here because its database connection "
+                    "isn't set up for embedded dashboards. Please contact the "
+                    "dashboard's owner."
+                ),
+                error_type=SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.ERROR,
+            ),
+            # A configuration problem, not a server fault.
+            status=400,
+        )
+
+    def embedded_guest_missing_oauth2_client(self) -> bool:
+        """
+        Is this an embedded guest on an impersonating connection with no OAuth2 client?
+
+        Conditions 1-3 of :meth:`embedded_fallback_applies` hold and impersonation is
+        on, but no usable OAuth2 client is configured. A connection can be set up
+        that way -- on Snowflake, impersonation without OAuth2 never changed the
+        login -- or arrive that way when its dashboard or chart is promoted by
+        export and import without its OAuth2 client and embedded viewer credential,
+        keeping only "Impersonate logged in user". Serving the guest through
+        impersonation would then run on whatever identity the engine derives from
+        the URL, so ``_get_sqla_engine`` refuses instead.
+        """
+        return self._is_embedded_guest_on_impersonating_connection() and not (
+            self._has_embedded_oauth2_client()
+        )
+
+    def _is_embedded_guest_on_impersonating_connection(self) -> bool:
+        """Conditions 1-3 of :meth:`embedded_fallback_applies`, plus impersonation."""
+        if not is_feature_enabled("EMBEDDED_CREDENTIAL_FALLBACK"):
+            return False
+
+        if not self.db_engine_spec.supports_embedded_credential_fallback:
+            return False
+
+        if not self.impersonate_user:
+            return False
+
+        # `get_current_guest_user_if_guest` is a bare isinstance check with no feature
+        # flag behind it. A `GuestUser` can only reach `g` via the guest-token request
+        # loader, which is itself gated -- but a security boundary should not rest on
+        # that implication, so the flag is checked explicitly.
+        if not is_feature_enabled("EMBEDDED_SUPERSET"):
+            return False
+
+        return security_manager.get_current_guest_user_if_guest() is not None
+
+    def _has_embedded_oauth2_client(self) -> bool:
+        """Does the connection have a usable OAuth2 client, global or stored?"""
+        # Snowflake disables its OAuth2 flow outside requests for alerts and reports.
+        # A restored guest in an async worker still needs the embedded credential,
+        # so check deployment-wide client configuration independently of that flow.
+        if (
+            self.db_engine_spec.supports_oauth2
+            and self.db_engine_spec.engine_name in app.config["DATABASE_OAUTH2_CLIENTS"]
+        ):
+            return True
+
+        client_info = self.get_encrypted_extra().get("oauth2_client_info")
+        # A blank client id or secret is a form default, not a client.
+        if not oauth2_client_info_configured(client_info):
+            return False
+
+        # Validate the stored client without resolving the unused redirect URL.
+        # The ordinary OAuth2 flow still resolves it through get_oauth2_config().
+        try:
+            client_info = self.db_engine_spec.resolve_oauth2_client_info(
+                self, client_info
+            ).copy()
+            client_info.pop("redirect_uri", None)
+            OAuth2ClientConfigSchema(exclude=("redirect_uri",)).load(client_info)
+        except ValidationError:
+            return False
+        return True
+
+    def get_embedded_fallback_credentials(self) -> dict[str, str] | None:
+        """
+        Credentials to authenticate an embedded guest's queries, if any.
+
+        An embedded viewer signs in with a guest token rather than a Superset account,
+        so there is no per-user OAuth2 token to resolve for them -- and an external
+        viewer may have no identity on the analytical database at all. This lets one
+        connection carry a credential used *only* for those requests, while logged-in
+        users continue to authenticate per-user via OAuth2.
+
+        Returns the credential only when :meth:`embedded_fallback_applies` holds *and*
+        the engine spec recognises what the connection stores as a *complete*
+        credential -- a half-filled one is ignored rather than half-applied -- so that
+        there is no route by which a logged-in user can reach it.
+
+        What counts as complete, and how the credential is then applied to the
+        connection, belong to the engine:
+        :meth:`~superset.db_engine_specs.base.BaseEngineSpec.validate_embedded_credentials`
+        and
+        :meth:`~superset.db_engine_specs.base.BaseEngineSpec.apply_embedded_credentials`.
+        This method owns only *when* a credential may be used at all.
+        """
+        if not self.embedded_fallback_applies():
+            return None
+
+        credentials = self.get_encrypted_extra().get(EMBEDDED_CREDENTIALS_KEY)
+        return self.db_engine_spec.validate_embedded_credentials(credentials)
 
     def is_oauth2_enabled(self) -> bool:
         """
@@ -1732,6 +2608,34 @@ sqla.event.listen(Database, "after_update", security_manager.database_after_upda
 sqla.event.listen(Database, "after_delete", security_manager.database_after_delete)
 
 
+# Key in ``Session.info`` holding the ids of databases whose engines were
+# evicted by the session's current transaction.
+_EVICTED_DATABASE_IDS_KEY = "superset_evicted_database_ids"
+
+
+def _retire_cached_engines(database_id: int) -> None:
+    """Drop the cached engines of a database and dispose those on a QueuePool.
+
+    Engines on pools whose disposal also closes checked-out connections
+    (``StaticPool``, ``SingletonThreadPool``) are not disposed, so that a query
+    running at that moment is not broken: their connection is released when the
+    engine is garbage collected. Connections of a ``QueuePool`` that are checked
+    out stay on its previous pool and are not released deterministically.
+    Disposal runs after the cache lock is released, and a failure to dispose
+    never propagates.
+    """
+    with _ENGINE_CACHE_LOCK:
+        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
+        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
+    for engine in evicted:
+        if not isinstance(engine.pool, QueuePool):
+            continue
+        try:
+            engine.dispose()
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Failed to dispose an evicted engine", exc_info=True)
+
+
 def _evict_engine_cache(
     mapper: Mapper,
     connection: Connection,
@@ -1740,20 +2644,64 @@ def _evict_engine_cache(
     """Evict all cached engines for a database when it is updated or deleted.
 
     URL/kwargs changes already produce a new cache key, so stale engines are
-    never served to callers.  This eviction step is purely to reclaim memory:
-    without it, old engines for a renamed host or rotated password would linger
-    in _ENGINE_CACHE until the process restarted.
+    never served to callers.  Eviction reclaims memory (old engines for a
+    renamed host or rotated password would otherwise linger in _ENGINE_CACHE
+    until the process restarted). Engines on a ``QueuePool`` are also disposed,
+    which closes the connections their pool holds idle. Some databases, such as
+    DuckDB, allow only one configuration per database file per process, so an
+    idle connection kept by an engine with the previous settings would block
+    opening the edited ones. See ``_retire_cached_engines`` for which engines
+    are disposed.
+
+    This runs when the change is flushed, before it is known to commit. The id
+    is remembered on the session so that a rollback of that transaction evicts
+    again: engines built from the uncommitted settings in the meantime (e.g. to
+    sync permissions) must not outlive the settings they were built from.
     """
     if target.id is None:
         return
-    with _ENGINE_CACHE_LOCK:
-        stale = [k for k in _ENGINE_CACHE if k[0] == target.id]
-        for k in stale:
-            _ENGINE_CACHE.pop(k, None)
+    if session := object_session(target):
+        session.info.setdefault(_EVICTED_DATABASE_IDS_KEY, set()).add(target.id)
+    _retire_cached_engines(target.id)
+
+
+def _evict_engine_cache_on_rollback(
+    session: Session, previous_transaction: SessionTransaction
+) -> None:
+    """Evict again the engines of databases evicted by a rolled back transaction.
+
+    A rollback of a nested transaction (savepoint) evicts without forgetting the
+    ids, because the enclosing transaction may still roll back or commit.
+    """
+    outermost = previous_transaction.parent is None
+    ids = session.info.get(_EVICTED_DATABASE_IDS_KEY)
+    if not ids:
+        return
+    for database_id in list(ids):
+        try:
+            _retire_cached_engines(database_id)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Failed to evict engines on rollback", exc_info=True)
+    if outermost:
+        ids.clear()
+
+
+def _forget_evicted_database_ids(session: Session) -> None:
+    """A committed change keeps its settings, so a later rollback must not evict.
+
+    ``after_commit`` also fires when a savepoint is released, while the
+    enclosing transaction can still roll back, so only an outermost commit
+    forgets the ids.
+    """
+    if session.in_nested_transaction():
+        return
+    session.info.pop(_EVICTED_DATABASE_IDS_KEY, None)
 
 
 sqla.event.listen(Database, "after_update", _evict_engine_cache)
 sqla.event.listen(Database, "after_delete", _evict_engine_cache)
+sqla.event.listen(Session, "after_soft_rollback", _evict_engine_cache_on_rollback)
+sqla.event.listen(Session, "after_commit", _forget_evicted_database_ids)
 
 
 class DatabaseUserOAuth2Tokens(Model, AuditMixinNullable):
@@ -1798,6 +2746,7 @@ class Log(Model):  # pylint: disable=too-few-public-methods
     user_id = Column(Integer, ForeignKey("ab_user.id"))
     dashboard_id = Column(Integer)
     slice_id = Column(Integer)
+    canvas_id = Column(Integer)
     json = Column(utils.MediumText())
     user = relationship(
         security_manager.user_model, backref="logs", foreign_keys=[user_id]
