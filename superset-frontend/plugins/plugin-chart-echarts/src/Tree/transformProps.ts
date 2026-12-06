@@ -36,7 +36,16 @@ import {
 } from './types';
 import { DEFAULT_FORM_DATA, DEFAULT_TREE_SERIES_OPTION } from './constants';
 import { Refs } from '../types';
+import { OpacityEnum } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
+import { getColtypesMapping } from '../utils/series';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import { getTreeCrossFilterKey } from './crossFilter';
+
+type TreeNodeOption = TreeSeriesNodeItemOption & {
+  nodeId: DataRecordValue;
+  nodeName?: DataRecordValue;
+};
 
 export function formatTooltip({
   params,
@@ -56,10 +65,26 @@ export function formatTooltip({
 export default function transformProps(
   chartProps: EchartsTreeChartProps,
 ): TreeTransformedProps {
-  const { width, height, formData, queriesData, theme, isRefreshing } =
-    chartProps;
+  const {
+    width,
+    height,
+    formData,
+    queriesData,
+    theme,
+    isRefreshing,
+    hooks,
+    filterState,
+    emitCrossFilters,
+  } = chartProps;
   const refs: Refs = {};
-  const data: TreeDataRecord[] = queriesData[0].data || [];
+  const { setDataMask = () => {}, onContextMenu } = hooks ?? {};
+  const queryData = queriesData[0];
+  const data: TreeDataRecord[] = queryData?.data || [];
+  const coltypeMapping = getColtypesMapping({
+    coltypes: queryData?.coltypes ?? [],
+    colnames: queryData?.colnames ?? [],
+  });
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
 
   const {
     id,
@@ -106,10 +131,31 @@ export default function transformProps(
     return totalChildren;
   }
 
-  function createTree(rootNodeId: DataRecordValue): TreeSeriesNodeItemOption {
+  function toChildNode(
+    row: TreeDataRecord,
+    childNodes: TreeSeriesNodeItemOption[],
+  ): TreeNodeOption {
+    return {
+      name: row[nameColumn],
+      children: childNodes,
+      value: row[metricLabel],
+      nodeId: row[id],
+      ...(name ? { nodeName: row[name] } : {}),
+    };
+  }
+
+  function createTree(rootNodeId: DataRecordValue): TreeNodeOption {
     const rootNodeName = findNodeName(rootNodeId);
-    const tree: TreeSeriesNodeItemOption = { name: rootNodeName, children: [] };
-    const children: TreeSeriesNodeItemOption[][] = [];
+    const rootRow = data.find(
+      node => node[id] != null && node[id]!.toString() === rootNodeId,
+    );
+    const tree: TreeNodeOption = {
+      name: rootNodeName,
+      children: [],
+      nodeId: rootRow ? rootRow[id] : rootNodeId,
+      ...(name && rootRow ? { nodeName: rootRow[name] } : {}),
+    };
+    const children: TreeNodeOption[][] = [];
     const indexMap: { [name: string]: number } = {};
 
     if (!rootNodeName) {
@@ -127,20 +173,12 @@ export default function transformProps(
     for (let i = 0; i < data.length; i += 1) {
       const node = data[i];
       if (node[parent]?.toString() === rootNodeId) {
-        tree.children?.push({
-          name: node[nameColumn],
-          children: children[i],
-          value: node[metricLabel],
-        });
+        tree.children?.push(toChildNode(node, children[i]));
       } else {
         const parentId = node[parent];
         if (data[indexMap[parentId]]) {
           const parentIndex = indexMap[parentId];
-          children[parentIndex].push({
-            name: node[nameColumn],
-            children: children[i],
-            value: node[metricLabel],
-          });
+          children[parentIndex].push(toChildNode(node, children[i]));
         }
       }
     }
@@ -148,7 +186,21 @@ export default function transformProps(
     return tree;
   }
 
-  let finalTree = {};
+  const applyCrossFilterStyle = (node: TreeNodeOption): TreeNodeOption => {
+    const key = getTreeCrossFilterKey(node.nodeId);
+    const dimmed = selectedKeys.length > 0 && !selectedKeys.includes(key);
+    return {
+      ...node,
+      ...(dimmed
+        ? { itemStyle: { opacity: OpacityEnum.SemiTransparent } }
+        : {}),
+      children: node.children?.map(child =>
+        applyCrossFilterStyle(child as TreeNodeOption),
+      ),
+    };
+  };
+
+  let finalTree: TreeNodeOption | Record<string, never> = {};
 
   if (rootNodeId) {
     finalTree = createTree(rootNodeId);
@@ -183,6 +235,10 @@ export default function transformProps(
       }
     });
   }
+
+  if ('nodeId' in finalTree) {
+    finalTree = applyCrossFilterStyle(finalTree);
+  }
   // Disable animation during refresh to prevent expand/collapse layout animation
   const seriesAnimation = isRefreshing
     ? false
@@ -191,6 +247,7 @@ export default function transformProps(
   const series: TreeSeriesOption[] = [
     {
       type: 'tree',
+      cursor: emitCrossFilters ? 'pointer' : 'default',
       data: [finalTree],
       label: {
         ...DEFAULT_TREE_SERIES_OPTION.label,
@@ -236,5 +293,10 @@ export default function transformProps(
     height,
     echartOptions,
     refs,
+    setDataMask,
+    onContextMenu,
+    emitCrossFilters,
+    filterState,
+    coltypeMapping,
   };
 }

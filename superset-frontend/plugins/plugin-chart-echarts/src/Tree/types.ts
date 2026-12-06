@@ -24,7 +24,7 @@ import { BaseChartProps, BaseTransformedProps } from '../types';
 export type EchartsTreeFormData = QueryFormData & {
   id: string;
   parent: string;
-  name: string;
+  name?: string;
   rootNodeId?: string | number;
   orient: 'LR' | 'RL' | 'TB' | 'BT';
   symbol: string;

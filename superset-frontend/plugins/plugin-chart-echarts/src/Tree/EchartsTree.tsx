@@ -16,22 +16,105 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useMemo } from 'react';
+import { ContextMenuFilters } from '@superset-ui/core';
 import { TreeTransformedProps } from './types';
 import Echart from '../components/Echart';
+import { EventHandlers } from '../types';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import {
+  getTreeCrossFilterDataMask,
+  getTreeDrillFilters,
+  isTreeNodeDatum,
+  TreeNodeDatum,
+} from './crossFilter';
 
-export default function EchartsTree({
-  echartOptions,
-  height,
-  refs,
-  width,
-  formData,
-}: TreeTransformedProps) {
+const noop = () => {};
+
+type TreeEvent = {
+  data?: unknown;
+  event?: { stop: () => void; event: PointerEvent };
+};
+
+export default function EchartsTree(props: TreeTransformedProps) {
+  const {
+    echartOptions,
+    height,
+    refs,
+    width,
+    formData,
+    emitCrossFilters,
+    filterState,
+    setDataMask = noop,
+    onContextMenu,
+    coltypeMapping,
+  } = props;
+  const { id: idColumn, name: nameColumn } = formData;
+
+  const eventHandlers: EventHandlers = useMemo(() => {
+    const selectedKeys = getSelectedCrossFilterKeys(
+      filterState?.selectedValues,
+    );
+    const crossFilterFor = (datum: TreeNodeDatum) =>
+      getTreeCrossFilterDataMask({
+        idColumn,
+        idValue: datum.nodeId,
+        nameColumn: nameColumn || undefined,
+        nameValue: datum.nodeName,
+        selectedKeys,
+        coltypeMapping,
+      });
+
+    return {
+      click: (event: TreeEvent) => {
+        if (!emitCrossFilters || !isTreeNodeDatum(event.data)) {
+          return;
+        }
+        setDataMask(crossFilterFor(event.data).dataMask);
+      },
+      contextmenu: (event: TreeEvent) => {
+        if (!onContextMenu || !isTreeNodeDatum(event.data)) {
+          return;
+        }
+        event.event?.stop();
+        const pointerEvent = event.event?.event;
+        if (!pointerEvent) {
+          return;
+        }
+        // IS NULL is unary. The menu types only binary operators, and both
+        // drill paths forward `op` unchanged.
+        const drillFilters = getTreeDrillFilters({
+          idColumn,
+          idValue: event.data.nodeId,
+          coltypeMapping,
+        }) as NonNullable<ContextMenuFilters['drillToDetail']>;
+        onContextMenu(pointerEvent.clientX, pointerEvent.clientY, {
+          drillToDetail: drillFilters,
+          crossFilter: crossFilterFor(event.data),
+          drillBy: {
+            filters: drillFilters,
+            groupbyFieldName: 'id',
+          },
+        });
+      },
+    };
+  }, [
+    coltypeMapping,
+    emitCrossFilters,
+    filterState?.selectedValues,
+    idColumn,
+    nameColumn,
+    onContextMenu,
+    setDataMask,
+  ]);
+
   return (
     <Echart
       refs={refs}
       height={height}
       width={width}
       echartOptions={echartOptions}
+      eventHandlers={eventHandlers}
       vizType={formData.vizType}
     />
   );
