@@ -23,6 +23,7 @@ import {
   useState,
   useEffect,
   useCallback,
+  useId,
   useMemo,
 } from 'react';
 import { Dispatch } from 'redux';
@@ -226,6 +227,8 @@ const SaveModal = ({
   const dispatch = useDispatch();
   const history = useHistory();
   const theme = useTheme();
+  const chartNameErrorId = useId();
+  const dashboardNameErrorId = useId();
 
   const canOverwriteSlice = useCallback(
     (): boolean =>
@@ -254,6 +257,15 @@ const SaveModal = ({
     (): boolean => typeof dashboard?.value === 'string',
     [dashboard?.value],
   );
+
+  const hasChartName = Boolean(newSliceName?.trim());
+  const hasBlankChartName = Boolean(newSliceName) && !hasChartName;
+  const hasBlankNewDashboardName = isNewDashboard() && !dashboard?.label.trim();
+  const isSaveDisabled =
+    isLoading ||
+    !hasChartName ||
+    hasBlankNewDashboardName ||
+    (datasource?.type !== DatasourceType.Table && !datasetName);
 
   const loadDashboard = useCallback(async (id: number) => {
     const response = await SupersetClient.get({
@@ -467,6 +479,10 @@ const SaveModal = ({
 
   const saveOrOverwrite = useCallback(
     async (gotodash: boolean) => {
+      if (isSaveDisabled || (gotodash && !dashboard)) {
+        return;
+      }
+
       setIsLoading(true);
       const tableState = form_data?.table_state;
       const sliceId = slice?.slice_id;
@@ -620,6 +636,7 @@ const SaveModal = ({
       }
     },
     [
+      isSaveDisabled,
       form_data,
       slice,
       dispatch,
@@ -714,6 +731,10 @@ const SaveModal = ({
   );
 
   const info = useMemo(() => {
+    if (hasBlankNewDashboardName) {
+      return null;
+    }
+
     const newDashboard = isNewDashboard();
     let chartWillBeCreated = false;
     if (slice && (action !== 'overwrite' || !canOverwriteSlice())) {
@@ -729,7 +750,13 @@ const SaveModal = ({
       return t('A new dashboard will be created.');
     }
     return null;
-  }, [isNewDashboard, slice, action, canOverwriteSlice]);
+  }, [
+    hasBlankNewDashboardName,
+    isNewDashboard,
+    slice,
+    action,
+    canOverwriteSlice,
+  ]);
 
   const renderSaveChartModal = () => (
     <Form data-test="save-modal-body" layout="vertical">
@@ -768,8 +795,21 @@ const SaveModal = ({
         </Radio>
       </FormItem>
       <Divider />
-      <FormItem label={t('Chart name')} required>
+      <FormItem
+        label={t('Chart name')}
+        required
+        validateStatus={hasBlankChartName ? 'error' : undefined}
+        help={
+          hasBlankChartName ? (
+            <span id={chartNameErrorId} role="alert">
+              {t('Chart name is required')}
+            </span>
+          ) : undefined
+        }
+      >
         <Input
+          aria-invalid={hasBlankChartName || undefined}
+          aria-describedby={hasBlankChartName ? chartNameErrorId : undefined}
           name="new_slice_name"
           type="text"
           placeholder={t('Name')}
@@ -805,12 +845,24 @@ const SaveModal = ({
       <FormItem
         label={t('Add to dashboard')}
         data-test="save-chart-modal-select-dashboard-form"
+        validateStatus={hasBlankNewDashboardName ? 'error' : undefined}
+        help={
+          hasBlankNewDashboardName ? (
+            <span id={dashboardNameErrorId} role="alert">
+              {t('You must pick a name for the new dashboard')}
+            </span>
+          ) : undefined
+        }
       >
         <AsyncSelect
           allowClear
           allowNewOptions
           caseSensitiveNewOptionMatching={false}
           ariaLabel={t('Select a dashboard')}
+          aria-invalid={hasBlankNewDashboardName || undefined}
+          aria-describedby={
+            hasBlankNewDashboardName ? dashboardNameErrorId : undefined
+          }
           options={loadDashboards}
           onChange={onDashboardChange}
           value={dashboard}
@@ -870,12 +922,7 @@ const SaveModal = ({
       <Button
         id="btn_modal_save_goto_dash"
         buttonSize="small"
-        disabled={
-          isLoading ||
-          !newSliceName ||
-          !dashboard ||
-          (datasource?.type !== DatasourceType.Table && !datasetName)
-        }
+        disabled={isSaveDisabled || !dashboard}
         onClick={() => saveOrOverwrite(true)}
       >
         {t('Save & go to dashboard')}
@@ -885,11 +932,7 @@ const SaveModal = ({
         buttonSize="small"
         buttonStyle="primary"
         onClick={() => saveOrOverwrite(false)}
-        disabled={
-          isLoading ||
-          !newSliceName ||
-          (datasource?.type !== DatasourceType.Table && !datasetName)
-        }
+        disabled={isSaveDisabled}
         data-test="btn-modal-save"
       >
         {t('Save')}
