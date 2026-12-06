@@ -1253,6 +1253,22 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             payload = database.db_engine_spec.get_table_metadata(
                 database, table, partition
             )
+        except OperationalError as ex:
+            # A failure to connect to (or query) the customer's own database
+            # here is a client-side configuration problem (bad URI, DB
+            # unreachable, etc), not a Superset bug, so it must not log at
+            # error/exception level or propagate as an unhandled 500.
+            logger.warning(
+                "Unable to fetch table metadata due to a database connection error: %s",
+                ex,
+            )
+            return self.response(
+                422,
+                message=(
+                    "Unable to connect to the database. "
+                    "Please check your database connection."
+                ),
+            )
         except SQLAlchemyError as ex:
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
