@@ -157,7 +157,16 @@ class QueryCacheManager:
                 "bq_memory_limited": self.bq_memory_limited,
                 "bq_memory_limited_row_count": self.bq_memory_limited_row_count,
             }
-            if self.is_loaded and key and self.status != QueryStatus.FAILED:
+        except Exception as ex:  # pylint: disable=broad-except
+            logger.exception(ex)
+            if not self.error_message:
+                self.error_message = str(ex)
+            self.status = QueryStatus.FAILED
+            self.stacktrace = get_stacktrace()
+            return
+
+        if self.is_loaded and key and self.status != QueryStatus.FAILED:
+            try:
                 self.result_persisted = self.set(
                     key=key,
                     value=value,
@@ -166,12 +175,15 @@ class QueryCacheManager:
                     region=region,
                     timer_key="chart_data.cache.set",
                 )
-        except Exception as ex:  # pylint: disable=broad-except
-            logger.exception(ex)
-            if not self.error_message:
-                self.error_message = str(ex)
-            self.status = QueryStatus.FAILED
-            self.stacktrace = get_stacktrace()
+            except Exception as ex:  # pylint: disable=broad-except
+                # A cache backend outage (e.g. Redis connection/timeout errors)
+                # on write should not fail an otherwise-successful query result;
+                # treat it the same as a skipped cache write. Mirrors the
+                # read-side handling in get() above.
+                logger.warning(
+                    "Error writing to cache: %s", error_msg_from_exception(ex)
+                )
+                self.result_persisted = False
 
     @staticmethod
     def reads_backend(region: CacheRegion = CacheRegion.DEFAULT) -> bool:
