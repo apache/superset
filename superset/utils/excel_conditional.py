@@ -866,7 +866,7 @@ def _apply_rule(
         source_idx,
         paint_idx,
         rgb,
-        object_fmt == _OBJECT_TEXT,
+        object_fmt == _OBJECT_TEXT or bool(rule.get("toTextColor")),
     )
 
 
