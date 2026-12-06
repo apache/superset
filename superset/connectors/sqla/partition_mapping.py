@@ -202,6 +202,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.constants import LRU_CACHE_MAX_SIZE, TimeGrain
+from superset.db_engine_specs import get_engine_spec
 from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
@@ -1669,27 +1670,27 @@ def has_active_advanced_data_type(column: TableColumn) -> bool:
     return advanced_data_type in app.config.get("ADVANCED_DATA_TYPES", {})
 
 
-def _denylist_engine_key(database: "Database") -> str:
+def _denylisted_functions(database: "Database") -> set[str]:
     """
-    The name ``DISALLOWED_SQL_*`` is keyed by for this database.
+    The ``DISALLOWED_SQL_FUNCTIONS`` entries that apply to this database.
 
-    The engine spec's own ``engine`` first, because that is what every other
-    denylist gate uses (`_raise_for_disallowed_sql`, `sql_lab`) and what an
-    operator writing the config reads in the documentation; a spec covering
-    several SQLAlchemy backends through ``engine_aliases`` reports the one
-    canonical name under which its entry is written.
+    Resolved through the engine spec, because that is what every other denylist
+    gate uses (`_raise_for_disallowed_sql`, `sql_lab`) and it unions the entries
+    configured for every engine the spec inherits from; a spec covering several
+    SQLAlchemy backends through ``engine_aliases`` reports the one canonical name
+    under which its entry is written.
 
-    Falling back to the URL's backend, because resolving the spec loads the
-    SQLAlchemy dialect entrypoint, which imports the driver package. On a
-    deployment missing an optional driver that raises rather than merely being
-    absent, asking for the spec here would turn a dataset import into a hard
-    failure -- and for every engine without aliases the two names are the same
-    string anyway.
+    If loading the dialect fails, resolve the spec directly from the URL backend
+    without importing the SQLAlchemy driver. Preserve backend-specific entries
+    as well, including those for backends without a registered spec.
     """
     try:
-        return database.db_engine_spec.engine
+        return database.db_engine_spec.get_disallowed_sql_functions()
     except Exception:  # pylint: disable=broad-except  # noqa: BLE001
-        return database.backend
+        spec = get_engine_spec(database.backend)
+        return spec.get_disallowed_sql_functions() | set(
+            app.config.get("DISALLOWED_SQL_FUNCTIONS", {}).get(database.backend, ())
+        )
 
 
 def stored_expression_error(  # noqa: C901
@@ -1870,9 +1871,7 @@ def stored_expression_error(  # noqa: C901
             )
         )
 
-    denied = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-        _denylist_engine_key(database), set()
-    )
+    denied = _denylisted_functions(database)
     if denied and (found := statement.get_disallowed_functions(denied)):
         return str(
             _(
