@@ -18,10 +18,13 @@
  */
 import { hierarchy } from 'd3-hierarchy';
 import Partition, {
+  formatNodeName,
   init,
+  NULL_STRING,
   PartitionDataNode,
   PartitionNode,
 } from '../src/Partition';
+import transformData from '../src/transformData';
 
 // Mirrors the uneven-branching repro from #43727: category "B" has no
 // sub_subcategory (terminates one level shallower than "A"), which used to
@@ -203,4 +206,98 @@ test('clamps the tooltip to the chart origin when it is wider than the chart', (
   const tooltip = hoverAt(CHART_WIDTH / 2, 100);
 
   expect(parseFloat(tooltip.style.left)).toBe(0);
+});
+
+test.each([
+  { value: null, expected: NULL_STRING },
+  { value: undefined, expected: NULL_STRING },
+  { value: 'alpha', expected: 'alpha' },
+  { value: 0, expected: '0' },
+  { value: false, expected: 'false' },
+  { value: '', expected: '' },
+])('formatNodeName($value) returns $expected', ({ value, expected }) => {
+  expect(formatNodeName(value)).toBe(expected);
+});
+
+// SQL NULL dimension values (#43547) must get a visible <NULL> label on the
+// chart and in the tooltip, at every grouping level.
+const nullDimensionData = transformData(
+  [
+    { category: 'alpha', sub: 'x', value: 30 },
+    { category: null, sub: 'y', value: 50 },
+    { category: 'beta', sub: null, value: 20 },
+  ],
+  { groupbyLabels: ['category', 'sub'], metricLabels: ['value'] },
+) as unknown as PartitionDataNode[];
+
+function renderNullDimensionChart(useRichTooltip: boolean): SVGGElement[] {
+  Partition(container, {
+    ...props,
+    data: nullDimensionData,
+    levels: ['category', 'sub'],
+    metrics: ['value'],
+    useRichTooltip,
+  });
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+function hoverGroup(group: SVGGElement): HTMLElement {
+  group.dispatchEvent(
+    new MouseEvent('mousemove', { bubbles: true, clientX: 50, clientY: 100 }),
+  );
+  return container.querySelector('.partition-tooltip') as HTMLElement;
+}
+
+test('labels a NULL dimension value as <NULL> on the chart', () => {
+  const labels = renderNullDimensionChart(false).map(
+    group => group.querySelector('text')?.textContent,
+  );
+
+  expect(labels).toContain(`${NULL_STRING}: 50`);
+  expect(labels).toContain(`${NULL_STRING}: 20`);
+  expect(labels.some(label => label?.startsWith('null'))).toBe(false);
+});
+
+test('shows a NULL dimension value as <NULL> in the tooltip', () => {
+  const nullGroup = renderNullDimensionChart(false).find(
+    group => group.querySelector('text')?.textContent === `${NULL_STRING}: 50`,
+  );
+  if (!nullGroup) throw new Error('expected a <NULL> node');
+
+  const tooltip = hoverGroup(nullGroup);
+
+  expect(tooltip.querySelector('tbody')?.textContent).toContain(NULL_STRING);
+});
+
+test('shows NULL ancestors as <NULL> in the rich tooltip', () => {
+  const leaf = renderNullDimensionChart(true).find(
+    group => group.querySelector('text')?.textContent === 'y: 50',
+  );
+  if (!leaf) throw new Error('expected the y leaf node');
+
+  const cells = Array.from(hoverGroup(leaf).querySelectorAll('td')).map(
+    cell => cell.textContent,
+  );
+
+  expect(cells).toEqual(expect.arrayContaining([NULL_STRING, 'y']));
+});
+
+test('renders dimension names as text in the tooltip', () => {
+  Partition(container, {
+    ...props,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        children: [{ name: '<b>boy</b> & co', val: 100 }],
+      },
+    ],
+  });
+  const groups = Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+  const tooltip = hoverGroup(groups[1]);
+
+  expect(tooltip.querySelector('b')).toBeNull();
+  expect(tooltip.querySelector('tbody')?.textContent).toContain(
+    '<b>boy</b> & co',
+  );
 });
