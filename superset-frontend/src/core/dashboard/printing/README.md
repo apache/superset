@@ -17,10 +17,12 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-# Dashboard v2 print layout
+# Dashboard v2 printing
 
-Pure, frontend-only helpers that turn the live Canvas into data a print
-view can render. Nothing here renders, paginates, or talks to the backend.
+Frontend helpers that freeze the live Canvas, derive a print layout, and
+render that layout for the browser's print engine. `CanvasPrintView` consumes
+the detached snapshot and never replaces or mutates the active dashboard
+provider.
 
 ```ts
 const snapshot = captureCanvasSnapshot(provider); // read-only
@@ -29,7 +31,7 @@ const layout = transformPrintLayout(snapshot, {
   orientation: 'portrait',
   marginsMm: { top: 10, right: 10, bottom: 10, left: 10 },
 });
-// send { snapshot, layout, settings } to the print endpoint
+return <CanvasPrintView snapshot={snapshot} layout={layout} />;
 ```
 
 ## Contract
@@ -43,6 +45,22 @@ const layout = transformPrintLayout(snapshot, {
   so the two always travel together.
 
 Both carry `version` (`PRINT_CONTRACT_VERSION`).
+
+`CanvasPrintView` renders from the supplied snapshot and layout without
+reading or replacing the live provider. Its root exposes
+`data-print-status="loading" | "ready" | "failed"` for the rendering browser.
+Query-bound widgets use the shared Canvas query client and the captured filter
+values/scopes. Tables are rendered as semantic HTML so rows can continue over
+page boundaries; successful empty results show an explicit empty state.
+
+Supported leaf widgets are Markdown, ECharts, AG Grid-backed tables, metric
+tiles, and filter summaries. Other leaf widget types remain visible as an
+unsupported-widget error and mark the document failed rather than disappearing
+from the PDF.
+
+Print CSS keeps ordinary blocks together where possible, lets long tables
+continue with repeated headers, and does not clip content-height widgets.
+Chromium decides final page breaks after the continuous layout is rendered.
 
 ## Units
 
@@ -98,9 +116,9 @@ children are laid out one per row in authored order.
 ## Filters
 
 Capture records values as-is and does not resolve scope. Each source's
-`props.scope` is already in the captured node tree, and applying it belongs
-to `getActiveFiltersForDataset`. Draft selections in a `filter.bar` that
-haven't been applied aren't on the event bus, so they aren't captured.
+`props.scope` is already in the captured node tree, and the print query
+adapter applies it when building a query. Draft selections in a `filter.bar`
+that haven't been applied aren't on the event bus, so they aren't captured.
 
 ## Limitations
 
