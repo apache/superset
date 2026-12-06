@@ -7726,3 +7726,62 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
         for day, grp in zip(df["event_ts"], df["grp"], strict=True)
     ]
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
+
+
+def test_get_from_clause_aliases_unnamed_projections_for_trino(
+    mocker: MockerFixture,
+    database: Database,
+) -> None:
+    """
+    A virtual dataset saved from Trino's ``SELECT count(*) ...`` has a column
+    named ``_col0``. The inner SQL must alias the expression with that name, or
+    the outer ``SELECT _col0 FROM (...) AS virtual_table`` can't resolve it.
+    Jinja is rendered first, so the alias lands in the rendered SQL.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database as DatabaseModel
+
+    mocker.patch.object(
+        DatabaseModel,
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=TrinoEngineSpec,
+    )
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql="SELECT b, count(*) FROM t WHERE a > {{ 0 }} GROUP BY b",
+        columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
+    )
+
+    from_clause, cte = table.get_from_clause(
+        get_template_processor(database=database, table=table)
+    )
+
+    assert cte is None
+    inner_sql = " ".join(str(from_clause.element).split())
+    assert inner_sql == "SELECT b, COUNT(*) AS _col1 FROM t WHERE a > 0 GROUP BY b"
+
+
+def test_get_from_clause_leaves_sql_verbatim_by_default(database: Database) -> None:
+    """
+    Engines that don't override ``alias_unnamed_projections`` get the virtual
+    dataset SQL unchanged.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    sql = "SELECT b, count(*) FROM t GROUP BY b"
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        columns=[TableColumn(column_name="b")],
+    )
+
+    from_clause, _ = table.get_from_clause()
+
+    assert str(from_clause.element).strip() == sql

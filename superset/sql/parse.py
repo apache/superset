@@ -3293,6 +3293,53 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         return isinstance(self._parsed, exp.SetOperation)
 
+    def alias_unnamed_projections(self, prefix: str) -> bool:
+        """
+        Give every unnamed projection of the outermost SELECT the positional name
+        the engine reports for it, as an explicit alias.
+
+        Engines like Presto and Trino label an unaliased expression such as
+        ``count(*)`` as ``_col0`` in the result set, but that label is for display
+        only: an outer query cannot reference it. Aliasing the expression as
+        ``<prefix><zero-based position>`` keeps the reported name and makes it
+        referenceable once the statement is wrapped in a subquery.
+
+        Only the outermost SELECT is changed; for a set operation that is its
+        left-most branch, since the engine names the result columns from it. The
+        statement is left untouched when its projections include a star (the
+        positions of the other expressions are then unknown) or when it isn't a
+        plain SELECT or set operation of SELECTs.
+
+        :param prefix: The prefix of the engine's positional column names
+        :return: True if any alias was added
+        """
+        select: exp.Expression | None = self._parsed
+        while isinstance(select, (exp.SetOperation, exp.Subquery)):
+            select = select.this
+        if not isinstance(select, exp.Select) or select.is_star:
+            return False
+
+        names = {
+            projection.alias_or_name.lower()
+            for projection in select.expressions
+            if isinstance(projection, (exp.Alias, exp.Column))
+        }
+        changed = False
+        for position, projection in enumerate(select.expressions):
+            # a column (possibly in parentheses) or a field access keeps its name
+            if isinstance(projection, exp.Alias) or isinstance(
+                projection.unnest(), (exp.Column, exp.Dot)
+            ):
+                continue
+            alias = f"{prefix}{position}"
+            if alias.lower() in names:
+                continue
+            projection.replace(exp.alias_(projection.copy(), alias))
+            names.add(alias.lower())
+            changed = True
+
+        return changed
+
     def get_unmodelled_functions(self) -> set[str]:
         """
         Return the names of function calls SQLGlot does not model.

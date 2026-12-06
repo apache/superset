@@ -5114,6 +5114,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             from_sql, parsed_script, self.db_engine_spec.engine
         )
 
+        # Give unaliased expressions the name the engine reported for them
+        # (e.g. Trino's ``_col0``), so the outer query can reference the
+        # dataset columns synced from those names.
+        from_sql = self.db_engine_spec.alias_unnamed_projections(from_sql)
+
         cte = self.db_engine_spec.get_cte_query(from_sql)
         from_clause = (
             sa.table(self.db_engine_spec.cte_alias)

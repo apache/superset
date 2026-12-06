@@ -148,6 +148,9 @@ class HiveEngineSpec(PrestoEngineSpec):
     # verified against this query pattern, so fall back to one query per
     # rollup level instead of assuming native support.
     supports_grouping_sets: bool = False
+    # Hive/Spark name unaliased projections differently (``_c0``, ``count(1)``)
+    # from Presto/Trino's ``_col0``, so don't inherit the alias rewrite.
+    unnamed_projection_prefix = None
 
     metadata = {
         "description": (
