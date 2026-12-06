@@ -155,6 +155,41 @@ def test_find_by_task_key_not_found(session_with_task: Session) -> None:
     assert result is None
 
 
+def test_find_by_task_key_retries_on_deque_race(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A transient 'deque mutated during iteration' error is retried once"""
+    from superset.daos.tasks import TaskDAO
+
+    query = mocker.MagicMock()
+    query.filter.return_value.one_or_none.side_effect = [
+        RuntimeError("deque mutated during iteration"),
+        None,
+    ]
+    mocker.patch.object(TaskDAO, "_query", return_value=query)
+
+    result = TaskDAO.find_by_task_key(task_type=TEST_TASK_TYPE, task_key="k")
+
+    assert result is None
+    assert query.filter.return_value.one_or_none.call_count == 2
+
+
+def test_find_by_task_key_does_not_retry_other_runtime_errors(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Unrelated RuntimeErrors propagate without a retry"""
+    from superset.daos.tasks import TaskDAO
+
+    query = mocker.MagicMock()
+    query.filter.return_value.one_or_none.side_effect = RuntimeError("boom")
+    mocker.patch.object(TaskDAO, "_query", return_value=query)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        TaskDAO.find_by_task_key(task_type=TEST_TASK_TYPE, task_key="k")
+
+    assert query.filter.return_value.one_or_none.call_count == 1
+
+
 def test_find_by_task_key_finished_not_found(session_with_task: Session) -> None:
     """Test that find_by_task_key returns None for finished tasks.
 

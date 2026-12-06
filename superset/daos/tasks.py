@@ -292,7 +292,18 @@ class TaskDAO(BaseDAO[Task]):
         )
 
         # Simple single-column query with unique index
-        return cls._query().filter(Task.dedup_key == dedup_key).one_or_none()
+        try:
+            return cls._query().filter(Task.dedup_key == dedup_key).one_or_none()
+        except RuntimeError as ex:
+            # Transient SQLAlchemy event-dispatch race; see
+            # QueryObject._get_datasource_database_retrying for details.
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "Retrying find_by_task_key after a transient event-dispatch race: %s",
+                ex,
+            )
+            return cls._query().filter(Task.dedup_key == dedup_key).one_or_none()
 
     @classmethod
     def create_task(
