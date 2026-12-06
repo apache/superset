@@ -192,7 +192,7 @@ from superset.security.manager import (
 )
 from superset.semantic_layers.access import (
     is_semantic_image_unavailable,
-    SemanticLayersDisabledError,
+    semantic_image_refusal_message,
 )
 from superset.semantic_layers.import_export import SemanticReferenceError
 from superset.semantic_layers.models import SemanticView
@@ -2469,7 +2469,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         window_size = (
             kwargs["rison"].get("window_size") or DEFAULT_DASHBOARD_WINDOW_SIZE
@@ -2894,7 +2894,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         download_format = request.args.get("download_format", "png")
 
@@ -3001,7 +3001,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         current_user = get_current_user()
         dashboard_url = get_url_path(

@@ -25,6 +25,7 @@ from io import BytesIO
 from typing import Any, cast
 from zipfile import is_zipfile, ZipFile
 
+import sshtunnel
 from deprecation import deprecated
 from flask import (
     current_app as app,
@@ -842,6 +843,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -868,6 +871,19 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             raise
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except sshtunnel.BaseSSHTunnelForwarderError:
+            # let the app-level handler return its structured 400
+            raise
+        except Exception as ex:
+            # Driver-specific connection failures (e.g. a MongoDB auth or TLS
+            # error) aren't SQLAlchemy OperationalErrors and would otherwise
+            # escape as an unhandled 500. They're a customer-config problem,
+            # not a Superset bug, so report them as a 4xx with a warning.
+            logger.warning("Unexpected error fetching catalogs", exc_info=True)
+            return json_error_response(
+                database.db_engine_spec.extract_errors(ex),
+                status=422,
+            )
 
     @expose("/<int:pk>/schemas/")
     @protect()
