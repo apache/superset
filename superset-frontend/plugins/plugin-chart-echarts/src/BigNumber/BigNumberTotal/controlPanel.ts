@@ -120,10 +120,11 @@ export default {
                   rawVerboseMap && !Array.isArray(rawVerboseMap)
                     ? { ...(rawVerboseMap as Record<string, string>) }
                     : {};
-                const hasSecondaryMetric = Boolean(
-                  explore?.controls?.secondary_metric?.value ??
-                  explore?.form_data?.secondary_metric,
-                );
+                const secondaryMetricValue =
+                  explore?.controls && 'secondary_metric' in explore.controls
+                    ? explore.controls.secondary_metric?.value
+                    : explore?.form_data?.secondary_metric;
+                const hasSecondaryMetric = Boolean(secondaryMetricValue);
                 const { colnames, coltypes } =
                   chart?.queriesResponse?.[0] ?? {};
                 const numericColumns =

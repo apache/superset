@@ -109,14 +109,18 @@ export default function transformProps(
   const rawValue = data.length === 0 ? null : data[0][metricName];
   const bigNumber = parseDisplayValue(rawValue);
 
-  const isNonNumericColumn = (colType?: GenericDataType) =>
+  const isNonNumericColumn = (
+    colType?: GenericDataType,
+    applyForceTimestamp = false,
+  ) =>
     colType === GenericDataType.Temporal ||
     colType === GenericDataType.String ||
-    Boolean(forceTimestampFormatting);
+    (applyForceTimestamp && Boolean(forceTimestampFormatting));
 
   const resolveMetricFormatter = (
     targetMetric: QueryFormMetric,
     colType?: GenericDataType,
+    applyForceTimestamp = false,
   ) => {
     const metricEntry: Metric | undefined =
       chartProps.datasource?.metrics?.find(
@@ -138,7 +142,7 @@ export default function transformProps(
       currencyCodeColumn,
       detectedCurrency,
     );
-    const formatter = isNonNumericColumn(colType)
+    const formatter = isNonNumericColumn(colType, applyForceTimestamp)
       ? formatTime
       : numberFormatter;
 
@@ -151,9 +155,10 @@ export default function transformProps(
   const { formatter: headerFormatter, formatTime } = resolveMetricFormatter(
     metric,
     primaryColType,
+    true,
   );
 
-  const primaryNumericValue = isNonNumericColumn(primaryColType)
+  const primaryNumericValue = isNonNumericColumn(primaryColType, true)
     ? null
     : toFiniteNumber(bigNumber);
 

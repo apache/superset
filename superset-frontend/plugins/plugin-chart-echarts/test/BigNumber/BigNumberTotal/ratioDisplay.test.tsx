@@ -23,7 +23,13 @@ import {
   ControlPanelsContainerProps,
   ControlPanelState,
 } from '@superset-ui/chart-controls';
-import { DatasourceType, Metric, VizType } from '@superset-ui/core';
+import {
+  AdhocMetricSimple,
+  AdhocMetricSQL,
+  DatasourceType,
+  Metric,
+  VizType,
+} from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { supersetTheme } from '@apache-superset/core/theme';
 import { render, fireEvent } from '../../../../../spec/helpers/testing-library';
@@ -358,6 +364,42 @@ describe('BigNumberTotal controlPanel', () => {
     expect(mapped.verboseMap).toEqual({ completed: 'Completed' });
     expect(mapped.verboseMap).not.toHaveProperty('__ratio__');
     expect(mapped.removeIrrelevantConditions).toBeUndefined();
+  });
+
+  test('omits __ratio__ when controls.secondary_metric is cleared to null even if form_data still has secondary_metric', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const exploreWithClearedControl = {
+      controls: { secondary_metric: { value: null } },
+      form_data: { secondary_metric: 'total' },
+      datasource: {
+        verbose_map: { completed: 'Completed', total: 'Total' },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: ['completed', 'total'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mapped = mapStateToProps(
+      exploreWithClearedControl,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(
+      mapped.columnOptions.some(
+        (opt: { value: string }) => opt.value === COMPLIANCE_RATIO_COLUMN,
+      ),
+    ).toBe(false);
+    expect(mapped.verboseMap).not.toHaveProperty(COMPLIANCE_RATIO_COLUMN);
   });
 });
 
@@ -985,6 +1027,44 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
     },
   );
 
+  test('applies forceTimestampFormatting only to primary metric and keeps numeric secondary metric unformatted as timestamp', () => {
+    const greenRatioRule: ConditionalFormattingConfig[] = [
+      {
+        column: COMPLIANCE_RATIO_COLUMN,
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 90,
+        colorScheme: 'colorSuccess',
+      },
+    ];
+
+    const vizProps = transformProps(
+      createChartProps({
+        data: [{ epoch_ts: Date.UTC(2024, 0, 15), total: 16 }],
+        colnames: ['epoch_ts', 'total'],
+        coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        formData: {
+          metric: 'epoch_ts',
+          secondaryMetric: 'total',
+          forceTimestampFormatting: true,
+          timeFormat: '%Y-%m-%d',
+          yAxisFormat: ',d',
+          conditionalFormatting: greenRatioRule,
+        },
+      }),
+    );
+
+    expect(vizProps.colorThresholdValues).toEqual({
+      epoch_ts: null,
+      total: 16,
+      [COMPLIANCE_RATIO_COLUMN]: null,
+    });
+
+    const { container } = render(<BigNumberVis {...vizProps} />);
+    const headerLine = container.querySelector('.header-line');
+    expect(headerLine?.textContent).toBe('2024-01-15/16');
+    expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
+  });
+
   test('preserves matched color across multiple rules in single-metric mode and ignores stale __ratio__ rules', () => {
     const singleMetricRules: ConditionalFormattingConfig[] = [
       {
@@ -1065,4 +1145,71 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
       color: supersetTheme.colorSuccess,
     });
   });
+
+  test.each<[string, AdhocMetricSimple | AdhocMetricSQL, string]>([
+    [
+      'AdhocMetricSimple',
+      {
+        expressionType: 'SIMPLE',
+        column: { column_name: 'total' },
+        aggregate: 'SUM',
+        label: 'SUM(total)',
+      },
+      'SUM(total)',
+    ],
+    [
+      'AdhocMetricSQL',
+      {
+        expressionType: 'SQL',
+        sqlExpression: 'SUM(total)',
+        label: 'Total SQL',
+        hasCustomLabel: true,
+      },
+      'Total SQL',
+    ],
+  ])(
+    'supports %s as secondaryMetric across buildQuery, transformProps, rendering, and colorThresholdValues',
+    (_kind, secondaryMetric, metricKey) => {
+      const queryContext = buildQuery({
+        datasource: '1__table',
+        viz_type: VizType.BigNumberTotal,
+        metric: 'completed',
+        secondary_metric: secondaryMetric,
+      });
+      expect(queryContext.queries).toHaveLength(1);
+      expect(queryContext.queries[0].metrics).toEqual([
+        'completed',
+        secondaryMetric,
+      ]);
+
+      const vizProps = transformProps(
+        createChartProps({
+          data: [{ completed: 16, [metricKey]: 20 }],
+          colnames: ['completed', metricKey],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+          formData: {
+            metric: 'completed',
+            secondaryMetric,
+            conditionalFormatting: complianceBandRules,
+          },
+          rawFormData: { show_metric_name: true },
+          verboseMap: { completed: 'Completed' },
+        }),
+      );
+
+      expect(vizProps.colorThresholdValues).toEqual({
+        completed: 16,
+        [metricKey]: 20,
+        [COMPLIANCE_RATIO_COLUMN]: 80,
+      });
+
+      const { container } = render(<BigNumberVis {...vizProps} />);
+      const headerLine = container.querySelector('.header-line');
+      expect(headerLine?.textContent).toBe('16/20');
+      expect(headerLine).toHaveStyle({ color: supersetTheme.colorWarning });
+      expect(container.querySelector('.metric-name')?.textContent).toBe(
+        `Completed/${metricKey}`,
+      );
+    },
+  );
 });
