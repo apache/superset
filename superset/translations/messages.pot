@@ -15,68 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Translations template for Superset.
-# Copyright (C) 2026 Superset
-# This file is distributed under the same license as the Superset project.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
-#
-#, fuzzy
-msgid ""
-msgstr ""
-"Project-Id-Version: Superset VERSION\n"
-"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
-"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
-"Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.17.0\n"
-
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
-msgid "2 (smoother)"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
-msgstr ""
-
-msgid "Box"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Curve smoothness"
-msgstr ""
-
-msgid "Density requires numeric values"
-msgstr ""
-
-msgid "Distribution style"
-msgstr ""
-
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
-msgstr ""
-
-msgid "Show inner box"
-msgstr ""
-
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
-
 #, python-format
 msgid ""
 "\n"
@@ -503,6 +441,10 @@ msgid "%s column(s)"
 msgstr ""
 
 #, python-format
+msgid "%s created, %s skipped, %s failed"
+msgstr ""
+
+#, python-format
 msgid "%s dashboard"
 msgid_plural "%s dashboards"
 msgstr[0] ""
@@ -659,6 +601,10 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s selected"
+msgstr ""
+
+#, python-format
 msgid "%s semantic view(s) added"
 msgstr ""
 
@@ -803,6 +749,12 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -901,6 +853,9 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
+msgstr ""
+
+msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -1935,6 +1890,9 @@ msgstr ""
 msgid "All records"
 msgstr ""
 
+msgid "All selected tables already have datasets."
+msgstr ""
+
 msgid "All time"
 msgstr ""
 
@@ -1998,7 +1956,13 @@ msgstr ""
 msgid "Alphabetical"
 msgstr ""
 
+msgid "Already a dataset (will be skipped)"
+msgstr ""
+
 msgid "Already at this version"
+msgstr ""
+
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
@@ -3010,7 +2974,13 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -3930,6 +3900,9 @@ msgstr ""
 msgid "Clear search"
 msgstr ""
 
+msgid "Clear selection"
+msgstr ""
+
 msgid "Clear the selection to revert to the system default theme"
 msgstr ""
 
@@ -4825,6 +4798,9 @@ msgstr ""
 msgid "Create dataset"
 msgstr ""
 
+msgid "Create datasets"
+msgstr ""
+
 msgid "Create new chart"
 msgstr ""
 
@@ -4931,6 +4907,9 @@ msgstr ""
 
 #, python-format
 msgid "Currently rendered: %s"
+msgstr ""
+
+msgid "Curve smoothness"
 msgstr ""
 
 msgid "Custom"
@@ -5377,6 +5356,9 @@ msgstr ""
 msgid "Dataset Name"
 msgstr ""
 
+msgid "Dataset already exists."
+msgstr ""
+
 msgid "Dataset cannot be restored because another active dataset already references the same physical table (same database, catalog, schema, and table name). Delete the duplicate or rename the table before restoring."
 msgstr ""
 
@@ -5417,6 +5399,9 @@ msgid "Dataset name"
 msgstr ""
 
 msgid "Dataset parameters are invalid."
+msgstr ""
+
+msgid "Dataset registration results"
 msgstr ""
 
 msgid "Dataset renamed"
@@ -5933,6 +5918,9 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
+msgid "Density requires numeric values"
+msgstr ""
+
 msgid "Dependencies"
 msgstr ""
 
@@ -6164,6 +6152,9 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr ""
 
@@ -6266,6 +6257,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
 msgid "Drill by"
@@ -10232,6 +10226,10 @@ msgstr ""
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -12118,6 +12116,9 @@ msgstr ""
 msgid "Read ranges as percentages of each row's target, e.g. 50,90,120, so the bands scale with each row. Requires Target from metric."
 msgstr ""
 
+msgid "Ready to create"
+msgstr ""
+
 msgid "Rearranged layout"
 msgstr ""
 
@@ -12548,6 +12549,9 @@ msgid "Request a new link to reset your password."
 msgstr ""
 
 msgid "Request access"
+msgstr ""
+
+msgid "Request failed. Check the dataset list before retrying."
 msgstr ""
 
 #, python-format
@@ -13589,6 +13593,9 @@ msgstr ""
 msgid "Select all items"
 msgstr ""
 
+msgid "Select all tables in the loaded schemas that match your search, up to %s tables."
+msgstr ""
+
 msgid "Select an approved Teams channel"
 msgstr ""
 
@@ -13667,6 +13674,9 @@ msgstr ""
 msgid "Select dimension values"
 msgstr ""
 
+msgid "Select each table only once."
+msgstr ""
+
 msgid "Select editors"
 msgstr ""
 
@@ -13695,6 +13705,9 @@ msgid "Select layers in the order you want them stacked. First selected appears 
 msgstr ""
 
 msgid "Select layers to hide"
+msgstr ""
+
+msgid "Select multiple tables"
 msgstr ""
 
 msgid "Select object name"
@@ -13763,6 +13776,10 @@ msgstr ""
 msgid "Select tab"
 msgstr ""
 
+#, python-format
+msgid "Select table %s.%s"
+msgstr ""
+
 msgid "Select table or type to search tables"
 msgstr ""
 
@@ -13802,6 +13819,9 @@ msgstr ""
 msgid "Select the type of color scheme to use."
 msgstr ""
 
+msgid "Select up to 100 tables per request."
+msgstr ""
+
 msgid "Select user"
 msgstr ""
 
@@ -13820,6 +13840,9 @@ msgid "Select which time grains are available in the filter control. This is a U
 msgstr ""
 
 msgid "Selected"
+msgstr ""
+
+msgid "Selected table or view"
 msgstr ""
 
 msgid "Selecting a database is required"
@@ -14248,6 +14271,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr ""
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr ""
 
@@ -14427,6 +14453,9 @@ msgid "Skip spaces after delimiter"
 msgstr ""
 
 msgid "Skip to main content"
+msgstr ""
+
+msgid "Skipped"
 msgstr ""
 
 #, python-format
@@ -15115,6 +15144,9 @@ msgstr ""
 
 #, python-format
 msgid "Table or View \"%(table)s\" does not exist."
+msgstr ""
+
+msgid "Table or view"
 msgstr ""
 
 msgid "Table side"
@@ -17106,14 +17138,14 @@ msgid_plural "This semantic layer cannot be deleted because it still contains %s
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "This semantic layer contains no semantic views. This cannot be undone."
-msgstr ""
-
 #, python-format
 msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
 msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
 
 #, python-format
 msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
@@ -18393,6 +18425,9 @@ msgstr ""
 msgid "View as table"
 msgstr ""
 
+msgid "View datasets"
+msgstr ""
+
 msgid "View in Recently Archived →"
 msgstr ""
 
@@ -18435,6 +18470,12 @@ msgid "Viewport"
 msgstr ""
 
 msgid "Views must be a list of objects"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
 msgstr ""
 
 msgid "Virtual"
