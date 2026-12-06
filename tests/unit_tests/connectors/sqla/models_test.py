@@ -183,6 +183,41 @@ def test_get_timestamp_expression_leaves_snowflake_lowercase_column_unquoted(
     assert "added_at" in rendered
 
 
+def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> None:
+    """
+    A Postgres VARCHAR column marked temporal with a ``python_date_format`` is
+    parsed with that format before the time grain, not with a bare ``CAST``.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(
+            id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@host/db"
+        ),
+        columns=[
+            TableColumn(
+                column_name="event_date",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format="%d/%m/%Y",
+            ),
+        ],
+    )
+    event_date = table.get_column("event_date")
+    assert event_date is not None
+
+    rendered = str(
+        event_date.get_timestamp_expression(time_grain="P1M").compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert rendered == (
+        "DATE_TRUNC('month', CAST(TO_TIMESTAMP(event_date, 'DD/MM/YYYY') AS TIMESTAMP))"
+    )
+
+
 def test_adhoc_metric_to_sqla_leaves_snowflake_lowercase_column_unquoted() -> None:
     """
     A SIMPLE adhoc metric on a column absent from ``columns_by_name`` falls back
