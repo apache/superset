@@ -2149,3 +2149,62 @@ test.each([SMART_DATE_ID, '%d/%m/%Y'])(
     );
   },
 );
+
+describe('truncate metric series naming', () => {
+  const truncatedQueriesData: ChartDataResponseResult[] = [
+    createTestQueryData(defaultQueryRows, { label_map: defaultLabelMap }),
+    createTestQueryData(defaultQueryRows, { label_map: defaultLabelMap }),
+  ];
+
+  test('series keep dimension-only names when truncate metric is on', () => {
+    // `truncate_metric` makes the backend drop the metric top level from the
+    // pivoted columns, so `label_map` (and the returned column names) carry
+    // dimension-only keys like `boy`/`girl`.
+    const chartProps = createEchartsTimeseriesTestChartProps<
+      EchartsMixedTimeseriesFormData,
+      EchartsMixedTimeseriesProps
+    >({
+      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+      defaultQueriesData: truncatedQueriesData,
+      formData: { ...formData, truncate_metric: true, truncate_metric_b: true },
+      queriesData: truncatedQueriesData,
+    });
+
+    const transformed = transformProps(chartProps);
+    const seriesNames = (
+      transformed.echartOptions.series as SeriesOption[]
+    ).map(series => String(series.name));
+
+    expect(seriesNames).toContain('boy');
+    expect(seriesNames).toContain('girl');
+    expect(seriesNames).not.toContain('sum__num, boy');
+    expect(seriesNames).not.toContain('sum__num, girl');
+  });
+
+  test('truncated metric names keep the query identifier when enabled', () => {
+    const chartProps = createEchartsTimeseriesTestChartProps<
+      EchartsMixedTimeseriesFormData,
+      EchartsMixedTimeseriesProps
+    >({
+      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+      defaultQueriesData: truncatedQueriesData,
+      formData: {
+        ...formData,
+        truncate_metric: true,
+        truncate_metric_b: true,
+        showQueryIdentifiers: true,
+      },
+      queriesData: truncatedQueriesData,
+    });
+
+    const transformed = transformProps(chartProps);
+    const seriesNames = (
+      transformed.echartOptions.series as SeriesOption[]
+    ).map(series => String(series.name));
+
+    expect(seriesNames).toContain('boy (Query A)');
+    expect(seriesNames).toContain('girl (Query A)');
+    expect(seriesNames).not.toContain('sum__num (Query A), boy');
+    expect(seriesNames).not.toContain('sum__num (Query A), girl');
+  });
+});
