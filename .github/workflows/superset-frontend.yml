@@ -91,7 +91,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: npm run test with coverage
         run: |
@@ -127,7 +127,7 @@ jobs:
           echo "sharded-frontend-tests result: $RESULT"
 
   report-coverage:
-    needs: [sharded-frontend-tests]
+    needs: [frontend-build, sharded-frontend-tests]
     if: needs.frontend-build.outputs.should-run == 'true'
     runs-on: ubuntu-slim
     timeout-minutes: 15
@@ -141,7 +141,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2 # get current commit and its parent HEAD^1. Codecov uses a parent commit for coverage comparisons so this should be sufficient
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Download Coverage Artifacts
@@ -172,7 +172,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: Validate dependency tree
         run: |
@@ -203,12 +203,12 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: Build Storybook and Run Tests
         run: |
           docker run --rm -e CI=true $TAG bash -c \
-          "npx playwright install --with-deps chromium && npm run test-storybook"
+          "npx playwright install --with-deps --only-shell chromium && npm run test-storybook"
 
   # Chromatic used to live in its own workflow and build a second copy of the
   # CI image (about 50 s on a warm layer cache, 7 minutes after a lockfile
@@ -247,7 +247,7 @@ jobs:
       - name: Load Docker Image
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
       - name: Build Storybook
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
         run: |
@@ -312,7 +312,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       # webpack's persistent filesystem cache (superset-frontend/webpack.config.js)
       # turns a warm production build into ~20s instead of several minutes,
