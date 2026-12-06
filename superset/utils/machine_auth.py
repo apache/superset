@@ -33,10 +33,13 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
 
+    from superset.security.guest_token import GuestUser
+
     try:
-        from playwright.sync_api import BrowserContext
+        from playwright.sync_api import BrowserContext, Route
     except ModuleNotFoundError:
         BrowserContext = Any
+        Route = Any
 
 
 class MachineAuthProvider:
@@ -58,6 +61,12 @@ class MachineAuthProvider:
         # Short-circuit this method if we have an override configured
         if self._auth_webdriver_func_override:
             return self._auth_webdriver_func_override(browser_context, user)
+
+        # pylint: disable=import-outside-toplevel
+        from superset import security_manager
+
+        if security_manager.is_guest_user(user):
+            return self.authenticate_guest_browser_context(browser_context, user)
 
         url = urlparse(app.config["WEBDRIVER_BASEURL"])
 
@@ -83,6 +92,44 @@ class MachineAuthProvider:
                 for cookie_name, cookie_val in cookies.items()
             ]
         )
+        return browser_context
+
+    @staticmethod
+    def authenticate_guest_browser_context(
+        browser_context: BrowserContext,
+        user: GuestUser,
+    ) -> BrowserContext:
+        """
+        Authenticate the browser as an embedded guest user.
+
+        A guest user has no session identity: ``get_id()`` is ``None``, so a
+        session cookie minted by ``login_user`` carries no user and the app
+        treats the browser as anonymous. The app identifies a guest from the
+        guest token header instead, so every request the browser makes to
+        Superset carries the guest's own token (same claims and expiry) and no
+        session cookie. The app resolves that token through the regular request
+        loader, so the guest's role, resources and RLS rules apply unchanged.
+
+        The header is added through a route rather than as an extra HTTP header
+        so it is only sent to the Superset origin, never to other hosts the page
+        loads content from (map tiles, images, etc.).
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset import security_manager
+
+        header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+        token = security_manager.encode_guest_token(user.guest_token)
+        base_url = urlparse(app.config["WEBDRIVER_BASEURL"])
+
+        def is_superset_request(request_url: str) -> bool:
+            parsed = urlparse(request_url)
+            return (parsed.scheme, parsed.netloc) == (base_url.scheme, base_url.netloc)
+
+        def add_guest_token(route: Route) -> None:
+            route.continue_(headers={**route.request.headers, header_name: token})
+
+        browser_context.clear_cookies()
+        browser_context.route(is_superset_request, add_guest_token)
         return browser_context
 
     def get_cookies(self, user: User | None) -> dict[str, str]:
