@@ -963,6 +963,8 @@ def _stamp_conditional_formatting(
     header_row = max(header_rows, 1)
     for rule in rules:
         if isinstance(rule, dict):
+    for rule in reversed(rules):
+        if isinstance(rule, dict):
             _apply_rule(sheet, header_row, rule, verbose_map)
     # Table Explore still paints default bars on numeric columns that do not
     # themselves have a background/CELL_BAR rule (valueRangeFlag is per-cell).
