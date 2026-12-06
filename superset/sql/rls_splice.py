@@ -63,12 +63,13 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.dialect import DialectType
 from sqlglot.optimizer.scope import traverse_scope
-from sqlglot.tokens import Token, TokenType
+from sqlglot.tokens import Token, Tokenizer, TokenType
 
 from superset.sql.parse import (
     _find_scope_table_reads,
@@ -147,10 +148,139 @@ _LEADING_SELECT_ARGS = {
 }
 
 
+# Token types whose text is quoted: string literals and quoted identifiers.
+_QUOTED_TOKENS = {
+    TokenType.IDENTIFIER,
+    TokenType.STRING,
+    TokenType.BIT_STRING,
+    TokenType.HEX_STRING,
+    TokenType.BYTE_STRING,
+    TokenType.NATIONAL_STRING,
+    TokenType.NATIONAL_RAW_STRING,
+    TokenType.RAW_STRING,
+    TokenType.HEREDOC_STRING,
+    TokenType.UNICODE_STRING,
+}
+
+
 class RLSSpliceError(Exception):
     """
     The predicates can't be spliced into this statement.
     """
+
+
+@lru_cache(maxsize=None)
+def _tokenizer_variants(
+    tokenizer_class: type[Tokenizer],
+) -> tuple[type[Tokenizer], ...]:
+    """
+    Tokenizers that read quoted text and comments by other common rules.
+
+    Each one is ``tokenizer_class`` with some of its literal and comment rules
+    changed, and its keywords and identifier quotes kept:
+
+      - backslash escapes in strings and quoted identifiers, ``#`` comments and
+        double-quoted strings (as in MySQL, BigQuery or Hive);
+      - comments nested (or not) the other way, ``$$``/``$tag$`` quoted strings
+        (as in Postgres) and ``[...]`` quoted identifiers (as in T-SQL).
+
+    A database's own rules may differ from the dialect's: when these readings
+    don't agree on where quoted text and comments start and end, a predicate
+    spliced in by the dialect's reading could land inside one of them.
+    """
+    base = tokenizer_class
+    double_quote = (
+        [] if any('"' in pair for pair in (*base.QUOTES, *base.IDENTIFIERS)) else ['"']
+    )
+    escapes: dict[str, object] = {
+        "STRING_ESCAPES": [*base.STRING_ESCAPES, "\\"],
+        "IDENTIFIER_ESCAPES": [*base.IDENTIFIER_ESCAPES, "\\"],
+        "COMMENTS": [*base.COMMENTS, "#"],
+        "QUOTES": [*base.QUOTES, *double_quote],
+    }
+    brackets = (
+        []
+        if any("[" in pair for pair in (*base.QUOTES, *base.IDENTIFIERS))
+        else [("[", "]")]
+    )
+    nesting: dict[str, object] = {
+        "NESTED_COMMENTS": not base.NESTED_COMMENTS,
+        "HEREDOC_STRINGS": [*base.HEREDOC_STRINGS, "$"],
+        "HEREDOC_TAG_IS_IDENTIFIER": True,
+        "HEREDOC_STRING_ALTERNATIVE": TokenType.PARAMETER,
+        "SINGLE_TOKENS": {**base.SINGLE_TOKENS, "$": TokenType.HEREDOC_STRING},
+        "VAR_SINGLE_TOKENS": {*base.VAR_SINGLE_TOKENS, "$"},
+        "IDENTIFIERS": [*base.IDENTIFIERS, *brackets],
+    }
+    return tuple(
+        type(f"{base.__name__}{suffix}", (base,), attributes)
+        for suffix, attributes in (("Escapes", escapes), ("Nesting", nesting))
+    )
+
+
+def _quoted_and_comment_spans(sql: str, tokens: list[Token]) -> list[tuple[int, int]]:
+    """
+    The ``(start, end)`` spans of quoted text and comments in ``sql``.
+
+    Quoted text is a quoted token's span; a comment is text between two tokens
+    (or before the first, or after the last) that isn't whitespace, as the
+    tokenizer leaves comments out of the token stream.
+    """
+    spans: list[tuple[int, int]] = []
+
+    def add_comment(start: int, end: int) -> None:
+        gap = sql[start:end]
+        if stripped := gap.strip():
+            first = start + gap.index(stripped)
+            spans.append((first, first + len(stripped) - 1))
+
+    position = 0
+    for token in tokens:
+        add_comment(position, token.start)
+        if token.token_type in _QUOTED_TOKENS:
+            spans.append((token.start, token.end))
+        position = max(position, token.end + 1)
+    add_comment(position, len(sql))
+    return spans
+
+
+def check_tokenizations_agree(
+    sql: str,
+    dialect: DialectType = None,
+) -> list[tuple[int, int]]:
+    """
+    Check that other tokenizers read quoted text and comments in ``sql`` as the
+    dialect's does.
+
+    The tokenizer variants from ``_tokenizer_variants`` must find the same
+    spans of quoted text and comments as the dialect's tokenizer, and no quoted
+    text may hold a backslash, which some databases read as an escape.
+
+    :returns: The spans of quoted text and comments the dialect finds.
+    :raises RLSSpliceError: When the readings differ, a tokenizer fails, or
+        quoted text holds a backslash.
+    """
+    resolved_dialect = sqlglot.Dialect.get_or_raise(dialect)
+    tokenizer_class = resolved_dialect.tokenizer_class
+    try:
+        tokens = list(resolved_dialect.tokenize(sql))
+        spans = _quoted_and_comment_spans(sql, tokens)
+        for variant in _tokenizer_variants(tokenizer_class):
+            variant_tokens = variant(dialect=resolved_dialect).tokenize(sql)
+            if _quoted_and_comment_spans(sql, variant_tokens) != spans:
+                raise RLSSpliceError(
+                    "Tokenizers disagree on quoted text or comment boundaries"
+                )
+    except sqlglot.errors.TokenError as ex:
+        raise RLSSpliceError("A tokenizer can't read the statement") from ex
+
+    if any(
+        "\\" in sql[token.start : token.end + 1]
+        for token in tokens
+        if token.token_type in _QUOTED_TOKENS
+    ):
+        raise RLSSpliceError("Quoted text holds a backslash")
+    return spans
 
 
 @dataclass(frozen=True)
@@ -301,12 +431,17 @@ def apply_rls_splice(
         called on the query, so this does not affect its formatting.
     :return: The query with RLS predicates injected into every relevant SELECT
         scope, and whether any predicate was injected.
+    :raises RLSSpliceError: When the predicates can't be spliced in, which
+        includes SQL that tokenizers with other literal or comment rules read
+        differently (see ``check_tokenizations_agree``); the statement, kept
+        as written, would otherwise run unchanged on such a database.
     """
     if not any(rules.predicates.values()) and not (
         rules.subquery_predicates and any(rules.subquery_predicates.values())
     ):
         return sql, False
 
+    check_tokenizations_agree(sql, dialect)
     resolved_dialect = sqlglot.Dialect.get_or_raise(dialect)
     tokens = list(resolved_dialect.tokenize(sql))
     tree = sqlglot.parse_one(sql, dialect=dialect)
@@ -314,15 +449,58 @@ def apply_rls_splice(
     if not reads:
         return sql, False
 
-    splices = _splices_for_reads(sql, tokens, reads, dialect)
-
-    # Apply splices in reverse offset order so earlier positions stay valid.
-    # For equal offsets, apply predicate/WHERE/ON inserts before ")" inserts.
-    splices.sort(key=lambda item: (item[0], _splice_priority(item[1])), reverse=True)
-    result = sql
-    for offset, text in splices:
-        result = result[:offset] + text + result[offset:]
+    result, inserted = _apply_splices(
+        sql, _splices_for_reads(sql, tokens, reads, dialect)
+    )
+    _check_inserted_text(check_tokenizations_agree(result, dialect), inserted)
     return result, True
+
+
+def _apply_splices(
+    sql: str,
+    splices: list[tuple[int, str]],
+) -> tuple[str, list[tuple[int, int]]]:
+    """
+    Insert each splice's text at its offset in ``sql``.
+
+    At equal offsets a ``)`` goes in front of predicate/WHERE/ON text, so
+    wrapping splices like ``pred AND (existing)`` compose correctly.
+
+    :returns: The spliced SQL, and the ``[start, end)`` range of each inserted
+        text in it.
+    """
+    result: list[str] = []
+    inserted: list[tuple[int, int]] = []
+    position = 0
+    length = 0
+    for offset, text in sorted(
+        splices, key=lambda item: (item[0], _splice_priority(item[1]))
+    ):
+        result.append(sql[position:offset])
+        length += offset - position
+        inserted.append((length, length + len(text)))
+        result.append(text)
+        length += len(text)
+        position = offset
+    result.append(sql[position:])
+    return "".join(result), inserted
+
+
+def _check_inserted_text(
+    spans: list[tuple[int, int]],
+    inserted: list[tuple[int, int]],
+) -> None:
+    """
+    Check that no quoted text or comment runs across the edge of inserted text.
+
+    :param spans: The ``(start, end)`` spans of quoted text and comments in the
+        spliced SQL.
+    :param inserted: The ``[start, end)`` range of each inserted text.
+    :raises RLSSpliceError: When one does.
+    """
+    edges = {edge for edges in inserted for edge in edges}
+    if any(start < edge <= end for start, end in spans for edge in edges):
+        raise RLSSpliceError("Inserted text is inside quoted text or a comment")
 
 
 def _splices_for_reads(
@@ -475,6 +653,7 @@ def verify_rls_splice(
     after: exp.Expression,
     rules: RLSRules,
     dialect: DialectType,
+    spliced_sql: str | None = None,
 ) -> None:
     """
     Check that the spliced statement filters every read the original has.
@@ -483,9 +662,14 @@ def verify_rls_splice(
     predicates as ``before``, each of its reads must have its predicate
     ``AND``-ed into the condition that filters the read, and with the spliced
     predicates taken out again it must be the same statement as ``before``.
+    When given, ``spliced_sql`` (the text ``after`` was parsed from) must be
+    read alike by the tokenizers ``check_tokenizations_agree`` compares, so the
+    database reads it as ``after`` too.
 
     :raises RLSSpliceError: When it doesn't.
     """
+    if spliced_sql is not None:
+        check_tokenizations_agree(spliced_sql, dialect)
 
     def leaf_sql(condition: exp.Expression) -> set[str]:
         return {

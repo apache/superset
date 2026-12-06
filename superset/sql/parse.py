@@ -3621,7 +3621,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 self._raw_sql_key = self._tree_key()
                 return False
             spliced_tree = self._parse_statement(spliced, self.engine)
-            verify_rls_splice(self._parsed, spliced_tree, rules, self._dialect)
+            verify_rls_splice(
+                self._parsed,
+                spliced_tree,
+                rules,
+                self._dialect,
+                spliced_sql=spliced,
+            )
         except (RLSSpliceError, SupersetParseError, sqlglot.errors.SqlglotError):
             return None
 

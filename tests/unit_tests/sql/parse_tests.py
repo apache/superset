@@ -10992,3 +10992,65 @@ def test_splice_damaging_the_statement_uses_subquery(mocker: MockerFixture) -> N
     assert applied
     assert statement.format() == _as_subquery(sql, rules)
     assert "LIMIT 5" in statement.format()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # a backslash before the closing quote
+        r"SELECT '\' FROM t --', * FROM t",
+        r"SELECT * FROM t WHERE x = 'a\' OR 1 = 1 --'",
+        # an escaped backslash before the closing quote
+        r"SELECT '\\' FROM t --', * FROM t",
+        # a backslash in a double-quoted name
+        r'SELECT "a\" FROM t --", * FROM t',
+        # a comment nested in a comment
+        "SELECT * FROM t /* /* */ , t AS u -- */",
+    ],
+)
+def test_splice_tokenizer_disagreement_uses_subquery(sql: str) -> None:
+    """
+    SQL whose quoted text or comments end in different places under other
+    literal or comment rules is filtered with the sub-query method.
+    """
+    rules = {Table("t", "public"): ["org = 1"]}
+    statement, applied = _splice(sql, rules)
+    assert applied
+    formatted = statement.format()
+    assert formatted == _as_subquery(sql, rules)
+    assert "WHERE\n    org = 1\n) AS" in formatted
+    assert "t.org = 1" not in formatted
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        (
+            "SELECT * FROM t WHERE x = 'it''s' AND \"Y\" = 1 -- note\n"
+            "/* c */ GROUP BY 1",
+            "base",
+            "SELECT * FROM t WHERE t.org = 1 AND (x = 'it''s' AND \"Y\" = 1) "
+            "-- note\n/* c */ GROUP BY 1",
+        ),
+        (
+            "SELECT '--' AS a, '/*' AS b FROM t /* note */",
+            "base",
+            "SELECT '--' AS a, '/*' AS b FROM t WHERE t.org = 1 /* note */",
+        ),
+        (
+            "SELECT * FROM `t` WHERE x = 'y'",
+            "databend",
+            "SELECT * FROM `t` WHERE \"t\".org = 1 AND (x = 'y')",
+        ),
+    ],
+)
+def test_splice_plain_quoting_still_splices(
+    sql: str, engine: str, expected: str
+) -> None:
+    """
+    Quoted text and comments that read the same under other literal and
+    comment rules don't stop splicing.
+    """
+    statement, applied = _splice(sql, {Table("t", "public"): ["org = 1"]}, engine)
+    assert applied
+    assert statement.format() == expected

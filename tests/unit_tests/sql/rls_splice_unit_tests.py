@@ -22,6 +22,8 @@ from sqlglot import Dialect, exp
 from superset.sql.parse import SQLStatement, Table
 from superset.sql.rls_splice import (
     _after_previous_token,
+    _apply_splices,
+    _check_inserted_text,
     _end_of_statement,
     _find_condition_end,
     _find_join_splice,
@@ -34,6 +36,7 @@ from superset.sql.rls_splice import (
     _starts_join,
     _table_end,
     apply_rls_splice,
+    check_tokenizations_agree,
     RLSRules,
     RLSSpliceError,
     verify_rls_splice,
@@ -346,3 +349,108 @@ def test_starts_join(sql: str, text: str, expected: bool) -> None:
     tokens = _tokenize(sql)
     index = next(i for i, token in enumerate(tokens) if token.text == text)
     assert _starts_join(tokens, index) is expected
+
+
+@pytest.mark.parametrize(
+    "sql, error",
+    [
+        (r"SELECT '\' FROM t --', * FROM t", "disagree"),
+        (r"SELECT * FROM t WHERE x = 'a\'' --'", "disagree"),
+        (r"SELECT '\\' FROM t --', * FROM t", "backslash"),
+        (r"SELECT * FROM t WHERE x = '\d+'", "backslash"),
+        (r'SELECT "a\" FROM t --", * FROM t', "disagree"),
+        (r'SELECT "a\"', "can't read"),
+        ("SELECT 'a", "can't read"),
+        ("SELECT * FROM t # note\n, u", "disagree"),
+        ("SELECT * FROM t /* /* */ , t AS u -- */", "disagree"),
+        ("SELECT $$ FROM t $$ FROM t", "disagree"),
+        ("SELECT a[1] FROM t", "disagree"),
+    ],
+)
+def test_check_tokenizations_agree_refuses(sql: str, error: str) -> None:
+    with pytest.raises(RLSSpliceError, match=error):
+        check_tokenizations_agree(sql)
+
+
+@pytest.mark.parametrize(
+    "sql, spans",
+    [
+        ("SELECT * FROM t", []),
+        (
+            "SELECT 'it''s', \"Y\" FROM t -- note\n/* a */ /* b */",
+            [(7, 13), (16, 18), (27, 49)],
+        ),
+        ("/* lead */ SELECT '--' FROM t", [(0, 9), (18, 21)]),
+    ],
+)
+def test_check_tokenizations_agree_returns_spans(
+    sql: str, spans: list[tuple[int, int]]
+) -> None:
+    assert check_tokenizations_agree(sql) == spans
+
+
+def test_check_tokenizations_agree_keeps_dialect_identifier_quotes() -> None:
+    """
+    The variants keep the dialect's own identifier quotes.
+    """
+    sql = "SELECT `a b` FROM t WHERE x = 'y'"
+    assert check_tokenizations_agree(sql, "mysql") == [(7, 11), (30, 32)]
+
+
+def test_apply_rls_splice_refuses_disagreeing_tokenizations() -> None:
+    """
+    The check runs before looking for reads, so a statement whose reads only
+    another reading finds isn't kept as written either.
+    """
+    rules = _rules({Table("t"): ["org = 1"]})
+    with pytest.raises(RLSSpliceError, match="disagree"):
+        apply_rls_splice(r"SELECT '\' FROM t --', * FROM t", rules)
+    with pytest.raises(RLSSpliceError, match="disagree"):
+        apply_rls_splice(r"SELECT '\' --', * FROM t", rules)
+
+
+def test_apply_splices_orders_equal_offsets() -> None:
+    result, inserted = _apply_splices("a b", [(1, " P AND ("), (3, ")"), (3, " Q")])
+    assert result == "a P AND ( b) Q"
+    assert inserted == [(1, 9), (11, 12), (12, 14)]
+
+
+@pytest.mark.parametrize(
+    "spans, inserted, ok",
+    [
+        ([(0, 3)], [(4, 6)], True),
+        ([(0, 3), (4, 5)], [(4, 6)], True),
+        ([(0, 4)], [(4, 6)], False),
+        ([(5, 9)], [(4, 6)], False),
+    ],
+)
+def test_check_inserted_text(
+    spans: list[tuple[int, int]], inserted: list[tuple[int, int]], ok: bool
+) -> None:
+    if ok:
+        _check_inserted_text(spans, inserted)
+    else:
+        with pytest.raises(RLSSpliceError, match="inside quoted text"):
+            _check_inserted_text(spans, inserted)
+
+
+def test_verify_rls_splice_checks_spliced_text() -> None:
+    rules = _rules({Table("t"): ["org = 1"]})
+    sql = "SELECT * FROM t"
+    spliced = "SELECT * FROM t WHERE t.org = 1"
+    verify_rls_splice(
+        sqlglot.parse_one(sql),
+        sqlglot.parse_one(spliced),
+        rules,
+        None,
+        spliced_sql=spliced,
+    )
+    spliced = r"SELECT '\' FROM t WHERE t.org = 1 --', * FROM t"
+    with pytest.raises(RLSSpliceError, match="disagree"):
+        verify_rls_splice(
+            sqlglot.parse_one(r"SELECT '\' FROM t --', * FROM t"),
+            sqlglot.parse_one(spliced),
+            rules,
+            None,
+            spliced_sql=spliced,
+        )
