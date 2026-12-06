@@ -18,6 +18,8 @@
  */
 import {
   render,
+  screen,
+  userEvent,
   waitFor,
   cleanup,
 } from '../../../../spec/helpers/testing-library';
@@ -27,6 +29,7 @@ import {
   DTTM_ALIAS,
   getTimeFormatter,
   TimeGranularity,
+  VizType,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
@@ -232,6 +235,58 @@ function getLatestEchartProps() {
 function getLatestHeight() {
   return getLatestEchartProps().height;
 }
+
+test.each([VizType.Line, VizType.Scatter])(
+  'highlight uses author selection, restores the chart, and hides when disabled for %s',
+  async vizType => {
+    const user = userEvent.setup();
+    const formData = {
+      ...defaultFormData,
+      vizType,
+      showLegend: true,
+      legendType: LegendType.Scroll,
+      showHighlightLegend: true,
+      highlightDeselectedSeries: ['Beta'],
+      highlightOpacity: 0.25,
+    };
+    const series = ['Alpha', 'Beta'].map(name => ({
+      name,
+      type: vizType === VizType.Scatter ? 'scatter' : 'line',
+    }));
+    const chartProps = {
+      ...defaultProps,
+      echartOptions: { series } as EChartsCoreOption,
+      formData,
+    };
+    const { rerender } = render(<EchartsTimeseries {...chartProps} />);
+    const originalSeries = getLatestEchartProps().echartOptions.series;
+    const highlightButton = screen.getByRole('button', { name: 'Highlight' });
+
+    await user.click(highlightButton);
+    expect(getLatestEchartProps().echartOptions.series).toEqual([
+      expect.objectContaining({ name: 'Alpha' }),
+      expect.objectContaining({
+        name: 'Beta',
+        itemStyle: { opacity: 0.25 },
+      }),
+    ]);
+    expect(highlightButton).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(highlightButton);
+    expect(getLatestEchartProps().echartOptions.series).toEqual(originalSeries);
+    expect(highlightButton).toHaveAttribute('aria-pressed', 'false');
+
+    rerender(
+      <EchartsTimeseries
+        {...chartProps}
+        formData={{ ...formData, showHighlightLegend: false }}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Highlight' }),
+    ).not.toBeInTheDocument();
+  },
+);
 
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();

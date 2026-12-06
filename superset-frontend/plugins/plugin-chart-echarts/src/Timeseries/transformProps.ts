@@ -2144,6 +2144,11 @@ export default function transformProps(
             selector: false, // Hide All/Invert buttons
           }
         : {}),
+      ...(nativeLegendVisible &&
+      effectiveLegendType === LegendType.Scroll &&
+      !usesPrimaryAxisLegend
+        ? { selector: false }
+        : {}),
     },
     series: renderedSeries,
     // A hidden toolbox still registers its dataZoom feature, which filters
