@@ -243,11 +243,11 @@ msgstr "%(dialect)s は、セキュリティ上の理由からデータソース
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
-msgstr ""
+msgstr "%(engine)s はパーティションフィルターマッピングをサポートしていないため、チャートはフィルターをパーティション列にミラーリングしません。"
 
 #, python-format
 msgid "%(file)s (database \"%(name)s\")"
-msgstr ""
+msgstr "%(file)s (データベース \"%(name)s\")"
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
@@ -1200,7 +1200,7 @@ msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "ファイルのアップロードを許可するスキーマのリスト(カンマ区切り)"
 
 msgid "A configured Teams destination key is required"
-msgstr ""
+msgstr "設定された Teams の送信先キーが必要です"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1216,7 +1216,7 @@ msgid ""
 "A database operation failed. Test the destination database connection and"
 " check its credentials and permissions. If it still fails, contact an "
 "administrator with the reference below."
-msgstr ""
+msgstr "データベース操作に失敗しました。接続先データベースの接続をテストし、認証情報と権限を確認してください。それでも失敗する場合は、以下の参照を管理者に連絡してください。"
 
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "SSHトンネル経由で接続する場合、データベースポートは必須です。"
@@ -1405,7 +1405,7 @@ msgid ""
 "A referenced database, schema, or table is unavailable. Check that it "
 "exists in the destination connection and that the database account can "
 "access it, then retry."
-msgstr ""
+msgstr "参照先のデータベース、スキーマ、またはテーブルが利用できません。接続先に存在し、データベースアカウントがアクセスできることを確認して、再試行してください。"
 
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1565,19 +1565,19 @@ msgid "AUG"
 msgstr "8月"
 
 msgid "AWS Access Key ID"
-msgstr ""
+msgstr "AWS アクセスキー ID"
 
 msgid "AWS Secret Access Key"
-msgstr ""
+msgstr "AWS シークレットアクセスキー"
 
 msgid "AWS access key ID"
-msgstr ""
+msgstr "AWS アクセスキー ID"
 
 msgid "AWS region, e.g. us-east-1"
 msgstr ""
 
 msgid "AWS secret access key"
-msgstr ""
+msgstr "AWS シークレットアクセスキー"
 
 msgid "Aborted"
 msgstr "中止済み"
@@ -3348,7 +3348,7 @@ msgstr "トレンドライン付きビッグナンバー"
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
-msgstr ""
+msgstr "プロジェクトの一覧表示中に BigQuery のクォータを超過しました。しばらくしてから再試行するか、Google Cloud にクォータの引き上げをリクエストしてください。"
 
 msgid "Bins"
 msgstr "ビン"
@@ -4228,7 +4228,7 @@ msgid ""
 "Check the import file and destination connection settings. If the problem"
 " continues, contact an administrator with the error and time of the "
 "import."
-msgstr ""
+msgstr "インポートファイルと接続先の設定を確認してください。問題が続く場合は、エラーとインポート時刻を管理者に連絡してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -5364,7 +5364,7 @@ msgstr "%s が見つかりませんでした"
 
 #, python-format
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
-msgstr ""
+msgstr "%(asset)s をインポートできませんでした。%(recovery)s 参照: %(reference)s"
 
 msgid "Could not load SQL Lab"
 msgstr "SQL Lab を読み込めませんでした"
@@ -5383,7 +5383,7 @@ msgstr "この構成のメタデータを読み込めませんでした。既定
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
-msgstr ""
+msgstr "保存されたシークレットを読み込めませんでした: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7553,24 +7553,24 @@ msgid "Embedded dashboard could not be deleted."
 msgstr "埋め込みダッシュボードを削除できませんでした。"
 
 msgid "Embedded guest credentials"
-msgstr ""
+msgstr "埋め込みゲスト認証情報"
 
 msgid ""
 "Embedded guest credentials are invalid or incomplete. Provide all "
 "required fields or clear them to leave embedded viewers unconfigured."
-msgstr ""
+msgstr "埋め込みゲスト認証情報が無効か不完全です。必須項目をすべて入力するか、クリアして埋め込みビューアーを未設定のままにしてください。"
 
 msgid ""
 "Embedded guest credentials can't be added or changed while the embedded "
 "credential fallback is turned off. Leave the stored credentials unchanged"
 " or clear them."
-msgstr ""
+msgstr "埋め込み認証情報のフォールバックがオフの間は、埋め込みゲスト認証情報を追加または変更できません。保存された認証情報をそのままにするか、クリアしてください。"
 
 msgid ""
 "Embedded guest credentials only apply to connections that use OAuth2 with"
 " \"Impersonate logged in user\" turned on. Configure OAuth2 client "
 "information and turn on impersonation, or clear the embedded credentials."
-msgstr ""
+msgstr "埋め込みゲスト認証情報は、OAuth2 を使用し「ログイン中のユーザーを偽装」がオンになっている接続にのみ適用されます。OAuth2 のクライアント情報を設定して偽装をオンにするか、埋め込み認証情報をクリアしてください。"
 
 msgid "Embedding deactivated."
 msgstr "埋め込みを無効にしました。"
@@ -7799,7 +7799,7 @@ msgid ""
 "Enter the scopes allowed by your Snowflake integration, for example "
 "session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
 "the user's default role."
-msgstr ""
+msgstr "Snowflake 連携で許可されるスコープを入力してください (例: session:role:ANALYST refresh_token)。ロールスコープがない場合、Snowflake はユーザーのデフォルトロールを使用します。"
 
 msgid "Enter the unique project id for your database."
 msgstr "データベースの一意なプロジェクトIDを入力してください。"
@@ -8419,7 +8419,7 @@ msgstr "APIキーの作成に失敗しました"
 
 #, python-format
 msgid "Failed to create API key: %s"
-msgstr ""
+msgstr "API キーの作成に失敗しました: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9245,7 +9245,7 @@ msgid ""
 msgstr "「アーカイブ」に移動してアーカイブ済みアセットの復元と再関連付けを行うか、完全に削除してください。または管理者にお問い合わせください。"
 
 msgid "Go to Secure extra"
-msgstr ""
+msgstr "セキュア設定へ移動"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9375,7 +9375,7 @@ msgid "HTTP Path"
 msgstr "HTTPパス"
 
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
-msgstr ""
+msgstr "Druid SQL エンドポイントへの接続には HTTPS が使用されます。"
 
 #. do-not-translate
 msgid "Handlebars"
@@ -9472,7 +9472,7 @@ msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
 "partition column, or a time range on a column with a working partition "
 "mapping, and try again."
-msgstr ""
+msgstr "Hive ではこのテーブルにパーティションフィルターが必要です。パーティション列へのフィルター、またはパーティションマッピングが機能している列への時間範囲を追加して、再試行してください。"
 
 msgid "Home"
 msgstr "ホーム"
@@ -9596,7 +9596,7 @@ msgid ""
 " the queries as the currently logged on user via their own OAuth2 "
 "credentials. Snowflake OAuth2 connections also require it for embedded "
 "guest credentials."
-msgstr ""
+msgstr "Presto または Trino の場合、SQL Lab のすべてのクエリは、現在ログインしているユーザーとして実行されます。そのユーザーに実行権限が必要です。Hive で hive.server2.enable.doAs が有効な場合、クエリはサービスアカウントとして実行されますが、hive.server2.proxy.user プロパティを介して現在ログインしているユーザーを偽装します。Databricks の場合は、OAuth2 を使用して現在ログインしているユーザーとして認証します。Snowflake または Google Sheets で、データベースに OAuth 認証が設定されている場合、クエリはそのユーザー自身の OAuth2 認証情報を使って、現在ログインしているユーザーとして実行されます。Snowflake の OAuth2 接続では、埋め込みゲスト認証情報にもこれが必要です。"
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "メトリクスを指定した場合、その値に基づいて並べ替えされます"
@@ -10278,7 +10278,7 @@ msgid "Key Prefix"
 msgstr "キーの接頭辞"
 
 msgid "Key pair"
-msgstr ""
+msgstr "キーペア"
 
 msgid "Keyboard shortcuts"
 msgstr "キーボードショートカット"
@@ -11183,7 +11183,7 @@ msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "%(partitions)s 個のパーティションにわたる %(rows)s 件のサンプル行が一致しました"
 
 msgid "Materialize cluster to run queries on."
-msgstr ""
+msgstr "クエリを実行する Materialize クラスター。"
 
 msgid "Matrixify"
 msgstr "マトリックス化"
@@ -11856,7 +11856,7 @@ msgstr "フォルダーに名前を付けます。後で編集する場合はフ
 msgid ""
 "Named instances can't be entered as the host. Enter only the host and the"
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
-msgstr ""
+msgstr "名前付きインスタンスをホストとして入力することはできません。ホストと、インスタンスがリッスンしているポートのみを入力するか、代わりに SQLAlchemy URI で接続してください。"
 
 msgid "Native filter column is required"
 msgstr "ネイティブフィルターの列が必要です"
@@ -12067,7 +12067,7 @@ msgid "No description available."
 msgstr "説明はありません。"
 
 msgid "No ending is available for this secret."
-msgstr ""
+msgstr "このシークレットには表示できる末尾がありません。"
 
 msgid "No entities have this tag currently assigned"
 msgstr "現在、このタグが割り当てられているエンティティはありません"
@@ -12688,7 +12688,7 @@ msgstr "この接続では既定のカタログのみがサポートされてい
 
 #, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
-msgstr ""
+msgstr "%s 文字以上のシークレットについてのみ末尾が表示されます。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -12804,7 +12804,7 @@ msgstr "集計「%(name)s」に対する演算子が定義されていません"
 msgid ""
 "Opteryx rejected the client credentials: %(detail)s. Check the client ID "
 "and secret."
-msgstr ""
+msgstr "Opteryx がクライアント認証情報を拒否しました: %(detail)s。クライアント ID とシークレットを確認してください。"
 
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
@@ -13167,7 +13167,7 @@ msgid "Paste Private Key here"
 msgstr "秘密鍵をここに貼り付けてください"
 
 msgid "Paste a new token into Secure extra and click Finish."
-msgstr ""
+msgstr "新しいトークンをセキュア設定に貼り付けて「完了」をクリックしてください。"
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "サービス認証情報JSONファイルの内容をここに貼り付けてください"
@@ -13744,10 +13744,10 @@ msgid "Private Key Password"
 msgstr "秘密鍵のパスワード"
 
 msgid "Private key (PEM)"
-msgstr ""
+msgstr "秘密鍵 (PEM)"
 
 msgid "Private key passphrase (optional)"
-msgstr ""
+msgstr "秘密鍵のパスフレーズ (任意)"
 
 msgid "Proceed"
 msgstr "進む"
@@ -13949,7 +13949,7 @@ msgid "Raw records"
 msgstr "未加工レコード"
 
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
+msgstr "接続先を変更するときはアクセストークンを再入力してください。"
 
 msgid ""
 "Re-export the assets from a compatible Superset version, then retry with "
@@ -13967,7 +13967,7 @@ msgid "Re-pick fields for this chart"
 msgstr "このチャートのフィールドを再選択"
 
 msgid "Read from the token's exp claim."
-msgstr ""
+msgstr "トークンの exp クレームから読み取ります。"
 
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
@@ -14185,7 +14185,7 @@ msgid "Remove dependency"
 msgstr "依存関係を削除"
 
 msgid "Remove embedded guest credentials"
-msgstr ""
+msgstr "埋め込みゲスト認証情報を削除"
 
 msgid "Remove filter"
 msgstr "フィルターを削除"
@@ -14543,7 +14543,7 @@ msgstr "時間範囲を含む範囲フィルターをミラーリングするた
 msgid ""
 "Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
 " (Advanced → Security)."
-msgstr ""
+msgstr "OAuth2 のクライアント ID とシークレット、および「ログイン中のユーザーを偽装」が必要です (詳細 → セキュリティ)。"
 
 msgid "Resample"
 msgstr "リサンプリング"
@@ -15006,10 +15006,10 @@ msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
 "/athena-results/. Can be left empty when the work group defines a query "
 "result location or uses managed query results."
-msgstr ""
+msgstr "Athena のクエリ結果が保存される S3 の場所 (例: s3://my-bucket/athena-results/)。ワークグループがクエリ結果の場所を定義している場合やマネージドクエリ結果を使用する場合は空のままにできます。"
 
 msgid "S3 query results location"
-msgstr ""
+msgstr "S3 クエリ結果の場所"
 
 msgid "SAT"
 msgstr "土"
@@ -15527,7 +15527,7 @@ msgstr "セキュア設定"
 
 #, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
-msgstr ""
+msgstr "セキュア設定が有効な JSON ではないため、新しい %s をまだ保存できません。"
 
 msgid "Security"
 msgstr "セキュリティ"
@@ -17133,7 +17133,7 @@ msgstr "ストレージキーが許可されている最大長 %(max_length)d �
 
 #, python-format
 msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
-msgstr ""
+msgstr "%s に保存されています。上記のセキュア設定への編集は、保存されるまで反映されません。"
 
 msgid "Stream"
 msgstr "ストリーム"
@@ -17294,7 +17294,7 @@ msgstr "Superset チャート"
 msgid ""
 "Superset could not reach the database. Check the host, port, network "
 "access, and database availability, then retry the import."
-msgstr ""
+msgstr "Superset がデータベースに到達できませんでした。ホスト、ポート、ネットワークアクセス、データベースの可用性を確認して、インポートを再試行してください。"
 
 msgid "Superset docs link"
 msgstr "Superset ドキュメントへのリンク"
@@ -17781,7 +17781,7 @@ msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
-msgstr ""
+msgstr "Snowflake 接続を確立できませんでした。アカウント識別子、接続アドレス、ネットワークアクセス、認証設定を確認して、インポートを再試行してください。"
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL に dataset_id または slice_id パラメーターがありません。"
@@ -18014,13 +18014,13 @@ msgstr "このバージョンの作成元となったデータは利用できな
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
 "certificate and connection security settings, then retry."
-msgstr ""
+msgstr "データベースの TLS 接続に失敗しました。証明書と接続のセキュリティ設定を管理者に確認してもらってから、再試行してください。"
 
 msgid ""
 "The database account does not have the required permissions. Ask a "
 "database administrator to grant access to the required database, schema, "
 "and tables, then retry."
-msgstr ""
+msgstr "データベースアカウントに必要な権限がありません。必要なデータベース、スキーマ、テーブルへのアクセス権をデータベース管理者に付与してもらってから、再試行してください。"
 
 msgid "The database columns that contains lines information"
 msgstr "線情報を含むデータベース列"
@@ -18028,7 +18028,7 @@ msgstr "線情報を含むデータベース列"
 msgid ""
 "The database connection timed out. Check database availability and "
 "network access, then retry the import."
-msgstr ""
+msgstr "データベース接続がタイムアウトしました。データベースの可用性とネットワークアクセスを確認して、インポートを再試行してください。"
 
 msgid "The database could not be found"
 msgstr "データベースが見つかりませんでした"
@@ -18036,7 +18036,7 @@ msgstr "データベースが見つかりませんでした"
 msgid ""
 "The database driver could not be loaded. Ask an administrator to install "
 "the required driver, then retry the import."
-msgstr ""
+msgstr "データベースドライバーを読み込めませんでした。必要なドライバーを管理者にインストールしてもらってから、インポートを再試行してください。"
 
 msgid "The database is currently running too many queries."
 msgstr "データベースで現在実行中のクエリが多すぎます。"
@@ -18053,12 +18053,12 @@ msgid ""
 "The database rejected the connection credentials or required connection "
 "details are missing. Check the database authentication settings and test "
 "the connection, then retry the import."
-msgstr ""
+msgstr "データベースが接続認証情報を拒否したか、必要な接続の詳細が不足しています。データベースの認証設定を確認し、接続をテストしてから、インポートを再試行してください。"
 
 msgid ""
 "The database requires authorization. Open the database connection, sign "
 "in with its authentication provider, then retry the import."
-msgstr ""
+msgstr "データベースには認可が必要です。データベース接続を開き、その認証プロバイダーでサインインしてから、インポートを再試行してください。"
 
 msgid "The database returned an unexpected error."
 msgstr "データベースが予期しないエラーを返しました。"
@@ -18165,13 +18165,13 @@ msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
-msgstr ""
+msgstr "埋め込みゲストの秘密鍵を読み取れませんでした。PEM 形式の秘密鍵と正しいパスフレーズを指定してください (暗号化されていない鍵の場合はパスフレーズを空にしてください)。"
 
 msgid "The encoding format of the lines"
 msgstr "線のエンコード形式"
 
 msgid "The ending is hidden because the secret is too short."
-msgstr ""
+msgstr "シークレットが短すぎるため、末尾は非表示になっています。"
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -18393,11 +18393,11 @@ msgstr "ルール名は一意である必要があります"
 
 #, python-format
 msgid "The new %s expires on %s. Click Finish to save it."
-msgstr ""
+msgstr "新しい %s は %s に期限切れになります。「完了」をクリックして保存してください。"
 
 #, python-format
 msgid "The new, unsaved %s expired on %s."
-msgstr ""
+msgstr "新しい未保存の %s は %s に期限切れになりました。"
 
 #, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
@@ -18406,7 +18406,7 @@ msgstr[0] ""
 
 #, python-format
 msgid "The new, unsaved %s expires today at %s."
-msgstr ""
+msgstr "新しい未保存の %s は本日 %s に期限切れになります。"
 
 msgid "The number color \"steps\""
 msgstr "数字の色「ステップ数」"
@@ -18818,7 +18818,7 @@ msgstr "すべてのサイズを計算する際の基準となる傾き。「線
 
 #, python-format
 msgid "The stored %s expired on %s."
-msgstr ""
+msgstr "保存された %s は %s に期限切れになりました。"
 
 #, python-format
 msgid "The stored %s expires in %s day (%s)."
@@ -18827,7 +18827,7 @@ msgstr[0] ""
 
 #, python-format
 msgid "The stored %s expires today at %s."
-msgstr ""
+msgstr "保存された %s は本日 %s に期限切れになります。"
 
 msgid "The submitted payload failed validation."
 msgstr "送信されたペイロードの検証に失敗しました。"
@@ -18907,11 +18907,11 @@ msgstr "ブロックのグループ化に使用される時間単位"
 
 #, python-format
 msgid "The token expired on %s."
-msgstr ""
+msgstr "トークンは %s に期限切れになりました。"
 
 #, python-format
 msgid "The token expires on %s."
-msgstr ""
+msgstr "トークンは %s に期限切れになります。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19116,7 +19116,7 @@ msgid ""
 "references cannot be resolved. Qualify tables explicitly and avoid "
 "dynamic SQL or statements that change the default schema (e.g. USE, "
 "search_path)."
-msgstr ""
+msgstr "仮想データセットのクエリを安全に解析できなかったため、参照しているテーブルを解決できません。テーブルを明示的に修飾し、デフォルトスキーマを変更する動的 SQL や文 (USE、search_path など) は避けてください。"
 
 msgid "The visible title of the layer"
 msgstr "表示されるレイヤーのタイトル"
@@ -19591,7 +19591,7 @@ msgid ""
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
-msgstr ""
+msgstr "IP アドレス (例: 127.0.0.1) またはドメイン名 (例: mydatabase.com) のいずれかを指定できます。名前付きインスタンス (host\INSTANCE) の場合は、ここにはホストのみを入力し、インスタンスがリッスンしているポートを下に入力するか、代わりに SQLAlchemy URI で接続してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -19738,7 +19738,7 @@ msgid ""
 "This connection stores embedded guest credentials, which only apply with "
 "\"Impersonate logged in user\" turned on. Clear the embedded credentials "
 "before turning impersonation off."
-msgstr ""
+msgstr "この接続は埋め込みゲスト認証情報を保存しています。これは「ログイン中のユーザーを偽装」がオンの場合にのみ適用されます。偽装をオフにする前に埋め込み認証情報をクリアしてください。"
 
 msgid ""
 "This control filters the whole chart based on the selected time range. "
@@ -20567,7 +20567,7 @@ msgid "Token Request URI"
 msgstr "トークンリクエスト URI"
 
 msgid "Tokens expired or expiring soon"
-msgstr ""
+msgstr "期限切れ、または期限が近いトークン"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21469,7 +21469,7 @@ msgid ""
 "should be a dedicated account with the narrowest access those dashboards "
 "need. Logged-in users are unaffected and continue to authenticate "
 "individually via OAuth2."
-msgstr ""
+msgstr "ダッシュボードが埋め込みゲストトークンで表示される場合にのみ使用されます。この接続のすべての埋め込みビューアーはこの1人のユーザーとしてクエリを実行するため、そのダッシュボードに必要な最小限のアクセス権を持つ専用アカウントにしてください。ログイン中のユーザーは影響を受けず、引き続き OAuth2 で個別に認証します。"
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -22388,7 +22388,7 @@ msgid "Word Rotation"
 msgstr "単語の回転"
 
 msgid "Work Group"
-msgstr ""
+msgstr "ワークグループ"
 
 msgid "Working"
 msgstr "処理中"
@@ -23394,7 +23394,7 @@ msgstr "データベース"
 
 #, python-format
 msgid "database \"%(name)s\" (%(file)s)"
-msgstr ""
+msgstr "データベース \"%(name)s\" (%(file)s)"
 
 msgid "databases"
 msgstr "データベース"
@@ -23503,13 +23503,13 @@ msgid "e.g. 127.0.0.1"
 msgstr "例: 127.0.0.1"
 
 msgid "e.g. 1433"
-msgstr ""
+msgstr "例: 1433"
 
 msgid "e.g. 5432"
 msgstr "例: 5432"
 
 msgid "e.g. 8082 (8888 for the router)"
-msgstr ""
+msgstr "例: 8082 (ルーターの場合は 8888)"
 
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
@@ -23527,7 +23527,7 @@ msgid "e.g. default"
 msgstr "例: default"
 
 msgid "e.g. embedded_viewer"
-msgstr ""
+msgstr "例: embedded_viewer"
 
 msgid "e.g. hive_metastore"
 msgstr "例: hive_metastore"
@@ -23536,19 +23536,19 @@ msgid "e.g. param1=value1&param2=value2"
 msgstr "例: param1=value1&param2=value2"
 
 msgid "e.g. primary"
-msgstr ""
+msgstr "例: primary"
 
 msgid "e.g. quickstart"
-msgstr ""
+msgstr "例: quickstart"
 
 msgid "e.g. s3://my-bucket/athena-results/"
-msgstr ""
+msgstr "例: s3://my-bucket/athena-results/"
 
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "例: sql/protocolv1/o/12345"
 
 msgid "e.g. us-east-1"
-msgstr ""
+msgstr "例: us-east-1"
 
 msgid "e.g. world_population"
 msgstr "例: world_population"
