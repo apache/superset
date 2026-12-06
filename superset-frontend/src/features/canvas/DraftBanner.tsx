@@ -24,13 +24,14 @@ import {
   Button,
   Divider,
   Icons,
+  Modal,
   Popover,
   Space,
   Tag,
 } from '@superset-ui/core/components';
 import type { DraftActions } from './useDraftActions';
 import type { DraftHistory } from './useDraftHistory';
-import type { DraftChange } from './types';
+import type { DraftChange, DraftSaveNotes } from './types';
 import { MARKS } from './changeMarks';
 
 /**
@@ -112,6 +113,25 @@ const Changes = styled.div`
   `}
 `;
 
+const Notes = styled.dl`
+  ${({ theme }) => css`
+    margin: 0;
+
+    dt {
+      font-weight: ${theme.fontWeightStrong};
+    }
+
+    dd {
+      margin: 0 0 ${theme.sizeUnit * 3}px;
+    }
+
+    ul {
+      margin: 0;
+      padding-left: ${theme.sizeUnit * 5}px;
+    }
+  `}
+`;
+
 const Controls = styled(Space)`
   flex: none;
 `;
@@ -151,6 +171,8 @@ export default function DraftBanner({
 }: DraftBannerProps) {
   // Held here so the count can show it is the thing that is open.
   const [listing, setListing] = useState(false);
+  // What the widgets being saved asked the editor to read, while they read it.
+  const [review, setReview] = useState<DraftSaveNotes[]>();
   const busy = actions.busy || history.busy;
   // A step not yet on screen holds back whatever names a revision -- a
   // publish or another step would name the one it started from and be
@@ -171,104 +193,152 @@ export default function DraftBanner({
   // the button stays live, because disabling the one way to keep the work on
   // the strength of a missing field is the worse way to be wrong.
   const nothingToSave = empty === true;
+  const save = async () => {
+    const notes = (await actions.saveNotes?.()) ?? [];
+    if (notes.length > 0) {
+      setReview(notes);
+    } else {
+      await actions.publish();
+    }
+  };
   return (
-    <Alert
-      type="warning"
-      showIcon
-      // The banner is what says a draft is open, and it carries the only way
-      // to close one. Dismissing it would hide the state and its exits.
-      closable={false}
-      message={
-        <>
-          {t('Draft. Only you can see these changes.')}
-          {changes !== undefined && changes.length > 0 && (
-            <Popover
-              trigger="click"
-              placement="bottomLeft"
-              open={listing}
-              onOpenChange={setListing}
-              content={
-                <Changes data-test="canvas-change-list">
-                  {changes.map((change, index) => (
-                    <Change
-                      // Nothing on a change identifies it: the same widget can
-                      // be moved twice, and both entries are real.
-                      // eslint-disable-next-line react/no-array-index-key
-                      key={index}
-                    >
-                      <Tag color={MARKS[change.kind].color}>
-                        {MARKS[change.kind].label()}
-                      </Tag>
-                      <span>{titles[change.nodeId] ?? change.nodeId}</span>
-                      <span className="change-who">
-                        {change.by === 'ai' ? t('AI') : t('You')}
-                      </span>
-                    </Change>
-                  ))}
-                </Changes>
-              }
-            >
-              <Count
-                type="button"
-                $open={listing}
-                data-test="canvas-draft-changes"
+    <>
+      <Alert
+        type="warning"
+        showIcon
+        // The banner is what says a draft is open, and it carries the only way
+        // to close one. Dismissing it would hide the state and its exits.
+        closable={false}
+        message={
+          <>
+            {t('Draft. Only you can see these changes.')}
+            {changes !== undefined && changes.length > 0 && (
+              <Popover
+                trigger="click"
+                placement="bottomLeft"
+                open={listing}
+                onOpenChange={setListing}
+                content={
+                  <Changes data-test="canvas-change-list">
+                    {changes.map((change, index) => (
+                      <Change
+                        // Nothing on a change identifies it: the same widget can
+                        // be moved twice, and both entries are real.
+                        // eslint-disable-next-line react/no-array-index-key
+                        key={index}
+                      >
+                        <Tag color={MARKS[change.kind].color}>
+                          {MARKS[change.kind].label()}
+                        </Tag>
+                        <span>{titles[change.nodeId] ?? change.nodeId}</span>
+                        <span className="change-who">
+                          {change.by === 'ai' ? t('AI') : t('You')}
+                        </span>
+                      </Change>
+                    ))}
+                  </Changes>
+                }
               >
-                {t('%s change(s)', changes.length)}
-                <Icons.DownOutlined iconSize="xs" />
-              </Count>
-            </Popover>
-          )}
-        </>
-      }
-      action={
-        <Controls size="small">
-          <Button
-            buttonStyle="link"
-            aria-label={t('Undo')}
-            disabled={!steppable || !history.canUndo}
-            onClick={history.undo}
-            data-test="canvas-undo"
-          >
-            <Icons.Undo iconSize="l" />
-          </Button>
-          <Button
-            buttonStyle="link"
-            aria-label={t('Redo')}
-            disabled={!steppable || !history.canRedo}
-            onClick={history.redo}
-            data-test="canvas-redo"
-          >
-            <Icons.Redo iconSize="l" />
-          </Button>
-          {/* The two groups do different things -- one steps the draft, the
+                <Count
+                  type="button"
+                  $open={listing}
+                  data-test="canvas-draft-changes"
+                >
+                  {t('%s change(s)', changes.length)}
+                  <Icons.DownOutlined iconSize="xs" />
+                </Count>
+              </Popover>
+            )}
+          </>
+        }
+        action={
+          <Controls size="small">
+            <Button
+              buttonStyle="link"
+              aria-label={t('Undo')}
+              disabled={!steppable || !history.canUndo}
+              onClick={history.undo}
+              data-test="canvas-undo"
+            >
+              <Icons.Undo iconSize="l" />
+            </Button>
+            <Button
+              buttonStyle="link"
+              aria-label={t('Redo')}
+              disabled={!steppable || !history.canRedo}
+              onClick={history.redo}
+              data-test="canvas-redo"
+            >
+              <Icons.Redo iconSize="l" />
+            </Button>
+            {/* The two groups do different things -- one steps the draft, the
               other decides what happens to it -- so they read as two. */}
-          <Divider type="vertical" />
-          <Button
-            buttonStyle="secondary"
-            disabled={saving || busy}
-            onClick={actions.discard}
-            tooltip={saving ? t('Saving your changes…') : undefined}
-            data-test="canvas-draft-discard"
-          >
-            {t('Discard')}
-          </Button>
-          <Button
-            buttonStyle="primary"
-            loading={actions.busy}
-            disabled={saving || busy || settling || nothingToSave}
-            onClick={actions.publish}
-            tooltip={
-              (saving && t('Saving your changes…')) ||
-              (nothingToSave && t('Nothing to save yet')) ||
-              undefined
-            }
-            data-test="canvas-draft-publish"
-          >
-            {t('Save')}
-          </Button>
-        </Controls>
-      }
-      data-test="canvas-draft-banner"
-    />
+            <Divider type="vertical" />
+            <Button
+              buttonStyle="secondary"
+              disabled={saving || busy}
+              onClick={actions.discard}
+              tooltip={saving ? t('Saving your changes…') : undefined}
+              data-test="canvas-draft-discard"
+            >
+              {t('Discard')}
+            </Button>
+            <Button
+              buttonStyle="primary"
+              loading={actions.busy}
+              disabled={
+                saving || busy || settling || nothingToSave || Boolean(review)
+              }
+              onClick={save}
+              tooltip={
+                (saving && t('Saving your changes…')) ||
+                (nothingToSave && t('Nothing to save yet')) ||
+                undefined
+              }
+              data-test="canvas-draft-publish"
+            >
+              {t('Save')}
+            </Button>
+          </Controls>
+        }
+        data-test="canvas-draft-banner"
+      />
+      <Modal
+        show={review !== undefined}
+        title={t('Before you save')}
+        primaryButtonName={t('Save')}
+        onHide={() => setReview(undefined)}
+        // The banner's guards again: undo still works behind the dialog, so
+        // a Save that skipped them would commit the revision the dialog
+        // opened on and be rejected.
+        disablePrimaryButton={saving || busy || settling || nothingToSave}
+        primaryButtonLoading={actions.busy}
+        onHandledPrimaryAction={async () => {
+          await actions.publish();
+          setReview(undefined);
+        }}
+        name="canvas-save-notes"
+      >
+        <p>
+          {t('Widgets you changed say this about what they ask of viewers.')}
+        </p>
+        <Notes data-test="canvas-save-notes">
+          {review?.map(entry => (
+            <div key={entry.widgetId}>
+              <dt>{entry.name}</dt>
+              <dd>
+                <ul>
+                  {entry.notes.map((note, index) => (
+                    // A widget may give the same note twice; both are shown.
+                    // eslint-disable-next-line react/no-array-index-key
+                    <li key={index}>{note}</li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          ))}
+        </Notes>
+      </Modal>
+    </>
   );
 }
