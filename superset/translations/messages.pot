@@ -2706,6 +2706,9 @@ msgstr ""
 msgid "Apply another dashboard filter"
 msgstr ""
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr ""
 
@@ -3373,10 +3376,19 @@ msgstr ""
 msgid "CSS template not found."
 msgstr ""
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr ""
 
 msgid "CSS templates could not be deleted."
+msgstr ""
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
 msgstr ""
 
 msgid "CSV Export"
@@ -4033,6 +4045,9 @@ msgid "Choose a chart for displaying on the map"
 msgstr ""
 
 msgid "Choose a chart or dashboard not both"
+msgstr ""
+
+msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
 msgid "Choose a database..."
@@ -9099,6 +9114,9 @@ msgstr ""
 msgid "Import %s"
 msgstr ""
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr ""
 
@@ -9137,6 +9155,12 @@ msgstr ""
 
 msgid "Imported"
 msgstr ""
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "In"
 msgstr ""
@@ -10353,9 +10377,6 @@ msgid ""
 "limitations. Create new elements for better dashboard insights."
 msgstr ""
 
-msgid "Manage your databases"
-msgstr ""
-
 msgid "Mandatory"
 msgstr ""
 
@@ -11277,12 +11298,6 @@ msgid "No data found"
 msgstr ""
 
 msgid "No data in file"
-msgstr ""
-
-msgid "No databases available"
-msgstr ""
-
-msgid "No databases match your search"
 msgstr ""
 
 msgid "No description available."
@@ -14527,6 +14542,9 @@ msgstr ""
 msgid "Select a dashboard"
 msgstr ""
 
+msgid "Select a data connection"
+msgstr ""
+
 msgid "Select a database"
 msgstr ""
 
@@ -14693,6 +14711,9 @@ msgid "Select editors"
 msgstr ""
 
 msgid "Select file"
+msgstr ""
+
+msgid "Select files"
 msgstr ""
 
 msgid "Select filter"
@@ -15539,6 +15560,9 @@ msgid "Skip rows is required"
 msgstr ""
 
 msgid "Skip spaces after delimiter"
+msgstr ""
+
+msgid "Skip to main content"
 msgstr ""
 
 #, python-format
@@ -16544,6 +16568,18 @@ msgid ""
 msgstr ""
 
 msgid "The Length filter requires a numeric value."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
 msgstr ""
 
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -18102,6 +18138,12 @@ msgid "There was an issue exporting the selected dashboards"
 msgstr ""
 
 msgid "There was an issue exporting the selected queries"
+msgstr ""
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
 msgstr ""
 
 msgid "There was an issue exporting the selected themes"
@@ -21232,6 +21274,9 @@ msgid "You don't have permission to export data"
 msgstr ""
 
 msgid "You don't have permission to export images"
+msgstr ""
+
+msgid "You don't have permission to import CSS templates."
 msgstr ""
 
 msgid "You don't have permission to modify the value."
