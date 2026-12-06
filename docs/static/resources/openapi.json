@@ -16440,6 +16440,9 @@
           "force": {
             "type": "boolean"
           },
+          "members_only": {
+            "type": "boolean"
+          },
           "page": {
             "minimum": 0,
             "type": "integer"

@@ -77,6 +77,25 @@ def test_slack_channels_success(
 
 @with_feature_flags(ALERT_REPORTS=True)
 @patch("superset.reports.api.get_channels_with_search")
+def test_slack_channels_forwards_members_only(
+    mock_search: Any,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    # The dropdown asks for member-only channels; the endpoint must pass the
+    # rison flag straight through to the fetch, and default it off when absent.
+    mock_search.return_value = [{"id": "C123", "name": "general"}]
+
+    members_q = rison.dumps({"members_only": True})
+    client.get(f"/api/v1/report/slack_channels/?q={members_q}")
+    assert mock_search.call_args.kwargs["members_only"] is True
+
+    client.get(f"/api/v1/report/slack_channels/?q={rison.dumps({})}")
+    assert mock_search.call_args.kwargs["members_only"] is False
+
+
+@with_feature_flags(ALERT_REPORTS=True)
+@patch("superset.reports.api.get_channels_with_search")
 def test_slack_channels_paginates(
     mock_search: Any,
     client: Any,

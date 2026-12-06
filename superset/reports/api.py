@@ -945,6 +945,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             search_string = params.get("search_string")
             types = params.get("types", [])
             exact_match = params.get("exact_match", False)
+            members_only = params.get("members_only", False)
             force = params.get("force", False)
             page = params.get("page")
             page_size = params.get("page_size")
@@ -952,6 +953,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
                 search_string=search_string,
                 types=types,
                 exact_match=exact_match,
+                members_only=members_only,
                 force=force,
             )
             # Paginate at the API layer so large workspaces (tens of thousands of

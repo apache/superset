@@ -891,6 +891,13 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # `chat_postMessage` sends will continue to work via the legacy path.
     # @lifecycle: testing
     "ALERT_REPORT_SLACK_V2": True,
+    # When on, the Slack channel picker for Alerts & Reports lists only the
+    # channels the bot is a member of (fetched via users.conversations), instead
+    # of every channel in the workspace. Opt-in because it changes which
+    # channels appear in the dropdown; it also avoids enumerating the whole
+    # workspace on large Slack installs. Requires ALERT_REPORT_SLACK_V2.
+    # @lifecycle: testing
+    "ALERT_REPORT_SLACK_MEMBER_CHANNELS_ONLY": False,
     # Enables webhook integration for Alerts and Reports
     # @lifecycle: testing
     "ALERT_REPORT_WEBHOOK": False,

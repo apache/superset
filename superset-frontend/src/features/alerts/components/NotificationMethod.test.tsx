@@ -810,8 +810,48 @@ describe('NotificationMethod', () => {
     expect(rison.decode(slackEndpoint!.split('?q=')[1])).toMatchObject({
       search_string: '',
       types: ['public_channel', 'private_channel'],
+      members_only: false,
       page: 0,
       page_size: 25,
+    });
+  });
+
+  test('requests member-only Slack channels when the opt-in flag is on', async () => {
+    window.featureFlags = {
+      [FeatureFlag.AlertReportSlackV2]: true,
+      [FeatureFlag.AlertReportSlackMemberChannelsOnly]: true,
+    };
+    const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+      json: {
+        count: 1,
+        result: [
+          { id: 'C123', name: 'general', is_private: false, is_member: true },
+        ],
+      },
+    } as unknown as JsonResponse);
+
+    render(
+      <NotificationMethod
+        setting={{ ...mockSettingSlackV2, recipients: '' }}
+        index={0}
+        onUpdate={mockOnUpdate}
+        onRemove={mockOnRemove}
+        onInputChange={mockOnInputChange}
+        email_subject={mockEmailSubject}
+        defaultSubject={mockDefaultSubject}
+        setErrorSubject={mockSetErrorSubject}
+      />,
+    );
+
+    fireEvent.click(await screen.findByTestId('recipients-load-options'));
+    expect(await screen.findByText('general')).toBeInTheDocument();
+
+    const slackEndpoint = getSpy.mock.calls
+      .map(([arg]) => (arg as { endpoint: string }).endpoint)
+      .find(endpoint => endpoint.includes('/report/slack_channels/'));
+    expect(slackEndpoint).toBeDefined();
+    expect(rison.decode(slackEndpoint!.split('?q=')[1])).toMatchObject({
+      members_only: true,
     });
   });
 
@@ -875,6 +915,46 @@ describe('NotificationMethod', () => {
       expect(slackEndpoint).toBeDefined();
       expect(rison.decode(slackEndpoint!.split('?q=')[1])).toMatchObject({
         exact_match: true,
+        search_string: 'C123',
+      });
+    });
+  });
+
+  test('resolves saved SlackV2 channel ids member-only when the flag is on', async () => {
+    window.featureFlags = {
+      [FeatureFlag.AlertReportSlackV2]: true,
+      [FeatureFlag.AlertReportSlackMemberChannelsOnly]: true,
+    };
+    const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+      json: {
+        count: 1,
+        result: [
+          { id: 'C123', name: 'general', is_private: false, is_member: true },
+        ],
+      },
+    } as unknown as JsonResponse);
+
+    render(
+      <NotificationMethod
+        setting={{ ...mockSettingSlackV2, recipients: 'C123' }}
+        index={0}
+        onUpdate={mockOnUpdate}
+        onRemove={mockOnRemove}
+        onInputChange={mockOnInputChange}
+        email_subject={mockEmailSubject}
+        defaultSubject={mockDefaultSubject}
+        setErrorSubject={mockSetErrorSubject}
+      />,
+    );
+
+    await waitFor(() => {
+      const slackEndpoint = getSpy.mock.calls
+        .map(([arg]) => (arg as { endpoint: string }).endpoint)
+        .find(endpoint => endpoint.includes('/report/slack_channels/'));
+      expect(slackEndpoint).toBeDefined();
+      expect(rison.decode(slackEndpoint!.split('?q=')[1])).toMatchObject({
+        exact_match: true,
+        members_only: true,
         search_string: 'C123',
       });
     });
