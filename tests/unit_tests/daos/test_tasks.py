@@ -1048,6 +1048,36 @@ def test_find_unclaimed_does_not_fail_a_task_early_at_dst_spring_forward(
         time.tzset()
 
 
+def test_find_unclaimed_does_not_fail_a_task_early_at_dst_fall_back(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task queued at 01:10 EST is not past a 1h timeout at 01:20 EST."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # 01:20 EST is 06:20 UTC. One hour earlier the local clock also read
+            # 01:20, in EDT, which is later than the task's 01:10.
+            clock = mocker.patch("superset.daos.tasks.datetime")
+            clock.now.return_value = datetime(2026, 11, 1, 1, 20)
+            mocker.patch.object(
+                TaskDAO, "_db_utcnow", return_value=datetime(2026, 11, 1, 6, 20)
+            )
+            queued = create_task(session_with_task, task_key="queued")
+            queued.created_on = datetime(2026, 11, 1, 1, 10)
+            session_with_task.flush()
+
+            assert TaskDAO.find_unclaimed(3600) == []
+    finally:
+        time.tzset()
+
+
 def test_conditional_status_update_require_unclaimed_skips_claimed_task(
     session_with_task: Session,
 ) -> None:
