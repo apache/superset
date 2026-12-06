@@ -91,7 +91,7 @@ class Api(BaseSupersetView):
         payload_json = result["queries"]
         # These are the same query-context payloads ``/api/v1/chart/data``
         # returns, including the generated SQL under ``query``, so apply the same
-        # guest redaction before responding.
+        # "can view query on Dashboard" and guest redaction before responding.
         redact_sensitive_query_fields(payload_json)
         return self.json_response(payload_json)
 

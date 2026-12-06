@@ -721,10 +721,9 @@ class ChartDataRestApi(ChartRestApi):
                 ):
                     query["timing"] = query_result.timing.as_public_dict()
 
-            # Guest (embedded) responses drop the generated SQL unless the guest
-            # role has "can view query on Dashboard", and always drop stacktraces
-            # and raw driver errors; a no-op for other principals. See
-            # ``redact_sensitive_query_fields``.
+            # Drop the generated SQL unless the principal has "can view query
+            # on Dashboard"; guest (embedded) responses also drop stacktraces
+            # and raw driver errors. See ``redact_sensitive_query_fields``.
             redact_sensitive_query_fields(queries)
 
             payload: dict[str, Any] = {"result": queries}

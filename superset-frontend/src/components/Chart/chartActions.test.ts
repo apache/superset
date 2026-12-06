@@ -40,6 +40,7 @@ import { handleChartDataResponse } from 'src/components/Chart/chartAction';
 import * as dataMaskActions from 'src/dataMask/actions';
 
 import configureMockStore from 'redux-mock-store';
+import { waitFor } from 'spec/helpers/testing-library';
 import thunk from 'redux-thunk';
 import { initialState } from 'src/SqlLab/fixtures';
 
@@ -954,4 +955,44 @@ test('exploreJSON aborts a query already running for a chart that turns out to h
   // rather than overwriting the access error.
   expect(pending.signal.aborted).toBe(true);
   expect(dispatchMock.mock.calls[0][0].type).toBe(actions.CHART_UPDATE_FAILED);
+});
+
+test('redirectSQLLab shows a toast instead of opening SQL Lab when the response has no query', async () => {
+  await runChartActionTest(
+    async () => {
+      // Roles without "can view query on Dashboard" get the result without
+      // the generated SQL.
+      const postSpy = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+        json: { result: [{ language: 'sql' }] },
+      } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
+      const addDangerToastSpy = jest.spyOn(toastActions, 'addDangerToast');
+      const history = { push: jest.fn() };
+
+      try {
+        actions.redirectSQLLab(
+          { viz_type: 'my_viz', datasource: '1__table' } as QueryFormData,
+          history as unknown as Parameters<typeof actions.redirectSQLLab>[1],
+        )(
+          dispatch as unknown as actions.ChartThunkDispatch,
+          mockGetState as unknown as () => actions.RootState,
+          undefined,
+        );
+
+        await waitFor(() =>
+          expect(
+            addDangerToastSpy.mock.calls.length +
+              history.push.mock.calls.length,
+          ).toBeGreaterThan(0),
+        );
+
+        expect(postSpy).toHaveBeenCalled();
+        expect(addDangerToastSpy).toHaveBeenCalledWith('No SQL query found');
+        expect(history.push).not.toHaveBeenCalled();
+      } finally {
+        addDangerToastSpy.mockRestore();
+        postSpy.mockRestore();
+      }
+    },
+    { v1: true },
+  );
 });

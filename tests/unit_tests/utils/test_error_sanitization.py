@@ -124,13 +124,58 @@ def test_redact_query_fields_sanitizes_error_for_guest(
     assert results[0]["error"] == str(GENERIC_ERROR_MESSAGE)
 
 
-def test_redact_query_fields_is_noop_for_regular_users(
+def test_redact_query_fields_is_noop_for_regular_users_who_may_view_query(
     app: SupersetApp, not_guest: None
 ) -> None:
     original = {"query": "SELECT 1", "stacktrace": "Traceback", "error": DB_ERROR}
     results = [dict(original)]
-    redact_sensitive_query_fields(results)
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=True,
+    ) as can_access:
+        redact_sensitive_query_fields(results)
     assert results[0] == original
+    can_access.assert_called_once_with("can_view_query", "Dashboard")
+
+
+def test_redact_query_fields_strips_sql_for_regular_user_without_permission(
+    app: SupersetApp, not_guest: None
+) -> None:
+    """A logged-in or Public role without "can view query on Dashboard" gets the
+    chart data without the generated SQL; stacktrace and error are left as-is
+    since those are only redacted for embedded guests."""
+    results = [
+        {
+            "query": "SELECT 1",
+            "stacktrace": "Traceback",
+            "error": DB_ERROR,
+            "data": [{"a": 1}],
+        }
+    ]
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=False,
+    ) as can_access:
+        redact_sensitive_query_fields(results)
+    assert "query" not in results[0]
+    assert results[0]["stacktrace"] == "Traceback"
+    assert results[0]["error"] == DB_ERROR
+    assert results[0]["data"] == [{"a": 1}]
+    can_access.assert_called_once_with("can_view_query", "Dashboard")
+
+
+def test_redact_query_fields_empties_query_result_type_without_permission(
+    app: SupersetApp, not_guest: None
+) -> None:
+    """``result_type=query`` returns only the SQL and its language; without the
+    permission the SQL is removed and only the language remains."""
+    results = [{"query": "SELECT 1", "language": "sql"}]
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=False,
+    ):
+        redact_sensitive_query_fields(results)
+    assert results == [{"language": "sql"}]
 
 
 def test_redact_query_fields_on_samples_payload_keeps_rendering_fields(

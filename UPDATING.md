@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Chart-data responses (`/api/v1/chart/data`, `/datasource/samples` and the
+  legacy `/api/v1/query/`) include the generated SQL under `query` only when
+  the requesting role has the `can view query on Dashboard` permission. This
+  was previously enforced for embedded guest tokens only; it now applies to
+  every role, including Public. Admin, Alpha and Gamma hold the permission
+  by default, as does a Public role copied from Gamma through
+  `PUBLIC_ROLE_LIKE`, so they see no change. Custom roles, and Public roles
+  assembled by hand, that lack the permission receive chart data without the
+  SQL, and "View query" / "Run in SQL Lab" in Explore come back empty for
+  them. To keep the previous behavior for such a role, grant it
+  `can view query on Dashboard`.
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
