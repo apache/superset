@@ -258,9 +258,12 @@ type LockedControl = {
   config: {
     disableStash?: boolean;
     visibility?: (props: ControlPanelsContainerProps) => boolean;
+    validationDependencies?: string[];
     mapStateToProps?: (state: unknown) => {
       disabled?: boolean;
       disabledReason?: string;
+      required?: boolean;
+      validators?: Array<(value: unknown) => string | false>;
     };
   };
 };
@@ -285,6 +288,28 @@ test('formula controls are hidden without a second dataset', () => {
   expect(formulaCtrl.config.visibility?.(props)).toBe(false);
 });
 
+test('Formula section is hidden when Use a different dataset is off', () => {
+  const formulaSection = config.controlPanelSections.find(
+    section =>
+      section &&
+      typeof section === 'object' &&
+      'label' in section &&
+      section.label === 'Formula',
+  ) as {
+    visibility?: (props: ControlPanelsContainerProps) => boolean;
+  };
+  expect(formulaSection?.visibility).toBeDefined();
+  expect(
+    formulaSection.visibility?.({
+      controls: { use_secondary_dataset: { value: false } },
+      form_data: {},
+    } as unknown as ControlPanelsContainerProps),
+  ).toBe(false);
+  expect(
+    formulaSection.visibility?.(formulaState({})),
+  ).toBe(true);
+});
+
 test('formula text shows only when the formula is on with a second dataset', () => {
   const formulaCtrl = getControl('formula') as unknown as LockedControl;
   expect(
@@ -293,6 +318,26 @@ test('formula text shows only when the formula is on with a second dataset', () 
   expect(
     formulaCtrl.config.visibility?.(formulaState({ formula_enabled: false })),
   ).toBe(false);
+});
+
+test('formula text is required and non-empty when the formula is on', () => {
+  const formulaCtrl = getControl('formula') as unknown as LockedControl;
+  expect(formulaCtrl.config.validationDependencies).toEqual([
+    'formula_enabled',
+  ]);
+  const whenOn = formulaCtrl.config.mapStateToProps?.(
+    formulaState({ formula_enabled: true }),
+  );
+  expect(whenOn?.required).toBe(true);
+  expect(whenOn?.validators).toHaveLength(1);
+  expect(whenOn?.validators?.[0]('')).toBeTruthy();
+  expect(whenOn?.validators?.[0]('A - B')).toBe(false);
+
+  const whenOff = formulaCtrl.config.mapStateToProps?.(
+    formulaState({ formula_enabled: false }),
+  );
+  expect(whenOff?.required).toBe(false);
+  expect(whenOff?.validators).toEqual([]);
 });
 
 test('formula switch is blocked while Query A is stacked', () => {

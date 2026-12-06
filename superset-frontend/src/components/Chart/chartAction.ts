@@ -847,6 +847,11 @@ export function exploreJSON(
         getState().charts?.[key]?.queryController?.abort();
       }
       const message = t("You don't have access to this chart.");
+      // Clear triggerQuery before the failure status: Chart re-runs while
+      // triggerQuery stays true, and TRIGGER_QUERY(false) also sets loading.
+      if (key != null) {
+        dispatch(triggerQuery(false, key));
+      }
       dispatch(
         chartUpdateFailed(
           [
@@ -942,6 +947,16 @@ export function exploreJSON(
             ? error.errors
             : [t('Could not check the Query B dataset.')];
         const message = messages.join(' ');
+        // Must clear triggerQuery on this early return. The success path does
+        // it in Promise.all further down; skipping that left triggerQuery
+        // true, so Chart's effect re-fired exploreJSON on every formData
+        // identity change — a tight Redux loop that froze Explore (empty
+        // formula, stacking conflict, and other planner checks).
+        // Dispatch before chartUpdateFailed: TRIGGER_QUERY(false) also sets
+        // chartStatus to loading, and the failure action must win.
+        if (key != null) {
+          dispatch(triggerQuery(false, key));
+        }
         dispatch(
           chartUpdateFailed(
             [

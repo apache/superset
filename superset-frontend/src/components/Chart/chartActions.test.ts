@@ -1029,9 +1029,16 @@ test('exploreJSON reports an incompatible Query B dataset as a chart error witho
 
     expect(result).toEqual([]);
     expect(buildPayloadSpy).not.toHaveBeenCalled();
-    const failure = dispatchMock.mock.calls
-      .map(([action]) => action)
-      .find(action => action.type === actions.CHART_UPDATE_FAILED);
+    const dispatched = dispatchMock.mock.calls.map(([action]) => action);
+    const clearTrigger = dispatched.find(
+      action =>
+        action.type === actions.TRIGGER_QUERY && action.value === false,
+    );
+    expect(clearTrigger).toBeDefined();
+    expect(clearTrigger.key).toBe(11);
+    const failure = dispatched.find(
+      action => action.type === actions.CHART_UPDATE_FAILED,
+    );
     expect(failure).toBeDefined();
     expect(failure.key).toBe(11);
     expect(failure.queriesResponse[0].error).toBe(
@@ -1040,6 +1047,10 @@ test('exploreJSON reports an incompatible Query B dataset as a chart error witho
     expect(failure.queriesResponse[0].errors[0].error_type).toBe(
       'GENERIC_COMMAND_ERROR',
     );
+    // Failure must win over TRIGGER_QUERY(false), which also sets loading.
+    expect(
+      dispatched.indexOf(clearTrigger) < dispatched.indexOf(failure),
+    ).toBe(true);
   } finally {
     buildPayloadSpy.mockRestore();
   }
@@ -1056,15 +1067,52 @@ test('exploreJSON reports a Query B dataset that cannot be loaded as a chart err
     await runMultiDatasetExploreJSON(dispatchMock);
 
     expect(buildPayloadSpy).not.toHaveBeenCalled();
-    const failure = dispatchMock.mock.calls
-      .map(([action]) => action)
-      .find(action => action.type === actions.CHART_UPDATE_FAILED);
+    const dispatched = dispatchMock.mock.calls.map(([action]) => action);
+    expect(
+      dispatched.some(
+        action =>
+          action.type === actions.TRIGGER_QUERY && action.value === false,
+      ),
+    ).toBe(true);
+    const failure = dispatched.find(
+      action => action.type === actions.CHART_UPDATE_FAILED,
+    );
     expect(failure.queriesResponse[0].error).toBe(
       'Could not check the Query B dataset.',
     );
   } finally {
     buildPayloadSpy.mockRestore();
   }
+});
+
+test('exploreJSON clears triggerQuery when the formula is empty so Chart does not re-fire', async () => {
+  // Empty formula is the browser case that froze Explore: validation failed
+  // on the early return without clearing triggerQuery, and Chart's effect
+  // kept calling exploreJSON in a tight loop.
+  mockedPrepareMultiDatasetRequests.mockRejectedValueOnce(
+    new MultiDatasetValidationError([
+      'Formula is invalid: Unexpected end of formula',
+    ]),
+  );
+  const dispatchMock = jest.fn();
+
+  await runMultiDatasetExploreJSON(dispatchMock, {
+    ...multiDatasetFormData,
+    formula_enabled: true,
+    formula: '',
+  });
+
+  const dispatched = dispatchMock.mock.calls.map(([action]) => action);
+  expect(
+    dispatched.some(
+      action =>
+        action.type === actions.TRIGGER_QUERY && action.value === false,
+    ),
+  ).toBe(true);
+  const failure = dispatched.find(
+    action => action.type === actions.CHART_UPDATE_FAILED,
+  );
+  expect(failure.queriesResponse[0].error).toMatch(/Formula is invalid/);
 });
 
 test('exploreJSON requests both datasets and combines their responses in A-B order', async () => {

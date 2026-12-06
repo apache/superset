@@ -178,6 +178,12 @@ test('an unparsable formula is reported', () => {
   expect(errors[0]).toMatch(/^Formula is invalid/);
 });
 
+test('an empty formula is reported as invalid', () => {
+  const errors = validationErrors(formulaOn({ formula: '' }));
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatch(/^Formula is invalid/);
+});
+
 test('more than one metric on either side is reported', () => {
   expect(validationErrors(formulaOn({ metrics: ['a', 'b'] }))).toEqual([
     'A formula needs exactly one metric in Query A and Query B.',

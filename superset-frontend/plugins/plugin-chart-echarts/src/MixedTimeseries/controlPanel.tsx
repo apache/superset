@@ -22,6 +22,7 @@ import {
   ensureIsArray,
   QueryFormData,
   SupersetClient,
+  validateNonEmpty,
 } from '@superset-ui/core';
 import { AsyncSelect, Loading } from '@superset-ui/core/components';
 import { cloneDeep } from 'lodash-es';
@@ -479,6 +480,17 @@ function createFormulaRows(): ControlSetRow[] {
             'Use A and B for the metric of Query A and Query B. Allowed: numbers, + - * /, parentheses.',
           ),
           placeholder: 'A - B',
+          // Re-run validators when the switch flips so an empty field blocks
+          // Update chart as soon as the formula is turned on.
+          validationDependencies: [FORMULA_ENABLED],
+          shouldMapStateToProps: () => true,
+          mapStateToProps: (state: ControlPanelState) => {
+            const active = isFormulaActive(state);
+            return {
+              required: active,
+              validators: active ? [validateNonEmpty] : [],
+            };
+          },
           visibility: (props: ControlPanelsContainerProps) =>
             isFormulaActive(props),
         },
@@ -1005,6 +1017,10 @@ const config: ControlPanelConfig = {
     {
       label: t('Formula'),
       expanded: true,
+      // Entire section is multi-dataset only; hide it on the legacy path so
+      // an empty "Formula" accordion does not remain after Dataset B is off.
+      visibility: (props: ControlPanelsContainerProps) =>
+        isSecondaryDatasetEnabled(props),
       controlSetRows: createFormulaRows(),
     },
     sections.annotationsAndLayersControls,
