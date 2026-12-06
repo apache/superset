@@ -132,6 +132,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   tooltipTruncation: TIMESERIES_DEFAULTS.tooltipTruncation,
   xAxisBounds: TIMESERIES_DEFAULTS.xAxisBounds,
   xAxisForceCategorical: TIMESERIES_DEFAULTS.xAxisForceCategorical,
+  xAxisContinuousNumeric: TIMESERIES_DEFAULTS.xAxisContinuousNumeric,
   xAxisTimeFormat: TIMESERIES_DEFAULTS.xAxisTimeFormat,
   area: TIMESERIES_DEFAULTS.area,
   areaB: TIMESERIES_DEFAULTS.area,

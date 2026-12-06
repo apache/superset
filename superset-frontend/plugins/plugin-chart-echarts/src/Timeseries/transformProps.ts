@@ -460,6 +460,7 @@ export default function transformProps(
     xAxis: xAxisOrig,
     xAxisBounds,
     xAxisForceCategorical,
+    xAxisContinuousNumeric,
     xAxisLabelRotation,
     xAxisLabelInterval,
     xAxisSort,
@@ -828,11 +829,13 @@ export default function transformProps(
     !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
       ? GenericDataType.Temporal
       : rawXAxisDataType;
+  // Bar series put a numeric x-axis on categories by default; the
+  // `xAxisContinuousNumeric` opt-out keeps the continuous Value axis.
   const xAxisType = getAxisType(
     stack,
     xAxisForceCategorical,
     xAxisDataType,
-    seriesType,
+    xAxisContinuousNumeric ? undefined : seriesType,
   );
 
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(

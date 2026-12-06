@@ -1230,6 +1230,117 @@ test('tooltip resolves per-metric formats for secondary-query series', () => {
   expect(html).toContain('2.5');
 });
 
+test('xAxisForceCategorical runtime fallback enables Category axis for unstacked numeric bars when omitted from payload', () => {
+  const ts1 = 1745784000000;
+  const ts2 = 1745870400000;
+  const epochRows = [
+    { __timestamp: ts1, metric: 10 },
+    { __timestamp: ts2, metric: 20 },
+  ];
+  const epochQueryData = createTestQueryData(epochRows, {
+    colnames: ['__timestamp', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { __timestamp: ['__timestamp'], metric: ['metric'] },
+  });
+
+  const defaultFormDataOmittingFlag = { ...DEFAULT_FORM_DATA } as any;
+  delete defaultFormDataOmittingFlag.xAxisForceCategorical;
+
+  // For unstacked numeric bars, Value axis would be selected if
+  // `xAxisForceCategorical` defaults to false. This test simulates a
+  // legacy/external payload that omits the control entirely.
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultFormData: defaultFormDataOmittingFlag,
+    defaultVizType: 'mixed_timeseries',
+    defaultQueriesData: [epochQueryData, epochQueryData],
+    formData: {
+      ...formData,
+      x_axis: '__timestamp',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+      stack: false,
+      stackB: false,
+    },
+    queriesData: [epochQueryData, epochQueryData],
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+  const xAxis = echartOptions.xAxis as { type: string };
+  expect(xAxis.type).toBe(AxisType.Category);
+});
+
+const numericBarAxisType = (
+  formDataOverrides: Partial<EchartsMixedTimeseriesFormData>,
+) => {
+  const rows = [
+    { year: 2001, metric: 10 },
+    { year: 2003, metric: 20 },
+  ];
+  const queryData = createTestQueryData(rows, {
+    colnames: ['year', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { year: ['year'], metric: ['metric'] },
+  });
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryData, queryData],
+    formData: {
+      ...formData,
+      x_axis: 'year',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+      stack: false,
+      stackB: false,
+      ...formDataOverrides,
+    },
+    queriesData: [queryData, queryData],
+  });
+  return (transformProps(chartProps).echartOptions.xAxis as { type: string })
+    .type;
+};
+
+test('mixed chart created as Line/Line follows a switch of Query B to Bar', () => {
+  // Explore serializes the stored `false` a Line/Line chart starts with, so
+  // the category default has to come from the current series types, not
+  // from whether the flag is present.
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Bar,
+      xAxisForceCategorical: false,
+    }),
+  ).toBe(AxisType.Category);
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      xAxisForceCategorical: false,
+    }),
+  ).toBe(AxisType.Value);
+});
+
+test('explicit numeric x-axis opt-out renders mixed bars on a Value axis', () => {
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      xAxisForceCategorical: false,
+      xAxisContinuousNumeric: true,
+    }),
+  ).toBe(AxisType.Value);
+});
+
 test('temporal x coltype wires the time formatter and Time axis', () => {
   // Regression guard: the happy path for mixed-timeseries charts. Ensures
   // Temporal coltype still routes through the TimeFormatter so the time axis
