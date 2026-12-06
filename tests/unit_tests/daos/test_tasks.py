@@ -619,6 +619,45 @@ def test_conditional_status_update_terminal_state_updates_dedup_key(
     )
 
 
+def test_conditional_status_update_set_heartbeat_stamps_only_on_success(
+    session_with_task: Session,
+) -> None:
+    """set_heartbeat stamps last_heartbeat in the claiming update, and a claim
+    that loses (status no longer PENDING) leaves the heartbeat untouched."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="heartbeat-claim-task",
+        status=TaskStatus.PENDING,
+    )
+    assert task.last_heartbeat is None
+
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+        set_heartbeat=True,
+    )
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.IN_PROGRESS.value
+    first_heartbeat = task.last_heartbeat
+    assert first_heartbeat is not None
+
+    # A second claim (a redelivered job) fails and must not write the heartbeat.
+    assert not TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+        set_heartbeat=True,
+    )
+    session_with_task.refresh(task)
+    assert task.last_heartbeat == first_heartbeat
+
+
 def test_add_dependencies_bulk_inserts_edges(session_with_task: Session) -> None:
     """add_dependencies bulk-inserts edges; Task.depends_on resolves them."""
     from superset.daos.tasks import TaskDAO
