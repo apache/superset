@@ -15,8 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from sqlalchemy import Date
+from sqlalchemy import cast, Date, TIMESTAMP
 from sqlalchemy.sql.elements import ColumnClause
+from sqlalchemy.types import NullType
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, TimestampExpression
@@ -45,6 +46,11 @@ class SpannerEngineSpec(BaseEngineSpec):
         time_grain: str | None,
     ) -> TimestampExpression:
         """Truncate DATE values without converting them to timestamps."""
+        if time_grain and isinstance(col.type, NullType):
+            # SQL Lab results have no column type, so a DATE can't be told apart
+            # from a TIMESTAMP. TIMESTAMP_TRUNC rejects DATE, but a cast to
+            # TIMESTAMP works for both.
+            col = cast(col, TIMESTAMP)
         expression = super().get_timestamp_expr(col, pdf, time_grain)
         if (
             isinstance(col.type, Date)
