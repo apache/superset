@@ -73,10 +73,6 @@ babel==2.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-babel
-backoff==2.2.1
-    # via
-    #   -c requirements/base-constraint.txt
-    #   apache-superset
 backports-tarfile==1.2.0
     # via jaraco-context
 backports-zstd==1.6.0
@@ -828,7 +824,7 @@ pyarrow==26.0.1
     #   apache-superset-core
     #   db-dtypes
     #   pandas-gbq
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via
     #   -c requirements/base-constraint.txt
     #   pyasn1-modules
@@ -948,6 +944,10 @@ pytest-mock==3.10.0
     #   apache-superset-extensions-cli
 pytest-xdist==3.8.0
     # via apache-superset
+python-backoff==3.1.0
+    # via
+    #   -c requirements/base-constraint.txt
+    #   apache-superset
 python-calamine==0.8.2
     # via
     #   -c requirements/base-constraint.txt
@@ -1328,7 +1328,7 @@ xlrd==2.0.2
     # via
     #   -c requirements/base-constraint.txt
     #   pandas
-xlsxwriter==3.3.1
+xlsxwriter==3.3.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
