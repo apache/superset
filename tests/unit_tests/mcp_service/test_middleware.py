@@ -26,8 +26,10 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.client import Client
 from fastmcp.exceptions import ToolError, ValidationError as FastMCPValidationError
+from flask import Flask
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from superset.commands.exceptions import (
     CommandInvalidError,
@@ -2579,8 +2581,7 @@ class TestRBACToolVisibilityMiddleware:
         return tool
 
     @pytest.mark.asyncio
-    async def test_fails_open_on_exception(self) -> None:
-        """Returns all tools when unexpected setup exception occurs (fail open)."""
+    async def test_hides_tools_when_app_context_setup_fails(self) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2591,32 +2592,69 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_metadata_thread_setup_raises(self) -> None:
-        """Returns all tools when run_in_metadata_thread's own setup fails.
-
-        Unlike test_fails_open_on_exception, this failure happens before
-        _visible_tools ever runs -- e.g. the metadata pool is exhausted while
-        run_in_metadata_thread reloads the caller's ORM user -- so
-        _visible_tools's own try/except never gets a chance to fail open.
-        """
+    @pytest.mark.parametrize(
+        ("error", "attempts"),
+        [
+            (RuntimeError("metadata pool exhausted"), 1),
+            (OperationalError(None, None, OSError("connection lost")), 2),
+        ],
+    )
+    async def test_hides_tools_when_metadata_thread_setup_fails(
+        self, error: Exception, attempts: int
+    ) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
 
         with patch(
             "superset.mcp_service.middleware.run_in_metadata_thread",
-            side_effect=RuntimeError("metadata pool exhausted"),
-        ):
+            side_effect=error,
+        ) as run:
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
+        assert run.await_count == attempts
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_user_is_none(self, app) -> None:
-        """Returns all tools when get_user_from_request returns None."""
+    async def test_retries_metadata_error_in_a_fresh_session(self, app: Flask) -> None:
+        from superset import db
+        from superset.mcp_service.app import mcp
+
+        public = await mcp.get_tool("generate_bug_report")
+        protected = await mcp.get_tool("health_check")
+        assert public is not None
+        assert protected is not None
+        sessions: list[Session] = []
+
+        def resolve_user() -> None:
+            sessions.append(db.session())
+            if len(sessions) == 1:
+                raise OperationalError(None, None, OSError("connection lost"))
+            raise MCPNoAuthSourceError("No credentials")
+
+        call_next = AsyncMock(return_value=[public, protected])
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app", return_value=app
+            ),
+            patch(
+                "superset.mcp_service.middleware.get_user_from_request", resolve_user
+            ),
+        ):
+            result = await RBACToolVisibilityMiddleware().on_list_tools(
+                MagicMock(), call_next
+            )
+
+        assert result == [public]
+        assert len(sessions) == 2
+        assert sessions[0] is not sessions[1]
+        call_next.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_hides_tools_when_user_is_none(self, app) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2632,7 +2670,7 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
     async def test_filters_tools_by_rbac(self, app) -> None:
@@ -2667,6 +2705,25 @@ class TestRBACToolVisibilityMiddleware:
         assert write_tool not in result
 
     @pytest.mark.asyncio
+    async def test_discards_partial_list_when_permission_check_fails(self, app) -> None:
+        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app", return_value=app
+            ),
+            patch("superset.mcp_service.middleware.get_user_from_request"),
+            patch(
+                "superset.mcp_service.middleware.is_tool_visible_to_current_user",
+                side_effect=[True, RuntimeError("permission lookup failed")],
+            ),
+        ):
+            result = await RBACToolVisibilityMiddleware().on_list_tools(
+                MagicMock(), AsyncMock(return_value=tools)
+            )
+
+        assert result == []
+
+    @pytest.mark.asyncio
     async def test_fails_closed_on_permission_error(self, app) -> None:
         """Returns empty list when credentials are invalid (PermissionError)."""
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
@@ -2680,11 +2737,12 @@ class TestRBACToolVisibilityMiddleware:
             patch(
                 "superset.mcp_service.middleware.get_user_from_request",
                 side_effect=PermissionError("Invalid API key"),
-            ),
+            ) as resolve_user,
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
         assert result == []
+        resolve_user.assert_called_once_with()
 
     @pytest.mark.asyncio
     async def test_fails_closed_on_bad_credentials_value_error(self, app) -> None:
@@ -2700,16 +2758,22 @@ class TestRBACToolVisibilityMiddleware:
             patch(
                 "superset.mcp_service.middleware.get_user_from_request",
                 side_effect=ValueError("User 'ghost' not found in database"),
-            ),
+            ) as resolve_user,
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
         assert result == []
+        resolve_user.assert_called_once_with()
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_no_auth_configured(self, app) -> None:
-        """Returns all tools when no auth source is configured at all."""
-        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+    async def test_lists_only_public_tools_without_credentials(self, app) -> None:
+        from superset.mcp_service.app import mcp
+
+        public = await mcp.get_tool("generate_bug_report")
+        protected = await mcp.get_tool("health_check")
+        assert public is not None
+        assert protected is not None
+        tools = [public, protected]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
 
@@ -2726,7 +2790,7 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == [public]
 
 
 class TestGlobalErrorHandlerStatsMetrics:
