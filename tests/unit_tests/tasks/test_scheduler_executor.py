@@ -194,7 +194,9 @@ def test_persist_celery_task_id_is_noop_without_an_id() -> None:
     db.session.commit.assert_not_called()
 
 
-def _run_execute_task(*, claim_succeeds: bool):
+def _run_execute_task(
+    *, claim_succeeds: bool, status_after_claim: str = TaskStatus.IN_PROGRESS.value
+):
     """Drive execute_task for a PENDING-or-claimed task whose prerequisites are met.
 
     Returns ``(result, events, transition_mock)`` where ``events`` records, in
@@ -204,7 +206,7 @@ def _run_execute_task(*, claim_succeeds: bool):
 
     native = uuid4()
     task = MagicMock(id=1, uuid=native, status=TaskStatus.IN_PROGRESS.value)
-    refreshed = SimpleNamespace(uuid=native, status=TaskStatus.IN_PROGRESS.value)
+    refreshed = SimpleNamespace(uuid=native, status=status_after_claim)
     events: list[str] = []
 
     transition = MagicMock()
@@ -264,6 +266,18 @@ def test_execute_task_claims_with_heartbeat_before_recording_celery_id() -> None
     assert transition.call_args.kwargs["expected_status"] == TaskStatus.PENDING
     assert transition.call_args.kwargs["set_heartbeat"] is True
     assert result["status"] == TaskStatus.SUCCESS.value
+
+
+def test_execute_task_skips_body_when_finalized_before_heartbeat_starts() -> None:
+    """If the task was finalized (e.g. reaped as orphaned) between the claim and
+    the start of the heartbeat thread, the task body is not run."""
+    result, events, _ = _run_execute_task(
+        claim_succeeds=True, status_after_claim=TaskStatus.FAILURE.value
+    )
+
+    assert events == ["claim", "celery_id", "heartbeat"]
+    # The patched body would have returned SUCCESS.
+    assert result["status"] == TaskStatus.FAILURE.value
 
 
 class _ServerSupersetException(SupersetException):

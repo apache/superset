@@ -513,6 +513,19 @@ def execute_task(
     _persist_celery_task_id(task, self.request.id)
     app = current_app._get_current_object()  # noqa: SLF001
     with task_heartbeat(task.id, app) as heartbeat:
+        # The heartbeat thread only starts now. If recording the Celery id stalled
+        # past the orphan window, the reaper may already have finalized the task.
+        current = TaskDAO.find_one_or_none(uuid=native_uuid, skip_base_filter=True)
+        if current is None or current.status in TERMINAL_STATES:
+            logger.warning(
+                "Task %s (uuid=%s) was finalized after it was claimed; not running",
+                task_type,
+                task_uuid,
+            )
+            return {
+                "status": current.status if current else "unknown",
+                "task_uuid": task_uuid,
+            }
         return _execute_task_body(
             task, native_uuid, task_type, args, kwargs, heartbeat, claimed=True
         )
