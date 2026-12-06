@@ -1581,7 +1581,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             raise SupersetParseError(
                 str(table_name),
                 self._database.db_engine_spec.engine,
-                message=_(
+                message=(
                     "Unable to determine the table referenced by a partition "
                     "macro; use a single constant table reference"
                 ),
