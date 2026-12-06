@@ -52,10 +52,14 @@ test('renders a Header when passed in', async () => {
 });
 
 test('renders a LeftPanel when passed in', async () => {
-  render(<DatasetLayout leftPanel={<LeftPanel setDataset={() => null} />} />, {
-    useRedux: true,
-    useRouter: true,
-  });
+  render(
+    <DatasetLayout
+      leftPanel={
+        <LeftPanel setDataset={() => null} onPreviewTable={jest.fn()} />
+      }
+    />,
+    { useRedux: true, useRouter: true },
+  );
 
   expect(
     await screen.findByText(/Select database or type to search databases/i),
@@ -93,7 +97,9 @@ test('renders a Footer when passed in', () => {
 test('layout has proper flex constraints to prevent viewport overflow', () => {
   const { container } = render(
     <DatasetLayout
-      leftPanel={<LeftPanel setDataset={() => null} />}
+      leftPanel={
+        <LeftPanel setDataset={() => null} onPreviewTable={jest.fn()} />
+      }
       datasetPanel={<DatasetPanel />}
       footer={<Footer url="" />}
     />,
@@ -131,7 +137,9 @@ test('layout maintains viewport constraints with large content', () => {
   const { container } = render(
     <DatasetLayout
       header={<Header setDataset={() => null} />}
-      leftPanel={<LeftPanel setDataset={() => null} />}
+      leftPanel={
+        <LeftPanel setDataset={() => null} onPreviewTable={jest.fn()} />
+      }
       datasetPanel={
         <DatasetPanelComponent
           tableName="large_table"

@@ -258,10 +258,10 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         except ThemeForbiddenError:
             return self.response_403()
         except SystemThemeInUseError as ex:
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
         except ThemeDeleteFailedError as ex:
             logger.exception("Theme delete failed for ID: %s", pk)
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
 
     @expose("/", methods=("DELETE",))
     @protect()
@@ -323,10 +323,10 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         except ThemeForbiddenError:
             return self.response_403()
         except SystemThemeInUseError as ex:
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
         except ThemeDeleteFailedError as ex:
             logger.exception("Theme delete failed for IDs: %s", item_ids)
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
 
     @expose("/<int:pk>", methods=("PUT",))
     @protect()
@@ -412,9 +412,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response_403()
         except ThemeInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
-        except Exception as ex:
+        except Exception:
             logger.exception("Unexpected error in PUT /theme/%s", pk)
-            return self.response_422(message=str(ex))
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/", methods=("POST",))
     @protect()
@@ -472,9 +474,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response(201, id=new_theme.id, result=item)
         except ThemeInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
-        except Exception as ex:
+        except Exception:
             logger.exception("Unexpected error in POST /theme")
-            return self.response_422(message=str(ex))
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/export/", methods=("GET",))
     @protect()
@@ -660,8 +664,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response(200, id=theme.id, result="success")
         except ThemeNotFoundError:
             return self.response_404()
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error setting system default theme %s", pk)
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/<int:pk>/set_system_dark", methods=("PUT",))
     @protect()
@@ -727,8 +734,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response(200, id=theme.id, result="success")
         except ThemeNotFoundError:
             return self.response_404()
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error setting system dark theme %s", pk)
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/unset_system_default", methods=("DELETE",))
     @protect()
@@ -777,8 +787,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         try:
             ClearSystemDefaultThemeCommand().run()
             return self.response(200, result="success")
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error clearing system default theme")
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/unset_system_dark", methods=("DELETE",))
     @protect()
@@ -827,8 +840,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         try:
             ClearSystemDarkThemeCommand().run()
             return self.response(200, result="success")
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error clearing system dark theme")
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/system", methods=("GET",))
     @protect()
