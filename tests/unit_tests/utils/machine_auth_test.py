@@ -29,21 +29,25 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from unittest.mock import MagicMock
+from urllib.parse import urljoin
 
 import pytest
-from flask import current_app, g, session
-from flask_appbuilder.security.sqla.models import User
+from flask import current_app, g, request, session
+from flask_appbuilder.security.sqla.models import Role, User
 from flask_login import current_user
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset import db, security_manager
+from superset.security.guest_token import GuestUser
 from superset.security.session_invalidation import (
     invalidate_sessions_for_user,
     SESSION_LOGIN_AT_KEY,
 )
 from superset.utils.core import override_query_log_context
 from superset.utils.machine_auth import MachineAuthProvider
+from tests.unit_tests.conftest import with_feature_flags
 from tests.unit_tests.fixtures.common import admin_user, after_each  # noqa: F401
 
 # A route that requires an authenticated user and accepts a browser session
@@ -155,3 +159,120 @@ def test_get_auth_cookies_carries_the_query_log_context(
         assert session.get("query_log_context") == (
             {"report_id": report_id} if report_id else None
         )
+
+
+GUEST_RLS_RULES = [{"dataset": None, "clause": "region = 'EMEA'"}]
+GUEST_RESOURCES = [{"type": "dashboard", "id": "7c4b2d8e-0d0a-4c39-9d3b-2b1f5e0f6a11"}]
+
+
+def _guest_user(mocker: MockerFixture) -> GuestUser:
+    """Build a guest user the way the request loader does, from a signed token."""
+    mocker.patch.object(security_manager, "find_role", return_value=Role(name="Public"))
+    mocker.patch.object(security_manager, "_is_guest_token_revoked", return_value=False)
+    token = security_manager.create_guest_access_token(
+        user={"username": "embedded_viewer"},
+        resources=GUEST_RESOURCES,  # type: ignore[arg-type]
+        rls=GUEST_RLS_RULES,  # type: ignore[arg-type]
+    )
+    header_name = current_app.config["GUEST_TOKEN_HEADER_NAME"]
+    with current_app.test_request_context(headers={header_name: token}):
+        guest_user = security_manager.get_guest_user_from_request(request)
+    assert isinstance(guest_user, GuestUser)
+    return guest_user
+
+
+def _browser_request_headers(browser_context: MagicMock, url: str) -> dict[str, str]:
+    """Headers a browser context set up by ``authenticate_browser_context`` sends
+    with a request to ``url``: its cookies plus whatever its routes add."""
+    headers: dict[str, str] = {}
+    cookies = [
+        cookie
+        for call in browser_context.add_cookies.call_args_list
+        for cookie in call.args[0]
+    ]
+    if cookies:
+        headers["Cookie"] = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
+    for call in browser_context.route.call_args_list:
+        matches, handler = call.args
+        if matches(url):
+            route = MagicMock()
+            route.request.headers = dict(headers)
+            handler(route)
+            headers = route.continue_.call_args.kwargs["headers"]
+    return headers
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_browser_context_authenticates_as_the_same_guest(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """The screenshot browser of an embedded download acts as the requesting guest.
+
+    A guest user has no session identity, so a ``login_user`` session cookie
+    leaves the browser anonymous and the dashboard page never renders. The
+    browser has to present the guest's own token, which the app resolves to a
+    guest with the same resources and RLS rules.
+    """
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    dashboard_url = urljoin(app.config["WEBDRIVER_BASEURL"], "superset/dashboard/p/k/")
+    headers = _browser_request_headers(browser_context, dashboard_url)
+    with app.test_request_context("/superset/dashboard/p/k/", headers=headers):
+        g.pop("_login_user", None)
+        user = current_user._get_current_object()
+
+    assert isinstance(user, GuestUser)
+    assert user.guest_token == guest_user.guest_token
+    assert user.rls == GUEST_RLS_RULES
+    assert user.resources == GUEST_RESOURCES
+    browser_context.add_cookies.assert_not_called()
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_token_is_only_sent_to_superset(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """Content the dashboard loads from other hosts never receives the token."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    superset_url = urljoin(app.config["WEBDRIVER_BASEURL"], "api/v1/chart/data")
+    assert header_name in _browser_request_headers(browser_context, superset_url)
+    for other_url in (
+        "https://tiles.example.com/0/0/0.png",
+        "https://0.0.0.0:8080/api/v1/chart/data",  # same host, other scheme
+        "http://0.0.0.0:9090/api/v1/chart/data",  # same host, other port
+    ):
+        assert header_name not in _browser_request_headers(browser_context, other_url)
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_browser_context_keeps_an_expired_token_expired(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """The browser carries the guest's token as issued, expiry included: once it
+    has expired the app rejects it, with no other identity to fall back on."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    dashboard_url = urljoin(app.config["WEBDRIVER_BASEURL"], "superset/dashboard/p/k/")
+    headers = _browser_request_headers(browser_context, dashboard_url)
+    expiry = datetime.fromtimestamp(guest_user.guest_token["exp"], tz=timezone.utc)
+    with freeze_time(expiry + timedelta(seconds=1)):
+        with app.test_request_context("/superset/dashboard/p/k/", headers=headers):
+            g.pop("_login_user", None)
+            user = current_user._get_current_object()
+
+    assert not isinstance(user, GuestUser)
+    assert not user.is_authenticated
