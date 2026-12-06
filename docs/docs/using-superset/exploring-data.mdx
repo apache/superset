@@ -165,6 +165,13 @@ include the refusal message tile; dashboard images cached before this policy are
 allowed and may show the old tile until expiry or regeneration. These restrictions do not apply to ordinary
 datasets.
 
+Partition charts on semantic views support only the **Not Time Series** option.
+The other Time Series options need a timestamp column that semantic views do not
+return, so they return an explanatory message instead of chart data. As on any
+datasource, Partition computes each inner ring by adding up the outer ring, so
+inner-ring values are only meaningful for additive metrics such as sums and
+counts.
+
 For a semantic view, Pivot Table hides **Series limit** because it has no series
 columns to limit. Existing Pivot Table charts with a saved Series limit still
 run without applying that limit. Programmatic semantic-view queries with a
