@@ -263,7 +263,7 @@ Set to `None` to disable the timeout (not recommended).
 
 #### Retry Behavior
 
-Superset automatically retries webhook deliveries on `429 Too Many Requests` and `5xx` server errors using exponential backoff. Retries are bounded to roughly 120 seconds of cumulative wall-clock time (worst case ~180 seconds, because the final request can begin just under the limit and still run its full request timeout), after which the delivery is abandoned.
+Superset automatically retries webhook deliveries on `429 Too Many Requests` and `5xx` server errors using exponential backoff. Retries are bounded to roughly 120 seconds of cumulative wall-clock time (a soft bound: the final request can begin just under the limit and run past it, and since the request timeout limits each wait for the server rather than the whole request, a slow target can hold that request open longer), after which the delivery is abandoned.
 
 ### Kubernetes-specific
 

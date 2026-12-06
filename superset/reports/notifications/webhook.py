@@ -180,8 +180,10 @@ class WebhookNotification(BaseNotification):
         # backoff measures elapsed after each failed attempt and gives up once
         # it reaches max_time; the sleep before the next attempt is capped to
         # the time remaining. An attempt can still begin just under the 120s
-        # mark and run its full ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s), so
-        # total wall-clock can exceed 120s by up to one request timeout.
+        # mark and run past it. ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s) is
+        # requests' connect/read timeout, which limits each wait for the server
+        # rather than the whole request, so 120s is a soft bound: a target that
+        # keeps trickling bytes can hold that last attempt open longer.
         # factor is kept at 10 so legitimately-transient 5xx targets are not
         # abandoned early.
         max_time=120,
