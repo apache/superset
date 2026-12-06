@@ -45,6 +45,8 @@ class MockResizeObserver {
 
   static disconnectMock = jest.fn();
 
+  static callbackMock: ResizeObserverCallback | undefined;
+
   unobserve = jest.fn();
 
   observe = MockResizeObserver.observeMock;
@@ -53,6 +55,7 @@ class MockResizeObserver {
 
   constructor(callback: ResizeObserverCallback) {
     this.callback = callback;
+    MockResizeObserver.callbackMock = callback;
   }
 }
 
@@ -60,6 +63,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   MockResizeObserver.observeMock.mockReset();
   MockResizeObserver.disconnectMock.mockReset();
+  MockResizeObserver.callbackMock = undefined;
   (init as jest.Mock).mockReturnValue(chart);
   global.ResizeObserver = MockResizeObserver as typeof ResizeObserver;
 });
@@ -83,21 +87,51 @@ test('initializes an ECharts time-series chart with the supplied points', () => 
 
   const option = chart.setOption.mock.calls[0][0];
   expect(option.xAxis.type).toBe('time');
+  expect(option.xAxis.name).toBe('Time (UTC)');
+  expect(option.xAxis.nameLocation).toBe('middle');
+  expect(option.xAxis.axisLabel.formatter).toBe('{MM}-{dd} {HH}:{mm}');
   expect(option.yAxis.type).toBe('value');
+  expect(option.yAxis.name).toBe('Value');
+  expect(option.yAxis.nameLocation).toBe('middle');
+  expect(option.grid).toEqual({ left: 72, right: 24, top: 24, bottom: 48 });
   expect(option.tooltip).toEqual({ trigger: 'axis' });
   expect(option.series[0].data).toEqual(points);
   expect(option.series[0].showSymbol).toBe(true);
 });
 
-test('hides symbols when the chart has more than 100 points', () => {
+test('shows symbols at 100 points and hides them above 100 points', () => {
+  const hundredPoints = Array.from({ length: 100 }, (_, index) =>
+    [index * 1000, index] as HistoryPoint,
+  );
   const manyPoints = Array.from({ length: 101 }, (_, index) =>
     [index * 1000, index] as HistoryPoint,
   );
 
-  render(<AlertResultHistoryChart points={manyPoints} />);
+  const { rerender } = render(
+    <AlertResultHistoryChart points={hundredPoints} />,
+  );
 
-  const option = chart.setOption.mock.calls[0][0];
-  expect(option.series[0].showSymbol).toBe(false);
+  expect(chart.setOption.mock.calls[0][0].series[0].showSymbol).toBe(true);
+
+  rerender(<AlertResultHistoryChart points={manyPoints} />);
+
+  expect(chart.setOption.mock.calls[1][0].series[0].showSymbol).toBe(false);
+});
+
+test('uses updated points when the supplied data changes', () => {
+  const { rerender } = render(
+    <AlertResultHistoryChart points={points} />,
+  );
+  const updatedPoints: HistoryPoint[] = [
+    [Date.parse('2026-02-01T00:00:00Z'), 30],
+  ];
+
+  rerender(<AlertResultHistoryChart points={updatedPoints} />);
+
+  expect(chart.dispose).toHaveBeenCalledTimes(1);
+  expect(chart.setOption.mock.calls[1][0].series[0].data).toEqual(
+    updatedPoints,
+  );
 });
 
 test('uses a custom height and resizes with its container', () => {
@@ -111,6 +145,16 @@ test('uses a custom height and resizes with its container', () => {
     height: '240px',
   });
   expect(MockResizeObserver.observeMock).toHaveBeenCalled();
+
+  const chartContainer = container.querySelector(
+    '[data-test="alert-result-history-chart"]',
+  );
+  expect(MockResizeObserver.observeMock).toHaveBeenCalledWith(chartContainer);
+
+  expect(MockResizeObserver.callbackMock).toBeDefined();
+  MockResizeObserver.callbackMock?.([], {} as ResizeObserver);
+
+  expect(chart.resize).toHaveBeenCalledTimes(1);
 });
 
 test('disposes the chart and disconnects resize observation on unmount', () => {

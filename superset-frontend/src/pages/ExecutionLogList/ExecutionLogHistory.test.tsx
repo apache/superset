@@ -19,6 +19,7 @@
 
 import type { ReactNode } from 'react';
 import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import userEvent from '@testing-library/user-event';
 import * as hooks from 'src/views/CRUD/hooks';
 import ExecutionLogHistory from './ExecutionLogHistory';
 import type { AlertObject, LogObject } from 'src/features/alerts/types';
@@ -58,7 +59,29 @@ jest.mock(
 
 jest.mock('@superset-ui/core/components', () => ({
   Loading: () => <div>Loading</div>,
-  Select: () => <div>Number of runs</div>,
+  Select: ({
+    ariaLabel,
+    onChange,
+    options,
+    value,
+  }: {
+    ariaLabel: string;
+    onChange: (value: number) => void;
+    options: Array<{ label: string; value: number }>;
+    value: number;
+  }) => (
+    <select
+      aria-label={ariaLabel}
+      value={value}
+      onChange={event => onChange(Number(event.target.value))}
+    >
+      {options.map(option => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  ),
 }));
 
 const fetchData = jest.fn();
@@ -92,7 +115,13 @@ test('fetches 500 executed runs for the alert and renders the page controls', as
   expect(
     screen.getByRole('link', { name: 'Back to execution log' }),
   ).toHaveAttribute('href', '/alert/42/log/');
-  expect(screen.getByText('Number of runs')).toBeInTheDocument();
+  const runCountSelect = screen.getByRole('combobox', {
+    name: 'Number of runs',
+  });
+  expect(runCountSelect).toHaveValue('500');
+  expect(
+    screen.getAllByRole('option').map(option => option.getAttribute('value')),
+  ).toEqual(['100', '300', '500']);
 
   await waitFor(() => {
     expect(fetchData).toHaveBeenCalledWith({
@@ -105,6 +134,28 @@ test('fetches 500 executed runs for the alert and renders the page controls', as
     });
   });
   expect(fetchResource).toHaveBeenCalledWith('42');
+});
+
+test('refetches executed runs when the run count changes', async () => {
+  render(<ExecutionLogHistory />, { useRouter: true, useRedux: true });
+
+  await waitFor(() => expect(fetchData).toHaveBeenCalledTimes(1));
+
+  await userEvent.selectOptions(
+    screen.getByRole('combobox', { name: 'Number of runs' }),
+    '100',
+  );
+
+  await waitFor(() => {
+    expect(fetchData).toHaveBeenLastCalledWith({
+      pageIndex: 0,
+      pageSize: 100,
+      sortBy: [{ id: 'start_dttm', desc: true }],
+      filters: [
+        { id: 'state', operator: 'in', value: ['Success', 'Not triggered'] },
+      ],
+    });
+  });
 });
 
 test('shows an empty state when no valid numeric values exist', () => {

@@ -18,7 +18,7 @@
  */
 import fetchMock from 'fetch-mock';
 import ExecutionLog from 'src/pages/ExecutionLogList';
-import { render, screen } from 'spec/helpers/testing-library';
+import { render, screen, waitFor } from 'spec/helpers/testing-library';
 
 const executionLogsEndpoint = 'glob:*/api/v1/report/*/log*';
 const reportEndpoint = 'glob:*/api/v1/report/*';
@@ -61,10 +61,11 @@ const renderAndWait = (props = {}) =>
 
 beforeEach(() => {
   fetchMock.callHistory.clear();
-  renderAndWait();
 });
 
 test('renders with a ListView', () => {
+  renderAndWait();
+
   expect(screen.getByText('Back to all')).toHaveAttribute(
     'href',
     '/alert/list/',
@@ -72,23 +73,33 @@ test('renders with a ListView', () => {
   expect(screen.getByTestId('execution-log-list-view')).toBeVisible();
 });
 
-test('fetches report/alert', () => {
-  const callsQ = fetchMock.callHistory.calls(/report\/1/);
-  expect(callsQ).toHaveLength(2);
-  expect(callsQ[1].url).toMatchInlineSnapshot(
-    `"http://localhost/api/v1/report/1"`,
-  );
+test('fetches report/alert', async () => {
+  renderAndWait();
+
+  await waitFor(() => {
+    const callsQ = fetchMock.callHistory.calls(/report\/1/);
+    expect(callsQ).toHaveLength(2);
+    expect(callsQ[1].url).toMatchInlineSnapshot(
+      `"http://localhost/api/v1/report/1"`,
+    );
+  });
 });
 
-test('fetches execution logs', () => {
-  const callsQ = fetchMock.callHistory.calls(/report\/1\/log/);
-  expect(callsQ).toHaveLength(1);
-  expect(callsQ[0].url).toMatchInlineSnapshot(
-    `"http://localhost/api/v1/report/1/log/?q=(order_column:start_dttm,order_direction:desc,page:0,page_size:25)"`,
-  );
+test('fetches execution logs', async () => {
+  renderAndWait();
+
+  await waitFor(() => {
+    const callsQ = fetchMock.callHistory.calls(/report\/1\/log/);
+    expect(callsQ).toHaveLength(1);
+    expect(callsQ[0].url).toMatchInlineSnapshot(
+      `"http://localhost/api/v1/report/1/log/?q=(order_column:start_dttm,order_direction:desc,page:0,page_size:25)"`,
+    );
+  });
 });
 
 test('renders a history link for alerts', () => {
+  renderAndWait();
+
   expect(
     screen.getByRole('link', { name: 'Alert History Chart' }),
   ).toHaveAttribute('href', '/alert/1/log/history/');
