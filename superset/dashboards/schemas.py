@@ -21,6 +21,7 @@ from marshmallow import fields, post_dump, post_load, pre_load, Schema, validate
 from marshmallow.validate import Length, OneOf, ValidationError
 
 from superset import security_manager
+from superset.exceptions import SupersetException
 from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
 from superset.utils import json
@@ -117,7 +118,7 @@ openapi_spec_methods_override = {
 }
 
 CUSTOM_TIME_PRESET_REGEX = re.compile(
-    r"Last\s+[1-9]\d*\s+(second|minute|hour|day|week|month|quarter|year)s?",
+    r"^(Last) [1-9][0-9]* (second|minute|hour|day|week|month|quarter|year)s?$"
 )
 
 
@@ -241,6 +242,7 @@ class DashboardJSONMetadataSchema(Schema):
     # used for time range presets
     custom_time_presets = fields.List(
         fields.Str(),
+        validate=Length(max=50),
         allow_none=True,
         metadata={
             "description": "List of custom time range presets for this dashboard."
@@ -251,6 +253,7 @@ class DashboardJSONMetadataSchema(Schema):
     def validate_custom_time_presets(self, presets: list[str], **kwargs: Any) -> None:
         if not presets:
             return
+        seen_presets: set[str] = set()
         for preset in presets:
             # if not valid time range string, raise ValidationError
             if not preset or not preset.strip():
@@ -260,12 +263,19 @@ class DashboardJSONMetadataSchema(Schema):
                     f"Invalid time range preset '{preset}'. "
                     'Use the format "Last <number> <unit>", e.g. "Last 5 minutes".'
                 )
+            if preset in seen_presets:
+                raise ValidationError(f"Duplicate time range preset '{preset}'.")
+            seen_presets.add(preset)
             try:
-                get_since_until(preset)
-            except ValueError as e:
+                since, until = get_since_until(preset)
+            except (ValueError, OverflowError, SupersetException) as e:
                 raise ValidationError(
-                    f"Invalid Time range preset '{preset}': {e}"
+                    f"Invalid time range preset '{preset}': {e}"
                 ) from e
+            if since is None or until is None or since >= until:
+                raise ValidationError(
+                    f"Time range preset '{preset}' does not resolve to a valid range."
+                )
 
     # used for v0 import/export
     import_time = fields.Integer()
