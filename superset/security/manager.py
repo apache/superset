@@ -1070,6 +1070,26 @@ def _datasource_matches(
     )
 
 
+def _matches_chart_datasource_or_secondary(
+    datasource: "BaseDatasource | Explorable | None",
+    chart: "Slice",
+) -> bool:
+    """
+    Match a request datasource against a chart's saved datasources.
+
+    Accepts the chart's primary datasource, and the trusted secondary datasource
+    the chart declared at save time (``secondary_datasource_ref``). The request
+    body is never consulted, so a request can only reach the secondary when the
+    saved chart already declares it.
+    """
+    if _datasource_matches(datasource, chart.datasource_id, chart.datasource_type):
+        return True
+    secondary = chart.secondary_datasource_ref
+    return secondary is not None and _datasource_matches(
+        datasource, secondary[0], secondary[1]
+    )
+
+
 def _native_filter_allowed_targets(
     query_context: "QueryContext", form_data: dict[str, Any]
 ) -> Optional[tuple[set[str], set[str]]]:
@@ -6615,9 +6635,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         .filter(Slice.id == viewer_slice_id)
                         .one_or_none()
                     )
-                    and _datasource_matches(
-                        datasource, viewer_slc.datasource_id, viewer_slc.datasource_type
-                    )
+                    and _matches_chart_datasource_or_secondary(datasource, viewer_slc)
                     and self.has_promiscuous_chart_access(viewer_slc)
                 )
 
@@ -6690,10 +6708,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                                 .one_or_none()
                                             )
                                             and slc in dashboard_.slices
-                                            and _datasource_matches(
-                                                datasource,
-                                                slc.datasource_id,
-                                                slc.datasource_type,
+                                            and _matches_chart_datasource_or_secondary(
+                                                datasource, slc
                                             )
                                         )
                                         or

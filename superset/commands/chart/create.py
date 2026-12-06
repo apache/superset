@@ -35,6 +35,7 @@ from superset.commands.chart.exceptions import (
 from superset.commands.chart.utils import (
     raise_for_chart_datasource_access,
     raise_for_saved_query_ownership,
+    resolve_trusted_secondary_for_save,
     touch_dashboards,
     validate_chart_datasource_type,
     validate_query_context_datasource,
@@ -98,6 +99,10 @@ class CreateChartCommand(CreateMixin, BaseCommand):
             exceptions,
         )
 
+        # Persist the trusted secondary only after the saver can read it; any
+        # failure (malformed value or no access) is rejected before the write.
+        self._resolve_secondary(exceptions)
+
         # Validate/Populate dashboards
         dashboards = DashboardDAO.find_by_ids(dashboard_ids)
         if len(dashboards) != len(dashboard_ids):
@@ -111,3 +116,22 @@ class CreateChartCommand(CreateMixin, BaseCommand):
 
         if exceptions:
             raise ChartInvalidError(exceptions=exceptions)
+
+    def _resolve_secondary(self, exceptions: list[ValidationError]) -> None:
+        """Set the trusted secondary columns from validated params (see SIP)."""
+        try:
+            params = self._properties.get("params")
+            parsed = json.loads(params) if isinstance(params, str) else params
+            declared = resolve_trusted_secondary_for_save(
+                parsed if isinstance(parsed, dict) else None,
+                self._properties.get("viz_type"),
+            )
+        except SupersetSecurityException as ex:
+            raise ChartForbiddenError() from ex
+        except ValidationError as ex:
+            exceptions.append(ex)
+            return
+        self._properties["secondary_datasource_id"] = declared[0] if declared else None
+        self._properties["secondary_datasource_type"] = (
+            declared[1] if declared else None
+        )

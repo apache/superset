@@ -41,6 +41,7 @@ from superset.commands.chart.exceptions import (
 from superset.commands.chart.utils import (
     raise_for_chart_datasource_access,
     raise_for_saved_query_ownership,
+    resolve_trusted_secondary_for_save,
     touch_dashboards,
     validate_chart_datasource_type,
     validate_query_context_datasource,
@@ -60,6 +61,7 @@ from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.tags.models import ObjectType
+from superset.utils import json
 from superset.utils.core import DatasourceType
 from superset.utils.decorators import on_error, transaction
 from superset.versioning.changes.normalization import (
@@ -233,6 +235,25 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 if dash.is_managed_externally or not security_manager.is_editor(dash):
                     raise DashboardsForbiddenError()
 
+    def _resolve_secondary(self, exceptions: list[ValidationError]) -> None:
+        """Set the trusted secondary columns from the effective params (see SIP)."""
+        params = self._properties.get("params", self._model.params)
+        viz_type = self._properties.get("viz_type", self._model.viz_type)
+        try:
+            parsed = json.loads(params) if isinstance(params, str) else params
+            declared = resolve_trusted_secondary_for_save(
+                parsed if isinstance(parsed, dict) else None, viz_type
+            )
+        except SupersetSecurityException as ex:
+            raise ChartForbiddenError() from ex
+        except ValidationError as ex:
+            exceptions.append(ex)
+            return
+        self._properties["secondary_datasource_id"] = declared[0] if declared else None
+        self._properties["secondary_datasource_type"] = (
+            declared[1] if declared else None
+        )
+
     def _validate_query_context_datasource(
         self, exceptions: list[ValidationError]
     ) -> None:
@@ -311,6 +332,11 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 validate_chart_datasource_type(self._model.datasource_type)
             except ValidationError as ex:
                 exceptions.append(ex)
+
+        # Re-derive the trusted secondary only when the params or viz type change;
+        # otherwise the saved columns stay as they are.
+        if "params" in self._properties or "viz_type" in self._properties:
+            self._resolve_secondary(exceptions)
 
         # validate tags
         try:

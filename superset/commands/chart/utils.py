@@ -87,6 +87,30 @@ def resolve_secondary_datasource(
     return int(match.group(1)), match.group(2)
 
 
+def resolve_trusted_secondary_for_save(
+    params: dict[str, Any] | None, viz_type: str | None
+) -> tuple[int, str] | None:
+    """
+    Resolve and authorize the secondary datasource a chart is about to be saved with.
+
+    Returns the ``(id, type)`` to persist in the trusted secondary columns, or
+    ``None`` to clear them. The secondary is only persisted after the saver can
+    read it with the same check used for the primary datasource, so a chart can
+    never declare a dataset its saver could not query.
+
+    :raises SecondaryDatasourceInvalidValidationError: malformed ``datasource_b``.
+    :raises SupersetSecurityException: the saver cannot read the secondary.
+    """
+    declared = resolve_secondary_datasource(params, viz_type)
+    if declared is None:
+        return None
+    # Local import avoids a circular dependency with the commands package.
+    from superset.commands.utils import get_datasource_by_id
+
+    datasource = get_datasource_by_id(declared[0], declared[1])
+    raise_for_chart_datasource_access(datasource)
+    return declared
+
 def raise_for_saved_query_ownership(datasource: Any) -> None:
     """
     Refuse a saved query the caller could not read through the saved-query API.
