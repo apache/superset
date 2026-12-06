@@ -24,6 +24,28 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
+- With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
+  archives it, like a dataset: it is hidden everywhere, listed in Recently
+  Archived as a "Semantic view", and can be restored by an admin or its
+  creator, or deleted permanently there or by the retention task. Charts,
+  dashboards and filters that use an archived view show an error until it is
+  restored; a purge keeps those charts and detaches them. An active alert or
+  report on the view still blocks the archive and the purge. Exports keep the
+  reference to an archived view. A migration adds `semantic_views.deleted_at`.
+  Downgrading it, rolling back the release, or turning `SOFT_DELETE` off makes
+  archived views queryable again for everyone who holds their access
+  permission; independent of the flag, the Datasets list keeps hiding them. A
+  semantic layer whose only views are archived cannot be deleted until they are
+  deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
 - With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
   contains semantic views is refused with HTTP 422; previously the delete also
   permanently deleted every view in the layer. Delete the views first, as for
@@ -32,6 +54,20 @@ assists people when migrating to a new version.
   `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
   restores the cascade. The dependent-asset check (HTTP 409) now applies only
   when deleting semantic views.
+
+- Disallowed SQL functions are combined across each engine spec's inheritance
+  hierarchy. ClickHouse Connect (`clickhousedb`) uses the ClickHouse list;
+  CockroachDB, Greenplum, Materialize, and RisingWave use the PostgreSQL list;
+  StarRocks, Doris, MariaDB, and OceanBase use the MySQL list; GSheets,
+  Shillelagh, Superset, and D1 use the SQLite list; and Sybase uses the MSSQL
+  list. Queries using these inherited functions may be refused after upgrading.
+  To customize this behavior, override `DISALLOWED_SQL_FUNCTIONS` in
+  `superset_config.py`: remove functions from the parent engine's entry to allow
+  them for engines inheriting that entry. The default configuration also includes
+  separate `mariadb` and `clickhousedb` entries, so allowing a function for either
+  engine requires removing it from that engine's own entry as well. Add functions
+  under the child engine's entry to disallow more. An empty child entry does not
+  clear the parent's list.
 
 - The BigQuery fetch memory cap (`BQ_FETCH_MAX_MB`) no longer applies to chart
   CSV/XLSX/JSON exports or SQL Lab CSV exports of queries safe to re-execute:
@@ -943,14 +979,23 @@ reattached to a reachable container by layout repair.
   `DBMS_XMLGEN` / `DBMS_XMLQUERY` calls that run a query handed to them as
   text, and the URI readers that name a table by path string -- `dburitype`,
   `xdburitype`, `httpuritype` and `geturi`, the last reached through
-  `URIFACTORY.GETURI(...)`. They are listed by bare name because that is what
-  the parser sees for a package-qualified call.
+  `URIFACTORY.GETURI(...)`. They are listed by bare name, which matches the
+  call whatever package or schema prefixes it.
 
   The denylist is shared with SQL Lab and Charts, so a
   deployment relying on any of these functions there will now see it refused --
   including a deployment that never enables `PARTITION_FILTER_MAPPING`, since
   the denylist is not gated on the feature flag. Override
   `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` if that is intended.
+
+- On Oracle, `DISALLOWED_SQL_FUNCTIONS` entries may name a package or a
+  dotted `package.function`, matched against package-qualified calls such as
+  `UTL_HTTP.REQUEST(...)`, including schema-qualified, quoted,
+  parenthesis-less and database-link (`@link`) spellings. The `oracle` entry
+  adds the file and network packages `utl_http`, `utl_tcp`, `utl_smtp`,
+  `utl_file`, `utl_inaddr` and `dbms_ldap`. Oracle queries calling these
+  packages are refused in SQL Lab and Charts; override
+  `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` to keep them.
 
 - A partition value transform is now refused if it changes data --
   `nextval(:value)`, a stored-procedure call, a PostgreSQL large-object writer.
