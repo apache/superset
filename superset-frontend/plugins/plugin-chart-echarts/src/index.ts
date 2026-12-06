@@ -77,6 +77,11 @@ export { default as GanttTransformProps } from './Gantt/transformProps';
 
 export { DEFAULT_FORM_DATA as TimeseriesDefaultFormData } from './Timeseries/constants';
 
+export { isMultiDatasetMode } from './MixedTimeseries/multiDataset/planner';
+export { prepareMultiDatasetRequests } from './MixedTimeseries/multiDataset/prepare';
+export { MixedTimeseriesResponseAdapter } from './MixedTimeseries/multiDataset/adapter';
+export { MultiDatasetValidationError } from './MixedTimeseries/multiDataset/types';
+
 export * from './utils/eChartOptionsSchema';
 export * from './utils/safeEChartOptionsParser';
 
