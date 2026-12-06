@@ -160,3 +160,16 @@ test('the reset password modal leaves out a blank current password', async () =>
     'The password reset was successful',
   );
 });
+
+test('keeps the form fields mounted when the modal re-renders', async () => {
+  const { rerender } = render(<UserInfoEditModal {...props} />);
+  const firstName = await screen.findByPlaceholderText(
+    "Enter the user's first name",
+  );
+
+  rerender(<UserInfoEditModal {...props} />);
+
+  expect(screen.getByPlaceholderText("Enter the user's first name")).toBe(
+    firstName,
+  );
+});
