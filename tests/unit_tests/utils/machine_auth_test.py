@@ -255,6 +255,33 @@ def test_guest_token_is_only_sent_to_superset(
 
 
 @with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_token_matches_superset_with_an_explicit_default_port(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """Browsers drop an explicit default port from request URLs, so a base URL
+    written with ``:443`` still matches requests to the same origin."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+    mocker.patch.dict(
+        app.config, {"WEBDRIVER_BASEURL": "https://Superset.example.com:443/"}
+    )
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    assert header_name in _browser_request_headers(
+        browser_context, "https://superset.example.com/api/v1/chart/data"
+    )
+    for other_url in (
+        "https://tiles.example.com/0/0/0.png",
+        "http://superset.example.com/api/v1/chart/data",
+        "https://superset.example.com:8443/api/v1/chart/data",
+    ):
+        assert header_name not in _browser_request_headers(browser_context, other_url)
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
 def test_guest_browser_context_keeps_an_expired_token_expired(
     app: Any,
     mocker: MockerFixture,

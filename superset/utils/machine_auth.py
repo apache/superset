@@ -119,11 +119,20 @@ class MachineAuthProvider:
 
         header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
         token = security_manager.encode_guest_token(user.guest_token)
-        base_url = urlparse(app.config["WEBDRIVER_BASEURL"])
+        default_ports = {"http": 80, "https": 443}
+
+        def origin(url: str) -> tuple[str, str | None, int | None]:
+            # Browsers drop an explicit default port from request URLs, so
+            # ``https://host:443`` and ``https://host`` are the same origin.
+            parsed = urlparse(url)
+            scheme = parsed.scheme.lower()
+            hostname = parsed.hostname.lower() if parsed.hostname else None
+            return scheme, hostname, parsed.port or default_ports.get(scheme)
+
+        base_origin = origin(app.config["WEBDRIVER_BASEURL"])
 
         def is_superset_request(request_url: str) -> bool:
-            parsed = urlparse(request_url)
-            return (parsed.scheme, parsed.netloc) == (base_url.scheme, base_url.netloc)
+            return origin(request_url) == base_origin
 
         def add_guest_token(route: Route) -> None:
             route.continue_(headers={**route.request.headers, header_name: token})
