@@ -16,7 +16,8 @@
 # under the License.
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -968,3 +969,62 @@ def test_chart_policy_join_during_execution_survives_executor_write(
     assert fresh.properties_dict["is_abortable"] is True
     assert policy.routing_channels(fresh) == ["user:1:tabA", "user:1:tabB"]
     assert policy.on_unsubscribe(fresh, principal="user:1", client_ref="tabA") is False
+
+
+def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(
+    session_with_task: Session,
+) -> None:
+    """A PENDING task with no heartbeat past the queue timeout is returned.
+
+    Recent, heartbeating, running and DAG-deferred tasks are not.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    long_ago = datetime.now() - timedelta(days=2)
+    lost = create_task(session_with_task, task_key="lost")
+    recent = create_task(session_with_task, task_key="recent")
+    claimed = create_task(session_with_task, task_key="claimed")
+    running = create_task(
+        session_with_task, task_key="running", status=TaskStatus.IN_PROGRESS
+    )
+    dependent = create_task(session_with_task, task_key="dependent")
+    for task in (lost, claimed, running, dependent):
+        task.created_on = long_ago
+    recent.created_on = datetime.now()
+    claimed.last_heartbeat = datetime.now()
+    session_with_task.flush()
+    # The dependent waits on a prerequisite that is still running.
+    TaskDAO.add_dependencies(dependent.id, [running.id])
+
+    assert TaskDAO.find_unclaimed(3600) == [lost.uuid]
+
+
+def test_conditional_status_update_require_unclaimed_skips_claimed_task(
+    session_with_task: Session,
+) -> None:
+    """With require_unclaimed, a task whose Celery id is written is left alone."""
+    from superset.daos.tasks import TaskDAO
+
+    unclaimed = create_task(session_with_task, task_key="unclaimed")
+    claimed = create_task(
+        session_with_task,
+        task_key="claimed",
+        properties=cast(
+            TaskProperties, {"private": {"framework": {"celery_task_id": "c-1"}}}
+        ),
+    )
+
+    for task, expected in ((unclaimed, True), (claimed, False)):
+        assert (
+            TaskDAO.conditional_status_update(
+                task_uuid=task.uuid,
+                new_status=TaskStatus.FAILURE,
+                expected_status=TaskStatus.PENDING,
+                set_ended_at=True,
+                require_unclaimed=True,
+            )
+            is expected
+        )
+    session_with_task.expire_all()
+    assert unclaimed.status == TaskStatus.FAILURE.value
+    assert claimed.status == TaskStatus.PENDING.value

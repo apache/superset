@@ -3975,6 +3975,14 @@ TASK_PROGRESS_UPDATE_THROTTLE_INTERVAL = 2  # seconds
 # CELERY_CONFIG.beat_schedule).
 GTF_TASK_HEARTBEAT_INTERVAL = 15  # seconds
 GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
+# The same reaper also fails PENDING tasks that no worker has picked up (NULL
+# heartbeat, no Celery id) this many seconds after creation, e.g. when the
+# Celery message was lost or never sent, so their dedup key is freed. Time a DAG
+# dependent spends waiting on prerequisites does not count. Set it above the
+# longest broker backlog you expect. The cutoff uses the earlier of the database
+# clock (UTC) and the local clock against created_on (local time), so on hosts
+# ahead of UTC a task is failed later, never earlier. None disables it.
+GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------
 # Distributed Coordination Configuration

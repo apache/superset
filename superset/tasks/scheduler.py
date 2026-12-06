@@ -406,6 +406,11 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
         .populate_existing()
         .one()
     )
+    if task.status in TERMINAL_STATES:
+        # The reaper already failed this task as never picked up; leave the
+        # finished row as it is and release the lock.
+        db.session.commit()  # pylint: disable=consider-using-transaction
+        return
     task.update_framework_private({"celery_task_id": celery_task_id})
     # One-shot write at pickup, outside the lifecycle transaction below.
     db.session.commit()  # pylint: disable=consider-using-transaction

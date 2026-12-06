@@ -22,7 +22,7 @@ from typing import Any, cast, Literal, TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.orm import object_session
+from sqlalchemy.orm import aliased, object_session
 from sqlalchemy.sql.elements import ColumnElement
 from superset_core.tasks.types import TaskProperties, TaskScope, TaskStatus
 
@@ -195,6 +195,52 @@ class TaskDAO(BaseDAO[Task]):
                 Task.status.in_(ACTIVE_STATES),
                 Task.last_heartbeat.isnot(None),
                 Task.last_heartbeat < stale_before,
+            )
+            .all()
+        )
+        return [uuid for (uuid,) in rows]
+
+    @classmethod
+    def find_unclaimed(cls, queued_timeout_seconds: int) -> list[UUID]:
+        """Return UUIDs of PENDING tasks no worker has claimed within the timeout.
+
+        Covers a task whose Celery message was lost or never sent: it stays
+        PENDING with a NULL heartbeat, which ``find_orphaned`` excludes. A task is
+        returned once its ``created_on`` is older than ``queued_timeout_seconds``.
+        A DAG dependent is only returned once every prerequisite has been terminal
+        for that long too, so time spent deferred on prerequisites does not count.
+
+        Cutoffs are anchored on the *database* clock (naive UTC, like the
+        prerequisite ``ended_at``). ``created_on`` is the creating host's naive
+        local time, so its cutoff takes the earlier of the database clock and
+        this host's local clock: a host timezone behind UTC then cannot fail a
+        healthy queued task early.
+
+        Skips the base filter: internal maintenance over all tasks, not a
+        user-facing listing.
+        """
+        timeout = timedelta(seconds=queued_timeout_seconds)
+        db_now = cls._db_utcnow()
+        prerequisite = aliased(Task)
+        pending_prerequisite = (
+            db.session.query(TaskDependency.id)
+            .join(prerequisite, prerequisite.id == TaskDependency.depends_on_task_id)
+            .filter(
+                TaskDependency.task_id == Task.id,
+                sa.or_(
+                    prerequisite.status.in_(ACTIVE_STATES),
+                    prerequisite.ended_at > db_now - timeout,
+                ),
+            )
+            .exists()
+        )
+        rows = (
+            db.session.query(Task.uuid)
+            .filter(
+                Task.status == TaskStatus.PENDING.value,
+                Task.last_heartbeat.is_(None),
+                Task.__table__.c.created_on < min(db_now, datetime.now()) - timeout,
+                ~pending_prerequisite,
             )
             .all()
         )
@@ -850,6 +896,7 @@ class TaskDAO(BaseDAO[Task]):
         properties: TaskProperties | None = None,
         set_started_at: bool = False,
         set_ended_at: bool = False,
+        require_unclaimed: bool = False,
     ) -> bool:
         """
         Atomically update task status only if current status matches expected.
@@ -870,6 +917,8 @@ class TaskDAO(BaseDAO[Task]):
         :param properties: Optional properties to update atomically with status
         :param set_started_at: If True, also set started_at to current timestamp
         :param set_ended_at: If True, also set ended_at to current timestamp
+        :param require_unclaimed: If True, also require that no worker has claimed
+            the task: a NULL heartbeat and no Celery id in its properties
         :returns: True if status was updated (expected matched), False otherwise
         """
         # Normalize status values
@@ -912,11 +961,18 @@ class TaskDAO(BaseDAO[Task]):
             update_values["dedup_key"] = get_finished_dedup_key(task_uuid)
 
         # Atomic compare-and-swap: only update if status matches expected
-        rows_updated = (
-            db.session.query(Task)
-            .filter(Task.uuid == task_uuid, Task.status.in_(expected_vals))
-            .update(update_values, synchronize_session=False)
+        query = db.session.query(Task).filter(
+            Task.uuid == task_uuid, Task.status.in_(expected_vals)
         )
+        if require_unclaimed:
+            query = query.filter(
+                Task.last_heartbeat.is_(None),
+                sa.or_(
+                    Task.properties.is_(None),
+                    ~Task.properties.contains('"celery_task_id"'),
+                ),
+            )
+        rows_updated = query.update(update_values, synchronize_session=False)
 
         if rows_updated > 0:
             logger.debug(
