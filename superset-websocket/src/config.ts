@@ -52,6 +52,8 @@ export interface RedisConfig {
   // Credentials for the sentinel nodes themselves (`password`/`username`
   // authenticate against the resolved master).
   sentinelPassword: string;
+  // TLS to the sentinel nodes, independent of `ssl` (which secures the master).
+  sentinelSsl: boolean;
 }
 
 type ConfigType = {
@@ -68,7 +70,6 @@ type ConfigType = {
   jwtAlgorithms: string[];
   jwtSecret: string;
   previousJwtSecret: string;
-  jwtCookieName: string;
   realtimeChannelPrefix: string;
   allowedOrigins: string[];
   socketResponseTimeoutMs: number;
@@ -77,6 +78,7 @@ type ConfigType = {
   maxSocketBufferBytes: number;
   maxConnectionsPerChannel: number;
   maxTotalConnections: number;
+  maxPendingConnections: number;
 };
 
 function defaultConfig(): ConfigType {
@@ -88,7 +90,6 @@ function defaultConfig(): ConfigType {
     jwtAlgorithms: ['HS256'],
     jwtSecret: '',
     previousJwtSecret: '',
-    jwtCookieName: 'superset-ws-token',
     realtimeChannelPrefix: '',
     allowedOrigins: [],
     socketResponseTimeoutMs: 60 * 1000,
@@ -100,6 +101,7 @@ function defaultConfig(): ConfigType {
     // 0 disables the limit (unlimited); set a positive value to opt in.
     maxConnectionsPerChannel: 0,
     maxTotalConnections: 0,
+    maxPendingConnections: 0,
     statsd: {
       host: '127.0.0.1',
       port: 8125,
@@ -120,6 +122,7 @@ function defaultConfig(): ConfigType {
       sentinels: [],
       sentinelMaster: '',
       sentinelPassword: '',
+      sentinelSsl: false,
     },
   };
 }
@@ -210,7 +213,6 @@ function applyEnvOverrides(config: ConfigType): ConfigType {
     LOG_FILENAME: val => (config.logFilename = val),
     JWT_SECRET: val => (config.jwtSecret = val),
     PREVIOUS_JWT_SECRET: val => (config.previousJwtSecret = val),
-    JWT_COOKIE_NAME: val => (config.jwtCookieName = val),
     REALTIME_CHANNEL_PREFIX: val => (config.realtimeChannelPrefix = val),
     ALLOWED_ORIGINS: val => (config.allowedOrigins = toStringArray(val)),
     SOCKET_RESPONSE_TIMEOUT_MS: val =>
@@ -243,6 +245,11 @@ function applyEnvOverrides(config: ConfigType): ConfigType {
         val,
         config.maxTotalConnections,
       )),
+    MAX_PENDING_CONNECTIONS: val =>
+      (config.maxPendingConnections = toNonNegativeNumber(
+        val,
+        config.maxPendingConnections,
+      )),
     REDIS_HOST: val => (config.redis.host = val),
     REDIS_PORT: val =>
       (config.redis.port = toNonNegativeNumber(val, config.redis.port)),
@@ -261,6 +268,7 @@ function applyEnvOverrides(config: ConfigType): ConfigType {
     REDIS_SENTINELS: val => (config.redis.sentinels = toSentinelNodes(val)),
     REDIS_SENTINEL_MASTER: val => (config.redis.sentinelMaster = val),
     REDIS_SENTINEL_PASSWORD: val => (config.redis.sentinelPassword = val),
+    REDIS_SENTINEL_SSL: val => (config.redis.sentinelSsl = toBoolean(val)),
     STATSD_HOST: val => (config.statsd.host = val),
     STATSD_PORT: val =>
       (config.statsd.port = toNonNegativeNumber(val, config.statsd.port)),

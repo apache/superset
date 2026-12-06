@@ -58,6 +58,7 @@ from superset.mcp_service.chart.tool.update_chart import (
 )
 from superset.utils import json
 from superset.utils.core import DatasourceType
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 # The __init__.py re-exports the update_chart *function*, so a plain
 # `from ... import update_chart` gives the function, not the module.
@@ -479,6 +480,78 @@ def test_partial_semantic_certification_dispatch(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "saved_version", [None, "older-format", "snowflake-table-qualified-v1"]
+)
+@pytest.mark.parametrize("external_sources", [False, True])
+def test_cross_viz_update_preserves_saved_semantic_version(
+    saved_version: str | None,
+    external_sources: bool,
+) -> None:
+    """A visualization change transports provenance without certifying it."""
+    existing: dict[str, Any] = {
+        "viz_type": "echarts_timeseries_bar",
+        "datasource": "1__semantic_view",
+        "x_axis": "region",
+        "metrics": ["revenue"],
+    }
+    if saved_version is not None:
+        existing["semantic_selection_version"] = saved_version
+    if external_sources:
+        existing["filters"] = [{"col": "region", "op": "IN", "val": ["West"]}]
+        existing["semantic_selection_sources"] = [
+            {"datasource": "2__semantic_view", "version": saved_version}
+        ]
+    chart: Mock = Mock(
+        id=7,
+        datasource_id=1,
+        datasource_type="semantic_view",
+        viz_type="echarts_timeseries_bar",
+        slice_name="Existing",
+        params=json.dumps(existing),
+    )
+    config: XYChartConfig = XYChartConfig(
+        chart_type="xy",
+        kind="line",
+        x=ColumnRef(name="region"),
+        y=[ColumnRef(name="revenue", saved_metric=True)],
+    )
+    request: UpdateChartRequest = UpdateChartRequest(identifier=7, config=config)
+    payload: dict[str, Any] | GenerateChartResponse = _build_update_payload(
+        request, chart, parsed_config=config, temporal_columns=set()
+    )
+    preview: dict[str, Any] | GenerateChartResponse = _build_preview_form_data(
+        request, chart, parsed_config=config, temporal_columns=set()
+    )
+    assert isinstance(payload, dict)
+    assert isinstance(preview, dict)
+    persisted: dict[str, Any] = json.loads(payload["params"])
+    form_data: dict[str, Any]
+    for form_data in (persisted, preview):
+        assert form_data["viz_type"] == "echarts_timeseries_line"
+        assert form_data.get("semantic_selection_version") == saved_version
+        assert ("semantic_selection_version" in form_data) == (
+            saved_version is not None
+        )
+
+        if external_sources:
+            queries: list[dict[str, Any]] = build_query_dicts_from_form_data(
+                form_data, 1, "semantic_view"
+            )
+            assert queries
+            query: dict[str, Any]
+            for query in queries:
+                assert query.get("extras", {}).get("semantic_selection_version") == (
+                    "unverified-external-selections"
+                    if saved_version is not None
+                    else None
+                )
+            assert (
+                form_data["semantic_selection_sources"]
+                == existing["semantic_selection_sources"]
+            )
 
 
 class TestUpdateChart:
@@ -952,7 +1025,7 @@ def mcp_server():
 def mock_auth():
     """Mock authentication for all tests."""
     with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
@@ -1203,6 +1276,25 @@ class TestBuildUpdatePayload:
             assert form_data["y_axis_format"] == ",.2f"
             assert form_data["metrics"][0]["column"] == {"column_name": "revenue"}
             assert form_data["metrics_b"][0]["column"] == {"column_name": "profit"}
+
+    def test_add_columns_rejected_for_non_table_chart(self):
+        """add_columns on a non-table chart points the caller at config."""
+        request = UpdateChartRequest(
+            identifier=1, add_columns=[ColumnRef(name="region")]
+        )
+        chart = Mock()
+        chart.slice_name = "Existing"
+        chart.params = json.dumps({"viz_type": "pie", "metric": "count"})
+
+        result = _build_update_payload(request, chart)
+
+        assert isinstance(result, GenerateChartResponse)
+        assert result.success is False
+        assert result.error is not None
+        assert result.error.message == (
+            "'add_columns' is only supported for table charts."
+        )
+        assert "omitted settings keep their saved values" in result.error.details
 
     def test_add_columns_preserves_existing_columns_and_metrics(self):
         """An additive update does not require reconstructing the table."""
