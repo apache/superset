@@ -270,6 +270,55 @@ def test_executor_rls_qualified_table_unchanged(
     get_search_path.assert_not_called()
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("request_schema", [None, "public", "other_request_schema"])
+def test_executor_rls_matches_engine_resolved_schema(
+    database: Database,
+    mocker: MockerFixture,
+    request_schema: str | None,
+    is_async: bool,
+) -> None:
+    """
+    On an engine without dynamic-schema support the request's selected schema is
+    not the schema an unqualified table resolves to: the connection reads it from
+    the engine's own default schema (``public`` here) whatever the request passes.
+    ``SQLExecutor`` (MCP ``execute_sql``) must match the RLS of ``public.sales``
+    on that resolved default schema, consistent with the SQL Lab path and the
+    access check, not on the raw request schema. So an unqualified ``sales`` gets
+    the clause whether the request carries no schema, the matching schema, or an
+    unrelated one.
+    """
+    mocker.patch.dict(current_app.config, {"SQL_QUERY_MUTATOR": None})
+    mocker.patch.object(database.db_engine_spec, "supports_dynamic_schema", False)
+
+    assert CLAUSE in _executor_sql(database, request_schema, is_async=is_async)
+
+
+@pytest.mark.parametrize("request_schema", [None, "public", "other_request_schema"])
+def test_executor_denylist_matches_engine_resolved_schema(
+    database: Database,
+    mocker: MockerFixture,
+    request_schema: str | None,
+) -> None:
+    """
+    The schema-qualified ``DISALLOWED_SQL_TABLES`` entry ``public.sales`` matches
+    an unqualified ``sales`` on an engine without dynamic-schema support whatever
+    schema the request passes, since the table is read from the engine's default
+    ``public`` schema and the denylist matches that resolved schema, not the raw
+    request schema.
+    """
+    mocker.patch.dict(
+        current_app.config, {"SQL_QUERY_MUTATOR": None, **_denylist("public.sales")}
+    )
+    mocker.patch.object(database.db_engine_spec, "supports_dynamic_schema", False)
+
+    result = database.execute(
+        SQL, options=QueryOptions(schema=request_schema, dry_run=True)
+    )
+
+    assert "Disallowed SQL tables" in (result.error_message or "")
+
+
 def _run_sql_lab(
     database: Database,
     session: Session,
