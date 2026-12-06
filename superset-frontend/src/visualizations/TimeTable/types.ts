@@ -73,6 +73,8 @@ export interface TimeTableProps {
   rowType: 'column' | 'metric';
   rows: Row[];
   url?: string;
+  /** Initial sort direction of the first column when grouping by a column */
+  orderDesc?: boolean;
 }
 
 export interface Entry {
