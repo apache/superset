@@ -18,6 +18,7 @@
  */
 import { matchPath } from 'react-router-dom';
 import { isFrontendRoute, routes } from './routes';
+import { RoutePaths } from './routePaths';
 
 jest.mock('src/pages/Home', () => () => <div data-test="mock-home" />);
 
@@ -90,4 +91,15 @@ test('password recovery pages are matched before the /login/ prefix route', () =
     const firstMatch = routes.find(r => matchPath(pathname, { path: r.path }));
     expect(firstMatch?.path).toBe(pathname);
   });
+});
+
+test('matches the alert execution history route', () => {
+  expect(
+    matchPath('/alert/123/log/history/', {
+      path: RoutePaths.ALERT_LOG_HISTORY,
+    }),
+  ).toBeTruthy();
+  expect(
+    routes.some(route => route.path === RoutePaths.ALERT_LOG_HISTORY),
+  ).toBe(true);
 });
