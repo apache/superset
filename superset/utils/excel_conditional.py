@@ -816,6 +816,7 @@ def _apply_fill_or_scale(
     numeric_scale = (
         same_column
         and not text_color
+        and _wants_gradient(rule)
         and paint_idx is not None
         and _is_numeric_header(sheet, paint_idx, header_row)
     )
