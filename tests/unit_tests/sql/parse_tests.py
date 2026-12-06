@@ -7486,6 +7486,60 @@ def test_process_jinja_sql_renders_exactly_once(mocker: MockerFixture) -> None:
     assert Table("granted") in result.tables
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_parses_rendered_sql_as_is(mocker: MockerFixture) -> None:
+    """
+    With ``rendered_sql``, that text is parsed exactly as given, even when it
+    still contains Jinja syntax, and the template is not rendered.
+    """
+    database = mocker.MagicMock(backend="postgresql")
+    database.db_engine_spec.engine = "postgresql"
+    processor = JinjaTemplateProcessor(database)
+    render = mocker.patch.object(processor, "get_template_context")
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        return_value=processor,
+    )
+    rendered_sql = (
+        "SELECT * FROM granted /* {% if 0 %} */ "
+        "UNION SELECT * FROM restricted /* {% endif %} */"
+    )
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ 'granted' }}",
+        database=database,
+        rendered_sql=rendered_sql,
+    )
+
+    render.assert_not_called()
+    assert result.tables == {Table("granted"), Table("restricted")}
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    The table a partition macro names is read from the template, since the
+    rendered text only holds the value the macro returned. An empty
+    ``rendered_sql`` yields only those tables.
+    """
+    database = mocker.MagicMock(backend=engine)
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    assert process_jinja_sql(
+        sql=sql,
+        database=database,
+        rendered_sql="SELECT * FROM t WHERE ds = '2024-01-01'",
+    ).tables == {Table("t"), Table(table="bar", schema="foo")}
+    assert process_jinja_sql(sql=sql, database=database, rendered_sql="").tables == {
+        Table(table="bar", schema="foo")
+    }
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [

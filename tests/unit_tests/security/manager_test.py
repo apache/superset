@@ -68,6 +68,7 @@ from superset.security.manager import (
 from superset.sql.parse import Table
 from superset.superset_typing import AdhocColumn, AdhocMetric
 from superset.utils.core import DatasourceName, override_user
+from tests.integration_tests.conftest import with_feature_flags
 
 
 def test_security_manager(app_context: None) -> None:
@@ -1275,6 +1276,46 @@ def test_raise_for_access_jinja_sql(mocker: MockerFixture, app_context: None) ->
         )
 
     get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_checks_executed_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    A query's ``executed_sql`` is already rendered, so it is checked exactly as
+    it runs: Jinja syntax left in it by the render is not rendered again.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT 1"
+    query.executed_sql = (
+        "SELECT * FROM ab_user /* {% if 0 %} */ "
+        "UNION SELECT * FROM ab_role /* {% endif %} */"
+    )
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("ab_user", "public", None), Table("ab_role", "public", None)}
+    )
 
 
 def _name_match_datasource(

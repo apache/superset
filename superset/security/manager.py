@@ -6089,6 +6089,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         force_dataset_match: bool = False,
         allow_query_authorship_bypass: bool = False,
         allow_editorship: bool = True,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         """
         Raise an exception if the user cannot access the resource.
@@ -6144,6 +6145,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             catalog/schema fallthroughs, so ``schema_access`` still authorizes
             defining a dataset. Ignored when ``force_dataset_match`` is True
             (editorship is already excluded there).
+        :param rendered_sql: The already-rendered text of ``sql`` (requires
+            ``sql`` and ``database``). When given, ``sql`` is not rendered
+            again: the tables named in its partition macros are read from the
+            template and ``rendered_sql`` is checked as-is, so callers that
+            execute ``rendered_sql`` check exactly the text they run. An empty
+            string checks only the partition macro tables, which callers use to
+            authorize them before rendering runs those macros.
         :raises SupersetSecurityException: If the user cannot access the resource
         """
         # pylint: disable=import-outside-toplevel
@@ -6299,32 +6307,35 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # inspector to read it.
                 from superset.models.sql_lab import Query
 
-                # Prefer the rendered ``executed_sql`` when it is set so
-                # re-validation (results fetch, CSV / streaming export)
-                # authorises against the SQL that actually ran, not a
-                # re-render of the Jinja source with the wrong (or
-                # missing) ``template_params``. At execute time
-                # ``executed_sql`` is unset and we fall back to
-                # ``query.sql`` + ``template_params``. The same rendered
-                # SQL must also flow into engine-spec schema resolution
-                # (e.g. Postgres ``search_path`` detection) so it does
-                # not choke on unrendered ``{{ ... }}`` Jinja.
+                # Prefer the caller's ``rendered_sql``, then the rendered
+                # ``executed_sql`` when it is set, so re-validation (results
+                # fetch, CSV / streaming export) authorises against the SQL
+                # that actually ran, not a re-render of the Jinja source with
+                # the wrong (or missing) ``template_params``. At execute time
+                # ``executed_sql`` is unset and we fall back to ``query.sql`` +
+                # ``template_params``. The same rendered SQL must also flow
+                # into engine-spec schema resolution (e.g. Postgres
+                # ``search_path`` detection) so it does not choke on
+                # unrendered ``{{ ... }}`` Jinja.
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                sql_for_parse = (
-                    executed_sql
-                    if isinstance(executed_sql, str) and executed_sql
-                    else typed_query.sql
-                )
-                use_executed_sql = sql_for_parse is executed_sql
-                parse_template_params = None if use_executed_sql else template_params
+                if (
+                    rendered_sql is None
+                    and isinstance(executed_sql, str)
+                    and executed_sql
+                ):
+                    rendered_sql = executed_sql
+                # Already-rendered text is checked as-is, never rendered again,
+                # so the text checked here is the text that runs.
+                use_rendered_sql = rendered_sql is not None
+                parse_template_params = None if use_rendered_sql else template_params
                 parse_query: Any = (
                     SimpleNamespace(
-                        sql=sql_for_parse,
+                        sql=rendered_sql,
                         schema=typed_query.schema,
                         catalog=typed_query.catalog,
                     )
-                    if use_executed_sql
+                    if use_rendered_sql
                     else typed_query
                 )
 
@@ -6333,7 +6344,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     parse_template_params,
                 )
                 parse_result = process_jinja_sql(
-                    sql_for_parse, database, parse_template_params
+                    typed_query.sql or "",
+                    database,
+                    parse_template_params,
+                    rendered_sql=rendered_sql,
                 )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes

@@ -24,7 +24,7 @@ from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
-from superset import is_feature_enabled, security_manager
+from superset import is_feature_enabled
 from superset.commands.base import BaseCommand
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -38,9 +38,9 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetTimeoutException,
 )
-from superset.jinja_context import get_template_processor
 from superset.models.core import Database
 from superset.sql.parse import SQLScript
+from superset.sqllab.utils import render_and_authorize_sql
 from superset.utils import core as utils, json
 from superset.utils.rls import (
     apply_rls,
@@ -63,6 +63,7 @@ class EstimateQueryCostType(TypedDict):
 class QueryEstimationCommand(BaseCommand):
     _database_id: int
     _sql: str
+    _rendered_sql: str
     _template_params: dict[str, Any]
     _schema: str
     _database: Database
@@ -90,15 +91,25 @@ class QueryEstimationCommand(BaseCommand):
             )
         self._database = database
         # Pass the SQL so table-level authorization runs, mirroring the SQL
-        # Lab execution path. Runs before Jinja templating in ``run()``.
-        security_manager.raise_for_access(
-            database=self._database,
-            sql=self._sql,
-            catalog=self._catalog,
-            schema=self._schema or None,
-            template_params=self._template_params,
-            force_dataset_match=True,
-        )
+        # Lab execution path. The template is rendered once here; the
+        # rendered text is what gets checked and, in ``run()``, estimated.
+        try:
+            self._rendered_sql = render_and_authorize_sql(
+                self._database,
+                self._sql,
+                self._template_params,
+                catalog=self._catalog,
+                schema=self._schema or None,
+            )
+        except TemplateError as ex:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=str(ex),
+                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            ) from ex
 
     def _apply_sql_security(self, sql: str) -> str:
         """Run the disallowed-function/table, file-transfer, DML and RLS controls
@@ -136,8 +147,10 @@ class QueryEstimationCommand(BaseCommand):
         effective_schema = ""
         if disallowed_tables or rls_enabled:
             catalog = self._catalog or self._database.get_default_catalog()
+            # ``sql`` is already rendered, so it is resolved without
+            # template params rather than rendered again.
             resolved_schema = self._database.resolve_query_default_schema(
-                self._sql, self._schema, catalog, self._template_params
+                sql, self._schema, catalog
             )
             # An explicit schema still wins for matching/RLS targeting; otherwise
             # fall back to the runtime-resolved default.
@@ -192,21 +205,7 @@ class QueryEstimationCommand(BaseCommand):
     ) -> list[dict[str, Any]]:
         self.validate()
 
-        sql = self._sql
-        if self._template_params:
-            # Access is already checked in validate() before any rendering.
-            template_processor = get_template_processor(self._database)
-            try:
-                sql = template_processor.process_template(sql, **self._template_params)
-            except TemplateError as ex:
-                raise SupersetErrorException(
-                    SupersetError(
-                        message=str(ex),
-                        error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
-                        level=ErrorLevel.ERROR,
-                    ),
-                    status=400,
-                ) from ex
+        sql = self._rendered_sql
 
         # Apply the same SQL security controls used by the execution path
         # (sql_lab.execute_sql_statements) so cost estimation cannot be used to

@@ -4534,7 +4534,10 @@ PARTITION_MACRO_NAMES = (
 
 
 def process_jinja_sql(
-    sql: str, database: Database, template_params: Optional[dict[str, Any]] = None
+    sql: str,
+    database: Database,
+    template_params: Optional[dict[str, Any]] = None,
+    rendered_sql: Optional[str] = None,
 ) -> JinjaSQLResult:
     """
     Process Jinja-templated SQL and extract table references.
@@ -4550,6 +4553,11 @@ def process_jinja_sql(
     :param sql: The Jinjafied SQL statement
     :param database: The database associated with the SQL statement
     :param template_params: Optional template parameters for Jinja templating
+    :param rendered_sql: The already-rendered text of ``sql``. When given, ``sql``
+        is not rendered again: the tables named in its partition macros are read
+        from the template, and ``rendered_sql`` is parsed as-is, so the result
+        describes exactly the text that is executed. An empty string yields only
+        the partition macro tables.
     :returns: JinjaSQLResult containing the processed script and table references
     :raises SupersetSecurityException: If SQLGlot is unable to parse the SQL statement
     :raises jinja2.exceptions.TemplateError: If the Jinjafied SQL could not be rendered
@@ -4606,10 +4614,11 @@ def process_jinja_sql(
     # Render the neutralized template once, using the same context
     # ``process_template`` builds at execution time, so the validated SQL
     # matches the executed SQL. A no-op processor runs the raw SQL at
-    # execution time, so validate that raw SQL directly.
-    if isinstance(processor, NoOpTemplateProcessor):
+    # execution time, so validate that raw SQL directly. SQL the caller
+    # already rendered is parsed as-is.
+    if rendered_sql is None and isinstance(processor, NoOpTemplateProcessor):
         rendered_sql = processor.process_template(sql)
-    else:
+    elif rendered_sql is None:
         code = processor.env.compile(ast)
         template = Template.from_code(
             processor.env,

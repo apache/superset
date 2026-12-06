@@ -16,7 +16,7 @@
 # under the License.
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
 from flask_babel import gettext as __
@@ -27,7 +27,10 @@ from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetParseError
 from superset.models.sql_lab import TabState
-from superset.sql.parse import SQLScript
+from superset.sql.parse import process_jinja_sql, SQLScript
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
 
 DATABASE_KEYS = [
     "allow_file_upload",
@@ -160,3 +163,67 @@ def validate_export_sql(sql: str, engine: str) -> None:
             ),
             status=400,
         )
+
+
+def _has_partition_macros(sql: str, database: Database) -> bool:
+    """
+    Whether ``sql`` names a table in a partition macro, read without rendering.
+
+    A macro whose table cannot be read statically counts too, so the access
+    check decides how to treat it.
+    """
+    try:
+        return bool(process_jinja_sql(sql, database, rendered_sql="").tables)
+    except SupersetParseError:
+        return True
+
+
+def render_and_authorize_sql(
+    database: Database,
+    sql: str,
+    template_params: dict[str, Any],
+    catalog: str | None,
+    schema: str | None,
+) -> str:
+    """
+    Render templated SQL once and check access on the rendered text.
+
+    The returned text is exactly the text the access check parsed. Callers run
+    it (or estimate it, or inspect it) as-is, without rendering it again, so
+    the checked text and the executed text are the same string even when a
+    template renders differently from one call to the next.
+
+    Partition macros (e.g. ``latest_partition``) query the table they name
+    while the template renders, so those tables are checked first, before
+    rendering.
+
+    :param database: The database the SQL runs against
+    :param sql: The SQL, possibly templated
+    :param template_params: Parameters to render the template with
+    :param catalog: Catalog the query runs in, if any
+    :param schema: Schema the query runs in, if any
+    :returns: The rendered SQL
+    :raises SupersetSecurityException: If the user cannot access the SQL
+    :raises jinja2.exceptions.TemplateError: If the template could not be rendered
+    :raises SupersetParseError: If the SQL could not be parsed for the check
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import security_manager
+    from superset.jinja_context import get_template_processor
+
+    access_kwargs: dict[str, Any] = {
+        "database": database,
+        "sql": sql,
+        "catalog": catalog,
+        "schema": schema,
+        "template_params": template_params,
+        "force_dataset_match": True,
+    }
+    if _has_partition_macros(sql, database):
+        security_manager.raise_for_access(**access_kwargs, rendered_sql="")
+
+    rendered_sql = get_template_processor(database=database).process_template(
+        sql, **template_params
+    )
+    security_manager.raise_for_access(**access_kwargs, rendered_sql=rendered_sql)
+    return rendered_sql
