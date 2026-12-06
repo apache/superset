@@ -18,13 +18,22 @@
 import logging
 from typing import Any
 
-from superset import db, security_manager
+from marshmallow import ValidationError
+
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
 )
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+    stored_metadata,
+)
 from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
 from superset.utils import json
@@ -34,6 +43,41 @@ logger = logging.getLogger(__name__)
 
 
 JSON_KEYS = {"position": "position_json", "metadata": "json_metadata"}
+
+
+def merge_imported_refresh_policies(
+    configs: dict[str, Any], overwrite: bool, exceptions: list[ValidationError]
+) -> None:
+    """
+    Fill the policy fields an imported dashboard leaves out from the dashboard
+    it overwrites or restores, and check the merged policy again.
+    """
+    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+        return
+    for file_name, config in configs.items():
+        if not file_name.startswith("dashboards/"):
+            continue
+        metadata = config.get("metadata")
+        if not isinstance(metadata, dict) or not config.get("uuid"):
+            continue
+        existing = find_existing_for_import(Dashboard, str(config["uuid"]))
+        if existing is None or (existing.deleted_at is None and not overwrite):
+            continue
+        stored_policy = stored_metadata(existing.json_metadata).get(POLICY_KEY)
+        if not merge_stored_policy(metadata, stored_policy):
+            continue
+        if errors := check_refresh_policy(metadata):
+            exceptions.append(
+                ValidationError(
+                    {
+                        file_name: {
+                            "metadata": {
+                                error.field: [error.message] for error in errors
+                            }
+                        }
+                    }
+                )
+            )
 
 
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
@@ -373,6 +417,9 @@ def import_dashboard(  # noqa: C901
         )
         if existing:
             config["uuid"] = str(existing.uuid)
+    old_policy = (
+        stored_metadata(existing.json_metadata).get(POLICY_KEY) if existing else None
+    )
     if existing:
         if existing.deleted_at is not None:
             # RESTORE path — re-importing a soft-deleted UUID is an implicit
@@ -499,6 +546,10 @@ def import_dashboard(  # noqa: C901
     dashboard = Dashboard.import_from_dict(config, recursive=False)
     if dashboard.id is None:
         db.session.flush()
+
+    log_refresh_policy_change(
+        dashboard.id, old_policy, dashboard.params_dict.get(POLICY_KEY), "import_v1"
+    )
 
     if not existing and user:
         from superset.subjects.utils import (

@@ -226,6 +226,7 @@ class TestManageDashboardRoles:
             dashboard_title: str = "Test Dashboard"
             slug: str = "test-slug"
             is_managed_externally: bool = False
+            json_metadata: str | None = None
 
             @property
             def viewers(self) -> list[Mock]:

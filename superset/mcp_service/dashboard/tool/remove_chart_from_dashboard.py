@@ -50,6 +50,7 @@ from superset.mcp_service.dashboard.schemas import (
 )
 from superset.mcp_service.dashboard.tool.governance_utils import (
     managed_dashboard_refusal,
+    save_error_reason,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
 from superset.mcp_service.utils.url_utils import get_superset_base_url
@@ -505,5 +506,5 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             dashboard_url=None,
             removed_layout_keys=[],
             permission_denied=False,
-            error=f"Failed to remove chart from dashboard: {str(e)}",
+            error=f"Failed to remove chart from dashboard: {save_error_reason(e)}",
         )

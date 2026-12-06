@@ -133,10 +133,8 @@ export default function DashboardVersionHistory() {
 
   useDashboardVersionPreview(uuid);
 
-  const { requestRestore, openAsNew, restoreModal } = useVersionActions(
-    'dashboard',
-    uuid,
-  );
+  const { requestRestore, openAsNew, restoreModal, refreshAdjustModal } =
+    useVersionActions('dashboard', uuid);
 
   // Page rehydration after a restore happens in useDashboardVersionPreview;
   // here only the activity timeline needs a refresh so the new
@@ -249,7 +247,12 @@ export default function DashboardVersionHistory() {
   );
 
   if (!isPanelOpen) {
-    return restoreModal;
+    return (
+      <>
+        {restoreModal}
+        {refreshAdjustModal}
+      </>
+    );
   }
 
   return (
@@ -273,6 +276,7 @@ export default function DashboardVersionHistory() {
         sessionEntries={sessionEntries}
       />
       {restoreModal}
+      {refreshAdjustModal}
     </>
   );
 }

@@ -45,8 +45,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 from fastmcp import Client
+from marshmallow import ValidationError as MarshmallowValidationError
 
-from superset.commands.dashboard.exceptions import DashboardForbiddenError
+from superset.commands.dashboard.exceptions import (
+    DashboardForbiddenError,
+    DashboardRefreshPolicyInvalidError,
+)
+from superset.dashboards.refresh_policy import RefreshPolicyError
 from superset.mcp_service.app import mcp
 from superset.utils import json
 
@@ -1895,6 +1900,57 @@ async def test_dashboard_forbidden(mcp_server):
 
     assert data["permission_denied"] is True
     assert "permission" in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_policy_refusal_returns_the_reason(mcp_server):
+    """A refresh-policy refusal reports its reason, not a dict repr."""
+    prohibited = (
+        "Auto-refresh isn't allowed on this dashboard. "
+        'Set refresh frequency to "Don\'t refresh".'
+    )
+    dashboard = _mock_dashboard(filters=[EXISTING_SELECT_FILTER])
+    refusal = DashboardRefreshPolicyInvalidError(
+        [],
+        [
+            RefreshPolicyError(
+                "refresh_frequency", "auto_refresh_prohibited", prohibited
+            )
+        ],
+    )
+
+    with (
+        patch(DAO_FIND_BY_ID, return_value=dashboard),
+        patch(COMMAND_PATH, side_effect=refusal),
+    ):
+        data = await _call(
+            mcp_server,
+            {"dashboard_id": 1, "remove": ["NATIVE_FILTER-existing1"]},
+        )
+
+    assert data["error"] == f"Invalid dashboard update: {prohibited}"
+    assert data["permission_denied"] is False
+
+
+@pytest.mark.asyncio
+async def test_refresh_policy_refusal_keeps_other_validation_errors(mcp_server):
+    """Validation errors raised with the refusal stay in the message."""
+    dashboard = _mock_dashboard(filters=[EXISTING_SELECT_FILTER])
+    refusal = DashboardRefreshPolicyInvalidError(
+        [MarshmallowValidationError(["Must be unique"], field_name="slug")],
+        [RefreshPolicyError("refresh_frequency", "auto_refresh_prohibited", "No.")],
+    )
+
+    with (
+        patch(DAO_FIND_BY_ID, return_value=dashboard),
+        patch(COMMAND_PATH, side_effect=refusal),
+    ):
+        data = await _call(
+            mcp_server,
+            {"dashboard_id": 1, "remove": ["NATIVE_FILTER-existing1"]},
+        )
+
+    assert data["error"] == "Invalid dashboard update: No.; slug: Must be unique"
 
 
 # ---------------------------------------------------------------------------

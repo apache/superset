@@ -531,6 +531,24 @@ assists people when migrating to a new version.
   `test_empty_membership` and `test_empty_membership_in_or_group`, derived from
   the existing `identity` and `or` fixtures.
 
+- `AUTO_REFRESH_POLICY` (default `False`) enables per-dashboard auto-refresh
+  policies in Dashboard properties, JSON, API writes and imports. Policy bounds
+  are positive whole seconds or null. Policy dashboards
+  use configured standard intervals only; invalid defaults must be corrected when
+  changing refresh settings. Unrelated saves preserve outdated settings, except
+  that no save is accepted while the policy prohibits auto-refresh or is malformed
+  and the default refresh frequency is not 0, or while the policy allows
+  auto-refresh and a positive default is below
+  `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` (raising that limit can block
+  saves of existing policy dashboards). A copy is checked as a new dashboard;
+  when only the administrator's limits are broken, the copy endpoint returns
+  `adjusted_refresh_settings` to copy within them. A PUT that
+  omits `auto_refresh_policy` keeps the stored policy; send
+  `null` (or turn the policy off in Properties) to remove it. Disabling the flag
+  restores ordinary refresh behavior and retains stored policies for re-enabling.
+  While it is off, only the shape of a new or changed `auto_refresh_policy` is
+  checked. No migration is required.
+
 - Dashboard and chart `viewers` can no longer be added through the API or the MCP
   `manage_dashboard_roles` tool while the `ENABLE_VIEWERS` feature flag is off; such
   requests are rejected with a 422. Enforcement of existing viewers is unchanged (a

@@ -24,12 +24,14 @@ import {
   getChartMetadataRegistry,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { logging } from '@apache-superset/core/utils';
 import { waitFor } from 'spec/helpers/testing-library';
 
 import {
   SAVE_DASHBOARD_STARTED,
   saveDashboardRequest,
   SET_OVERRIDE_CONFIRM,
+  SET_COPY_REFRESH_ADJUST,
   fetchCharts,
   onRefresh,
   ON_FILTERS_REFRESH,
@@ -43,6 +45,7 @@ import {
   addSliceToDashboard,
   SET_UNSAVED_CHANGES,
   SAVE_DASHBOARD_FINISHED,
+  persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
@@ -53,6 +56,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
   SAVE_TYPE_NEWDASHBOARD,
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
 } from 'src/dashboard/util/constants';
 import {
   filterId,
@@ -1641,4 +1645,226 @@ test('a held publish toggle does not move the dashboard to a state the server re
     ),
   ).toBe(false);
   expect(heard).toHaveLength(1);
+});
+
+const colorsSyncState = {
+  dashboardInfo: { id: 7, metadata: { color_scheme: 'supersetColors' } },
+  dashboardState: {
+    labelsColorMapMustSync: true,
+    sharedLabelsColorsMustSync: false,
+  },
+};
+
+const colorsRefusal = (code: string, message: string) =>
+  new Response(
+    JSON.stringify({
+      errors: [{ code, field: 'json_metadata.refresh_frequency', message }],
+      message: { 'json_metadata.refresh_frequency': [message] },
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+test.each([
+  [
+    'auto_refresh_prohibited',
+    'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
+  ],
+  [
+    'below_minimum',
+    "The interval must be at least the administrator's minimum of 5 minutes.",
+  ],
+])(
+  'colors sync skips and logs a save refused with %s, without a toast',
+  async (code, message) => {
+    const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
+    const { getState, dispatch } = setup(colorsSyncState);
+    putStub.mockRestore();
+    putStub = jest
+      .spyOn(SupersetClient, 'put')
+      .mockRejectedValue(colorsRefusal(code, message));
+
+    await expect(
+      persistDashboardLabelsColor()(dispatch, getState),
+    ).resolves.toBeUndefined();
+
+    expect(putStub).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/v1/dashboard/7/colors?mark_updated=false',
+      }),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      'Skipped saving dashboard label colors:',
+      message,
+    );
+    expect(dispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: ADD_TOAST }),
+    );
+    warn.mockRestore();
+  },
+);
+
+test('colors sync still rejects on other validation errors', async () => {
+  const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
+  const { getState, dispatch } = setup(colorsSyncState);
+  const failure = colorsRefusal(
+    'invalid_refresh_frequency',
+    'Refresh frequency must be 0 or a whole number of seconds.',
+  );
+  putStub.mockRestore();
+  putStub = jest.spyOn(SupersetClient, 'put').mockRejectedValue(failure);
+
+  await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
+    failure,
+  );
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+test('colors sync still rejects on other save errors', async () => {
+  const { getState, dispatch } = setup(colorsSyncState);
+  const failure = new Response('{}', {
+    status: 500,
+    statusText: 'INTERNAL SERVER ERROR',
+  });
+  putStub.mockRestore();
+  putStub = jest.spyOn(SupersetClient, 'put').mockRejectedValue(failure);
+
+  await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
+    failure,
+  );
+});
+
+const removedIntervalRefusal = (adjusted: boolean) =>
+  new Response(
+    JSON.stringify({
+      message: {
+        'json_metadata.auto_refresh_policy.maximum_refresh_interval': [
+          "6 hours isn't a standard interval. Select one from the list.",
+        ],
+      },
+      errors: [
+        {
+          field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+          code: 'invalid_boundary',
+          message:
+            "6 hours isn't a standard interval. Select one from the list.",
+        },
+      ],
+      ...(adjusted && {
+        refresh_policy_adjustments: [
+          {
+            field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+            old: 21600,
+            new: 3600,
+          },
+        ],
+        adjusted_refresh_settings: {
+          auto_refresh_policy: { maximum_refresh_interval: 3600 },
+          refresh_frequency: 300,
+        },
+      }),
+    }),
+    { status: 422 },
+  );
+
+test.each([
+  [SAVE_TYPE_NEWDASHBOARD, false],
+  [SAVE_TYPE_NEWDASHBOARD_ADJUSTED, true],
+])(
+  'a %s Save As outside the admin refresh limits asks instead of copying',
+  async (saveType, changed) => {
+    const { getState, dispatch } = setup({
+      dashboardState: { hasUnsavedChanges: true },
+    });
+    mockNavigateTo.mockClear();
+    postStub.mockRestore();
+    postStub = jest
+      .spyOn(SupersetClient, 'post')
+      .mockRejectedValue(removedIntervalRefusal(true));
+
+    await saveDashboardRequest(
+      newDashboardData,
+      13,
+      saveType,
+    )(dispatch, getState);
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({
+        type: SET_COPY_REFRESH_ADJUST,
+        copyRefreshAdjustMetadata: {
+          dashboardId: 13,
+          data: newDashboardData,
+          adjustments: [
+            {
+              field:
+                'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+              old: 21600,
+              new: 3600,
+            },
+          ],
+          settings: {
+            auto_refresh_policy: { maximum_refresh_interval: 3600 },
+            refresh_frequency: 300,
+          },
+          changed,
+        },
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+    expect(findDangerToast(dispatch)).toBeUndefined();
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+  },
+);
+
+test('a refused Save As with no adjustment shows the error toast', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  postStub.mockRestore();
+  postStub = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValue(removedIntervalRefusal(false));
+
+  await saveDashboardRequest(
+    newDashboardData,
+    13,
+    SAVE_TYPE_NEWDASHBOARD,
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(findDangerToast(dispatch)?.payload.text).toContain(
+      "6 hours isn't a standard interval. Select one from the list.",
+    ),
+  );
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: SET_COPY_REFRESH_ADJUST }),
+  );
+});
+
+test('an adjusted Save As posts the settings within the limits and opens the copy', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: { id: 40, last_modified_time: 0 } },
+  } as unknown as JsonResponse);
+  const settings = {
+    auto_refresh_policy: { maximum_refresh_interval: 3600 },
+    refresh_frequency: 300,
+  };
+
+  await saveDashboardRequest(
+    { ...newDashboardData, metadata: settings },
+    13,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+  )(dispatch, getState);
+
+  const { endpoint, jsonPayload } = postStub.mock.calls[0][0];
+  expect(endpoint).toBe('/api/v1/dashboard/13/copy/');
+  expect(JSON.parse(jsonPayload.json_metadata)).toMatchObject(settings);
+  await waitFor(() =>
+    expect(mockNavigateTo).toHaveBeenCalledWith('/dashboard/40/'),
+  );
 });

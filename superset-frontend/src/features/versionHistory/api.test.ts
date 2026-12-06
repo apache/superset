@@ -136,6 +136,50 @@ test('createDashboardFromSnapshot copies via the source dashboard with snapshot 
   expect(metadata.positions).toEqual(positions);
 });
 
+test('createDashboardFromSnapshot sends adjusted refresh settings over the snapshot ones', async () => {
+  fetchMock.get(LIST_ENDPOINT, { result: [{ id: 42 }], count: 1 });
+  fetchMock.get(CHART_LIST_ENDPOINT, { result: [{ id: 101 }], count: 1 });
+  fetchMock.post(
+    COPY_ENDPOINT,
+    { result: { id: 78, last_modified_time: 1 } },
+    { name: 'post-adjusted-copy' },
+  );
+  const settings = {
+    auto_refresh_policy: {
+      auto_refresh_allowed: true,
+      maximum_refresh_interval: 3600,
+    },
+    refresh_frequency: 600,
+  };
+
+  await createDashboardFromSnapshot(
+    'dash-uuid',
+    {
+      ...snapshot,
+      json_metadata: JSON.stringify({
+        color_scheme: 'supersetColors',
+        auto_refresh_policy: {
+          auto_refresh_allowed: true,
+          maximum_refresh_interval: 21600,
+        },
+        refresh_frequency: 10,
+      }),
+    },
+    'Sales overview (copy from Dec 5)',
+    settings,
+  );
+
+  const [call] = fetchMock.callHistory.calls('post-adjusted-copy');
+  const metadata = JSON.parse(
+    JSON.parse(call.options.body as string).json_metadata,
+  );
+  expect(metadata).toMatchObject({
+    ...settings,
+    color_scheme: 'supersetColors',
+  });
+  expect(metadata.positions).toEqual(positions);
+});
+
 test('createDashboardFromSnapshot swaps deleted-chart slots for placeholders', async () => {
   const positionsWithDeleted = {
     ...positions,

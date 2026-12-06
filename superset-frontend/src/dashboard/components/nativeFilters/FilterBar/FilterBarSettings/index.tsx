@@ -106,7 +106,11 @@ const FilterBarSettings = () => {
       if (!isEnabled) {
         dispatch(clearDataMaskState());
       }
-      await dispatch(saveCrossFiltersSetting(isEnabled));
+      try {
+        await dispatch(saveCrossFiltersSetting(isEnabled));
+      } catch {
+        setCrossFiltersEnabled(!isEnabled);
+      }
     },
     [dispatch],
   );

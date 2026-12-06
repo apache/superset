@@ -273,3 +273,54 @@ test('On failed request, restore previous selection', async () => {
     ).not.toBeInTheDocument();
   });
 });
+
+const PROHIBITED =
+  'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".';
+
+const refusal = () =>
+  new Response(
+    JSON.stringify({
+      errors: [
+        {
+          code: 'auto_refresh_prohibited',
+          field: 'json_metadata.refresh_frequency',
+          message: PROHIBITED,
+        },
+      ],
+      message: { 'json_metadata.refresh_frequency': [PROHIBITED] },
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+test('Refused cross-filtering change shows the server reason and restores the checkbox', async () => {
+  fetchMock.put('glob:*/api/v1/dashboard/1', refusal);
+  const dangerToastSpy = jest.spyOn(mockedMessageActions, 'addDangerToast');
+
+  await setup();
+  await userEvent.click(screen.getByRole('button', { name: 'setting' }));
+  await userEvent.click(screen.getByRole('checkbox'));
+
+  await waitFor(() => {
+    expect(dangerToastSpy).toHaveBeenCalledWith(
+      `Sorry, there was an error saving this dashboard: ${PROHIBITED}`,
+    );
+  });
+  await userEvent.click(screen.getByLabelText('setting'));
+  expect(await screen.findByRole('checkbox')).toBeChecked();
+});
+
+test('Refused orientation change shows the server reason, not the status text', async () => {
+  fetchMock.put('glob:*/api/v1/dashboard/1', refusal);
+  const dangerToastSpy = jest.spyOn(mockedMessageActions, 'addDangerToast');
+
+  await setup();
+  await userEvent.click(screen.getByRole('img', { name: /setting/i }));
+  await userEvent.hover(await screen.findByText('Orientation of filter bar'));
+  await userEvent.click(await screen.findByText('Horizontal (Top)'));
+
+  await waitFor(() => {
+    expect(dangerToastSpy).toHaveBeenCalledWith(
+      `Sorry, there was an error saving this dashboard: ${PROHIBITED}`,
+    );
+  });
+});

@@ -962,3 +962,109 @@ test.each([
     }
   },
 );
+
+const PROHIBITED =
+  'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".';
+
+const saveChartToDashboardTab = async (putResponse: Response) => {
+  const dashboardId = 10;
+  fetchMock.removeRoutes();
+  fetchMock.get(`glob:*/api/v1/dashboard/${dashboardId}/tabs`, {
+    result: {
+      tab_tree: [
+        { value: 'TAB-1', title: 'Tab 1', parents: ['ROOT_ID'], children: [] },
+      ],
+    },
+  });
+  fetchMock.get(`glob:*/api/v1/dashboard/${dashboardId}`, {
+    result: {
+      id: dashboardId,
+      dashboard_title: 'Sales',
+      owners: [{ id: 1 }],
+      position_json: JSON.stringify({
+        'TAB-1': { type: 'TAB', id: 'TAB-1', children: [] },
+      }),
+    },
+  });
+  fetchMock.put(`glob:*/api/v1/dashboard/${dashboardId}`, putResponse);
+  const addDangerToast = jest.fn();
+  const createSlice = jest.fn().mockResolvedValue({ id: 1 });
+  const store = mockStore({
+    ...initialState,
+    explore: {
+      ...initialState.explore,
+      datasource: { type: 'table' },
+      slice: null,
+    },
+    user: {
+      userId: 1,
+      username: 'admin',
+      permissions: {},
+      roles: { Admin: [['can_write', 'Dashboard']] },
+    },
+  });
+  const { getByRole, getByTestId } = setup(
+    {
+      ...defaultProps,
+      addDangerToast,
+      dashboardId,
+      actions: {
+        createSlice,
+        setFormData: jest.fn(),
+        saveSliceFailed: jest.fn(),
+      },
+    },
+    store,
+  );
+  await waitFor(() => expect(getByTestId('mock-tree-select')).toBeEnabled());
+  fireEvent.change(getByTestId('new-chart-name'), {
+    target: { value: 'New chart' },
+  });
+  fireEvent.click(getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(addDangerToast).toHaveBeenCalled());
+  expect(createSlice).toHaveBeenCalled();
+  return addDangerToast;
+};
+
+test('adding a saved chart to a tab says the chart was saved and shows the server refusal reason', async () => {
+  const addDangerToast = await saveChartToDashboardTab(
+    new Response(
+      JSON.stringify({
+        errors: [
+          {
+            code: 'auto_refresh_prohibited',
+            field: 'json_metadata.refresh_frequency',
+            message: PROHIBITED,
+          },
+        ],
+        message: { 'json_metadata.refresh_frequency': [PROHIBITED] },
+      }),
+      { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+    ),
+  );
+
+  await waitFor(() => expect(addDangerToast).toHaveBeenCalledTimes(2));
+  expect(addDangerToast).toHaveBeenNthCalledWith(
+    1,
+    'Chart was saved but could not be added to the selected tab.',
+  );
+  expect(addDangerToast).toHaveBeenNthCalledWith(
+    2,
+    `Sorry, there was an error saving this dashboard: ${PROHIBITED}`,
+  );
+});
+
+test('adding a saved chart to a tab keeps the generic toast on a server error', async () => {
+  const addDangerToast = await saveChartToDashboardTab(
+    new Response(JSON.stringify({ message: 'Fatal error' }), {
+      status: 500,
+      statusText: 'INTERNAL SERVER ERROR',
+    }),
+  );
+
+  expect(addDangerToast).toHaveBeenCalledWith(
+    'Chart was saved but could not be added to the selected tab.',
+  );
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(addDangerToast).toHaveBeenCalledTimes(1);
+});
