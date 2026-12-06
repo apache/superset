@@ -19,9 +19,10 @@ from datetime import datetime
 from typing import Optional
 
 import pytest
+import sqlglot
 from sqlalchemy import column
 
-from superset.db_engine_specs.kusto import KustoKqlEngineSpec
+from superset.db_engine_specs.kusto import KustoKqlEngineSpec, KustoSqlEngineSpec
 from superset.sql.parse import SQLScript
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -141,6 +142,29 @@ def test_timegrain_expressions(in_duration: str, expected_result: str) -> None:
     assert str(actual_result) == expected_result
 
 
+@pytest.mark.parametrize(
+    "time_grain",
+    [grain for grain in KustoSqlEngineSpec._time_grain_expressions if grain],
+)
+def test_sql_timegrain_expressions_are_valid_tsql(time_grain: str) -> None:
+    """
+    Every KustoSQL time grain expression must parse as T-SQL.
+    """
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain=time_grain
+    )
+    sqlglot.parse_one(f"SELECT {actual_result}", read="tsql")
+
+
+def test_sql_timegrain_second() -> None:
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain="PT1S"
+    )
+    assert " ".join(str(actual_result).split()) == (
+        "DATEADD(second, DATEDIFF(second, '2000-01-01', temporal), '2000-01-01')"
+    )
+
+
 def test_epoch_to_dttm() -> None:
     """
     Test that KQL engine spec returns correct epoch to datetime conversion template.
@@ -224,3 +248,13 @@ def test_kql_execute_array_processing(raw_query: str, expected_query: str) -> No
     KustoKqlEngineSpec.execute(mock_cursor, raw_query, mock_db)
 
     mock_cursor.execute.assert_called_once_with(expected_query)
+
+
+def test_kql_metadata() -> None:
+    from superset.db_engine_specs.kusto import KustoSqlEngineSpec
+
+    assert "known_incompatibilities" in KustoKqlEngineSpec.metadata
+    assert (
+        KustoKqlEngineSpec.metadata["known_incompatibilities"]
+        == KustoSqlEngineSpec.metadata["known_incompatibilities"]
+    )

@@ -24,6 +24,8 @@
  * than being answered by a catch-all mock.
  */
 import {
+  ChartCustomization,
+  ChartCustomizationType,
   DatasourceType,
   Filter,
   NativeFilterType,
@@ -122,11 +124,15 @@ const forbidDatasetRequests = (id: number, body?: object) => {
   );
 };
 
-const mockSemanticViewStructure = (id: number, name = VIEW_NAME) => {
+const mockSemanticViewStructure = (
+  id: number,
+  name = VIEW_NAME,
+  version: string | null = null,
+) => {
   fetchMock.get(structureRoute(id), {
     result: {
       name,
-      semantic_selection_version: null,
+      semantic_selection_version: version,
       description: null,
       cache_timeout: null,
       dimensions: semanticViewDimensions.map(dimension => ({
@@ -169,12 +175,16 @@ const stateFor = (
   datasources: Record<string, MockDashboardDatasource>,
   chartUids: string[],
   savedFilters: Filter[] = [],
+  savedCustomizations: ChartCustomization[] = [],
 ) => ({
   datasources,
   charts: dashboardCharts(...chartUids),
   dashboardLayout: { present: {}, past: [], future: [] },
   dashboardInfo: {
-    metadata: { native_filter_configuration: savedFilters },
+    metadata: {
+      native_filter_configuration: savedFilters,
+      chart_customization_config: savedCustomizations,
+    },
   },
 });
 
@@ -328,6 +338,44 @@ const savedSemanticFilter = (
   targets: [{ datasetId, datasourceType, column: { name: column } }],
 });
 
+test('the semantic field warning wraps its action in narrow modal content', async () => {
+  forbidDatasetRequests(VIEW_ID);
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const legacyFilter = savedSemanticFilter(
+    'NATIVE_FILTER-semantic',
+    'Status',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'Orders.status',
+  );
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacyFilter],
+    ),
+    { ...props, createNewOnOpen: false },
+  );
+
+  const warning = await screen.findByRole('alert');
+  expect(
+    within(warning).getByText('Choose current semantic filter fields'),
+  ).toBeInTheDocument();
+  const section = warning.querySelector('.ant-alert-section') as HTMLElement;
+  const actions = warning.querySelector('.ant-alert-actions') as HTMLElement;
+  expect(warning.style.flexWrap).toBe('wrap');
+  expect(section.style.flex).toBe('1 1 0%');
+  expect(actions.style.maxWidth).toBe('100%');
+  expect(actions.style.flexBasis).toBe('100%');
+  expect(actions.style.order).toBe('1');
+  const button = within(warning).getByRole('button', {
+    name: 'Start field selection',
+  });
+  expect(actions).toContainElement(button);
+  expect(button).toHaveStyleRule('min-height', '32px');
+  expect(button).toHaveStyleRule('padding-block', '4px');
+});
+
 const saveAndCapture = async (onSave: jest.Mock, name = 'Status') => {
   const nameInput = screen.getByRole('textbox', { name: /^filter name$/i });
   await userEvent.clear(nameInput);
@@ -380,7 +428,7 @@ test.each([
   },
 );
 
-test('a new display control on a semantic-view dashboard binds to the semantic view', async () => {
+test('a semantic-only dashboard does not offer Dynamic group by', async () => {
   forbidDatasetRequests(VIEW_ID);
   mockSemanticViewStructure(VIEW_ID);
 
@@ -393,13 +441,142 @@ test('a new display control on a semantic-view dashboard binds to the semantic v
   await userEvent.click(
     await screen.findByRole('combobox', { name: 'Customization type' }),
   );
-  await userEvent.click(await screen.findByText('Dynamic group by'));
+  expect(screen.queryByText('Dynamic group by')).not.toBeInTheDocument();
+});
 
-  await waitForDatasourceRequest(VIEW_ID);
-  expect(forbiddenRequests).toEqual([]);
+test('an ordinary-dataset dashboard still offers Dynamic group by', async () => {
+  allowDatasetRequests(7);
+  renderModal(
+    stateFor(dashboardDatasources(sqlDatasetEntry(7)), ['7__table']),
+    { ...props, createNewOnOpen: false },
+  );
+  await userEvent.hover(screen.getByTestId('new-item-dropdown-button'));
+  fireEvent.click(await screen.findByText('Add display control'));
+  await userEvent.click(
+    await screen.findByRole('combobox', { name: 'Customization type' }),
+  );
+  expect(await screen.findByText('Dynamic group by')).toBeInTheDocument();
+});
+
+test('an empty dashboard still offers Dynamic group by for a future SQL dataset', async () => {
+  renderModal(stateFor({}, []), { ...props, createNewOnOpen: false });
+  await userEvent.hover(screen.getByTestId('new-item-dropdown-button'));
+  fireEvent.click(await screen.findByText('Add display control'));
+  await userEvent.click(
+    await screen.findByRole('combobox', { name: 'Customization type' }),
+  );
+  expect(await screen.findByText('Dynamic group by')).toBeInTheDocument();
+});
+
+test('Dynamic group by defaults to an ordinary dataset on a mixed dashboard', async () => {
+  allowDatasetRequests(7);
+  mockSemanticViewStructure(VIEW_ID);
+  renderModal(
+    stateFor(
+      dashboardDatasources(sqlDatasetEntry(7), semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`, `${VIEW_ID}__semantic_view`, '7__table'],
+    ),
+    { ...props, createNewOnOpen: false },
+  );
+  await userEvent.hover(screen.getByTestId('new-item-dropdown-button'));
+  fireEvent.click(await screen.findByText('Add display control'));
+  await userEvent.click(
+    await screen.findByRole('combobox', { name: 'Customization type' }),
+  );
+  await userEvent.click(await screen.findByText('Dynamic group by'));
   expect(
-    await within(await findDatasourceField()).findByText(VIEW_NAME),
+    await within(await findDatasourceField()).findByText('sql_orders'),
   ).toBeInTheDocument();
+});
+
+test('a saved semantic Dynamic group by is shown as an unsupported removable control', async () => {
+  mockSemanticViewStructure(VIEW_ID);
+  const savedControl: ChartCustomization = {
+    id: 'CHART_CUSTOMIZATION-saved-semantic',
+    name: 'Group by',
+    type: ChartCustomizationType.ChartCustomization,
+    filterType: ChartCustomizationPlugins.DynamicGroupBy,
+    targets: [
+      { datasetId: VIEW_ID, datasourceType: DatasourceType.SemanticView },
+    ],
+    scope: { rootPath: [], excluded: [] },
+    controlValues: {},
+    defaultDataMask: {},
+  };
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [],
+      [savedControl],
+    ),
+    {
+      ...props,
+      createNewOnOpen: false,
+      initialFilterId: savedControl.id,
+    },
+  );
+  expect(
+    await screen.findByText(
+      'Dynamic group by is not supported on semantic views. Remove this display control to stop storing it.',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: 'Customization type' }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Datasource is required')).not.toBeInTheDocument();
+  expect(
+    within(screen.getByTestId('customization-title-container')).getByRole(
+      'button',
+      { name: 'Remove customization' },
+    ),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.called(structureRoute(VIEW_ID))).toBe(false);
+});
+
+test('editing another filter saves with a hidden semantic group-by preserved', async () => {
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const savedControl: ChartCustomization = {
+    id: 'CHART_CUSTOMIZATION-hidden-semantic',
+    name: 'Saved group by',
+    type: ChartCustomizationType.ChartCustomization,
+    filterType: ChartCustomizationPlugins.DynamicGroupBy,
+    targets: [
+      { datasetId: VIEW_ID, datasourceType: DatasourceType.SemanticView },
+    ],
+    scope: { rootPath: [], excluded: [] },
+    controlValues: { enableEmptyFilter: true },
+    defaultDataMask: { filterState: { value: ['Orders.status'] } },
+  };
+  const filter = savedSemanticFilter(
+    'NATIVE_FILTER-status',
+    'Status',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'Orders.status',
+  );
+  mockSemanticViewStructure(VIEW_ID);
+  const state = stateFor(
+    dashboardDatasources(semanticViewEntry(VIEW_ID)),
+    [`${VIEW_ID}__semantic_view`],
+    [filter],
+    [savedControl],
+  );
+  renderModal(state, {
+    ...props,
+    onSave,
+    createNewOnOpen: false,
+    initialFilterId: savedControl.id,
+  });
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getByText('Status'),
+  );
+  const changes = await saveAndCapture(onSave, 'Updated status');
+  expect(changes.filterChanges.modified[0].name).toBe('Updated status');
+  expect(changes.customizationChanges).toBeUndefined();
+  expect(state.dashboardInfo.metadata.chart_customization_config).toEqual([
+    savedControl,
+  ]);
 });
 
 test('a same-id SQL dataset never supplies data to a semantic-view default', async () => {
@@ -467,6 +644,618 @@ test('saving a default semantic-view filter records the semantic-view target', a
     },
   ]);
   expect(forbiddenRequests).toEqual([]);
+});
+
+test('a new versioned semantic filter saves current selections without a legacy banner', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const { unmount } = renderModal(semanticOnlyState(), { ...props, onSave });
+  await waitForDatasourceRequest(VIEW_ID);
+  await openColumnOptions();
+  await pickOpenOption('Orders.status');
+  expect(
+    screen.queryByText('Choose current semantic filter fields'),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('Exact match (IN)')).toBeInTheDocument();
+  fetchMock.callHistory.clear();
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: /^filter has default value/i }),
+  );
+  await waitFor(() => expect(chartDataDatasources().length).toBeGreaterThan(0));
+  fetchMock.callHistory
+    .calls('glob:*/api/v1/chart/data*')
+    .forEach(({ options }) => {
+      const query = JSON.parse(String(options.body));
+      expect(query.datasource).toEqual({
+        id: VIEW_ID,
+        type: DatasourceType.SemanticView,
+      });
+      expect(query.form_data.semantic_selection_version).toBe('member-id-v1');
+      expect(query.queries[0].extras.semantic_selection_version).toBe(
+        'member-id-v1',
+      );
+    });
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: /^filter has default value/i }),
+  );
+  const { filterChanges } = await saveAndCapture(onSave);
+  expect(filterChanges.modified[0].targets[0]).toEqual({
+    datasetId: VIEW_ID,
+    datasourceType: DatasourceType.SemanticView,
+    column: { name: 'Orders.status' },
+    semantic_selection_version: 'member-id-v1',
+  });
+  unmount();
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [filterChanges.modified[0]],
+    ),
+    { ...props, createNewOnOpen: false },
+  );
+  expect(await screen.findByText('Orders.status')).toBeInTheDocument();
+  expect(
+    screen.queryByText('Choose current semantic filter fields'),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('Exact match (IN)')).toBeInTheDocument();
+});
+
+test('a new versioned semantic range filter does not need legacy migration', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(semanticOnlyState(), { ...props, onSave });
+  await waitForDatasourceRequest(VIEW_ID);
+  await selectFilterType(/^value$/i, /^numerical range$/i);
+  await openColumnOptions();
+  await pickOpenOption('Orders.amount');
+  expect(
+    await within(await findDatasourceField()).findByText(VIEW_NAME),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText('Choose current semantic filter fields'),
+  ).not.toBeInTheDocument();
+  const { filterChanges } = await saveAndCapture(onSave, 'Amount');
+  expect(filterChanges.modified[0].targets[0]).toEqual(
+    expect.objectContaining({
+      datasourceType: DatasourceType.SemanticView,
+      semantic_selection_version: 'member-id-v1',
+      column: { name: 'Orders.amount' },
+    }),
+  );
+});
+
+test('switching back to a semantic view does not certify a retained sort metric', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  allowDatasetRequests(7);
+  fetchMock.removeRoute('datasource-list');
+  mockCombinedDatasourceList([
+    sqlListItem(7),
+    { id: VIEW_ID, table_name: VIEW_NAME, kind: 'semantic_view' },
+  ]);
+  renderModal(semanticOnlyState());
+  await waitForDatasourceRequest(VIEW_ID);
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Sort filter values' }),
+  );
+  await userEvent.click(screen.getByRole('combobox', { name: 'Sort metric' }));
+  await pickOpenOption('Orders.count');
+  await chooseDatasource('sql_orders');
+  expect(
+    await within(await findDatasourceField()).findByText('sql_orders'),
+  ).toBeInTheDocument();
+  await chooseDatasource(VIEW_NAME);
+  expect(
+    await screen.findByRole('button', { name: 'Start field selection' }),
+  ).toBeInTheDocument();
+});
+
+const SAVE_BLOCKED_TEXT = /cannot be saved until you start field selection/i;
+
+const saveButton = () => screen.getByRole('button', { name: /^save$/i });
+
+/** A dashboard with SQL dataset 7 and the semantic view, both selectable. */
+const mixedState = (savedFilters: Filter[]) => {
+  allowDatasetRequests(7);
+  fetchMock.removeRoute('datasource-list');
+  mockCombinedDatasourceList([
+    sqlListItem(7),
+    { id: VIEW_ID, table_name: VIEW_NAME, kind: 'semantic_view' },
+  ]);
+  return stateFor(
+    dashboardDatasources(sqlDatasetEntry(7), semanticViewEntry(VIEW_ID)),
+    ['7__table', `${VIEW_ID}__semantic_view`],
+    savedFilters,
+  );
+};
+
+const savedOnView = (id: string, version?: string) => {
+  const filter = savedSemanticFilter(
+    id,
+    'Status',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'Orders.status',
+  );
+  filter.targets[0].semantic_selection_version = version;
+  return filter;
+};
+
+test('a saved filter re-pointed at a semantic view cannot save until Start and reselection', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    mixedState([
+      savedSemanticFilter(
+        'NATIVE_FILTER-repoint',
+        'Status',
+        7,
+        DatasourceType.Table,
+        'sql_only_column',
+      ),
+    ]),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await chooseDatasource(VIEW_NAME);
+  await openColumnOptions();
+  await pickOpenOption('Orders.status');
+  // The banner says, before any save attempt, that this control is blocked.
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Start field selection' }),
+  );
+  await openColumnOptions();
+  await pickOpenOption('Orders.status');
+  const { filterChanges } = await saveAndCapture(onSave);
+  expect(filterChanges.modified[0].targets[0]).toEqual({
+    datasetId: VIEW_ID,
+    datasourceType: DatasourceType.SemanticView,
+    column: { name: 'Orders.status' },
+    semantic_selection_version: 'member-id-v1',
+  });
+});
+
+test('a re-pointed filter that goes back to its SQL dataset saves normally', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    mixedState([
+      savedSemanticFilter(
+        'NATIVE_FILTER-revert',
+        'Status',
+        7,
+        DatasourceType.Table,
+        'sql_only_column',
+      ),
+    ]),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await chooseDatasource(VIEW_NAME);
+  await openColumnOptions();
+  await pickOpenOption('Orders.status');
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  await chooseDatasource('sql_orders');
+  await openColumnOptions();
+  await pickOpenOption('sql_only_column');
+  const { filterChanges } = await saveAndCapture(onSave, 'SQL status');
+  expect(filterChanges.modified[0].targets[0]).toEqual({
+    datasetId: 7,
+    datasourceType: DatasourceType.Table,
+    column: { name: 'sql_only_column' },
+  });
+});
+
+test.each([undefined, 'old-member-format'])(
+  'an untouched saved semantic filter with version %s does not block saving',
+  async version => {
+    mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    renderModal(
+      stateFor(
+        dashboardDatasources(semanticViewEntry(VIEW_ID)),
+        [`${VIEW_ID}__semantic_view`],
+        [savedOnView('NATIVE_FILTER-legacy', version)],
+      ),
+      { ...props, onSave, createNewOnOpen: false },
+    );
+    // The legacy banner is shown, but only as advice.
+    await screen.findByRole('button', { name: 'Start field selection' });
+    expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+    const { filterChanges } = await saveAndCapture(onSave, 'Renamed');
+    const [target] = filterChanges.modified[0].targets;
+    expect(target.column).toEqual({ name: 'Orders.status' });
+    // Never stamped automatically: its selections were made under the old format.
+    expect(target.semantic_selection_version).toBe(version);
+  },
+);
+
+test.each([undefined, 'old-member-format'])(
+  'a saved semantic filter with version %s whose column changed cannot save before Start',
+  async version => {
+    mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    renderModal(
+      stateFor(
+        dashboardDatasources(semanticViewEntry(VIEW_ID)),
+        [`${VIEW_ID}__semantic_view`],
+        [savedOnView('NATIVE_FILTER-legacy-column', version)],
+      ),
+      { ...props, onSave, createNewOnOpen: false },
+    );
+    await screen.findByRole('button', { name: 'Start field selection' });
+    await openColumnOptions();
+    await pickOpenOption('Orders.amount');
+    expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+    expect(onSave).not.toHaveBeenCalled();
+    // Choosing the saved column again lifts the block without a reset.
+    await openColumnOptions();
+    await pickOpenOption('Orders.status');
+    await waitFor(() =>
+      expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument(),
+    );
+    const { filterChanges } = await saveAndCapture(onSave);
+    expect(
+      filterChanges.modified[0].targets[0].semantic_selection_version,
+    ).toBe(version);
+  },
+);
+
+test('an opened legacy filter whose column the view no longer offers does not block other saves', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const legacy = savedSemanticFilter(
+    'NATIVE_FILTER-legacy-time',
+    'Legacy',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'status',
+  );
+  // A type with no required column, so only the version rule could block it;
+  // its saved column has no field in the form, as a dropped column has none.
+  legacy.filterType = 'filter_timegrain';
+  const current = savedOnView('NATIVE_FILTER-current-2', 'member-id-v1');
+  current.name = 'Current';
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacy, current],
+    ),
+    { ...props, onSave, createNewOnOpen: false, initialFilterId: legacy.id },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getByText('Current'),
+  );
+  await saveAndCapture(onSave, 'Current renamed');
+  expect(onSave).toHaveBeenCalledTimes(1);
+});
+
+test('an untouched legacy select filter whose column the view no longer offers is not blocked for its version', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const legacy = savedSemanticFilter(
+    'NATIVE_FILTER-legacy-missing',
+    'Legacy',
+    VIEW_ID,
+    DatasourceType.SemanticView,
+    'status',
+  );
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacy],
+    ),
+    { ...props, createNewOnOpen: false },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  await openColumnOptions();
+  // Wait until the column select has dropped the missing column.
+  await waitFor(() => expect(selectedColumn()).toBeNull());
+  expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+});
+
+test('a legacy filter whose column changed stays blocked after remove and restore', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [savedOnView('NATIVE_FILTER-remove-restore')],
+    ),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  await openColumnOptions();
+  await pickOpenOption('Orders.amount');
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  const firstTab = within(
+    screen.getByTestId('filter-title-container'),
+  ).getAllByRole('tab')[0];
+  await userEvent.click(
+    within(firstTab).getByRole('button', { name: /remove filter/i }),
+  );
+  await userEvent.click(await screen.findByTestId('restore-filter-button'));
+  // The restored form remounts its fields, but the chosen column still differs.
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+test('a legacy filter whose type changed cannot save before Start', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [savedOnView('NATIVE_FILTER-type-change')],
+    ),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await screen.findByRole('button', { name: 'Start field selection' });
+  expect(screen.queryByText(SAVE_BLOCKED_TEXT)).not.toBeInTheDocument();
+  // The type change clears the column, so the column rule cannot catch it.
+  await selectFilterType(/^value$/i, /^time column$/i);
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+test('a current-version saved semantic filter saves after its column changes', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [savedOnView('NATIVE_FILTER-current', 'member-id-v1')],
+    ),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await openColumnOptions();
+  await pickOpenOption('Orders.amount');
+  expect(
+    screen.queryByText('Choose current semantic filter fields'),
+  ).not.toBeInTheDocument();
+  const { filterChanges } = await saveAndCapture(onSave);
+  expect(filterChanges.modified[0].targets[0]).toEqual({
+    datasetId: VIEW_ID,
+    datasourceType: DatasourceType.SemanticView,
+    column: { name: 'Orders.amount' },
+    semantic_selection_version: 'member-id-v1',
+  });
+});
+
+test('an untouched legacy filter does not block saving an edit to another filter', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const current = savedOnView('NATIVE_FILTER-current', 'member-id-v1');
+  current.name = 'Current';
+  const legacy = savedOnView('NATIVE_FILTER-legacy');
+  legacy.name = 'Legacy';
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacy, current],
+    ),
+    {
+      ...props,
+      onSave,
+      createNewOnOpen: false,
+      initialFilterId: legacy.id,
+    },
+  );
+  // The legacy filter is opened (and so mounted) first.
+  await screen.findByRole('button', { name: 'Start field selection' });
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getByText('Current'),
+  );
+  const { filterChanges } = await saveAndCapture(onSave, 'Current renamed');
+  expect(onSave).toHaveBeenCalledTimes(1);
+  expect(
+    filterChanges.modified.find((filter: Filter) => filter.id === legacy.id)
+      ?.targets[0].semantic_selection_version,
+  ).toBeUndefined();
+});
+
+test('Start re-enables Save for a re-pointed control with no column', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const timeGrain: Filter = {
+    ...savedSemanticFilter(
+      'NATIVE_FILTER-grain',
+      'Grain',
+      7,
+      DatasourceType.Table,
+      'unused',
+    ),
+    filterType: 'filter_timegrain',
+    targets: [{ datasetId: 7, datasourceType: DatasourceType.Table }],
+  };
+  renderModal(mixedState([timeGrain]), {
+    ...props,
+    onSave,
+    createNewOnOpen: false,
+  });
+  await chooseDatasource(VIEW_NAME);
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Start field selection' }),
+  );
+  // No other edit is needed: there is no column to choose.
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  expect(onSave.mock.calls[0][0].filterChanges.modified[0].targets[0]).toEqual({
+    datasetId: VIEW_ID,
+    datasourceType: DatasourceType.SemanticView,
+    semantic_selection_version: 'member-id-v1',
+  });
+});
+
+test('a current-version filter moved away and back cannot save without Start', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  renderModal(
+    mixedState([savedOnView('NATIVE_FILTER-round-trip', 'member-id-v1')]),
+    { ...props, onSave, createNewOnOpen: false },
+  );
+  await waitForDatasourceRequest(VIEW_ID);
+  await chooseDatasource('sql_orders');
+  expect(
+    await within(await findDatasourceField()).findByText('sql_orders'),
+  ).toBeInTheDocument();
+  await chooseDatasource(VIEW_NAME);
+  await openColumnOptions();
+  await pickOpenOption('Orders.status');
+  // The original binding and column, but the saved version was cleared on the
+  // way, along with what it certified.
+  expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+test('a re-pointed control cannot save while the view structure is loading', async () => {
+  let releaseStructure: () => void = () => {};
+  const pending = new Promise<void>(resolve => {
+    releaseStructure = resolve;
+  });
+  fetchMock.get(structureRoute(VIEW_ID), () =>
+    pending.then(() => ({
+      result: {
+        name: VIEW_NAME,
+        semantic_selection_version: 'member-id-v1',
+        dimensions: semanticViewDimensions,
+        metrics: [],
+      },
+    })),
+  );
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const timeGrain: Filter = {
+    ...savedSemanticFilter(
+      'NATIVE_FILTER-grain-pending',
+      'Grain',
+      7,
+      DatasourceType.Table,
+      'unused',
+    ),
+    filterType: 'filter_timegrain',
+    targets: [{ datasetId: 7, datasourceType: DatasourceType.Table }],
+  };
+  renderModal(mixedState([timeGrain]), {
+    ...props,
+    onSave,
+    createNewOnOpen: false,
+  });
+  await chooseDatasource(VIEW_NAME);
+  await waitForDatasourceRequest(VIEW_ID);
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+  act(() => releaseStructure());
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Start field selection' }),
+  );
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  expect(
+    onSave.mock.calls[0][0].filterChanges.modified[0].targets[0]
+      .semantic_selection_version,
+  ).toBe('member-id-v1');
+});
+
+test('two blocked controls re-enable Save when their shared structure load completes', async () => {
+  let releaseStructure: () => void = () => {};
+  const pending = new Promise<void>(resolve => {
+    releaseStructure = resolve;
+  });
+  // An unversioned view: once loaded, nothing needs reselection.
+  fetchMock.get(structureRoute(VIEW_ID), () =>
+    pending.then(() => ({
+      result: {
+        name: VIEW_NAME,
+        semantic_selection_version: null,
+        dimensions: semanticViewDimensions,
+        metrics: [],
+      },
+    })),
+  );
+  const onSave = jest.fn().mockResolvedValue(undefined);
+  const grain = (id: string, name: string): Filter => ({
+    ...savedSemanticFilter(id, name, 7, DatasourceType.Table, 'unused'),
+    filterType: 'filter_timegrain',
+    targets: [{ datasetId: 7, datasourceType: DatasourceType.Table }],
+  });
+  const first = grain('NATIVE_FILTER-grain-a', 'Grain A');
+  const second = grain('NATIVE_FILTER-grain-b', 'Grain B');
+  renderModal(mixedState([first, second]), {
+    ...props,
+    onSave,
+    createNewOnOpen: false,
+    initialFilterId: first.id,
+  });
+  await chooseDatasource(VIEW_NAME);
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getByText('Grain B'),
+  );
+  // Both forms stay mounted; the second datasource field belongs to Grain B.
+  const fields = await screen.findAllByTestId(
+    'filters-config-modal__datasource-input',
+  );
+  await userEvent.click(
+    within(fields[1]).getByRole('combobox', { name: /^datasource/i }),
+  );
+  await pickOpenOption(VIEW_NAME);
+  await waitForDatasourceRequest(VIEW_ID);
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+  expect(onSave).not.toHaveBeenCalled();
+  act(() => releaseStructure());
+  // No further edit: both blocks lift together and Save must come back.
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+});
+
+test('Start restores plugin checkbox defaults instead of blanking them', async () => {
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
+  const legacy = savedOnView('NATIVE_FILTER-checkbox');
+  legacy.controlValues = { multiSelect: false, enableEmptyFilter: true };
+  renderModal(
+    stateFor(
+      dashboardDatasources(semanticViewEntry(VIEW_ID)),
+      [`${VIEW_ID}__semantic_view`],
+      [legacy],
+    ),
+    { ...props, createNewOnOpen: false },
+  );
+  const multiSelect = () =>
+    screen.getByRole('checkbox', { name: /^can select multiple values/i });
+  const required = () =>
+    screen.getByRole('checkbox', { name: /^filter value is required/i });
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Start field selection' }),
+  );
+  expect(multiSelect()).toBeChecked();
+  expect(required()).not.toBeChecked();
+  expect(screen.getByText('Exact match (IN)')).toBeInTheDocument();
 });
 
 test('a mixed dashboard defaults to a most-used semantic view by its type', async () => {
@@ -678,7 +1467,7 @@ test('a failed SQL dataset load leaves an empty, usable datasource select', asyn
 });
 
 test('switching between a same-id dataset and semantic view reloads columns by type', async () => {
-  mockSemanticViewStructure(VIEW_ID);
+  mockSemanticViewStructure(VIEW_ID, VIEW_NAME, 'member-id-v1');
   const sqlRequests = allowDatasetRequests(VIEW_ID);
   fetchMock.removeRoute('datasource-list');
   mockCombinedDatasourceList([
@@ -726,6 +1515,9 @@ test('switching between a same-id dataset and semantic view reloads columns by t
   );
   expect(
     within(openDropdown()).queryByText('sql_only_column'),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Choose current semantic filter fields'),
   ).not.toBeInTheDocument();
 });
 
@@ -936,11 +1728,13 @@ test('a slow semantic view response cannot describe a datasource chosen after it
     { id: VIEW_ID, table_name: VIEW_NAME, kind: 'semantic_view' },
   ]);
 
+  const onSave = jest.fn().mockResolvedValue(undefined);
   renderModal(
     stateFor(
       dashboardDatasources(sqlDatasetEntry(7), semanticViewEntry(VIEW_ID)),
       ['7__table', '7__table', `${VIEW_ID}__semantic_view`],
     ),
+    { ...props, onSave },
   );
   expect(
     await within(await findDatasourceField()).findByText('sql_orders'),
@@ -962,6 +1756,13 @@ test('a slow semantic view response cannot describe a datasource chosen after it
   expect(
     screen.queryByText('Choose current semantic filter fields'),
   ).not.toBeInTheDocument();
+  await pickOpenOption('sql_only_column');
+  const { filterChanges } = await saveAndCapture(onSave);
+  expect(filterChanges.modified[0].targets[0]).toEqual({
+    datasetId: 7,
+    datasourceType: DatasourceType.Table,
+    column: { name: 'sql_only_column' },
+  });
 });
 
 test('an explicitly chosen datasource that fails to load is cleared and can be chosen again', async () => {

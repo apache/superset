@@ -40,6 +40,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from email.mime.application import MIMEApplication
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -69,13 +70,22 @@ import pandas as pd
 import sqlalchemy as sa
 from cryptography.hazmat.backends import default_backend
 from cryptography.x509 import Certificate, load_pem_x509_certificate
-from flask import current_app as app, g, request, Response, send_file
+from flask import (
+    current_app as app,
+    g,
+    has_app_context,
+    has_request_context,
+    request,
+    Response,
+    send_file,
+    session,
+)
 from flask_appbuilder.security.sqla.models import User
 from flask_babel import gettext as __
 from flask_sqlalchemy import SQLAlchemy
 from markupsafe import Markup
 from pandas.api.types import infer_dtype
-from pandas.core.dtypes.common import is_numeric_dtype
+from pandas.core.dtypes.common import is_numeric_dtype, is_object_dtype
 from sqlalchemy import event, exc, inspect, select, Text
 from sqlalchemy.dialects.mysql import LONGTEXT, MEDIUMTEXT
 from sqlalchemy.engine import Connection, Engine
@@ -117,6 +127,7 @@ from superset.utils.pandas import detect_datetime_format
 if TYPE_CHECKING:
     from superset.explorables.base import ColumnMetadata, Explorable
     from superset.models.core import Database
+    from superset.models.sql_lab import Query
 
 logging.getLogger("MARKDOWN").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
@@ -1420,9 +1431,9 @@ def get_column_name(column: Column, verbose_map: dict[str, Any] | None = None) -
         return verbose_name or column_name
 
     if isinstance(column, dict):
-        if label := column.get("label"):
+        if isinstance(label := column.get("label"), str) and label:
             return label
-        if expr := column.get("sqlExpression"):
+        if isinstance(expr := column.get("sqlExpression"), str) and expr:
             return expr
 
     if isinstance(column, str):
@@ -1443,18 +1454,26 @@ def get_metric_name(metric: Metric, verbose_map: dict[str, Any] | None = None) -
     :raises ValueError: if metric object is invalid
     """
     if is_adhoc_metric(metric):
-        if label := metric.get("label"):
+        if isinstance(label := metric.get("label"), str) and label:
             return label
         if (expression_type := metric.get("expressionType")) == "SQL":
-            if sql_expression := metric.get("sqlExpression"):
+            if (
+                isinstance(sql_expression := metric.get("sqlExpression"), str)
+                and sql_expression
+            ):
                 return sql_expression
         if expression_type == "SIMPLE":
             column: AdhocMetricColumn = metric.get("column") or {}
             column_name = column.get("column_name")
             aggregate = metric.get("aggregate")
-            if column and aggregate:
+            if (
+                column
+                and isinstance(aggregate, str)
+                and aggregate
+                and isinstance(column_name, str)
+            ):
                 return f"{aggregate}({column_name})"
-            if column_name:
+            if isinstance(column_name, str) and column_name:
                 return column_name
 
     if isinstance(metric, str):
@@ -2105,6 +2124,12 @@ def _process_datetime_column(
     """Process a single datetime column with format detection."""
     if col.timestamp_format in EPOCH_FORMATS:
         dttm_series = df[col.col_label]
+        # A DECIMAL or NUMERIC column arrives as ``Decimal`` objects, which pandas
+        # keeps in an object column and ``pd.Timestamp`` rejects.
+        if is_object_dtype(dttm_series) and any(
+            isinstance(value, Decimal) for value in dttm_series
+        ):
+            dttm_series = pd.to_numeric(dttm_series)
         if is_numeric_dtype(dttm_series):
             # Column is formatted as a numeric value
             unit = col.timestamp_format.replace("epoch_", "")
@@ -2395,7 +2420,7 @@ def remove_extra_adhoc_filters(form_data: dict[str, Any]) -> None:
 def to_int(v: Any, value_if_invalid: int = 0) -> int:
     try:
         return int(v)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return value_if_invalid
 
 
@@ -2429,3 +2454,62 @@ def get_user_agent(database: Database, source: QuerySource | None) -> str:
         return user_agent_func(database, source)
 
     return DEFAULT_USER_AGENT
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    from superset.views.utils import loads_request_json
+
+    return value if isinstance(value, dict) else loads_request_json(value)
+
+
+def get_query_log_context(query: Query | None = None) -> dict[str, Any]:
+    from superset.views.utils import get_request_json_body
+
+    payload: Any = g.get("form_data")
+    args: dict[str, Any] = {}
+    chart_id: Any = None
+    carried: dict[str, Any] = {}
+    if has_request_context():
+        payload = get_request_json_body() or request.form.get("form_data") or payload
+        args = request.args.to_dict()
+        if request.endpoint == "ChartDataRestApi.get_data":
+            chart_id = (request.view_args or {}).get("pk")
+        carried.update(session.get("query_log_context") or {})
+    carried.update(g.get("query_log_context") or {})
+    payload = _as_dict(payload)
+    form_data = {
+        **_as_dict(payload.get("form_data")),
+        **_as_dict(args.get("form_data")),
+    }
+    context = {
+        "user": get_username(),
+        "dashboard_id": to_int(
+            args.get("dashboard_id")
+            or payload.get("dashboard_id")
+            or form_data.get("dashboardId")
+        )
+        or None,
+        "chart_id": to_int(
+            chart_id or payload.get("chart_id") or form_data.get("slice_id")
+        )
+        or None,
+        "sqllab_query_id": getattr(query, "id", None),
+        **carried,
+    }
+    return {key: value for key, value in context.items() if value is not None}
+
+
+@contextmanager
+def override_query_log_context(context: dict[str, Any] | None) -> Iterator[None]:
+    previous = g.get("query_log_context")
+    g.query_log_context = {**(previous or {}), **(context or {})}
+    try:
+        yield
+    finally:
+        g.query_log_context = previous
+
+
+def get_query_log_comment(database: Database, query: Query | None = None) -> str | None:
+    if has_app_context() and (log_comment_func := app.config["QUERY_LOG_COMMENT_FUNC"]):
+        return log_comment_func(database, get_query_log_context(query))
+    return None

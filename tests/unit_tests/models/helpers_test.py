@@ -23,6 +23,7 @@ import contextlib
 import copy
 import re
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, cast, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -43,6 +44,8 @@ from superset.utils.core import (
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from superset.connectors.sqla.models import SqlaTable
     from superset.jinja_context import BaseTemplateProcessor
     from superset.models.core import Database
@@ -108,6 +111,66 @@ def test_values_for_column(database: Database) -> None:
         return_value=pd.DataFrame({"column_values": [1, np.nan]}),
     ):
         assert table.values_for_column("a") == [1, None]
+
+
+def test_values_for_column_wraps_query_error(database: Database) -> None:
+    """
+    A raw DBAPI/SQLAlchemy error raised while querying (or connecting, e.g. a
+    broken semantic-layer backend failing its on-connect metadata query)
+    should surface as a typed, WARNING-level ``SupersetGenericDBErrorException``
+    (400) instead of escaping unhandled.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.errors import ErrorLevel
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a")],
+    )
+
+    with patch(
+        "pandas.read_sql_query",
+        side_effect=Exception("boom"),
+    ):
+        with pytest.raises(SupersetGenericDBErrorException) as excinfo:
+            table.values_for_column("a")
+
+    assert excinfo.value.status == 400
+    assert excinfo.value.error.level == ErrorLevel.WARNING
+
+
+def test_values_for_column_extract_errors_key_error(database: Database) -> None:
+    """
+    Engine connection-error templates that need context (hostname, port,
+    username) make ``extract_errors`` raise ``KeyError``; that must not escape
+    (it would be reported as a missing column) and falls back to the plain
+    engine message.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a")],
+    )
+
+    with (
+        patch("pandas.read_sql_query", side_effect=Exception("Login failed")),
+        patch.object(
+            database.db_engine_spec,
+            "extract_errors",
+            side_effect=KeyError("hostname"),
+        ),
+    ):
+        with pytest.raises(SupersetGenericDBErrorException) as excinfo:
+            table.values_for_column("a")
+
+    assert "Login failed" in excinfo.value.message
 
 
 def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
@@ -1352,6 +1415,205 @@ def test_get_sqla_query_does_not_mutate_adhoc_orderby_with_jinja(
     )
 
 
+@pytest.mark.parametrize(
+    "time_range",
+    ["a : b", "2024-02-01 : 2024-01-01"],
+)
+def test_get_sqla_query_rejects_a_bad_range_in_a_second_temporal_filter(
+    database: Database, time_range: str
+) -> None:
+    """
+    Building the SQL parses every temporal filter, not just the one the query
+    context was built from, so a bad range in any of them is a bad request.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.exceptions import QueryObjectValidationError
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="other_ds", is_dttm=True, type="TIMESTAMP"),
+        ],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        table.get_sqla_query(
+            columns=["a"],
+            metrics=[],
+            granularity="ds",
+            is_timeseries=False,
+            row_limit=100,
+            filter=[
+                # The range the query context is built from, which is parsed
+                # and reported on well before this point.
+                {
+                    "col": "ds",
+                    "op": FilterOperator.TEMPORAL_RANGE,
+                    "val": "2024-01-01 : 2024-12-31",
+                },
+                {
+                    "col": "other_ds",
+                    "op": FilterOperator.TEMPORAL_RANGE,
+                    "val": time_range,
+                },
+            ],
+        )
+
+    assert "other_ds" in excinfo.value.message
+
+
+@pytest.mark.parametrize(
+    "filters,message",
+    [
+        pytest.param(
+            [
+                {"col": "ds", "val": "2024-01-01 : 2024-12-31"},
+                {"col": "other_ds", "val": "a : b"},
+            ],
+            "Cannot parse time string [a]",
+            id="unreadable range in the last temporal filter",
+        ),
+        pytest.param(
+            [
+                {"col": "other_ds", "val": "a : b"},
+                {"col": "ds", "val": "2024-01-01 : 2024-12-31"},
+            ],
+            "Cannot parse time string [a]",
+            id="unreadable range in an earlier temporal filter",
+        ),
+        pytest.param(
+            [
+                {"col": "ds", "val": "2024-01-01 : 2024-12-31"},
+                {"col": "other_ds", "val": "2024-02-01 : 2024-01-01"},
+            ],
+            "From date cannot be larger than to date",
+            id="reversed range in the last temporal filter",
+        ),
+    ],
+)
+def test_processing_time_offsets_rejects_a_bad_temporal_range(
+    database: Database, filters: list[dict[str, str]], message: str
+) -> None:
+    """
+    A time comparison parses the temporal filters twice, once to find the
+    enclosing range and once to shift each of them, and neither is covered by
+    the parsing the query context was built from.
+
+    The two ways a range fails arrive as different exceptions, so both have to
+    be caught for the answer to be a 400. A range the parser cannot read raises
+    ``TimeRangeParseFailError``, which is a marshmallow ``ValidationError``; a
+    range whose bounds are the wrong way round raises a bare ``ValueError``.
+    """
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.exceptions import QueryObjectValidationError
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="other_ds", is_dttm=True, type="TIMESTAMP"),
+        ],
+    )
+    query_object = QueryObject(
+        datasource=table,
+        columns=["a"],
+        metrics=[],
+        is_timeseries=False,
+        row_limit=10,
+        time_offsets=["1 week ago"],
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 12, 31),
+        filters=[
+            {"col": flt["col"], "op": FilterOperator.TEMPORAL_RANGE, "val": flt["val"]}
+            for flt in filters
+        ],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        # The index column is absent from the frame, which is what sends a
+        # relative offset down the branch that shifts every temporal filter.
+        table.processing_time_offsets(pd.DataFrame({"a": [1, 2]}), query_object)
+
+    assert message in excinfo.value.message
+
+
+@pytest.mark.parametrize(
+    "offset,message",
+    [
+        pytest.param(
+            "2024-01-01:2024-12-31",
+            "Cannot parse time string [2024-01-01:2024-12-31]",
+            id="colon without the surrounding spaces",
+        ),
+        pytest.param(
+            "2024-02-01 : 2024-01-01",
+            "From date cannot be larger than to date",
+            id="reversed bounds",
+        ),
+    ],
+)
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_processing_time_offsets_rejects_a_bad_date_range_offset(
+    database: Database, offset: str, message: str
+) -> None:
+    """
+    A date-range time offset that cannot be used is a bad request too.
+
+    ``is_valid_date_range`` splits the offset on ``:`` while the range parser
+    wants ``" : "``, so an offset written without the spaces passes the check
+    and is then sent down this branch, where it cannot be read. That failure is
+    a marshmallow ``ValidationError``, which is not a ``ValueError``, while
+    reversed bounds fail as a bare ``ValueError``.
+    """
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.exceptions import QueryObjectValidationError
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP"),
+        ],
+    )
+    query_object = QueryObject(
+        datasource=table,
+        columns=["a"],
+        metrics=[],
+        is_timeseries=False,
+        row_limit=10,
+        time_offsets=[offset],
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 12, 31),
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2024-01-01 : 2024-12-31",
+            }
+        ],
+    )
+
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        table.processing_time_offsets(pd.DataFrame({"a": [1, 2]}), query_object)
+
+    assert message in excinfo.value.message
+
+
 def test_cache_key_stable_across_query_build(database: Database) -> None:
     """
     Test that `QueryObject.cache_key()` is unchanged by building the query.
@@ -2567,51 +2829,11 @@ def test_adhoc_metric_to_sqla_invalid_sql_expression_raises_validation_error(
         table.adhoc_metric_to_sqla(metric, {})
 
 
-def test_get_sqla_query_raises_for_nonaggregate_custom_sql_metric_with_columns(
-    database: Database,
-) -> None:
-    """
-    A grouped query (e.g. a Deck.gl Screen Grid's spatial ``columns``) with a
-    non-aggregate Custom SQL metric must raise a clear validation error
-    instead of letting an invalid ``GROUP BY`` reach the database (#38913).
-    """
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.exceptions import QueryObjectValidationError
-
-    table = SqlaTable(
-        database=database,
-        schema=None,
-        table_name="t",
-        columns=[
-            TableColumn(column_name="lon"),
-            TableColumn(column_name="lat"),
-            TableColumn(column_name="confirmed"),
-            TableColumn(column_name="predicted"),
-        ],
-    )
-    metric: AdhocMetric = {
-        "expressionType": "SQL",
-        "sqlExpression": "GREATEST(confirmed, predicted)",
-        "label": "weight",
-    }
-
-    with pytest.raises(QueryObjectValidationError, match="not an aggregate"):
-        table.get_sqla_query(
-            columns=["lon", "lat"],
-            metrics=[metric],
-            extras={},
-            filter=[],
-            granularity=None,
-            is_timeseries=False,
-        )
-
-
 def test_get_sqla_query_allows_aggregate_wrapped_custom_sql_metric_with_columns(
     database: Database,
 ) -> None:
     """
-    Wrapping the Custom SQL metric in an aggregate (the fix's guidance) must
-    let the grouped query build normally.
+    An aggregate Custom SQL metric builds a grouped query.
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
 
@@ -2634,6 +2856,51 @@ def test_get_sqla_query_allows_aggregate_wrapped_custom_sql_metric_with_columns(
 
     result = table.get_sqla_query(
         columns=["lon", "lat"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+    )
+    assert result is not None
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "'WIP'",
+        "NULL",
+        "(this_week - last_week) / last_week",
+    ],
+)
+def test_get_sqla_query_allows_nonaggregate_custom_sql_metric_with_groupby(
+    database: Database,
+    expression: str,
+) -> None:
+    """
+    A constant, or an expression over grouped columns only, is valid SQL under a
+    GROUP BY, so building the query must not reject it (#46641).
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="franchise"),
+            TableColumn(column_name="this_week"),
+            TableColumn(column_name="last_week"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": expression,
+        "label": "m",
+    }
+
+    result = table.get_sqla_query(
+        columns=["franchise", "this_week", "last_week"],
         metrics=[metric],
         extras={},
         filter=[],
@@ -2676,86 +2943,6 @@ def test_get_sqla_query_allows_nonaggregate_custom_sql_metric_without_dimensions
         is_timeseries=False,
     )
     assert result is not None
-
-
-def test_get_sqla_query_raises_for_nonaggregate_custom_sql_metric_with_groupby(
-    database: Database,
-) -> None:
-    """
-    A ``groupby``-driven grouped query (e.g. a Deck.gl Screen Grid, which sends
-    its spatial dimensions via ``query_obj["groupby"]`` -- see
-    ``BaseDeckGLViz.query_obj`` in ``superset/viz.py``) with a non-aggregate
-    Custom SQL metric must raise the same clear validation error as the
-    ``columns``-driven case (#38913).
-    """
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.exceptions import QueryObjectValidationError
-
-    table = SqlaTable(
-        database=database,
-        schema=None,
-        table_name="t",
-        columns=[
-            TableColumn(column_name="longitude"),
-            TableColumn(column_name="latitude"),
-            TableColumn(column_name="confirmed"),
-            TableColumn(column_name="predicted"),
-        ],
-    )
-    metric: AdhocMetric = {
-        "expressionType": "SQL",
-        "sqlExpression": "GREATEST(confirmed, predicted)",
-        "label": "weight",
-    }
-
-    with pytest.raises(QueryObjectValidationError, match="not an aggregate"):
-        table.get_sqla_query(
-            groupby=["longitude", "latitude"],
-            metrics=[metric],
-            extras={},
-            filter=[],
-            granularity=None,
-            is_timeseries=False,
-        )
-
-
-def test_get_sqla_query_raises_for_nonaggregate_custom_sql_metric_with_timeseries(
-    database: Database,
-) -> None:
-    """
-    A timeseries query's time bucket (from ``granularity``/``is_timeseries``)
-    also produces a ``GROUP BY``, even with no ``columns``/``groupby``
-    dimensions. A non-aggregate Custom SQL metric must be rejected here too
-    (#38913).
-    """
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.exceptions import QueryObjectValidationError
-
-    table = SqlaTable(
-        database=database,
-        schema=None,
-        table_name="t",
-        columns=[
-            TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True),
-            TableColumn(column_name="confirmed"),
-            TableColumn(column_name="predicted"),
-        ],
-    )
-    metric: AdhocMetric = {
-        "expressionType": "SQL",
-        "sqlExpression": "GREATEST(confirmed, predicted)",
-        "label": "weight",
-    }
-
-    with pytest.raises(QueryObjectValidationError, match="not an aggregate"):
-        table.get_sqla_query(
-            columns=[],
-            metrics=[metric],
-            extras={"time_grain_sqla": "P1D"},
-            filter=[],
-            granularity="ts",
-            is_timeseries=True,
-        )
 
 
 def test_get_sqla_query_allows_jinja_templated_custom_sql_metric_with_columns(
@@ -3790,6 +3977,47 @@ def test_calculated_column_series_limit_join_on_is_parenthesized(
     )
 
 
+def test_series_limit_others_with_shortened_series_label(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    "Group remaining as Others" finds the series column of the limit subquery
+    when the engine shortens its label, as Oracle before 12.2 does past 30 bytes.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    column_name = "c" * 29
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name=column_name, type="INTEGER")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    mocker.patch.object(
+        table.db_engine_spec,
+        "make_label_compatible",
+        side_effect=lambda label, _database=None: (
+            f"short_{len(label)}" if len(label) > 30 else label
+        ),
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=[column_name],
+        metrics=["count"],
+        series_columns=[column_name],
+        series_limit=10,
+        group_others_when_limit_reached=True,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "AS short_31" in sql
+    assert "series_limit.short_31 IS NOT NULL" in sql
+
+
 def test_calculated_column_top_groups_predicate_is_parenthesized(
     database: Database,
 ) -> None:
@@ -4103,6 +4331,44 @@ def test_adhoc_column_type_probe_propagates_db_error(database: Database) -> None
 
     assert db_error_message in str(excinfo.value)
     assert not isinstance(excinfo.value, ColumnNotFoundException)
+
+
+def test_adhoc_column_type_probe_db_error_names_the_expression(
+    database: Database,
+) -> None:
+    """
+    A database rejecting a user-authored adhoc expression (e.g. an unsupported
+    function) is reported against the expression, as a warning-level error.
+    """
+    from unittest.mock import patch
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.errors import ErrorLevel
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+    adhoc_col: AdhocColumn = {
+        "sqlExpression": "DATE_PARSE(a, '%Y%m%d')",
+        "label": "d",
+        "columnType": "BASE_AXIS",
+        "timeGrain": "P1D",
+    }
+
+    with patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        side_effect=SupersetGenericDBErrorException("no such function: DATE_PARSE"),
+    ):
+        with pytest.raises(SupersetGenericDBErrorException) as excinfo:
+            table.adhoc_column_to_sqla(adhoc_col, force_type_check=True)
+
+    assert "DATE_PARSE(a, '%Y%m%d')" in excinfo.value.error.message
+    assert "no such function: DATE_PARSE" in excinfo.value.error.message
+    assert excinfo.value.error.level == ErrorLevel.WARNING
 
 
 def test_adhoc_column_type_probe_uses_limit_1_for_row_dependent_engines(
@@ -5119,7 +5385,7 @@ def test_process_sql_expression_rejects_disallowed_function(
     from superset.exceptions import SupersetDisallowedSQLFunctionException
     from superset.models.helpers import SqlExpressionContext
 
-    _patch_disallowed(mocker, functions={"postgresql": {"version"}})
+    _patch_disallowed(mocker, functions={database.db_engine_spec.engine: {"version"}})
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         table._process_sql_expression(
@@ -5138,12 +5404,67 @@ def test_process_sql_expression_rejects_disallowed_function_in_aggregate(
     from superset.exceptions import SupersetDisallowedSQLFunctionException
     from superset.models.helpers import SqlExpressionContext
 
-    _patch_disallowed(mocker, functions={"postgresql": {"version"}})
+    _patch_disallowed(mocker, functions={database.db_engine_spec.engine: {"version"}})
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         table._process_sql_expression(
             "MAX(version())",
             SqlExpressionContext("postgresql", "", None),
+        )
+
+
+def test_process_sql_expression_rejects_backend_keyed_function_for_doris(
+    mocker: MockerFixture,
+) -> None:
+    """Adhoc metrics honor the URL backend even when the spec uses another name."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.doris import DorisEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+
+    _patch_disallowed(mocker, functions={"doris": {"version"}})
+    database = Database(database_name="test", sqlalchemy_uri="doris://host/db")
+    assert database.backend == "doris"
+    assert database.db_engine_spec is DorisEngineSpec
+    assert database.db_engine_spec.engine == "pydoris"
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "version()",
+        "label": "version",
+    }
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table.adhoc_metric_to_sqla(metric, {})
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "remote('host', db, tbl)",
+        "url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_process_sql_expression_rejects_function_configured_for_parent_spec(
+    mocker: MockerFixture, expression: str
+) -> None:
+    """``clickhousedb`` subclasses ``clickhouse``: a function listed only under
+    ``clickhouse`` must still be rejected for a ``clickhousedb`` database."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+    from superset.models.helpers import SqlExpressionContext
+
+    _patch_disallowed(mocker, functions={"clickhouse": {"remote", "url"}})
+    database = Database(
+        database_name="ch", sqlalchemy_uri="clickhousedb://user:pw@host:8123/db"
+    )
+    assert database.db_engine_spec is ClickHouseConnectEngineSpec
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table._process_sql_expression(
+            expression,
+            SqlExpressionContext(database.backend, "", None),
         )
 
 
@@ -5762,15 +6083,15 @@ def test_simple_metric_quotes_column_requiring_quoting(database: Database) -> No
     )
 
 
-def test_explore_mixin_adhoc_metric_quotes_snowflake_case_sensitive_identifier(
+def test_explore_mixin_adhoc_metric_quotes_snowflake_query_column(
     database: Database,
 ) -> None:
-    """``ExploreMixin.adhoc_metric_to_sqla`` quotes exact-case Snowflake columns.
-
-    Unlike the ``SqlaTable`` override, this implementation builds the aggregate
-    from a bare ``sa.column()`` unconditionally, so every SIMPLE adhoc metric on
-    the query-object path bypassed identifier preparation.
     """
+    ``ExploreMixin.adhoc_metric_to_sqla`` serves SQL Lab ``Query`` datasources,
+    whose column names are the exact cursor names, so a lowercase Snowflake
+    column stays quoted.
+    """
+    snowdialect = pytest.importorskip("snowflake.sqlalchemy.snowdialect")
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
     from superset.models.helpers import ExploreMixin
 
@@ -5789,30 +6110,39 @@ def test_explore_mixin_adhoc_metric_quotes_snowflake_case_sensitive_identifier(
         "label": "total",
     }
 
-    with database.get_sqla_engine() as engine:
-        dialect = engine.dialect
+    # A SQL Lab ``Query`` has no ``is_virtual``.
+    del datasource.is_virtual
 
     rendered = str(
         datasource.adhoc_metric_to_sqla(metric, {}).compile(
-            dialect=dialect,
+            dialect=snowdialect.SnowflakeDialect(),
             compile_kwargs={"literal_binds": True},
         )
     )
 
-    assert '"amount"' in rendered, (
-        f"Expected the exact-case column to be quoted, got: {rendered}"
-    )
-    assert "(amount)" not in rendered, f"Column was aggregated unquoted: {rendered}"
+    assert 'sum("amount")' in rendered
 
 
-def test_convert_tbl_column_quotes_snowflake_case_sensitive_identifier(
+@pytest.mark.parametrize(
+    "column_name,expected",
+    [("name", "name"), ("NAME", '"NAME"')],
+)
+@pytest.mark.parametrize("datasource_kind", ["physical", "virtual", "query"])
+def test_convert_tbl_column_snowflake_quotes_only_exact_names(
     database: Database,
     mocker: MockerFixture,
+    column_name: str,
+    expected: str,
+    datasource_kind: str,
 ) -> None:
-    """The chart query-object path quotes exact-case Snowflake physical columns."""
+    """
+    Physical metadata uses dialect quoting; virtual and Query names are exact.
+    """
+    snowdialect = pytest.importorskip("snowflake.sqlalchemy.snowdialect")
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
     from superset.models.core import Database
+    from superset.models.sql_lab import Query
 
     mocker.patch.object(
         Database,
@@ -5824,19 +6154,22 @@ def test_convert_tbl_column_quotes_snowflake_case_sensitive_identifier(
         table_name="bug_test",
         normalize_columns=False,
     )
-    tbl_column = TableColumn(column_name="name", type="VARCHAR", table=table)
+    tbl_column = TableColumn(column_name=column_name, type="VARCHAR", table=table)
 
-    with database.get_sqla_engine() as engine:
-        dialect = engine.dialect
+    if datasource_kind == "virtual":
+        table.sql = 'SELECT name AS "name" FROM iris'
+    datasource = Query(database=database) if datasource_kind == "query" else table
+    if datasource_kind != "physical":
+        expected = f'"{column_name}"'
 
     rendered = str(
-        table.convert_tbl_column_to_sqla_col(tbl_column).compile(
-            dialect=dialect,
+        datasource.convert_tbl_column_to_sqla_col(tbl_column).compile(
+            dialect=snowdialect.SnowflakeDialect(),
             compile_kwargs={"literal_binds": True},
         )
     )
 
-    assert rendered == '"name"'
+    assert rendered == expected
 
 
 @pytest.mark.parametrize(
@@ -7084,3 +7417,312 @@ def test_not_in_filter_null_check_uses_the_engine_spec_hook(
     kql = compile_not_in()
     assert "isnull(state)" in kql
     assert "IS NULL" not in kql
+
+
+def test_get_query_result_leaves_a_custom_operation_fault_unwrapped(
+    database: "Database",
+) -> None:
+    """
+    A fault inside a custom operation must not be reported as a bad request.
+
+    An operation registered through ``EXTRA_PANDAS_POSTPROCESSING_OPS`` is the
+    operator's own code. ``exec_post_processing`` leaves its exceptions alone,
+    and this path must not convert them either, or a bug in that operation
+    answers 400 and tells the caller their request was malformed.
+    """
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.exceptions import QueryObjectValidationError
+    from superset.models.helpers import QueryResult
+
+    def _raise_type_error(df: pd.DataFrame, **options: Any) -> pd.DataFrame:
+        raise TypeError("a fault inside the operator's own code")
+
+    table = SqlaTable(table_name="t", database=database)
+    df = pd.DataFrame({"metric": [1.0, 2.0]})
+
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": "_raise_type_error"}],
+    )
+
+    with (
+        patch.object(
+            table,
+            "query",
+            return_value=QueryResult(
+                df=df,
+                query="SELECT 1",
+                duration=timedelta(0),
+                sql_shifted_temporal_labels=set(),
+            ),
+        ),
+        patch.object(table, "normalize_df", return_value=df),
+        patch.dict(
+            "superset.common.query_object.current_app.config",
+            {"EXTRA_PANDAS_POSTPROCESSING_OPS": [_raise_type_error]},
+        ),
+        pytest.raises(TypeError, match="operator's own code") as excinfo,
+    ):
+        table.get_query_result(query_object)
+
+    assert not isinstance(excinfo.value, QueryObjectValidationError)
+
+
+COMPARISON_COLUMN = "COUNT(*)__2026-05-12 : 2026-06-12"
+RELATIVE_COMPARISON_COLUMN = "COUNT(*)__1 week ago"
+OFFSET_VALUES = {"date_range": "2026-05-12 : 2026-06-12", "relative": "1 week ago"}
+
+
+def _date_range_comparison_frame(
+    database: Database,
+    x_axis: str,
+    *,
+    grouped: bool = False,
+    empty_window: bool = False,
+    offsets: tuple[str, ...] = ("date_range",),
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Run a date-range time comparison on a chart whose x-axis column is ``x_axis``.
+
+    The datasource query is stubbed to return the rows of the shifted window, one
+    per day (and per ``grp`` series when ``grouped``), labelled with the x-axis
+    column exactly as the real query would label them. ``empty_window`` makes the
+    shifted window return no rows. ``offsets`` lists, in request order, the kinds of
+    offset to compare against: ``"date_range"`` and/or ``"relative"`` (one week
+    ago, only with ``grouped``); the stub answers each offset's query with the
+    rows of that offset's own window. Returns the main frame, then the frame after
+    ``processing_time_offsets``.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name=x_axis, is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    columns: list[Any] = [
+        {
+            "label": x_axis,
+            "sqlExpression": x_axis,
+            "columnType": "BASE_AXIS",
+            "timeGrain": "P1D",
+        }
+    ]
+    if grouped:
+        columns.append("grp")
+    query_object = QueryObject(
+        datasource=table,
+        columns=columns,
+        metrics=[metric],
+        row_limit=1000,
+        time_offsets=[OFFSET_VALUES[offset] for offset in offsets],
+        filters=[
+            {
+                "col": x_axis,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-07-12",
+            }
+        ],
+    )
+
+    if grouped:
+        # three days for each of two series; series "a" counts 10 per day in the
+        # shifted window and series "b" counts 20, so the totals are 30 and 60.
+        days = list(pd.date_range("2026-06-12", periods=3, freq="D"))
+        main_df = pd.DataFrame(
+            {
+                x_axis: [day for day in days for _ in "ab"],
+                "grp": ["a", "b"] * 3,
+                "COUNT(*)": range(6),
+            }
+        )
+        shifted_days = list(pd.date_range("2026-05-12", periods=3, freq="D"))
+        shifted_df = pd.DataFrame(
+            {
+                x_axis: [day for day in shifted_days for _ in "ab"],
+                "grp": ["a", "b"] * 3,
+                "COUNT(*)": [10, 20] * 3,
+            }
+        )
+    else:
+        main_df = pd.DataFrame(
+            {
+                x_axis: pd.date_range("2026-06-12", periods=30, freq="D"),
+                "COUNT(*)": range(30),
+            }
+        )
+        shifted_df = pd.DataFrame(
+            {
+                x_axis: pd.date_range("2026-05-12", periods=31, freq="D"),
+                "COUNT(*)": [10] * 31,
+            }
+        )
+    if empty_window:
+        shifted_df = shifted_df.iloc[0:0]
+
+    shifted_frames = {"date_range": shifted_df}
+    if grouped:
+        # the same three days one week earlier, counting 100 + 10 * day for
+        # series "a" and one more for series "b"
+        week_before = list(pd.date_range("2026-06-05", periods=3, freq="D"))
+        shifted_frames["relative"] = pd.DataFrame(
+            {
+                x_axis: [day for day in week_before for _ in "ab"],
+                "grp": ["a", "b"] * 3,
+                "COUNT(*)": [100, 101, 110, 111, 120, 121],
+            }
+        )
+
+    with patch.object(
+        table,
+        "query",
+        side_effect=[
+            QueryResult(
+                df=shifted_frames[offset],
+                query="SELECT 1",
+                duration=timedelta(0),
+                sql_shifted_temporal_labels=set(),
+            )
+            for offset in offsets
+        ],
+    ):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    return main_df, result["df"]
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_date_range_time_comparison_with_custom_named_x_axis(
+    database: Database,
+) -> None:
+    """
+    A temporal x-axis column behaves the same whatever it is named.
+
+    A date-range offset is aggregated to a single total and broadcast across the
+    main series, so every row must carry the shifted window's total. When the
+    x-axis column was not one of ``ds``/``__timestamp``/``dttm`` it was joined as
+    an ordinary key instead, the shifted window's timestamps matched nothing, and
+    the comparison column came back null on every row.
+    """
+    main_df, df = _date_range_comparison_frame(database, "event_ts")
+
+    assert list(df.columns) == ["event_ts", "COUNT(*)", COMPARISON_COLUMN]
+    assert len(df) == len(main_df)
+    assert df[COMPARISON_COLUMN].tolist() == [310] * len(main_df)
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_date_range_time_comparison_with_legacy_named_x_axis(
+    database: Database,
+) -> None:
+    """
+    Control for the custom-named x-axis test: the same chart with the x-axis
+    column named ``__timestamp`` broadcasts the shifted window's total.
+    """
+    main_df, df = _date_range_comparison_frame(database, "__timestamp")
+
+    assert list(df.columns) == ["__timestamp", "COUNT(*)", COMPARISON_COLUMN]
+    assert len(df) == len(main_df)
+    assert df[COMPARISON_COLUMN].tolist() == [310] * len(main_df)
+
+
+@pytest.mark.parametrize("x_axis", ["event_ts", "__timestamp"])
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_date_range_time_comparison_with_a_series_keeps_one_row_per_series(
+    database: Database, x_axis: str
+) -> None:
+    """
+    With a series dimension each main row gets exactly one comparison value: its
+    series' total over the shifted window.
+
+    The shifted frame holds one row per day and series. Left joined on the series
+    alone it would repeat every main row once per shifted day and carry a single
+    day's value, so it has to be totalled per series first.
+    """
+    main_df, df = _date_range_comparison_frame(database, x_axis, grouped=True)
+
+    assert len(df) == len(main_df)
+    totals = {"a": 30, "b": 60}
+    assert df[COMPARISON_COLUMN].tolist() == df["grp"].map(totals).tolist()
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_date_range_time_comparison_of_an_empty_window_matches_legacy_axis_name(
+    database: Database,
+) -> None:
+    """
+    An empty shifted window gives the same comparison column whatever the x-axis
+    column is named.
+
+    The stand-in for an empty result is a single all-null row, which is totalled
+    like any other shifted window when the x-axis is recognised as temporal.
+    """
+    import pandas as pd
+
+    _, custom = _date_range_comparison_frame(database, "event_ts", empty_window=True)
+    _, legacy = _date_range_comparison_frame(database, "__timestamp", empty_window=True)
+
+    assert len(custom) == len(legacy)
+    pd.testing.assert_series_equal(
+        custom[COMPARISON_COLUMN].reset_index(drop=True),
+        legacy[COMPARISON_COLUMN].reset_index(drop=True),
+    )
+
+
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        pytest.param(("date_range", "relative"), id="date range first"),
+        pytest.param(("relative", "date_range"), id="relative first"),
+    ],
+)
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
+    database: Database, offsets: tuple[str, ...]
+) -> None:
+    """
+    A date-range comparison does not disturb a relative one on a series chart,
+    whichever comes first.
+
+    The relative comparison builds its join column from the first column of the
+    frame, so the frame has to keep the time column first after the date-range
+    join, not the series column that join indexes on.
+    """
+    main_df, df = _date_range_comparison_frame(
+        database, "event_ts", grouped=True, offsets=offsets
+    )
+
+    assert len(df) == len(main_df)
+    assert list(df.columns[: len(main_df.columns)]) == list(main_df.columns)
+
+    totals = {"a": 30, "b": 60}
+    assert df[COMPARISON_COLUMN].tolist() == df["grp"].map(totals).tolist()
+
+    # a week earlier, series "a" counted 100 + 10 * day and series "b" one more
+    first_day = main_df["event_ts"].min()
+    expected = [
+        100 + 10 * (day - first_day).days + (grp == "b")
+        for day, grp in zip(df["event_ts"], df["grp"], strict=True)
+    ]
+    assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected

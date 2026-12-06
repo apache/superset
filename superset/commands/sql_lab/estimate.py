@@ -112,10 +112,7 @@ class QueryEstimationCommand(BaseCommand):
         db_engine_spec = self._database.db_engine_spec
         parsed_script = SQLScript(sql, engine=db_engine_spec.engine)
 
-        disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-            db_engine_spec.engine,
-            set(),
-        )
+        disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
         if disallowed_functions and parsed_script.check_functions_present(
             disallowed_functions
         ):

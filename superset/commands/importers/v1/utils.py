@@ -66,13 +66,22 @@ class MetadataSchema(Schema):
     timestamp = fields.DateTime()
 
 
+class ImportFormatValidationError(ValidationError):
+    """The bundle has malformed serialized content."""
+
+
 def load_yaml(file_name: str, content: str) -> dict[str, Any]:
     """Try to load a YAML file"""
     try:
         return yaml.safe_load(content)
     except yaml.YAMLError as ex:
-        logger.exception("Invalid YAML in %s", file_name)
-        raise ValidationError({file_name: "Not a valid YAML file"}) from ex
+        # This is already correctly rejected as an invalid import below (and
+        # surfaced to the client as a 400/422, not a 500) — ``yaml.safe_load``
+        # refuses unsafe tags (e.g. ``!!python/object/apply:...``) on its own.
+        # Log at warning (no full traceback) so malformed/malicious uploads
+        # don't page anyone as an unhandled error.
+        logger.warning("Invalid YAML in %s: %s", file_name, ex)
+        raise ImportFormatValidationError({file_name: "Not a valid YAML file"}) from ex
 
 
 def load_metadata(contents: dict[str, str]) -> dict[str, str]:
@@ -215,7 +224,9 @@ def load_configs(
                     # fields to validate against the schema; report it the
                     # same way as unparseable YAML instead of letting the
                     # ``.get()`` calls below raise an unhandled AttributeError.
-                    raise ValidationError({file_name: "Not a valid YAML file"})
+                    raise ImportFormatValidationError(
+                        {file_name: "Not a valid YAML file"}
+                    )
 
                 # Stored secrets are only reusable when the incoming config
                 # still points at the same endpoint as the stored one; a UUID
@@ -477,7 +488,11 @@ def import_tag(
         try:
             tags_config = yaml.safe_load(contents["tags.yaml"])
         except yaml.YAMLError as err:
-            logger.error("Error parsing tags.yaml: %s", err)
+            # ``yaml.safe_load`` already refused anything unsafe here; this
+            # is an expected validation outcome for a malformed/malicious
+            # bundle, not a server fault, so log at warning (no traceback)
+            # instead of error to avoid paging noise.
+            logger.warning("Error parsing tags.yaml: %s", err)
             tags_config = {}
 
         for tag_info in tags_config.get("tags", []):

@@ -10,7 +10,7 @@
     # via
     #   -r requirements/development.in
     #   apache-superset
-aiofile==3.9.0
+aiofile==3.12.3
     # via py-key-value-aio
 aiohappyeyeballs==2.7.1
     # via aiohttp
@@ -27,6 +27,8 @@ amqp==5.4.2
     # via
     #   -c requirements/base-constraint.txt
     #   kombu
+annotated-doc==0.0.5
+    # via fastapi
 annotated-types==0.7.0
     # via
     #   -c requirements/base-constraint.txt
@@ -65,16 +67,12 @@ attrs==25.3.0
     #   jsonschema
     #   referencing
     #   requests-cache
-authlib==1.6.12
-    # via fastmcp-slim
+authlib==1.9.10
+    # via apache-superset
 babel==2.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-babel
-backoff==2.2.1
-    # via
-    #   -c requirements/base-constraint.txt
-    #   apache-superset
 backports-tarfile==1.2.0
     # via jaraco-context
 backports-zstd==1.6.0
@@ -118,12 +116,12 @@ cachelib==0.17.0
     #   -c requirements/base-constraint.txt
     #   flask-caching
     #   flask-session
-cachetools==7.3.1
+cachetools==8.0.3
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
     #   py-key-value-aio
-caio==0.9.25
+caio==0.12.10
     # via aiofile
 cattrs==25.1.1
     # via
@@ -185,7 +183,7 @@ click-repl==0.4.1
     # via
     #   -c requirements/base-constraint.txt
     #   celery
-clickhouse-connect==1.11.0
+clickhouse-connect==1.14.0
     # via apache-superset
 cmdstanpy==1.1.0
     # via prophet
@@ -215,6 +213,8 @@ cryptography==50.0.2
     #   authlib
     #   google-auth
     #   joserfc
+    #   microsoft-teams-apps
+    #   msal
     #   oracledb
     #   paramiko
     #   pyjwt
@@ -235,6 +235,8 @@ defusedxml==0.7.1
     # via
     #   -c requirements/base-constraint.txt
     #   odfpy
+dependency-injector==4.49.1
+    # via microsoft-teams-apps
 deprecated==1.2.18
     # via
     #   -c requirements/base-constraint.txt
@@ -260,7 +262,7 @@ docstring-parser==0.17.0
     # via cyclopts
 docutils==0.22.2
     # via rich-rst
-duckdb==1.5.6
+duckdb==2.0.1
     # via
     #   apache-superset
     #   duckdb-engine
@@ -285,13 +287,16 @@ exceptiongroup==1.3.0
     # via fastmcp-slim
 execnet==2.1.2
     # via pytest-xdist
-fastmcp==4.1.6
+fastapi==0.162.0
+    # via microsoft-teams-apps
+fastmcp==4.2.7
     # via apache-superset
-fastmcp-slim==4.1.6
+fastmcp-slim==4.2.7
     # via fastmcp
-filelock==3.20.3
+filelock==4.3.2
     # via
     #   -c requirements/base-constraint.txt
+    #   python-discovery
     #   snowflake-connector-python
     #   virtualenv
 firebird-base==2.0.3
@@ -452,7 +457,7 @@ grpcio==1.85.1
     #   ydb
 grpcio-status==1.60.1
     # via google-api-core
-gunicorn==26.2.0
+gunicorn==27.0.1
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -465,7 +470,7 @@ hashids==1.3.1
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
-holidays==0.107
+holidays==0.109
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -477,6 +482,7 @@ httpcore2==2.15.1
 httpx==0.28.1
     # via
     #   apache-superset
+    #   microsoft-teams-common
     #   testcontainers
 httpx2==2.15.1
     # via
@@ -499,10 +505,12 @@ idna==3.20
     #   snowflake-connector-python
     #   url-normalize
     #   yarl
-importlib-metadata==8.7.0
-    # via opentelemetry-api
 iniconfig==2.0.0
     # via pytest
+invoke==3.0.3
+    # via
+    #   -c requirements/base-constraint.txt
+    #   paramiko
 isodate==0.7.2
     # via
     #   -c requirements/base-constraint.txt
@@ -528,12 +536,13 @@ jmespath==1.1.0
     #   boto3
     #   botocore
     #   pymongosql
-joserfc==1.7.7
+joserfc==1.8.0
     # via
     #   -r requirements/development.in
     #   apache-superset
+    #   authlib
     #   fastmcp-slim
-jsonpath-ng==1.13.0
+jsonpath-ng==1.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -542,6 +551,7 @@ jsonref==1.1.0
 jsonschema==4.23.0
     # via
     #   -c requirements/base-constraint.txt
+    #   fastmcp-slim
     #   flask-appbuilder
     #   mcp
     #   openapi-schema-validator
@@ -594,7 +604,7 @@ markupsafe==3.0.2
     #   mako
     #   werkzeug
     #   wtforms
-marshmallow==4.3.1
+marshmallow==4.4.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -625,7 +635,19 @@ mdurl==0.1.2
     # via
     #   -c requirements/base-constraint.txt
     #   markdown-it-py
-msgpack==1.2.3
+microsoft-teams-api==2.1.1
+    # via microsoft-teams-apps
+microsoft-teams-apps==2.1.1
+    # via apache-superset
+microsoft-teams-cards==2.1.1
+    # via microsoft-teams-api
+microsoft-teams-common==2.1.1
+    # via
+    #   microsoft-teams-api
+    #   microsoft-teams-apps
+msal==1.39.0
+    # via microsoft-teams-apps
+msgpack==1.2.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -677,10 +699,13 @@ openpyxl==3.1.5
     #   pandas
 opensearch-py==2.8.0
     # via elasticsearch-dbapi
-opentelemetry-api==1.39.1
+opentelemetry-api==1.45.2
     # via
+    #   fastapi
     #   fastmcp-slim
     #   mcp
+    #   microsoft-teams-api
+    #   microsoft-teams-apps
 oracledb==26.0.0
     # via
     #   apache-superset
@@ -712,6 +737,7 @@ packaging==25.0
     #   snowflake-connector-python
     #   sqlalchemy-bigquery
     #   sqlalchemy-firebird
+    #   virtualenv
     #   ydb
 pandas==3.1.1
     # via
@@ -721,11 +747,11 @@ pandas==3.1.1
     #   db-dtypes
     #   pandas-gbq
     #   prophet
-pandas-gbq==0.35.3
+pandas-gbq==0.35.4
     # via apache-superset
 parameterized==0.9.0
     # via apache-superset
-paramiko==3.5.1
+paramiko==5.1.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -789,7 +815,7 @@ psutil==6.1.0
     #   pandas-gbq
 psycopg2-binary==2.9.13
     # via apache-superset
-py-key-value-aio==0.4.4
+py-key-value-aio==0.5.0
     # via fastmcp-slim
 pyarrow==26.0.1
     # via
@@ -798,7 +824,7 @@ pyarrow==26.0.1
     #   apache-superset-core
     #   db-dtypes
     #   pandas-gbq
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via
     #   -c requirements/base-constraint.txt
     #   pyasn1-modules
@@ -812,27 +838,31 @@ pycparser==2.22
     # via
     #   -c requirements/base-constraint.txt
     #   cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
     #   apache-superset-core
+    #   fastapi
     #   fastmcp-slim
     #   mcp
     #   mcp-types
+    #   microsoft-teams-api
     #   openapi-pydantic
     #   pydantic-settings
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via
     #   -c requirements/base-constraint.txt
     #   pydantic
-pydantic-settings==2.10.1
-    # via fastmcp-slim
+pydantic-settings==2.16.1
+    # via
+    #   fastmcp-slim
+    #   microsoft-teams-apps
 pydata-google-auth==1.9.0
     # via pandas-gbq
 pydruid==0.6.9
     # via apache-superset
-pyfakefs==6.2.0
+pyfakefs==6.3.2
     # via apache-superset
 pygeohash==3.2.2
     # via
@@ -853,6 +883,9 @@ pyjwt==2.15.1
     #   flask-appbuilder
     #   flask-jwt-extended
     #   mcp
+    #   microsoft-teams-api
+    #   microsoft-teams-apps
+    #   msal
     #   snowflake-connector-python
 pylint==3.3.7
     # via apache-superset
@@ -911,6 +944,10 @@ pytest-mock==3.10.0
     #   apache-superset-extensions-cli
 pytest-xdist==3.8.0
     # via apache-superset
+python-backoff==3.1.0
+    # via
+    #   -c requirements/base-constraint.txt
+    #   apache-superset
 python-calamine==0.8.2
     # via
     #   -c requirements/base-constraint.txt
@@ -933,11 +970,14 @@ python-dateutil==2.9.0.post0
     #   pyhive
     #   shillelagh
     #   trino
+python-discovery==1.9.10
+    # via virtualenv
 python-dotenv==1.2.2
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
     #   fastmcp-slim
+    #   microsoft-teams-apps
     #   pydantic-settings
     #   testcontainers
 python-ldap==3.4.8
@@ -985,6 +1025,7 @@ requests==2.33.0
     #   google-api-core
     #   google-cloud-bigquery
     #   jsonschema-path
+    #   msal
     #   opensearch-py
     #   pydruid
     #   pyhive
@@ -1007,6 +1048,7 @@ rfc3339-validator==0.1.4
 rich==13.9.4
     # via
     #   -c requirements/base-constraint.txt
+    #   apache-superset
     #   cyclopts
     #   fastmcp-slim
     #   flask-limiter
@@ -1026,7 +1068,7 @@ ruff==0.9.7
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
-semver==3.0.4
+semver==3.2.0
     # via apache-superset-extensions-cli
 setuptools==84.0.0
     # via
@@ -1039,7 +1081,7 @@ shillelagh==1.4.5
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
-simplejson==4.2.0
+simplejson==4.3.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1060,7 +1102,7 @@ snowflake-sqlalchemy==1.11.1
     # via apache-superset
 sortedcontainers==2.4.0
     # via snowflake-connector-python
-sqlalchemy==2.0.55
+sqlalchemy==2.0.58
     # via
     #   -c requirements/base-constraint.txt
     #   alembic
@@ -1085,7 +1127,7 @@ sqlalchemy==2.0.55
     #   starrocks
     #   testcontainers
     #   ydb-sqlalchemy
-sqlalchemy-bigquery==1.17.3
+sqlalchemy-bigquery==1.18.0
     # via apache-superset
 sqlalchemy-cockroachdb==2.0.4
     # via apache-superset
@@ -1125,6 +1167,7 @@ sshtunnel==0.5.1
     #   apache-superset
 starlette==1.3.1
     # via
+    #   fastapi
     #   fastmcp-slim
     #   mcp
 starrocks==1.3.4
@@ -1170,7 +1213,9 @@ typing-extensions==4.16.0
     #   apache-superset-core
     #   cattrs
     #   click-repl
+    #   dependency-injector
     #   exceptiongroup
+    #   fastapi
     #   fastmcp-slim
     #   grpcio
     #   httpx2
@@ -1182,6 +1227,7 @@ typing-extensions==4.16.0
     #   py-key-value-aio
     #   pydantic
     #   pydantic-core
+    #   pydantic-settings
     #   pyopenssl
     #   referencing
     #   shillelagh
@@ -1193,6 +1239,7 @@ typing-extensions==4.16.0
 typing-inspection==0.4.4
     # via
     #   -c requirements/base-constraint.txt
+    #   fastapi
     #   mcp
     #   pydantic
     #   pydantic-settings
@@ -1205,7 +1252,7 @@ tzlocal==5.4.4
     #   -c requirements/base-constraint.txt
     #   celery
     #   trino
-uncalled-for==0.4.0
+uncalled-for==0.6.2
     # via fastmcp-slim
 url-normalize==2.2.1
     # via
@@ -1227,6 +1274,7 @@ uvicorn==0.37.0
     # via
     #   fastmcp-slim
     #   mcp
+    #   microsoft-teams-apps
 verlib2==0.3.2
     # via
     #   crate
@@ -1237,9 +1285,9 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==20.36.1
+virtualenv==21.14.5
     # via pre-commit
-watchdog==6.0.0
+watchdog==7.1.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1280,7 +1328,7 @@ xlrd==2.0.2
     # via
     #   -c requirements/base-constraint.txt
     #   pandas
-xlsxwriter==3.3.1
+xlsxwriter==3.3.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1297,8 +1345,6 @@ ydb-sqlalchemy==0.1.24
     # via apache-superset
 ydb-sqlglot-plugin==0.2.8
     # via apache-superset
-zipp==3.23.0
-    # via importlib-metadata
 zope-event==5.0
     # via gevent
 zope-interface==8.6

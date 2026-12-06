@@ -287,67 +287,65 @@ test('should render the error', async () => {
   expect(errorDescription).toHaveStyle({ whiteSpace: 'pre-wrap' });
 });
 
-describe('download actions', () => {
-  const renderWithDownloadPermission = () =>
-    render(
-      <DrillDetailPane
-        initialFilters={[]}
-        formData={chart.form_data as unknown as QueryFormData}
-      />,
-      {
-        useRedux: true,
-        initialState: {
-          user: { roles: { Admin: [['can_csv', 'Superset']] } },
-          common: { conf: { SAMPLES_ROW_LIMIT: 10, ROW_LIMIT: 50000 } },
-          dashboardInfo: { id: 123 },
-        },
+const renderWithDownloadPermission = () =>
+  render(
+    <DrillDetailPane
+      initialFilters={[]}
+      formData={chart.form_data as unknown as QueryFormData}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        user: { roles: { Admin: [['can_csv', 'Superset']] } },
+        common: { conf: { SAMPLES_ROW_LIMIT: 10, ROW_LIMIT: 50000 } },
+        dashboardInfo: { id: 123 },
       },
-    );
+    },
+  );
 
-  const clickDownloadItem = async (label: string) => {
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Download' }),
-    );
-    await userEvent.click(await screen.findByText(label));
-  };
+const clickDownloadItem = async (label: string) => {
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Download' }),
+  );
+  await userEvent.click(await screen.findByText(label));
+};
 
-  test('CSV export posts drill_detail payload with ROW_LIMIT', async () => {
-    fetchWithData();
-    const postFormSpy = jest
-      .spyOn(SupersetClient, 'postForm')
-      .mockImplementation(() => Promise.resolve());
-    renderWithDownloadPermission();
+test('CSV export posts drill_detail payload with ROW_LIMIT', async () => {
+  fetchWithData();
+  const postFormSpy = jest
+    .spyOn(SupersetClient, 'postForm')
+    .mockImplementation(() => Promise.resolve());
+  renderWithDownloadPermission();
 
-    await clickDownloadItem('Export to CSV');
+  await clickDownloadItem('Export to CSV');
 
-    expect(postFormSpy).toHaveBeenCalledTimes(1);
-    const body = postFormSpy.mock.calls[0][1] as { form_data: string };
-    const payload = JSON.parse(body.form_data);
-    expect(payload.result_type).toBe('drill_detail');
-    expect(payload.result_format).toBe('csv');
-    expect(payload.queries[0].row_limit).toBe(50000);
-    expect(payload.form_data).toEqual({
-      dashboardId: 123,
-      viz_type: chart.form_data.viz_type,
-    });
-    postFormSpy.mockRestore();
+  expect(postFormSpy).toHaveBeenCalledTimes(1);
+  const body = postFormSpy.mock.calls[0][1] as { form_data: string };
+  const payload = JSON.parse(body.form_data);
+  expect(payload.result_type).toBe('drill_detail');
+  expect(payload.result_format).toBe('csv');
+  expect(payload.queries[0].row_limit).toBe(50000);
+  expect(payload.form_data).toEqual({
+    dashboardId: 123,
+    viz_type: chart.form_data.viz_type,
   });
+  postFormSpy.mockRestore();
+});
 
-  test('XLSX export uses xlsx result_format', async () => {
-    fetchWithData();
-    const postFormSpy = jest
-      .spyOn(SupersetClient, 'postForm')
-      .mockImplementation(() => Promise.resolve());
-    renderWithDownloadPermission();
+test('XLSX export uses xlsx result_format', async () => {
+  fetchWithData();
+  const postFormSpy = jest
+    .spyOn(SupersetClient, 'postForm')
+    .mockImplementation(() => Promise.resolve());
+  renderWithDownloadPermission();
 
-    await clickDownloadItem('Export to Excel');
+  await clickDownloadItem('Export to Excel');
 
-    expect(postFormSpy).toHaveBeenCalledTimes(1);
-    const body = postFormSpy.mock.calls[0][1] as { form_data: string };
-    const payload = JSON.parse(body.form_data);
-    expect(payload.result_format).toBe('xlsx');
-    postFormSpy.mockRestore();
-  });
+  expect(postFormSpy).toHaveBeenCalledTimes(1);
+  const body = postFormSpy.mock.calls[0][1] as { form_data: string };
+  const payload = JSON.parse(body.form_data);
+  expect(payload.result_format).toBe('xlsx');
+  postFormSpy.mockRestore();
 });
 
 test('should render pagination when results exceed page size', async () => {
@@ -484,7 +482,7 @@ test('resets to page 1 and refetches when the drill filters change', async () =>
   await waitForRender({ initialFilters });
   expect(await screen.findByText('11.27')).toBeInTheDocument();
 
-  await userEvent.click(screen.getByTitle('2'));
+  await userEvent.click(screen.getByRole('button', { name: 'Page 2' }));
   expect(await screen.findByText('42.42')).toBeInTheDocument();
   expect(screen.queryByText('11.27')).not.toBeInTheDocument();
 
@@ -509,7 +507,7 @@ test('resets to page 1 and refetches on reload', async () => {
   await waitForRender();
   expect(await screen.findByText('11.27')).toBeInTheDocument();
 
-  await userEvent.click(screen.getByTitle('2'));
+  await userEvent.click(screen.getByRole('button', { name: 'Page 2' }));
   expect(await screen.findByText('42.42')).toBeInTheDocument();
   expect(screen.queryByText('11.27')).not.toBeInTheDocument();
 
@@ -533,7 +531,9 @@ test('pages past a lower-bound total and settles on the exact one', async () => 
     expect(element).toBeTruthy();
     return element as HTMLElement;
   });
-  await userEvent.click(within(pagination).getByTitle('2'));
+  await userEvent.click(
+    within(pagination).getByRole('button', { name: 'Page 2' }),
+  );
 
   expect(await screen.findByText('2020')).toBeInTheDocument();
   expect(screen.getByText('51 rows')).toBeInTheDocument();
@@ -582,3 +582,18 @@ test.each([
     postFormSpy.mockRestore();
   },
 );
+
+test('drill detail renders a readable Hive strict-mode error', async () => {
+  jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValue(
+      new Error(
+        'Hive requires a partition filter for this table. Add a filter and try again.',
+      ),
+    );
+  await waitForRender();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Hive requires a partition filter',
+  );
+  expect(screen.queryByText(/TExecuteStatementResp/)).not.toBeInTheDocument();
+});

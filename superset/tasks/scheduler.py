@@ -116,9 +116,22 @@ def scheduler(self: Task) -> None:  # pylint: disable=unused-argument
         else datetime.now(tz=timezone.utc)
     )
     for active_schedule in active_schedules:
-        for schedule in cron_schedule_window(
-            triggered_at, active_schedule.crontab, active_schedule.timezone
-        ):
+        # One schedule that croniter cannot evaluate must not stop the rest.
+        # The task retries with the same trigger time on any exception, which
+        # would also queue the schedules before it again.
+        try:
+            schedules = list(
+                cron_schedule_window(
+                    triggered_at, active_schedule.crontab, active_schedule.timezone
+                )
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "Could not compute run times for report schedule %s, skipping it",
+                active_schedule.id,
+            )
+            continue
+        for schedule in schedules:
             logger.info("Scheduling alert %s eta: %s", active_schedule.name, schedule)
             async_options = {
                 "eta": schedule,
@@ -382,6 +395,17 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
     """
     if not celery_task_id:
         return
+    # Refresh under the row lock so a concurrent subscription join committed
+    # since pickup is not overwritten by the whole-blob write below. Pending
+    # changes are flushed first so the refresh cannot discard them.
+    db.session.flush()
+    (
+        db.session.query(type(task))
+        .filter(type(task).id == task.id)
+        .with_for_update()
+        .populate_existing()
+        .one()
+    )
     task.update_framework_private({"celery_task_id": celery_task_id})
     # One-shot write at pickup, outside the lifecycle transaction below.
     db.session.commit()  # pylint: disable=consider-using-transaction

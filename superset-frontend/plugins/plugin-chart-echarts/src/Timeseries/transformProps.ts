@@ -115,6 +115,7 @@ import {
   extractForecastSeriesContexts,
   extractForecastValuesFromTooltipParams,
   formatForecastTooltipSeries,
+  isConfidenceBandSeries,
   rebaseForecastDatum,
   reorderForecastSeries,
 } from '../utils/forecast';
@@ -544,7 +545,8 @@ export default function transformProps(
   }, {});
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
-  let xAxisLabel = getXAxisLabel(chartProps.rawFormData) as string;
+  const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
+  let xAxisLabel = xAxisColumn;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
     isDefined(verboseMap[xAxisLabel])
@@ -1038,6 +1040,7 @@ export default function transformProps(
     Object.create(null);
   if (stack && onlyTotal) {
     rawSeries.forEach((entry, idx) => {
+      if (isConfidenceBandSeries(entry.name)) return;
       const group = seriesStackIds[idx];
       if (
         !Object.prototype.hasOwnProperty.call(perGroupTotalStackedValues, group)
@@ -1057,12 +1060,19 @@ export default function transformProps(
     });
   }
 
-  const showValueIndexes = extractShowValueIndexes(rawSeries, {
+  // The chart renders its series through reorderForecastSeries, so the
+  // indexes must follow that order.
+  const renderedRawSeries = reorderForecastSeries([
+    ...rawSeries,
+  ] as SeriesOption[]) as SeriesOption[];
+  const showValueIndexes = extractShowValueIndexes(renderedRawSeries, {
     stack,
     onlyTotal,
     isHorizontal,
     legendState,
-    seriesStackIds,
+    seriesStackIds: renderedRawSeries.map(
+      entry => seriesStackIds[rawSeries.indexOf(entry)],
+    ),
   });
   const seriesContexts = extractForecastSeriesContexts(
     rawSeries.map(series => series.name as string),
@@ -2097,7 +2107,7 @@ export default function transformProps(
           }
         }
         if (allowTotal && showTooltipTotal) {
-          const totalRow = ['Total', formatter.format(total)];
+          const totalRow = [t('Total'), formatter.format(total)];
           if (showPercentage) {
             totalRow.push(percentFormatter.format(1));
           }
@@ -2266,6 +2276,7 @@ export default function transformProps(
     xValueFormatter: tooltipFormatter,
     xAxis: {
       label: xAxisLabel,
+      column: xAxisColumn,
       type: xAxisType,
     },
     resolvedTimeGrain,
