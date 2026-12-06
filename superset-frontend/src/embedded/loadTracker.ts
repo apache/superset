@@ -188,6 +188,14 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
     if (filter?.type !== NativeFilterType.NativeFilter) return false;
     if (state.failedNativeFilterIds?.has(filter.id)) return false;
     const mask = state.dataMask?.[filter.id];
+    // defaultToFirstItem has no value until its options query picks one
+    // (null if there are no options).
+    if (
+      filter.controlValues?.defaultToFirstItem &&
+      mask?.filterState?.value === undefined
+    ) {
+      return true;
+    }
     return (
       hasFilterValue(mask?.filterState?.value) &&
       Object.keys(mask?.extraFormData ?? {}).length === 0

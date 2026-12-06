@@ -291,6 +291,26 @@ test('summarizeLoadState waits for a selected NULL or an open range to be applie
   );
 });
 
+test('summarizeLoadState waits for a defaultToFirstItem filter to pick its value', () => {
+  const loaded = makeState({ charts: { 1: { status: 'success' } } });
+  const firstItem = (value: unknown, extraFormData = {}) => {
+    const state = withFilter(loaded, value, extraFormData);
+    Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+      controlValues: { defaultToFirstItem: true },
+    });
+    return state;
+  };
+  // Options query still running: no value yet.
+  expect(summarizeLoadState(firstItem(undefined)).status).toBe('loading');
+  // No options came back, so there is nothing to pick.
+  expect(summarizeLoadState(firstItem(null)).status).toBe('ready');
+  expect(
+    summarizeLoadState(
+      firstItem(['CA'], { filters: [{ col: 'state', op: 'IN', val: ['CA'] }] }),
+    ).status,
+  ).toBe('ready');
+});
+
 test('summarizeLoadState does not wait for filters when the filter bar is off', () => {
   // With show_filters=false the filter bar never mounts, so nothing will
   // apply the default value; waiting would hold 'loading' forever.
