@@ -394,7 +394,7 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
 # and leave the dependent stuck PENDING. Only the DAG defer path retries; real
 # failures go through the FAILURE transition instead.
 @celery_app.task(name="tasks.execute", bind=True, max_retries=None)
-def execute_task(
+def execute_task(  # noqa: C901
     self: Any,  # Celery task instance
     task_uuid: str,
     task_type: str,
