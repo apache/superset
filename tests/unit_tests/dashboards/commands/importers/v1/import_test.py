@@ -895,3 +895,27 @@ def test_import_empty_slug_collision_is_flagged(session: Session) -> None:
     assert excinfo.value._exceptions[0].messages["dashboards/incoming.yaml"] == (
         "Dashboard already exists and `overwrite=true` was not passed"
     )
+
+
+def test_import_soft_deleted_uuid_slug_collision_not_flagged(
+    session: Session,
+) -> None:
+    """A config whose UUID belongs to a soft-deleted dashboard takes the
+    restore path in ``import_dashboard()``, which runs its own slug-twin check
+    and raises a specific "cannot be restored via re-import" error. The slug
+    branch of the overwrite gate must not flag it: confirming OVERWRITE there
+    would only dead-end on that restore error."""
+    _seed_existing_dashboard(session)  # live dashboard owns COLLIDING_SLUG
+    soft_deleted = Dashboard(
+        dashboard_title="Soft-deleted dash",
+        slug="old-slug",
+        slices=[],
+        published=True,
+        uuid=FRESH_UUID,
+    )
+    soft_deleted.deleted_at = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    session.add(soft_deleted)
+    session.flush()
+
+    command = ImportDashboardsCommand(_make_bundle(COLLIDING_SLUG), overwrite=False)
+    command.validate()

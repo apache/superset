@@ -45,7 +45,10 @@ from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandException
 from superset.commands.importers.v1 import ImportModelsCommand
-from superset.commands.importers.v1.utils import import_tag
+from superset.commands.importers.v1.utils import (
+    find_existing_for_import,
+    import_tag,
+)
 from superset.commands.theme.import_themes import import_theme
 from superset.commands.utils import update_chart_config_dataset
 from superset.daos.dashboard import DashboardDAO
@@ -102,6 +105,13 @@ class ImportDashboardsCommand(ImportModelsCommand):
         (which lists files, not UUIDs). The message matches the UUID branch
         verbatim so the ImportModal's ``already exists`` detection keeps
         working; soft-deleted owners are left to the restore path.
+
+        A config whose UUID already matches a row (live or soft-deleted) is
+        skipped: a live match is flagged by the base UUID check, and a
+        soft-deleted match takes the restore path in ``import_dashboard()``,
+        which runs its own slug-twin check and raises a specific error.
+        Flagging it here would only send the user through an OVERWRITE prompt
+        that dead-ends on that restore error.
         """
         super()._prevent_overwrite_existing_model(exceptions)
         if self.overwrite:
@@ -112,6 +122,8 @@ class ImportDashboardsCommand(ImportModelsCommand):
             # resolves a slug collision with ``is not None``, so an empty-string
             # slug is an identity value there and must be gated here too.
             if slug is None or not file_name.startswith(self.prefix):
+                continue
+            if find_existing_for_import(Dashboard, config["uuid"]) is not None:
                 continue
             owner = (
                 db.session.query(Dashboard)
