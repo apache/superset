@@ -30,6 +30,11 @@ import { getDashboardPermalink as getDashboardPermalinkUtil } from '../utils/url
 import { DashboardChartStates } from '../dashboard/types/chartState';
 import { hasStatefulCharts } from '../dashboard/util/chartStateConverter';
 import { getChartDataPayloads as getChartDataPayloadsUtil } from './utils';
+import {
+  DashboardLoadState,
+  LoadTrackerInput,
+  summarizeLoadState,
+} from './loadTracker';
 import { updateDataMask } from '../dataMask/actions';
 import { releaseFilterKeyPublish } from '../dashboard/util/sharedFilterStateHold';
 
@@ -46,6 +51,7 @@ type EmbeddedSupersetApi = {
   getActiveTabs: () => string[];
   getDataMask: () => DataMaskStateWithId;
   getChartStates: () => DashboardChartStates;
+  getDashboardLoadState: () => DashboardLoadState;
   getChartDataPayloads: (params?: {
     chartId?: number;
   }) => Promise<Record<string, JsonObject>>;
@@ -197,6 +203,41 @@ const setDataMask = ({ dataMask }: { dataMask: DataMaskStateWithId }) => {
 const getChartStates = () =>
   store?.getState()?.dashboardState?.chartStates || {};
 
+// The dashboard failing to load (e.g. a 403 for the guest token) is kept
+// out of the store, so it is remembered here for the load tracker. Setting
+// it dispatches nothing, so listeners are told directly.
+let dashboardLoadFailed = false;
+const loadFailedListeners = new Set<() => void>();
+
+/**
+ * Records that the dashboard failed to load and tells
+ * `subscribeDashboardLoadFailed` listeners. Only the first call notifies.
+ */
+export const markDashboardLoadFailed = () => {
+  if (dashboardLoadFailed) return;
+  dashboardLoadFailed = true;
+  loadFailedListeners.forEach(listener => listener());
+};
+
+/** Calls `listener` when the dashboard fails to load. Returns unsubscribe. */
+export const subscribeDashboardLoadFailed = (listener: () => void) => {
+  loadFailedListeners.add(listener);
+  return () => {
+    loadFailedListeners.delete(listener);
+  };
+};
+
+/** The store state plus the failure flag, as the load tracker reads it. */
+export const getLoadTrackerInput = (): LoadTrackerInput => ({
+  ...store.getState(),
+  dashboardLoadFailed,
+});
+
+// Works whether or not the emitLoadEvents setting is on, so hosts can also
+// call it to check that this Superset version supports load events.
+const getDashboardLoadState = (): DashboardLoadState =>
+  summarizeLoadState(getLoadTrackerInput());
+
 const getChartDataPayloads = async (params?: {
   chartId?: number;
 }): Promise<Record<string, JsonObject>> => {
@@ -212,6 +253,7 @@ export const embeddedApi: EmbeddedSupersetApi = {
   getActiveTabs,
   getDataMask,
   getChartStates,
+  getDashboardLoadState,
   getChartDataPayloads,
   setDataMask,
 };

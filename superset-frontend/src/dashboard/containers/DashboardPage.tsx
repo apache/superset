@@ -181,6 +181,8 @@ const fetchSharedState = (source: SharedStateSource, signal: AbortSignal) =>
 
 type PageProps = {
   idOrSlug: string;
+  /** Called when the dashboard or its charts fail to load. */
+  onLoadError?: (error: unknown) => void;
 };
 
 // TODO: move to Dashboard.jsx when it's refactored to functional component
@@ -214,7 +216,10 @@ const selectActiveFilters = createSelector(
   }),
 );
 
-export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
+export const DashboardPage: FC<PageProps> = ({
+  idOrSlug,
+  onLoadError,
+}: PageProps) => {
   const theme = useTheme();
   const dispatch = useDispatch();
   const history = useHistory();
@@ -270,6 +275,12 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const isNotFoundError = (error as SupersetApiError | null)?.status === 404;
   const isForbiddenError = (error as SupersetApiError | null)?.status === 403;
   const isUnavailableError = isNotFoundError || isForbiddenError;
+
+  // Other errors are thrown below, to the error boundary, so this effect only
+  // ever runs for the 403/404 page; the boundary reports the rest.
+  useEffect(() => {
+    if (error) onLoadError?.(error);
+  }, [error, onLoadError]);
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
 

@@ -756,9 +756,10 @@ test.each([
       status: 'error',
     });
 
+    const onLoadError = jest.fn();
     render(
       <Suspense fallback="loading">
-        <DashboardPage idOrSlug="404" />
+        <DashboardPage idOrSlug="404" onLoadError={onLoadError} />
       </Suspense>,
       {
         useRedux: true,
@@ -773,6 +774,10 @@ test.each([
     );
 
     expect(await screen.findByText(title)).toBeInTheDocument();
+    // The embedded page reports this to the host as a failed load.
+    expect(onLoadError).toHaveBeenCalledWith(
+      expect.objectContaining({ status }),
+    );
     expect(
       screen.queryByText(
         status === 403 ? 'This dashboard does not exist' : 'Forbidden',
