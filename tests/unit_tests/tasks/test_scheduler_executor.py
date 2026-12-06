@@ -243,6 +243,92 @@ def test_persist_celery_task_id_is_noop_without_an_id() -> None:
     db.session.commit.assert_not_called()
 
 
+def _run_execute_task(
+    *, claim_succeeds: bool, status_after_claim: str = TaskStatus.IN_PROGRESS.value
+):
+    """Drive execute_task for a PENDING-or-claimed task whose prerequisites are met.
+
+    Returns ``(result, events, transition_mock)`` where ``events`` records, in
+    order, the claim, the Celery id write and the heartbeat start.
+    """
+    from superset.tasks import scheduler
+
+    native = uuid4()
+    task = MagicMock(id=1, uuid=native, status=TaskStatus.IN_PROGRESS.value)
+    refreshed = SimpleNamespace(uuid=native, status=status_after_claim)
+    events: list[str] = []
+
+    transition = MagicMock()
+
+    def _claim() -> bool:
+        events.append("claim")
+        return claim_succeeds
+
+    transition.return_value.run.side_effect = _claim
+    task.update_framework_private.side_effect = lambda *_: events.append("celery_id")
+    heartbeat = MagicMock()
+    heartbeat.return_value.__enter__.side_effect = lambda: events.append("heartbeat")
+
+    fake_self = MagicMock()
+    fake_self.request.id = "celery-dup"
+    fake_self.request.retries = 0
+
+    with (
+        patch(
+            "superset.tasks.scheduler.TaskDAO.find_one_or_none",
+            side_effect=[task, refreshed],
+        ),
+        patch("superset.tasks.scheduler.unmet_prerequisite", return_value=None),
+        patch(
+            "superset.commands.tasks.internal_update.InternalStatusTransitionCommand",
+            transition,
+        ),
+        patch("superset.tasks.scheduler.task_heartbeat", heartbeat),
+        patch(
+            "superset.tasks.scheduler._execute_task_body",
+            return_value={"status": TaskStatus.SUCCESS.value},
+        ),
+        patch("superset.tasks.scheduler.current_app"),
+        patch("superset.tasks.scheduler.db"),
+    ):
+        raw = scheduler.execute_task.run.__func__
+        result = raw(fake_self, str(native), "some.task", (), {})
+    return result, events, transition
+
+
+def test_duplicate_execute_job_leaves_heartbeat_and_celery_id_alone() -> None:
+    """A redelivered job for a task another worker already claimed loses the
+    claim and returns before it records its Celery id or touches the heartbeat,
+    so it can't keep a task alive after the owning worker dies."""
+    result, events, _ = _run_execute_task(claim_succeeds=False)
+
+    assert events == ["claim"]
+    assert result["status"] == TaskStatus.IN_PROGRESS.value
+
+
+def test_execute_task_claims_with_heartbeat_before_recording_celery_id() -> None:
+    """The winning job claims the task (stamping the first heartbeat in the same
+    update) before it records its Celery id and starts the heartbeat thread."""
+    result, events, transition = _run_execute_task(claim_succeeds=True)
+
+    assert events == ["claim", "celery_id", "heartbeat"]
+    assert transition.call_args.kwargs["expected_status"] == TaskStatus.PENDING
+    assert transition.call_args.kwargs["set_heartbeat"] is True
+    assert result["status"] == TaskStatus.SUCCESS.value
+
+
+def test_execute_task_skips_body_when_finalized_before_heartbeat_starts() -> None:
+    """If the task was finalized (e.g. reaped as orphaned) between the claim and
+    the start of the heartbeat thread, the task body is not run."""
+    result, events, _ = _run_execute_task(
+        claim_succeeds=True, status_after_claim=TaskStatus.FAILURE.value
+    )
+
+    assert events == ["claim", "celery_id", "heartbeat"]
+    # The patched body would have returned SUCCESS.
+    assert result["status"] == TaskStatus.FAILURE.value
+
+
 class _ServerSupersetException(SupersetException):
     status = 500
 

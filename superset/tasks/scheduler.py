@@ -385,9 +385,9 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
     """Record the Celery job id on the task so the reaper can revoke it.
 
     Mutates the in-memory task (so the ``TaskContext`` built later carries the id
-    through its property writes) and commits. Written once when the task is
-    claimed — after the DAG gate has confirmed the prerequisites are met and
-    immediately before the heartbeat/status transition — so the reaper can revoke
+    through its property writes) and commits. Written once the task is claimed
+    (after the DAG gate and the PENDING -> IN_PROGRESS transition, immediately
+    before the heartbeat thread starts) so the reaper can revoke
     the running job. A task still deferred on prerequisites carries no Celery id
     or heartbeat and is simply re-enqueued rather than reaped. The id is dropped
     on the terminal transition along with the rest of ``properties``, which is
@@ -418,7 +418,7 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
 # and leave the dependent stuck PENDING. Only the DAG defer path retries; real
 # failures go through the FAILURE transition instead.
 @celery_app.task(name="tasks.execute", bind=True, max_retries=None)
-def execute_task(
+def execute_task(  # noqa: C901
     self: Any,  # Celery task instance
     task_uuid: str,
     task_type: str,
@@ -429,10 +429,11 @@ def execute_task(
     Generic task executor for GTF tasks.
 
     Loads the task, resolves the DAG gate (deferring via Celery retry while
-    prerequisites are pending, rather than blocking a worker slot), records the
-    Celery job id, and runs the lifecycle body under a liveness heartbeat that
-    spans IN_PROGRESS/ABORTING so the prune cron can revoke and reap it if this
-    worker dies. See ``_execute_task_body`` for the lifecycle itself.
+    prerequisites are pending, rather than blocking a worker slot), claims the
+    task, records the Celery job id, and runs the lifecycle body under a
+    liveness heartbeat that spans IN_PROGRESS/ABORTING so the prune cron can
+    revoke and reap it if this worker dies. See ``_execute_task_body`` for the
+    lifecycle itself.
 
     :param task_uuid: UUID of the task to execute
     :param task_type: Type of the task (for registry lookup)
@@ -529,35 +530,39 @@ def execute_task(
         return {"status": status, "task_uuid": task_uuid}
 
     # Prerequisites satisfied → claim the task and run it under the heartbeat.
+    # Claim first so a redelivered duplicate that loses the claim never records
+    # its Celery id or refreshes the heartbeat of a task another worker holds.
+    if (rejected := _claim_task(native_uuid, task_type)) is not None:
+        return rejected
     _persist_celery_task_id(task, self.request.id)
     app = current_app._get_current_object()  # noqa: SLF001
     with task_heartbeat(task.id, app) as heartbeat:
-        return _execute_task_body(task, native_uuid, task_type, args, kwargs, heartbeat)
+        # The heartbeat thread only starts now. If recording the Celery id stalled
+        # past the orphan window, the reaper may already have finalized the task.
+        current = TaskDAO.find_one_or_none(uuid=native_uuid, skip_base_filter=True)
+        if current is None or current.status in TERMINAL_STATES:
+            logger.warning(
+                "Task %s (uuid=%s) was finalized after it was claimed; not running",
+                task_type,
+                task_uuid,
+            )
+            return {
+                "status": current.status if current else "unknown",
+                "task_uuid": task_uuid,
+            }
+        return _execute_task_body(
+            task, native_uuid, task_type, args, kwargs, heartbeat, claimed=True
+        )
 
 
-def _execute_task_body(  # noqa: C901
-    task: "TaskModel",
-    native_uuid: UUID,
-    task_type: str,
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    heartbeat: "HeartbeatController",
-) -> dict[str, Any]:
-    """
-    Run a claimed GTF task through its lifecycle.
+def _claim_task(native_uuid: UUID, task_type: str) -> dict[str, Any] | None:
+    """Atomically claim PENDING -> IN_PROGRESS, stamping the first heartbeat.
 
-    This body:
-    1. Builds context (task + user) and sets ambient context via contextvars
-    2. Executes the task function (which accesses context via get_context())
-    3. Updates task status throughout lifecycle using atomic conditional updates
-    4. Runs cleanup handlers on task end (success/failure/abortion)
-    5. Resets context after execution
+    The heartbeat is stamped in the same UPDATE as the claim, so only the copy
+    that owns the task ever writes it, and a worker that dies right after the
+    claim still leaves a heartbeat for the reaper to find.
 
-    The pre-claim abort check and the DAG dependency gate run in ``execute_task``
-    before the task is claimed (heartbeat + Celery id), so by here the task is
-    ready to run; a concurrent abort in the claim window is still caught by the
-    PENDING → IN_PROGRESS transition below. Uses atomic conditional status updates
-    to prevent race conditions with concurrent abort operations.
+    :returns: None if claimed, else the result dict for the caller to return
     """
     from superset.commands.tasks.internal_update import InternalStatusTransitionCommand
 
@@ -569,6 +574,7 @@ def _execute_task_body(  # noqa: C901
         new_status=TaskStatus.IN_PROGRESS,
         expected_status=TaskStatus.PENDING,
         set_started_at=True,
+        set_heartbeat=True,
     ).run():
         # Status wasn't PENDING - task may have been aborted concurrently
         logger.warning(
@@ -582,6 +588,41 @@ def _execute_task_body(  # noqa: C901
             "status": refreshed.status if refreshed else "unknown",
             "task_uuid": task_uuid,
         }
+    return None
+
+
+def _execute_task_body(  # noqa: C901
+    task: "TaskModel",
+    native_uuid: UUID,
+    task_type: str,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    heartbeat: "HeartbeatController",
+    claimed: bool = False,
+) -> dict[str, Any]:
+    """
+    Run a claimed GTF task through its lifecycle.
+
+    This body:
+    1. Builds context (task + user) and sets ambient context via contextvars
+    2. Executes the task function (which accesses context via get_context())
+    3. Updates task status throughout lifecycle using atomic conditional updates
+    4. Runs cleanup handlers on task end (success/failure/abortion)
+    5. Resets context after execution
+
+    The pre-claim abort check and the DAG dependency gate run in ``execute_task``
+    before the task is claimed, so by here the task is ready to run; a concurrent
+    abort in the claim window is still caught by the PENDING -> IN_PROGRESS
+    transition (done by ``execute_task`` when ``claimed`` is True, else here).
+    Uses atomic conditional status updates to prevent race conditions with
+    concurrent abort operations.
+    """
+    from superset.commands.tasks.internal_update import InternalStatusTransitionCommand
+
+    task_uuid = str(native_uuid)
+
+    if not claimed and (rejected := _claim_task(native_uuid, task_type)) is not None:
+        return rejected
 
     # Update cached status (no DB read needed - we just wrote IN_PROGRESS)
     task.status = TaskStatus.IN_PROGRESS.value
