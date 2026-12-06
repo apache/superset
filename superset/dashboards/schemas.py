@@ -154,6 +154,15 @@ _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
         "url() with script scheme",
         re.compile(r"url\(\s*['\"]?\s*" + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
     ),
+    # url(...) pointing at an absolute or protocol-relative location (e.g.
+    # ``http://host/...`` or ``//host/...``). Such references are resolved by
+    # the rendering browser, so custom css is restricted to relative paths and
+    # ``data:`` URIs, consistent with the ``@import`` restriction above.
+    # Relative paths (``/static/...``) and ``data:`` URIs stay allowed.
+    (
+        "url() with external reference",
+        re.compile(r"url\(\s*['\"]?\s*(?:[a-z][a-z0-9+.\-]*:)?//", re.IGNORECASE),
+    ),
 )
 
 
@@ -162,8 +171,10 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
 
     Lightweight input hardening for the user-supplied ``css`` field, which is
     persisted and re-served into the dashboard page. Blocks ``expression(``,
-    script-scheme URIs (e.g. ``javascript:``), ``@import``, and ``url(...)``
-    referencing a script scheme, while leaving ordinary styling intact.
+    script-scheme URIs (e.g. ``javascript:``), ``@import``, ``url(...)``
+    referencing a script scheme, and ``url(...)`` pointing at an absolute or
+    protocol-relative location, while leaving ordinary styling (relative paths
+    and ``data:`` URIs) intact.
 
     CSS escape sequences (e.g. ``\\6a avascript:``) are not expanded before
     matching, so this validator is a first-line filter and not a complete XSS

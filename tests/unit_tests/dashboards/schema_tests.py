@@ -135,6 +135,10 @@ def test_dashboard_css_accepts_legitimate_styles(css: str) -> None:
         "@import url('https://evil.example.com/x.css');",
         "a { content: 'javascript:alert(1)'; }",
         "div { behavior: url(vbscript:msgbox(1)); }",
+        "body { background-image: url(http://169.254.169.254/latest/meta-data/); }",
+        'div { background: url("http://127.0.0.1:8088/internal/"); }',
+        "div { background: url(//internal.example.com/x.png); }",
+        "a { cursor: url( 'https://internal.svc/x' ), auto; }",
     ],
 )
 def test_dashboard_css_rejects_dangerous_constructs(css: str) -> None:
