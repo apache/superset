@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useEffect, useMemo } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -37,6 +37,8 @@ import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
+import { setWidgets } from 'src/core/canvas';
+import { HostedWidgetMenu } from './WidgetMenu';
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -369,6 +371,48 @@ export default function CanvasGrid({
     [eventScopes, events],
   );
 
+  // What `canvas.getWidget` reports: the placed widgets, containers left out,
+  // with what each one's renderer is given. Lent to the namespace while this
+  // grid is on screen, the way the page lends the active canvas.
+  const placedWidgets = useMemo(
+    () =>
+      Object.keys(placements).flatMap(nodeId => {
+        const node = definition.nodes[nodeId];
+        const widgetType = widgetTypes[nodeId];
+        if (
+          node === undefined ||
+          widgetType === undefined ||
+          removed.has(nodeId) ||
+          Array.isArray(node.children)
+        ) {
+          return [];
+        }
+        return [
+          {
+            canvasId,
+            nodeId,
+            widgetId: node.widgetId,
+            widgetType,
+            props: (node.widgetId ? widgets[node.widgetId] : node)?.props,
+            filters: filtersByNode[nodeId] ?? NO_VALUES,
+            crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
+          },
+        ];
+      }),
+    [
+      canvasId,
+      placements,
+      definition.nodes,
+      widgetTypes,
+      widgets,
+      removed,
+      filtersByNode,
+      crossFiltersByNode,
+    ],
+  );
+  useEffect(() => setWidgets(placedWidgets), [placedWidgets]);
+  useEffect(() => () => setWidgets([]), []);
+
   // How deeply a grid is nested, so its handles can sit clear of the handles
   // of the widgets inside it: a container's own box starts where its first
   // child's does, and the container's handles are painted last.
@@ -472,54 +516,60 @@ export default function CanvasGrid({
           })
         }
       >
-        <Renderer
-          canvasId={canvasId}
-          nodeId={nodeId}
+        <HostedWidgetMenu
+          widget={{ canvasId, nodeId }}
           widgetType={widgetType}
-          widgetId={node.widgetId}
-          props={contentOf(nodeId)?.props}
-          schemaVersion={contentOf(nodeId)?.schemaVersion}
-          title={title}
-          filters={filtersByNode[nodeId] ?? NO_VALUES}
-          crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
-          customizations={customizationsByNode[nodeId] ?? NO_VALUES}
-          setFilterValue={value => onValueChange('filter', nodeId, value)}
-          setCrossFilter={value => {
-            if (crossFilters.enabled) {
-              onValueChange('crossFilter', nodeId, value);
+          container={Array.isArray(node.children)}
+        >
+          <Renderer
+            canvasId={canvasId}
+            nodeId={nodeId}
+            widgetType={widgetType}
+            widgetId={node.widgetId}
+            props={contentOf(nodeId)?.props}
+            schemaVersion={contentOf(nodeId)?.schemaVersion}
+            title={title}
+            filters={filtersByNode[nodeId] ?? NO_VALUES}
+            crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
+            customizations={customizationsByNode[nodeId] ?? NO_VALUES}
+            setFilterValue={value => onValueChange('filter', nodeId, value)}
+            setCrossFilter={value => {
+              if (crossFilters.enabled) {
+                onValueChange('crossFilter', nodeId, value);
+              }
+            }}
+            crossFiltersEnabled={crossFilters.enabled}
+            setCustomizationValue={value =>
+              onValueChange('customization', nodeId, value)
             }
-          }}
-          crossFiltersEnabled={crossFilters.enabled}
-          setCustomizationValue={value =>
-            onValueChange('customization', nodeId, value)
-          }
-          events={publishedByNode[nodeId] ?? NO_EVENTS}
-          publish={(kind, value) => {
-            if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
-          }}
-          colors={sharedColors}
-          showTimestamp={display.showTimestamps}
-          refreshKey={refreshKeys[nodeId] ?? 0}
-          childNodes={childNodes}
-          renderGrid={options =>
-            childGridColumns !== undefined ? (
-              renderGrid(
-                nodeId,
-                childIds,
-                childGridColumns,
-                childId => renderNode(childId, depth + 1),
-                depth + 1,
-                options?.chromeAbove,
+            events={publishedByNode[nodeId] ?? NO_EVENTS}
+            publish={(kind, value) => {
+              if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
+            }}
+            colors={sharedColors}
+            showTimestamp={display.showTimestamps}
+            refreshKey={refreshKeys[nodeId] ?? 0}
+            childNodes={childNodes}
+            renderGrid={options =>
+              childGridColumns !== undefined ? (
+                renderGrid(
+                  nodeId,
+                  childIds,
+                  childGridColumns,
+                  childId => renderNode(childId, depth + 1),
+                  depth + 1,
+                  options?.chromeAbove,
+                )
+              ) : (
+                <Stack>
+                  {childNodes.map(child => (
+                    <div key={child.nodeId}>{child.element}</div>
+                  ))}
+                </Stack>
               )
-            ) : (
-              <Stack>
-                {childNodes.map(child => (
-                  <div key={child.nodeId}>{child.element}</div>
-                ))}
-              </Stack>
-            )
-          }
-        />
+            }
+          />
+        </HostedWidgetMenu>
       </ErrorBoundary>
     );
     // The change mark is the surface's, drawn over the widget beside its

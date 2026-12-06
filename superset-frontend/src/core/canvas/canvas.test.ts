@@ -17,11 +17,19 @@
  * under the License.
  */
 import { logging } from '@apache-superset/core/utils';
-import { canvas, getWidgetRenderer, setActiveCanvas } from 'src/core';
+import {
+  canvas,
+  getWidgetRenderer,
+  setActiveCanvas,
+  setWidgets,
+} from 'src/core';
 
 const Kpi = () => null;
 
-afterEach(() => setActiveCanvas(undefined));
+afterEach(() => {
+  setActiveCanvas(undefined);
+  setWidgets([]);
+});
 
 test('widget renderers register and unregister by type', () => {
   const registration = canvas.registerWidgetRenderer('test.kpi', Kpi);
@@ -126,5 +134,32 @@ test('active canvas changes fire on the open draft and a version preview', () =>
     [previewing('v-3', 3)],
     [published],
   ]);
+  subscription.dispose();
+});
+
+test('the widgets on the open canvas are read by id and reported as they change', () => {
+  const listener = jest.fn();
+  const subscription = canvas.onDidChangeWidgets(listener);
+  const kpi = {
+    canvasId: 1,
+    nodeId: 'kpi',
+    widgetType: 'extensions.acme.kpi.kpi',
+    props: { metric: 'count' },
+    filters: [{ filterNodeId: 'country', value: ['FR'] }],
+    crossFilters: [],
+  };
+
+  expect(canvas.getWidgets()).toEqual([]);
+  setWidgets([kpi]);
+
+  expect(canvas.getWidget('kpi')).toEqual(kpi);
+  expect(canvas.getWidget('other')).toBeUndefined();
+  expect(Object.isFrozen(canvas.getWidget('kpi'))).toBe(true);
+  expect(Object.isFrozen(canvas.getWidgets())).toBe(true);
+
+  setWidgets([]);
+
+  expect(canvas.getWidgets()).toEqual([]);
+  expect(listener.mock.calls).toEqual([[[kpi]], [[]]]);
   subscription.dispose();
 });

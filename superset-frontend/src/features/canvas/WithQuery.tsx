@@ -16,21 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useContext, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { t } from '@apache-superset/core/translation';
-import { css, styled, useTheme } from '@apache-superset/core/theme';
-import {
-  Button,
-  ModalTrigger,
-  NoAnimationDropdown,
-} from '@superset-ui/core/components';
-import type { ModalTriggerRef } from '@superset-ui/core/components/ModalTrigger';
-import { Icons } from '@superset-ui/core/components/Icons';
-import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
-import type { SupportedLanguage } from '@superset-ui/core/components/CodeSyntaxHighlighter';
-import ViewQuery from 'src/explore/components/controls/ViewQuery';
-import { CanvasWidgetChromeContext } from './widgetChrome';
+import { ReactNode, useContext, useEffect } from 'react';
+import { css, styled } from '@apache-superset/core/theme';
+import { WidgetMenu, WidgetQueryContext } from './WidgetMenu';
 
 const Frame = styled.div`
   ${({ theme }) => css`
@@ -81,9 +69,6 @@ const Frame = styled.div`
   `}
 `;
 
-const VIEW_QUERY = 'view_query';
-const LANGUAGES: SupportedLanguage[] = ['sql', 'htmlbars', 'markdown', 'json'];
-
 export interface WithQueryProps {
   /** The query that produced the widget's data, when the user may see it. */
   query?: string;
@@ -94,102 +79,29 @@ export interface WithQueryProps {
 }
 
 /**
- * A data widget with the dashboard chart menu, holding "View query": the
- * query its data came from, as the server ran it for this user, current
- * filters and row level security included.
+ * A data widget with "View query": the query its data came from, as the
+ * server ran it for this user, current filters and row level security
+ * included. On a canvas it goes in the menu the canvas draws for the widget,
+ * beside what extensions add; on its own, in a menu of its own.
  */
 export default function WithQuery({
   query,
   language,
-  datasource = '',
+  datasource,
   children,
 }: WithQueryProps) {
-  const theme = useTheme();
-  // Where a canvas wants this widget's chrome; null when rendered on its own.
-  const chrome = useContext(CanvasWidgetChromeContext);
-  const [open, setOpen] = useState(false);
-  const queryModal = useRef<ModalTriggerRef['current']>(null);
+  const report = useContext(WidgetQueryContext);
+  useEffect(() => {
+    if (!report) return undefined;
+    report(query ? { query, language, datasource } : undefined);
+    return () => report(undefined);
+  }, [report, query, language, datasource]);
+  if (report) return <Frame>{children}</Frame>;
   if (!query) return <>{children}</>;
-
-  const items: MenuItem[] = [
-    {
-      key: VIEW_QUERY,
-      label: (
-        <ModalTrigger
-          ref={queryModal}
-          triggerNode={
-            <div data-test="view-query-menu-item">{t('View query')}</div>
-          }
-          modalTitle={t('View query')}
-          modalBody={
-            <ViewQuery
-              sql={query}
-              datasource={datasource}
-              language={
-                LANGUAGES.find(supported => supported === language) ?? 'sql'
-              }
-            />
-          }
-          draggable
-          resizable
-          responsive
-        />
-      ),
-    },
-  ];
-
-  const controls = (
-    <NoAnimationDropdown
-      popupRender={() => (
-        <Menu
-          selectable={false}
-          items={items}
-          onClick={({ key, domEvent }) => {
-            if (key === VIEW_QUERY && !queryModal.current?.showModal) {
-              queryModal.current?.open(domEvent);
-            }
-            setOpen(false);
-          }}
-        />
-      )}
-      trigger={['click']}
-      placement="bottomRight"
-      open={open}
-      onOpenChange={setOpen}
-    >
-      <Button
-        className="canvas-widget-controls"
-        buttonStyle="link"
-        aria-label={t('More Options')}
-        aria-haspopup="true"
-        css={css`
-          width: ${theme.sizeUnit * 8}px;
-          height: ${theme.sizeUnit * 8}px;
-          padding: 0;
-        `}
-      >
-        <Icons.EllipsisOutlined
-          iconSize="xl"
-          css={css`
-            transform: rotate(90deg);
-          `}
-        />
-      </Button>
-    </NoAnimationDropdown>
-  );
-
   return (
     <Frame>
       {children}
-      {/*
-       * Into the canvas's chrome node where there is one, so these controls
-       * sit beside the content rather than inside it -- out of its scrolling,
-       * its clipping and its stacking. A table's sticky header outranks them
-       * otherwise, and buries the menu at the top right. Rendered in place
-       * when nothing provides a node, which is how this component behaves on
-       * its own.
-       */}
-      {chrome ? createPortal(controls, chrome) : controls}
+      <WidgetMenu query={{ query, language, datasource }} />
     </Frame>
   );
 }
