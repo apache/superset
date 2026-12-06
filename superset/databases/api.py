@@ -520,6 +520,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.post",
         log_to_statsd=False,
+        include_request_data=False,
     )
     @requires_json
     def post(self) -> FlaskResponse:  # noqa: C901
@@ -617,6 +618,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.put",
         log_to_statsd=False,
+        include_request_data=False,
     )
     @requires_json
     def put(self, pk: int) -> Response:
@@ -1443,6 +1445,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             f"{self.__class__.__name__}.test_connection"
         ),
         log_to_statsd=False,
+        include_request_data=False,
     )
     @requires_json
     def test_connection(self) -> FlaskResponse:
@@ -2199,6 +2202,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             f"{self.__class__.__name__}.validate_parameters"
         ),
         log_to_statsd=False,
+        include_request_data=False,
     )
     @requires_json
     def validate_parameters(self) -> FlaskResponse:

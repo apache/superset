@@ -90,7 +90,8 @@ class TestCreateDatabaseCommand(SupersetTestCase):
             action="db_connection_failed."
             "DatabaseInvalidError."
             "DatabaseExistsValidationError."
-            "DatabaseRequiredFieldValidationError"
+            "DatabaseRequiredFieldValidationError",
+            include_request_data=False,
         )
 
     @patch("superset.commands.database.test_connection.event_logger.log_with_context")
@@ -105,7 +106,8 @@ class TestCreateDatabaseCommand(SupersetTestCase):
         mock_logger.assert_called_with(
             action="db_connection_failed."
             "DatabaseInvalidError."
-            "DatabaseRequiredFieldValidationError"
+            "DatabaseRequiredFieldValidationError",
+            include_request_data=False,
         )
 
 
