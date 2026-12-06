@@ -200,7 +200,7 @@ export default function transformProps(
     };
   };
 
-  let finalTree: TreeNodeOption | Record<string, never> = {};
+  let finalTree: TreeNodeOption | undefined;
 
   if (rootNodeId) {
     finalTree = createTree(rootNodeId);
@@ -236,9 +236,7 @@ export default function transformProps(
     });
   }
 
-  if ('nodeId' in finalTree) {
-    finalTree = applyCrossFilterStyle(finalTree);
-  }
+  const treeData = finalTree ? applyCrossFilterStyle(finalTree) : {};
   // Disable animation during refresh to prevent expand/collapse layout animation
   const seriesAnimation = isRefreshing
     ? false
@@ -248,7 +246,7 @@ export default function transformProps(
     {
       type: 'tree',
       cursor: emitCrossFilters ? 'pointer' : 'default',
-      data: [finalTree],
+      data: [treeData],
       label: {
         ...DEFAULT_TREE_SERIES_OPTION.label,
         position: nodeLabelPosition,
