@@ -15,6 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import ipaddress
+import subprocess
+import sys
+import textwrap
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -460,4 +463,451 @@ def test_resolver_submission_failure_returns_capacity(
     with pytest.raises(RuntimeError, match="cannot schedule"):
         network.resolve_public_addresses("fixture.test", 443, timeout=1)
     assert slots.acquire(blocking=False)
+    slots.release()
+
+
+_PUBLIC_ANSWER: list[tuple[None, None, None, None, tuple[str, int]]] = [
+    (None, None, None, None, ("8.8.8.8", 443))
+]
+
+
+def test_full_resolver_waits_for_a_slot_within_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lookup that finds every slot busy proceeds once one frees in time."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore, Timer
+
+    from superset.utils import network
+
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    assert slots.acquire(blocking=False)  # Another lookup holds the only slot.
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    monkeypatch.setattr(network.socket, "getaddrinfo", lambda *args: _PUBLIC_ANSWER)
+    freed: Timer = Timer(0.1, slots.release)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        freed.start()
+        try:
+            assert network.resolve_public_addresses("fixture.test", 443, timeout=5) == [
+                "8.8.8.8"
+            ]
+        finally:
+            freed.join()
+    # The waiting lookup's own slot came back when its worker finished.
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+def test_full_resolver_times_out_at_the_deadline_without_a_free_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Waiting for capacity ends at the caller's deadline, never later."""
+    import time
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    assert slots.acquire(blocking=False)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    resolve: MagicMock = MagicMock(return_value=_PUBLIC_ANSWER)
+    monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
+    start: float = time.monotonic()
+    with pytest.raises(TimeoutError):
+        network.resolve_public_addresses("fixture.test", 443, timeout=0.2)
+    elapsed: float = time.monotonic() - start
+    assert 0.15 <= elapsed < 2.0
+    resolve.assert_not_called()
+    # The held slot is still the only one taken; nothing leaked or was added.
+    assert not slots.acquire(blocking=False)
+    slots.release()
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+def test_waiting_for_a_slot_and_the_lookup_share_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Time spent waiting for capacity is not given back to the lookup."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore, Event, Timer
+
+    from superset.utils import network
+
+    started: Event = Event()
+    finish: Event = Event()
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    assert slots.acquire(blocking=False)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+
+    def slow_resolve(*args: object) -> object:
+        started.set()
+        assert finish.wait(10)
+        return _PUBLIC_ANSWER
+
+    monkeypatch.setattr(network.socket, "getaddrinfo", slow_resolve)
+    freed: Timer = Timer(0.8, slots.release)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        freed.start()
+        start: float = time.monotonic()
+        try:
+            with pytest.raises(TimeoutError):
+                network.resolve_public_addresses("fixture.test", 443, timeout=2.0)
+            elapsed: float = time.monotonic() - start
+        finally:
+            finish.set()
+            freed.join()
+    # The lookup really ran after waiting, so the shared deadline was exercised.
+    assert started.is_set()
+    # A per-stage timeout would allow 0.8 s wait + 2.0 s lookup = 2.8 s.
+    assert 1.9 <= elapsed < 2.6
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+def test_lookup_errors_return_their_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    def fail(*args: object) -> object:
+        raise socket.gaierror(socket.EAI_NONAME, "no such host")
+
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    monkeypatch.setattr(network.socket, "getaddrinfo", fail)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        _attempt: int
+        for _attempt in range(3):
+            with pytest.raises(socket.gaierror):
+                network.resolve_public_addresses("fixture.test", 443, timeout=1)
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+def test_interrupted_slot_holder_returns_its_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exception after admission but before submission frees the slot."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    class Interrupted(BaseException):
+        pass
+
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        with (
+            patch.object(executor, "submit", side_effect=Interrupted),
+            pytest.raises(Interrupted),
+        ):
+            network.resolve_public_addresses("fixture.test", 443, timeout=1)
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+def test_slot_won_after_the_deadline_is_returned_unused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Admission that arrives too late never starts a lookup or keeps a slot."""
+    import time
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    class LateSlots(BoundedSemaphore):
+        def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+            granted: bool = super().acquire(blocking=False)
+            time.sleep(0.15)  # The grant lands after the caller's deadline.
+            return granted
+
+    slots: LateSlots = LateSlots(1)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    resolve: MagicMock = MagicMock(return_value=_PUBLIC_ANSWER)
+    monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
+    with pytest.raises(TimeoutError):
+        network.resolve_public_addresses("fixture.test", 443, timeout=0.1)
+    resolve.assert_not_called()
+    assert BoundedSemaphore.acquire(slots, blocking=False)
+    slots.release()
+
+
+def test_work_queued_by_a_failed_submission_never_resolves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """submit() can queue work and then fail; that work must not run uncounted."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    class ThreadStartFails(ThreadPoolExecutor):
+        """
+        submit() queues the work item, then starting a worker thread fails.
+
+        Relies on CPython's ThreadPoolExecutor queueing before it calls the
+        private _adjust_thread_count(); there is no public seam for this.
+        """
+
+        failing: bool = True
+
+        def _adjust_thread_count(self) -> None:
+            if self.failing:
+                raise RuntimeError("can't start new thread")
+            super()._adjust_thread_count()
+
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    resolve: MagicMock = MagicMock(return_value=_PUBLIC_ANSWER)
+    monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
+    executor: ThreadStartFails
+    with ThreadStartFails(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        _attempt: int
+        for _attempt in range(3):
+            with pytest.raises(RuntimeError, match="new thread"):
+                network.resolve_public_addresses("fixture.test", 443, timeout=5)
+        assert slots.acquire(blocking=False)  # Each failure returned its slot.
+        slots.release()
+        executor.failing = False
+        assert network.resolve_public_addresses("fixture.test", 443, timeout=5) == [
+            "8.8.8.8"
+        ]
+    # The worker drained the three abandoned items too, without resolving them.
+    assert resolve.call_count == 1
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+def test_failed_submission_leaves_a_running_lookup_its_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If an idle worker starts the lookup before submit() fails, it keeps the slot."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore, Event
+
+    from superset.utils import network
+
+    running: Event = Event()
+    finish: Event = Event()
+
+    def resolve(*args: object) -> object:
+        running.set()
+        assert finish.wait(5)
+        return _PUBLIC_ANSWER
+
+    class FailsAfterWorkerStarts(ThreadPoolExecutor):
+        failing: bool = False
+
+        def _adjust_thread_count(self) -> None:
+            if self.failing:
+                assert running.wait(5)  # The existing idle worker took the item.
+                raise RuntimeError("can't start new thread")
+            super()._adjust_thread_count()
+
+    slots: BoundedSemaphore = BoundedSemaphore(2)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    executor: FailsAfterWorkerStarts
+    with FailsAfterWorkerStarts(2) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        monkeypatch.setattr(network.socket, "getaddrinfo", lambda *a: _PUBLIC_ANSWER)
+        # Start one idle worker; the pool may then add a second on next submit.
+        assert network.resolve_public_addresses("fixture.test", 443, timeout=5)
+        monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
+        executor.failing = True
+        with pytest.raises(RuntimeError, match="new thread"):
+            network.resolve_public_addresses("fixture.test", 443, timeout=5)
+        # The running lookup still holds its slot: only one is free.
+        assert slots.acquire(blocking=False)
+        assert not slots.acquire(blocking=False)
+        slots.release()
+        finish.set()
+    # Once it finished, both slots are back and none was returned twice.
+    assert slots.acquire(blocking=False)
+    assert slots.acquire(blocking=False)
+    slots.release()
+    slots.release()
+
+
+def test_resolver_lock_is_not_held_while_submitting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    submit() may start a worker thread, which yields to the hub under gevent.
+
+    A native lock (built before monkey-patching, e.g. with preload_app) held
+    across that yield blocks the whole gevent worker.
+    """
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from threading import BoundedSemaphore
+    from typing import Any
+
+    from superset.utils import network
+
+    held: list[bool] = []
+
+    class Probe(ThreadPoolExecutor):
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Future[Any]:
+            held.append(network._RESOLVER_LOCK.locked())
+            return super().submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", BoundedSemaphore(1))
+    monkeypatch.setattr(network.socket, "getaddrinfo", lambda *args: _PUBLIC_ANSWER)
+    executor: Probe
+    with Probe(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        assert network.resolve_public_addresses("fixture.test", 443, timeout=5) == [
+            "8.8.8.8"
+        ]
+    assert held == [False]
+
+
+def test_fork_reset_leaves_resolver_slots_to_first_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    gunicorn forks, then the gevent worker monkey-patches threading.
+
+    Slots built in the fork hook would predate the patch, so the hook leaves
+    them unset and the first lookup builds them.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    built: list[int] = []
+
+    class Probe(BoundedSemaphore):
+        def __init__(self, value: int) -> None:
+            built.append(value)
+            super().__init__(value)
+
+    for name in ("_RESOLVER", "_RESOLVER_LOCK", "_RESOLVER_SLOTS"):
+        monkeypatch.setattr(network, name, getattr(network, name))
+    monkeypatch.setattr(network, "BoundedSemaphore", Probe)
+    network._reset_resolver_after_fork()
+    assert network._RESOLVER_SLOTS is None
+    assert built == []
+
+    monkeypatch.setattr(network.socket, "getaddrinfo", lambda *args: _PUBLIC_ANSWER)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        assert network.resolve_public_addresses("fixture.test", 443, timeout=5) == [
+            "8.8.8.8"
+        ]
+    assert built == [network._RESOLVER_LIMIT]
+    assert isinstance(network._RESOLVER_SLOTS, Probe)
+
+
+def test_full_resolver_yields_to_slot_holders_under_gevent() -> None:
+    """
+    A lookup waiting for a slot must not block the gevent worker's OS thread.
+
+    The module is imported and the fork hook runs before monkey-patching, as
+    under gunicorn; the greenlet holding the last slot must still get to
+    release it while another lookup waits for one. A native lock here would
+    block until the deadline instead.
+    """
+    pytest.importorskip("gevent")
+    script: str = textwrap.dedent("""
+        from superset.utils import network
+
+        network._reset_resolver_after_fork()
+
+        from gevent import monkey
+
+        monkey.patch_all()
+
+        import gevent
+
+        assert network._resolve_addresses(
+            "127.0.0.1", 443, 1, public_only=False
+        ) == ["127.0.0.1"]
+        slots = network._RESOLVER_SLOTS
+        for _ in range(network._RESOLVER_LIMIT):
+            assert slots.acquire(blocking=False)
+
+        def release_later():
+            gevent.sleep(0.1)
+            slots.release()
+
+        gevent.spawn(release_later)
+        assert network._resolve_addresses(
+            "127.0.0.1", 443, 3, public_only=False
+        ) == ["127.0.0.1"]
+    """)
+    result: subprocess.CompletedProcess[str] = subprocess.run(  # noqa: S603 -- fixed local test script, no external input
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_queued_lookup_past_its_deadline_never_resolves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lookup a worker reaches only after its caller gave up skips resolution."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore, Event, Thread
+
+    from superset.utils import network
+
+    running: Event = Event()
+    finish: Event = Event()
+    resolved: list[object] = []
+
+    def resolve(host: object, *args: object) -> object:
+        resolved.append(host)
+        running.set()
+        assert finish.wait(5)
+        return _PUBLIC_ANSWER
+
+    slots: BoundedSemaphore = BoundedSemaphore(2)
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
+    executor: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor:
+        monkeypatch.setattr(network, "_RESOLVER", executor)
+        # Occupy the only worker so the next lookup waits in the queue.
+        busy: Thread = Thread(
+            target=network.resolve_public_addresses,
+            args=("busy.test", 443),
+            kwargs={"timeout": 5},
+        )
+        busy.start()
+        try:
+            assert running.wait(5)
+            with pytest.raises(TimeoutError):
+                network.resolve_public_addresses("expired.test", 443, timeout=0.05)
+            # The item was queued and still holds its slot, so the worker's
+            # own deadline check is what decides it.
+            assert not slots.acquire(blocking=False)
+        finally:
+            finish.set()
+            busy.join(5)
+    # The worker drained the expired item without resolving it, and its slot
+    # came back with the busy lookup's.
+    assert resolved == ["busy.test"]
+    assert slots.acquire(blocking=False)
+    assert slots.acquire(blocking=False)
+    slots.release()
     slots.release()

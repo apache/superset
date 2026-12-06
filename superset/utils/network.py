@@ -19,6 +19,7 @@ import os
 import platform
 import socket
 import subprocess
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from threading import BoundedSemaphore, Lock
@@ -280,37 +281,88 @@ PROVIDER_DEADLINE: ContextVar[ConnectionDeadline | None] = ContextVar(
 _RESOLVER: ThreadPoolExecutor | None = None
 _RESOLVER_LOCK: Lock = Lock()
 _RESOLVER_LIMIT: int = 8
-_RESOLVER_SLOTS: BoundedSemaphore = BoundedSemaphore(_RESOLVER_LIMIT)
+# Built on first use, like the executor, so a gevent worker that patches
+# threading after import or fork gets a semaphore built from patched locks.
+_RESOLVER_SLOTS: BoundedSemaphore | None = None
 
 
 class NonPublicAddressError(OSError):
     """Resolution included an address refused by the shared destination rules."""
 
 
+class _SlotClaim:
+    """
+    One admission slot that exactly one side returns.
+
+    The worker claims it on starting the lookup and returns it on finishing,
+    so queued and running lookups both count. A caller that fails or is
+    interrupted around submission takes it back only if no worker has claimed
+    it yet; a work item it leaves queued then finds the claim gone and skips.
+    """
+
+    def __init__(self, slots: BoundedSemaphore) -> None:
+        self._slots: BoundedSemaphore = slots
+        self._lock: Lock = Lock()
+        self._claimed: bool = False
+
+    def _claim(self) -> bool:
+        with self._lock:
+            if self._claimed:
+                return False
+            self._claimed = True
+            return True
+
+    def reclaim(self) -> None:
+        """Caller side: return the slot unless a worker already owns it."""
+        if self._claim():
+            self._slots.release()
+
+    def lookup(self, host: str, port: int, deadline: float) -> Any:
+        """Worker side: resolve only with the slot, and always return it."""
+        if not self._claim():
+            raise TimeoutError
+        try:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            return socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        finally:
+            self._slots.release()
+
+
 def _resolve_addresses(
     host: str, port: int, timeout: float, *, public_only: bool
 ) -> list[str]:
     """Bound waiting and pin the complete answer set before any connection."""
-    global _RESOLVER  # pylint: disable=global-statement
+    global _RESOLVER, _RESOLVER_SLOTS  # pylint: disable=global-statement
     if timeout <= 0:
         raise TimeoutError
-    with _RESOLVER_LOCK:
+    deadline: float = time.monotonic() + timeout
+    with _RESOLVER_LOCK:  # Held only to create the slots once.
+        if _RESOLVER_SLOTS is None:
+            _RESOLVER_SLOTS = BoundedSemaphore(_RESOLVER_LIMIT)
         slots: BoundedSemaphore = _RESOLVER_SLOTS
-        if not slots.acquire(blocking=False):
+    claim: _SlotClaim = _SlotClaim(slots)
+    # A full pool means slow, not unreachable: wait for a slot, but only for the
+    # caller's own time. The slot count still bounds queued plus running lookups.
+    if not slots.acquire(timeout=timeout):
+        raise TimeoutError("Provider DNS capacity exhausted")
+    try:
+        if deadline <= time.monotonic():
             raise TimeoutError("Provider DNS capacity exhausted")
-        try:
+        with _RESOLVER_LOCK:  # Held only to create the executor once.
             if _RESOLVER is None:
                 _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
-            lookup: Future[Any] = _RESOLVER.submit(
-                socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM
-            )
-        except BaseException:
-            slots.release()
-            raise
-    # Never cancel timed-out submissions: cancellation leaves the work item queued.
-    # Only worker completion returns capacity, including queued and running work.
-    lookup.add_done_callback(lambda _: slots.release())
-    answers: Any = lookup.result(timeout=timeout)
+            resolver: ThreadPoolExecutor = _RESOLVER
+        # submit() is not deadline-bounded: it takes the executor's own locks and
+        # may start a worker thread. The worker, the wait below and every later
+        # transport stage re-check the deadline.
+        # Never cancel timed-out submissions: cancellation leaves the work item
+        # queued. The worker returns the slot when it finishes.
+        lookup: Future[Any] = resolver.submit(claim.lookup, host, port, deadline)
+    except BaseException:
+        claim.reclaim()
+        raise
+    answers: Any = lookup.result(timeout=max(deadline - time.monotonic(), 0))
     addresses: list[str] = list(dict.fromkeys(str(info[4][0]) for info in answers))
     if not addresses:
         raise OSError("No destination address")
@@ -376,6 +428,8 @@ class _PinnedHTTPConnection(HTTPConnection):
                 return sock
             except OSError as exc:
                 error = exc
+        # Keep the explicit ``from``: failure classification follows only
+        # explicit links, so an implicit chain would hide a timeout.
         raise NewConnectionError(self, "Destination could not be reached") from error
 
 
@@ -428,7 +482,7 @@ def _reset_resolver_after_fork() -> None:
     global _RESOLVER, _RESOLVER_LOCK, _RESOLVER_SLOTS  # pylint: disable=global-statement
     _RESOLVER = None
     _RESOLVER_LOCK = Lock()
-    _RESOLVER_SLOTS = BoundedSemaphore(_RESOLVER_LIMIT)
+    _RESOLVER_SLOTS = None
 
 
 if hasattr(os, "register_at_fork"):
