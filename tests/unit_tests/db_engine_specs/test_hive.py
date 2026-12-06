@@ -16,15 +16,20 @@
 # under the License.
 
 
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+from unittest.mock import Mock, patch
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
+from flask import Flask
 from pytest_mock import MockerFixture
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.url import make_url
 
 from superset.constants import TimeGrain
+from superset.errors import ErrorLevel, SupersetErrorType
+from superset.exceptions import SupersetTimeoutException
 from superset.sql.parse import Table
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -60,6 +65,18 @@ def test_convert_dttm(
             "CAST(from_unixtime(unix_timestamp(my_col),'u') as int)-1), "
             "'yyyy-MM-dd 00:00:00')",
         ),
+        (
+            TimeGrain.WEEK_ENDING_SATURDAY,
+            "date_format(date_add(my_col, "
+            "6-pmod(INT(from_unixtime(unix_timestamp(my_col), 'u')), 7)), "
+            "'yyyy-MM-dd 00:00:00')",
+        ),
+        (
+            TimeGrain.WEEK_STARTING_SUNDAY,
+            "date_format(date_add(my_col, "
+            "-pmod(INT(from_unixtime(unix_timestamp(my_col), 'u')), 7)), "
+            "'yyyy-MM-dd 00:00:00')",
+        ),
     ],
 )
 def test_time_grain_expressions(grain: TimeGrain, expected_expression: str) -> None:
@@ -72,16 +89,14 @@ def test_time_grain_expressions(grain: TimeGrain, expected_expression: str) -> N
     assert actual == expected_expression
 
 
-def test_week_time_grain_buckets_to_monday() -> None:
+def _hive_grain_buckets(grain: TimeGrain, days: list[date]) -> list[str]:
     """
-    Evaluate the Hive ``WEEK`` grain expression and check that every day of a
-    week maps to that week's Monday.
+    Evaluate a Hive time grain expression for each of ``days``.
 
     The expression runs on SQLite with Python stand-ins for the Hive functions
     it uses, following Hive's semantics (``'u'`` is the ISO day of week).
     """
     import sqlite3
-    from datetime import date, timedelta, timezone
 
     from superset.db_engine_specs.hive import HiveEngineSpec
 
@@ -99,6 +114,12 @@ def test_week_time_grain_buckets_to_monday() -> None:
     def date_sub(value: str, days: int) -> str:
         return (date.fromisoformat(value[:10]) - timedelta(days=days)).isoformat()
 
+    def date_add(value: str, days: int) -> str:
+        return (date.fromisoformat(value[:10]) + timedelta(days=days)).isoformat()
+
+    def pmod(dividend: int, divisor: int) -> int:
+        return dividend % divisor
+
     def date_format(value: str, fmt: str) -> str:
         day = date.fromisoformat(value[:10])
         return (
@@ -111,17 +132,52 @@ def test_week_time_grain_buckets_to_monday() -> None:
     connection.create_function("unix_timestamp", 1, unix_timestamp)
     connection.create_function("from_unixtime", 2, from_unixtime)
     connection.create_function("date_sub", 2, date_sub)
+    connection.create_function("date_add", 2, date_add)
+    connection.create_function("pmod", 2, pmod)
+    connection.create_function("INT", 1, int)
     connection.create_function("date_format", 2, date_format)
 
-    expression = HiveEngineSpec._time_grain_expressions[TimeGrain.WEEK].format(col="d")
-    monday = date(2025, 1, 6)
-    for offset in range(14):
-        day = monday + timedelta(days=offset)
-        (bucket,) = connection.execute(
+    expression = HiveEngineSpec._time_grain_expressions[grain].format(col="d")
+    return [
+        connection.execute(
             f"SELECT {expression} FROM (SELECT ? AS d)",  # noqa: S608
             (day.isoformat(),),
-        ).fetchone()
+        ).fetchone()[0]
+        for day in days
+    ]
+
+
+def test_week_time_grain_buckets_to_monday() -> None:
+    """
+    Check that every day of a week maps to that week's Monday with the Hive
+    ``WEEK`` grain.
+    """
+    monday = date(2025, 1, 6)
+    days = [monday + timedelta(days=offset) for offset in range(14)]
+    buckets = _hive_grain_buckets(TimeGrain.WEEK, days)
+    for offset, (day, bucket) in enumerate(zip(days, buckets, strict=True)):
         expected = monday + timedelta(days=(offset // 7) * 7)
+        assert bucket == f"{expected.isoformat()} 00:00:00", day
+
+
+@pytest.mark.parametrize(
+    ("grain", "first_bucket"),
+    [
+        # the week of Sunday 2025-01-05 starts on that Sunday
+        (TimeGrain.WEEK_STARTING_SUNDAY, date(2025, 1, 5)),
+        # and ends on Saturday 2025-01-11
+        (TimeGrain.WEEK_ENDING_SATURDAY, date(2025, 1, 11)),
+    ],
+)
+def test_sunday_week_time_grains(grain: TimeGrain, first_bucket: date) -> None:
+    """
+    Check that the Hive weeks running Sunday to Saturday include their Sunday.
+    """
+    sunday = date(2025, 1, 5)
+    days = [sunday + timedelta(days=offset) for offset in range(14)]
+    buckets = _hive_grain_buckets(grain, days)
+    for offset, (day, bucket) in enumerate(zip(days, buckets, strict=True)):
+        expected = first_bucket + timedelta(days=(offset // 7) * 7)
         assert bucket == f"{expected.isoformat()} 00:00:00", day
 
 
@@ -351,7 +407,7 @@ def test_spark_identifier_quote_uses_backticks() -> None:
     }
 
 
-def test_the_partition_transform_default_is_hive_syntax() -> None:
+def test_hive_does_not_guess_the_epoch_partition_bucket() -> None:
     """
     `unix_timestamp(:value)` only belongs on engines where it parses. The
     one-argument form takes the bound being mirrored; the zero-argument form
@@ -360,9 +416,9 @@ def test_the_partition_transform_default_is_hive_syntax() -> None:
     from superset.db_engine_specs.hive import HiveEngineSpec
     from superset.db_engine_specs.spark import SparkEngineSpec
 
-    assert HiveEngineSpec.partition_value_transform_default == "unix_timestamp(:value)"
+    assert HiveEngineSpec.partition_value_transform_default is None
     # Spark SQL inherits from Hive and shares the syntax.
-    assert SparkEngineSpec.partition_value_transform_default == "unix_timestamp(:value)"
+    assert SparkEngineSpec.partition_value_transform_default is None
 
 
 def test_the_partition_transform_default_is_not_inherited_by_presto() -> None:
@@ -373,3 +429,184 @@ def test_the_partition_transform_default_is_not_inherited_by_presto() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     assert PrestoEngineSpec.partition_value_transform_default is None
+
+
+def test_hive_supports_partition_filter_mapping() -> None:
+    """
+    Hive tables are partition-directory laid out, so the editor offers the
+    mapping. Spark SQL inherits from Hive and shares the layout.
+    """
+    from superset.db_engine_specs.hive import HiveEngineSpec
+    from superset.db_engine_specs.spark import SparkEngineSpec
+
+    assert HiveEngineSpec.supports_partition_filter_mapping is True
+    assert SparkEngineSpec.supports_partition_filter_mapping is True
+
+
+def test_partition_filter_mapping_is_not_inherited_by_presto() -> None:
+    """
+    HiveEngineSpec extends PrestoEngineSpec, so pin that the capability did not
+    travel up: Presto/Trino tables are not partition-directory laid out.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    assert PrestoEngineSpec.supports_partition_filter_mapping is False
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_extract_hive_strict_partition_error(quote: str, app_context: None) -> None:
+    """Thrift repr quoting must not obscure an actionable strict-mode error."""
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    detail = "SemanticException [Error 10056]: No partition predicate found"
+    error = Exception(
+        f"TExecuteStatementResp(status=TStatus(errorMessage={quote}{detail}{quote}))"
+    )
+    message = HiveEngineSpec.extract_error_message(error)
+    assert "Hive requires a partition filter" in message
+    assert "TExecuteStatementResp" not in message
+
+
+def test_extract_hive_structured_status() -> None:
+    """Use the driver's message without depending on its repr format."""
+    from types import SimpleNamespace
+
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    error = Exception(
+        SimpleNamespace(status=SimpleNamespace(errorMessage="Table 'events' not found"))
+    )
+    assert (
+        HiveEngineSpec.extract_error_message(error)
+        == "hive error: Table 'events' not found"
+    )
+
+
+@pytest.mark.parametrize("detail", ["ordinary database error", ""])
+def test_extract_hive_error_fallback(detail: str) -> None:
+    """Unstructured errors retain their original message."""
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    assert (
+        HiveEngineSpec.extract_error_message(Exception(detail))
+        == f"hive error: {detail}"
+    )
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (
+            "TExecuteStatementResp(status=TStatus("
+            "errorMessage=\"Table not found 'events'\"))",
+            "Table not found 'events'",
+        ),
+        ("plain failure", "plain failure"),
+    ],
+)
+def test_extract_hive_error_from_string(error: str, expected: str) -> None:
+    """SQL Lab hands `extract_errors` the stringified exception."""
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    assert HiveEngineSpec._extract_error_message(error) == expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        SoftTimeLimitExceeded(),
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="The query exceeded the 30 seconds timeout.",
+            level=ErrorLevel.ERROR,
+        ),
+    ],
+    ids=["async", "sync"],
+)
+def test_handle_cursor_propagates_time_limits(timeout: Exception) -> None:
+    """
+    A SQL Lab time limit that fires while the logs are fetched is not a failed
+    ``fetch_logs`` call: it fires only once, so swallowing it leaves the query
+    running until the hard limit.
+    """
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    # The pyhive driver needs thrift, which is not always installed.
+    states = Mock(
+        INITIALIZED_STATE="INITIALIZED_STATE",
+        RUNNING_STATE="RUNNING_STATE",
+        FINISHED_STATE="FINISHED_STATE",
+    )
+    hive = Mock(ttypes=Mock(TOperationState=states))
+
+    app: Flask = Flask(__name__)
+    app.config["DB_POLL_INTERVAL_SECONDS"] = {"hive": 0}
+    query: Mock = Mock(id=1, progress=0)
+    cursor: Mock = Mock()
+    # Finite, so a swallowed time limit shows up as a failed assertion rather than
+    # a loop that never ends.
+    cursor.poll.side_effect = [
+        Mock(operationState=states.RUNNING_STATE),
+        Mock(operationState=states.RUNNING_STATE),
+        Mock(operationState=states.FINISHED_STATE),
+    ]
+    cursor.fetch_logs.side_effect = timeout
+    with (
+        app.app_context(),
+        patch("superset.db_engine_specs.hive.db") as db,
+        patch("superset.db_engine_specs.hive.time.sleep"),
+        patch.dict("sys.modules", {"pyhive": Mock(hive=hive), "pyhive.hive": hive}),
+    ):
+        db.session.query.return_value.filter_by.return_value.one.return_value = query
+        query.status = "running"
+        with pytest.raises(type(timeout)):
+            HiveEngineSpec.handle_cursor(cursor, query)
+    cursor.fetch_logs.assert_called_once_with()
+    # Mock methods do not interrupt a guarded RPC, so cleanup remains enabled.
+    assert cursor._operationHandle is not None
+    cursor._connection._transport.close.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        SoftTimeLimitExceeded(),
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="The query exceeded the 30 seconds timeout.",
+            level=ErrorLevel.ERROR,
+        ),
+    ],
+    ids=["async", "sync"],
+)
+@pytest.mark.parametrize("interrupted", ["poll", "fetch"])
+def test_fetch_data_preserves_clean_cursor_on_time_limits(
+    interrupted: str, timeout: Exception
+) -> None:
+    """A limit outside a guarded RPC leaves normal cleanup enabled."""
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    class ProgrammingError(Exception):
+        pass
+
+    # The pyhive driver needs thrift, which is not always installed.
+    ttypes = Mock()
+    pyhive = Mock(exc=Mock(ProgrammingError=ProgrammingError))
+    cursor: Mock = Mock()
+    if interrupted == "poll":
+        cursor.poll.side_effect = timeout
+    with (
+        patch.dict(
+            "sys.modules",
+            {"pyhive": pyhive, "TCLIService": Mock(ttypes=ttypes)},
+        ),
+        patch.object(BaseEngineSpec, "fetch_data", side_effect=timeout),
+    ):
+        with pytest.raises(type(timeout)) as raised:
+            HiveEngineSpec.fetch_data(cursor)
+
+    assert raised.value is timeout
+    assert cursor._operationHandle is not None
+    cursor._connection._transport.close.assert_not_called()
+    cursor.close.assert_not_called()

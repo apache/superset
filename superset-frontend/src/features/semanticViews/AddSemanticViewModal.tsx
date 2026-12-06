@@ -45,6 +45,7 @@ import {
   SCHEMA_REFRESH_DEBOUNCE_MS,
 } from 'src/features/semanticLayers/jsonFormsHelpers';
 import {
+  batchRefusalMessage,
   creationErrorMessage,
   isRecord,
   parseCreationResult,
@@ -60,7 +61,16 @@ interface SemanticLayerOption {
 interface AvailableView {
   name: string;
   already_added: boolean;
+  /** Set only for callers who may restore the archived twin. */
+  archived?: boolean;
 }
+
+/** Name why a view cannot be added: it exists, or its twin is archived. */
+const viewOptionLabel = (view: AvailableView): string => {
+  if (view.archived) return t('%s (archived)', view.name);
+  if (view.already_added) return t('%s (already added)', view.name);
+  return view.name;
+};
 
 /** Keep manual text when discovery has no choices; drop invalid enum selections. */
 export function reconcileDynamicFieldValues(
@@ -663,13 +673,21 @@ export default function AddSemanticViewModal({
         body = json;
       } catch (error) {
         // SupersetClient rejects non-2xx responses before parsing their body.
-        if (
-          !isRecord(error) ||
-          error.status !== 422 ||
-          typeof error.json !== 'function'
-        ) {
+        if (!isRecord(error) || typeof error.json !== 'function') {
           throw error;
         }
+        if (error.status === 400) {
+          // The whole batch was refused before any lookup (for example, more
+          // views than the configured limit): explain why and keep the
+          // selection so the user can trim it and retry.
+          const refusal = batchRefusalMessage(await error.json());
+          if (!refusal) throw error;
+          if (gen !== fetchGenRef.current) return;
+          setCreationErrors([{ name: '', message: refusal }]);
+          addDangerToast(refusal);
+          return;
+        }
+        if (error.status !== 422) throw error;
         body = await error.json();
       }
       const { created, errors, failedCount } = parseCreationResult(body);
@@ -744,7 +762,7 @@ export default function AddSemanticViewModal({
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(v => ({
           value: v.name,
-          label: v.already_added ? `${v.name} (${t('already added')})` : v.name,
+          label: viewOptionLabel(v),
           disabled: v.already_added,
         })),
     [availableViews],

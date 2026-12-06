@@ -155,7 +155,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
 
       - name: Install helm-docs
         run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
@@ -166,16 +166,40 @@ jobs:
       # installing/running `pre-commit` locally exactly as documented; nothing
       # here changes that.
       - name: Install prek
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/j178/prek/releases/download/v0.4.11/prek-installer.sh | sh
+        # From PyPI via Setup Python's uv: the curl|sh release installer had no
+        # retry, and a failed fetch left this step green so the next step died
+        # with `prek: command not found`. uv retries and fails loudly here.
+        run: uv pip install --system prek==0.4.11
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: "superset-frontend/.nvmrc"
-          cache: "npm"
-          cache-dependency-path: "superset-frontend/package-lock.json"
+
+      # Not setup-node's built-in `cache: npm`: it keys on the exact
+      # package-lock.json hash with no fallback, so every lockfile change
+      # makes npm ci re-download every tarball (including xlsx from
+      # cdn.sheetjs.com), exposing the install to any registry/CDN outage
+      # at that moment, which is how runs 40649064300 and 40679638770
+      # failed. Restoring from the prefix instead cuts the downloads to the
+      # changed packages. The month in the key and prefix resets the cache
+      # monthly so it cannot grow without bound. Gated on needs_frontend, not
+      # needs_node, so a run that skips npm ci never saves a near-empty
+      # ~/.npm under the exact key.
+      - name: Get cache month
+        id: cache_month
+        if: steps.changed_files.outputs.needs_frontend == 'true'
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache npm
+        if: steps.changed_files.outputs.needs_frontend == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-v1-${{ runner.os }}-${{ steps.cache_month.outputs.month }}-${{ hashFiles('superset-frontend/package-lock.json') }}
+          restore-keys: |
+            npm-v1-${{ runner.os }}-${{ steps.cache_month.outputs.month }}-
 
       - name: Install Frontend Dependencies
         if: steps.changed_files.outputs.needs_frontend == 'true'
@@ -269,10 +293,14 @@ jobs:
           done
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: pre-commit
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     steps:
-      - uses: Kesin11/actions-timeline@57fc93f20c6da7fbc14063c6d24a2a5627c799ad # v3.2.0
-        with:
-          expand-composite-actions: true
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

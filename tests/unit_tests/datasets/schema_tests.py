@@ -22,7 +22,12 @@ import pytest
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 
-from superset.datasets.schemas import validate_python_date_format
+from superset.datasets.schemas import (
+    get_default_time_filter,
+    validate_default_time_filter,
+    validate_partition_key,
+    validate_python_date_format,
+)
 
 
 # pylint: disable=too-few-public-methods
@@ -50,6 +55,40 @@ def test_validate_python_date_format(payload) -> None:
 def test_validate_python_date_format_raises(payload) -> None:
     with pytest.raises(ValidationError):
         validate_python_date_format(payload)
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ('{"default_time_filter": "Last week", "warning_markdown": "x"}', "Last week"),
+        ({"default_time_filter": "No filter"}, "No filter"),
+        ('{"default_time_filter": ""}', None),
+        ('{"default_time_filter": 7}', None),
+        ("{bad", None),
+        ("[]", None),
+        (None, None),
+    ],
+)
+def test_get_default_time_filter(extra: Any, expected: str | None) -> None:
+    """Unparseable extra, non-string and empty values count as unset."""
+    assert get_default_time_filter(extra) == expected
+
+
+@pytest.mark.parametrize(
+    "time_range",
+    ["No filter", "Last week", "Current day", "2024-01-01 : now", "yesterday : today"],
+)
+def test_validate_default_time_filter(time_range: str) -> None:
+    """Ranges the time range parser can evaluate are accepted."""
+    validate_default_time_filter(time_range)
+
+
+@pytest.mark.parametrize("time_range", ["Last dya", " ", "now : 2024-01-01"])
+def test_validate_default_time_filter_raises(time_range: str) -> None:
+    """Ranges the parser rejects are reported on the extra field."""
+    with pytest.raises(ValidationError) as excinfo:
+        validate_default_time_filter(time_range)
+    assert excinfo.value.field_name == "extra"
 
 
 def test_drill_info_user_schema_does_not_expose_email() -> None:
@@ -398,7 +437,12 @@ def test_metric_put_schema_rejects_invalid_d3format(fmt: str) -> None:
         DatasetMetricsPutSchema().load(
             {"metric_name": "m", "expression": "COUNT(*)", "d3format": fmt}
         )
-    assert "d3format" in exc.value.messages
+    assert exc.value.messages == {
+        "d3format": [
+            "Invalid number format: must be a d3-format specifier or a "
+            "supported named format"
+        ]
+    }
 
 
 def test_metric_put_schema_rejects_over_max_length_d3format() -> None:
@@ -449,3 +493,34 @@ def test_import_metric_schema_rejects_invalid_d3format() -> None:
             }
         )
     assert "d3format" in exc.value.messages
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["0", "1768471200", "-9223372036854775808", "9223372036854775807"],
+)
+def test_validate_partition_key_accepts_64_bit_integers(key: str) -> None:
+    validate_partition_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "1768471200\n",
+        " 1",
+        "1.0",
+        "",
+        "-",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "123456789012345678901",
+    ],
+)
+def test_validate_partition_key_refuses_anything_else(key: str) -> None:
+    """A trailing newline passed a `$` anchor; out-of-range keys reached the engine."""
+    with pytest.raises(ValidationError) as excinfo:
+        validate_partition_key(key)
+    # One message, not one per character of a lazy string.
+    assert excinfo.value.messages == [
+        "A partition key must be a whole number within the 64-bit range."
+    ]

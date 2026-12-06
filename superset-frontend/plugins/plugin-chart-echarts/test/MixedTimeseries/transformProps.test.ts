@@ -28,6 +28,7 @@ import {
   VizType,
   ChartDataResponseResult,
   TimeGranularity,
+  SMART_DATE_ID,
   TooltipTruncationMode,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -546,6 +547,143 @@ test('threads labelPosition and labelPositionB to series A and B', () => {
 
   expect(seriesA?.label?.position).toBe(LabelPositionEnum.Inside);
   expect(seriesB?.label?.position).toBe(LabelPositionEnum.Bottom);
+});
+
+function formatFirstValueLabels(series: SeriesOption[]) {
+  const labels: Record<string, string | number | undefined> = {};
+  // ECharts passes each series' position in the rendered series array.
+  series.forEach((option, seriesIndex) => {
+    const formatter = (option as SeriesWithLabelFormatter).label?.formatter;
+    if (formatter) {
+      labels[String(option.name)] = formatter({
+        dataIndex: 0,
+        seriesIndex,
+        seriesName: String(option.name),
+        value: (option.data as [number, number][])[0],
+      });
+    }
+  });
+  return labels;
+}
+
+test('shows the Query B stack total on its topmost series', () => {
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData: {
+      ...formData,
+      showQueryIdentifiers: true,
+      stack: false,
+      showValueB: true,
+      onlyTotalB: true,
+    },
+    queriesData,
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+
+  expect(
+    formatFirstValueLabels(echartOptions.series as SeriesOption[]),
+  ).toMatchObject({
+    'sum__num (Query B), girl': '',
+    'sum__num (Query B), boy': '3',
+  });
+});
+
+test('keeps the Query A stack total on its topmost series when annotations are shown', () => {
+  const formula: FormulaAnnotationLayer = {
+    name: 'My Formula',
+    annotationType: AnnotationType.Formula,
+    value: 'x*2',
+    style: AnnotationStyle.Solid,
+    show: true,
+    showLabel: false,
+  };
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData: {
+      ...formData,
+      annotationLayers: [formula],
+      showQueryIdentifiers: true,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      showValue: true,
+      onlyTotal: true,
+    },
+    queriesData,
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+
+  expect(
+    formatFirstValueLabels(echartOptions.series as SeriesOption[]),
+  ).toMatchObject({
+    'sum__num (Query A), girl': '',
+    'sum__num (Query A), boy': '3',
+  });
+});
+
+test('keeps the stack total on the topmost series when confidence bands are dropped', () => {
+  const timestamp = 1704067200000;
+  const queryAData = createTestQueryData(
+    [
+      {
+        __timestamp: timestamp,
+        a: 1,
+        a__yhat_lower: 0.5,
+        a__yhat_upper: 1.5,
+        b: 2,
+      },
+    ],
+    {
+      colnames: ['__timestamp', 'a', 'a__yhat_lower', 'a__yhat_upper', 'b'],
+      coltypes: [
+        GenericDataType.Temporal,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+      ],
+    },
+  );
+  const queryBData = createTestQueryData([{ __timestamp: timestamp, c: 5 }], {
+    colnames: ['__timestamp', 'c'],
+    coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+  });
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryAData, queryBData],
+    formData: {
+      ...formData,
+      groupby: [],
+      groupbyB: [],
+      metrics: ['a', 'a__yhat_lower', 'a__yhat_upper', 'b'],
+      metricsB: ['c'],
+      showValue: true,
+      showValueB: true,
+      onlyTotal: true,
+      onlyTotalB: true,
+      stack: true,
+      stackB: true,
+      x_axis: '__timestamp',
+    },
+    queriesData: [queryAData, queryBData],
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+
+  expect(
+    formatFirstValueLabels(echartOptions.series as SeriesOption[]),
+  ).toEqual({ a: '3', b: '', c: '5' });
 });
 
 describe('legend sorting', () => {
@@ -1966,3 +2104,48 @@ test('converts xAxisLabelInterval string "0" to number 0', () => {
   // "All" must also disable hideOverlap so ECharts never drops a label.
   expect(xAxis.axisLabel.hideOverlap).toBe(false);
 });
+
+test.each([SMART_DATE_ID, '%d/%m/%Y'])(
+  '#45489 Mixed Timeseries gives boundaries standalone dates (%s)',
+  xAxisTimeFormat => {
+    const min = Date.UTC(2014, 2, 5);
+    const max = Date.UTC(2026, 7, 17);
+    const query = createTestQueryData(
+      [min, max].map(ds => ({ ds, metric: 1 })),
+      {
+        colnames: ['ds', 'metric'],
+        coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        label_map: { ds: ['ds'], metric: ['metric'] },
+      },
+    );
+    const { echartOptions } = transformProps(
+      createEchartsTimeseriesTestChartProps<
+        EchartsMixedTimeseriesFormData,
+        EchartsMixedTimeseriesProps
+      >({
+        ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+        width: 1200,
+        defaultQueriesData: [query, query],
+        queriesData: [query, query],
+        formData: {
+          ...formData,
+          metrics: ['metric'],
+          metricsB: ['metric'],
+          groupby: [],
+          groupbyB: [],
+          timeGrainSqla: TimeGranularity.DAY,
+          xAxisTimeFormat,
+        },
+      }),
+    );
+    const axis = echartOptions.xAxis as {
+      axisLabel: { formatter: (value: number) => string };
+    };
+    expect(axis.axisLabel.formatter(min)).toBe(
+      xAxisTimeFormat === SMART_DATE_ID ? 'Wed 5 Mar 2014' : '05/03/2014',
+    );
+    expect(axis.axisLabel.formatter(max)).toBe(
+      xAxisTimeFormat === SMART_DATE_ID ? 'Mon 17 Aug 2026' : '17/08/2026',
+    );
+  },
+);

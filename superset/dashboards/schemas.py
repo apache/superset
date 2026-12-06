@@ -63,6 +63,10 @@ screenshot_query_schema = {
 }
 dashboard_title_description = "A title for the dashboard."
 description_description = "A description for the dashboard."
+localized_title_description = (
+    "The dashboard title resolved for the viewer's locale (read-only). "
+    "Falls back to dashboard_title when no translation applies."
+)
 slug_description = "Unique identifying part for the web address of the dashboard."
 editors_description = (
     "Subject IDs or explicit principal references that can alter the dashboard."
@@ -283,6 +287,11 @@ class DashboardGetResponseSchema(Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description}
     )
+    localized_title = fields.String(
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_title_description},
+    )
     thumbnail_url = fields.String(allow_none=True)
     published = fields.Boolean()
     css = fields.String(metadata={"description": css_description})
@@ -387,8 +396,9 @@ class DashboardDatasetSchema(Schema):
             "description": "Display labels keyed by member chart ID, then by the "
             "raw column or metric ID that chart uses. Only charts the caller can "
             "access and labels configured for their saved dimensions and metrics "
-            "are included; omitted for semantic views, when there are none, or "
-            "when the caller has datasource access and already receives verbose_map."
+            "are included. Semantic views get them only for embedded guests. "
+            "Omitted when there are none, or when the caller has datasource "
+            "access and already receives verbose_map."
         },
     )
     time_grain_sqla = fields.List(fields.List(fields.Str()))
