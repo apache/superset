@@ -376,6 +376,46 @@ test('Export Current View CSV takes the client path for a filter that matches ze
   });
 });
 
+test('Export Current View JSON keeps BigInt row values instead of throwing', async () => {
+  const createObjectURL = jest.fn((_blob: Blob) => 'blob:current-view');
+  global.URL.createObjectURL = createObjectURL;
+  global.URL.revokeObjectURL = jest.fn();
+
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'table',
+      }}
+      ownState={{
+        clientView: {
+          // json-bigint decodes integers above 2^53 as native BigInt values.
+          rows: [{ id: 9007199254740993n }],
+          columns: [{ key: 'id', label: 'ID' }],
+        },
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  await userEvent.click(await screen.findByText('Export to .JSON'));
+
+  await waitFor(() => {
+    expect(createObjectURL).toHaveBeenCalled();
+  });
+  const blob = createObjectURL.mock.calls[0][0];
+  const text = await new Promise<string>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(blob);
+  });
+  expect(JSON.parse(text).data).toEqual([{ id: '9007199254740993' }]);
+  expect(mockExportChart).not.toHaveBeenCalled();
+});
+
 const CHART_SELECTOR = '.panel-body .chart-container';
 const SLICE_NAME = 'My chart';
 const CHART_ID = 42;
