@@ -17,7 +17,6 @@
  * under the License.
  */
 
-import * as reduxHooks from 'react-redux';
 import { Provider } from 'react-redux';
 import { createStore, Store } from 'redux';
 import { act, render, waitFor } from 'spec/helpers/testing-library';
@@ -84,9 +83,14 @@ jest.mock('src/dashboard/actions/dashboardState', () => ({
   onRefresh: jest.fn(),
 }));
 
-// Mock useDispatch
+// Mock useDispatch. A module mock (rather than jest.spyOn) is needed because
+// react-redux 8 exports are not reconfigurable, and useAppDispatch captures
+// useDispatch when its module is first evaluated.
 const mockDispatch = jest.fn();
-jest.spyOn(reduxHooks, 'useDispatch').mockReturnValue(mockDispatch);
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+  useDispatch: () => mockDispatch,
+}));
 
 type OAuthMessage = { tabId?: string };
 

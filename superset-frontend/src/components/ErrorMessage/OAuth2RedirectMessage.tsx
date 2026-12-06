@@ -18,7 +18,8 @@
  */
 import { useEffect, useRef } from 'react';
 
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
 import { ExplorePageState } from 'src/explore/types';
 import { RootState } from 'src/dashboard/types';
@@ -103,7 +104,7 @@ export function OAuth2RedirectMessage({
     state => state.dashboardInfo?.id,
   );
 
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const lastHandledTabIdRef = useRef<string>();
 
   // `chartList` is rebuilt from `Object.keys` on every store update; keeping
