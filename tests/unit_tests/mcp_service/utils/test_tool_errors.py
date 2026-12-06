@@ -534,3 +534,20 @@ def test_explicit_validation_respects_principal_and_provider(
         assert result.message == str(GENERIC_ERROR_MESSAGE)
     else:
         assert result.message == "Invalid cursor"
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@pytest.mark.parametrize("query", [False, True])
+def test_safe_error_redacts_explicit_provider_cause(guest: bool, query: bool) -> None:
+    """Shared provider detection must also inspect an explicit wrapped cause."""
+    from superset.mcp_service.utils.tool_errors import contains_provider_fault
+
+    cause = ValueError("provider-only-detail")
+    setattr(cause, _PROVIDER_FAULT, True)
+    exc = QueryObjectValidationError("host wrapper")
+    exc.__cause__ = cause
+
+    assert contains_provider_fault(exc)
+    assert safe_error(exc, guest=guest, query=query).message == str(
+        GENERIC_ERROR_MESSAGE
+    )

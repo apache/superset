@@ -63,6 +63,7 @@ from superset.mcp_service.utils.tool_errors import (
     internal_error_response,
     report_tool_error,
 )
+from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -378,7 +379,14 @@ def _sql_from_form_data(
         query_context = _build_query_context_from_form_data(
             form_data, chart, extra_form_data=extra_form_data
         )
-    except (AttributeError, KeyError, TypeError, MarshmallowValidationError) as ex:
+    except MarshmallowValidationError as ex:
+        logger.warning("Invalid chart query data: %s", _safe_exception_message(ex))
+        detail = sanitize_error_message(str(ex.normalized_messages()))
+        return ChartError(
+            error=f"Invalid chart query data: {detail}",
+            error_type="ValidationError",
+        )
+    except (AttributeError, KeyError, TypeError) as ex:
         return internal_error_response(
             ChartError,
             "Invalid chart query data",

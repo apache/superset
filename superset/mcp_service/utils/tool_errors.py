@@ -384,7 +384,7 @@ def safe_error(
     if isinstance(exc, Exception):
         # Provenance comes first: a provider can call a host validator, and the
         # host-validation exemption must not turn its text into host guidance.
-        provider_fault = any(is_provider_fault(error) for error in _causal_chain(exc))
+        provider_fault = contains_provider_fault(exc)
         if provider_fault or (
             not raised_by_host_validation(exc)
             and query

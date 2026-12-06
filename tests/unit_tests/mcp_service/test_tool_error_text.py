@@ -172,14 +172,13 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         2,
     ): "startup-only operator guidance includes the exception class name, not its text",
     (
-        "dataset/tool/query_dataset.py",
-        "_query_dataset",
-        "ValueError",
-        5,
+        "chart/tool/get_chart_sql.py",
+        "_sql_from_form_data",
+        "MarshmallowValidationError",
+        1,
     ): (
-        "text is returned only for a ValueError raised in "
-        "superset.utils.date_parser, which describes the caller's time_range; "
-        "any other ValueError gets the fixed message"
+        "query-context schema validation of the caller's form_data; "
+        "normalized messages follow the guest redaction rule"
     ),
     (
         "chart/validation/dataset_validator.py",

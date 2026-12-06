@@ -1440,7 +1440,10 @@ async def test_query_dataset_time_range_no_temporal_column(mcp_server: FastMCP) 
 
 
 @pytest.mark.asyncio
-async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+async def test_query_dataset_reversed_time_range(
+    mcp_server: FastMCP, guest: bool
+) -> None:
     """A reversed explicit time_range (since > until) resolves to a clean
     ValidationError rather than a generic UnexpectedError.
 
@@ -1463,7 +1466,17 @@ async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
                     get_since_until(time_range=filt["val"])
         return MagicMock()
 
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        """Capture caller-visible notifications."""
+        notifications.append(str(message.data))
+
     with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
         patch.object(
             query_dataset_module,
             "resolve_dataset",
@@ -1474,7 +1487,7 @@ async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
             side_effect=create_with_real_parser,
         ),
     ):
-        async with Client(mcp_server) as client:
+        async with Client(mcp_server, log_handler=log_handler) as client:
             result = await client.call_tool(
                 "query_dataset",
                 {
@@ -1488,7 +1501,14 @@ async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
 
     data = json.loads(result.content[0].text)
     assert data["error_type"] == "ValidationError"
-    assert "From date cannot be larger than to date" in data["error"]
+    guidance = "From date cannot be larger than to date"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+        assert all(guidance not in text for text in notifications)
+    else:
+        assert guidance in data["error"]
+        assert any(guidance in text for text in notifications)
 
 
 _QUERY_LEAK_MARKER = "password=hunter2 host=db.internal"

@@ -2259,3 +2259,45 @@ async def test_unsaved_chart_sql_failure_text(
         for text in [result.error, *notifications]:
             assert "hunter2" not in text
             assert "db.internal" not in text
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+def test_form_data_marshmallow_guidance_for_principal(
+    guest: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep normalized request guidance without exposing it to embedded callers."""
+    from marshmallow import ValidationError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    messages = {"queries": {0: {"filters": ["Missing data for required field."]}}}
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "resolve_form_data_datasource",
+            return_value=(1, "table"),
+        ),
+        patch.object(
+            _get_chart_sql_mod,
+            "_build_query_context_from_form_data",
+            side_effect=ValidationError(messages),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        caplog.at_level("WARNING"),
+    ):
+        result = _get_chart_sql_mod._sql_from_form_data(
+            {"datasource": "1__table"}, None
+        )
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ValidationError"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in result.error
+        assert "Missing data" not in result.error
+    else:
+        assert str(messages) in result.error
+    assert caplog.records
+    assert all(record.levelno < 40 and not record.exc_info for record in caplog.records)

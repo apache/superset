@@ -1529,6 +1529,12 @@ The `GlobalErrorHandlerMiddleware` automatically redacts sensitive information f
 - **File system paths** — stripped to prevent information disclosure
 - **IP addresses** — removed from error context
 
+For signed-in callers, `get_chart_sql` preserves normalized schema-validation
+messages for malformed form data, and `query_dataset` preserves host-written
+time-range guidance. Embedded guests receive redacted messages in both tool
+results and notifications. Invalid chart form data is logged as a warning
+without a traceback.
+
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
 
 ---

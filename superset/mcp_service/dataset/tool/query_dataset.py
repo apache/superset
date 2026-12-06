@@ -73,9 +73,9 @@ from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_messag
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
     log_tool_exception,
+    raised_by_host_validation,
     tool_error_message,
 )
-from superset.utils import date_parser
 
 logger = logging.getLogger(__name__)
 
@@ -501,14 +501,10 @@ async def _query_dataset(  # noqa: C901
         )
 
     except ValueError as exc:
-        if _raised_by_date_parser(exc):
-            # Expected caller-input validation (e.g. a reversed time_range,
-            # where date_parser.get_since_until raises "From date cannot be
-            # larger than to date"). Superset wrote the text about the
-            # caller's own time_range, so it is returned as-is, without a
-            # traceback log: this is not a bug.
-            error_text = str(exc)
-            await ctx.error("Invalid request: %s" % (error_text,))
+        if raised_by_host_validation(exc):
+            # Expected caller-input guidance follows the principal's redaction rule.
+            error_text = tool_error_message("Invalid request", exc)
+            await ctx.warning(error_text)
             return DatasetError.create(
                 error=error_text,
                 error_type="ValidationError",
@@ -522,20 +518,6 @@ async def _query_dataset(  # noqa: C901
             "ValidationError",
             request.dataset_id,
         )
-
-
-def _raised_by_date_parser(exc: BaseException) -> bool:
-    """Return whether ``exc`` was raised inside ``superset.utils.date_parser``.
-
-    The date parser raises ``ValueError`` with text it writes about the
-    caller's time range; the innermost traceback frame is where it was raised.
-    """
-    tb = exc.__traceback__
-    if tb is None:
-        return False
-    while tb.tb_next is not None:
-        tb = tb.tb_next
-    return tb.tb_frame.f_globals.get("__name__") == date_parser.__name__
 
 
 async def _query_failure(
