@@ -15,16 +15,59 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""The default order of an unordered semantic query."""
+"""Ordering rules for semantic queries: default order and sortable metrics."""
 
+from collections.abc import Collection, Iterable
 from dataclasses import replace
+from typing import Any
 
 import pyarrow as pa
+from flask_babel import gettext as _
 from superset_core.semantic_layers.types import (
     Dimension,
     OrderDirection,
     SemanticQuery,
 )
+
+
+def unselected_sort_metric(
+    orderby: Iterable[Any],
+    *,
+    selected_metrics: Collection[Any],
+    metric_names: Collection[str],
+    dimension_names: Collection[str],
+) -> str | None:
+    """Return the first view metric that *orderby* sorts by but the query omits.
+
+    A provider can sort only by metrics the query selects, and one that ignores
+    an unselected metric sort key would return an arbitrary top N. A name that
+    is also a dimension orders by the dimension. Only ``orderby`` is checked:
+    a group limit's ``series_limit_metric`` may rank by any view metric, which
+    is how Box Plot's "Series limit by" works.
+    """
+    entry: Any
+    for entry in orderby:
+        if not isinstance(entry, (list, tuple)) or not entry:
+            continue
+        element: Any = entry[0]
+        if (
+            isinstance(element, str)
+            and element in metric_names
+            and element not in dimension_names
+            and element not in selected_metrics
+        ):
+            return element
+    return None
+
+
+def unselected_sort_metric_message(metric_label: str) -> str:
+    """Explain the refusal of a sort by a metric the chart does not query."""
+    return _(
+        "Cannot sort by metric %(metric)s because it is not among the "
+        "chart's metrics. Add it to the chart's metrics or change the "
+        "sort.",
+        metric=metric_label,
+    )
 
 
 def default_order_dimension(query: SemanticQuery) -> Dimension | None:

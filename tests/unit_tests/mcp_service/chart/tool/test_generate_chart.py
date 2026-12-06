@@ -1160,6 +1160,33 @@ class TestGenerateBubbleWithSqlExpressionMetric:
 
 
 @pytest.mark.asyncio
+async def test_dataset_chart_may_rank_series_by_an_off_chart_metric() -> None:
+    """The semantic-view sort check leaves dataset charts unchanged."""
+    config = XYChartConfig(
+        chart_type="xy",
+        kind="line",
+        x=ColumnRef(name="ds"),
+        y=[ColumnRef(name="revenue", saved_metric=True)],
+        group_by=[ColumnRef(name="region")],
+        series_limit=5,
+        series_limit_metric=ColumnRef(name="orders", saved_metric=True),
+    )
+    with patch(
+        "superset.mcp_service.chart.tool.generate_chart."
+        "validate_semantic_view_form_data",
+        side_effect=AssertionError("Dataset charts skip semantic-view checks"),
+    ):
+        result, _chart, create_command = await _generate_saved_chart(
+            refetch=Mock(return_value=_make_mock_chart()), config=config
+        )
+    assert result.success is True, result.error
+    create_command.return_value.run.assert_called_once()
+    params = utils_json.loads(create_command.call_args.args[0]["params"])
+    assert params["metrics"] == ["revenue"]
+    assert params["series_limit_metric"] == "orders"
+
+
+@pytest.mark.asyncio
 async def test_generate_saved_chart_retains_id_after_response_size_failure() -> None:
     """The create command succeeds even when the returned form data is oversized."""
     config = TableChartConfig(
