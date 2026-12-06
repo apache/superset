@@ -10940,6 +10940,9 @@ msgstr ""
 msgid "On dashboards"
 msgstr ""
 
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
+
 msgid "One or many columns to group by. High cardinality groupings should include a series limit to limit the number of fetched and rendered series."
 msgstr ""
 
@@ -14599,6 +14602,9 @@ msgid "Sort by data"
 msgstr ""
 
 msgid "Sort by metric"
+msgstr ""
+
+msgid "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it."
 msgstr ""
 
 msgid "Sort by original table order"

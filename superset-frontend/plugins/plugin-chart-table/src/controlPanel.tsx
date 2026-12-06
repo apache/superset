@@ -48,6 +48,7 @@ import {
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
+  semanticViewOrderByChoices,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -430,26 +431,10 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  const selectedColumns = [
-                    ...new Set(
-                      ensureIsArray(
-                        controls?.all_columns?.value as
-                          | QueryFormColumn[]
-                          | undefined,
-                      ).filter(isPhysicalColumn),
-                    ),
-                  ];
                   return {
-                    choices: selectedColumns.flatMap(column => [
-                      [
-                        JSON.stringify([column, true]),
-                        `${column} ${t('[asc]')}`,
-                      ],
-                      [
-                        JSON.stringify([column, false]),
-                        `${column} ${t('[desc]')}`,
-                      ],
-                    ]),
+                    choices: semanticViewOrderByChoices(
+                      controls?.all_columns?.value,
+                    ),
                   };
                 }
                 return {
