@@ -619,6 +619,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         "allow_cvas",
         "allow_dml",
         "allow_file_upload",
+        "force_ctas_schema",
         "extra",
         "impersonate_user",
         "configuration_method",

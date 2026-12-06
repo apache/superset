@@ -75,6 +75,12 @@ class ExportDatabasesCommand(ExportModelsCommand):
         # this preserves key order, which is important
         payload = {replacements.get(key, key): value for key, value in payload.items()}
 
+        # ``force_ctas_schema`` is only written when set: the V1 import schema
+        # rejects unknown keys, so a ``null`` here would stop older versions from
+        # importing bundles that never used it.
+        if payload.get("force_ctas_schema") is None:
+            payload.pop("force_ctas_schema", None)
+
         # TODO (betodealmeida): move this logic to export_to_dict once this
         # becomes the default export endpoint
         if payload.get("extra"):

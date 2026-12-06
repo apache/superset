@@ -1579,3 +1579,51 @@ def test_import_database_keeps_readable_embedded_key(
     database = import_database(_snowflake_config(masked), overwrite=True)
 
     assert json.loads(database.encrypted_extra)["embedded_credentials"] == keypair
+
+
+@pytest.mark.parametrize("force_ctas_schema", ["ctas_schema", None])
+def test_database_export_import_round_trip_force_ctas_schema(
+    mocker: MockerFixture, session: Session, force_ctas_schema: str | None
+) -> None:
+    """
+    ``force_ctas_schema`` survives an export/import round trip, and is left out
+    of the export when unset so older versions can still import the bundle.
+    """
+    import yaml
+
+    from superset import security_manager
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.models.core import Database
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    original = Database(
+        database_name="ctas_db",
+        sqlalchemy_uri="postgresql://user:pass@host1/db",
+        allow_ctas=True,
+        force_ctas_schema=force_ctas_schema,
+    )
+    db.session.add(original)
+    db.session.flush()
+
+    exported = yaml.safe_load(
+        ExportDatabasesCommand._file_content(original)  # pylint: disable=protected-access
+    )
+    if force_ctas_schema is None:
+        assert "force_ctas_schema" not in exported
+    else:
+        assert exported["force_ctas_schema"] == force_ctas_schema
+
+    config = ImportV1DatabaseSchema().load(exported)
+
+    db.session.delete(original)
+    db.session.flush()
+
+    imported = import_database(config)
+    assert imported.force_ctas_schema == force_ctas_schema
