@@ -872,7 +872,7 @@ export function transformIntervalAnnotation(
     id: `Interval - ${name}`,
     type: 'line',
     animation: false,
-    z: 10,
+    z: 1,
     markArea: {
       silent: false,
       itemStyle: {
@@ -968,7 +968,7 @@ export function transformEventAnnotation(
     id: `Event - ${name}`,
     type: 'line',
     animation: false,
-    z: 10,
+    z: 1,
     markLine: {
       silent: false,
       symbol: 'none',
@@ -1027,7 +1027,7 @@ export function transformTimeseriesAnnotation(
       type: 'line',
       id: name,
       name,
-      z: 10,
+      z: 1,
       data,
       symbolSize: showMarkers ? markerSize : 0,
       itemStyle: computedStyle,
