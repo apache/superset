@@ -19,20 +19,54 @@
 import { useState, useEffect, useRef, MouseEvent } from 'react';
 import { t } from '@apache-superset/core/translation';
 import {
+  DataRecordValue,
   getNumberFormatter,
   getTimeFormatter,
   SMART_DATE_VERBOSE_ID,
+  TimeFormatter,
+  ValueFormatter,
   computeMaxFontSize,
   BinaryQueryObjectFilterClause,
   DTTM_ALIAS,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import Echart from '../components/Echart';
-import { BigNumberVizProps, HeaderAlignment } from './types';
+import {
+  BigNumberVizProps,
+  HeaderAlignment,
+  SecondaryMetricDisplay,
+} from './types';
 import { PROPORTION } from './constants';
 import { EventHandlers } from '../types';
 
 const defaultNumberFormatter = getNumberFormatter();
+const DEFAULT_METRIC_SEPARATOR = '/';
+
+const isRatioNoData = (
+  bigNumber: DataRecordValue | undefined,
+  secondaryMetric?: SecondaryMetricDisplay,
+): boolean =>
+  secondaryMetric !== undefined &&
+  (bigNumber === null || bigNumber === undefined) &&
+  (secondaryMetric.value === null || secondaryMetric.value === undefined);
+
+const formatBigNumberValue = (
+  value: DataRecordValue | undefined,
+  formatter: ValueFormatter | TimeFormatter,
+  emptyLabel: string,
+): string => {
+  if (value === null || value === undefined) {
+    return emptyLabel;
+  }
+  if (typeof value === 'number') {
+    return formatter(value);
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  const numValue = Number(value);
+  return Number.isNaN(numValue) ? String(value) : formatter(numValue);
+};
 
 const ALIGN_ITEMS: Record<HeaderAlignment, string> = {
   left: 'flex-start',
@@ -117,10 +151,13 @@ function BigNumberVis({
   };
 
   const renderMetricName = (maxHeight: number) => {
-    const { metricName, width } = props;
+    const { metricName, secondaryMetric, width } = props;
     if (!showMetricName || !metricName) return null;
 
-    const text = metricName;
+    const separator = secondaryMetric?.separator ?? DEFAULT_METRIC_SEPARATOR;
+    const text = secondaryMetric?.label
+      ? `${metricName}${separator}${secondaryMetric.label}`
+      : metricName;
 
     const container = createTemporaryContainer();
     document.body.append(container);
@@ -188,36 +225,46 @@ function BigNumberVis({
   };
 
   const renderHeader = (maxHeight: number) => {
-    const { bigNumber, width, colorThresholdFormatters, onContextMenu } = props;
-    // Format bigNumber based on its type: null/undefined -> "No data", number -> format, else -> string
+    const {
+      bigNumber,
+      secondaryMetric,
+      width,
+      colorThresholdFormatters,
+      colorThresholdValues,
+      onContextMenu,
+    } = props;
     let text: string;
-    if (bigNumber === null || bigNumber === undefined) {
-      text = t('No data');
-    } else if (typeof bigNumber === 'number') {
-      text = headerFormatter(bigNumber);
-    } else if (typeof bigNumber === 'string') {
-      text = bigNumber;
+    if (secondaryMetric) {
+      const separator = secondaryMetric.separator ?? DEFAULT_METRIC_SEPARATOR;
+      text = isRatioNoData(bigNumber, secondaryMetric)
+        ? t('No data')
+        : `${formatBigNumberValue(bigNumber, headerFormatter, t('N/A'))}${separator}${formatBigNumberValue(secondaryMetric.value, secondaryMetric.formatter, t('N/A'))}`;
     } else {
-      // For boolean/Date values, convert to number if possible, else show as string
-      const numValue = Number(bigNumber);
-      text = Number.isNaN(numValue)
-        ? String(bigNumber)
-        : headerFormatter(numValue);
+      text = formatBigNumberValue(bigNumber, headerFormatter, t('No data'));
     }
 
     const hasThresholdColorFormatter =
       Array.isArray(colorThresholdFormatters) &&
       colorThresholdFormatters.length > 0;
 
-    let numberColor;
+    let numberColor: string | undefined = theme.colorText;
     if (hasThresholdColorFormatter) {
       colorThresholdFormatters!.forEach(formatter => {
-        if (typeof bigNumber === 'number' && !isNaN(bigNumber)) {
-          numberColor = formatter.getColorFromValue(bigNumber);
+        const value =
+          colorThresholdValues !== undefined
+            ? formatter.column
+              ? (colorThresholdValues[formatter.column] ?? null)
+              : null
+            : typeof bigNumber === 'number' && !Number.isNaN(bigNumber)
+              ? bigNumber
+              : null;
+        if (typeof value === 'number' && !Number.isNaN(value)) {
+          const color = formatter.getColorFromValue(value);
+          if (color !== undefined) {
+            numberColor = color;
+          }
         }
       });
-    } else {
-      numberColor = theme.colorText;
     }
 
     const container = createTemporaryContainer();
@@ -299,7 +346,8 @@ function BigNumberVis({
   };
 
   const renderSubtitle = (maxHeight: number) => {
-    const { subtitle, width, bigNumber, bigNumberFallback } = props;
+    const { subtitle, width, bigNumber, secondaryMetric, bigNumberFallback } =
+      props;
     let fontSize = 0;
 
     const NO_DATA_OR_HASNT_LANDED = t(
@@ -309,8 +357,12 @@ function BigNumberVis({
       'Try applying different filters or ensuring your datasource has data',
     );
 
+    const isNoData = secondaryMetric
+      ? isRatioNoData(bigNumber, secondaryMetric)
+      : bigNumber === null;
+
     let text = subtitle;
-    if (bigNumber === null) {
+    if (isNoData) {
       text =
         subtitle || (bigNumberFallback ? NO_DATA : NO_DATA_OR_HASNT_LANDED);
     }
