@@ -4571,7 +4571,13 @@ def process_jinja_sql(
     )
 
     processor = get_template_processor(database)
-    ast = processor.env.parse(sql)
+    # With templating off nothing renders, so no macro can run and the SQL is
+    # never read as a template: a literal such as ``'{{1,2}}'`` stays plain SQL.
+    ast = (
+        None
+        if isinstance(processor, NoOpTemplateProcessor)
+        else processor.env.parse(sql)
+    )
 
     tables = set()
 
@@ -4585,7 +4591,7 @@ def process_jinja_sql(
             ),
         )
 
-    for node in ast.find_all(nodes.Call):
+    for node in ast.find_all(nodes.Call) if ast is not None else ():
         if (
             isinstance(node.node, nodes.Getattr)
             and node.node.attr in PARTITION_MACRO_NAMES
@@ -4616,31 +4622,32 @@ def process_jinja_sql(
     # matches the executed SQL. A no-op processor runs the raw SQL at
     # execution time, so validate that raw SQL directly. SQL the caller
     # already rendered is parsed as-is.
-    if rendered_sql is None and isinstance(processor, NoOpTemplateProcessor):
-        rendered_sql = processor.process_template(sql)
-    elif rendered_sql is None:
-        code = processor.env.compile(ast)
-        template = Template.from_code(
-            processor.env,
-            code,
-            globals=processor.env.globals,
-        )
-        # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a dynamic attribute lookup) does not
-        # execute during this render.
-        context = processor.get_template_context(**(template_params or {}))
-        if (engine := getattr(processor, "engine", None)) and isinstance(
-            context.get(engine), dict
-        ):
-            context[engine] = {
-                key: (
-                    (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                    if key in PARTITION_MACRO_NAMES
-                    else value
-                )
-                for key, value in context[engine].items()
-            }
-        rendered_sql = template.render(context)
+    if rendered_sql is None:
+        if ast is None:
+            rendered_sql = processor.process_template(sql)
+        else:
+            code = processor.env.compile(ast)
+            template = Template.from_code(
+                processor.env,
+                code,
+                globals=processor.env.globals,
+            )
+            # Replace live partition macros with stubs so a call that survives
+            # neutralization (e.g. via a dynamic attribute lookup) does not
+            # execute during this render.
+            context = processor.get_template_context(**(template_params or {}))
+            if (engine := getattr(processor, "engine", None)) and isinstance(
+                context.get(engine), dict
+            ):
+                context[engine] = {
+                    key: (
+                        (lambda *args, **kwargs: raise_for_unresolvable_macro())
+                        if key in PARTITION_MACRO_NAMES
+                        else value
+                    )
+                    for key, value in context[engine].items()
+                }
+            rendered_sql = template.render(context)
 
     parsed_script = SQLScript(
         rendered_sql,

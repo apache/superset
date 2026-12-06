@@ -6343,6 +6343,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
+                    rendered=use_rendered_sql,
                 )
                 parse_result = process_jinja_sql(
                     typed_query.sql or "",

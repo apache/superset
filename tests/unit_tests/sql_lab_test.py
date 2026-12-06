@@ -483,10 +483,10 @@ def test_execute_sql_statements_resolves_schema_from_rendered_query(
     query.database.allow_run_async = False
     query.database.db_engine_spec.engine = "sqlite"
     query.database.db_engine_spec.get_disallowed_sql_functions.return_value = set()
-    probes: list[tuple[str, str, str]] = []
+    probes: list[tuple[str, str, str, bool]] = []
 
-    def capture(probe: Any) -> str:
-        probes.append((probe.sql, probe.schema, probe.catalog))
+    def capture(probe: Any, *, rendered: bool = False) -> str:
+        probes.append((probe.sql, probe.schema, probe.catalog, rendered))
         raise StopHereError
 
     query.database.get_default_schema_for_query.side_effect = capture
@@ -506,7 +506,7 @@ def test_execute_sql_statements_resolves_schema_from_rendered_query(
             log_params={},
         )
 
-    assert probes == [("SELECT 2 AS n FROM t", "main", "cat")]
+    assert probes == [("SELECT 2 AS n FROM t", "main", "cat", True)]
 
 
 @pytest.mark.parametrize(

@@ -905,7 +905,7 @@ class SQLExecutor:
         # Resolve unconditionally, even when an explicit schema is supplied, so
         # the engine's per-query security gate always runs (parity with the
         # estimate path); the explicit schema still wins as the effective target.
-        resolved_schema = self._resolve_query_schema(sql, opts, catalog)
+        resolved_schema = self._resolve_query_schema(rendered_sql, opts, catalog)
         schema = opts.schema or resolved_schema
 
         # A query without a schema still reads unqualified tables through the
@@ -1405,7 +1405,7 @@ class SQLExecutor:
         return found if found else None
 
     def _resolve_query_schema(
-        self, sql: str, opts: QueryOptions, catalog: str | None
+        self, rendered_sql: str, opts: QueryOptions, catalog: str | None
     ) -> str | None:
         """
         Resolve the effective per-query default schema through the query-aware
@@ -1413,13 +1413,14 @@ class SQLExecutor:
         match the schema the engine uses at runtime, and engine-specific
         per-query security gates run on this path too.
 
-        :param sql: Original (pre-render) SQL the query will execute
-        :param opts: Query options (supplies schema, template params)
+        :param rendered_sql: The rendered SQL the query will execute, read as-is
+            rather than rendered again so the gates see the text that runs
+        :param opts: Query options (supplies the schema)
         :param catalog: Resolved catalog
         :returns: The runtime-resolved default schema, or None
         """
         return self.database.resolve_query_default_schema(
-            sql, opts.schema, catalog, opts.template_params
+            rendered_sql, opts.schema, catalog, rendered=True
         )
 
     def _check_disallowed_tables(

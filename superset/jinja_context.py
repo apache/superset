@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
-from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
+from typing import Any, Callable, cast, Collection, TYPE_CHECKING, TypedDict, Union
 
 from flask import current_app, g, has_request_context, request
 from flask_babel import gettext as _
@@ -46,11 +46,12 @@ from superset.common.utils.time_range_utils import get_since_until_from_time_ran
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    SupersetParseError,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
-from superset.sql.parse import Table
+from superset.sql.parse import remove_quotes, Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
 from superset.utils.class_utils import _Unset
@@ -1195,10 +1196,23 @@ class BaseTemplateProcessor:
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
+        allowed_partition_tables: Collection[Table] | None = None,
         **kwargs: Any,
     ) -> None:
+        """
+        :param allowed_partition_tables: When given, partition macros may only
+            read these tables, spelled as ``process_jinja_sql`` reads them from
+            the template; a macro call on any other table raises
+            ``SupersetParseError`` instead of querying it, unless the user can
+            access the whole database. ``None`` leaves the macros unrestricted.
+        """
         self._database = database
         self._query = query
+        self._allowed_partition_tables = (
+            None
+            if allowed_partition_tables is None
+            else frozenset(allowed_partition_tables)
+        )
         self._schema = None
         if query and query.schema:
             self._schema = query.schema
@@ -1547,6 +1561,32 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             schema, table_name = table_name.split(".")
         return table_name, schema
 
+    def _check_partition_table(self, table_name: str) -> None:
+        """
+        Refuse a partition macro call on a table outside the allowed set.
+
+        The table is read the way ``process_jinja_sql`` reads a constant macro
+        argument, so a call it found in the template matches, and any other
+        call (one it could not see, such as a subscript or an alias) does not.
+        A user with access to the whole database may read any table.
+        """
+        if self._allowed_partition_tables is None:
+            return
+        table = Table(
+            *[remove_quotes(part.strip()) for part in str(table_name).split(".")[::-1]]
+        )
+        if table not in self._allowed_partition_tables and not (
+            security_manager.can_access_database(self._database)
+        ):
+            raise SupersetParseError(
+                str(table_name),
+                self._database.db_engine_spec.engine,
+                message=_(
+                    "Unable to determine the table referenced by a partition "
+                    "macro; use a single constant table reference"
+                ),
+            )
+
     def first_latest_partition(self, table_name: str) -> str | None:
         """
         Gets the first value in the array of all latest partitions
@@ -1570,12 +1610,14 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
+        self._check_partition_table(table_name)
         table_name, schema = self._schema_table(table_name, self._schema)
         return cast(PrestoEngineSpec, self._database.db_engine_spec).latest_partition(
             database=self._database, table=Table(table_name, schema)
         )[1]
 
     def latest_sub_partition(self, table_name: str, **kwargs: Any) -> Any:
+        self._check_partition_table(table_name)
         table_name, schema = self._schema_table(table_name, self._schema)
 
         # pylint: disable=import-outside-toplevel
@@ -1637,8 +1679,17 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
+    allowed_partition_tables: Collection[Table] | None = None,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
+    """
+    Build the template processor for a database.
+
+    :param allowed_partition_tables: Restrict partition macros to these tables
+        (see ``BaseTemplateProcessor``); ``None`` leaves them unrestricted
+    """
+    if allowed_partition_tables is not None:
+        kwargs["allowed_partition_tables"] = allowed_partition_tables
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor

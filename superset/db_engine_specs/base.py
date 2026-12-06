@@ -1528,6 +1528,8 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         database: Database,
         query: Query,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1549,6 +1551,9 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         Determining the correct schema is crucial for managing access to data, so please
         make sure you understand this logic when working on a new DB engine spec.
+
+        ``rendered`` is True when ``query.sql`` is already rendered; engine specs
+        that inspect the SQL must then read it as-is rather than render it again.
         """  # noqa: E501
         # dynamic schema varies on a per-query basis
         if cls.supports_dynamic_schema:

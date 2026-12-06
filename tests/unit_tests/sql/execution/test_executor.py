@@ -2563,8 +2563,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
 ) -> None:
     """``_resolve_query_schema`` resolves through the query-aware
     ``get_default_schema_for_query`` (which runs per-query engine security gates),
-    handing it a transient probe Query that carries the request's SQL, schema,
-    catalog and template params."""
+    handing it a transient probe Query that carries the rendered SQL, schema and
+    catalog, flagged as already rendered so it is read as-is."""
     from superset.models.sql_lab import Query
     from superset.sql.execution.executor import SQLExecutor
 
@@ -2583,7 +2583,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
     assert probe.sql == "SELECT 1"
     assert probe.schema == "explicit"
     assert probe.catalog == "cat"
-    assert template_params == {"p": 1}
+    assert template_params is None
+    assert resolve_mock.call_args.kwargs == {"rendered": True}
 
 
 def test_resolve_query_schema_omits_blank_schema(
@@ -2605,6 +2606,30 @@ def test_resolve_query_schema_omits_blank_schema(
     probe = resolve_mock.call_args.args[0]
     assert probe.schema is None
     assert probe.catalog is None
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_prepare_sql_schema_gate_reads_rendered_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    With ``template_params=None`` the SQL is already rendered and runs as-is,
+    so the per-query schema gate reads it as-is too, rather than rendering it
+    again into text without the ``SET``.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.sql.execution.executor import SQLExecutor
+
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+    rendered = (
+        "SELECT 1; /* {% if 0 %} */ SET search_path TO s; /* {% endif %} */ "
+        "SELECT * FROM t"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        SQLExecutor(database)._prepare_sql(rendered, QueryOptions(template_params=None))
 
 
 def test_prepare_sql_runs_schema_gate_with_explicit_schema(

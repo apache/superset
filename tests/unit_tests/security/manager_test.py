@@ -1318,6 +1318,45 @@ def test_raise_for_access_checks_executed_sql_as_is(
     )
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_schema_gate_reads_rendered_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The engine's per-query schema gate reads the caller's ``rendered_sql`` as
+    it runs. Rendering it again would drop the ``{% if 0 %}`` span the render
+    left in it, so the gate would not see the ``SET``.
+    """
+    from superset.models.core import Database
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[pg].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "get_table_access_error_object")
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        sm.raise_for_access(
+            database=database,
+            sql=(
+                "{% raw %}SELECT 1; /* {% if 0 %} */ SET search_path TO s; "
+                "/* {% endif %} */{% endraw %} SELECT * FROM t"
+            ),
+            schema="public",
+            force_dataset_match=True,
+            rendered_sql=(
+                "SELECT 1; /* {% if 0 %} */ SET search_path TO s; "
+                "/* {% endif %} */ SELECT * FROM t"
+            ),
+        )
+
+
 def _name_match_datasource(
     mocker: MockerFixture, *, is_virtual: bool, perm: str = "[db].[public].[sales]"
 ) -> MagicMock:

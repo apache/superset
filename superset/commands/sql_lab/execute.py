@@ -41,7 +41,7 @@ from superset.sqllab.exceptions import (
 )
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
 from superset.sqllab.limiting_factor import LimitingFactor
-from superset.sqllab.utils import has_partition_macros
+from superset.sqllab.utils import get_allowed_partition_tables, has_partition_macros
 from superset.utils.decorators import transaction
 
 if TYPE_CHECKING:
@@ -237,9 +237,13 @@ class ExecuteSqlCommand(BaseCommand):
         Partition macros query the table they name while the template renders,
         so those tables are checked before rendering runs them. An empty
         ``rendered_sql`` checks only those tables; the full rendered text is
-        checked by ``_validate_rendered_access`` once it exists.
+        checked by ``_validate_rendered_access`` once it exists. The render
+        then refuses a partition macro call on any table not checked here.
         """
         database = cast(Database, self._execution_context.database)
+        self._execution_context.allowed_partition_tables = get_allowed_partition_tables(
+            query.sql, database
+        )
         if not has_partition_macros(query.sql, database):
             return
         try:

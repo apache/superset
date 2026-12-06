@@ -51,7 +51,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import process_jinja_sql
+from superset.sql.parse import process_jinja_sql, SQLScript
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -893,14 +893,22 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         database: Database,
         query: Query,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
 
         This method simply uses the parent method after checking that the query
-        cannot rebind the schema used to resolve unqualified table names.
+        cannot rebind the schema used to resolve unqualified table names. SQL that
+        is already rendered is checked as-is, since rendering it again can yield
+        different text from the text that runs.
         """
-        script = process_jinja_sql(query.sql, database, template_params).script
+        script = (
+            SQLScript(query.sql, database.db_engine_spec.engine)
+            if rendered
+            else process_jinja_sql(query.sql, database, template_params).script
+        )
         if script.changes_default_schema():
             raise SupersetSecurityException(
                 SupersetError(
@@ -912,7 +920,9 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
                 )
             )
 
-        return super().get_default_schema_for_query(database, query, template_params)
+        return super().get_default_schema_for_query(
+            database, query, template_params, rendered=rendered
+        )
 
     @classmethod
     def adjust_engine_params(

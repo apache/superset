@@ -150,7 +150,7 @@ class QueryEstimationCommand(BaseCommand):
             # ``sql`` is already rendered, so it is resolved without
             # template params rather than rendered again.
             resolved_schema = self._database.resolve_query_default_schema(
-                sql, self._schema, catalog
+                sql, self._schema, catalog, rendered=True
             )
             # An explicit schema still wins for matching/RLS targeting; otherwise
             # fall back to the runtime-resolved default.

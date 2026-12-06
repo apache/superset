@@ -249,6 +249,37 @@ SELECT * FROM some_table;
     )
 
 
+def test_get_default_schema_for_query_reads_rendered_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    SQL that is already rendered is checked exactly as it runs. Rendering it
+    again would drop the ``{% if 0 %}`` span the render left in it, so the
+    check would see different text from the text that runs.
+    """
+    from tests.unit_tests.conftest import with_feature_flags
+
+    database = mocker.MagicMock()
+    database.db_engine_spec = spec
+    query = mocker.MagicMock()
+    query.schema = "foo"
+    query.sql = (
+        "SELECT 1; /* {% if 0 %} */ SET search_path TO s; /* {% endif %} */ "
+        "SELECT * FROM t"
+    )
+
+    @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+    def check() -> None:
+        spec.get_default_schema_for_query(database, query, rendered=True)
+
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        check()
+    assert (
+        str(excinfo.value)
+        == "Users are not allowed to set a search path for security reasons."
+    )
+
+
 def test_get_default_schema_for_query_set_config(mocker: MockerFixture) -> None:
     """
     A ``set_config('search_path', ...)`` call rebinds unqualified-name

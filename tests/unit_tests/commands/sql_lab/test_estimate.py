@@ -559,6 +559,44 @@ def test_apply_sql_security_propagates_engine_schema_gate(
     mock_apply_rls.assert_not_called()
 
 
+@patch("superset.commands.sql_lab.estimate.apply_rls")
+@patch("superset.commands.sql_lab.estimate.is_feature_enabled", return_value=True)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_apply_sql_security_schema_gate_reads_rendered_sql_as_is(
+    mock_app: MagicMock,
+    mock_is_feature_enabled: MagicMock,
+    mock_apply_rls: MagicMock,
+    app_context: None,
+) -> None:
+    """The SQL estimated is already rendered, so the engine's schema gate reads
+    it as-is rather than rendering it again into text without the ``SET``."""
+    from superset.models.core import Database
+    from tests.unit_tests.conftest import with_feature_flags
+
+    mock_app.config = {"DISALLOWED_SQL_FUNCTIONS": {}, "DISALLOWED_SQL_TABLES": {}}
+    command = QueryEstimationCommand(_make_params())
+    command._database = Database(
+        id=1,
+        database_name="pg",
+        sqlalchemy_uri="postgresql://u:p@h/analytics",
+        allow_dml=True,
+    )
+    command._schema = ""
+    command._catalog = None
+    rendered = (
+        "SELECT 1; /* {% if 0 %} */ SET search_path TO s; /* {% endif %} */ "
+        "SELECT * FROM t"
+    )
+
+    @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+    def apply() -> None:
+        command._apply_sql_security(rendered)
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        apply()
+    mock_apply_rls.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # process_template() error handling: raw jinja2 errors must not leak from run()
 # ---------------------------------------------------------------------------

@@ -104,27 +104,34 @@ class Recorder:
         self.checked.append(captured[0])
 
 
-@pytest.fixture
-def recorder() -> Iterator[Recorder]:
+def _recorder(templating: bool) -> Iterator[Recorder]:
     rec = Recorder()
-    original = feature_flag_manager.is_feature_enabled
-
-    def flags(name: str, *args: Any, **kwargs: Any) -> bool:
-        if name == "ENABLE_TEMPLATE_PROCESSING":
-            return True
-        return original(name, *args, **kwargs)
+    flags = {
+        **(feature_flag_manager._feature_flags or {}),
+        "ENABLE_TEMPLATE_PROCESSING": templating,
+    }
 
     addons = dict(current_app.config.get("JINJA_CONTEXT_ADDONS", {}))
     current_app.config["JINJA_CONTEXT_ADDONS"] = {**addons, "tick": rec.tick}
     context_addons.cache_clear()
-    with patch.object(feature_flag_manager, "is_feature_enabled", side_effect=flags):
+    with patch.object(feature_flag_manager, "get_feature_flags", return_value=flags):
         yield rec
     current_app.config["JINJA_CONTEXT_ADDONS"] = addons
     context_addons.cache_clear()
 
 
-def _database() -> Database:
-    return Database(id=1, database_name="invariant_db", sqlalchemy_uri="sqlite://")
+@pytest.fixture
+def recorder() -> Iterator[Recorder]:
+    yield from _recorder(templating=True)
+
+
+@pytest.fixture
+def recorder_templating_off() -> Iterator[Recorder]:
+    yield from _recorder(templating=False)
+
+
+def _database(uri: str = "sqlite://") -> Database:
+    return Database(id=1, database_name="invariant_db", sqlalchemy_uri=uri)
 
 
 @pytest.fixture(autouse=True)
@@ -201,8 +208,14 @@ def _run_estimate(rec: Recorder, sql: str, template_params: dict[str, Any]) -> N
         ).run()
 
 
-def _run_sqllab(rec: Recorder, sql: str, template_params: dict[str, Any]) -> None:
-    database = _database()
+def _run_sqllab(
+    rec: Recorder,
+    sql: str,
+    template_params: dict[str, Any],
+    database: Database | None = None,
+    schema: str | None = None,
+) -> None:
+    database = database or _database()
     context = SqlJsonExecutionContext(
         {
             "database_id": 1,
@@ -210,6 +223,7 @@ def _run_sqllab(rec: Recorder, sql: str, template_params: dict[str, Any]) -> Non
             "templateParams": json.dumps(template_params),
             "queryLimit": 10,
             "client_id": "render_once",
+            "schema": schema,
         }
     )
     create_query = context.create_query
@@ -333,3 +347,100 @@ def test_sqllab_execute_renders_once(
         f"template rendered {recorder.renders} times; "
         f"checked={recorder.checked!r} executed={recorder.executed!r}"
     )
+
+
+ARRAY_LITERAL_SQL = "SELECT '{{1,2},{3,4}}' AS a"
+
+
+@pytest.mark.asyncio
+async def test_mcp_execute_sql_templating_off_runs_jinja_like_literals(
+    recorder_templating_off: Recorder,
+) -> None:
+    """With templating off, SQL that only looks like Jinja is plain SQL: it is
+    checked and executed unchanged rather than refused as a template."""
+    await _run_mcp(recorder_templating_off, ARRAY_LITERAL_SQL, None)
+    _assert_check_matches_execution(recorder_templating_off)
+    assert recorder_templating_off.executed == [ARRAY_LITERAL_SQL]
+
+
+def test_estimate_templating_off_runs_jinja_like_literals(
+    recorder_templating_off: Recorder,
+) -> None:
+    """With templating off, the estimate checks and estimates SQL that only
+    looks like Jinja unchanged."""
+    _run_estimate(recorder_templating_off, ARRAY_LITERAL_SQL, {})
+    _assert_check_matches_execution(recorder_templating_off)
+    assert recorder_templating_off.executed == [ARRAY_LITERAL_SQL]
+
+
+def test_sqllab_execute_templating_off_runs_jinja_like_literals(
+    recorder_templating_off: Recorder,
+) -> None:
+    """With templating off, SQL Lab checks and executes SQL that only looks
+    like Jinja unchanged."""
+    _run_sqllab(recorder_templating_off, ARRAY_LITERAL_SQL, {})
+    _assert_check_matches_execution(recorder_templating_off)
+    assert recorder_templating_off.executed == [ARRAY_LITERAL_SQL]
+
+
+PRESTO_URI = "presto://localhost:8080/hive/default"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM t WHERE ds = '{{ presto['latest_partition']('secret.t') }}'",
+        (
+            "{% set lp = presto.latest_partition %}"
+            "SELECT * FROM t WHERE ds = '{{ lp('secret.t') }}'"
+        ),
+    ],
+    ids=["subscript", "set-alias"],
+)
+def test_sqllab_execute_refuses_partition_macros_it_did_not_check(
+    recorder: Recorder, sql: str
+) -> None:
+    """A partition macro call SQL Lab could not read from the template before
+    rendering is refused when it runs, before it queries its table."""
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.exceptions import SupersetParseError
+
+    jinja_security_manager = MagicMock()
+    jinja_security_manager.can_access_database.return_value = False
+    with (
+        patch("superset.jinja_context.security_manager", new=jinja_security_manager),
+        patch.object(PrestoEngineSpec, "latest_partition") as latest_partition,
+        pytest.raises(SupersetParseError),
+    ):
+        _run_sqllab(recorder, sql, {}, database=_database(PRESTO_URI))
+
+    latest_partition.assert_not_called()
+    assert recorder.executed == []
+
+
+def test_sqllab_execute_runs_partition_macros_it_checked(recorder: Recorder) -> None:
+    """A partition macro call SQL Lab read from the template and checked runs,
+    reading the table in the selected schema."""
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.sql.parse import Table
+
+    jinja_security_manager = MagicMock()
+    jinja_security_manager.can_access_database.return_value = False
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'"
+    with (
+        patch("superset.jinja_context.security_manager", new=jinja_security_manager),
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+    ):
+        _run_sqllab(
+            recorder, sql, {}, database=_database(PRESTO_URI), schema="analytics"
+        )
+
+    # The partition macro table is checked before rendering (no rendered text
+    # yet), then the rendered text is checked and executed.
+    assert recorder.executed == ["SELECT * FROM t WHERE ds = '2024-01-01'"]
+    assert recorder.checked == ["", recorder.executed[0]]
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "analytics")

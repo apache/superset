@@ -570,7 +570,8 @@ def execute_sql_statements(  # noqa: C901
                     schema=query.schema,
                     catalog=query.catalog,
                 ),
-            )
+            ),
+            rendered=True,
         )
 
     # A query without a schema still reads unqualified tables through the

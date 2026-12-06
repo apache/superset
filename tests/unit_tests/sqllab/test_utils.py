@@ -21,6 +21,7 @@ import pytest
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.sqllab.utils import bootstrap_sqllab_data, render_and_authorize_sql
+from tests.unit_tests.conftest import with_feature_flags
 
 
 def test_bootstrap_sqllab_data_includes_non_ansi_identifier_quote() -> None:
@@ -203,3 +204,151 @@ def test_render_and_authorize_sql_checks_partition_macro_tables_first(
 
     process_template.assert_not_called()
     assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == ""
+
+
+def _jinja_security_manager(can_access_database: bool) -> mock.MagicMock:
+    security_manager = mock.MagicMock()
+    security_manager.can_access_database.return_value = can_access_database
+    return security_manager
+
+
+def _presto_database() -> mock.MagicMock:
+    database = mock.MagicMock(backend="presto")
+    database.db_engine_spec.engine = "presto"
+    database.db_engine_spec.latest_partition.return_value = (
+        ["ds"],
+        ["2024-01-01"],
+    )
+    return database
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM t WHERE ds = '{{ presto['latest_partition']('secret.t') }}'",
+        (
+            "{% set lp = presto.latest_partition %}"
+            "SELECT * FROM t WHERE ds = '{{ lp('secret.t') }}'"
+        ),
+        (
+            "{% set name = 'secret.t' %}"
+            "SELECT * FROM t WHERE ds = '{{ presto.latest_partition(name) }}'"
+        ),
+    ],
+    ids=["subscript", "set-alias", "variable-argument"],
+)
+def test_render_and_authorize_sql_refuses_partition_macros_it_did_not_check(
+    sql: str, app_context: None
+) -> None:
+    """
+    A partition macro call the check before rendering could not read from the
+    template is refused when it runs, before it queries its table.
+    """
+    from superset.exceptions import SupersetParseError
+
+    database = _presto_database()
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=False),
+        ),
+        pytest.raises(SupersetParseError),
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+
+
+def test_render_and_authorize_sql_runs_partition_macros_it_checked(
+    app_context: None,
+) -> None:
+    """A partition macro call the check read from the template runs as before."""
+    from superset.sql.parse import Table
+
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=False),
+        ),
+    ):
+        rendered = render_and_authorize_sql(
+            database, sql, {}, catalog=None, schema="main"
+        )
+
+    assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == (
+        Table("t", "secret")
+    )
+
+
+def test_render_and_authorize_sql_database_access_runs_any_partition_macro(
+    app_context: None,
+) -> None:
+    """A user with access to the whole database may read any table, so their
+    partition macros run in any form, as before."""
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto['latest_partition']('secret.t') }}'"
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=True),
+        ),
+    ):
+        rendered = render_and_authorize_sql(
+            database, sql, {}, catalog=None, schema="main"
+        )
+
+    assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
+
+
+def test_render_and_authorize_sql_resolves_partition_tables_in_selected_schema(
+    app_context: None,
+) -> None:
+    """
+    An unqualified table in a partition macro is read from the selected schema,
+    the schema the access check resolves it in.
+    """
+    from superset.sql.parse import Table
+
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('foo') }}'"
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=False),
+        ),
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="analytics")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == (
+        Table("foo", "analytics")
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=False)
+def test_render_and_authorize_sql_templating_off(app_context: None) -> None:
+    """
+    With templating off nothing is rendered, so SQL that only looks like Jinja
+    is checked and returned unchanged rather than refused as a template.
+    """
+    from superset.sqllab.utils import has_partition_macros
+
+    database = mock.MagicMock()
+    database.db_engine_spec.engine = "postgresql"
+    sql = "SELECT '{{1,2},{3,4}}'::int[]"
+    security_manager = mock.MagicMock()
+
+    with mock.patch("superset.security_manager", security_manager):
+        assert not has_partition_macros(sql, database)
+        assert (
+            render_and_authorize_sql(database, sql, {}, catalog=None, schema=None)
+            == sql
+        )
+
+    assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == sql
