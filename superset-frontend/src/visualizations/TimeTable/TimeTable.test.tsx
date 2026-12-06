@@ -16,7 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { act, fireEvent, render, screen, within } from '@superset-ui/core/spec';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  within,
+} from '@superset-ui/core/spec';
+import { Constants } from '@superset-ui/core/components';
 import TimeTable from './TimeTable';
 
 const mockData = {
@@ -245,4 +253,113 @@ test('should not render empty table due to missing column id property', () => {
   expect(screen.getAllByRole('columnheader')).toHaveLength(2);
   expect(dataRows).toHaveLength(1);
   expect(dataCells).toHaveLength(2);
+});
+
+const sortData = {
+  '2003-01-01 00:00:00': { alpha: 1, beta: 2, gamma: 3 },
+  '2004-01-01 00:00:00': { alpha: 5, beta: 30, gamma: -2 },
+};
+
+const sortRows = ['alpha', 'beta', 'gamma'].map(name => ({
+  label: name,
+  metric_name: name,
+}));
+
+const sortColumnConfigs = [
+  {
+    colType: 'time',
+    comparisonType: '',
+    d3format: '',
+    key: 'latest-key',
+    label: 'Latest',
+    timeLag: 0,
+  },
+  {
+    colType: 'spark',
+    key: 'spark-key',
+    label: 'Trend',
+    width: '',
+    height: '',
+  },
+];
+
+const getRowLabels = () =>
+  screen
+    .getAllByTestId('table-row')
+    .map(row => within(row).getAllByTestId('table-row-cell')[0].textContent);
+
+const clickHeader = async (label: string) => {
+  const header = screen
+    .getAllByTestId('sort-header')
+    .find(el => el.textContent?.includes(label));
+  await userEvent.click(header!);
+};
+
+test('sorts rows by the clicked time and sparkline column values', async () => {
+  render(
+    <TimeTable
+      {...defaultProps}
+      data={sortData}
+      rows={sortRows}
+      columnConfigs={sortColumnConfigs}
+    />,
+  );
+
+  expect(getRowLabels()).toEqual(['alpha', 'beta', 'gamma']);
+
+  await clickHeader('Latest');
+  expect(getRowLabels()).toEqual(['gamma', 'alpha', 'beta']);
+
+  await clickHeader('Latest');
+  expect(getRowLabels()).toEqual(['beta', 'alpha', 'gamma']);
+
+  await clickHeader('Trend');
+  expect(getRowLabels()).toEqual(['gamma', 'alpha', 'beta']);
+
+  await clickHeader('Trend');
+  expect(getRowLabels()).toEqual(['beta', 'alpha', 'gamma']);
+});
+
+test('shows null values as N/A instead of 0', () => {
+  render(
+    <TimeTable
+      {...defaultProps}
+      data={{
+        '2003-01-01 00:00:00': { alpha: 4, beta: 7 },
+        '2004-01-01 00:00:00': { alpha: null, beta: 0 },
+      }}
+      rows={[
+        { label: 'alpha', metric_name: 'alpha' },
+        { label: 'beta', metric_name: 'beta' },
+      ]}
+      columnConfigs={[
+        {
+          colType: 'time',
+          comparisonType: '',
+          d3format: '',
+          key: 'latest-key',
+          label: 'Latest',
+          timeLag: 0,
+        },
+        {
+          colType: 'time',
+          comparisonType: '',
+          d3format: '.2f',
+          key: 'latest-formatted-key',
+          label: 'Latest (formatted)',
+          timeLag: 0,
+        },
+      ]}
+    />,
+  );
+
+  const [alphaRow, betaRow] = screen.getAllByTestId('table-row');
+  const alphaCells = within(alphaRow).getAllByTestId('table-row-cell');
+  const betaCells = within(betaRow).getAllByTestId('table-row-cell');
+
+  expect(alphaCells[1]).toHaveTextContent(Constants.NULL_DISPLAY);
+  expect(alphaCells[2]).toHaveTextContent(Constants.NULL_DISPLAY);
+  // A real zero still renders as zero.
+  expect(betaCells[1]).toHaveTextContent(/^0$/);
+  expect(betaCells[2]).toHaveTextContent(/^0\.00$/);
 });
