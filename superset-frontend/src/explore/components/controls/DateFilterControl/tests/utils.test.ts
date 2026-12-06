@@ -17,7 +17,22 @@
  * under the License.
  */
 
-import { customTimeRangeEncode } from 'src/explore/components/controls/DateFilterControl/utils';
+import {
+  customTimeRangeEncode,
+  guessFrame,
+} from 'src/explore/components/controls/DateFilterControl/utils';
+
+test('guessFrame recognizes a common range with the "include today" marker', () => {
+  expect(guessFrame('Last week')).toBe('Common');
+  expect(guessFrame('Last week (include today)')).toBe('Common');
+  expect(guessFrame('Last year (include today)')).toBe('Common');
+});
+
+test('guessFrame does not treat the marker as a common range elsewhere', () => {
+  expect(guessFrame('No filter')).toBe('No filter');
+  expect(guessFrame('previous calendar week')).toBe('Calendar');
+  expect(guessFrame('Last 3 days (include today)')).not.toBe('Common');
+});
 
 // eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
 describe('Custom TimeRange', () => {
