@@ -181,3 +181,24 @@ test('Arc transformProps should not let a source column named cat_color override
   expect(features).toHaveLength(1);
   expect(features[0]?.cat_color).toBe(NULL_CATEGORY_KEY);
 });
+
+test('Arc transformProps should set width from the width metric', () => {
+  const props = {
+    ...mockChartProps,
+    rawFormData: { ...mockChartProps.rawFormData, width_metric: 'count' },
+    queriesData: [
+      {
+        data: [
+          { START_LAT: 1, START_LON: 2, END_LAT: 3, END_LON: 4, count: 7 },
+          { START_LAT: 5, START_LON: 6, END_LAT: 7, END_LON: 8, count: null },
+        ],
+      },
+    ],
+  };
+  const result = transformProps(props as ChartProps);
+  const features = result.payload.data.features as (ArcFeature & {
+    width?: number;
+  })[];
+  expect(features[0]?.width).toBe(7);
+  expect(features[1]?.width).toBeUndefined();
+});
