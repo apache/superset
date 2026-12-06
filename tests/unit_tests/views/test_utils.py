@@ -30,7 +30,7 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.utils import json
 from superset.views.utils import (
-    get_dashboard_extra_filters_and_time_range,
+    get_dashboard_extra_filters_and_overrides,
     get_form_data,
 )
 
@@ -120,12 +120,12 @@ def test_get_dashboard_extra_filters_includes_native_filter_defaults(
         patch("superset.charts.data.dashboard_filter_context._check_dashboard_access"),
         patch("superset.views.utils.security_manager.raise_for_access"),
     ):
-        extra_filters, time_range = get_dashboard_extra_filters_and_time_range(
+        extra_filters, overrides = get_dashboard_extra_filters_and_overrides(
             chart.id, dashboard.id
         )
 
     assert extra_filters == [{"col": "region", "op": "IN", "val": ["APAC"]}]
-    assert time_range is None
+    assert overrides == {}
 
     legacy_filter = {"col": "country", "op": "in", "val": ["Brazil"]}
     metadata = json.loads(dashboard.json_metadata)
@@ -141,7 +141,7 @@ def test_get_dashboard_extra_filters_includes_native_filter_defaults(
             return_value=[legacy_filter],
         ),
     ):
-        extra_filters, time_range = get_dashboard_extra_filters_and_time_range(
+        extra_filters, overrides = get_dashboard_extra_filters_and_overrides(
             chart.id, dashboard.id
         )
 
@@ -149,7 +149,7 @@ def test_get_dashboard_extra_filters_includes_native_filter_defaults(
         legacy_filter,
         {"col": "region", "op": "IN", "val": ["APAC"]},
     ]
-    assert time_range is None
+    assert overrides == {}
 
 
 def test_get_dashboard_extra_filters_denies_unauthorized_dashboard(
@@ -210,15 +210,16 @@ def test_get_dashboard_extra_filters_denies_unauthorized_dashboard(
             return_value=[{"col": "country", "op": "in", "val": ["Brazil"]}],
         ),
     ):
-        result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
+        result = get_dashboard_extra_filters_and_overrides(chart.id, dashboard.id)
 
-    assert result == ([], None)
+    assert result == ([], {})
 
 
-def test_get_dashboard_extra_filters_and_time_range_returns_time_range_default(
+def test_get_dashboard_extra_filters_and_overrides_returns_native_overrides(
     session: Session,
 ) -> None:
-    """The in-scope native Time Range default is returned beside the clauses."""
+    """The in-scope native Time Range, Time Grain and Time Column defaults are
+    returned beside the clauses."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset = SqlaTable(
@@ -247,7 +248,10 @@ def test_get_dashboard_extra_filters_and_time_range_returns_time_range_default(
     filter_context = DashboardFilterContext(
         extra_form_data={
             "filters": [native_filter],
+            "adhoc_filters": [{"sqlExpression": "1 = 1"}],
             "time_range": "2005-01-01 : 2010-01-01",
+            "time_grain_sqla": "P1Y",
+            "granularity_sqla": "other_ds",
         }
     )
 
@@ -258,19 +262,26 @@ def test_get_dashboard_extra_filters_and_time_range_returns_time_range_default(
             return_value=filter_context,
         ) as mock_get_filter_context,
     ):
-        result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
+        result = get_dashboard_extra_filters_and_overrides(chart.id, dashboard.id)
 
-    assert result == ([native_filter], "2005-01-01 : 2010-01-01")
+    assert result == (
+        [native_filter],
+        {
+            "time_range": "2005-01-01 : 2010-01-01",
+            "time_grain_sqla": "P1Y",
+            "granularity_sqla": "other_ds",
+        },
+    )
     mock_get_filter_context.assert_called_once_with(
         dashboard_id=dashboard.id,
         chart_id=chart.id,
     )
 
 
-def test_get_dashboard_extra_filters_and_time_range_with_legacy_filters(
+def test_get_dashboard_extra_filters_and_overrides_with_legacy_filters(
     session: Session,
 ) -> None:
-    """Legacy clauses precede native clauses, and the time range is kept."""
+    """Legacy clauses precede native clauses, and the overrides are kept."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset = SqlaTable(
@@ -324,11 +335,11 @@ def test_get_dashboard_extra_filters_and_time_range_with_legacy_filters(
             return_value=[legacy_filter],
         ),
     ):
-        result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
+        result = get_dashboard_extra_filters_and_overrides(chart.id, dashboard.id)
 
     assert result == (
         [legacy_filter, native_filter],
-        "2005-01-01 : 2010-01-01",
+        {"time_range": "2005-01-01 : 2010-01-01"},
     )
 
 
@@ -339,13 +350,15 @@ def test_get_dashboard_extra_filters_and_time_range_with_legacy_filters(
         {"time_range": ""},
         {"time_range": None},
         {"time_range": ["2005-01-01 : 2010-01-01"]},
+        {"time_grain_sqla": ""},
+        {"granularity_sqla": None},
     ],
 )
-def test_get_dashboard_extra_filters_and_time_range_ignores_unusable_time_range(
+def test_get_dashboard_extra_filters_and_overrides_ignores_unusable_overrides(
     session: Session,
     extra_form_data: dict[str, Any],
 ) -> None:
-    """A missing, empty, or non-string time range is returned as ``None``."""
+    """Missing, empty, or non-string defaults are not returned as overrides."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset = SqlaTable(
@@ -377,15 +390,15 @@ def test_get_dashboard_extra_filters_and_time_range_ignores_unusable_time_range(
             return_value=DashboardFilterContext(extra_form_data=extra_form_data),
         ),
     ):
-        result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
+        result = get_dashboard_extra_filters_and_overrides(chart.id, dashboard.id)
 
-    assert result == ([], None)
+    assert result == ([], {})
 
 
-def test_get_dashboard_extra_filters_and_time_range_ignores_invalid_json_metadata(
+def test_get_dashboard_extra_filters_and_overrides_ignores_invalid_json_metadata(
     session: Session,
 ) -> None:
-    """Unparseable dashboard metadata yields no clauses and no time range."""
+    """Unparseable dashboard metadata yields no clauses and no overrides."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset = SqlaTable(
@@ -418,7 +431,7 @@ def test_get_dashboard_extra_filters_and_time_range_ignores_invalid_json_metadat
             "superset.views.utils.get_dashboard_filter_context"
         ) as mock_get_filter_context,
     ):
-        result = get_dashboard_extra_filters_and_time_range(chart.id, dashboard.id)
+        result = get_dashboard_extra_filters_and_overrides(chart.id, dashboard.id)
 
-    assert result == ([], None)
+    assert result == ([], {})
     mock_get_filter_context.assert_not_called()

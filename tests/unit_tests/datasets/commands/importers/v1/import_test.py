@@ -2918,6 +2918,21 @@ def test_validate_data_uri_file_scheme_examples_allowed() -> None:
     validate_data_uri(uri_in_examples)
 
 
+def test_dataset_forbidden_data_uri_is_a_client_error_not_500() -> None:
+    """``DatasetForbiddenDataURI`` is raised when the forbidden-data-URI
+    security control correctly rejects a payload during dataset import.
+    That rejection must surface to the REST client as a 400 (bad/forbidden
+    input), not escape as an unhandled 500 — it inherits from
+    ``ImportRefusedError`` (not the base ``ImportFailedError``, whose
+    default ``status`` is 500) precisely so the REST layer's generic
+    ``CommandException``-to-response handling picks the right status."""
+    from superset.commands.exceptions import ImportRefusedError
+
+    exc = DatasetForbiddenDataURI()
+    assert isinstance(exc, ImportRefusedError)
+    assert exc.status == 400
+
+
 def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:
     """file:// URIs outside the examples folder are blocked."""
     current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
@@ -2985,6 +3000,94 @@ def test_validate_data_uri_no_hostname_raises() -> None:
     # "not hostname or not is_safe_host(hostname)" guard.
     with pytest.raises(DatasetForbiddenDataURI):
         validate_data_uri("data:text/csv,col1,col2")
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "ftp://files.example.com/data.csv",
+        "ftps://files.example.com/data.csv",
+        "gopher://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_rejects_non_http_schemes(data_uri: str) -> None:
+    """Remote fetches are constrained to http and https; other schemes are
+    rejected even when the host would pass the allowlist and host checks, so
+    the fetch always goes through the http/https openers."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        with pytest.raises(DatasetForbiddenDataURI):
+            validate_data_uri(data_uri)
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "http://files.example.com/data.csv",
+        "https://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_allows_http_and_https_schemes(data_uri: str) -> None:
+    """http and https URLs that pass the allowlist and host checks remain
+    permitted after the scheme constraint is applied."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        # Should not raise.
+        validate_data_uri(data_uri)
+
+
+def test_redirect_handler_rejects_non_http_scheme_target() -> None:
+    """A redirect pointing at a non-http(s) scheme is rejected by re-running
+    validate_data_uri() on the new URL before it is followed."""
+    from superset.commands.dataset.importers.v1.utils import (
+        _ValidatingRedirectHandler,
+    )
+
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+
+    handler = _ValidatingRedirectHandler()
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        req = request.Request("http://files.example.com/data.csv")
+        with pytest.raises(DatasetForbiddenDataURI):
+            handler.redirect_request(
+                req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                {},
+                "ftp://files.example.com/data.csv",
+            )
+
+
+def test_import_dataset_schema_rejects_non_http_data_url() -> None:
+    """The import schema's ``data`` URL field accepts http/https only; ftp and
+    ftps URLs (admitted by the marshmallow default) are rejected."""
+    schema = ImportV1DatasetSchema()
+    for scheme in ("ftp", "ftps"):
+        with pytest.raises(ValidationError):
+            schema.load(
+                {"data": f"{scheme}://files.example.com/data.csv"},
+                partial=True,
+            )
+    # http/https stay valid.
+    for scheme in ("http", "https"):
+        loaded = schema.load(
+            {"data": f"{scheme}://files.example.com/data.csv"},
+            partial=True,
+        )
+        assert loaded["data"] == f"{scheme}://files.example.com/data.csv"
 
 
 def test_redirect_handler_blocks_disallowed_redirect_target() -> None:
