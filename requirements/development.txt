@@ -73,10 +73,6 @@ babel==2.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-babel
-backoff==2.2.1
-    # via
-    #   -c requirements/base-constraint.txt
-    #   apache-superset
 backports-tarfile==1.2.0
     # via jaraco-context
 backports-zstd==1.6.0
@@ -948,6 +944,10 @@ pytest-mock==3.10.0
     #   apache-superset-extensions-cli
 pytest-xdist==3.8.0
     # via apache-superset
+python-backoff==3.1.0
+    # via
+    #   -c requirements/base-constraint.txt
+    #   apache-superset
 python-calamine==0.8.2
     # via
     #   -c requirements/base-constraint.txt
