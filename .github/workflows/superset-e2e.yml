@@ -46,9 +46,101 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-  playwright-tests:
+  # Loads the examples once and caches the pg_dump the Playwright jobs restore.
+  # Without it, a cache miss (most master pushes, since the key covers every
+  # backend Python file) had all four Playwright jobs load the examples in
+  # parallel, about 6.5 minutes each. Pull requests skip it: they mostly hit
+  # the cache already, and waiting on another job would add a queue hop. On a
+  # miss there, or if this job fails, `playwright_testdata` still loads the
+  # examples itself.
+  testdata:
     needs: changes
-    if: needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true'
+    if: >-
+      github.event_name != 'pull_request' &&
+      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SUPERSET_ENV: development
+      SUPERSET_CONFIG: tests.integration_tests.superset_test_config
+      SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/superset
+      PYTHONPATH: ${{ github.workspace }}
+      REDIS_PORT: 16379
+    services:
+      postgres:
+        image: ghcr.io/apache/superset/ci/postgres:17-alpine
+        env:
+          POSTGRES_USER: superset
+          POSTGRES_PASSWORD: superset
+        ports:
+          - 15432:5432
+      redis:
+        image: ghcr.io/apache/superset/ci/redis:7-alpine
+        ports:
+          - 16379:6379
+    steps:
+      - name: Checkout for push event
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Checkout using ref (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.inputs.ref }}
+          submodules: recursive
+      - name: Checkout using PR ID (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.pr_id != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/pull/${{ github.event.inputs.pr_id }}/merge
+          submodules: recursive
+      # Must produce the same key as the "Restore cached examples dump" steps
+      # in the Playwright jobs below.
+      - name: Fingerprint example file paths
+        id: examples-paths
+        run: echo "hash=$(find superset/examples -type f | LC_ALL=C sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Look up cached examples dump
+        id: dump
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/superset-playwright-testdata
+          lookup-only: true
+          key: >-
+            playwright-testdata-${{ steps.examples-paths.outputs.hash }}-${{ hashFiles('superset/**/*.py', '!superset/**/__pycache__/**',
+            'superset/examples/**', 'superset/migrations/**', 'requirements/*.txt',
+            'pyproject.toml', 'tests/integration_tests/superset_test_config.py',
+            '.github/workflows/superset-e2e.yml', '.github/workflows/bashlib.sh') }}
+      - name: Setup Python
+        if: steps.dump.outputs.cache-hit != 'true'
+        uses: $/.github/actions/setup-backend/
+      - name: Setup postgres
+        if: steps.dump.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        with:
+          run: setup-postgres
+      - name: Load the examples and save the dump
+        if: steps.dump.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        with:
+          run: playwright_testdata
+
+  playwright-tests:
+    # Runs whatever happened to `testdata` (skipped on PRs, or failed): it
+    # only warms the cache, and a skipped matrix here must never stand in for
+    # a pass.
+    needs: [changes, testdata]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     # Soft-delete, Canvas, Embedded and Mobile each add their own gunicorn
     # boot + spec run on top of the Required step.
@@ -358,8 +450,10 @@ jobs:
   # for itself, or it doesn't start (e.g. the environment itself never came up),
   # which is the only case where "no GAQ result" is actually the right outcome.
   playwright-tests-gaq:
-    needs: changes
-    if: needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true'
+    needs: [changes, testdata]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     continue-on-error: true
