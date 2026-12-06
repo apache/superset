@@ -238,15 +238,20 @@ def _has_commit(rev: str) -> bool:
     return True
 
 
+def _is_shallow() -> bool:
+    return _git("rev-parse", "--is-shallow-repository").strip() == "true"
+
+
 def fetch_changed_files_git(
     base: str, head: str, fetch: tuple[str, ...] = ()
 ) -> Optional[List[str]]:
     """Lists the files that differ between two commits, using git only.
 
-    `fetch` names commits to fetch first when they are not already present
-    (`--depth=2` brings a commit and its parents, which is all a tree diff
-    needs). Checkouts are usually shallow, so a push's `before` commit or a
-    merge commit's parent is often missing locally.
+    `fetch` names commits to fetch first when they are not already present.
+    Checkouts are usually shallow, so a push's `before` commit or a merge
+    commit's parent is often missing locally. In a shallow clone the fetch
+    uses `--depth=2`, which brings a commit and its parents (all a tree diff
+    needs); a full clone fetches without a depth so it stays a full clone.
 
     Returns None when git cannot answer (no repository, no remote, a commit
     that cannot be fetched), so the caller can fall back to the GitHub API.
@@ -254,10 +259,21 @@ def fetch_changed_files_git(
     try:
         for rev in fetch:
             if not _has_commit(f"{rev}^1"):
-                _git("fetch", "--no-tags", "--depth=2", "origin", rev)
+                depth = ("--depth=2",) if _is_shallow() else ()
+                _git("fetch", "--no-tags", *depth, "origin", rev)
         # --no-renames lists a renamed file's old and new paths, so a move out
         # of a watched directory still triggers that directory's group.
-        output = _git("diff", "--name-only", "--no-renames", base, head)
+        # core.quotePath=false prints non-ASCII paths as-is; quoted, they
+        # would match no group's patterns or language extensions.
+        output = _git(
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            base,
+            head,
+        )
     except (subprocess.SubprocessError, OSError) as err:
         print(f"git could not list the changed files ({err}); using the GitHub API")
         return None

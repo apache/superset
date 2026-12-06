@@ -108,6 +108,80 @@ def test_git_returns_none_when_a_commit_cannot_be_fetched(git_repo: Path) -> Non
     assert _fetch_changed_files_git("f" * 40, head, fetch=("f" * 40,)) is None
 
 
+def test_git_lists_non_ascii_paths_unquoted(git_repo: Path) -> None:
+    """Quoted paths ("superset/\\351...py") would match no group."""
+    base = _commit(git_repo, {"a.txt": "a"}, "base")
+    head = _commit(git_repo, {"superset/猛玛.py": "x"}, "head")
+
+    files = _fetch_changed_files_git(base, head) or []
+
+    assert files == ["superset/猛玛.py"]
+    assert change_detector.detect_languages(files) == ["python"]
+
+
+def _shallow_clone(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    clone = tmp_path / "clone"
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)],  # noqa: S607
+        check=True,
+    )
+    monkeypatch.chdir(clone)
+    return clone
+
+
+def test_git_fetches_missing_parents_in_a_shallow_clone(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A depth-1 checkout lacks `sha^1`; the fetch brings it in, so git answers
+    instead of falling back to the API."""
+    base = _commit(git_repo, {"docs/a.md": "a"}, "base")
+    head = _commit(git_repo, {"superset/b.py": "b"}, "head")
+    clone = _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(f"{head}^1")
+
+    files = _fetch_changed_files_git(f"{head}^1", head, fetch=(head,))
+
+    assert files == ["superset/b.py"]
+    assert _git(clone, "rev-parse", f"{head}^1") == base
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+
+
+def test_git_fetches_an_unknown_base_commit(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push's `before` commit isn't in a depth-1 checkout of `after`."""
+    before = _commit(git_repo, {"docs/a.md": "a"}, "before")
+    _commit(git_repo, {"superset/b.py": "b"}, "middle")
+    after = _commit(git_repo, {"superset-frontend/c.ts": "c"}, "after")
+    _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(before)
+
+    files = _fetch_changed_files_git(before, after, fetch=(before, after))
+
+    assert sorted(files or []) == ["superset-frontend/c.ts", "superset/b.py"]
+
+
+def test_git_keeps_a_full_clone_full(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Workflows that check out with fetch-depth: 0 must not become shallow."""
+    base = _commit(git_repo, {"docs/a.md": "a"}, "base")
+    clone = tmp_path / "full"
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", f"file://{git_repo}", str(clone)],  # noqa: S607
+        check=True,
+    )
+    head = _commit(git_repo, {"superset/b.py": "b"}, "head")
+    monkeypatch.chdir(clone)
+
+    files = _fetch_changed_files_git(base, head, fetch=(head,))
+
+    assert files == ["superset/b.py"]
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "false"
+
+
 def test_main_pr_uses_git_and_skips_the_api(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
