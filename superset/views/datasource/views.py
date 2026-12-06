@@ -744,12 +744,10 @@ class Datasource(BaseSupersetView):
             datasource=dataset,
             dashboard_id=dashboard_id,
         )
-        # Drill to detail is available to embedded guests (see the guest branch
-        # above), and the samples payload carries the generated SQL under
-        # ``query``. Apply the same guest redaction as ``/api/v1/chart/data``
-        # (CVE-2025-55673, gated on "can view query on Dashboard" since #43151)
-        # so the SQL is not disclosed to a guest whose role lacks that
-        # permission.
+        # The samples payload carries the generated SQL under ``query``. Apply
+        # the same redaction as ``/api/v1/chart/data``: the SQL is returned only
+        # to principals with "can view query on Dashboard", and embedded guests
+        # also lose stacktraces and raw driver errors.
         redact_sensitive_query_fields([rv])
         return self.json_response({"result": rv})
 

@@ -172,38 +172,42 @@ def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
     """
     Redact generated SQL, stacktraces and raw errors from query results in place.
 
-    Embedded (guest token) viewers must not receive the generated ``query`` --
-    it exposes the underlying virtual-dataset SQL, table names, joins and
-    applied filter/RLS clauses -- unless the role attached to their guest token
-    carries "can view query on Dashboard", the same permission the frontend uses
-    to expose the "View query" action. ``stacktrace`` and raw driver ``error``
-    text describe the deployment itself and are redacted for guests regardless.
+    The generated ``query`` is returned only to principals whose roles carry
+    "can view query on Dashboard", the same permission the frontend uses to
+    show the "View query" action. This applies to every principal (Public,
+    logged-in roles and embedded guests alike), so a role without the permission
+    receives chart data without the SQL that produced it. Admin and the built-in
+    Alpha and Gamma roles hold the permission, so their responses are unchanged.
+
+    ``stacktrace`` and raw driver ``error`` text describe the deployment itself
+    and are redacted for embedded (guest token) viewers regardless of the
+    permission.
 
     Used by ``/api/v1/chart/data``, ``/datasource/samples`` (Drill to detail)
-    and the legacy ``/api/v1/query/``, which all return query-context payloads
-    to embedded guests, so the three apply one rule: the chart-data response has
-    stripped the SQL for guests since CVE-2025-55673.
+    and the legacy ``/api/v1/query/``, which all return query-context payloads,
+    so the three apply one rule.
 
-    The sanitization decision is resolved once here -- ``is_sanitization_required``
+    The guest decision is resolved once here -- ``is_sanitization_required``
     fails closed for a guest whose principal can't be resolved -- and threaded
     into the error sanitization, so a result is never half-redacted (its
-    ``stacktrace`` popped while the raw ``error`` leaks). The call is a no-op for
-    principals that don't require sanitization, so callers invoke it
+    ``stacktrace`` popped while the raw ``error`` leaves). Callers invoke this
     unconditionally.
     """
-    if not is_sanitization_required():
-        return
-
     # pylint: disable=import-outside-toplevel
     from superset import security_manager
 
+    sanitization_required = is_sanitization_required()
     can_view_query = security_manager.can_access("can_view_query", "Dashboard")
+    if can_view_query and not sanitization_required:
+        return
+
     for result in results:
         if not can_view_query:
             result.pop("query", None)
-        result.pop("stacktrace", None)
-        if result.get("error"):
-            result["error"] = sanitize_error_message(result["error"], required=True)
+        if sanitization_required:
+            result.pop("stacktrace", None)
+            if result.get("error"):
+                result["error"] = sanitize_error_message(result["error"], required=True)
 
 
 def sanitize_superset_error(

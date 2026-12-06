@@ -1081,7 +1081,8 @@ export function redirectSQLLab(
       resultType: 'query',
     })
       .then(({ json }) => {
-        if (!json.result || json.result.length === 0) {
+        // ``query`` is omitted for roles without "can view query on Dashboard".
+        if (!json.result?.[0]?.query) {
           dispatch(addDangerToast(t('No SQL query found')));
           return;
         }
