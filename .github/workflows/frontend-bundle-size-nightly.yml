@@ -47,7 +47,8 @@ jobs:
             --target superset-node-ci \
             .
 
-      # Same cache the PR-time bundle-size job restores/writes -- webpack's
+      # Same cache the PR-time bundle-size job restores (it doesn't save; this
+      # run is what writes it, on master, where every PR can read it) -- webpack's
       # persistent filesystem cache turns a warm production build into ~20s
       # instead of several minutes. See superset-frontend.yml for the
       # matching restore step and why it's keyed this way.

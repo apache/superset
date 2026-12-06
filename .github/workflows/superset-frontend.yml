@@ -270,15 +270,19 @@ jobs:
           zip: true
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: [report-coverage, lint-frontend, test-storybook, chromatic]
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     permissions:
       actions: read
     steps:
       - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        with:
-          expand-composite-actions: true
 
   # Compares a PR's own bundle size against the last nightly-recorded
   # baseline (see frontend-bundle-size-nightly.yml, which owns actually
@@ -316,8 +320,13 @@ jobs:
       # jobs -- without restoring it explicitly, every single PR would pay
       # the full cold-build cost. Keyed on the same files webpack's own
       # `buildDependencies` invalidates on, so a stale cache is never used.
+      # Restore only: this job is PR-only, and a cache saved from a PR is
+      # scoped to that PR, so every PR was storing its own ~340 MB copy and
+      # pushing shared caches out of the repository's cache quota. The
+      # nightly build (frontend-bundle-size-nightly.yml) saves this key on
+      # master, where every PR can read it.
       - name: Restore webpack build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: superset-frontend/.temp_cache
           key: >-

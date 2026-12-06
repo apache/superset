@@ -64,6 +64,6 @@ jobs:
         run: actionlint -ignore='runtime "node12" is no longer bundled with current GitHub Actions runners. update runs.using in local action "(Pull Request Linter|Cached Dependencies)" to a current runtime'
 
       - name: Check for security issues on GHA workflows
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: ${{ steps.code-scanning.outputs.available != 'false' }}
