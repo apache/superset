@@ -72,6 +72,7 @@ import {
   versionRestored,
 } from 'src/features/versionHistory/reducer';
 import * as useNativeFiltersModule from './state';
+import * as UiConfigContextModule from 'src/components/UiConfigContext';
 
 fetchMock.get('glob:*/csstemplateasyncmodelview/api/read', {});
 fetchMock.put('glob:*/api/v1/dashboard/*', {});
@@ -891,6 +892,79 @@ describe('DashboardBuilder', () => {
       );
     } finally {
       window.history.replaceState({}, '', originalHref);
+    }
+  });
+
+  test('should use the mobile layout in mobile mode when the URL has no standalone param', () => {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { queryByTestId } = setup();
+      expect(queryByTestId('dashboard-filters-panel')).not.toBeInTheDocument();
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+    }
+  });
+
+  test('should keep the desktop filter bar in a narrow embedded dashboard', () => {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    (isEmbedded as jest.Mock).mockReturnValue(true);
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { getByTestId } = setup();
+      expect(getByTestId('dashboard-filters-panel')).not.toHaveStyleRule(
+        'display',
+        'none',
+      );
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+      (isEmbedded as jest.Mock).mockReturnValue(false);
+    }
+  });
+
+  test('should keep the desktop filter bar in mobile mode when uiConfig hides the title', () => {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    const uiConfigSpy = jest
+      .spyOn(UiConfigContextModule, 'useUiConfig')
+      .mockReturnValue({
+        hideTitle: true,
+        hideTab: false,
+        hideNav: false,
+        hideChartControls: false,
+        emitDataMasks: false,
+        showRowLimitWarning: false,
+      });
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { getByTestId } = setup();
+      expect(getByTestId('dashboard-filters-panel')).not.toHaveStyleRule(
+        'display',
+        'none',
+      );
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+      uiConfigSpy.mockRestore();
     }
   });
 
