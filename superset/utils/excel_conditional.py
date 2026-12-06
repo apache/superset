@@ -281,8 +281,16 @@ def _column_index(
 ) -> Optional[int]:
     """1-based sheet column index for a rule column name, or None if missing."""
     aliases = _rule_column_aliases(column, verbose_map)
-    for col_idx in range(1, sheet.max_column + 1):
-        header_label = _header_at(sheet, header_row, col_idx)
+    headers = [
+        (col_idx, _header_at(sheet, header_row, col_idx))
+        for col_idx in range(1, sheet.max_column + 1)
+    ]
+    for col_idx, header_label in headers:
+        if header_label and any(
+            header_label.strip() == name.strip() for name in aliases
+        ):
+            return col_idx
+    for col_idx, header_label in headers:
         if header_label and any(
             _header_matches(header_label, name) for name in aliases
         ):
