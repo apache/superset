@@ -336,9 +336,7 @@ test('a focus request during semantic re-pick does not jump on a later section c
   const { rerender } = render(<ControlPanelsContainer {...props} />, {
     store,
   });
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Re-pick fields' }),
-  );
+  await userEvent.click(screen.getByRole('button', { name: 'Re-pick fields' }));
   rerender(
     <ControlPanelsContainer
       {...props}
@@ -1625,9 +1623,7 @@ test('time comparison options: disables an option that breaks a limit, with its 
   const options = await openTimeCompareOptions();
   const byName = (name: string) =>
     options.find(option => option.textContent === name);
-  expect(byName('2 years ago')).toHaveClass(
-    'ant-select-item-option-disabled',
-  );
+  expect(byName('2 years ago')).toHaveClass('ant-select-item-option-disabled');
   expect(byName('1 year ago')).not.toHaveClass(
     'ant-select-item-option-disabled',
   );
@@ -1736,9 +1732,7 @@ test('time comparison custom date: gets no limits with the flag off', async () =
 
 test('time comparison options: disables nothing when the check has no reasons', async () => {
   render(
-    <ControlPanelsContainer
-      {...timeCompareProps([], { optionReasons: {} })}
-    />,
+    <ControlPanelsContainer {...timeCompareProps([], { optionReasons: {} })} />,
     { useRedux: true },
   );
   const options = await openTimeCompareOptions();

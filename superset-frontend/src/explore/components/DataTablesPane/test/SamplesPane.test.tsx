@@ -212,22 +212,22 @@ test('labels the row count as a lower bound when the total is not exact', async 
   expect(queryByText('2 rows')).not.toBeInTheDocument();
 });
 
-const SAMPLES_40 = 'glob:*/datasource/samples?*datasource_id=40*';
+const SAMPLES_41 = 'glob:*/datasource/samples?*datasource_id=41*';
 const NO_ROWS = { result: { data: [], colnames: [], coltypes: [] } };
 
 const samplesUrl = async (dashboardId?: number) => {
-  fetchMock.post(SAMPLES_40, NO_ROWS, { name: 'samples-40' });
+  fetchMock.post(SAMPLES_41, NO_ROWS, { name: 'samples-41' });
   try {
-    const props = createSamplesPaneProps({ datasourceId: 40 });
+    const props = createSamplesPaneProps({ datasourceId: 41 });
     render(<SamplesPane {...props} dashboardId={dashboardId} />, {
       useRedux: true,
     });
     await waitFor(() =>
-      expect(fetchMock.callHistory.calls('samples-40')).toHaveLength(1),
+      expect(fetchMock.callHistory.calls('samples-41')).toHaveLength(1),
     );
-    return fetchMock.callHistory.calls('samples-40')[0].url;
+    return fetchMock.callHistory.calls('samples-41')[0].url;
   } finally {
-    fetchMock.removeRoute('samples-40');
+    fetchMock.removeRoute('samples-41');
     fetchMock.clearHistory();
   }
 };
