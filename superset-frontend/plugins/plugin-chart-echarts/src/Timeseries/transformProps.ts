@@ -87,6 +87,7 @@ import {
 } from '../types';
 import { parseAxisBound } from '../utils/controls';
 import {
+  boundaryLabelsFitUnderBars,
   calculateLowerLogTick,
   dedupSeries,
   extractDataTotalValues,
@@ -1813,13 +1814,14 @@ export default function transformProps(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  const plotWidth = Math.max(width - padding.left - padding.right, 0);
   const deduplicatedFormatter = showMaxLabel
     ? isHorizontal
       ? createDedupXAxisFormatter(xAxisFormatter)
       : createSpacedXAxisFormatter(
           xAxisFormatter,
           ...xAxisDomain,
-          Math.max(width - padding.left - padding.right, 0),
+          plotWidth,
           showAllLabels,
           boundaryFormatter,
         )
@@ -1842,6 +1844,13 @@ export default function transformProps(
     deduplicatedFormatter,
     isHorizontal,
     zoomable,
+    seriesType === EchartsTimeseriesSeriesType.Bar &&
+      boundaryLabelsFitUnderBars(
+        xAxisDomain,
+        resolvedTimeGrain,
+        plotWidth,
+        boundaryFormatter,
+      ),
   );
 
   const parsedXAxisMinInterval = parseMinInterval(xAxisMinInterval);
