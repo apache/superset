@@ -292,11 +292,22 @@ test('shows bulk actions when bulk select is clicked', async () => {
   expect(await screen.findByText('0 Selected')).toBeInTheDocument();
 }, 30000);
 
-test('navigates through the router after creating an annotation layer', async () => {
-  fetchMock.post('glob:*/api/v1/annotation_layer/', {
-    status: 201,
-    body: { id: 42, result: { name: 'Release dates' } },
+test('submits one create request and navigates to the new annotation layer', async () => {
+  let finishCreate!: () => void;
+  const pendingCreate = new Promise<void>(resolve => {
+    finishCreate = resolve;
   });
+  fetchMock.post(
+    'glob:*/api/v1/annotation_layer/',
+    async () => {
+      await pendingCreate;
+      return {
+        status: 201,
+        body: { id: 42, result: { name: 'Release dates' } },
+      };
+    },
+    { name: 'create-annotation-layer' },
+  );
   renderAnnotationLayersList();
 
   fireEvent.click(
@@ -307,9 +318,15 @@ test('navigates through the router after creating an annotation layer', async ()
   fireEvent.change(nameInput, {
     target: { value: 'Release dates' },
   });
-  fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
+  const addButton = dialog.getByRole('button', { name: 'Add' });
+  fireEvent.click(addButton);
+  fireEvent.click(addButton);
+  finishCreate();
 
   expect(
     await screen.findByText('/annotationlayer/42/annotation'),
   ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls('create-annotation-layer')).toHaveLength(
+    1,
+  );
 });

@@ -211,9 +211,10 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
 
   return (
     <Modal
-      disablePrimaryButton={disableSave}
+      disablePrimaryButton={disableSave || loading}
       onHandledPrimaryAction={onSave}
       onHide={hide}
+      primaryButtonLoading={loading}
       primaryButtonName={isEditMode ? t('Save') : t('Add')}
       show={show}
       width="55%"
