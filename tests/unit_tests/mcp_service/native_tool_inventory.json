@@ -362,10 +362,10 @@
       "compact_description_chars": 38,
       "description_chars": 917,
       "entry_bytes": {
-        "structured": 11736,
-        "text_only": 3856
+        "structured": 11864,
+        "text_only": 3984
       },
-      "input_schema_bytes": 2659,
+      "input_schema_bytes": 2787,
       "output_schema_bytes": 7864
     },
     "generate_explore_link": {
@@ -1514,10 +1514,10 @@
       "compact_description_chars": 271,
       "description_chars": 1412,
       "entry_bytes": {
-        "structured": 13951,
-        "text_only": 4803
+        "structured": 14168,
+        "text_only": 5020
       },
-      "input_schema_bytes": 3037,
+      "input_schema_bytes": 3254,
       "output_schema_bytes": 9132
     },
     "update_dataset": {
@@ -1571,12 +1571,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 631855,
-      "text_only": 264442
+      "structured": 632200,
+      "text_only": 264787
     },
     "compact_catalog_bytes": {
-      "structured": 564294,
-      "text_only": 196881
+      "structured": 564639,
+      "text_only": 197226
     },
     "largest_entry": {
       "structured": {
