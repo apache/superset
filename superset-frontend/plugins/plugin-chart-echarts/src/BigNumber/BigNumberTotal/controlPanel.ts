@@ -34,7 +34,10 @@ import {
   metricNameFontSizeWithVisibility,
   headerAlignmentControl,
 } from '../sharedControls';
-import { COMPLIANCE_RATIO_COLUMN } from '../constants';
+import {
+  COMPLIANCE_RATIO_COLUMN,
+  DEFAULT_METRIC_SEPARATOR,
+} from '../constants';
 
 export default {
   controlPanelSections: [
@@ -58,7 +61,7 @@ export default {
             config: {
               type: 'TextControl',
               label: t('Metric separator'),
-              default: '/',
+              default: DEFAULT_METRIC_SEPARATOR,
               renderTrigger: true,
               resetOnHide: false,
               description: t(
@@ -116,8 +119,9 @@ export default {
                 )
                   ? (explore?.datasource as Dataset)?.verbose_map
                   : (explore?.datasource?.columns ?? {});
+                const isRawVerboseMapArray = Array.isArray(rawVerboseMap);
                 const verboseMapObject: Record<string, string> =
-                  rawVerboseMap && !Array.isArray(rawVerboseMap)
+                  rawVerboseMap && !isRawVerboseMapArray
                     ? { ...(rawVerboseMap as Record<string, string>) }
                     : {};
                 const secondaryMetricValue =
@@ -137,7 +141,7 @@ export default {
                         .map((colname: string | number) => ({
                           value: colname,
                           label:
-                            (Array.isArray(rawVerboseMap)
+                            (isRawVerboseMapArray
                               ? rawVerboseMap[colname as number]
                               : rawVerboseMap?.[colname as string]) ?? colname,
                           dataType:

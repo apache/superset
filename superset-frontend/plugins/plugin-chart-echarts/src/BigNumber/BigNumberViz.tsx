@@ -36,11 +36,10 @@ import {
   HeaderAlignment,
   SecondaryMetricDisplay,
 } from './types';
-import { PROPORTION } from './constants';
+import { DEFAULT_METRIC_SEPARATOR, PROPORTION } from './constants';
 import { EventHandlers } from '../types';
 
 const defaultNumberFormatter = getNumberFormatter();
-const DEFAULT_METRIC_SEPARATOR = '/';
 
 const isRatioNoData = (
   bigNumber: DataRecordValue | undefined,
@@ -68,6 +67,22 @@ const formatBigNumberValue = (
   return Number.isNaN(numValue) ? String(value) : formatter(numValue);
 };
 
+const resolveThresholdValue = (
+  formatterColumn: string | undefined,
+  bigNumber: DataRecordValue | undefined,
+  colorThresholdValues?: Record<string, number | null>,
+): number | null => {
+  let candidate: DataRecordValue | undefined;
+  if (colorThresholdValues !== undefined) {
+    candidate = formatterColumn ? colorThresholdValues[formatterColumn] : null;
+  } else {
+    candidate = bigNumber;
+  }
+  return typeof candidate === 'number' && Number.isFinite(candidate)
+    ? candidate
+    : null;
+};
+
 const ALIGN_ITEMS: Record<HeaderAlignment, string> = {
   left: 'flex-start',
   center: 'center',
@@ -92,6 +107,8 @@ function BigNumberVis({
 }: BigNumberVizProps) {
   const theme = useTheme();
   const alignItems = ALIGN_ITEMS[headerAlignment];
+  const metricSeparator =
+    props.secondaryMetric?.separator ?? DEFAULT_METRIC_SEPARATOR;
 
   // Convert state to hooks
   const [elementsRendered, setElementsRendered] = useState(false);
@@ -154,9 +171,8 @@ function BigNumberVis({
     const { metricName, secondaryMetric, width } = props;
     if (!showMetricName || !metricName) return null;
 
-    const separator = secondaryMetric?.separator ?? DEFAULT_METRIC_SEPARATOR;
     const text = secondaryMetric?.label
-      ? `${metricName}${separator}${secondaryMetric.label}`
+      ? `${metricName}${metricSeparator}${secondaryMetric.label}`
       : metricName;
 
     const container = createTemporaryContainer();
@@ -235,10 +251,9 @@ function BigNumberVis({
     } = props;
     let text: string;
     if (secondaryMetric) {
-      const separator = secondaryMetric.separator ?? DEFAULT_METRIC_SEPARATOR;
       text = isRatioNoData(bigNumber, secondaryMetric)
         ? t('No data')
-        : `${formatBigNumberValue(bigNumber, headerFormatter, t('N/A'))}${separator}${formatBigNumberValue(secondaryMetric.value, secondaryMetric.formatter, t('N/A'))}`;
+        : `${formatBigNumberValue(bigNumber, headerFormatter, t('N/A'))}${metricSeparator}${formatBigNumberValue(secondaryMetric.value, secondaryMetric.formatter, t('N/A'))}`;
     } else {
       text = formatBigNumberValue(bigNumber, headerFormatter, t('No data'));
     }
@@ -250,15 +265,12 @@ function BigNumberVis({
     let numberColor: string | undefined = theme.colorText;
     if (hasThresholdColorFormatter) {
       colorThresholdFormatters!.forEach(formatter => {
-        const value =
-          colorThresholdValues !== undefined
-            ? formatter.column
-              ? (colorThresholdValues[formatter.column] ?? null)
-              : null
-            : typeof bigNumber === 'number' && !Number.isNaN(bigNumber)
-              ? bigNumber
-              : null;
-        if (typeof value === 'number' && !Number.isNaN(value)) {
+        const value = resolveThresholdValue(
+          formatter.column,
+          bigNumber,
+          colorThresholdValues,
+        );
+        if (value !== null) {
           const color = formatter.getColorFromValue(value);
           if (color !== undefined) {
             numberColor = color;

@@ -296,7 +296,7 @@ describe('BigNumberTotal controlPanel', () => {
         dataType: GenericDataType.Numeric,
       },
       {
-        value: '__ratio__',
+        value: COMPLIANCE_RATIO_COLUMN,
         label: 'Ratio (%)',
         dataType: GenericDataType.Numeric,
       },
@@ -304,7 +304,7 @@ describe('BigNumberTotal controlPanel', () => {
     expect(mappedSuccess.verboseMap).toEqual({
       completed: 'Completed',
       total: 'Total',
-      __ratio__: 'Ratio (%)',
+      [COMPLIANCE_RATIO_COLUMN]: 'Ratio (%)',
     });
     expect(mappedSuccess.removeIrrelevantConditions).toBeUndefined();
 
@@ -322,9 +322,11 @@ describe('BigNumberTotal controlPanel', () => {
     );
     expect(Array.isArray(mappedArrayFallback.verboseMap)).toBe(false);
     expect(mappedArrayFallback.verboseMap).toEqual({
-      __ratio__: 'Ratio (%)',
+      [COMPLIANCE_RATIO_COLUMN]: 'Ratio (%)',
     });
-    expect(Object.keys(mappedArrayFallback.verboseMap)).toEqual(['__ratio__']);
+    expect(Object.keys(mappedArrayFallback.verboseMap)).toEqual([
+      COMPLIANCE_RATIO_COLUMN,
+    ]);
   });
 
   test('omits __ratio__ from columnOptions and verboseMap when secondary_metric is unset', () => {
@@ -362,7 +364,7 @@ describe('BigNumberTotal controlPanel', () => {
       },
     ]);
     expect(mapped.verboseMap).toEqual({ completed: 'Completed' });
-    expect(mapped.verboseMap).not.toHaveProperty('__ratio__');
+    expect(mapped.verboseMap).not.toHaveProperty(COMPLIANCE_RATIO_COLUMN);
     expect(mapped.removeIrrelevantConditions).toBeUndefined();
   });
 
@@ -791,20 +793,20 @@ describe('BigNumberTotal Ratio Display integration', () => {
 describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
   const complianceBandRules: ConditionalFormattingConfig[] = [
     {
-      column: '__ratio__',
+      column: COMPLIANCE_RATIO_COLUMN,
       operator: Comparator.GreaterOrEqual,
       targetValue: 90,
       colorScheme: 'colorSuccess',
     },
     {
-      column: '__ratio__',
+      column: COMPLIANCE_RATIO_COLUMN,
       operator: Comparator.BetweenOrLeftEqual,
       targetValueLeft: 70,
       targetValueRight: 90,
       colorScheme: 'colorWarning',
     },
     {
-      column: '__ratio__',
+      column: COMPLIANCE_RATIO_COLUMN,
       operator: Comparator.LessThan,
       targetValue: 70,
       colorScheme: 'colorError',
@@ -837,11 +839,30 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
     },
   );
 
+  test('evaluates negative-number Compliance Ratio (-10/20 = -50%) against < 70 rule', () => {
+    const vizProps = transformProps(
+      createChartProps({
+        data: [{ completed: -10, total: 20 }],
+        formData: {
+          secondaryMetric: 'total',
+          conditionalFormatting: complianceBandRules,
+        },
+      }),
+    );
+
+    expect(vizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN]).toBe(-50);
+
+    const { container } = render(<BigNumberVis {...vizProps} />);
+    const headerLine = container.querySelector('.header-line');
+    expect(headerLine?.textContent).toBe('-10/20');
+    expect(headerLine).toHaveStyle({ color: supersetTheme.colorError });
+  });
+
   test('evaluates unclamped Compliance Ratio above 100% for rules targeting > 100', () => {
     const overCapacityRules: ConditionalFormattingConfig[] = [
       ...complianceBandRules,
       {
-        column: '__ratio__',
+        column: COMPLIANCE_RATIO_COLUMN,
         operator: Comparator.GreaterThan,
         targetValue: 100,
         colorScheme: 'colorInfo',
@@ -962,6 +983,14 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
       'No data',
     ],
     [
+      'empty data ([])',
+      [],
+      ['completed', 'total'],
+      [GenericDataType.Numeric, GenericDataType.Numeric],
+      'completed',
+      'No data',
+    ],
+    [
       'non-numeric primary metric (Active/16)',
       [{ status_label: 'Active', total: 16 }],
       ['status_label', 'total'],
@@ -985,12 +1014,45 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
         }),
       );
 
-      expect(vizProps.colorThresholdValues?.__ratio__).toBeNull();
+      expect(
+        vizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN],
+      ).toBeNull();
 
       const { container } = render(<BigNumberVis {...vizProps} />);
       const headerLine = container.querySelector('.header-line');
       expect(headerLine?.textContent).toBe(expectedText);
       expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
+    },
+  );
+
+  test.each([
+    ['Infinity primary metric', Infinity, 20],
+    ['Infinity secondary metric', 16, Infinity],
+    ['NaN primary metric', Number.NaN, 20],
+    ['NaN secondary metric', 16, Number.NaN],
+  ])(
+    'keeps complianceRatio null and default theme.colorText for %s',
+    (_label, completed, total) => {
+      const vizProps = transformProps(
+        createChartProps({
+          data: [{ completed, total }],
+          colnames: ['completed', 'total'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+          formData: {
+            secondaryMetric: 'total',
+            conditionalFormatting: complianceBandRules,
+          },
+        }),
+      );
+
+      expect(
+        vizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN],
+      ).toBeNull();
+
+      const { container } = render(<BigNumberVis {...vizProps} />);
+      expect(container.querySelector('.header-line')).toHaveStyle({
+        color: supersetTheme.colorText,
+      });
     },
   );
 
@@ -1023,6 +1085,52 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
       const { container } = render(<BigNumberVis {...vizProps} />);
       const headerLine = container.querySelector('.header-line');
       expect(headerLine?.textContent).toBe('2024-01-15/16');
+      expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
+    },
+  );
+
+  test.each([
+    [
+      'Numeric + Temporal (epoch-ms)',
+      'latest_date',
+      Date.UTC(2024, 0, 15),
+      GenericDataType.Temporal,
+      '16/2024-01-15',
+    ],
+    [
+      'Numeric + String',
+      'status_label',
+      'Active',
+      GenericDataType.String,
+      '16/Active',
+    ],
+  ])(
+    'keeps complianceRatio null, formats primary as number, and preserves theme.colorText for %s',
+    (_label, secondaryKey, secondaryValue, secondaryColType, expectedText) => {
+      const vizProps = transformProps(
+        createChartProps({
+          data: [{ completed: 16, [secondaryKey]: secondaryValue }],
+          colnames: ['completed', secondaryKey],
+          coltypes: [GenericDataType.Numeric, secondaryColType],
+          formData: {
+            metric: 'completed',
+            secondaryMetric: secondaryKey,
+            timeFormat: '%Y-%m-%d',
+            yAxisFormat: ',d',
+            conditionalFormatting: complianceBandRules,
+          },
+        }),
+      );
+
+      expect(vizProps.colorThresholdValues).toEqual({
+        completed: 16,
+        [secondaryKey]: null,
+        [COMPLIANCE_RATIO_COLUMN]: null,
+      });
+
+      const { container } = render(<BigNumberVis {...vizProps} />);
+      const headerLine = container.querySelector('.header-line');
+      expect(headerLine?.textContent).toBe(expectedText);
       expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
     },
   );
@@ -1063,6 +1171,26 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
     const headerLine = container.querySelector('.header-line');
     expect(headerLine?.textContent).toBe('2024-01-15/16');
     expect(headerLine).toHaveStyle({ color: supersetTheme.colorText });
+  });
+
+  test('does not overwrite primary null in colorThresholdValues when metric and secondaryMetric share the same key under forceTimestampFormatting', () => {
+    const vizProps = transformProps(
+      createChartProps({
+        data: [{ epoch_ts: Date.UTC(2024, 0, 15) }],
+        colnames: ['epoch_ts'],
+        coltypes: [GenericDataType.Numeric],
+        formData: {
+          metric: 'epoch_ts',
+          secondaryMetric: 'epoch_ts',
+          forceTimestampFormatting: true,
+          timeFormat: '%Y-%m-%d',
+          yAxisFormat: ',d',
+        },
+      }),
+    );
+
+    expect(vizProps.colorThresholdValues?.epoch_ts).toBeNull();
+    expect(vizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN]).toBeNull();
   });
 
   test('preserves matched color across multiple rules in single-metric mode and ignores stale __ratio__ rules', () => {
