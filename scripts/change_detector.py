@@ -38,6 +38,11 @@ ZERO_SHA = "0" * 40
 # so 403 is only retried when the response headers show throttling. Retrying a
 # scope failure just delays the error and buries its cause.
 RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
+# Changed files are read from git first. Every workflow that runs this script
+# has already checked out the repository, and fetching a commit or two from a
+# public remote costs nothing against the GITHUB_TOKEN rate limit, which all
+# of the repository's workflow runs share. The GitHub API is only the fallback.
+GIT_TIMEOUT_SECONDS: int = 120
 
 # Define patterns for each group of files you're interested in
 PATTERNS = {
@@ -214,6 +219,67 @@ def fetch_files_github_api(url: str):  # type: ignore
             time.sleep(wait)
 
 
+def _git(*args: str) -> str:
+    """Runs a git command in the working directory and returns its stdout."""
+    return subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=GIT_TIMEOUT_SECONDS,
+    ).stdout
+
+
+def _has_commit(rev: str) -> bool:
+    try:
+        _git("cat-file", "-e", f"{rev}^{{commit}}")
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def _is_shallow() -> bool:
+    return _git("rev-parse", "--is-shallow-repository").strip() == "true"
+
+
+def fetch_changed_files_git(
+    base: str, head: str, fetch: tuple[str, ...] = ()
+) -> Optional[List[str]]:
+    """Lists the files that differ between two commits, using git only.
+
+    `fetch` names commits to fetch first when they are not already present.
+    Checkouts are usually shallow, so a push's `before` commit or a merge
+    commit's parent is often missing locally. In a shallow clone the fetch
+    uses `--depth=2`, which brings a commit and its parents (all a tree diff
+    needs); a full clone fetches without a depth so it stays a full clone.
+
+    Returns None when git cannot answer (no repository, no remote, a commit
+    that cannot be fetched), so the caller can fall back to the GitHub API.
+    """
+    try:
+        for rev in fetch:
+            if not _has_commit(f"{rev}^1"):
+                depth = ("--depth=2",) if _is_shallow() else ()
+                _git("fetch", "--no-tags", *depth, "origin", rev)
+        # --no-renames lists a renamed file's old and new paths, so a move out
+        # of a watched directory still triggers that directory's group.
+        # core.quotePath=false prints non-ASCII paths as-is; quoted, they
+        # would match no group's patterns or language extensions.
+        output = _git(
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            base,
+            head,
+        )
+    except (subprocess.SubprocessError, OSError) as err:
+        print(f"git could not list the changed files ({err}); using the GitHub API")
+        return None
+    return [line for line in output.splitlines() if line]
+
+
 def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
     """Fetches files changed in a PR using the GitHub API."""
 
@@ -246,6 +312,31 @@ def fetch_changed_files_push(
     comparison_data = fetch_files_github_api(compare_url)
 
     return [file["filename"] for file in comparison_data["files"]]
+
+
+def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
+    """Files a PR changes, from git when possible, else from the GitHub API.
+
+    For pull_request events the checked-out SHA is GitHub's test merge
+    commit, whose first parent is the base branch, so the diff between them
+    is exactly what the PR changes.
+    """
+    files = fetch_changed_files_git(f"{sha}^1", sha, fetch=(sha,))
+    if files is None:
+        files = fetch_changed_files_pr(repo, pr_number)
+    return files
+
+
+def changed_files_push(
+    repo: str, sha: str, before_sha: Optional[str] = None
+) -> List[str]:
+    """Files a push changes, from git when possible, else from the GitHub API."""
+    files = None
+    if before_sha:
+        files = fetch_changed_files_git(before_sha, sha, fetch=(before_sha, sha))
+    if files is None:
+        files = fetch_changed_files_push(repo, sha, before_sha)
+    return files
 
 
 def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ignore
@@ -287,7 +378,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
     if event_type == "pull_request":
         pr_number = os.getenv("GITHUB_REF", "").split("/")[-2]
         if is_int(pr_number):
-            files = fetch_changed_files_pr(repo, pr_number)
+            files = changed_files_pr(repo, pr_number, sha)
             print("PR files:")
             print_files(files)
 
@@ -302,7 +393,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
             print("forced or new-branch push, assuming all changed")
             files = None
         else:
-            files = fetch_changed_files_push(repo, sha, before_sha)
+            files = changed_files_push(repo, sha, before_sha)
             print("Files touched by push:")
             print_files(files)
 
