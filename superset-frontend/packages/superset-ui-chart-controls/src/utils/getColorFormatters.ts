@@ -234,7 +234,7 @@ export const getColorFunction = (
     return () => undefined;
   }
   if (
-    operator !== Comparator.None &&
+    !NO_VALUE_COMPARATORS.includes(operator) &&
     !MultipleValueComparators.includes(operator) &&
     targetValue === undefined
   ) {

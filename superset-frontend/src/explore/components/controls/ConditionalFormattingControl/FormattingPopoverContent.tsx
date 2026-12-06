@@ -181,6 +181,27 @@ const rulesTargetValueRight = [
 const targetValueLeftDeps = ['targetValueRight'];
 const targetValueRightDeps = ['targetValueLeft'];
 
+const rulesSecondValueLeft = [
+  { required: true, message: t('Required') },
+  ({ getFieldValue }: GetFieldValue) => ({
+    validator: targetValueLeftValidator(
+      getFieldValue(['additionalCondition', 'targetValueRight']),
+    ),
+  }),
+];
+
+const rulesSecondValueRight = [
+  { required: true, message: t('Required') },
+  ({ getFieldValue }: GetFieldValue) => ({
+    validator: targetValueRightValidator(
+      getFieldValue(['additionalCondition', 'targetValueLeft']),
+    ),
+  }),
+];
+
+const secondValueLeftDeps = [['additionalCondition', 'targetValueRight']];
+const secondValueRightDeps = [['additionalCondition', 'targetValueLeft']];
+
 const rulesMinBound = [
   ({ getFieldValue }: GetFieldValue) => ({
     validator: minBoundValidator(getFieldValue('maxBound')),
@@ -559,7 +580,8 @@ const renderSecondValueFields = (
           <FormItem
             name={['additionalCondition', 'targetValueLeft']}
             label={t('Left value')}
-            rules={rulesRequired}
+            rules={rulesSecondValueLeft}
+            dependencies={secondValueLeftDeps}
           >
             <FullWidthInputNumber />
           </FormItem>
@@ -568,7 +590,8 @@ const renderSecondValueFields = (
           <FormItem
             name={['additionalCondition', 'targetValueRight']}
             label={t('Right value')}
-            rules={rulesRequired}
+            rules={rulesSecondValueRight}
+            dependencies={secondValueRightDeps}
           >
             <FullWidthInputNumber />
           </FormItem>

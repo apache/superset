@@ -1449,3 +1449,34 @@ test('drops the bounds from a rule that has a second condition', async () => {
   expect(payload.additionalCondition).toBeDefined();
   expect(payload.maxBound).toBeUndefined();
 });
+
+test('rejects a second between condition whose left value is not smaller than the right', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={onChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  await userEvent.click(await screen.findByText('Add condition'));
+  await selectFieldOption('< x <', 'Second operator');
+  await userEvent.type(await screen.findByLabelText('Left value'), '50');
+  await userEvent.type(screen.getByLabelText('Right value'), '10');
+
+  fireEvent.click(screen.getByText('Apply'));
+
+  expect(
+    await screen.findByText(
+      'This value should be smaller than the right target value',
+    ),
+  ).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});

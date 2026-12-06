@@ -1779,3 +1779,26 @@ test('getColorFromRow resolves theme colours', () => {
   );
   expect(formatter.getColorFromRow!(multiData[0])).toEqual('#AABBCC');
 });
+
+test('getColorFromRow matches a boolean second condition with no target value', () => {
+  const data = [
+    { sales: 6000, paid: true },
+    { sales: 6000, paid: false },
+    { sales: 100, paid: true },
+  ];
+  const paidIsTrue = { column: 'paid', operator: Comparator.IsTrue };
+  const [andFormatter, orFormatter] = getColorFormatters(
+    [
+      { ...salesOver5000, additionalCondition: paidIsTrue },
+      {
+        ...salesOver5000,
+        additionalCondition: paidIsTrue,
+        conditionJoin: ConditionJoin.Or,
+      },
+    ],
+    data,
+  );
+  expect(andFormatter.getColorFromRow!(data[0])).toEqual('#FF0000');
+  expect(andFormatter.getColorFromRow!(data[1])).toBeUndefined();
+  expect(orFormatter.getColorFromRow!(data[2])).toEqual('#FF0000');
+});
