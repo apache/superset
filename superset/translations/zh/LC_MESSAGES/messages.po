@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -405,6 +405,14 @@ msgid "%s (Unavailable)"
 msgstr ""
 
 #, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
+#, python-format
 msgid "%s (copy from %s)"
 msgstr "%s（复制自 %s）"
 
@@ -511,6 +519,15 @@ msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "已更新 %s 张图表"
 
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+
 #, fuzzy, python-format
 msgid "%s column"
 msgid_plural "%s columns"
@@ -606,15 +623,6 @@ msgstr[0] "%s 指标"
 msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "%s 分钟前"
-
-#, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] "所选项目中有 %s 个是语义视图，无法归档：这些项目将被永久删除且无法恢复。"
 
 #, python-format
 msgid "%s operator(s)"
@@ -870,6 +878,12 @@ msgstr "... 以及另外 %s 人"
 msgid "0 Selected"
 msgstr "0个被选中"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1个日历日的频率"
 
@@ -992,6 +1006,9 @@ msgstr "1M"
 #, fuzzy
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 #, fuzzy
 msgid "2 years"
@@ -1280,6 +1297,9 @@ msgid ""
 "library for supported data types."
 msgstr "如果你需要更改默认值，一个包含列名及其数据类型的字典。示例：{\"user_id\":\"int\"}。请查阅Python的Pandas库以了解支持的数据类型。"
 
+msgid "A download reason is required"
+msgstr ""
+
 msgid ""
 "A filter value carrying a UTC offset is not mirrored: a transform is "
 "evaluated in the database's own time frame, so the mirrored predicate "
@@ -1428,6 +1448,9 @@ msgstr "这是一种极坐标图表，圆环被切分为等角度扇区，扇区
 msgid "A readable URL for your dashboard"
 msgstr "为看板生成一个可读的 URL"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "对 [时间] 配置的引用，会将粒度考虑在内"
 
@@ -1454,9 +1477,19 @@ msgid "A saved query with this name already exists"
 msgstr ""
 
 msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
+msgid ""
 "A semantic query filter is invalid. Check its operator and values, then "
 "try again."
 msgstr "语义查询筛选器无效。请检查运算符和取值，然后重试。"
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 msgid ""
 "A semantic view's provider query is produced when the chart runs and "
@@ -1626,6 +1659,9 @@ msgstr "访问"
 
 msgid "Access token"
 msgstr "访问令牌"
+
+msgid "Accessible"
+msgstr ""
 
 msgid "Account"
 msgstr "账户"
@@ -2054,9 +2090,6 @@ msgstr "受影响的看板"
 msgid "Affected Datasets"
 msgstr "受影响数据集"
 
-msgid "Affected semantic views"
-msgstr "受影响语义视图"
-
 msgid "After"
 msgstr "之后"
 
@@ -2346,8 +2379,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
-msgstr "也称为箱须图，该可视化比较了一个相关指标在多个组中的分布。中间的箱体强调平均值、中位数和内部2个四分位数。每个箱体周围的须线可视化了最小值、最大值、范围和外部2个四分位数。"
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
+msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr "同时覆盖所有资产（图表、数据集和数据库）"
@@ -2374,6 +2409,19 @@ msgstr "发生了一个错误"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "名为“%(name)s”的告警已存在"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
+
+msgid "An enabled query cost warning requires this field."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2619,6 +2667,10 @@ msgstr "生成文件时出错。请重试，如果问题仍然存在，请联系
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "导入 %s 时出错：%s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid ""
@@ -2916,6 +2968,9 @@ msgstr "应用筛选器"
 msgid "Apply another dashboard filter"
 msgstr "应用另一个看板筛选器"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 #, fuzzy
 msgid "Apply conditional color formatting to metric"
 msgstr "将条件颜色格式应用于指标"
@@ -2946,6 +3001,9 @@ msgstr "应用指标到"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "四月"
 
@@ -2970,6 +3028,18 @@ msgstr "归档所选的图表？"
 msgid "Archive selected dashboards?"
 msgstr "归档所选的看板？"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 msgid "Archived"
 msgstr "已归档"
 
@@ -2978,8 +3048,9 @@ msgid "Archived %s item(s)"
 msgstr "已归档 %s 个项目"
 
 #, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "已归档 %s 个项目；永久删除了 %s 个语义视图"
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
 
 msgid "Archived by"
 msgstr "归档人"
@@ -2996,6 +3067,12 @@ msgstr "已归档项目必须先恢复，才能打开。"
 #, python-format
 msgid "Archived: %s"
 msgstr "已归档：%s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 msgid ""
 "Archiving or deleting this chart will be blocked while the following "
@@ -3139,6 +3216,10 @@ msgstr "关联的告警与报表"
 
 msgid "Asynchronous query execution"
 msgstr "异步执行查询"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3401,6 +3482,12 @@ msgstr "带时间周期比较的大数字"
 msgid "Big Number with Trendline"
 msgstr "带趋势线的数字"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -3505,8 +3592,17 @@ msgstr ""
 "                请注意，此功能只会扩展轴范围，\n"
 "                不会缩小数据的范围。"
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "箱线图"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -3588,6 +3684,9 @@ msgstr "使用行名作为排序关键字"
 msgid "By value: use metric values as sorting key"
 msgstr "使用度量值作为排序关键字"
 
+msgid "Bytes"
+msgstr ""
+
 msgid "CC recipients"
 msgstr "抄送收件人"
 
@@ -3636,12 +3735,21 @@ msgstr "CSS 模板"
 msgid "CSS template not found."
 msgstr "CSS模板未找到"
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS 模板"
 
 #, fuzzy
 msgid "CSS templates could not be deleted."
 msgstr "CSS模板不能被删除"
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "导出 CSV"
@@ -3780,6 +3888,9 @@ msgstr "K线在开盘和收盘之间绘制实心实体。开高低收在最高-�
 
 msgid "Cannot access the query"
 msgstr "无法访问查询"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -4364,6 +4475,9 @@ msgstr "选择要在地图上显示的图表"
 
 msgid "Choose a chart or dashboard not both"
 msgstr "选择图表或看板，不能同时选择"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 msgid "Choose a database..."
 msgstr "选择数据库"
@@ -5440,6 +5554,11 @@ msgid ""
 msgstr "无法检查依赖所选%s的图表和看板。删除操作可能会导致图表和看板失效。"
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -5734,6 +5853,9 @@ msgstr "当前年份"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "当前渲染为：%s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "自定义"
@@ -6256,6 +6378,13 @@ msgstr "数据库"
 
 msgid "Dataset"
 msgstr "数据集"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, python-format
 msgid "Dataset %(table)s already exists"
@@ -6875,12 +7004,6 @@ msgid ""
 "will remain, but they may no longer work."
 msgstr "删除此数据集为永久操作。受影响的图表和看板会保留，但可能无法继续使用。"
 
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr "删除此语义图层会同时永久删除其内所有语义视图。该操作不可撤销。无法列出受影响的视图。"
-
 #, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -6905,6 +7028,9 @@ msgstr "发送方式"
 
 msgid "Density"
 msgstr "密度"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 msgid "Dependencies"
 msgstr "依赖项"
@@ -7055,6 +7181,9 @@ msgstr "钻取详情"
 msgid "Disable embedding?"
 msgstr "禁用嵌入吗？"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "禁用"
 
@@ -7190,6 +7319,9 @@ msgstr "分布范围"
 msgid "Distribution"
 msgstr "分布"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "分隔"
 
@@ -7241,6 +7373,9 @@ msgstr "下载为图片"
 #, fuzzy
 msgid "Download is on the way"
 msgstr "下载正在进行中"
+
+msgid "Download reason"
+msgstr ""
 
 msgid "Download to CSV"
 msgstr "下载为CSV"
@@ -7310,6 +7445,11 @@ msgstr "绘制次要Y轴刻度的分割线"
 
 msgid "Draw split lines for the main value axis ticks."
 msgstr "为主值轴刻度绘制分隔线。"
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "钻取："
@@ -7848,8 +7988,16 @@ msgstr "启用矩阵化"
 msgid "Enable node dragging"
 msgstr "启用节点拖动"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "启用查询成本估算"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "在模式中启用行展开功能"
@@ -7943,11 +8091,25 @@ msgstr "输入新密码"
 msgid "Enter a part of the object name"
 msgstr "输入对象名称的一部分"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 msgid "Enter a value transform before validating against data."
 msgstr "在校验数据前输入值转换。"
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "输入告警名称"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "输入间隔时间(秒)"
@@ -8025,6 +8187,9 @@ msgstr "输入主题名称"
 
 msgid "Enter values"
 msgstr "输入值"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter your current password"
 msgstr "输入您的当前密码"
@@ -8199,6 +8364,20 @@ msgstr "对所选的查询进行成本估算"
 
 msgid "Estimate the cost before running a query"
 msgstr "在运行查询之前计算成本估算"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 #, fuzzy
 msgid "Event"
@@ -8402,6 +8581,13 @@ msgstr "导出为PDF"
 
 msgid "Export cancelled"
 msgstr "导出已取消"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "导出看板?"
@@ -9120,6 +9306,9 @@ msgstr "请修正额外 JSON 配置后再编辑认证信息"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -9894,6 +10083,9 @@ msgstr "导入"
 msgid "Import %s"
 msgstr "导入 %s"
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr "导入错误"
 
@@ -9932,6 +10124,11 @@ msgstr "导入主题"
 
 msgid "Imported"
 msgstr "已导入"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -10280,6 +10477,10 @@ msgstr "无效的经度/纬度"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "无效的指标对象：%(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 msgid ""
 "Invalid number format: must be a d3-format specifier or a supported named"
@@ -11272,9 +11473,6 @@ msgid ""
 "limitations. Create new elements for better dashboard insights."
 msgstr "管理筛选器和自定义设置，以确定范围、描述和限制。创建新元素以获得更好的看板洞察。"
 
-msgid "Manage your databases"
-msgstr "管理你的数据库"
-
 msgid "Mandatory"
 msgstr "必填参数"
 
@@ -11999,6 +12197,13 @@ msgstr "倍数"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, it, ja,
 # ro, sr, sr_Latn]
 msgid ""
@@ -12300,13 +12505,6 @@ msgstr "没有数据"
 msgid "No data in file"
 msgstr "文件中无数据"
 
-#, fuzzy
-msgid "No databases available"
-msgstr "没有可用的数据库"
-
-msgid "No databases match your search"
-msgstr "没有与您的搜索匹配的数据库"
-
 msgid "No description available."
 msgstr "没有可用的描述"
 
@@ -12459,6 +12657,10 @@ msgid ""
 "No semantic layers are available to you. Ask your administrator to set up"
 " a semantic layer or grant you access to one."
 msgstr "您没有可用的语义层。请联系管理员设置语义层或授予您访问权限。"
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -13667,6 +13869,9 @@ msgstr ""
 msgid "Plain"
 msgstr "平铺"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -14129,6 +14334,12 @@ msgstr "查询名称"
 
 msgid "Query preview"
 msgstr "查询预览"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "查询被终止。"
@@ -15176,6 +15387,9 @@ msgstr "运行告警查询的身份"
 msgid "Run alert query as type"
 msgstr "运行告警查询的身份类型"
 
+msgid "Run anyway"
+msgstr ""
+
 msgid "Run as"
 msgstr "运行身份"
 
@@ -15510,6 +15724,11 @@ msgstr ""
 "已保存的语义选择使用旧版标识格式。请重置并重新明确选择指标和维度，然后保存图表。无法自动恢复显示标题。对于 API 请求，请选择当前成员 "
 "ID，并提供数据源元数据或 MCP list_metrics 返回的 semantic_selection_version。"
 
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
+
 msgid "Saving your changes…"
 msgstr ""
 
@@ -15673,14 +15892,23 @@ msgstr "搜索列..."
 msgid "Search editors"
 msgstr "搜索编辑器"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "在筛选器中搜索"
 
 msgid "Search metrics by key or label"
 msgstr "按键或标签搜索指标"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "搜索标签"
+
+msgid "Search users"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fi, fr, it, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
@@ -15694,6 +15922,18 @@ msgstr "搜索..."
 
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "搜索所有文本字段：名称、描述、数据库和模式"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 msgid "Second"
 msgstr "秒"
@@ -15803,6 +16043,9 @@ msgstr "选择列"
 
 msgid "Select a dashboard"
 msgstr "选择看板"
+
+msgid "Select a data connection"
+msgstr ""
 
 msgid "Select a database"
 msgstr "选择数据库"
@@ -15997,6 +16240,9 @@ msgstr "选择编辑器"
 #, fuzzy
 msgid "Select file"
 msgstr "选择文件"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "选择筛选器"
@@ -16281,11 +16527,17 @@ msgid_plural ""
 "deleted."
 msgstr[0] "语义数据源被 %(count)s 个依赖资源使用，无法删除。"
 
+msgid "Semantic view"
+msgstr ""
+
 msgid "Semantic view could not be created."
 msgstr "无法创建语义视图。"
 
 msgid "Semantic view could not be deleted."
 msgstr "无法删除语义视图。"
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 msgid "Semantic view could not be updated."
 msgstr "无法更新语义视图。"
@@ -16315,6 +16567,9 @@ msgstr "语义视图"
 
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr "语义视图无法执行访客的行级安全规则。"
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 msgid "Send Failed Reports"
 msgstr "发送失败的报表"
@@ -16702,6 +16957,9 @@ msgstr "显示数据的层次关系，值由面积表示，展示其在整体中
 msgid "Show info tooltip"
 msgstr "显示信息提示"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "显示标签"
 
@@ -16907,6 +17165,9 @@ msgstr "需要跳过行数"
 #, fuzzy
 msgid "Skip spaces after delimiter"
 msgstr "在分隔符之后跳过空格。"
+
+msgid "Skip to main content"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -18046,6 +18307,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "长度筛选条件需要数值。"
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr "SQL 查询修改器已从此查询中移除所有可执行的语句。"
 
@@ -18491,6 +18768,14 @@ msgid ""
 "call."
 msgstr "engine_params 对象在调用 sqlalchemy.create_engine 时被解包。"
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 msgid "The exponent to compute all sizes from. \"EXP\" only"
@@ -18776,6 +19061,22 @@ msgid ""
 "limit dropdown."
 msgstr "显示的行数由查询和【行限制】下拉菜单共同限制为 %(rows)d 行。"
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr "终止缓存前的时间（秒）"
 
@@ -18947,6 +19248,26 @@ msgstr ""
 "未找到图表 ID %(chart_id)s "
 "的查询上下文（由注释层“%(layer_name)s”引用）。请确保图表配置正确，且具有有效的查询上下文。"
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "这个查询无法被加载"
 
@@ -18961,6 +19282,9 @@ msgstr "查询有语法错误。"
 
 msgid "The query returned no data"
 msgstr "查询无结果"
+
+msgid "The query warning response was invalid."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -18985,10 +19309,6 @@ msgid ""
 "The radius of point features, in the units specified below. The final "
 "rendered size is this value multiplied by Point Radius Scale."
 msgstr "点要素的半径，单位如下所示。最终渲染大小为此值乘以点半径比例。"
-
-#, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "其余 %s 将被移至“最近归档”。"
 
 msgid "The report has been created"
 msgstr "报告已创建"
@@ -19050,6 +19370,14 @@ msgstr "已达到为图表设置的行数限制。图表可能仅显示部分数
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr "已达到样本行数限制。此%s可能包含更多行。"
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -19443,6 +19771,9 @@ msgstr ""
 msgid "The visible title of the layer"
 msgstr "图层的可见标题"
 
+msgid "The warning audience setting must be a boolean."
+msgstr ""
+
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X轴刻度的布局方式"
 
@@ -19751,6 +20082,12 @@ msgstr "导出所选看板时出现问题"
 
 msgid "There was an issue exporting the selected queries"
 msgstr "导出所选查询时出现问题"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "导出所选主题时出现问题"
@@ -20233,6 +20570,9 @@ msgstr ""
 "此引擎仅比较 %(column)s 上 %(operator)s "
 "筛选值的部分内容，因此分区列上的筛选条件无法等效替代原条件。请映射一个由引擎完整比较其值的列，以同步应用此运算符。"
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 #, python-format
 msgid "This export was requested on %(when)s UTC."
 msgstr "此导出请求于 %(when)s UTC 发起。"
@@ -20378,6 +20718,11 @@ msgid ""
 "safety of external destinations."
 msgstr "此链接将带您前往外部网站。我们无法保证外部目标的安全性。"
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "此 markdown 组件有错误。"
 
@@ -20456,6 +20801,11 @@ msgstr "此透视表使用了旧版的表级聚合设置，该设置可能因升
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -20499,10 +20849,64 @@ msgstr "本节包含允许对查询结果进行高级分析后处理的选项。
 msgid "This section contains validation errors"
 msgstr "此部分包含验证错误"
 
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
-msgstr "此语义层没有依赖它的语义视图。此操作无法撤销。"
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 msgid ""
 "This semantic provider cannot apply the requested offset. Turn off "
@@ -20613,15 +21017,6 @@ msgstr ""
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "这将中止（停止）所有 %s 个订阅者的任务。"
 
-#, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] "这也将永久删除其 %s 个语义视图。此操作无法撤销。"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 msgid ""
@@ -20655,6 +21050,9 @@ msgstr "确定显著性的阈值α水平"
 
 msgid "Threshold for Other"
 msgstr "其他阈值"
+
+msgid "Threshold size unit"
+msgstr ""
 
 msgid "Threshold: "
 msgstr "阈值 "
@@ -21629,6 +22027,10 @@ msgid "Unverified"
 msgstr "未验证"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -22151,6 +22553,12 @@ msgstr "视口"
 msgid "Views must be a list of objects"
 msgstr "视图必须为对象列表"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 #, fuzzy
 msgid "Virtual"
 msgstr "虚拟"
@@ -22299,6 +22707,21 @@ msgstr "仓库"
 msgid "Warning"
 msgstr "警告"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "警告！"
 
@@ -22314,6 +22737,9 @@ msgid ""
 "Warning: ILIKE queries may be slow on large datasets as they cannot use "
 "indexes effectively."
 msgstr "警告：ILIKE 查询在大型数据集上可能较慢，因为它们无法有效使用索引。"
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 #, fuzzy
 msgid "Was unable to check your query"
@@ -22508,6 +22934,12 @@ msgid ""
 "When unchecked, colors from the selected color scheme will be used for "
 "time shifted series"
 msgstr "取消选中时，将使用所选配色方案中的颜色来表示时间偏移序列。"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 msgid ""
 "When unchecked, the \"Explore in Superset\" link is omitted from the "
@@ -22724,6 +23156,9 @@ msgstr "在悬停时突出显示哪些关系"
 
 msgid "Whisker/outlier options"
 msgstr "异常值/离群值选项"
+
+msgid "Why are you downloading this data?"
+msgstr ""
 
 msgid "Why do I need to create a database?"
 msgstr "为什么我需要创建一个数据库？"
@@ -23202,6 +23637,9 @@ msgstr "您没有导出数据的权限"
 
 msgid "You don't have permission to export images"
 msgstr "您没有导出图像的权限"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "您没有编辑此值的权限"
@@ -23709,6 +24147,9 @@ msgstr "按钮（cmd + z）直到你保存更改。"
 msgid "by using"
 msgstr "通过使用"
 
+msgid "bytes"
+msgstr ""
+
 #, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
@@ -23716,6 +24157,10 @@ msgstr[0] "无法删除，因为仍有关联的 %s 个数据集。"
 
 msgid "cannot be empty"
 msgstr "不能为空"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
 
 msgid "canvases"
 msgstr ""
@@ -23913,6 +24358,14 @@ msgstr "deckGL图表"
 #, fuzzy
 msgid "default"
 msgstr "默认"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "后代"
@@ -24298,6 +24751,10 @@ msgstr "超过 {max} 个 {name}"
 msgid "multi-value type icon"
 msgstr "多值类型图标"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "必填"
 
@@ -24436,6 +24893,9 @@ msgstr ""
 msgid "pixels"
 msgstr "像素"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "前一月"
 
@@ -24466,6 +24926,9 @@ msgstr "查询"
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 msgid "query_context must be a JSON object"
@@ -24543,6 +25006,9 @@ msgstr "秒"
 
 msgid "semantic layer"
 msgstr "语义层"
+
+msgid "semantic view"
+msgstr ""
 
 msgid "send_failed_reports requires retry_on_failure to be enabled"
 msgstr "使用 send_failed_reports 需要先启用 retry_on_failure"

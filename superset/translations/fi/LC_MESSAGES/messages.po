@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fi\n"
@@ -516,6 +516,14 @@ msgstr ""
 msgid "%s (Unavailable)"
 msgstr ""
 
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
@@ -666,6 +674,16 @@ msgid_plural "%s charts updated"
 msgstr[0] "%s kaavio päivitetty"
 msgstr[1] "%s kaaviota päivitetty"
 
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -806,21 +824,6 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "1 kuukausi sitten"
 msgstr[1] ""
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"%s valituista kohteista on semanttinen näkymä, jota ei voi arkistoida: se"
-" poistetaan pysyvästi eikä sitä voi palauttaa."
-msgstr[1] ""
-"%s valituista kohteista on semanttisia näkymiä, joita ei voi arkistoida: "
-"ne poistetaan pysyvästi eikä niitä voi palauttaa."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -1146,6 +1149,12 @@ msgstr "... ja %s muuta"
 msgid "0 Selected"
 msgstr "0 valittu"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -1345,6 +1354,9 @@ msgstr "1M"
 #, fuzzy
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
@@ -1814,6 +1826,9 @@ msgstr ""
 "muuttaa oletusarvoja. Esimerkki: {\"user_id\":\"int\"}. Tarkista tuetut "
 "tietotyypit Python Pandas -kirjastosta."
 
+msgid "A download reason is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -2062,6 +2077,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Luettava URL-osoite koontinäytöllesi"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -2094,6 +2112,11 @@ msgstr "Tämänniminen sääntö on jo olemassa."
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -2102,6 +2125,11 @@ msgid ""
 msgstr ""
 "Semanttinen kyselysuodatin on virheellinen. Tarkista sen operaattori ja "
 "arvot ja yritä uudelleen."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -2363,6 +2391,9 @@ msgstr "onnistui"
 #, fuzzy
 msgid "Access token"
 msgstr "Käyttöoikeustunnus"
+
+msgid "Accessible"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -3118,11 +3149,6 @@ msgstr "Vaikuttavat kojelaudat"
 msgid "Affected Datasets"
 msgstr "Vaikutuksen kohteena olevat tietojoukot"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "Vaikutuksen kohteena olevat semanttiset näkymät"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -3640,20 +3666,14 @@ msgstr "Aakkosjärjestys"
 msgid "Already at this version"
 msgstr "Jo tässä versiossa"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Tunnetaan myös nimellä laatikko-viikset-kaavio. Tämä visualisointi "
-"vertailee toisiinsa liittyvän mittarin jakaumia useissa ryhmissä. "
-"Keskellä oleva laatikko korostaa keskiarvoa, mediaania ja kahta sisempää "
-"kvartiilia. Kunkin laatikon ympärillä olevat viikset visualisoivat "
-"minimin, maksimin, vaihteluvälin ja kaksi ulompaa kvartiilia."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3697,6 +3717,19 @@ msgstr "Tapahtui virhe"
 #, fuzzy, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "Hälytys nimeltä \"%(name)s\" on jo olemassa"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
+
+msgid "An enabled query cost warning requires this field."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -4106,6 +4139,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "Kohteen %s tuomisessa tapahtui virhe: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -4658,6 +4695,9 @@ msgstr "Käytä suodatinta"
 msgid "Apply another dashboard filter"
 msgstr "Käytä toista kojelaudan suodatinta"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -4704,6 +4744,9 @@ msgstr "Käytä mittareita kohteeseen"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -4741,6 +4784,19 @@ msgstr "Arkistoidaanko valitut kaaviot?"
 msgid "Archive selected dashboards?"
 msgstr "Arkistoidaanko valitut kojelaudat?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -4751,10 +4807,11 @@ msgstr "Arkistoitu"
 msgid "Archived %s item(s)"
 msgstr "Arkistoitu %s kohdetta"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "Arkistoitu %s kohdetta; poistettu pysyvästi %s semanttista näkymää"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -4776,6 +4833,12 @@ msgstr "Arkistoidut kohteet on palautettava ennen kuin ne voidaan avata."
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "Arkistoitu: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5023,6 +5086,10 @@ msgstr "Liittyvät hälytykset ja raportit"
 #, fuzzy
 msgid "Asynchronous query execution"
 msgstr "Asynkroninen kyselyn suoritus"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -5443,6 +5510,12 @@ msgstr "Iso luku aikajaksovertailulla"
 msgid "Big Number with Trendline"
 msgstr "Iso luku trendiviivalla"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -5614,12 +5687,21 @@ msgstr ""
 "tämä ominaisuus laajentaa vain\n"
 "                akselin aluetta. Se ei kavenna datan laajuutta."
 
+msgid "Box"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 #, fuzzy
 msgid "Box Plot"
 msgstr "Laatikkokaavio"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -5761,6 +5843,9 @@ msgstr "Avaimen mukaan: käytä rivinimiä lajitteluavaimena"
 msgid "By value: use metric values as sorting key"
 msgstr "Arvon mukaan: käytä mittariarvoja lajitteluavaimena"
 
+msgid "Bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -5851,6 +5936,9 @@ msgstr "CSS-mallipohja"
 msgid "CSS template not found."
 msgstr "CSS-mallipohjaa ei löydy."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -5863,6 +5951,12 @@ msgstr "CSS-mallipohjat"
 #, fuzzy
 msgid "CSS templates could not be deleted."
 msgstr "CSS-mallipohjia ei voitu poistaa."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -6089,6 +6183,9 @@ msgstr ""
 #, fuzzy
 msgid "Cannot access the query"
 msgstr "Kyselyä ei voi käyttää"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -7028,6 +7125,9 @@ msgstr "Valitse kartalla näytettävä kaavio"
 #, fuzzy
 msgid "Choose a chart or dashboard not both"
 msgstr "Valitse kaavio tai kojelauta, ei molempia"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -8838,6 +8938,11 @@ msgstr ""
 "kohteista %s. Niiden poistaminen voi rikkoa kaavioita ja kojelautoja."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -9328,6 +9433,9 @@ msgstr "Kuluva vuosi"
 #, fuzzy, python-format
 msgid "Currently rendered: %s"
 msgstr "Tällä hetkellä renderöity: %s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -10225,6 +10333,13 @@ msgstr "Tietokannat"
 #, fuzzy
 msgid "Dataset"
 msgstr "Tietojoukko"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
@@ -11275,17 +11390,6 @@ msgstr ""
 "kojelaudat säilyvät, mutta ne eivät välttämättä enää toimi."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Tämän semanttisen kerroksen poistaminen poistaa pysyvästi myös kaikki sen"
-" sisältämät semanttiset näkymät. Tätä ei voi perua. Asianomaisten "
-"näkymien luetteloa ei voitu hakea."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -11331,6 +11435,9 @@ msgstr "Toimitustapa"
 #, fuzzy
 msgid "Density"
 msgstr "Tiheys"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11598,6 +11705,9 @@ msgstr "Poista porautuminen yksityiskohtiin käytöstä"
 msgid "Disable embedding?"
 msgstr "Poista upottaminen käytöstä?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -11836,6 +11946,9 @@ msgstr "Hajauta"
 msgid "Distribution"
 msgstr "Jakauma"
 
+msgid "Distribution style"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -11921,6 +12034,9 @@ msgstr "Lataa kuvana"
 #, fuzzy
 msgid "Download is on the way"
 msgstr "Lataus on käynnissä"
+
+msgid "Download reason"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -12032,6 +12148,11 @@ msgstr "Piirrä jakoviivat y-akselin pienille jakoväleille"
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Piirrä jakoviivat pääarvoakselin jakomerkeille."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -12941,11 +13062,19 @@ msgstr "Ota Matrixify käyttöön"
 msgid "Enable node dragging"
 msgstr "Ota solmujen vetäminen käyttöön"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Enable query cost estimation"
 msgstr "Ota kyselyn kustannusarvio käyttöön"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13106,16 +13235,30 @@ msgstr "Anna uusi salasana"
 msgid "Enter a part of the object name"
 msgstr "Syötä osa objektin nimestä"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "Anna arvomuunnos ennen dataa vasten validointia."
+
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 #, fuzzy
 msgid "Enter alert name"
 msgstr "Syötä hälytyksen nimi"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13239,6 +13382,9 @@ msgstr "Syötä teeman nimi"
 #, fuzzy
 msgid "Enter values"
 msgstr "Anna arvot"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13530,6 +13676,20 @@ msgstr "Arvioi valitun kyselyn kustannukset"
 #, fuzzy
 msgid "Estimate the cost before running a query"
 msgstr "Arvioi kustannukset ennen kyselyn suorittamista"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -13871,6 +14031,13 @@ msgstr "Vie PDF-tiedostona"
 #, fuzzy
 msgid "Export cancelled"
 msgstr "Vienti peruttu"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -15018,6 +15185,9 @@ msgstr "Korjaa Extra JSON muokataksesi sertifiointia"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -16286,6 +16456,9 @@ msgstr "Tuo"
 msgid "Import %s"
 msgstr "Tuo %s"
 
+msgid "Import CSS templates"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -16362,6 +16535,12 @@ msgstr "Tuo teemoja"
 #, fuzzy
 msgid "Imported"
 msgstr "Tuotu"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -16915,6 +17094,10 @@ msgstr "Virheellinen pituus-/leveysaste"
 #, fuzzy, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "Virheellinen metriikkaobjekti: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18575,12 +18758,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
-msgid "Manage your databases"
-msgstr "Hallitse tietokantojasi"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
 msgid "Mandatory"
 msgstr "Pakollinen"
 
@@ -19732,6 +19909,13 @@ msgstr "Kerroin"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -20244,18 +20428,6 @@ msgstr "Tietoja ei löytynyt"
 msgid "No data in file"
 msgstr "Tiedostossa ei ole tietoja"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
-# ja, lv, mi, ru, sk, uk]
-#, fuzzy
-msgid "No databases available"
-msgstr "Ei käytettävissä olevia tietokantoja"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-#, fuzzy
-msgid "No databases match your search"
-msgstr "Mikään tietokanta ei vastaa hakuasi"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -20505,6 +20677,10 @@ msgid ""
 msgstr ""
 "Käytettävissäsi ei ole semanttisia kerroksia. Pyydä ylläpitäjää "
 "määrittämään semanttinen kerros tai myöntämään sinulle pääsy sellaiseen."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -22512,6 +22688,9 @@ msgstr ""
 msgid "Plain"
 msgstr "Tavallinen"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -23284,6 +23463,12 @@ msgstr "Kyselyn nimi"
 #, fuzzy
 msgid "Query preview"
 msgstr "Kyselyn esikatselu"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -25017,6 +25202,9 @@ msgstr "Suorita hälytyskysely käyttäjänä"
 msgid "Run alert query as type"
 msgstr "Suorita hälytyskysely tyypillä"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -25611,6 +25799,11 @@ msgstr ""
 "semantic_selection_version tietolähteen metatiedoista tai MCP:n "
 "list_metrics-toiminnosta."
 
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
+
 msgid "Saving your changes…"
 msgstr ""
 
@@ -25898,6 +26091,9 @@ msgstr "Hae sarakkeita..."
 msgid "Search editors"
 msgstr "Hae muokkaajia"
 
+msgid "Search groups"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -25910,11 +26106,17 @@ msgstr "Hae suodattimista"
 msgid "Search metrics by key or label"
 msgstr "Hae mittareita ja sarakkeita"
 
+msgid "Search rules"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
 msgid "Search tags"
 msgstr "Hae tageja"
+
+msgid "Search users"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -25933,6 +26135,18 @@ msgstr "Hae..."
 #, fuzzy
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "Hakee kaikista tekstikentistä: nimi, kuvaus, tietokanta ja skeema"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -26127,6 +26341,9 @@ msgstr "Valitse sarake"
 #, fuzzy
 msgid "Select a dashboard"
 msgstr "Valitse kojelauta"
+
+msgid "Select a data connection"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, fa,
 # fr, ja, lv, mi, ru, sl, uk]
@@ -26454,6 +26671,9 @@ msgstr "Valitse muokkaajat"
 #, fuzzy
 msgid "Select file"
 msgstr "Valitse tiedosto"
+
+msgid "Select files"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -26957,6 +27177,9 @@ msgstr[1] ""
 "Semanttinen lähde on %(count)s riippuvaisen kohteen käytössä, eikä sitä "
 "voi poistaa."
 
+msgid "Semantic view"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -26969,6 +27192,9 @@ msgstr "Tietojoukkoa ei voitu luoda."
 #, fuzzy
 msgid "Semantic view could not be deleted."
 msgstr "CSS-mallipohjia ei voitu poistaa."
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -27015,6 +27241,9 @@ msgstr "Semanttiset näkymät"
 #, fuzzy
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr "Semanttiset näkymät eivät voi valvoa vieraiden rivitason suojaussääntöjä."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27687,6 +27916,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Näytä tietovinkki"
 
+msgid "Show inner box"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -28067,6 +28299,9 @@ msgstr "Rivien ohitus vaaditaan"
 #, fuzzy
 msgid "Skip spaces after delimiter"
 msgstr "Ohita välilyönnit erottimen jälkeen"
+
+msgid "Skip to main content"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, fr, ja,
 # lv, ru, sk, uk]
@@ -29943,6 +30178,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "Pituussuodatin vaatii numeerisen arvon."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -30590,6 +30841,14 @@ msgid ""
 "call."
 msgstr "engine_params-objekti puretaan sqlalchemy.create_engine-kutsuun."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, ru, sk, uk]
 #, fuzzy
@@ -31018,6 +31277,22 @@ msgstr ""
 "Näytettävien rivien määrä on rajoitettu %(rows)d:ään kyselyn ja "
 "rajauspudotusvalikon toimesta."
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -31254,6 +31529,26 @@ msgstr ""
 "'%(layer_name)s' viittaa, ei löytynyt. Varmista, että kaavio on "
 "määritetty oikein ja että sillä on kelvollinen kyselykonteksti."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -31283,6 +31578,9 @@ msgstr "Kyselyssä on syntaksivirhe."
 #, fuzzy
 msgid "The query returned no data"
 msgstr "Kysely ei palauttanut tietoja"
+
+msgid "The query warning response was invalid."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -31325,11 +31623,6 @@ msgid ""
 msgstr ""
 "Pisteominaisuuksien säde alla määritetyissä yksiköissä. Lopullinen "
 "renderöity koko on tämä arvo kerrottuna pisteen säteen asteikolla."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Loput %s siirretään kohtaan Äskettäin arkistoidut."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -31436,6 +31729,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "Esimerkkirivien raja saavutettiin. Tässä kohteessa (%s) voi olla enemmän "
 "rivejä."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -32030,6 +32331,9 @@ msgstr ""
 msgid "The visible title of the layer"
 msgstr "Tason näkyvä otsikko"
 
+msgid "The warning audience setting must be a boolean."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -32530,6 +32834,12 @@ msgstr "Valittujen koontinäyttöjen viennissä ilmeni ongelma"
 #, fuzzy
 msgid "There was an issue exporting the selected queries"
 msgstr "Valittujen kyselyjen viennissä tapahtui virhe"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -33262,6 +33572,9 @@ msgstr ""
 " predikaatti voisi korvata. Yhdistä sarake, jonka moottori vertaa "
 "kokonaan, jotta tämä operaattori voidaan peilata."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -33457,6 +33770,11 @@ msgstr ""
 "Tämä linkki vie sinut ulkoiselle verkkosivustolle. Emme voi taata "
 "ulkoisten kohteiden turvallisuutta."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -33575,6 +33893,11 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -33638,14 +33961,69 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "Tämä osio sisältää validointivirheitä"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"Tällä semanttisella kerroksella ei ole riippuvaisia semanttisia näkymiä. "
-"Tätä ei voi perua."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -33819,21 +34197,6 @@ msgstr ""
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "Tämä keskeyttää (pysäyttää) tehtävän kaikille %s tilaajalle."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"Tämä poistaa pysyvästi myös siihen liittyvän semanttisen näkymän (%s). "
-"Tätä ei voi perua."
-msgstr[1] ""
-"Tämä poistaa pysyvästi myös siihen liittyvät semanttiset näkymät (%s). "
-"Tätä ei voi perua."
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -33885,6 +34248,9 @@ msgstr "Kynnysarvo (alfa-taso) merkitsevyyden määrittämiseksi"
 #, fuzzy
 msgid "Threshold for Other"
 msgstr "Kynnysarvo muille"
+
+msgid "Threshold size unit"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, ru, sk, sl, uk]
@@ -35478,6 +35844,10 @@ msgid "Unverified"
 msgstr "Vahvistamaton"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -36333,6 +36703,12 @@ msgstr "Näkymäalue"
 msgid "Views must be a list of objects"
 msgstr "Näkymien on oltava objektien luettelo"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -36577,6 +36953,21 @@ msgstr "Varasto"
 msgid "Warning"
 msgstr "Varoitus"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -36603,6 +36994,9 @@ msgid ""
 msgstr ""
 "Varoitus: ILIKE-kyselyt voivat olla hitaita suurilla tietojoukoilla, "
 "koska ne eivät voi käyttää indeksejä tehokkaasti."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -36931,6 +37325,12 @@ msgid ""
 msgstr ""
 "Kun ei ole valittu, valitun väriteeman värejä käytetään aikasiirretyille "
 "sarjoille"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -37336,6 +37736,9 @@ msgstr "Mitkä sukulaiset korostetaan hover-tilassa"
 #, fuzzy
 msgid "Whisker/outlier options"
 msgstr "Viikset/poikkeavat arvot -asetukset"
+
+msgid "Why are you downloading this data?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: lv, ru, uk]
 #, fuzzy
@@ -38108,6 +38511,9 @@ msgstr "Sinulla ei ole oikeutta lukea tunnisteita"
 #, fuzzy
 msgid "You don't have permission to export images"
 msgstr "Sinulla ei ole oikeutta lukea tunnisteita"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -38911,6 +39317,9 @@ msgstr "painike (cmd + z) kunnes tallennat muutoksesi."
 msgid "by using"
 msgstr "käyttämällä"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -38923,6 +39332,10 @@ msgstr[1] "ei voi poistaa, koska siihen on edelleen liitetty %s tietojoukkoa."
 #, fuzzy
 msgid "cannot be empty"
 msgstr "ei voi olla tyhjä"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
 
 msgid "canvases"
 msgstr ""
@@ -39256,6 +39669,14 @@ msgstr "deckGL"
 #, fuzzy
 msgid "default"
 msgstr "oletus"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk, zh, zh_TW]
@@ -39857,6 +40278,10 @@ msgstr "enemmän kuin {max} {name}"
 msgid "multi-value type icon"
 msgstr "monta arvoa sisältävän tyypin kuvake"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -40056,6 +40481,9 @@ msgstr ""
 msgid "pixels"
 msgstr "pikseliä"
 
+msgid "planner cost units"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -40107,6 +40535,9 @@ msgstr "kysely"
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -40227,6 +40658,9 @@ msgstr "sekuntia"
 #, fuzzy
 msgid "semantic layer"
 msgstr "semanttinen kerros"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy

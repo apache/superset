@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -384,6 +384,14 @@ msgid "%s (Unavailable)"
 msgstr ""
 
 #, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
+#, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (%s에서 복사)"
 
@@ -489,6 +497,15 @@ msgid_plural "%s charts updated"
 msgstr[0] "차트 %s개 업데이트됨"
 
 #, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+
+#, python-format
 msgid "%s column"
 msgid_plural "%s columns"
 msgstr[0] "열 %s개"
@@ -581,15 +598,6 @@ msgstr[0] "메트릭 %s개"
 msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "%s분 전"
-
-#, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] "선택한 항목 중 %s개는 시맨틱 뷰이며 보관할 수 없습니다. 영구적으로 삭제되며 복구할 수 없습니다."
 
 #, python-format
 msgid "%s operator(s)"
@@ -825,6 +833,12 @@ msgstr "... 외 %s개"
 msgid "0 Selected"
 msgstr "0개 선택됨"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1일 간격 (달력 기준)"
 
@@ -924,6 +938,9 @@ msgstr "1M"
 
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2년"
@@ -1181,6 +1198,9 @@ msgstr ""
 "기본값을 변경해야 하는 경우 열 이름과 데이터 유형을 포함하는 딕셔너리입니다. 예: {\"user_id\":\"int\"}. "
 "지원되는 데이터 유형은 Python의 Pandas 라이브러리를 확인하세요."
 
+msgid "A download reason is required"
+msgstr ""
+
 msgid ""
 "A filter value carrying a UTC offset is not mirrored: a transform is "
 "evaluated in the database's own time frame, so the mirrored predicate "
@@ -1326,6 +1346,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "대시보드의 읽기 쉬운 URL"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "세분성을 고려한 [시간] 구성에 대한 참조"
 
@@ -1349,9 +1372,19 @@ msgid "A saved query with this name already exists"
 msgstr ""
 
 msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
+msgid ""
 "A semantic query filter is invalid. Check its operator and values, then "
 "try again."
 msgstr "시맨틱 쿼리 필터가 잘못되었습니다. 연산자와 값을 확인한 후 다시 시도하세요."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 msgid ""
 "A semantic view's provider query is produced when the chart runs and "
@@ -1512,6 +1545,9 @@ msgstr "접근 권한"
 
 msgid "Access token"
 msgstr "액세스 토큰"
+
+msgid "Accessible"
+msgstr ""
 
 msgid "Account"
 msgstr "계정"
@@ -1917,9 +1953,6 @@ msgstr "영향을 받는 대시보드"
 msgid "Affected Datasets"
 msgstr "영향을 받는 데이터셋"
 
-msgid "Affected semantic views"
-msgstr "영향을 받는 시맨틱 뷰"
-
 msgid "After"
 msgstr "후"
 
@@ -2200,10 +2233,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"상자 수염 그림이라고도 하며, 여러 그룹에 걸쳐 관련 메트릭의 분포를 비교합니다. 가운데 상자는 평균, 중앙값, 안쪽 두 사분위수를"
-" 강조합니다. 각 상자 주위의 수염은 최솟값, 최댓값, 범위, 바깥쪽 두 사분위수를 나타냅니다."
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr "모든 자산(차트, 데이터셋, 데이터베이스)도 함께 덮어쓰기"
@@ -2229,6 +2262,19 @@ msgstr "오류가 발생했습니다"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "이름이 \"%(name)s\"인 알림이 이미 존재합니다"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
+
+msgid "An enabled query cost warning requires this field."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2465,6 +2511,10 @@ msgstr "파일을 생성하는 중 오류가 발생했습니다. 다시 시도�
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "%s 가져오기 중 오류가 발생했습니다: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 msgid ""
 "An error occurred while loading SQL Lab. This may be caused by a "
@@ -2752,6 +2802,9 @@ msgstr "필터 적용"
 msgid "Apply another dashboard filter"
 msgstr "다른 대시보드 필터 적용"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr "메트릭에 조건부 색상 서식 적용"
 
@@ -2778,6 +2831,9 @@ msgstr "메트릭 배치 위치"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "4월"
 
@@ -2801,6 +2857,18 @@ msgstr "선택한 차트를 보관할까요?"
 msgid "Archive selected dashboards?"
 msgstr "선택한 대시보드를 보관할까요?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 msgid "Archived"
 msgstr "보관됨"
 
@@ -2809,8 +2877,9 @@ msgid "Archived %s item(s)"
 msgstr "%s개 항목 보관됨"
 
 #, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "%s개 항목 보관됨, 시맨틱 뷰 %s개 영구 삭제됨"
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
 
 msgid "Archived by"
 msgstr "보관한 사람"
@@ -2827,6 +2896,12 @@ msgstr "보관된 항목은 복구한 후에 열 수 있습니다."
 #, python-format
 msgid "Archived: %s"
 msgstr "보관됨: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 msgid ""
 "Archiving or deleting this chart will be blocked while the following "
@@ -2963,6 +3038,10 @@ msgstr "연결된 알림 및 리포트"
 
 msgid "Asynchronous query execution"
 msgstr "비동기 쿼리 실행"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3184,6 +3263,12 @@ msgstr "기간 비교가 있는 큰 숫자"
 msgid "Big Number with Trendline"
 msgstr "추세선이 있는 큰 숫자"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -3290,8 +3375,17 @@ msgstr ""
 "                동적으로 정합니다. 이 기능은 축 범위를 넓히기만 하며\n"
 "                데이터 범위를 좁히지는 않습니다."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "상자 그림"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -3367,6 +3461,9 @@ msgstr "키 기준: 행 이름을 정렬 키로 사용"
 msgid "By value: use metric values as sorting key"
 msgstr "값 기준: 메트릭 값을 정렬 키로 사용"
 
+msgid "Bytes"
+msgstr ""
+
 msgid "CC recipients"
 msgstr "참조(CC) 수신자"
 
@@ -3411,11 +3508,20 @@ msgstr "CSS 템플릿"
 msgid "CSS template not found."
 msgstr "CSS 템플릿을 찾을 수 없습니다."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS 템플릿"
 
 msgid "CSS templates could not be deleted."
 msgstr "CSS 템플릿을 삭제할 수 없습니다."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "CSV 내보내기"
@@ -3542,6 +3648,9 @@ msgstr "캔들스틱은 시가와 종가 사이에 채워진 몸통을 그립니
 
 msgid "Cannot access the query"
 msgstr "쿼리에 접근할 수 없습니다"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -4083,6 +4192,9 @@ msgstr "지도에 표시할 차트를 선택하세요"
 
 msgid "Choose a chart or dashboard not both"
 msgstr "차트와 대시보드 중 하나만 선택하세요"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 msgid "Choose a database..."
 msgstr "데이터베이스 선택..."
@@ -5073,6 +5185,11 @@ msgid ""
 msgstr "선택한 %s에 의존하는 차트와 대시보드를 확인할 수 없습니다. 삭제하면 차트와 대시보드가 손상될 수 있습니다."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -5350,6 +5467,9 @@ msgstr "올해"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "현재 표시 중: %s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "사용자 지정"
@@ -5814,6 +5934,13 @@ msgstr "데이터베이스"
 
 msgid "Dataset"
 msgstr "데이터셋"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, python-format
 msgid "Dataset %(table)s already exists"
@@ -6401,14 +6528,6 @@ msgid ""
 "will remain, but they may no longer work."
 msgstr "이 데이터셋을 삭제하면 복구할 수 없습니다. 영향을 받는 차트와 대시보드는 그대로 남지만 더 이상 작동하지 않을 수 있습니다."
 
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"이 시맨틱 레이어를 삭제하면 포함된 모든 시맨틱 뷰도 영구 삭제됩니다. 이 작업은 되돌릴 수 없습니다. 영향을 받는 뷰 목록을 "
-"불러오지 못했습니다."
-
 #, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -6438,6 +6557,9 @@ msgstr "전송 방법"
 
 msgid "Density"
 msgstr "밀도"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 msgid "Dependencies"
 msgstr "종속성"
@@ -6587,6 +6709,9 @@ msgstr "상세 정보로 드릴 비활성화"
 msgid "Disable embedding?"
 msgstr "임베드를 비활성화할까요?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "사용 안 함"
 
@@ -6713,6 +6838,9 @@ msgstr "분포 기준"
 msgid "Distribution"
 msgstr "분포"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "구분선"
 
@@ -6756,6 +6884,9 @@ msgstr "이미지로 다운로드"
 
 msgid "Download is on the way"
 msgstr "다운로드가 진행 중입니다"
+
+msgid "Download reason"
+msgstr ""
 
 msgid "Download to CSV"
 msgstr "CSV로 다운로드"
@@ -6822,6 +6953,11 @@ msgstr "Y축 보조 눈금에 분할선을 그립니다"
 
 msgid "Draw split lines for the main value axis ticks."
 msgstr "값 축의 주요 눈금에 분할선을 그립니다."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "드릴 기준"
@@ -7311,8 +7447,16 @@ msgstr "Matrixify 활성화"
 msgid "Enable node dragging"
 msgstr "노드 드래그 활성화"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "쿼리 비용 추정 활성화"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "스키마에서 행 확장 활성화"
@@ -7397,11 +7541,25 @@ msgstr "새 비밀번호를 입력하세요"
 msgid "Enter a part of the object name"
 msgstr "객체 이름의 일부를 입력하세요"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 msgid "Enter a value transform before validating against data."
 msgstr "데이터와 대조하여 검증하기 전에 값 변환을 입력하세요."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "알림 이름을 입력하세요"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "초 단위로 입력하세요"
@@ -7471,6 +7629,9 @@ msgstr "테마 이름을 입력하세요"
 
 msgid "Enter values"
 msgstr "값 입력"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter your current password"
 msgstr "현재 비밀번호를 입력하세요"
@@ -7638,6 +7799,20 @@ msgstr "선택한 쿼리 비용 추정"
 
 msgid "Estimate the cost before running a query"
 msgstr "쿼리 실행 전 비용 추정"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "이벤트"
@@ -7830,6 +8005,13 @@ msgstr "PDF로 내보내기"
 
 msgid "Export cancelled"
 msgstr "내보내기 취소됨"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "대시보드를 내보낼까요?"
@@ -8477,6 +8659,9 @@ msgstr "인증 정보를 편집하려면 추가 정보 JSON을 수정하세요"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -9193,6 +9378,9 @@ msgstr "가져오기"
 msgid "Import %s"
 msgstr "%s 가져오기"
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr "가져오기 오류"
 
@@ -9231,6 +9419,11 @@ msgstr "테마 가져오기"
 
 msgid "Imported"
 msgstr "가져옴"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
 
 msgid "In"
 msgstr "목록에 있음"
@@ -9544,6 +9737,10 @@ msgstr "경도/위도가 올바르지 않습니다"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "잘못된 메트릭 객체: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 msgid ""
 "Invalid number format: must be a d3-format specifier or a supported named"
@@ -10462,9 +10659,6 @@ msgid ""
 "limitations. Create new elements for better dashboard insights."
 msgstr "필터와 사용자 지정을 관리하여 범위, 설명, 제한 사항을 설정하세요. 새 요소를 만들어 대시보드에서 더 나은 인사이트를 얻으세요."
 
-msgid "Manage your databases"
-msgstr "데이터베이스 관리는"
-
 msgid "Mandatory"
 msgstr "필수"
 
@@ -11113,6 +11307,13 @@ msgstr "승수"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 msgid ""
 "Must be a chart editor to overwrite this chart. Save as a new chart "
 "instead."
@@ -11393,12 +11594,6 @@ msgstr "데이터를 찾을 수 없습니다"
 msgid "No data in file"
 msgstr "파일에 데이터가 없습니다"
 
-msgid "No databases available"
-msgstr "사용 가능한 데이터베이스가 없습니다"
-
-msgid "No databases match your search"
-msgstr "검색어와 일치하는 데이터베이스가 없습니다"
-
 msgid "No description available."
 msgstr "설명이 없습니다."
 
@@ -11537,6 +11732,10 @@ msgid ""
 "No semantic layers are available to you. Ask your administrator to set up"
 " a semantic layer or grant you access to one."
 msgstr "사용 가능한 시맨틱 레이어가 없습니다. 관리자에게 시맨틱 레이어를 설정하거나 접근 권한을 부여하도록 요청하세요."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -12662,6 +12861,9 @@ msgstr ""
 msgid "Plain"
 msgstr "일반"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -13079,6 +13281,12 @@ msgstr "쿼리 이름"
 
 msgid "Query preview"
 msgstr "쿼리 미리보기"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "쿼리가 중지되었습니다"
@@ -14077,6 +14285,9 @@ msgstr "알림 쿼리 실행 사용자"
 msgid "Run alert query as type"
 msgstr "알림 쿼리 실행 사용자 유형"
 
+msgid "Run anyway"
+msgstr ""
+
 msgid "Run as"
 msgstr "실행 사용자"
 
@@ -14394,6 +14605,11 @@ msgstr ""
 "표시 제목은 자동으로 복구할 수 없습니다. API 요청의 경우 현재 멤버 ID를 선택하고 데이터 소스 메타데이터 또는 MCP "
 "list_metrics의 semantic_selection_version을 제공하세요."
 
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
+
 msgid "Saving your changes…"
 msgstr ""
 
@@ -14544,14 +14760,23 @@ msgstr "열 검색..."
 msgid "Search editors"
 msgstr "편집자 검색"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "필터에서 검색"
 
 msgid "Search metrics by key or label"
 msgstr "키 또는 레이블로 메트릭 검색"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "태그 검색"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "열람자 검색"
@@ -14561,6 +14786,18 @@ msgstr "검색..."
 
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "모든 텍스트 필드(이름, 설명, 데이터베이스 및 스키마)를 검색합니다"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 msgid "Second"
 msgstr "초"
@@ -14665,6 +14902,9 @@ msgstr "열 선택"
 
 msgid "Select a dashboard"
 msgstr "대시보드 선택"
+
+msgid "Select a data connection"
+msgstr ""
 
 msgid "Select a database"
 msgstr "데이터베이스 선택"
@@ -14833,6 +15073,9 @@ msgstr "편집자 선택"
 
 msgid "Select file"
 msgstr "파일 선택"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "선택 필터"
@@ -15103,11 +15346,17 @@ msgid_plural ""
 "deleted."
 msgstr[0] "시맨틱 소스가 %(count)s개의 종속 자산에서 사용 중이므로 삭제할 수 없습니다."
 
+msgid "Semantic view"
+msgstr ""
+
 msgid "Semantic view could not be created."
 msgstr "시맨틱 뷰를 생성할 수 없습니다."
 
 msgid "Semantic view could not be deleted."
 msgstr "시맨틱 뷰를 삭제할 수 없습니다."
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 msgid "Semantic view could not be updated."
 msgstr "시맨틱 뷰를 업데이트할 수 없습니다."
@@ -15131,6 +15380,9 @@ msgstr "시맨틱 뷰"
 
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr "시맨틱 뷰는 게스트 행 수준 보안 규칙을 적용할 수 없습니다."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 msgid "Send Failed Reports"
 msgstr "실패한 리포트 보내기"
@@ -15484,6 +15736,9 @@ msgstr "데이터의 계층적 관계를 표시하며, 값은 면적으로 표�
 msgid "Show info tooltip"
 msgstr "정보 툴팁 표시"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "레이블 표시"
 
@@ -15684,6 +15939,9 @@ msgstr "건너뛸 행 수는 필수입니다"
 
 msgid "Skip spaces after delimiter"
 msgstr "구분자 뒤의 공백 건너뛰기"
+
+msgid "Skip to main content"
+msgstr ""
 
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
@@ -16721,6 +16979,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "길이 필터에는 숫자 값이 필요합니다."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr "SQL 쿼리 뮤테이터가 이 쿼리에서 실행 가능한 문을 모두 제거했습니다."
 
@@ -17135,6 +17409,14 @@ msgid ""
 "call."
 msgstr "engine_params 객체는 sqlalchemy.create_engine 호출로 언패킹됩니다."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr "모든 크기를 계산하는 데 사용할 지수입니다. \"EXP\"에만 해당"
 
@@ -17400,6 +17682,22 @@ msgid ""
 "limit dropdown."
 msgstr "쿼리와 행 제한 드롭다운 설정에 따라 표시되는 행이 %(rows)d개로 제한됩니다."
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr "캐시가 만료되기까지의 시간(초)"
 
@@ -17573,6 +17871,26 @@ msgstr ""
 "차트 ID %(chart_id)s의 쿼리 컨텍스트(주석 레이어 '%(layer_name)s'에서 참조)를 찾을 수 없습니다. 차트가"
 " 올바르게 구성되어 있고 유효한 쿼리 컨텍스트가 있는지 확인하세요."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "쿼리를 불러올 수 없습니다"
 
@@ -17589,6 +17907,9 @@ msgstr "쿼리에 구문 오류가 있습니다."
 
 msgid "The query returned no data"
 msgstr "쿼리가 데이터를 반환하지 않았습니다"
+
+msgid "The query warning response was invalid."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -17618,10 +17939,6 @@ msgid ""
 "The radius of point features, in the units specified below. The final "
 "rendered size is this value multiplied by Point Radius Scale."
 msgstr "포인트 피처의 반지름이며, 단위는 아래에서 지정합니다. 최종 렌더링 크기는 이 값에 포인트 반지름 배율을 곱한 값입니다."
-
-#, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "나머지 %s은(는) 최근 보관한 항목으로 이동합니다."
 
 msgid "The report has been created"
 msgstr "리포트를 만들었습니다"
@@ -17679,6 +17996,14 @@ msgstr "차트에 설정된 행 제한에 도달했습니다. 차트에 일부 �
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr "샘플 행 제한에 도달했습니다. 이 %s에는 더 많은 행이 있을 수 있습니다."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -18074,6 +18399,9 @@ msgstr ""
 msgid "The visible title of the layer"
 msgstr "화면에 표시할 레이어 제목"
 
+msgid "The warning audience setting must be a boolean."
+msgstr ""
+
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X축에서 눈금이 배치되는 방식"
 
@@ -18368,6 +18696,12 @@ msgstr "선택한 대시보드를 내보내는 중 문제가 발생했습니다"
 
 msgid "There was an issue exporting the selected queries"
 msgstr "선택한 쿼리를 내보내는 중 문제가 발생했습니다"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "선택한 테마를 내보내는 중 문제가 발생했습니다"
@@ -18842,6 +19176,9 @@ msgstr ""
 "이 엔진은 %(column)s에서 %(operator)s 값을 필터가 가진 것보다 적게 비교하므로, 파티션 열의 조건자가 대신할 수"
 " 있는 대응 항목이 없습니다. 이 연산자를 대응시키려면 엔진이 전체를 비교하는 열을 매핑하세요."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 #, python-format
 msgid "This export was requested on %(when)s UTC."
 msgstr "이 내보내기는 %(when)s UTC에 요청되었습니다."
@@ -18954,6 +19291,11 @@ msgid ""
 "safety of external destinations."
 msgstr "이 링크를 클릭하면 외부 웹사이트로 이동합니다. 외부 사이트의 안전은 보장할 수 없습니다."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "이 마크다운 구성 요소에 오류가 있습니다."
 
@@ -19027,6 +19369,11 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -19072,10 +19419,64 @@ msgstr "이 섹션에는 쿼리 결과의 고급 분석 후처리를 허용하�
 msgid "This section contains validation errors"
 msgstr "이 섹션에 유효성 검사 오류가 있습니다"
 
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
-msgstr "이 시맨틱 레이어에는 종속된 시맨틱 뷰가 없습니다. 이 작업은 되돌릴 수 없습니다."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 msgid ""
 "This semantic provider cannot apply the requested offset. Turn off "
@@ -19175,15 +19576,6 @@ msgstr ""
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "구독자 %s명 모두의 작업이 중단됩니다."
 
-#, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] "시맨틱 뷰 %s개도 함께 영구 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
-
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
 "to main columns for increase and decrease. Basic conditional formatting "
@@ -19211,6 +19603,9 @@ msgstr "유의성 결정을 위한 임계 알파 수준"
 
 msgid "Threshold for Other"
 msgstr "기타 항목 임계값"
+
+msgid "Threshold size unit"
+msgstr ""
 
 msgid "Threshold: "
 msgstr "임계값: "
@@ -20101,6 +20496,10 @@ msgid "Unverified"
 msgstr "검증 전"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -20576,6 +20975,12 @@ msgstr "뷰포트"
 msgid "Views must be a list of objects"
 msgstr "뷰는 객체 목록이어야 합니다"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 msgid "Virtual"
 msgstr "가상"
 
@@ -20721,6 +21126,21 @@ msgstr "웨어하우스"
 msgid "Warning"
 msgstr "경고"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "경고!"
 
@@ -20733,6 +21153,9 @@ msgid ""
 "Warning: ILIKE queries may be slow on large datasets as they cannot use "
 "indexes effectively."
 msgstr "경고: ILIKE 쿼리는 인덱스를 효과적으로 사용할 수 없어 대용량 데이터셋에서 느릴 수 있습니다."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "쿼리를 확인할 수 없었습니다"
@@ -20916,6 +21339,12 @@ msgid ""
 "When unchecked, colors from the selected color scheme will be used for "
 "time shifted series"
 msgstr "선택을 해제하면 시간 이동 계열에 선택한 색상 구성표의 색상을 사용합니다"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 msgid ""
 "When unchecked, the \"Explore in Superset\" link is omitted from the "
@@ -21121,6 +21550,9 @@ msgstr "마우스 오버 시 강조 표시할 관련 항목"
 
 msgid "Whisker/outlier options"
 msgstr "수염/이상값 옵션"
+
+msgid "Why are you downloading this data?"
+msgstr ""
 
 msgid "Why do I need to create a database?"
 msgstr "데이터베이스를 왜 만들어야 하나요?"
@@ -21563,6 +21995,9 @@ msgstr "데이터를 내보낼 권한이 없습니다"
 
 msgid "You don't have permission to export images"
 msgstr "이미지를 내보낼 권한이 없습니다"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "값을 수정할 권한이 없습니다."
@@ -22019,6 +22454,9 @@ msgstr "버튼(cmd + z)으로 되돌릴 수 있습니다. 변경 사항을 저�
 msgid "by using"
 msgstr "이때"
 
+msgid "bytes"
+msgstr ""
+
 #, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
@@ -22026,6 +22464,10 @@ msgstr[0] "에 데이터셋 %s개가 아직 연결되어 있어 삭제할 수 �
 
 msgid "cannot be empty"
 msgstr "비울 수 없습니다"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
 
 msgid "canvases"
 msgstr ""
@@ -22198,6 +22640,14 @@ msgstr "deckGL"
 
 msgid "default"
 msgstr "기본값"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "하위 노드"
@@ -22526,6 +22976,10 @@ msgstr "{max} {name} 초과"
 msgid "multi-value type icon"
 msgstr "다중 값 유형 아이콘"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "값이 있어야 합니다"
 
@@ -22637,6 +23091,9 @@ msgstr ""
 msgid "pixels"
 msgstr "픽셀"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "지난달 (달력 기준)"
 
@@ -22663,6 +23120,9 @@ msgstr "쿼리"
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 msgid "query_context must be a JSON object"
@@ -22730,6 +23190,9 @@ msgstr "초"
 
 msgid "semantic layer"
 msgstr "시맨틱 레이어"
+
+msgid "semantic view"
+msgstr ""
 
 msgid "send_failed_reports requires retry_on_failure to be enabled"
 msgstr "send_failed_reports를 사용하려면 retry_on_failure가 활성화되어 있어야 합니다"

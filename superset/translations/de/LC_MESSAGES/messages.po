@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: 2023-04-07 19:45+0200\n"
 "Last-Translator: Holger Bruch <holger.bruch@wattbewerb.de>\n"
 "Language: de\n"
@@ -414,6 +414,14 @@ msgid "%s (Unavailable)"
 msgstr ""
 
 #, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
+#, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (Kopie von %s)"
 
@@ -522,6 +530,16 @@ msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "%s Diagramm aktualisiert"
 msgstr[1] "%s Diagramme aktualisiert"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s column"
@@ -635,22 +653,6 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "vor %s Minute"
 msgstr[1] "vor %s Minuten"
-
-#, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"%s der ausgewählten Elemente ist eine semantische Ansicht, die nicht "
-"archiviert werden kann: Sie wird dauerhaft gelöscht und kann nicht "
-"wiederhergestellt werden."
-msgstr[1] ""
-"%s der ausgewählten Elemente sind semantische Ansichten, die nicht "
-"archiviert werden können: Sie werden dauerhaft gelöscht und können nicht "
-"wiederhergestellt werden."
 
 #, python-format
 msgid "%s operator(s)"
@@ -898,6 +900,12 @@ msgstr "... und %s andere"
 msgid "0 Selected"
 msgstr "0 ausgewählt"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "jeden Kalendertag"
 
@@ -997,6 +1005,9 @@ msgstr "monatlich (1M)"
 
 msgid "1T"
 msgstr "minütlich (1T)"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2 Jahre"
@@ -1287,6 +1298,9 @@ msgstr ""
 "Standardwerte ändern müssen. Beispiel: {\"user_id\": \"int\"}. Überprüfen"
 " Sie die Pandas-Bibliothek von Python auf unterstützte Datentypen."
 
+msgid "A download reason is required"
+msgstr ""
+
 msgid ""
 "A filter value carrying a UTC offset is not mirrored: a transform is "
 "evaluated in the database's own time frame, so the mirrored predicate "
@@ -1472,6 +1486,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Eine sprechende URL für Ihr Dashboard"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr ""
 "Ein Verweis auf die [Time]-Konfiguration unter Berücksichtigung der "
@@ -1497,11 +1514,21 @@ msgid "A saved query with this name already exists"
 msgstr ""
 
 msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
+msgid ""
 "A semantic query filter is invalid. Check its operator and values, then "
 "try again."
 msgstr ""
 "Ein semantischer Abfragefilter ist ungültig. Prüfen Sie Operator und "
 "Werte und versuchen Sie es erneut."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 msgid ""
 "A semantic view's provider query is produced when the chart runs and "
@@ -1683,6 +1710,9 @@ msgstr "Zugriff"
 
 msgid "Access token"
 msgstr "Zugangs-Token"
+
+msgid "Accessible"
+msgstr ""
 
 msgid "Account"
 msgstr "Konto"
@@ -2118,9 +2148,6 @@ msgstr "Betroffene Dashboards"
 msgid "Affected Datasets"
 msgstr "Betroffene Datensätze"
 
-msgid "Affected semantic views"
-msgstr "Betroffene semantische Ansichten"
-
 msgid "After"
 msgstr "Nach"
 
@@ -2426,13 +2453,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Diese Visualisierung, die auch als Box-Whisker-Plot bezeichnet wird, "
-"vergleicht die Verteilungen einer Metrik über mehrere Gruppen hinweg. Der"
-" Kasten in der Mitte stellt den Mittelwert, den Median und die inneren 2 "
-"Quartile dar. Die sogenannten „Whisker“ um jede Box visualisieren die "
-"Min-, Max-, Range- und äußeren 2 Quartile."
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr "Auch alle Assets (Diagramme, Datensätze und Datenbanken) überschreiben"
@@ -2462,6 +2486,19 @@ msgstr "Ein Fehler ist aufgetreten"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "Es existiert bereits ein Alarm mit dem Namen \"%(name)s\""
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
+
+msgid "An enabled query cost warning requires this field."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2718,6 +2755,10 @@ msgstr ""
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "Beim Importieren von %s ist ein Fehler aufgetreten: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 msgid ""
 "An error occurred while loading SQL Lab. This may be caused by a "
@@ -3035,6 +3076,9 @@ msgstr "Filter anwenden"
 msgid "Apply another dashboard filter"
 msgstr "Weiteren Dashboard-Filter anwenden"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr "Bedingte Farbformatierung auf Metrik anwenden"
 
@@ -3064,6 +3108,9 @@ msgstr "Metriken anwenden auf"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "April"
 
@@ -3087,6 +3134,19 @@ msgstr "Ausgewählte Diagramme archivieren?"
 msgid "Archive selected dashboards?"
 msgstr "Ausgewählte Dashboards archivieren?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 msgid "Archived"
 msgstr "Archiviert"
 
@@ -3095,8 +3155,10 @@ msgid "Archived %s item(s)"
 msgstr "%s Element(e) archiviert"
 
 #, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "%s Element(e) archiviert; %s semantische Ansicht(en) endgültig gelöscht"
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Archived by"
 msgstr "Archiviert von"
@@ -3115,6 +3177,12 @@ msgstr ""
 #, python-format
 msgid "Archived: %s"
 msgstr "Archiviert: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 msgid ""
 "Archiving or deleting this chart will be blocked while the following "
@@ -3269,6 +3337,10 @@ msgstr "Zugehörige Alarme und Berichte"
 
 msgid "Asynchronous query execution"
 msgstr "Asynchrone Abfrageausführung"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3500,6 +3572,12 @@ msgstr "Grosse Zahl mit Zeitspannenvergleich"
 msgid "Big Number with Trendline"
 msgstr "Große Zahl mit Trendlinie"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -3621,8 +3699,17 @@ msgstr ""
 "                den Achsenbereich erweitert. Sie schränkt den Umfang der "
 "Daten nicht ein."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "Boxplot"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -3703,6 +3790,9 @@ msgstr "Nach Schlüssel: Zeilennamen als Sortierschlüssel verwenden"
 msgid "By value: use metric values as sorting key"
 msgstr "Nach Wert: Metrikwerte als Sortierschlüssel verwenden"
 
+msgid "Bytes"
+msgstr ""
+
 msgid "CC recipients"
 msgstr "CC-Empfänger"
 
@@ -3749,11 +3839,20 @@ msgstr "CSS Vorlage"
 msgid "CSS template not found."
 msgstr "CSS-Vorlage nicht gefunden."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS Vorlagen"
 
 msgid "CSS templates could not be deleted."
 msgstr "CSS-Vorlagen konnten nicht gelöscht werden."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "CSV Export"
@@ -3890,6 +3989,9 @@ msgstr ""
 
 msgid "Cannot access the query"
 msgstr "Zugriff auf die Abfrage nicht möglich"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -4463,6 +4565,9 @@ msgstr "Wählen Sie ein Diagramm für die Anzeige auf der Karte aus"
 
 msgid "Choose a chart or dashboard not both"
 msgstr "Diagramm oder Dashboard auswählen, nicht beides"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 msgid "Choose a database..."
 msgstr "Wählen Sie eine Datenbank..."
@@ -5547,6 +5652,11 @@ msgstr ""
 "beschädigen."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -5849,6 +5959,9 @@ msgstr "Aktuelles Jahr"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "Derzeit dargestellt: %s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "Angepasst"
@@ -6348,6 +6461,13 @@ msgstr "Datenbanken"
 
 msgid "Dataset"
 msgstr "Datensatz"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, python-format
 msgid "Dataset %(table)s already exists"
@@ -7012,16 +7132,6 @@ msgstr ""
 "und Dashboards bleiben bestehen, funktionieren aber möglicherweise nicht "
 "mehr."
 
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Das Löschen dieser semantischen Schicht löscht auch alle darin "
-"enthaltenen semantischen Ansichten dauerhaft. Dies kann nicht rückgängig "
-"gemacht werden. Die betroffenen Ansichten konnten nicht aufgelistet "
-"werden."
-
 #, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7054,6 +7164,9 @@ msgstr "Übermittlungsmethode"
 
 msgid "Density"
 msgstr "Dichte"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 msgid "Dependencies"
 msgstr "Abhängigkeiten"
@@ -7212,6 +7325,9 @@ msgstr "Drilldown deaktivieren"
 msgid "Disable embedding?"
 msgstr "Einbettung deaktivieren?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "Deaktiviert"
 
@@ -7357,6 +7473,9 @@ msgstr "Verteilen über"
 msgid "Distribution"
 msgstr "Verteilung"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "Trenner"
 
@@ -7402,6 +7521,9 @@ msgstr "Als Bild herunterladen"
 
 msgid "Download is on the way"
 msgstr "Der Download läuft"
+
+msgid "Download reason"
+msgstr ""
 
 msgid "Download to CSV"
 msgstr "Als CSV herunterladen"
@@ -7473,6 +7595,11 @@ msgstr "Geteilten Linien für kleinere Ticks der y-Achse zeichnen"
 
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Trennlinien für die Teilstriche der Hauptwertachse zeichnen."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "Ins-Detail-Zoomen"
@@ -7999,8 +8126,16 @@ msgstr "Matrixify aktivieren"
 msgid "Enable node dragging"
 msgstr "Aktivieren des Ziehens von Knoten"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "Abfragekostenschätzung aktivieren"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "Zeilenerweiterung in Schemas aktivieren"
@@ -8093,6 +8228,9 @@ msgstr "Neues Passwort eingeben"
 msgid "Enter a part of the object name"
 msgstr "Geben Sie einen Teil des Objektnamens ein"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -8100,8 +8238,19 @@ msgstr ""
 "Geben Sie eine Wertetransformation ein, bevor Sie anhand der Daten "
 "validieren."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "Name des Alarms eingeben"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Dauer in Sekunden eingeben"
@@ -8177,6 +8326,9 @@ msgstr "Designnamen eingeben"
 
 msgid "Enter values"
 msgstr "Werte eingeben"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter your current password"
 msgstr "Aktuelles Passwort eingeben"
@@ -8350,6 +8502,20 @@ msgstr "Schätze Kosten für ausgewählte Abfragen"
 
 msgid "Estimate the cost before running a query"
 msgstr "Schätzen der Kosten vor dem Ausführen einer Abfrage"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "Ereignis"
@@ -8556,6 +8722,13 @@ msgstr "Als PDF exportieren"
 
 msgid "Export cancelled"
 msgstr "Export abgebrochen"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "Dashboards exportieren?"
@@ -9266,6 +9439,9 @@ msgstr "Korrigieren Sie das Extra-JSON, um die Zertifizierung zu bearbeiten"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -10028,6 +10204,9 @@ msgstr "Importieren"
 msgid "Import %s"
 msgstr "Importiere %s"
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr "Import-Fehler"
 
@@ -10068,6 +10247,12 @@ msgstr "Designs importieren"
 
 msgid "Imported"
 msgstr "Importiert"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "In"
 msgstr "In"
@@ -10392,6 +10577,10 @@ msgstr "Ungültiger Längen-/Breitengrad"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "Ungültiges Metrik-Objekt: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 msgid ""
 "Invalid number format: must be a d3-format specifier or a supported named"
@@ -11359,9 +11548,6 @@ msgstr ""
 "Einschränkungen festzulegen. Erstellen Sie neue Elemente für bessere "
 "Einblicke im Dashboard."
 
-msgid "Manage your databases"
-msgstr "Verwalten Sie Ihre Datenbanken"
-
 msgid "Mandatory"
 msgstr "Notwendig"
 
@@ -12047,6 +12233,13 @@ msgstr "Multiplikator"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 msgid ""
 "Must be a chart editor to overwrite this chart. Save as a new chart "
 "instead."
@@ -12343,12 +12536,6 @@ msgstr "Keine Daten gefunden"
 msgid "No data in file"
 msgstr "Keine Daten in Datei"
 
-msgid "No databases available"
-msgstr "Es sind keine Datenbanken verfügbar"
-
-msgid "No databases match your search"
-msgstr "Keine Datenbanken stimmen mit Ihrer Suche überein"
-
 msgid "No description available."
 msgstr "Keine Beschreibung verfügbar."
 
@@ -12506,6 +12693,10 @@ msgstr ""
 "Für Sie sind keine semantischen Ebenen verfügbar. Bitten Sie Ihren "
 "Administrator, eine semantische Ebene einzurichten oder Ihnen Zugriff auf"
 " eine zu gewähren."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -13746,6 +13937,9 @@ msgstr ""
 msgid "Plain"
 msgstr "Unformatiert"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -14196,6 +14390,12 @@ msgstr "Abfragename"
 
 msgid "Query preview"
 msgstr "Abfragen-Voransicht"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "Abfrage wurde angehalten"
@@ -15266,6 +15466,9 @@ msgstr "Alarmabfrage ausführen als"
 msgid "Run alert query as type"
 msgstr "Alarmabfrage ausführen als Typ"
 
+msgid "Run anyway"
+msgstr ""
+
 msgid "Run as"
 msgstr "Ausführen als"
 
@@ -15611,6 +15814,11 @@ msgstr ""
 "semantic_selection_version aus den Datenquellen-Metadaten oder MCP "
 "list_metrics an."
 
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
+
 msgid "Saving your changes…"
 msgstr ""
 
@@ -15768,14 +15976,23 @@ msgstr "Spalten durchsuchen..."
 msgid "Search editors"
 msgstr "Bearbeiter*innen suchen"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "Suche in Filtern"
 
 msgid "Search metrics by key or label"
 msgstr "Metriken nach Schlüssel oder Bezeichnung durchsuchen"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "Schlagwörter durchsuchen"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "Betrachter*innen suchen"
@@ -15786,6 +16003,18 @@ msgstr "Suche..."
 # pt, pt_BR, sl, zh]
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "Durchsucht alle Textfelder: Name, Beschreibung, Datenbank und Schema"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 msgid "Second"
 msgstr "Sekunde"
@@ -15891,6 +16120,9 @@ msgstr "Spalte auswählen"
 
 msgid "Select a dashboard"
 msgstr "Dashboard auswählen"
+
+msgid "Select a data connection"
+msgstr ""
 
 msgid "Select a database"
 msgstr "Datenbank auswählen"
@@ -16076,6 +16308,9 @@ msgstr "Bearbeiter*innen auswählen"
 
 msgid "Select file"
 msgstr "Datei auswählen"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "Filter auswählen"
@@ -16394,11 +16629,17 @@ msgstr[1] ""
 "Die semantische Quelle wird von %(count)s abhängigen Objekten verwendet "
 "und kann nicht gelöscht werden."
 
+msgid "Semantic view"
+msgstr ""
+
 msgid "Semantic view could not be created."
 msgstr "Semantische Schicht konnte nicht erstellt werden."
 
 msgid "Semantic view could not be deleted."
 msgstr "Semantische Sicht konnte nicht gelöscht werden."
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 msgid "Semantic view could not be updated."
 msgstr "Semantische Sicht konnte nicht aktualisiert werden."
@@ -16427,6 +16668,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 "Semantische Ansichten können keine Gast-Regeln für Sicherheit auf "
 "Zeilenebene durchsetzen."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 msgid "Send Failed Reports"
 msgstr "Fehlgeschlagene Berichte senden"
@@ -16810,6 +17054,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Info-Tooltip anzeigen"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "Beschriftung anzeigen"
 
@@ -17031,6 +17278,9 @@ msgstr "\"Zeilen überspringen\" ist erforderlich"
 
 msgid "Skip spaces after delimiter"
 msgstr "Leerzeichen nach Trennzeichen überspringen"
+
+msgid "Skip to main content"
+msgstr ""
 
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
@@ -18166,6 +18416,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "Der Längenfilter erfordert einen numerischen Wert."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr ""
 "Der SQL-Query-Mutator hat alle ausführbaren Anweisungen aus dieser "
@@ -18650,6 +18916,14 @@ msgstr ""
 "Das engine_params Objekt wird in den sqlalchemy.create_engine Aufrufs "
 "entpackt."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr "Der Exponent, anhand dessen alle Größen berechnet werden. Nur \"EXP\""
 
@@ -18966,6 +19240,22 @@ msgstr ""
 "Die Anzahl der angezeigten Zeilen ist durch Dropdownliste-Abfrage und "
 "-Limit auf %(rows)d beschränkt."
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr "Die Anzahl der Sekunden vor Ablauf des Caches"
 
@@ -19167,6 +19457,26 @@ msgstr ""
 " sicher, dass das Diagramm korrekt konfiguriert ist und einen gültigen "
 "Abfragekontext hat."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "Die Abfrage konnte nicht geladen werden"
 
@@ -19184,6 +19494,9 @@ msgstr "Die Abfrage weist einen Syntaxfehler auf."
 
 msgid "The query returned no data"
 msgstr "Die Abfrage hat keine Daten zurückgegeben"
+
+msgid "The query warning response was invalid."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -19218,10 +19531,6 @@ msgstr ""
 "Der Radius der Punktfeatures in den unten angegebenen Einheiten. Die "
 "endgültige gerenderte Größe ist dieser Wert multipliziert mit dem "
 "Punktradius-Skalierungsfaktor."
-
-#, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Die verbleibenden %s werden nach „Kürzlich archiviert“ verschoben."
 
 msgid "The report has been created"
 msgstr "Der Bericht wurde erstellt"
@@ -19293,6 +19602,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "Das Limit für Beispielzeilen wurde erreicht. Dieses Objekt (%s) enthält "
 "möglicherweise weitere Zeilen."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -19761,6 +20078,9 @@ msgstr ""
 msgid "The visible title of the layer"
 msgstr "Der sichtbare Titel der Ebene"
 
+msgid "The warning audience setting must be a boolean."
+msgstr ""
+
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Die Art und Weise, wie die Ticks auf der x-Achse angeordnet sind"
 
@@ -20094,6 +20414,12 @@ msgstr "Beim Exportieren der ausgewählten Dashboards ist ein Problem aufgetrete
 # pt, pt_BR, sl, zh]
 msgid "There was an issue exporting the selected queries"
 msgstr "Beim Exportieren der ausgewählten Abfragen ist ein Problem aufgetreten"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "Beim Exportieren der ausgewählten Designs ist ein Problem aufgetreten"
@@ -20675,6 +21001,9 @@ msgstr ""
 "könnte. Ordnen Sie eine Spalte zu, die die Engine vollständig vergleicht,"
 " um diesen Operator abzubilden."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 #, python-format
 msgid "This export was requested on %(when)s UTC."
 msgstr "Dieser Export wurde am %(when)s UTC angefordert."
@@ -20816,6 +21145,11 @@ msgstr ""
 "Über diesen Link gelangen Sie zu einer externen Website. Wir können die "
 "Sicherheit externer Ziele nicht garantieren."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "Diese Markdown-Komponente weist einen Fehler auf."
 
@@ -20903,6 +21237,11 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -20955,12 +21294,69 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "Dieser Abschnitt enthält Validierungsfehler"
 
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"Diese semantische Schicht hat keine abhängigen semantischen Ansichten. "
-"Dies kann nicht rückgängig gemacht werden."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 msgid ""
 "This semantic provider cannot apply the requested offset. Turn off "
@@ -21083,20 +21479,6 @@ msgstr ""
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "Dies wird die Aufgabe für alle %s Abonnenten abbrechen (stoppen)."
 
-#, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"Dadurch wird auch die zugehörige semantische Ansicht (%s) endgültig "
-"gelöscht. Dies kann nicht rückgängig gemacht werden."
-msgstr[1] ""
-"Dadurch werden auch die zugehörigen semantischen Ansichten (%s) endgültig"
-" gelöscht. Dies kann nicht rückgängig gemacht werden."
-
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
 "to main columns for increase and decrease. Basic conditional formatting "
@@ -21128,6 +21510,9 @@ msgstr "Schwellenwert für Alpha-Level zur Bestimmung der Signifikanz"
 
 msgid "Threshold for Other"
 msgstr "Schwellenwert für Sonstiges"
+
+msgid "Threshold size unit"
+msgstr ""
 
 msgid "Threshold: "
 msgstr "Schwellenwert: "
@@ -22117,6 +22502,10 @@ msgid "Unverified"
 msgstr "Nicht verifiziert"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -22653,6 +23042,12 @@ msgstr "Ansichtsfenster"
 msgid "Views must be a list of objects"
 msgstr "Ansichten müssen eine Liste von Objekten sein"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 msgid "Virtual"
 msgstr "Virtuell"
 
@@ -22819,6 +23214,21 @@ msgstr "Warehouse"
 msgid "Warning"
 msgstr "Warnung"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "Warnung!"
 
@@ -22835,6 +23245,9 @@ msgid ""
 msgstr ""
 "Warnung: ILIKE-Abfragen können bei großen Datensätzen langsam sein, da "
 "sie Indizes nicht effektiv nutzen können."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "Ihre Abfrage konnte nicht überprüft werden"
@@ -23058,6 +23471,12 @@ msgid ""
 msgstr ""
 "Sofern nicht aktiviert , werden für zeitversetzte Reihen Farben aus dem "
 "ausgewählten Farbschema verwendet"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 msgid ""
 "When unchecked, the \"Explore in Superset\" link is omitted from the "
@@ -23303,6 +23722,9 @@ msgstr "Welche Verwandten beim Überfahren mit der Maus hervorgehoben werden sol
 
 msgid "Whisker/outlier options"
 msgstr "Whisker/Ausreißer-Optionen"
+
+msgid "Why are you downloading this data?"
+msgstr ""
 
 msgid "Why do I need to create a database?"
 msgstr "Warum muss ich eine Datenbank erstellen?"
@@ -23786,6 +24208,9 @@ msgstr "Sie sind nicht berechtigt, Daten zu exportieren"
 
 msgid "You don't have permission to export images"
 msgstr "Sie sind nicht berechtigt, Bilder zu exportieren"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "Sie sind nicht berechtigt, den Wert zu ändern."
@@ -24311,6 +24736,9 @@ msgstr "Schaltfläche drücken (cmd + z), bevor Sie Ihre Änderungen speichern."
 msgid "by using"
 msgstr "durch die Verwendung von"
 
+msgid "bytes"
+msgstr ""
+
 #, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
@@ -24319,6 +24747,10 @@ msgstr[1] "kann nicht gelöscht werden, da noch %s Datensätze damit verknüpft 
 
 msgid "cannot be empty"
 msgstr "darf nicht leer sein"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
 
 msgid "canvases"
 msgstr ""
@@ -24491,6 +24923,14 @@ msgstr "deckGL"
 
 msgid "default"
 msgstr "Standard"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "Nachkomme"
@@ -24825,6 +25265,10 @@ msgstr "mehr als {max} {name}"
 msgid "multi-value type icon"
 msgstr "Symbol für Mehrfachwerttyp"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "Muss einen Wert haben"
 
@@ -24942,6 +25386,9 @@ msgstr "pivoted_xlsx"
 msgid "pixels"
 msgstr "Pixel"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "vorheriger Kalendermonat"
 
@@ -24969,6 +25416,9 @@ msgstr "Abfrage"
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -25041,6 +25491,9 @@ msgstr "Sekunden"
 # pt, pt_BR, sl, zh]
 msgid "semantic layer"
 msgstr "semantische Schicht"
+
+msgid "semantic view"
+msgstr ""
 
 msgid "send_failed_reports requires retry_on_failure to be enabled"
 msgstr "send_failed_reports erfordert, dass retry_on_failure aktiviert ist"

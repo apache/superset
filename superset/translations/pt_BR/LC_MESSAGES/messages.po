@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: 2023-05-22 08:04-0400\n"
 "Last-Translator: \n"
 "Language: pt_BR\n"
@@ -445,6 +445,14 @@ msgstr ""
 msgid "%s (Unavailable)"
 msgstr ""
 
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
@@ -565,6 +573,16 @@ msgid_plural "%s charts updated"
 msgstr[0] "%s gráfico atualizado"
 msgstr[1] "%s gráficos atualizados"
 
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy, python-format
 msgid "%s column"
 msgid_plural "%s columns"
@@ -682,22 +700,6 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "%s min"
 msgstr[1] "%s mins"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"%s dos itens selecionados é uma visualização semântica, que não pode ser "
-"arquivada: ela será excluída permanentemente e não poderá ser recuperada."
-msgstr[1] ""
-"%s dos itens selecionados são visualizações semânticas, que não podem ser"
-" arquivadas: elas serão excluídas permanentemente e não poderão ser "
-"recuperadas."
 
 #, python-format
 msgid "%s operator(s)"
@@ -959,6 +961,12 @@ msgstr "... e %s outros"
 msgid "0 Selected"
 msgstr "0 selecionado"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1 dia de calendário de frequência"
 
@@ -1062,6 +1070,9 @@ msgstr "1M"
 
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2 anos"
@@ -1378,6 +1389,9 @@ msgstr ""
 "precisar alterar os padrões. Exemplo: {\"user_id\":\"int\"}. Verifique a "
 "biblioteca Pandas do Python para tipos de dados suportados."
 
+msgid "A download reason is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1595,6 +1609,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Uma URL legível para seu painel"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "Uma referência para a configuração [Time] , tomando granularidade em conta"
 
@@ -1619,6 +1636,11 @@ msgstr "Já existe uma regra com este nome."
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1627,6 +1649,11 @@ msgid ""
 msgstr ""
 "Um filtro de consulta semântica é inválido. Verifique o operador e os "
 "valores e tente novamente."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1833,6 +1860,9 @@ msgstr "Acesso"
 
 msgid "Access token"
 msgstr "Token de acesso"
+
+msgid "Accessible"
+msgstr ""
 
 #, fuzzy
 msgid "Account"
@@ -2313,11 +2343,6 @@ msgstr "Painéis afetados"
 msgid "Affected Datasets"
 msgstr "Conjuntos de dados afetados"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "Visões semânticas afetadas"
-
 msgid "After"
 msgstr "Depois de"
 
@@ -2662,13 +2687,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Também conhecida como gráfico de caixa e bigode, esta visualização "
-"compara as distribuições de uma métrica relacionada em vários grupos. A "
-"caixa no meio enfatiza a média, a mediana e os dois quartis internos. Os "
-"bigodes em torno de cada caixa visualizam o mínimo, o máximo, o intervalo"
-" e os dois quartis externos."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2704,6 +2726,19 @@ msgstr "Ocorreu um erro"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "Já existe um alerta chamado \"%(name)s\""
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
+
+msgid "An enabled query cost warning requires this field."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2967,6 +3002,10 @@ msgstr ""
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "Ocorreu um erro durante a importação de %s: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -3319,6 +3358,9 @@ msgstr "Aplicar filtro"
 msgid "Apply another dashboard filter"
 msgstr "Aplicar outro filtro no painel"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 #, fuzzy
 msgid "Apply conditional color formatting to metric"
 msgstr "Aplicar formatação de cores condicional à métrica"
@@ -3352,6 +3394,9 @@ msgstr "Aplicar métricas em"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "Abril"
 
@@ -3383,6 +3428,19 @@ msgstr "Arquivar os gráficos selecionados?"
 msgid "Archive selected dashboards?"
 msgstr "Arquivar os painéis selecionados?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3393,12 +3451,11 @@ msgstr "Arquivado"
 msgid "Archived %s item(s)"
 msgstr "%s item(ns) arquivado(s)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr ""
-"%s item(ns) arquivado(s); %s visão(ões) semântica(s) excluída(s) "
-"permanentemente"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3420,6 +3477,12 @@ msgstr "Itens arquivados devem ser recuperados antes de poderem ser abertos."
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "Arquivado: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3584,6 +3647,10 @@ msgstr "Alertas e relatórios associados"
 
 msgid "Asynchronous query execution"
 msgstr "Execução de consulta assíncrona"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3853,6 +3920,12 @@ msgstr "Número Grande com Comparação de Período de Tempo"
 msgid "Big Number with Trendline"
 msgstr "Número grande com Trendline"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -3989,8 +4062,17 @@ msgstr ""
 "recurso só será expandido\n"
 "                faixa do eixo. Isso não restringirá a extensão dos dados."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "Gráfico de caixa"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -4080,6 +4162,9 @@ msgstr "Por chave: utilizar nomes de linhas como chave de ordenação"
 msgid "By value: use metric values as sorting key"
 msgstr "Por valor: utilizar valores métricos como chave de ordenação"
 
+msgid "Bytes"
+msgstr ""
+
 #, fuzzy
 msgid "CC recipients"
 msgstr "Destinatários do CC"
@@ -4129,12 +4214,21 @@ msgstr "Modelo CSS"
 msgid "CSS template not found."
 msgstr "Modelo CSS não encontrado."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "Modelos CSS"
 
 #, fuzzy
 msgid "CSS templates could not be deleted."
 msgstr "Os modelos CSS não puderam ser excluídos."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 #, fuzzy
 msgid "CSV Export"
@@ -4285,6 +4379,9 @@ msgstr ""
 
 msgid "Cannot access the query"
 msgstr "Não foi possível acessar a consulta"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -4952,6 +5049,9 @@ msgstr "Escolha um gráfico para exibir no mapa"
 
 msgid "Choose a chart or dashboard not both"
 msgstr "Escolha um gráfico ou painel, não ambos"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 msgid "Choose a database..."
 msgstr "Escolha um banco de dados..."
@@ -6205,6 +6305,11 @@ msgstr ""
 "selecionados. Excluí-los pode quebrar gráficos e dashboards."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -6560,6 +6665,9 @@ msgstr "Ano atual"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "Atualmente renderizado: %s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "Personalizado"
@@ -7160,6 +7268,13 @@ msgstr "Banco de dados"
 
 msgid "Dataset"
 msgstr "Conjunto de dados"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, fuzzy, python-format
 msgid "Dataset %(table)s already exists"
@@ -7885,17 +8000,6 @@ msgstr ""
 " afetados permanecerão, mas podem deixar de funcionar."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Excluir esta camada semântica também exclui permanentemente todas as "
-"visualizações semânticas que ela contém. Esta ação não pode ser desfeita."
-" Não foi possível listar as visualizações afetadas."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7929,6 +8033,9 @@ msgstr "Método de entrega"
 
 msgid "Density"
 msgstr "Densidade"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8115,6 +8222,9 @@ msgstr "Desativar detalhamento"
 msgid "Disable embedding?"
 msgstr "Desativar incorporação?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "Desativado"
 
@@ -8281,6 +8391,9 @@ msgstr "Distribuir em"
 msgid "Distribution"
 msgstr "Distribuição"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "Divisor"
 
@@ -8339,6 +8452,9 @@ msgstr "Baixar como imagem"
 #, fuzzy
 msgid "Download is on the way"
 msgstr "O download está a caminho"
+
+msgid "Download reason"
+msgstr ""
 
 msgid "Download to CSV"
 msgstr "Baixar para CSV"
@@ -8423,6 +8539,11 @@ msgstr "Desenhar linhas de divisão para os ticks menores do eixo y"
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Desenhar linhas divisórias para as marcações do eixo de valores principal."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "Detalhar por (Drill by)"
@@ -8994,8 +9115,16 @@ msgstr "Habilitar matrizificar"
 msgid "Enable node dragging"
 msgstr "Ativar arrastar nó"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "Ativar estimativa de custo de consulta"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "Ativar expansão de linha em esquemas"
@@ -9096,14 +9225,28 @@ msgstr "Digite uma nova senha"
 msgid "Enter a part of the object name"
 msgstr "Insira uma parte do nome do objeto"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "Insira uma transformação de valor antes de validar com os dados."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 #, fuzzy
 msgid "Enter alert name"
 msgstr "Insira o nome do alerta"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Insira a duração em segundos"
@@ -9196,6 +9339,9 @@ msgstr "Digite o nome do tema"
 #, fuzzy
 msgid "Enter values"
 msgstr "Inserir valores"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9392,6 +9538,20 @@ msgstr "Estimar custo da consulta selecionada"
 
 msgid "Estimate the cost before running a query"
 msgstr "Estimar o custo antes de executar uma consulta"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "Evento"
@@ -9633,6 +9793,13 @@ msgstr "Exportar como PDF"
 #, fuzzy
 msgid "Export cancelled"
 msgstr "Exportação cancelada"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "Exportar paineis?"
@@ -10485,6 +10652,9 @@ msgstr "Corrija o JSON extra para editar a certificação"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -11378,6 +11548,9 @@ msgstr "Importar"
 msgid "Import %s"
 msgstr "Importar %s"
 
+msgid "Import CSS templates"
+msgstr ""
+
 #, fuzzy
 msgid "Import Error"
 msgstr "Erro de importação"
@@ -11422,6 +11595,12 @@ msgstr "Importar temas"
 #, fuzzy
 msgid "Imported"
 msgstr "Importado"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "In"
 msgstr "Em"
@@ -11820,6 +11999,10 @@ msgstr "Longitude/latitude inválida"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "Objeto de métrica inválido: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12979,9 +13162,6 @@ msgstr ""
 "Gerencie filtros e personalizações para definir escopo, descrições e "
 "limitações. Crie novos elementos para obter melhores insights do painel."
 
-msgid "Manage your databases"
-msgstr "Gerenciar seus bancos de dados"
-
 msgid "Mandatory"
 msgstr "Obrigatório"
 
@@ -13772,6 +13952,13 @@ msgstr "Multiplicador"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -14105,13 +14292,6 @@ msgstr "Nenhum dado encontrado"
 msgid "No data in file"
 msgstr "Não há dados no arquivo"
 
-#, fuzzy
-msgid "No databases available"
-msgstr "Nenhum banco de dados disponível"
-
-msgid "No databases match your search"
-msgstr "Nenhum banco de dados corresponde a sua pesquisa"
-
 msgid "No description available."
 msgstr "Nenhuma descrição disponível."
 
@@ -14294,6 +14474,10 @@ msgid ""
 msgstr ""
 "Nenhuma camada semântica está disponível para você. Peça ao administrador"
 " que configure uma camada semântica ou conceda a você acesso a uma."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -15706,6 +15890,9 @@ msgstr ""
 msgid "Plain"
 msgstr "Simples"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -16222,6 +16409,12 @@ msgstr "Nome da consulta"
 
 msgid "Query preview"
 msgstr "Pré-visualização da consulta"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "A consulta foi interrompida"
@@ -17478,6 +17671,9 @@ msgstr "Executar consulta de alerta como"
 msgid "Run alert query as type"
 msgstr "Executar consulta de alerta como tipo"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -17850,6 +18046,11 @@ msgstr ""
 " membros atuais e informe semantic_selection_version a partir dos "
 "metadados da fonte de dados ou do MCP list_metrics."
 
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
+
 msgid "Saving your changes…"
 msgstr ""
 
@@ -18029,6 +18230,9 @@ msgstr "Colunas de pesquisa..."
 msgid "Search editors"
 msgstr "Pesquisar editores"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "Pesquisar em filtros"
 
@@ -18036,9 +18240,15 @@ msgstr "Pesquisar em filtros"
 msgid "Search metrics by key or label"
 msgstr "Pesquise métricas por chave ou rótulo"
 
+msgid "Search rules"
+msgstr ""
+
 #, fuzzy
 msgid "Search tags"
 msgstr "Tags de pesquisa"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "Pesquisar visualizadores"
@@ -18050,6 +18260,18 @@ msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr ""
 "Pesquisa todos os campos de texto: Nome, Descrição, Banco de Dados e "
 "Esquema"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 msgid "Second"
 msgstr "Segundo"
@@ -18167,6 +18389,9 @@ msgstr "Selecione uma coluna"
 
 msgid "Select a dashboard"
 msgstr "Selecione um painel"
+
+msgid "Select a data connection"
+msgstr ""
 
 #, fuzzy
 msgid "Select a database"
@@ -18388,6 +18613,9 @@ msgstr "Selecionar editores"
 
 msgid "Select file"
 msgstr "Selecionar arquivo"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "Selecionar filtro"
@@ -18766,6 +18994,9 @@ msgstr[1] ""
 "A fonte semântica é usada por %(count)s ativos dependentes e não pode ser"
 " excluída."
 
+msgid "Semantic view"
+msgstr ""
+
 #, fuzzy
 msgid "Semantic view could not be created."
 msgstr "Não foi possível criar a visualização semântica."
@@ -18773,6 +19004,9 @@ msgstr "Não foi possível criar a visualização semântica."
 #, fuzzy
 msgid "Semantic view could not be deleted."
 msgstr "A visualização semântica não pôde ser excluída."
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 #, fuzzy
 msgid "Semantic view could not be updated."
@@ -18813,6 +19047,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 "Visões semânticas não podem aplicar regras de segurança em nível de linha"
 " para convidados."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19252,6 +19489,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Mostrar dica de ferramentas de informação"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "Exibir rótulo"
 
@@ -19514,6 +19754,9 @@ msgstr "Pular linhas é obrigatório"
 
 msgid "Skip spaces after delimiter"
 msgstr "Ignorar espaços após o delimitador"
+
+msgid "Skip to main content"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -20801,6 +21044,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "O filtro de comprimento requer um valor numérico."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -21321,6 +21580,14 @@ msgstr ""
 "O objeto engine_params é descompactado na chamada "
 "sqlalchemy.create_engine."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -21676,6 +21943,22 @@ msgstr ""
 "O número de linhas exibidas é limitado a %(rows)d pela consulta e pelo "
 "menu suspenso de limite."
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr "O número de segundos antes da expiração da cache"
 
@@ -21875,6 +22158,26 @@ msgstr ""
 "gráfico está configurado corretamente e tem um contexto de consulta "
 "válido."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "Não foi possível carregar a consulta"
 
@@ -21892,6 +22195,9 @@ msgstr "A consulta tem um erro de sintaxe."
 
 msgid "The query returned no data"
 msgstr "A consulta não retornou dados"
+
+msgid "The query warning response was invalid."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -21928,11 +22234,6 @@ msgstr ""
 "O raio das feições de ponto, nas unidades especificadas abaixo. O tamanho"
 " final renderizado é este valor multiplicado pela escala do raio do "
 "ponto."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Os %s restantes serão movidos para Arquivados recentemente."
 
 msgid "The report has been created"
 msgstr "O relatório foi criado"
@@ -22013,6 +22314,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "O limite de linhas de amostra foi atingido. Este objeto (%s) pode conter "
 "mais linhas."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -22519,6 +22828,9 @@ msgstr ""
 msgid "The visible title of the layer"
 msgstr "O título visível da camada"
 
+msgid "The warning audience setting must be a boolean."
+msgstr ""
+
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "O modo como os ticks são dispostos no eixo X"
 
@@ -22869,6 +23181,12 @@ msgstr "Ocorreu um problema ao exportar os painéis selecionados"
 
 msgid "There was an issue exporting the selected queries"
 msgstr "Ocorreu um problema ao exportar as consultas selecionadas"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "Ocorreu um problema ao exportar os temas selecionados"
@@ -23481,6 +23799,9 @@ msgstr ""
 "coluna de partição possa substituir. Mapeie uma coluna que o mecanismo "
 "compare por completo para espelhar este operador."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -23653,6 +23974,11 @@ msgstr ""
 "Este link o levará a um site externo. Não podemos garantir a segurança de"
 " destinos externos."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "Este componente de remarcação para baixo tem um erro."
 
@@ -23754,6 +24080,11 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -23808,14 +24139,69 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "Esta seção contém erros de validação"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"Esta camada semântica não tem visualizações semânticas dependentes. Esta "
-"ação não pode ser desfeita."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23956,21 +24342,6 @@ msgstr ""
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "Isso abortará (parará) a tarefa para todos os %s assinante(s)."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"Isso também excluirá permanentemente a visualização semântica associada "
-"(%s). Esta ação não pode ser desfeita."
-msgstr[1] ""
-"Isso também excluirá permanentemente as visualizações semânticas "
-"associadas (%s). Esta ação não pode ser desfeita."
-
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
 "to main columns for increase and decrease. Basic conditional formatting "
@@ -24006,6 +24377,9 @@ msgstr "Nível alfa de limiar para determinar a significância"
 #, fuzzy
 msgid "Threshold for Other"
 msgstr "Limite para outro"
+
+msgid "Threshold size unit"
+msgstr ""
 
 #, fuzzy
 msgid "Threshold: "
@@ -25146,6 +25520,10 @@ msgid "Unverified"
 msgstr "Não verificado"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -25756,6 +26134,12 @@ msgstr "Porta de exibição"
 msgid "Views must be a list of objects"
 msgstr "Views devem ser uma lista de objetos"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 msgid "Virtual"
 msgstr "Virtual"
 
@@ -25930,6 +26314,21 @@ msgstr "Armazém"
 msgid "Warning"
 msgstr "Advertência"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "Atenção!"
 
@@ -25949,6 +26348,9 @@ msgid ""
 msgstr ""
 "Aviso: as consultas ILIKE podem ser lentas em grandes conjuntos de dados,"
 " pois não podem usar índices de forma eficaz."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "Não foi possível verificar sua consulta"
@@ -26181,6 +26583,12 @@ msgid ""
 msgstr ""
 "Quando desmarcado, as cores do esquema de cores selecionado serão usadas "
 "para séries com mudança de tempo"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26430,6 +26838,9 @@ msgstr "Qual parentes para destaque sobre passe o mouse"
 
 msgid "Whisker/outlier options"
 msgstr "Opções de whisker/outlier"
+
+msgid "Why are you downloading this data?"
+msgstr ""
 
 #, fuzzy
 msgid "Why do I need to create a database?"
@@ -26966,6 +27377,9 @@ msgstr "Você não tem permissão para exportar dados"
 
 msgid "You don't have permission to export images"
 msgstr "Você não tem permissão para exportar imagens"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "Você não tem permissão para modificar o valor."
@@ -27549,6 +27963,9 @@ msgstr "botão (cmd + z) até você salvar suas mudanças."
 msgid "by using"
 msgstr "usando"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -27562,6 +27979,10 @@ msgstr[1] ""
 
 msgid "cannot be empty"
 msgstr "não pode ser vazio"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
 
 msgid "canvases"
 msgstr ""
@@ -27751,6 +28172,14 @@ msgstr "deckGL"
 
 msgid "default"
 msgstr "padrão"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 #, fuzzy
 msgid "descendant"
@@ -28143,6 +28572,10 @@ msgstr "mais de {max} {name}"
 msgid "multi-value type icon"
 msgstr "ícone de tipo multivalor"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "deve ter um valor"
 
@@ -28278,6 +28711,9 @@ msgstr ""
 msgid "pixels"
 msgstr "pixels"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "mês anterior do calendário"
 
@@ -28306,6 +28742,9 @@ msgstr "consulta"
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -28390,6 +28829,9 @@ msgstr "segundos"
 
 msgid "semantic layer"
 msgstr "camada semântica"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
