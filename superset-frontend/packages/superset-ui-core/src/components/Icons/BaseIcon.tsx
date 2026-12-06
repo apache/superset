@@ -72,11 +72,15 @@ export const BaseIconComponent = forwardRef<
         ref?: React.Ref<HTMLSpanElement | SVGSVGElement>;
       }
     >;
+    // In the custom-icon branch the outer span carries the role, so a
+    // caller's aria-label names the span rather than the inner SVG (the
+    // span already honors aria-hidden through isDecorative).
+    const { 'aria-label': customAriaLabel, ...svgProps } = rest;
     return customIcons ? (
       <span
         ref={ref as React.Ref<HTMLSpanElement>}
         role={isDecorative ? undefined : whatRole}
-        aria-label={isDecorative ? undefined : ariaLabel}
+        aria-label={isDecorative ? undefined : customAriaLabel || ariaLabel}
         aria-hidden={isDecorative || undefined}
         data-test={ariaLabel}
         css={[
@@ -101,7 +105,7 @@ export const BaseIconComponent = forwardRef<
               ? `${getFontSize(theme, iconSize) || theme.fontSize}px`
               : `${theme.fontSize}px`
           }
-          {...(rest as CustomIconType)}
+          {...(svgProps as CustomIconType)}
         />
       </span>
     ) : (
