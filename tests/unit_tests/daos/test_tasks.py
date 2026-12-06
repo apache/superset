@@ -976,7 +976,8 @@ def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(
 ) -> None:
     """A PENDING task with no heartbeat past the queue timeout is returned.
 
-    Recent, heartbeating, running and DAG-deferred tasks are not.
+    Recent, heartbeating, Celery-id-carrying, running and DAG-deferred tasks are
+    not.
     """
     from superset.daos.tasks import TaskDAO
 
@@ -984,11 +985,18 @@ def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(
     lost = create_task(session_with_task, task_key="lost")
     recent = create_task(session_with_task, task_key="recent")
     claimed = create_task(session_with_task, task_key="claimed")
+    picked_up = create_task(
+        session_with_task,
+        task_key="picked_up",
+        properties=cast(
+            TaskProperties, {"private": {"framework": {"celery_task_id": "c-1"}}}
+        ),
+    )
     running = create_task(
         session_with_task, task_key="running", status=TaskStatus.IN_PROGRESS
     )
     dependent = create_task(session_with_task, task_key="dependent")
-    for task in (lost, claimed, running, dependent):
+    for task in (lost, claimed, picked_up, running, dependent):
         task.created_on = long_ago
     recent.created_on = datetime.now()
     claimed.last_heartbeat = datetime.now()

@@ -3981,7 +3981,9 @@ GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
 # dependent spends waiting on prerequisites does not count. Set it above the
 # longest broker backlog you expect. The cutoff uses the earlier of the database
 # clock (UTC) and the local clock against created_on (local time), so on hosts
-# ahead of UTC a task is failed later, never earlier. None disables it.
+# ahead of UTC a task is failed later, never earlier. Web and worker hosts must
+# share one timezone, since created_on is written by the host that creates the
+# task. None or 0 disables it.
 GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------

@@ -55,6 +55,17 @@ class TaskSubscriberPrincipal(TypedDict):
     sub: str
 
 
+def _unclaimed() -> ColumnElement[bool]:
+    """No worker has claimed the task: a NULL heartbeat and no Celery id."""
+    return sa.and_(
+        Task.last_heartbeat.is_(None),
+        sa.or_(
+            Task.properties.is_(None),
+            ~Task.properties.contains('"celery_task_id"'),
+        ),
+    )
+
+
 class TaskDAO(BaseDAO[Task]):
     """
     Concrete TaskDAO for the Global Task Framework (GTF).
@@ -238,7 +249,7 @@ class TaskDAO(BaseDAO[Task]):
             db.session.query(Task.uuid)
             .filter(
                 Task.status == TaskStatus.PENDING.value,
-                Task.last_heartbeat.is_(None),
+                _unclaimed(),
                 Task.__table__.c.created_on < min(db_now, datetime.now()) - timeout,
                 ~pending_prerequisite,
             )
@@ -965,13 +976,7 @@ class TaskDAO(BaseDAO[Task]):
             Task.uuid == task_uuid, Task.status.in_(expected_vals)
         )
         if require_unclaimed:
-            query = query.filter(
-                Task.last_heartbeat.is_(None),
-                sa.or_(
-                    Task.properties.is_(None),
-                    ~Task.properties.contains('"celery_task_id"'),
-                ),
-            )
+            query = query.filter(_unclaimed())
         rows_updated = query.update(update_values, synchronize_session=False)
 
         if rows_updated > 0:
