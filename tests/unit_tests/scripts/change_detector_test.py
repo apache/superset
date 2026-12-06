@@ -119,6 +119,17 @@ def test_git_lists_non_ascii_paths_unquoted(git_repo: Path) -> None:
     assert change_detector.detect_languages(files) == ["python"]
 
 
+def test_git_lists_paths_with_quotes_and_tabs_verbatim(git_repo: Path) -> None:
+    """Even with core.quotePath=false, git quotes these unless -z is used."""
+    base = _commit(git_repo, {"a.txt": "a"}, "base")
+    head = _commit(git_repo, {'superset/it\'s "a"\tb.py': "x"}, "head")
+
+    files = _fetch_changed_files_git(base, head) or []
+
+    assert files == ['superset/it\'s "a"\tb.py']
+    assert change_detector.detect_languages(files) == ["python"]
+
+
 def _shallow_clone(
     tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Path:

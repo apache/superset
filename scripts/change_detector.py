@@ -263,21 +263,13 @@ def fetch_changed_files_git(
                 _git("fetch", "--no-tags", *depth, "origin", rev)
         # --no-renames lists a renamed file's old and new paths, so a move out
         # of a watched directory still triggers that directory's group.
-        # core.quotePath=false prints non-ASCII paths as-is; quoted, they
-        # would match no group's patterns or language extensions.
-        output = _git(
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--name-only",
-            "--no-renames",
-            base,
-            head,
-        )
-    except (subprocess.SubprocessError, OSError) as err:
+        # -z prints each path verbatim and NUL-terminated: no quoting of
+        # non-ASCII, quote or control characters, and no splitting inside a name.
+        output = _git("diff", "--name-only", "--no-renames", "-z", base, head)
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError) as err:
         print(f"git could not list the changed files ({err}); using the GitHub API")
         return None
-    return [line for line in output.splitlines() if line]
+    return [path for path in output.split("\0") if path]
 
 
 def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
