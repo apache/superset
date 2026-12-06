@@ -126,7 +126,11 @@ export class MixedTimeseriesRequestPlanner {
       errors.push(t('A formula cannot be used with time comparison.'));
     }
     if (data.stack || data.stackB) {
-      errors.push(t('A formula cannot be used with stacked series.'));
+      errors.push(
+        t(
+          'A formula cannot be used with stacked series. Turn off stacking or the formula, then click Update chart.',
+        ),
+      );
     }
     if (data.contributionMode || data.contributionModeB) {
       errors.push(t('A formula cannot be used with contribution mode.'));

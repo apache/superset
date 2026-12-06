@@ -41,6 +41,12 @@ function toFiniteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** Returns a positive row limit from form data, or `null` when none is set. */
+function parseRowLimit(value: unknown): number | null {
+  const limit = Number(value);
+  return Number.isFinite(limit) && limit > 0 ? limit : null;
+}
+
 /**
  * Merges the two single-query chart-data responses of a multi-dataset Mixed
  * Timeseries chart into the `[resultA, resultB]` structure that
@@ -176,6 +182,7 @@ export class MixedTimeseriesResponseAdapter {
     });
 
     const seenA = new Set<unknown>();
+    let sharedBuckets = 0;
     const rows = resultA.data.map(row => {
       const key = row[xLabel];
       if (seenA.has(key)) {
@@ -184,13 +191,24 @@ export class MixedTimeseriesResponseAdapter {
         );
       }
       seenA.add(key);
+      const hasB = bByX.has(key);
+      if (hasB) sharedBuckets += 1;
       const valueA = toFiniteNumber(row[metricA]);
-      const valueB = bByX.has(key) ? toFiniteNumber(bByX.get(key)) : null;
+      const valueB = hasB ? toFiniteNumber(bByX.get(key)) : null;
       return {
         ...row,
         [label]: evaluateFormula(ast, { A: valueA, B: valueB }),
       };
     });
+
+    const warnings = this.collectFormulaWarnings(
+      resultA,
+      resultB,
+      sharedBuckets,
+    );
+    const warning = [resultA.warning, ...warnings]
+      .filter((text): text is string => Boolean(text))
+      .join(' ');
 
     return [
       {
@@ -198,9 +216,58 @@ export class MixedTimeseriesResponseAdapter {
         colnames: [...resultA.colnames, label],
         coltypes: [...resultA.coltypes, GenericDataType.Numeric],
         data: rows,
+        warning: warning || resultA.warning,
       },
       resultB,
     ];
+  }
+
+  /**
+   * Returns the warnings to show with the formula, without the existing
+   * Query A warning (the caller keeps that one). Shown through the toast
+   * channel in `exploreJSON` (formula_plan.md section 3.5).
+   *
+   * - No shared buckets: only when both queries returned rows, so an empty
+   *   result is not reported as a misalignment. The message gives week start
+   *   and time zone as likely causes (F-D4 b).
+   * - Row limit hit on a side: the formula may be missing buckets. Uses
+   *   `row_limit` for Query A and `row_limit_b` for Query B.
+   */
+  private collectFormulaWarnings(
+    resultA: ChartDataResponseResult,
+    resultB: ChartDataResponseResult,
+    sharedBuckets: number,
+  ): string[] {
+    const data = this.formData as LooseFormData;
+    const warnings: string[] = [];
+    if (
+      resultA.data.length > 0 &&
+      resultB.data.length > 0 &&
+      sharedBuckets === 0
+    ) {
+      warnings.push(
+        t(
+          'Query A and Query B share no time buckets, so the formula has no values. Buckets may start on different days (for example week start) or use different time zones.',
+        ),
+      );
+    }
+    const limitA = parseRowLimit(data.row_limit);
+    if (limitA !== null && resultA.rowcount >= limitA) {
+      warnings.push(
+        t(
+          'Query A reached its row limit, so the formula may be missing buckets. Raise the row limit of Query A.',
+        ),
+      );
+    }
+    const limitB = parseRowLimit(data.row_limit_b);
+    if (limitB !== null && resultB.rowcount >= limitB) {
+      warnings.push(
+        t(
+          'Query B reached its row limit, so the formula may be missing buckets. Raise the row limit of Query B.',
+        ),
+      );
+    }
+    return warnings;
   }
 
   private getSingleMetricLabel(metrics: unknown, name: 'A' | 'B'): string {

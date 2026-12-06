@@ -1423,3 +1423,54 @@ test('exploreJSON aborts the other async task chain when one fails', async () =>
     { v1: true },
   );
 });
+
+test('exploreJSON shows the formula warning as a toast when the buckets do not align', async () => {
+  jest.restoreAllMocks();
+  await runChartActionTest(
+    async () => {
+      stubMultiDatasetRequests();
+      fetchMock.removeRoute(MOCK_URL);
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        ({ options }) => {
+          const { target } = JSON.parse(String(options.body));
+          return {
+            result: [
+              target === 'A'
+                ? multiDatasetResult(['ds', 'revenue'], {
+                    ds: '2026-01-01',
+                    revenue: 10,
+                  })
+                : multiDatasetResult(['order_date', 'spend'], {
+                    order_date: '2026-01-08',
+                    spend: 5,
+                  }),
+            ],
+          };
+        },
+        { name: MOCK_URL },
+      );
+      const addWarningToastSpy = jest.spyOn(toastActions, 'addWarningToast');
+      const dispatchMock = jest.fn();
+
+      try {
+        await runMultiDatasetExploreJSON(dispatchMock, {
+          ...multiDatasetFormData,
+          metrics: ['revenue'],
+          metrics_b: ['spend'],
+          formula_enabled: true,
+          formula: 'A - B',
+          formula_label: 'Benefit',
+        } as QueryFormData);
+
+        expect(addWarningToastSpy).toHaveBeenCalledWith(
+          'Query A and Query B share no time buckets, so the formula has no values. Buckets may start on different days (for example week start) or use different time zones.',
+          { noDuplicate: true },
+        );
+      } finally {
+        addWarningToastSpy.mockRestore();
+      }
+    },
+    { v1: true },
+  );
+});

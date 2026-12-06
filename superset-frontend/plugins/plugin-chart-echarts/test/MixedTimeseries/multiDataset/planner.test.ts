@@ -212,12 +212,10 @@ test('time comparison on either side is reported', () => {
 });
 
 test('stacking on either side is reported (backstop for saved charts)', () => {
-  expect(validationErrors(formulaOn({ stack: true }))).toEqual([
-    'A formula cannot be used with stacked series.',
-  ]);
-  expect(validationErrors(formulaOn({ stackB: true }))).toEqual([
-    'A formula cannot be used with stacked series.',
-  ]);
+  const message =
+    'A formula cannot be used with stacked series. Turn off stacking or the formula, then click Update chart.';
+  expect(validationErrors(formulaOn({ stack: true }))).toEqual([message]);
+  expect(validationErrors(formulaOn({ stackB: true }))).toEqual([message]);
 });
 
 test('contribution mode on either side is reported (backstop)', () => {

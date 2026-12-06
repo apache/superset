@@ -342,3 +342,95 @@ test('applyFormula works on the re-keyed X-axis of Query B', () => {
   const [resultWithFormula] = adapter.applyFormula(combined);
   expect(resultWithFormula.data[0].Benefit).toBe(6);
 });
+
+test('no shared time points adds a warning with the week-start and time zone hint', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(formulaFormData());
+  const [resultWithFormula] = adapter.applyFormula(
+    formulaResults([{ ds: 1, 'sum(sales)': 10 }], [{ ds: 2, 'sum(spend)': 4 }]),
+  );
+  expect(resultWithFormula.warning).toBe(
+    'Query A and Query B share no time buckets, so the formula has no values. Buckets may start on different days (for example week start) or use different time zones.',
+  );
+});
+
+test('empty results do not add a no-shared-buckets warning', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(formulaFormData());
+  const [resultWithFormula] = adapter.applyFormula(formulaResults([], []));
+  expect(resultWithFormula.warning).toBeUndefined();
+});
+
+test('a row limit hit on Query A adds a warning naming Query A', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(
+    formulaFormData({ row_limit: 2 }),
+  );
+  const input = formulaResults(
+    [
+      { ds: 1, 'sum(sales)': 10 },
+      { ds: 2, 'sum(sales)': 8 },
+    ],
+    [{ ds: 1, 'sum(spend)': 4 }],
+  );
+  input[0] = { ...input[0], rowcount: 2 };
+  const [resultWithFormula] = adapter.applyFormula(input);
+  expect(resultWithFormula.warning).toContain('Query A reached its row limit');
+});
+
+test('a row limit hit on Query B uses row_limit_b, not row_limit', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(
+    formulaFormData({ row_limit: 100, row_limit_b: 1 }),
+  );
+  const input = formulaResults(
+    [{ ds: 1, 'sum(sales)': 10 }],
+    [{ ds: 1, 'sum(spend)': 4 }],
+  );
+  input[1] = { ...input[1], rowcount: 1 };
+  const [resultWithFormula] = adapter.applyFormula(input);
+  expect(resultWithFormula.warning).toContain('Query B reached its row limit');
+  expect(resultWithFormula.warning).not.toContain('Query A');
+});
+
+test('a row limit that is not reached adds no warning', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(
+    formulaFormData({ row_limit: 10, row_limit_b: 10 }),
+  );
+  const input = formulaResults(
+    [{ ds: 1, 'sum(sales)': 10 }],
+    [{ ds: 1, 'sum(spend)': 4 }],
+  );
+  input[0] = { ...input[0], rowcount: 1 };
+  input[1] = { ...input[1], rowcount: 1 };
+  const [resultWithFormula] = adapter.applyFormula(input);
+  expect(resultWithFormula.warning).toBeUndefined();
+});
+
+test('an existing Query A warning is kept and joined with formula warnings', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(formulaFormData());
+  const input = formulaResults(
+    [{ ds: 1, 'sum(sales)': 10 }],
+    [{ ds: 2, 'sum(spend)': 4 }],
+  );
+  input[0] = {
+    ...input[0],
+    warning: 'Results were truncated by the database.',
+  };
+  const [resultWithFormula] = adapter.applyFormula(input);
+  expect(resultWithFormula.warning).toBe(
+    'Results were truncated by the database. Query A and Query B share no time buckets, so the formula has no values. Buckets may start on different days (for example week start) or use different time zones.',
+  );
+});
+
+test('an existing Query A warning is kept when the formula adds none', () => {
+  const adapter = new MixedTimeseriesResponseAdapter(formulaFormData());
+  const input = formulaResults(
+    [{ ds: 1, 'sum(sales)': 10 }],
+    [{ ds: 1, 'sum(spend)': 4 }],
+  );
+  input[0] = {
+    ...input[0],
+    warning: 'Results were truncated by the database.',
+  };
+  const [resultWithFormula] = adapter.applyFormula(input);
+  expect(resultWithFormula.warning).toBe(
+    'Results were truncated by the database.',
+  );
+});
