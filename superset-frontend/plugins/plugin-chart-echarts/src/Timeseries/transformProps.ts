@@ -21,6 +21,7 @@ import { invert } from 'lodash-es';
 import { rebaseToPercentChange } from './percentChange';
 import { t } from '@apache-superset/core/translation';
 import {
+  addLabelMapToVerboseMap,
   AnnotationLayer,
   AxisType,
   buildCustomFormatters,
@@ -392,7 +393,7 @@ export default function transformProps(
   let focusedSeries: string | null = null;
 
   const {
-    verboseMap = {},
+    verboseMap: originalVerboseMap = {},
     columnFormats = {},
     currencyFormats = {},
     currencyCodeColumn,
@@ -484,6 +485,15 @@ export default function transformProps(
 
   const refs: Refs = {};
   const groupBy = ensureIsArray(groupby);
+  // Without dimensions, derived columns such as `<metric>, <offset>` keep the
+  // raw metric label, so their display names are resolved through
+  // `label_map` to show the metric's verbose name. With dimensions the
+  // pivoted columns keep their raw names, which the axis sort and sort-only
+  // metric lookups below depend on.
+  const verboseMap =
+    groupBy.length === 0
+      ? addLabelMapToVerboseMap(label_map, originalVerboseMap)
+      : originalVerboseMap;
   // Series whose `label_map` entry led with a time offset, recorded before the shift
   // below drops it. That leading column is the only structural marker distinguishing a
   // derived comparison row from a base row whose dimension value happens to read like
