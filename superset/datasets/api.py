@@ -151,7 +151,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -587,7 +590,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     ]
                     rls_map = DatasetDAO.get_rls_filters_for_datasets(dataset_ids)
                     can_read_rls = security_manager.can_access(
-                        "can_read", "RowLevelSecurity"
+                        "can_read", "Row Level Security"
                     )
                     for item in payload[API_RESULT_RES_KEY]:
                         filters = rls_map.get(item.get("id"), [])
@@ -1891,7 +1894,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
+        try:
+            command.run()
+        except CommandException as ex:
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
         return self.response(200, message="OK")
 
     @expose("/get_or_create/", methods=("POST",))
@@ -1966,7 +1973,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if schema:
             try:
                 table = DatasetDAO.get_table_by_catalog_schema_and_name(
-                    database_id, schema, table_name, catalog=catalog
+                    database_id,
+                    table_name,
+                    schema=schema,
+                    catalog=catalog,
+                    skip_base_filter=True,
                 )
             except MultipleResultsFound:
                 return self.response_400(
@@ -2162,7 +2173,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 return self.response(ex.status, message=str(ex))
 
         detailed_rls = DatasetDAO.get_rls_filters_for_dataset(table.id)
-        if security_manager.can_access("can_read", "RowLevelSecurity"):
+        if security_manager.can_access("can_read", "Row Level Security"):
             response[API_RESULT_RES_KEY]["rls_filters"] = detailed_rls
         else:
             response[API_RESULT_RES_KEY]["rls_filters"] = [
