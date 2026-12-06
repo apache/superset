@@ -187,7 +187,7 @@ click-repl==0.4.1
     # via
     #   -c requirements/base-constraint.txt
     #   celery
-clickhouse-connect==1.11.0
+clickhouse-connect==1.14.0
     # via apache-superset
 cmdstanpy==1.1.0
     # via prophet
@@ -546,7 +546,7 @@ joserfc==1.8.0
     #   apache-superset
     #   authlib
     #   fastmcp-slim
-jsonpath-ng==1.13.0
+jsonpath-ng==1.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -651,7 +651,7 @@ microsoft-teams-common==2.1.1
     #   microsoft-teams-apps
 msal==1.39.0
     # via microsoft-teams-apps
-msgpack==1.2.3
+msgpack==1.2.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -751,7 +751,7 @@ pandas==3.1.1
     #   db-dtypes
     #   pandas-gbq
     #   prophet
-pandas-gbq==0.35.3
+pandas-gbq==0.35.4
     # via apache-superset
 parameterized==0.9.0
     # via apache-superset
@@ -828,7 +828,7 @@ pyarrow==26.0.1
     #   apache-superset-core
     #   db-dtypes
     #   pandas-gbq
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via
     #   -c requirements/base-constraint.txt
     #   pyasn1-modules
