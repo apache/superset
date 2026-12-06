@@ -170,6 +170,38 @@ def test_collect_request_payload_with_dict_json_body(
     assert payload["dashboard_title"] == "my dashboard"
 
 
+def test_collect_request_payload_masks_sensitive_fields(
+    app_context: None,
+) -> None:
+    """Credential-bearing request fields are replaced with ``PASSWORD_MASK``
+    before they are returned for logging, while ordinary fields pass through.
+
+    Covers top-level keys (``password``, ``sqlalchemy_uri``), substring matches
+    (``api_key``) and values nested under a structured field (``ssh_tunnel``).
+    """
+    from superset.constants import PASSWORD_MASK
+
+    with current_app.test_request_context(
+        "/api/v1/database/",
+        method="POST",
+        json={
+            "database_name": "example",
+            "password": "hunter2",
+            "sqlalchemy_uri": "postgresql://u:p@h/db",
+            "api_key": "abc123",
+            "ssh_tunnel": {"server_address": "h", "password": "tunnelpw"},
+        },
+    ):
+        payload = collect_request_payload()
+
+    assert payload["database_name"] == "example"
+    assert payload["password"] == PASSWORD_MASK
+    assert payload["sqlalchemy_uri"] == PASSWORD_MASK
+    assert payload["api_key"] == PASSWORD_MASK
+    assert payload["ssh_tunnel"]["server_address"] == "h"
+    assert payload["ssh_tunnel"]["password"] == PASSWORD_MASK
+
+
 def test_log_this_with_context_derives_object_id_from_route(
     app_context: None, mocker: MockerFixture
 ) -> None:
