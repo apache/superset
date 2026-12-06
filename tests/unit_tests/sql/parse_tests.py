@@ -2455,6 +2455,48 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
     assert SQLStatement(sql, engine).is_mutating()
 
 
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        # T-SQL batches need no delimiter between statements, so a write can
+        # follow a head that sqlglot falls back to an opaque command for.
+        ("BEGIN DELETE FROM t END", "mssql"),
+        ("BEGIN UPDATE t SET a = 1 END", "mssql"),
+        ("BEGIN TRY DELETE FROM t END TRY BEGIN CATCH END CATCH", "mssql"),
+        ("DECLARE @x INT DELETE FROM t", "mssql"),
+        ("DECLARE @x INT = 1 DROP TABLE t", "mssql"),
+        ("SET NOCOUNT ON DELETE FROM t", "mssql"),
+        ("PRINT 'x' DELETE FROM t", "mssql"),
+        # Write forms that fall back to an opaque command on other dialects.
+        ("TRUNCATE TABLE t DROP STORAGE", "oracle"),
+        ("TRUNCATE TABLE t REUSE STORAGE", "oracle"),
+        ("TRUNCATE ALL TABLES FROM db", "clickhouse"),
+        ("EXCHANGE TABLES a AND b", "clickhouse"),
+    ],
+)
+def test_has_mutation_opaque_command_writes(sql: str, engine: str) -> None:
+    """
+    A statement sqlglot cannot model is sent to the database as written, so the
+    read-only check must not treat it as a read when it carries a write.
+    """
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT TOP 10 * FROM t",
+        "SET NOCOUNT ON",
+        "DECLARE @x INT",
+        "WITH c AS (SELECT 1 AS a) SELECT a FROM c",
+        "SELECT * FROM t WITH (NOLOCK)",
+    ],
+)
+def test_has_mutation_tsql_reads(sql: str) -> None:
+    """T-SQL reads that sqlglot models are still reads."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the

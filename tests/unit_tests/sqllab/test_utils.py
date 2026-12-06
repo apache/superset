@@ -105,7 +105,9 @@ def test_export_sql_rejects_opaque_control_flow_on_every_engine(
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    # T-SQL opaque commands are classified as mutating; elsewhere the block
+    # hides its body from the mutation check.
+    assert script.has_mutation() is (engine == "mssql")
     assert not is_export_sql_read_only(sql, engine)
 
 

@@ -1547,6 +1547,21 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # structured node), and neither has a read-only form.
             "REPLACE",
             "RENAME",
+            # Table-level writes that sqlglot only models for some of their
+            # forms; the rest fall back to an opaque exp.Command with these
+            # heads, e.g. Oracle `TRUNCATE TABLE t DROP STORAGE`, ClickHouse
+            # `TRUNCATE ALL TABLES FROM db`, `EXCHANGE TABLES a AND b`,
+            # `ATTACH TABLE t`, `OPTIMIZE TABLE t FINAL DEDUPLICATE`,
+            # Snowflake/ClickHouse `UNDROP TABLE t`, Oracle `PURGE TABLE t`
+            # and Hive/Spark `MSCK REPAIR TABLE t`. None has a read-only form.
+            "TRUNCATE",
+            "EXCHANGE",
+            "ATTACH",
+            "DETACH",
+            "OPTIMIZE",
+            "UNDROP",
+            "PURGE",
+            "MSCK",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -2497,6 +2512,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         # where `ALTER` itself is parsed as a command, not an expression.
         if isinstance(self._parsed, exp.Command):
             command_name = self._parsed.name.upper()
+
+            # T-SQL runs a batch of statements that need no delimiter between
+            # them, so text sqlglot could not model can carry further
+            # statements after the head (`BEGIN DELETE FROM t END`,
+            # `DECLARE @x INT DELETE FROM t`, `SET NOCOUNT ON DROP TABLE t`),
+            # and the command is sent to the server as written. The head says
+            # nothing about what follows it, so treat the whole command as
+            # mutating.
+            if self._dialect == Dialects.TSQL:
+                return True
 
             # Newer sqlglot releases fold multi-word heads into ``name``
             # (e.g. ``ADD SQLBLACKLIST``), so match on the leading keyword.
