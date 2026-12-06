@@ -17,6 +17,7 @@
 # pylint: disable=import-outside-toplevel, invalid-name, unused-argument, too-many-locals
 
 import json  # noqa: TID251
+import time
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -43,6 +44,7 @@ from superset.sql.parse import SQLStatement, Table
 from superset.sql_lab import (
     _serialize_and_expand_data,
     _serialize_payload,
+    apply_ctas,
     execute_query,
     execute_sql_statements,
     get_query,
@@ -96,6 +98,46 @@ def test_sql_lab_and_view_json_normalize_decimal_nonfinite() -> None:
     assert "Infinity" not in serialized
     assert _deserialize_results_payload(serialized, MagicMock()) == (
         superset_json.loads(serialized)
+    )
+
+
+@pytest.mark.parametrize("tmp_table_name", [None, ""])
+@pytest.mark.parametrize(
+    "start_time",
+    [Decimal("1773585045123.456"), 1773585045123.456],
+    ids=["decimal", "float"],
+)
+def test_apply_ctas_names_the_table_after_the_start_time(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_table_name: str | None,
+    start_time: Decimal | float,
+) -> None:
+    """
+    CTAS without a target name names the table after the query's start time.
+
+    ``start_time`` is epoch milliseconds, and the metadata database returns it
+    as a ``Decimal``. The process timezone is set off UTC so the name is
+    checked in UTC, not in the server's local time.
+    """
+    query = MagicMock()
+    query.tmp_table_name = tmp_table_name
+    query.start_time = start_time
+    query.user_id = 1
+    query.ctas_method = "TABLE"
+    query.tmp_schema_name = None
+    query.database.db_engine_spec.supports_cross_catalog_queries = False
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "Asia/Tokyo")
+            time.tzset()
+            statement = apply_ctas(query, SQLStatement("SELECT 1 AS a", "sqlite"))
+    finally:
+        time.tzset()
+
+    assert query.tmp_table_name == "tmp_1_table_2026_03_15_14_30_45"
+    assert statement.format() == (
+        'CREATE TABLE "tmp_1_table_2026_03_15_14_30_45" AS\nSELECT\n  1 AS a'
     )
 
 
@@ -460,6 +502,52 @@ def test_execute_sql_statements_rejects_client_file_transfer(
         "SQL statement contains disallowed client-side "
         "file-transfer command(s): PUT, REMOVE"
     )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_execute_sql_statements_rejects_function_configured_for_parent_spec(
+    mocker: MockerFixture, app: SupersetApp, sql: str
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; a function listed only under
+    ``clickhouse`` is still rejected for a ``clickhousedb`` database.
+    """
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+
+    mocker.patch.dict(
+        app.config,
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}}},
+    )
+
+    query = mocker.MagicMock()
+    query.limit = 1
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database.allow_dml = True
+    query.database.allow_run_async = False
+    query.database.db_engine_spec = ClickHouseConnectEngineSpec
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query=sql,
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
 
 
 def test_execute_sql_statements_mutates_before_split_by_default(

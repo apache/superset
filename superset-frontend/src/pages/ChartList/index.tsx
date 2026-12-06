@@ -917,6 +917,7 @@ function ChartList(props: ChartListProps) {
               id: 'tags',
               input: 'select',
               operator: FilterOperator.ChartTagById,
+              selectMode: 'multiple',
               unfilteredLabel: t('All'),
               fetchSelects: loadTags,
             },
@@ -1098,7 +1099,11 @@ function ChartList(props: ChartListProps) {
           title={t('Import charts')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.DownloadOutlined
+            iconSize="l"
+            data-test="import-button"
+            aria-label={t('Import charts')}
+          />
         </Tooltip>
       ),
       buttonStyle: 'link',

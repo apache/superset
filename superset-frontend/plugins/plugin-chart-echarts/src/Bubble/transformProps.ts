@@ -45,11 +45,8 @@ import { getDefaultTooltip } from '../utils/tooltip';
 import { getPadding } from '../Timeseries/transformers';
 import { convertInteger } from '../utils/convertInteger';
 import { OpacityEnum } from '../constants';
-import {
-  formatBubbleValue,
-  getBubbleCrossFilterKey,
-  getSelectedBubbleKeys,
-} from './crossFilter';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import { formatBubbleValue, getBubbleCrossFilterKey } from './crossFilter';
 
 const isIterable = (obj: any): obj is Iterable<any> =>
   obj != null && typeof obj[Symbol.iterator] === 'function';
@@ -128,7 +125,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
   const [queryData] = queriesData;
   const { data = [] } = queryData;
   const coltypeMapping = getColtypesMapping(queryData);
-  const selectedKeys = getSelectedBubbleKeys(filterState?.selectedValues);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const {
     x,
     y,
