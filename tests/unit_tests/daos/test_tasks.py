@@ -968,3 +968,15 @@ def test_chart_policy_join_during_execution_survives_executor_write(
     assert fresh.properties_dict["is_abortable"] is True
     assert policy.routing_channels(fresh) == ["user:1:tabA", "user:1:tabB"]
     assert policy.on_unsubscribe(fresh, principal="user:1", client_ref="tabA") is False
+
+
+def test_find_by_uuids_share_locks_prerequisites(mocker: MockerFixture) -> None:
+    """Prerequisites are share-locked so the prune job cannot delete them mid-submit"""
+    from superset.daos.tasks import TaskDAO
+
+    query = mocker.patch.object(TaskDAO, "_query").return_value
+    query.filter.return_value.with_for_update.return_value.all.return_value = []
+
+    assert TaskDAO.find_by_uuids([TASK_UUID]) == []
+
+    query.filter.return_value.with_for_update.assert_called_once_with(read=True)
