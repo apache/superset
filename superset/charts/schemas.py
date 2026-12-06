@@ -1348,11 +1348,22 @@ class AnnotationLayerSchema(Schema):
         keys=fields.String(
             metadata={"description": "Name of property to be overridden"},
             validate=validate.OneOf(
-                choices=("granularity", "time_grain_sqla", "time_range", "time_shift"),
+                choices=(
+                    "filters",
+                    "granularity",
+                    "time_grain_sqla",
+                    "time_range",
+                    "time_shift",
+                ),
             ),
         ),
         values=fields.Raw(allow_none=True),
-        metadata={"description": "which properties should be overridable"},
+        metadata={
+            "description": "Properties of the source chart to override. A null "
+            "value inherits the property from the chart drawing the layer; "
+            "`filters` only accepts null, which applies that chart's dashboard "
+            "filters to the source chart."
+        },
         allow_none=True,
     )
     show = fields.Boolean(
@@ -1415,6 +1426,19 @@ class AnnotationLayerSchema(Schema):
         },
         required=True,
     )
+
+    @validates_schema
+    def validate_filters_override(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Reject a ``filters`` override that carries filters of its own.
+
+        The key only opts the layer in to the dashboard filters of the chart
+        drawing it, so the filters a layer runs with stay the ones that chart
+        was given.
+        """
+        if (data.get("overrides") or {}).get("filters") is not None:
+            raise ValidationError(
+                {"overrides": [_("The `filters` override only accepts null")]}
+            )
 
 
 class ChartDataDatasourceSchema(Schema):
@@ -1868,6 +1892,17 @@ class AnnotationDataSchema(Schema):
         ),
         metadata={"description": "records mapping the column name to it's value"},
         required=True,
+    )
+    rejected_filter_columns = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Columns of dashboard filters the layer skipped: "
+            "for a chart-sourced layer, filters on columns its source dataset "
+            "lacks; for a Superset annotation layer, filters with an operator "
+            "annotation dimensions cannot be matched on. Only present on a "
+            "layer whose `overrides` inherit the dashboard filters of the "
+            "chart drawing it."
+        },
     )
 
 
