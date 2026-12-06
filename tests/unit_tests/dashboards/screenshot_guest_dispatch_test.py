@@ -333,8 +333,15 @@ def test_fresh_dashboard_capture_with_refused_chart_is_dispatched(
     """A refused tile must not prevent a fresh dashboard capture from starting."""
     from superset.models.slice import Slice
     from superset.semantic_layers.access import is_semantic_image_unavailable
+    from superset.semantic_layers.models import SemanticView
 
-    dashboard.slices = [Slice(viz_type="histogram_v2", datasource_type="semantic_view")]
+    dashboard.slices = [
+        Slice(
+            viz_type="histogram_v2",
+            datasource_type="semantic_view",
+            semantic_view=SemanticView(id=1),
+        )
+    ]
     mocker.patch(
         "superset.semantic_layers.access.is_semantic_layers_enabled", return_value=True
     )
