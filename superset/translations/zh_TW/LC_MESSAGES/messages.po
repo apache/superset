@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: bestlong168@gmail.com\n"
-"POT-Creation-Date: 2026-11-25 03:24-0500\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: Shao Yu-Lung <bestlong168@gmail.com>\n"
 "Language: zh_TW\n"
@@ -187,22 +187,22 @@ msgid "% calculation"
 msgstr "% 計算"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of"
 msgstr "% 佔"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of column"
 msgstr "% 佔欄位"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of column total"
 msgstr "% 佔欄位總計"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of grand total"
 msgstr "% 佔總計"
 
@@ -211,13 +211,21 @@ msgid "% of parent"
 msgstr "% 父類"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of row total"
 msgstr "% 佔列總計"
 
 #, fuzzy, no-python-format
 msgid "% of total"
 msgstr "% 顯示總計"
+
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -270,6 +278,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%(label)s file"
 msgstr "%(label)s 檔案"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -333,6 +345,10 @@ msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d 秒"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "資料庫中不存在 %(object)s 。"
 
@@ -370,10 +386,18 @@ msgstr "%(report_type)s 排程頻率超過限制。請設定每次執行最短�
 msgid "%(rows)d rows returned"
 msgstr "返回了 %(rows)d 行"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "用 %(suggestion)s 替换 \"%(undefinedParameter)s\" 嗎？"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -390,13 +414,33 @@ msgid "%s %s"
 msgstr "%s%s"
 
 #, python-format
+msgid "%s (Bot installation required)"
+msgstr ""
+
+#, python-format
 msgid "%s (Draft)"
+msgstr ""
+
+#, python-format
+msgid "%s (Unavailable)"
+msgstr ""
+
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s（複製自 %s）"
+
+#, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -498,6 +542,10 @@ msgstr[0] "%s 個受影響的圖表"
 msgid "%s aggregates(s)"
 msgstr "%s 聚合"
 
+#, python-format
+msgid "%s change(s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart"
@@ -509,6 +557,15 @@ msgstr[0] "%s 個圖表"
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "%s 個圖表已更新"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
 
 #, python-format
 msgid "%s column"
@@ -548,6 +605,18 @@ msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] "有 %s 個相依資產是您無法查看的。請向管理員尋求協助。"
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -562,6 +631,10 @@ msgstr[0] "%s 小時前"
 #, python-format
 msgid "%s imported"
 msgstr "已匯入 %s"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, python-format
 msgid "%s item"
@@ -595,16 +668,6 @@ msgstr[0] "%s 個指標"
 msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "%s 分鐘前"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] "所選項目中有 %s 個是語意檢視，無法封存：這些項目將被永久刪除且無法復原。"
 
 #, python-format
 msgid "%s operator(s)"
@@ -686,6 +749,14 @@ msgstr "已選取「%s」分頁"
 #, python-format
 msgid "%s updated"
 msgstr "已更新 %s"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -858,6 +929,12 @@ msgstr "... 及其他 %s 個"
 msgid "0 Selected"
 msgstr "0 個被選中"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1 個日曆日的頻率"
 
@@ -987,6 +1064,9 @@ msgstr "1M"
 #, fuzzy
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 #, fuzzy
 msgid "2 years"
@@ -1253,6 +1333,9 @@ msgstr "應作為日期解析的列的逗號分隔列表。"
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "允許以逗號分割的 CSV 文件上傳"
 
+msgid "A configured Teams destination key is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1299,6 +1382,9 @@ msgid ""
 msgstr ""
 "如需變更預設值，請提供包含欄位名稱及其資料類型的字典。範例：{\"user_id\":\"int\"}。請查閱 Python 的 Pandas "
 "函式庫以了解支援的資料類型。"
+
+msgid "A download reason is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1486,6 +1572,9 @@ msgstr "極座標圖，圓形被分成等角度的楔形，每個楔形所代表
 msgid "A readable URL for your dashboard"
 msgstr "為看板生成一個可讀的 URL"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "對 [時間] 配置的引用，會將粒度考慮在内"
 
@@ -1514,12 +1603,22 @@ msgstr "已存在同名的規則。"
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
 "A semantic query filter is invalid. Check its operator and values, then "
 "try again."
 msgstr "語意查詢篩選器無效。請檢查其運算子和值，然後再試一次。"
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1627,6 +1726,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "a-z 鍵"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 #, fuzzy
 msgid "AND"
 msgstr "随機"
@@ -1711,6 +1816,9 @@ msgstr "存取"
 #, fuzzy
 msgid "Access token"
 msgstr "存取權杖"
+
+msgid "Accessible"
+msgstr ""
 
 #, fuzzy
 msgid "Account"
@@ -1866,6 +1974,9 @@ msgstr "新增注釋層"
 msgid "Add another notification method"
 msgstr "新增通知方法"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "在 “編輯數據源” 對话框中向數據集增加計算列"
 
@@ -1961,6 +2072,9 @@ msgstr ""
 msgid "Add item"
 msgstr "增加條件"
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr "新增指標"
 
@@ -2052,6 +2166,11 @@ msgstr "已增加"
 #, fuzzy, python-format
 msgid "Added %s '%s'"
 msgstr "已新增 %s '%s'"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2192,11 +2311,6 @@ msgstr "選擇看板"
 msgid "Affected Datasets"
 msgstr "受影響的資料集"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "受影響的語意檢視"
-
 msgid "After"
 msgstr "之後"
 
@@ -2277,6 +2391,9 @@ msgstr "標籤内容"
 
 msgid "Alert ended grace period."
 msgstr "告警已结束寬限期。"
+
+msgid "Alert execution failed. Contact the alert owner for details."
+msgstr ""
 
 msgid "Alert failed"
 msgstr "告警失敗"
@@ -2422,6 +2539,13 @@ msgstr "所有過濾器"
 msgid "All groupable columns"
 msgstr "所有可分組的欄位"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "應用於所有面板"
 
@@ -2526,10 +2650,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"也稱為框須圖，該可視化比較了一個相關指標在多個組中的分布。中間的框强調平均值、中值和内部 2 "
-"個四分位數。每個框週围的触須可視化了最小值、最大值、範圍和外部 2 個四分區。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2562,6 +2686,16 @@ msgstr "發生了一個錯誤"
 #, fuzzy, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "數據集 %(name)s 已存在"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
 
 msgid "An enabled query cost warning requires this field."
 msgstr ""
@@ -2760,6 +2894,10 @@ msgstr "擷取編輯者值時發生錯誤：%s"
 msgid "An error occurred while fetching function names."
 msgstr "獲取函數名稱時出錯。"
 
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy, python-format
@@ -2841,6 +2979,10 @@ msgstr "產生檔案時發生錯誤。請重試，如果問題持續發生，請
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "導入時出錯 %s: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -3175,6 +3317,9 @@ msgstr "應用過濾器"
 msgid "Apply another dashboard filter"
 msgstr "無法加载篩選器"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 #, fuzzy
 msgid "Apply conditional color formatting to metric"
 msgstr "將條件颜色格式應用於指標"
@@ -3193,12 +3338,18 @@ msgid ""
 "to target specific components."
 msgstr "將自訂 CSS 套用至儀表板。使用類別名稱或元素選擇器以指定特定元件。"
 
+msgid "Apply date filter to children"
+msgstr ""
+
 #, fuzzy
 msgid "Apply filters"
 msgstr "應用過濾器"
 
 msgid "Apply metrics on"
 msgstr "應用指標到"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "Apply warnings to all SQL Lab users on this connection"
 msgstr ""
@@ -3235,6 +3386,18 @@ msgstr "封存所選的圖表？"
 msgid "Archive selected dashboards?"
 msgstr "封存所選的儀表板？"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3245,10 +3408,10 @@ msgstr "已封存"
 msgid "Archived %s item(s)"
 msgstr "已封存 %s 個項目"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "已封存 %s 個項目；已永久刪除 %s 個語意檢視"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3270,6 +3433,12 @@ msgstr "已封存的項目必須先復原才能開啟。"
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "已封存：%s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3298,6 +3467,9 @@ msgstr "確定要删除選定的 %s 嗎？"
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "確定要删除選定的注释嗎？"
+
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "確定要删除所選圖表嗎？"
@@ -3416,6 +3588,9 @@ msgstr "箭頭"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask the chat to add widgets to it."
+msgstr ""
+
 #, fuzzy
 msgid "Assign a set of parameters as"
 msgstr "數據集参數無效。"
@@ -3442,6 +3617,9 @@ msgstr ""
 #, fuzzy
 msgid "Attribution"
 msgstr "分布"
+
+msgid "Audit info"
+msgstr ""
 
 msgid "August"
 msgstr "八月"
@@ -3593,6 +3771,9 @@ msgstr "返回"
 msgid "Back to all"
 msgstr "返回到列表"
 
+msgid "Back to current"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Back to sign in"
@@ -3725,6 +3906,11 @@ msgstr ""
 msgid "BigQuery is temporarily unable to provide a query cost estimate."
 msgstr ""
 
+msgid ""
+"BigQuery quota exceeded while listing projects. Please retry later or "
+"request a quota increase from Google Cloud."
+msgstr ""
+
 #, fuzzy
 msgid "Bins"
 msgstr "處於"
@@ -3832,8 +4018,17 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr "Y 軸的邊界。當空時，邊界是根据數據的最小/最大值動態定義的。請注意，此功能只會擴展軸範圍。它不會縮小數據範圍。"
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "箱線圖"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -3978,12 +4173,21 @@ msgstr "CSS 模板"
 msgid "CSS template not found."
 msgstr "CSS 模板未找到"
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS 模板"
 
 #, fuzzy
 msgid "CSS templates could not be deleted."
 msgstr "CSS 模板不能被删除"
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 #, fuzzy
 msgid "CSV Export"
@@ -4136,6 +4340,19 @@ msgstr "K線在開盤和收盤之間繪製實心實體。開高低收在最高-�
 msgid "Cannot access the query"
 msgstr "無法訪問查詢"
 
+msgid "Cannot archive semantic views"
+msgstr ""
+
+#, python-format
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+#, python-format
+msgid ""
+"Cannot compute percentages over the row limit: the result has no "
+"%(columns)s column."
+msgstr ""
+
 msgid "Cannot delete a database that has datasets attached"
 msgstr "無法删除附加了數據集的資料庫"
 
@@ -4204,6 +4421,24 @@ msgstr "無法在預設資料夾中建立巢狀資料夾"
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "無法解析時間字符串[%(human_readable)s]"
+
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
 
 #, fuzzy
 msgid "Captcha"
@@ -4391,14 +4626,23 @@ msgstr "修改人"
 msgid "Changed color palette"
 msgstr "已變更調色盤"
 
+msgid "Changed details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "已變更 '%s' 的篩選器"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 #, fuzzy
 msgid "Changed on"
 msgstr "範圍"
+
+msgid "Changed settings"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4435,6 +4679,9 @@ msgstr "更改這些設定將影響使用此數據集的所有圖表，包括其
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "無法修改該看板"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "禁止更改此圖表"
@@ -4479,6 +4726,9 @@ msgstr "没有權限更新此數據集"
 #, fuzzy
 msgid "Changing this theme is forbidden"
 msgstr "禁止變更此主題"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 #, fuzzy
 msgid "Character to interpret as decimal point"
@@ -4765,6 +5015,9 @@ msgstr "選擇圖表或看板，不能都全部選擇"
 msgid "Choose a chart or dashboard not both"
 msgstr "選擇圖表或看板，不能都全部選擇"
 
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
 msgid "Choose a database..."
 msgstr "選擇資料庫"
 
@@ -4828,6 +5081,9 @@ msgstr "從現有的儀表板篩選器中選擇，並選取值以精細化您的
 msgid "Choose how many X-Axis labels to show"
 msgstr "選擇要顯示多少個 X 軸標籤"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 #, fuzzy
 msgid "Choose index column"
 msgstr "索引欄位"
@@ -4862,9 +5118,32 @@ msgstr "Sheet名稱"
 msgid "Choose the annotation layer type"
 msgstr "選擇注释層類型"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 #, fuzzy
 msgid "Choose the format for legend values"
 msgstr "選擇圖例值的格式"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 #, fuzzy
 msgid "Choose the position of the legend"
@@ -5104,6 +5383,9 @@ msgstr "關閉版本歷史記錄"
 
 msgid "Closing value for each period."
 msgstr "每個週期的收盤值。"
+
+msgid "Cluster"
+msgstr ""
 
 msgid "Cluster label aggregator"
 msgstr "聚類標籤聚合器"
@@ -5986,13 +6268,27 @@ msgid ""
 msgstr "無法檢查哪些圖表和看板依賴於所選的%s。刪除它們可能會導致圖表和看板損壞。"
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
+msgstr ""
+
+#, python-format
+msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
 
 #, fuzzy, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "不能連接到資料庫\"%(database)s\""
+
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
 
 msgid "Could not fetch all saved charts"
 msgstr "無法獲取所有保存的圖表"
@@ -6076,6 +6372,10 @@ msgid ""
 "shown."
 msgstr "無法驗證哪些維度相容。已顯示所有維度。"
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -6128,6 +6428,9 @@ msgstr "國家欄位的類型"
 
 msgid "Country Map"
 msgstr "國家地圖"
+
+msgid "Coverage"
+msgstr ""
 
 msgid "Create"
 msgstr "創建"
@@ -6315,6 +6618,9 @@ msgstr "貨幣"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "當前渲染為：%s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "自定義"
@@ -6613,6 +6919,9 @@ msgstr "看板無法更新。"
 #, fuzzy
 msgid "Dashboard color configuration could not be updated."
 msgstr "看板無法更新。"
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "看板無法被删除。"
@@ -6915,6 +7224,13 @@ msgstr "資料庫"
 msgid "Dataset"
 msgstr "數據集"
 
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
+
 #, fuzzy, python-format
 msgid "Dataset %(table)s already exists"
 msgstr "數據集 %(table)s 已存在"
@@ -7157,6 +7473,9 @@ msgstr "預設值"
 msgid "Default color"
 msgstr "預設值"
 
+msgid "Default column expansion depth"
+msgstr ""
+
 #, fuzzy
 msgid "Default datetime column"
 msgstr "預設時間"
@@ -7180,7 +7499,16 @@ msgid ""
 "than this if other columns don't need much space"
 msgstr "預設最小列寬(以像素為單位)，如果其他列不需要太多空間，则實際寬度可能仍大於此值"
 
+msgid "Default row expansion depth"
+msgstr ""
+
 msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
+msgstr ""
+
+msgid "Default time filter"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7371,6 +7699,12 @@ msgstr "刪除所有權杖"
 msgid "Delete annotation"
 msgstr "删除注释"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Delete component"
@@ -7467,6 +7801,11 @@ msgstr[0] "删除了 %(num)d 個注释"
 msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "删除了 %(num)d 個注释層"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -7582,14 +7921,6 @@ msgid ""
 msgstr "刪除此資料集是永久性的。受影響的圖表和儀表板將會保留，但可能無法再正常運作。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr "刪除此語意層也會永久刪除其中包含的所有語意檢視。此操作無法復原。無法列出受影響的檢視。"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7616,6 +7947,9 @@ msgstr "發送方式"
 
 msgid "Density"
 msgstr "密度"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7662,6 +7996,9 @@ msgstr "最小寬度"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "請先分離或刪除它們。"
+
+msgid "Detail fields"
+msgstr ""
 
 #, fuzzy
 msgid "Details"
@@ -7956,6 +8293,9 @@ msgstr "基於某列進行分布"
 msgid "Distribution"
 msgstr "分布"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "分隔"
 
@@ -8015,6 +8355,9 @@ msgstr "下载為圖片"
 msgid "Download is on the way"
 msgstr "下載即將開始"
 
+msgid "Download reason"
+msgstr ""
+
 msgid "Download to CSV"
 msgstr "下载為 CSV"
 
@@ -8034,6 +8377,15 @@ msgid "Draft"
 msgstr "草稿"
 
 msgid "Draft dashboard access"
+msgstr ""
+
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -8080,6 +8432,11 @@ msgstr "繪制次要 Y 軸刻度的分割線"
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "為主數值軸刻度繪製分隔線。"
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "鑽取："
@@ -8138,6 +8495,9 @@ msgstr[0] "將列/指標放在此處或單擊"
 #, fuzzy
 msgid "Drop a temporal column here or click"
 msgstr "將時間列拖放到此處或單擊"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "將列/指標拖放到此處或單擊"
@@ -8290,6 +8650,9 @@ msgstr "錯誤"
 msgid "ERROR: %s"
 msgstr "錯誤：%s"
 
+msgid "Each level needs an id_column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Each metric's own"
@@ -8370,6 +8733,9 @@ msgstr "增加注释層"
 msgid "Edit annotation layer properties"
 msgstr "編輯注释圖層属性"
 
+msgid "Edit canvas"
+msgstr ""
+
 #, fuzzy
 msgid "Edit chart"
 msgstr "編輯圖表"
@@ -8444,6 +8810,14 @@ msgstr "可編輯"
 msgid "Edited"
 msgstr "已編輯"
 
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+
+msgid "Edited widget content"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "編輯 1 個過濾條件："
 
@@ -8494,6 +8868,9 @@ msgstr "重新加载"
 #, fuzzy
 msgid "Elevation"
 msgstr "執行時間"
+
+msgid "Elevation Scale"
+msgstr ""
 
 #, fuzzy
 msgid "Email"
@@ -9221,6 +9598,10 @@ msgstr "展開"
 msgid "Expand %s"
 msgstr "展開 %s"
 
+#, python-format
+msgid "Expand %s level(s)"
+msgstr ""
+
 #, fuzzy
 msgid "Expand All"
 msgstr "全部展開"
@@ -9232,6 +9613,9 @@ msgstr "展開 JSON"
 
 msgid "Expand all"
 msgstr "全部展開"
+
+msgid "Expand all to level"
+msgstr ""
 
 msgid "Expand data panel"
 msgstr "展開數據面板"
@@ -9246,6 +9630,10 @@ msgstr "標題行"
 
 msgid "Expand settings"
 msgstr "展開設定"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9297,6 +9685,9 @@ msgstr "明確格式會依據內建邊界驗證所有值。支援的國家/地�
 msgid "Explore"
 msgstr "探索"
 
+msgid "Explore chart"
+msgstr ""
+
 msgid "Explore the result set in the data exploration view"
 msgstr "在數據探索視圖中探索结果集"
 
@@ -9338,6 +9729,13 @@ msgstr "匯出為 PDF"
 #, fuzzy
 msgid "Export cancelled"
 msgstr "報告失敗"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "導出看板?"
@@ -9531,6 +9929,9 @@ msgstr "用於 jinja 模板化查詢的額外 url"
 #, fuzzy
 msgid "Extruded"
 msgstr "拉伸"
+
+msgid "Extruded (3D)"
+msgstr ""
 
 msgid "FEB"
 msgstr "二月"
@@ -9893,6 +10294,12 @@ msgstr "不能為空"
 msgid "Field is required"
 msgstr "欄位是必需的"
 
+#, python-format
+msgid ""
+"Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
+"the semantic view; they may have been renamed or removed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -10246,9 +10653,9 @@ msgid "Font size for the smallest value in the list"
 msgstr "列表中最小值的字體大小"
 
 msgid ""
-"For Bigquery, Presto and Postgres, shows a button to compute cost before "
-"running a query."
-msgstr "對於 Bigquery、Presto 和 Postgres，在運行查詢之前，會顯示一個按钮來計算成本。"
+"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
+" before running a query."
+msgstr "對於 Bigquery、Presto 和 Postgres、Oracle，在運行查詢之前，會顯示一個按钮來計算成本。"
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -10478,6 +10885,9 @@ msgstr "完整名稱"
 #, fuzzy
 msgid "Fullscreen is not supported in this browser."
 msgstr "此圖表類型還不支持鑽取"
+
+msgid "Fully expanded"
+msgstr ""
 
 msgid "Funnel Chart"
 msgstr "漏斗圖"
@@ -10722,6 +11132,12 @@ msgstr "訪客使用者無法存取此查詢"
 msgid "Guest user cannot modify chart payload"
 msgstr "訪客使用者無法修改圖表資料"
 
+msgid "H3"
+msgstr ""
+
+msgid "H3 Column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -10773,6 +11189,12 @@ msgstr "等值線的寬度（以像素為單位）"
 #, fuzzy
 msgid "Height of the sparkline"
 msgstr "迷你圖的高度"
+
+msgid "Hexagon"
+msgstr ""
+
+msgid "Hexagon size multiplier (0-1)"
+msgstr ""
 
 #, fuzzy
 msgid "Hidden"
@@ -10898,8 +11320,20 @@ msgstr ""
 msgid "How many buckets should the data be grouped in."
 msgstr "資料應分為多少個區間。"
 
+msgid ""
+"How many column group levels to show expanded on initial load. Select "
+"\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
+"level columns (children collapsed)."
+msgstr ""
+
 msgid "How many periods into the future do we want to predict"
 msgstr "想要預测未來的多少個時期"
+
+msgid ""
+"How many row group levels to show expanded on initial load. Select "
+"\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
+"level rows (children collapsed)."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -10915,6 +11349,9 @@ msgstr "如何顯示時間偏移：作為單獨的行顯示；作為主時間序
 
 msgid "Huge"
 msgstr "巨大"
+
+msgid "ID column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11049,6 +11486,9 @@ msgstr "導入"
 msgid "Import %s"
 msgstr "導入 %s"
 
+msgid "Import CSS templates"
+msgstr ""
+
 #, fuzzy
 msgid "Import Error"
 msgstr "超時錯誤"
@@ -11093,6 +11533,11 @@ msgstr "導入查詢"
 #, fuzzy
 msgid "Imported"
 msgstr "已匯入"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -11289,6 +11734,11 @@ msgstr "上左"
 msgid "Inside top right"
 msgstr "上右"
 
+msgid ""
+"Install the notification bot in the approved team before delivery. You "
+"can save this alert, but delivery requires an active installation."
+msgstr ""
+
 msgid "Intensity"
 msgstr "强度"
 
@@ -11319,6 +11769,9 @@ msgstr "間隔结束列"
 
 msgid "Interval bounds"
 msgstr "區間間隔"
+
+msgid "Interval bounds as percentages"
+msgstr ""
 
 msgid "Interval colors"
 msgstr "間隔颜色"
@@ -11359,6 +11812,15 @@ msgstr "JSON 中繼資料無效。請修正進階設定中的語法錯誤，以�
 msgid "Invalid SQL: %(error)s"
 msgstr "無效的 SQL：%(error)s"
 
+msgid "Invalid Teams deployment configuration"
+msgstr ""
+
+msgid "Invalid Teams recipient configuration"
+msgstr ""
+
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -11374,6 +11836,10 @@ msgstr "無效認證"
 #, fuzzy
 msgid "Invalid color"
 msgstr "間隔颜色"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -11416,6 +11882,10 @@ msgstr ""
 
 msgid "Invalid date/timestamp format"
 msgstr "無效的日期/時間戳格式"
+
+#, python-format
+msgid "Invalid default time filter: %(range)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11470,6 +11940,10 @@ msgstr "無效的經度/緯度"
 #, fuzzy, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "無效的指標物件：%(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11621,6 +12095,9 @@ msgstr "Issue 1000 - 數據集太大，無法進行查詢。"
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Issue 1001 - 資料庫負载異常。"
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -12131,6 +12608,27 @@ msgstr "小於等於 (<=)"
 msgid "Less than (<)"
 msgstr "小於（<）"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -12278,6 +12776,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "連結已複製！"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 #, fuzzy
 msgid "List"
 msgstr "最後一個"
@@ -12362,6 +12867,10 @@ msgstr "已從語意快取載入"
 #, fuzzy
 msgid "Loading"
 msgstr "加载中..."
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12593,9 +13102,6 @@ msgid ""
 "limitations. Create new elements for better dashboard insights."
 msgstr "管理篩選器和自訂設定以設定範圍、描述和限制。建立新元素以獲得更好的儀表板洞察。"
 
-msgid "Manage your databases"
-msgstr "管理你的資料庫"
-
 msgid "Mandatory"
 msgstr "必填参數"
 
@@ -12743,6 +13249,9 @@ msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "在 %(partitions)s 個分割區中符合 %(rows)s 個取樣列"
 
+msgid "Materialize cluster to run queries on."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -12769,6 +13278,9 @@ msgstr "上限應大於下限"
 #, fuzzy
 msgid "Max bound should be greater than target value"
 msgstr "上限應大於目標值"
+
+msgid "Max from metric"
+msgstr ""
 
 #, fuzzy
 msgid "Max value"
@@ -12829,8 +13341,10 @@ msgstr "圆的最大半徑尺寸，以像素為單位。随着縮放級别的變
 msgid "Maximum value"
 msgstr "最大值"
 
-msgid "Maximum value on the gauge axis"
-msgstr "量規軸上的最大值"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -12986,6 +13500,9 @@ msgstr "蝴蝶圖右側顯示的指標"
 msgid "Metric factor change from `since` to `until`"
 msgstr "指標因子從 `since` 到 `until` 的變化"
 
+msgid "Metric for hexagon elevation/color"
+msgstr ""
+
 msgid "Metric for node values"
 msgstr "節點值的指標"
 
@@ -13115,6 +13632,9 @@ msgstr "最小邊界應小於最大邊界"
 msgid "Min bound should be smaller than target value"
 msgstr "最小邊界應小於目標值"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "最小週期"
 
@@ -13197,8 +13717,10 @@ msgstr "最小值"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "在圖形上顯示標籤的最小值。"
 
-msgid "Minimum value on the gauge axis"
-msgstr "量規軸上的最小值"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -13343,6 +13865,12 @@ msgstr "將對應移至此欄位 →"
 msgid "Move only"
 msgstr "僅移動"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Moved %s '%s'"
@@ -13392,6 +13920,16 @@ msgstr "多個結果列會解析為 %s；請在彙總前先將來源值正規化
 #, fuzzy
 msgid "Multiplier"
 msgstr "倍數"
+
+msgid "Multiplier for hexagon elevation"
+msgstr ""
+
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, it, ja,
 # ro, sr, sr_Latn]
@@ -13458,6 +13996,9 @@ msgstr "數字"
 msgid "Name"
 msgstr "名稱"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "需要名稱"
 
@@ -13487,6 +14028,9 @@ msgstr "目標節點名稱"
 #, fuzzy
 msgid "Name of your tag"
 msgstr "標籤的名稱"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13602,6 +14146,14 @@ msgid "No"
 msgstr "否"
 
 #, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
+
+#, python-format
 msgid "No %s yet"
 msgstr "還没有 %s"
 
@@ -13656,6 +14208,9 @@ msgstr "没有注释"
 #, fuzzy
 msgid "No applied filters"
 msgstr "没有應用過濾器"
+
+msgid "No approved Teams destinations are configured. Contact your administrator."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -13723,13 +14278,6 @@ msgstr "找不到資料"
 
 msgid "No data in file"
 msgstr "文件中無數據"
-
-#, fuzzy
-msgid "No databases available"
-msgstr "没有可用的資料庫"
-
-msgid "No databases match your search"
-msgstr "没有與您的搜索匹配的資料庫"
 
 msgid "No description available."
 msgstr "没有可用的描述"
@@ -13916,6 +14464,10 @@ msgid ""
 "No semantic layers are available to you. Ask your administrator to set up"
 " a semantic layer or grant you access to one."
 msgstr "您沒有可用的語意層。請洽詢管理員設定語意層，或授予您存取權限。"
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -14112,6 +14664,10 @@ msgstr "Not In"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "不在此資料集中，因此檢視者將看不到：%s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "非空"
 
@@ -14135,6 +14691,9 @@ msgstr "不是最新的"
 #, fuzzy
 msgid "Nothing here yet"
 msgstr "無觸發"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "無觸發"
@@ -14551,6 +15110,9 @@ msgstr "在 SQL 工具箱中打開"
 msgid "Open in SQL lab"
 msgstr "在 SQL 工具箱中打開"
 
+msgid "Open in Superset"
+msgstr ""
+
 msgid "Open page"
 msgstr ""
 
@@ -14584,6 +15146,12 @@ msgstr "運算符"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "未定義聚合器的運算符：%(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -14610,12 +15178,29 @@ msgstr "可選維度，用來將圖表拆成多個 K線系列。"
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr "用於縮放每個點大小的選用指標。點的面積會在最小與最大點大小之間線性縮放。"
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "數據列的可選名稱"
@@ -14624,7 +15209,7 @@ msgid "Optional warning about use of this metric"
 msgstr "關於使用此指標的可選警告"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid ""
 "Optional. When set together with Low color, Mid color, and High color "
 "below, colors diverge from Mid color at this value toward Low color below"
@@ -15052,6 +15637,33 @@ msgstr "百分比閥值"
 msgid "Percentages"
 msgstr "百分比"
 
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit need the totals of the first %(row_limit)s"
+" rows, and none were computed."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table are not supported on this"
+" database."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit of a paged table can be computed for at "
+"most %(max_rows)s rows on this datasource. Lower the row limit, or "
+"compute percentages over all records."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table cannot be combined with "
+"time comparison. Compute percentages over all records, or turn off server"
+" pagination."
+msgstr ""
+
 msgid "Performance"
 msgstr "性能"
 
@@ -15227,6 +15839,9 @@ msgstr "每個序列的像素高度"
 msgid "Pixels"
 msgstr "像素"
 
+msgid "Placements you edited were changed since your revision."
+msgstr ""
+
 msgid "Plain"
 msgstr "平铺"
 
@@ -15399,6 +16014,9 @@ msgstr "垂直地繪制數據中每一行的單個指標，並將它們链接成
 
 msgid "Plugins"
 msgstr "插件"
+
+msgid "Plural name"
+msgstr ""
 
 #, fuzzy
 msgid "Point Cluster Map"
@@ -15833,6 +16451,10 @@ msgstr "範圍類型"
 msgid "Ranges"
 msgstr "範圍"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "排名"
 
@@ -15871,10 +16493,23 @@ msgstr "重新選擇此圖表的欄位"
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "已重新排列版面配置"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15925,6 +16560,9 @@ msgstr "長方形"
 #, fuzzy
 msgid "Recurring (every)"
 msgstr "週期性重複（每）"
+
+msgid "Redo"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -16129,6 +16767,13 @@ msgstr "刪除群組"
 msgid "Remove item"
 msgstr "删除項"
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Remove mapping"
@@ -16154,10 +16799,21 @@ msgstr "從日誌中删除查詢"
 msgid "Remove sheet"
 msgstr "移除工作表"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "已移除 %s '%s'"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16208,6 +16864,10 @@ msgstr "重命名選項卡"
 #, fuzzy
 msgid "Renamed chart"
 msgstr "已重新命名圖表"
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
 
 #, fuzzy
 msgid "Render HTML"
@@ -16565,6 +17225,13 @@ msgstr "重設您的 %(app_name)s 密碼"
 msgid "Resize"
 msgstr "重置"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -16595,6 +17262,22 @@ msgstr "還原此版本"
 msgid "Restore this version?"
 msgstr "要還原此版本嗎？"
 
+#, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored to '%s' version"
@@ -16610,6 +17293,10 @@ msgstr "已還原至版本 %s"
 msgid "Restored version"
 msgstr "已還原的版本"
 
+#, python-format
+msgid "Restored version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored version · %s"
@@ -16621,6 +17308,11 @@ msgid ""
 "Restoring creates a new version. Your existing version history will not "
 "be lost."
 msgstr "還原會建立新版本，您現有的版本歷史記錄不會遺失。"
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -16660,6 +17352,9 @@ msgstr "作者"
 #, fuzzy
 msgid "Retry fetching results"
 msgstr "重新獲取结果"
+
+msgid "Retry filter"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16876,6 +17571,12 @@ msgstr "縱向（左對齊）"
 
 msgid "Rows per page, 0 means no pagination"
 msgstr "每頁行數，0 表示没有分頁"
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
 
 msgid "Rows subtotal position"
 msgstr "行小計的位置"
@@ -17285,6 +17986,13 @@ msgstr "保存的查詢未找到"
 msgid "Saved query parameters are invalid."
 msgstr "保存的查詢参數無效"
 
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -17300,6 +18008,9 @@ msgstr ""
 msgid ""
 "Saved warning settings are invalid. Turn warnings off to clear invalid "
 "fields."
+msgstr ""
+
+msgid "Saving your changes…"
 msgstr ""
 
 #, fuzzy
@@ -17493,6 +18204,9 @@ msgstr "使用列"
 msgid "Search editors"
 msgstr "搜尋編輯者"
 
+msgid "Search groups"
+msgstr ""
+
 #, fuzzy
 msgid "Search in filters"
 msgstr "搜索 / 過濾"
@@ -17501,9 +18215,15 @@ msgstr "搜索 / 過濾"
 msgid "Search metrics by key or label"
 msgstr "搜索指標和列"
 
+msgid "Search rules"
+msgstr ""
+
 #, fuzzy
 msgid "Search tags"
 msgstr "選擇標籤"
+
+msgid "Search users"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fi, fr, it, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
@@ -17520,6 +18240,18 @@ msgstr "搜索..."
 #, fuzzy
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "搜尋所有文字欄位：名稱、描述、資料庫與結構描述"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 msgid "Second"
 msgstr "秒"
@@ -17553,6 +18285,10 @@ msgstr "%s 秒"
 
 msgid "Secure extra"
 msgstr "安全"
+
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
+msgstr ""
 
 msgid "Security"
 msgstr "安全"
@@ -17641,6 +18377,9 @@ msgstr "選擇列"
 
 msgid "Select a dashboard"
 msgstr "選擇看板"
+
+msgid "Select a data connection"
+msgstr ""
 
 #, fuzzy
 msgid "Select a database"
@@ -17744,6 +18483,9 @@ msgstr "選擇所有數據"
 #, fuzzy
 msgid "Select all items"
 msgstr "選擇所有項"
+
+msgid "Select an approved Teams channel"
+msgstr ""
 
 #, fuzzy
 msgid "Select catalog or type to search catalogs"
@@ -17856,6 +18598,9 @@ msgstr "選取編輯者"
 #, fuzzy
 msgid "Select file"
 msgstr "選擇文件"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "選擇過濾器"
@@ -18199,6 +18944,9 @@ msgid_plural ""
 "deleted."
 msgstr[0] "語意來源正被 %(count)s 個相依資產使用，無法刪除。"
 
+msgid "Semantic view"
+msgstr ""
+
 #, fuzzy
 msgid "Semantic view could not be created."
 msgstr "無法創建數據集。"
@@ -18206,6 +18954,9 @@ msgstr "無法創建數據集。"
 #, fuzzy
 msgid "Semantic view could not be deleted."
 msgstr "CSS 模板不能被删除"
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 #, fuzzy
 msgid "Semantic view could not be updated."
@@ -18242,6 +18993,9 @@ msgstr "語義視圖"
 #, fuzzy
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr "語意檢視無法強制執行訪客資料列層級安全性規則。"
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18697,6 +19451,9 @@ msgstr "顯示數據的層次關係與表示的值。按面積劃分顯示其占
 msgid "Show info tooltip"
 msgstr "顯示訊息提示"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "顯示標籤"
 
@@ -18796,6 +19553,9 @@ msgstr "在軸上顯示主要刻度。"
 #, fuzzy
 msgid "Show the numbers along the value axis."
 msgstr "沿數值軸顯示數字。"
+
+msgid "Show the published canvas"
+msgstr ""
 
 #, fuzzy
 msgid "Show total"
@@ -18933,6 +19693,9 @@ msgstr "需要值"
 msgid "Skip spaces after delimiter"
 msgstr "在分隔符之後跳過空格。"
 
+msgid "Skip to main content"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy, python-format
@@ -19067,6 +19830,9 @@ msgid ""
 "cancelled. Copy your edits, close this dialog, and reopen the dataset to "
 "reapply them."
 msgstr "其他人或您的其他瀏覽器分頁在您開啟此資料集後已儲存了它。現在儲存會復原那些變更，因此已取消儲存。請複製您的編輯內容，關閉此對話框，然後重新開啟資料集以重新套用。"
+
+msgid "Something went wrong"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19269,6 +20035,9 @@ msgstr "標記線"
 
 msgid "Spatial"
 msgstr "空間"
+
+msgid "Spatial Index"
+msgstr ""
 
 msgid "Specific Date/Time"
 msgstr "具體日期/時間"
@@ -19965,6 +20734,9 @@ msgstr "目標颜色"
 msgid "Target category"
 msgstr "目標類别"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "目標值"
 
@@ -20016,6 +20788,32 @@ msgstr "標籤"
 #, fuzzy
 msgid "Tasks will appear here as background operations are executed."
 msgstr "當背景操作執行時，任務將顯示在此處。"
+
+msgid ""
+"Teams delivery is unavailable. Contact your administrator to check the "
+"integration configuration and optional Teams dependency."
+msgstr ""
+
+msgid "Teams delivery requires an alert with attachments disabled."
+msgstr ""
+
+msgid "Teams deployment is not configured"
+msgstr ""
+
+msgid "Teams destination"
+msgstr ""
+
+msgid "Teams destination is not approved"
+msgstr ""
+
+msgid "Teams destination keys must be unique within a schedule"
+msgstr ""
+
+msgid "Teams recipients require an alert schedule"
+msgstr ""
+
+msgid "Teams recipients require disabled attachments (NONE format)"
+msgstr ""
 
 #, fuzzy
 msgid "Template"
@@ -20092,6 +20890,15 @@ msgstr "文本對齊"
 msgid "Text embedded in email"
 msgstr "郵件中嵌入的文本"
 
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
@@ -20151,14 +20958,6 @@ msgstr ""
 "CTA（create table as select）只能與最後一條語句為 SELECT 的查詢一起運行。請確保查詢的最後一個語句是 "
 "SELECT。然後再次嘗試運行查詢。"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr "自訂 SQL 指標「%(metric)s」不是聚合函式，無法與 GROUP BY 搭配使用。請將其包在聚合函式中，例如 %(example)s。"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20200,6 +20999,22 @@ msgstr ""
 #, fuzzy
 msgid "The Length filter requires a numeric value."
 msgstr "長度篩選器需要數值。"
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -20313,10 +21128,23 @@ msgid ""
 "version, then retry."
 msgstr ""
 
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
 msgstr "用於分配颜色的源節點類别。如果一個節點與多個類别關聯，则只使用第一個類别"
+
+msgid "The chart could not be loaded."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -20397,6 +21225,13 @@ msgid ""
 msgstr ""
 "此配色方案正被自定義標籤颜色覆盖。\n"
 "請在高級設定中檢查 JSON 元數據。"
+
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
+msgid "The column containing H3 hexagon indices"
+msgstr ""
 
 #, fuzzy
 msgid "The column header label"
@@ -20552,6 +21387,12 @@ msgstr "資料庫已删除。"
 msgid "The database was not found."
 msgstr "資料庫没有找到"
 
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
+
 msgid "The dataset associated with this chart no longer exists"
 msgstr "這個圖表所链接的數據集可能被删除了。"
 
@@ -20642,6 +21483,9 @@ msgstr "給看板增加名稱"
 
 msgid "The distance between cells, in pixels"
 msgstr "單元格之間的距離，以像素為單位"
+
+msgid "The draft changed since your revision; reload it."
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -20944,6 +21788,23 @@ msgstr "GetCapabilities中描述的圖層名稱"
 msgid "The name of the rule must be unique"
 msgstr "名稱必須是唯一的"
 
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
+msgstr ""
+
 msgid "The number color \"steps\""
 msgstr "色彩 \"Steps\" 數字"
 
@@ -20977,6 +21838,22 @@ msgid ""
 "The number of rows displayed is limited to %(rows)d by the query and "
 "limit dropdown."
 msgstr "顯示的行數由查詢和【行限制】下拉菜單共同限制為 %(rows)d 行。"
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
 
 msgid "The number of seconds before expiring the cache"
 msgstr "終止缓存前的時間（秒）"
@@ -21218,11 +22095,6 @@ msgid ""
 "rendered size is this value multiplied by Point Radius Scale."
 msgstr "點要素的半徑，以下方指定的單位表示。最終渲染的大小為此值乘以「點半徑比例」。"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "其餘 %s 將移至「最近封存」。"
-
 msgid "The report has been created"
 msgstr "報告已創建"
 
@@ -21364,6 +22236,12 @@ msgstr "所選的 %(type)s 正被 %(charts)s 使用。封存後，相依的圖�
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
+msgstr ""
+
+msgid ""
+"The selected metrics, dimensions and filters can't be combined in one "
+"query because the semantic view doesn't relate them. Remove a field or "
+"filter, or chart the metrics separately, then try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21748,6 +22626,15 @@ msgstr ""
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X軸刻度的布局方式"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 #, fuzzy
 msgid "The width of the Isoline in pixels"
 msgstr "等值線的寬度（以像素為單位）"
@@ -21792,6 +22679,9 @@ msgstr "無法建立主題。"
 #, fuzzy
 msgid "Theme could not be updated."
 msgstr "無法更新主題。"
+
+msgid "Theme does not exist"
+msgstr ""
 
 #, fuzzy
 msgid "Theme imported"
@@ -21851,6 +22741,9 @@ msgid ""
 "There is no chart definition associated with this component, could it "
 "have been deleted?"
 msgstr "没有與此組件關聯的圖表定義，是否已將其删除？"
+
+msgid "There is no chart to draw: the form data does not name a chart type."
+msgstr ""
 
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
@@ -22013,6 +22906,10 @@ msgstr "封存時發生問題：%s"
 msgid "There was an issue cancelling the task: %s"
 msgstr "取消工作時發生問題：%s"
 
+#, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
 #, fuzzy, python-format
 msgid "There was an issue deleting %s"
 msgstr "删除時出現問題：%s"
@@ -22042,6 +22939,10 @@ msgstr "删除所選 %s 時出現問題: %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "删除所選注释時出現問題：%s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -22105,6 +23006,12 @@ msgstr "删除所選看板時出現問題："
 #, fuzzy
 msgid "There was an issue exporting the selected queries"
 msgstr "匯出所選查詢時發生問題"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, lv, pt, pt_BR, ro, ru, sl, sr, sr_Latn, ta, uk, zh]
@@ -22296,6 +23203,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr "此操作無法復原。"
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
 msgid ""
@@ -22315,6 +23231,10 @@ msgstr "此圖表將交叉篩選應用於那些數據集包含具有相同名稱
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -22362,6 +23282,11 @@ msgstr "僅此圖表"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -22616,12 +23541,21 @@ msgstr "此資料集已分區。若未指定時間範圍就列出篩選值，會
 msgid "This defines the element to be plotted on the chart"
 msgstr "這定義了要在圖表上繪制的元素"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
 "This dimension is not compatible with the current selections. Select a "
 "compatible dimension."
 msgstr "此維度與目前的選擇不相容。請選擇相容的維度。"
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -22682,6 +23616,9 @@ msgstr ""
 #, fuzzy
 msgid "This filter already exist on the report"
 msgstr "過濾器值列表不能為空"
+
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22849,6 +23786,16 @@ msgstr "此指標與目前的選擇不相容。請選擇相容的指標。"
 msgid "This metric might be incompatible with current %s"
 msgstr "此指標可能與目前的 %s 不相容"
 
+msgid ""
+"This metric needs its date in the chart. Add the date to the chart, for "
+"example by month, then try again."
+msgstr ""
+
+msgid ""
+"This metric requires a time range. Choose a time range with a start and "
+"end date, then try again."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -22893,6 +23840,9 @@ msgid ""
 "before. Please validate them, then accept this notice or save the chart."
 msgstr "此樞紐分析表使用了舊版的每表彙總設定，視您升級前的版本而定，該設定可能已過時或不正確。現在已能正確計算，因此總計與小計可能與先前不同。請先驗證，然後確認此通知或儲存圖表。"
 
+msgid "This placement has no data binding."
+msgstr ""
+
 msgid ""
 "This query preparation is no longer available or has changed. Run the "
 "query again."
@@ -22903,6 +23853,11 @@ msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
+msgstr ""
+
+msgid ""
+"This saved Teams destination is unavailable. Ask your administrator to "
+"restore it or choose another destination."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -22939,12 +23894,64 @@ msgstr "本節包含允許對查詢结果進行高級分析處理後的選項。
 msgid "This section contains validation errors"
 msgstr "這部分有錯誤"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
-msgstr "此語意層沒有相依的語意檢視。此操作無法復原。"
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23067,21 +24074,14 @@ msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] "這是由以下因素引發的："
 
+msgid "This widget is unavailable"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "這將中止（停止）所有 %s 位訂閱者的任務。"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] "這也會永久刪除其 %s 個語意檢視。此操作無法復原。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -23263,6 +24263,11 @@ msgstr "時間範圍"
 msgid "Time range"
 msgstr "時間範圍"
 
+msgid ""
+"Time range of the time filters Explore adds for this dataset, such as on "
+"new charts."
+msgstr ""
+
 #, fuzzy
 msgid "Time ratio"
 msgstr "時間粒度（grain）"
@@ -23397,6 +24402,9 @@ msgstr "切換以顯示/隱藏圖例中的「全選/反選」按鈕。"
 #, fuzzy
 msgid "Token Request URI"
 msgstr "權杖請求 URI"
+
+msgid "Tokens expired or expiring soon"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23544,11 +24552,20 @@ msgstr "轉置透視圖"
 msgid "Treat values as categorical."
 msgstr "將值視為分類。"
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "樹狀圖"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "布局"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "方向"
@@ -23918,6 +24935,9 @@ msgid ""
 " as \"1 month ago\"."
 msgstr "無法解讀時間偏移量：%(offset)s。請使用相對時間，例如「1 month ago」。"
 
+msgid "Unable to load Teams destinations. Try reopening this dialog."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Unable to load columns for the selected table."
@@ -24200,6 +25220,9 @@ msgstr "未命名的數據集"
 msgid "Untitled Query"
 msgstr "未命名的查詢"
 
+msgid "Untitled canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Untitled chart"
@@ -24217,6 +25240,9 @@ msgstr "未命名資料集"
 
 msgid "Untitled query"
 msgstr "未命名的查詢"
+
+msgid "Untitled tab"
+msgstr ""
 
 #, fuzzy
 msgid "Unverified"
@@ -24401,6 +25427,9 @@ msgstr ""
 #, fuzzy
 msgid "Use gradient"
 msgstr "時間粒度（grain）"
+
+msgid "Use instance default"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24650,7 +25679,7 @@ msgid "Value transform"
 msgstr "數值轉換"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid ""
 "Value: type the exact numbers used for coloring below. % of column is "
 "unavailable with Server pagination enabled, since each page would compute"
@@ -24661,7 +25690,7 @@ msgstr ""
 "%」，因為每一頁會計算出不同的百分比。啟用伺服器分頁時，現有的百分比規則會使用自動資料範圍。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid ""
 "Value: type the exact numbers used for coloring below. % of column: type "
 "a percentage of the column maximum or sum selected below, so the rule "
@@ -24706,6 +25735,10 @@ msgstr "在其他篩選器中選取的值將影響篩選器選項，以僅顯示
 
 msgid "Version"
 msgstr "版本"
+
+#, python-format
+msgid "Version %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24804,6 +25837,10 @@ msgid ""
 "datasource permissions."
 msgstr "檢視者是可以檢視儀表板的對象清單。若未定義任何檢視者，則具有適當資料來源權限的所有使用者皆可存取該儀表板。"
 
+#, python-format
+msgid "Viewing %s"
+msgstr ""
+
 msgid "Viewport"
 msgstr "視口"
 
@@ -24811,6 +25848,12 @@ msgstr "視口"
 #, fuzzy
 msgid "Views must be a list of objects"
 msgstr "檢視必須是物件清單"
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
 
 #, fuzzy
 msgid "Virtual"
@@ -24832,6 +25875,9 @@ msgstr "虛擬數據集查詢必須是只讀的"
 #, fuzzy, python-format
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "虛擬資料集範本錯誤：%(msg)s"
+
+msgid "Visual"
+msgstr ""
 
 msgid "Visual Tweaks"
 msgstr "視觉調整"
@@ -24863,6 +25909,11 @@ msgid ""
 "Visualize geospatial data like 3D buildings, landscapes, or objects in "
 "grid view."
 msgstr "在格狀視圖中視覺化地理空間資料，例如 3D 建築物、景觀或物件。"
+
+msgid ""
+"Visualize geospatial data using H3 hexagonal indexing system with "
+"optional elevation"
+msgstr ""
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -25370,6 +26421,9 @@ msgstr "是否啟用更改圖形位置和縮放。"
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "是否在强制布局模式下啟用節點拖動。"
 
+msgid "Whether to extrude hexagons in 3D"
+msgstr ""
+
 #, fuzzy
 msgid "Whether to fill the objects"
 msgstr "是否填充對象"
@@ -25447,9 +26501,27 @@ msgstr "在懸停時突出顯示哪些關係"
 msgid "Whisker/outlier options"
 msgstr "異常值/離群值選項"
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 #, fuzzy
 msgid "Why do I need to create a database?"
 msgstr "增加一個新資料庫?"
+
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
 
 msgid "Width"
 msgstr "寬度"
@@ -25474,6 +26546,19 @@ msgstr "視窗不得超過 %(max)s"
 
 msgid "With a subheader"
 msgstr "子標題"
+
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
+msgstr ""
 
 msgid "Word Cloud"
 msgstr "詞彙雲"
@@ -25661,6 +26746,9 @@ msgstr "是的，取消"
 msgid "Yes, overwrite changes"
 msgstr "是的，覆盖"
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "你給 %s %ss 增加了標籤"
@@ -25837,6 +26925,9 @@ msgstr "您無權存取下列資料表：%s。"
 msgid "You do not have permission to access this datasource"
 msgstr "您沒有存取此資料來源的權限"
 
+msgid "You do not have permission to change this layout."
+msgstr ""
+
 #, fuzzy, python-format
 msgid "You do not have permission to edit this %s"
 msgstr "您没有編輯此 %s 的權限"
@@ -25948,6 +27039,9 @@ msgstr "您没有編輯此標籤的權限"
 #, fuzzy
 msgid "You don't have permission to export images"
 msgstr "您没有編輯此標籤的權限"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "您没有編輯此值的權限"
@@ -26140,6 +27234,9 @@ msgid ""
 msgstr "您已變更資料集。任何與此新資料集相符的資料控制項（欄位、指標）均已保留。"
 
 msgid "Your account is activated. You can sign in with your credentials."
+msgstr ""
+
+msgid "Your changes were accepted but are not live yet."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
@@ -26520,6 +27617,12 @@ msgstr "布林值類型圖示"
 msgid "bottom"
 msgstr "底部"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "按钮（cmd + z）直到你保存它。"
 
@@ -26537,6 +27640,13 @@ msgstr[0] "無法刪除，因為仍有 %s 個資料集與其關聯。"
 
 msgid "cannot be empty"
 msgstr "不能為空"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
+msgid "canvases"
+msgstr ""
 
 #, fuzzy
 msgid "cell bar"
@@ -26712,6 +27822,9 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "Deck.gl - 網格圖"
 
+msgid "deck.gl H3 Hexagon"
+msgstr ""
+
 #, fuzzy
 msgid "deck.gl Heatmap"
 msgstr "Deck.gl - 热力圖"
@@ -26750,6 +27863,14 @@ msgstr "deckGL"
 #, fuzzy
 msgid "default"
 msgstr "預設"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "降序"
@@ -26825,6 +27946,9 @@ msgid "e.g. param1=value1&param2=value2"
 msgstr "例如：param1=value1&param2=value2"
 
 msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. quickstart"
 msgstr ""
 
 msgid "e.g. s3://my-bucket/athena-results/"
@@ -26980,6 +28104,9 @@ msgstr "綠色 — 增加 / 紅色 — 減少"
 #, fuzzy
 msgid "greeting"
 msgstr "日誌保留"
+
+msgid "groupby must contain at least one column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27164,8 +28291,15 @@ msgstr "大於 {max} {name}"
 msgid "multi-value type icon"
 msgstr "多值類型圖示"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "必填"
+
+msgid "n must be a positive integer"
+msgstr ""
 
 #, fuzzy
 msgid "name"
@@ -27337,6 +28471,13 @@ msgstr "查詢"
 msgid "query"
 msgstr "查詢"
 
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "query_context must be a JSON object"
@@ -27428,6 +28569,9 @@ msgstr "秒"
 #, fuzzy
 msgid "semantic layer"
 msgstr "語意層"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27568,6 +28712,12 @@ msgstr "頂部"
 #, fuzzy
 msgid "top"
 msgstr "頂部"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 #, fuzzy
 msgid "undo"

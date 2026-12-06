@@ -41,6 +41,7 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
+  isTimeComparison,
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
@@ -50,20 +51,31 @@ import {
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
+  ComparisonType,
   ensureIsArray,
   isAdhocColumn,
   isPhysicalColumn,
   validateInteger,
   QueryFormColumn,
+  QueryFormData,
   QueryMode,
+  QueryObject,
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
   withLabel,
+  FeatureFlag,
+  isFeatureEnabled,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { isEmpty, last } from 'lodash-es';
 import { PAGE_SIZE_OPTIONS, SERVER_PAGE_SIZE_OPTIONS } from './consts';
+import { TREE_QUERY_MODE } from './queryMode';
+import {
+  treeLevelsSection,
+  treeModeOnInit,
+  treeServerPageLength,
+} from './TreeTable/controlPanel';
 
 /**
  * Generate comparison column names for a given column.
@@ -77,8 +89,11 @@ const generateComparisonColumns = (colname: string) =>
 const generateComparisonColumnTypes = (count: number) =>
   Array(count).fill(GenericDataType.Numeric);
 
-function getQueryMode(controls: ControlStateMapping): QueryMode {
+function getQueryMode(
+  controls: ControlStateMapping,
+): QueryMode | typeof TREE_QUERY_MODE {
   const mode = controls?.query_mode?.value;
+  if (mode === TREE_QUERY_MODE) return TREE_QUERY_MODE;
   if (mode === QueryMode.Aggregate || mode === QueryMode.Raw) {
     return mode as QueryMode;
   }
@@ -117,13 +132,16 @@ const processComparisonColumns = (columns: any[], suffix: string) =>
 /**
  * Visibility check
  */
-function isQueryMode(mode: QueryMode) {
+function isQueryMode(mode: QueryMode | typeof TREE_QUERY_MODE) {
   return ({ controls }: Pick<ControlPanelsContainerProps, 'controls'>) =>
     getQueryMode(controls) === mode;
 }
 
 const isAggMode = isQueryMode(QueryMode.Aggregate);
 const isRawMode = isQueryMode(QueryMode.Raw);
+const isTreeMode = isQueryMode(TREE_QUERY_MODE);
+const isNotTreeMode = (state: Pick<ControlPanelsContainerProps, 'controls'>) =>
+  !isTreeMode(state);
 
 const validateAggControlValues = (
   controls: ControlStateMapping,
@@ -143,8 +161,26 @@ const queryMode: ControlConfig<'RadioButtonControl'> = {
     [QueryMode.Aggregate, QueryModeLabel[QueryMode.Aggregate]],
     [QueryMode.Raw, QueryModeLabel[QueryMode.Raw]],
   ],
-  mapStateToProps: ({ controls }) => ({ value: getQueryMode(controls) }),
-  rerender: ['all_columns', 'groupby', 'metrics', 'percent_metrics'],
+  mapStateToProps: ({ controls }) => ({
+    value: getQueryMode(controls),
+    options: [
+      [QueryMode.Aggregate, QueryModeLabel[QueryMode.Aggregate]],
+      [QueryMode.Raw, QueryModeLabel[QueryMode.Raw]],
+      ...(isFeatureEnabled(FeatureFlag.TableV2TreeModeEnabled) ||
+      isTreeMode({ controls })
+        ? [[TREE_QUERY_MODE, t('Tree')]]
+        : []),
+    ],
+  }),
+  rerender: [
+    'all_columns',
+    'groupby',
+    'metrics',
+    'percent_metrics',
+    'levels',
+    'tree_server_page_length',
+    'row_limit',
+  ],
 };
 
 const allColumnsControl: typeof sharedControls.groupby = {
@@ -170,6 +206,50 @@ const allColumnsControl: typeof sharedControls.groupby = {
   resetOnHide: false,
 };
 
+/**
+ * "Row limit" percentages on a server-paginated chart are shares of every row
+ * within the row limit. The backend refuses the combinations it can't compute;
+ * Explore can only see time comparison, so the other cases (some data sources
+ * and databases) get a general note.
+ */
+function getPercentMetricsWarning(
+  controls: ControlStateMapping,
+  formData: QueryFormData,
+): string | undefined {
+  if (
+    !controls?.server_pagination?.value ||
+    (controls.percent_metric_calculation?.value || 'row_limit') !==
+      'row_limit' ||
+    ensureIsArray(controls.percent_metrics?.value).length === 0
+  ) {
+    return undefined;
+  }
+  // As buildQuery decides: only regular metrics are compared, so without any
+  // the request carries no time offsets and the backend does not refuse it.
+  if (
+    isTimeComparison(
+      {
+        // form_data only satisfies the type; the controls below decide.
+        ...formData,
+        comparison_type: controls.comparison_type?.value as
+          | ComparisonType
+          | undefined,
+        time_compare: controls.time_compare?.value as
+          | QueryFormData['time_compare']
+          | undefined,
+      },
+      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+    )
+  ) {
+    return t(
+      'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
+    );
+  }
+  return t(
+    "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error.",
+  );
+}
+
 const percentMetricsControl: typeof sharedControls.metrics = {
   ...sharedControls.metrics,
   label: t('Percentage metrics'),
@@ -180,7 +260,10 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   ),
   visibility: isAggMode,
   resetOnHide: false,
-  mapStateToProps: ({ datasource, controls }, controlState) => ({
+  // The warning reads other controls, so recompute at render from the current
+  // controls rather than track each one as a dependency.
+  shouldMapStateToProps: () => true,
+  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -191,6 +274,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
+    warning: getPercentMetricsWarning(controls, form_data),
   }),
   rerender: ['groupby', 'metrics'],
   default: [],
@@ -224,6 +308,7 @@ export const ROW_LIMIT_OPTIONS_TABLE = [
 ];
 
 const config: ControlPanelConfig = {
+  onInit: treeModeOnInit,
   controlPanelSections: [
     {
       label: t('Query'),
@@ -405,6 +490,8 @@ const config: ControlPanelConfig = {
             config: {
               type: 'CheckboxControl',
               label: t('Server pagination'),
+              visibility: isNotTreeMode,
+              resetOnHide: false,
               description: t(
                 'Enable server side pagination of results (experimental feature)',
               ),
@@ -434,12 +521,20 @@ const config: ControlPanelConfig = {
               shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
                 disabled: isServerPaginationUnsupported(state),
+                resetOnHide: !state.controls?.server_pagination?.value,
               }),
               description: t('Rows per page, 0 means no pagination'),
               visibility: ({ controls }: ControlPanelsContainerProps) =>
+                isNotTreeMode({ controls }) &&
                 Boolean(controls?.server_pagination?.value),
               validators: [withLabel(validateInteger, t('Server Page Length'))],
             },
+          },
+        ],
+        [
+          {
+            name: 'tree_server_page_length',
+            config: treeServerPageLength,
           },
         ],
         [
@@ -452,17 +547,20 @@ const config: ControlPanelConfig = {
               clearable: false,
               shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
-                paginationUnsupported: isServerPaginationUnsupported(state),
+                paginationUnsupported:
+                  isTreeMode(state) || isServerPaginationUnsupported(state),
                 choices: formatSelectOptions(
                   ROW_LIMIT_OPTIONS_TABLE.filter(
                     value =>
-                      !isServerPaginationUnsupported(state) ||
+                      (!isTreeMode(state) &&
+                        !isServerPaginationUnsupported(state)) ||
                       value <=
                         (state?.common?.conf?.SQL_MAX_ROW || DEFAULT_MAX_ROW),
                   ),
                 ),
                 maxValue: state?.common?.conf?.TABLE_VIZ_MAX_ROW_SERVER,
-                server_pagination: state?.form_data?.server_pagination,
+                server_pagination:
+                  !isTreeMode(state) && state?.form_data?.server_pagination,
                 maxValueWithoutServerPagination:
                   state?.common?.conf?.SQL_MAX_ROW,
               }),
@@ -515,7 +613,12 @@ const config: ControlPanelConfig = {
       ],
     },
     {
+      ...treeLevelsSection,
+      visibility: isTreeMode,
+    },
+    {
       label: t('Options'),
+      visibility: isNotTreeMode,
       expanded: true,
       controlSetRows: [
         [
@@ -610,6 +713,7 @@ const config: ControlPanelConfig = {
     },
     {
       label: t('Multi-level header'),
+      visibility: isNotTreeMode,
       expanded: true,
       controlSetRows: [
         [
@@ -633,6 +737,7 @@ const config: ControlPanelConfig = {
     },
     {
       label: t('Visual formatting'),
+      visibility: isNotTreeMode,
       expanded: true,
       controlSetRows: [
         [
@@ -898,9 +1003,7 @@ const config: ControlPanelConfig = {
               type: 'ConditionalFormattingControl',
               renderTrigger: true,
               label: t('Custom conditional formatting'),
-              description: t(
-                'Apply conditional color formatting to numeric columns',
-              ),
+              description: t('Apply conditional color formatting to columns'),
               shouldMapStateToProps() {
                 return true;
               },
@@ -971,29 +1074,37 @@ const config: ControlPanelConfig = {
                       })),
                     ]
                   : [];
-                const numericColumns = hasColumns
+                // Paired with its dataType by original index before
+                // filtering, so a column's type stays correct even when
+                // colnames has duplicates (filtering first and re-deriving
+                // the type afterwards, by value or by post-filter index,
+                // both break on a duplicate colname). String/Boolean columns
+                // are excluded during time comparison: the synthetic
+                // Main/#/△/% columns processComparisonColumns() generates
+                // below don't carry a categorical dataType of their own.
+                const eligibleColumns = hasColumns
                   ? colnames
-                      .filter(
-                        (colname: string, index: number) =>
-                          coltypes[index] === GenericDataType.Numeric,
-                      )
-                      .map((colname: string) => ({
+                      .map((colname: string, index: number) => ({
                         value: colname,
                         label: Array.isArray(verboseMap)
                           ? colname
                           : (verboseMap?.[colname] ?? colname),
-                        // Every entry here already passed the Numeric filter
-                        // above, so the type is always Numeric — no need to
-                        // re-look it up (which breaks on duplicate colnames).
-                        dataType: GenericDataType.Numeric,
+                        dataType: coltypes[index],
                       }))
+                      .filter(
+                        col =>
+                          col.dataType === GenericDataType.Numeric ||
+                          (!hasTimeComparison &&
+                            (col.dataType === GenericDataType.String ||
+                              col.dataType === GenericDataType.Boolean)),
+                      )
                   : [];
                 const columnOptions = hasTimeComparison
                   ? processComparisonColumns(
-                      numericColumns || [],
+                      eligibleColumns || [],
                       ensureIsArray(timeCompareValue)[0]?.toString() || '',
                     )
-                  : numericColumns;
+                  : eligibleColumns;
 
                 return {
                   removeIrrelevantConditions: chartStatus === 'success',

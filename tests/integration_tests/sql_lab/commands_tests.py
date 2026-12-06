@@ -98,7 +98,9 @@ class TestQueryEstimationCommand(SupersetTestCase):
         command = estimate.QueryEstimationCommand(data)
 
         db_mock = mock.Mock()
-        db_mock.db_engine_spec = mock.Mock()
+        db_mock.db_engine_spec = mock.Mock(
+            wraps=BaseEngineSpec, engine=BaseEngineSpec.engine
+        )
         db_mock.db_engine_spec.estimate_query_cost = mock.Mock(
             side_effect=SupersetTimeoutException(
                 error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
@@ -138,7 +140,9 @@ class TestQueryEstimationCommand(SupersetTestCase):
         payload = [{"value": 100}]
 
         db_mock = mock.Mock()
-        db_mock.db_engine_spec = mock.Mock()
+        db_mock.db_engine_spec = mock.Mock(
+            wraps=BaseEngineSpec, engine=BaseEngineSpec.engine
+        )
         estimate_response = [{"Total cost": 100}]
         db_mock.db_engine_spec.estimate_query_cost = mock.Mock(
             return_value=estimate_response

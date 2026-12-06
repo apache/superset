@@ -150,6 +150,14 @@ for how the column should be treated in the Explore workflow:
 
 <img src={useBaseUrl('/img/tutorial/tutorial_column_properties.png')} />
 
+In the dataset editor's **Columns** tab, use **Default time filter** beside
+**Default datetime column** to set the range of the time filters Explore adds
+for this dataset, for example on a new chart or when you add a datetime column
+to the filters. Opening a saved chart doesn't change its range.
+**Use instance default** inherits the administrator's setting, and **No filter**
+means an unbounded range. Chart authors can change the range before saving
+their charts.
+
 #### Snowflake column name casing
 
 For physical Snowflake datasets, Superset uses the dialect's automatic identifier
@@ -627,12 +635,19 @@ When you return to a dashboard with selected native filters, those values apply 
 in each filter's configured scope. A filter scoped to one tab does not apply to charts
 outside that scope.
 
+### Retrying a Filter
+
+If a dashboard filter cannot load its options, select **Retry filter** below the
+error to load them again without reloading the dashboard. Wait for the options to
+load before you select values. If the error returns, check the connection or ask
+an administrator to check the filter's dataset.
+
 ### Auto-Refresh
 
 Dashboards can be configured to refresh automatically at a fixed interval without user interaction. Open a dashboard, click the **⋮** (more options) menu in the top-right, and select **Set auto-refresh interval**. Choose an interval (e.g., every 10 seconds, 1 minute, or 10 minutes). The setting is per-session and resets when you close the tab.
 
 :::note
-Auto-refresh triggers a full data reload for all charts on the dashboard. For dashboards with expensive queries, choose longer intervals to avoid overloading your database.
+Auto-refresh triggers a full data reload for all charts on the dashboard and re-fetches native filter options while preserving your filter selections. For dashboards with expensive queries, choose longer intervals to avoid overloading your database.
 :::
 
 ### Last Queried Timestamp

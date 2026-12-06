@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-25 03:24-0500\n"
+"POT-Creation-Date: 2026-12-05 20:08-0500\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -195,22 +195,22 @@ msgid "% calculation"
 msgstr "% aprēķins"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of"
 msgstr "% no"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of column"
 msgstr "% no kolonnas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of column total"
 msgstr "% no kolonnas kopsummas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of grand total"
 msgstr "% no kopsummas"
 
@@ -219,13 +219,21 @@ msgid "% of parent"
 msgstr "% no vecāka"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid "% of row total"
 msgstr "% no rindas kopsummas"
 
 #, no-python-format
 msgid "% of total"
 msgstr "% no kopējā"
+
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -283,6 +291,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "%(label)s fails"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -355,6 +367,10 @@ msgstr[1] "%(num)d sekundes"
 msgstr[2] "%(num)d sekunžu"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s neeksistē šajā datubāzē."
 
@@ -392,10 +408,18 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "Atgrieztas %(rows)d rindas"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s vietā \"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -412,13 +436,33 @@ msgid "%s %s"
 msgstr "%s%s"
 
 #, python-format
+msgid "%s (Bot installation required)"
+msgstr ""
+
+#, python-format
 msgid "%s (Draft)"
+msgstr ""
+
+#, python-format
+msgid "%s (Unavailable)"
+msgstr ""
+
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (kopija no %s)"
+
+#, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -524,6 +568,10 @@ msgstr[2] "%s skarto diagrammu"
 msgid "%s aggregates(s)"
 msgstr "%s agregāts(-i)"
 
+#, python-format
+msgid "%s change(s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart"
@@ -539,6 +587,17 @@ msgid_plural "%s charts updated"
 msgstr[0] "%s diagramma atjaunināta"
 msgstr[1] "%s diagrammas atjauninātas"
 msgstr[2] "%s diagrammu atjaunināts"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, fuzzy, python-format
 msgid "%s column"
@@ -598,6 +657,18 @@ msgstr[2] ""
 "%s atkarīgo resursu jūs nevarat redzēt. Vērsieties pie administratora pēc"
 " palīdzības."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -618,6 +689,10 @@ msgstr[2] "%s rindu"
 #, fuzzy, python-format
 msgid "%s imported"
 msgstr "%s importēts"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -663,24 +738,6 @@ msgid_plural "%s min ago"
 msgstr[0] "pirms %s min"
 msgstr[1] "pirms %s min"
 msgstr[2] "pirms %s min"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"%s no atlasītajiem vienumiem ir semantisks skats, ko nevar arhivēt: tas "
-"tiks neatgriezeniski dzēsts un to nevarēs atjaunot."
-msgstr[1] ""
-"%s no atlasītajiem vienumiem ir semantiski skati, ko nevar arhivēt: tie "
-"tiks neatgriezeniski dzēsti un tos nevarēs atjaunot."
-msgstr[2] ""
-"%s no atlasītajiem vienumiem ir semantiski skati, ko nevar arhivēt: tie "
-"tiks neatgriezeniski dzēsti un tos nevarēs atjaunot."
 
 #, python-format
 msgid "%s operator(s)"
@@ -786,6 +843,14 @@ msgstr "Izvēlēta cilne %s"
 #, python-format
 msgid "%s updated"
 msgstr "%s atjaunināts"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -952,6 +1017,12 @@ msgstr "... un vēl %s citi"
 msgid "0 Selected"
 msgstr "0 izvēlēts"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1 kalendārās dienas biežums"
 
@@ -1051,6 +1122,9 @@ msgstr "1M"
 
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2 gadi"
@@ -1305,6 +1379,9 @@ msgstr "Ar komatu atdalīts kolonnu saraksts, kas jāanalizē kā datumi"
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "Ar komatu atdalīts shēmu saraksts, kurās atļauts augšupielādēt failus."
 
+msgid "A configured Teams destination key is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1350,6 +1427,9 @@ msgstr ""
 "Vārdnīca ar kolonnu nosaukumiem un to datu tipiem, ja nepieciešams mainīt"
 " noklusējuma vērtības. Piemērs: {\"user_id\":\"int\"}. Atbalstītos datu "
 "tipus skatiet Python Pandas bibliotēkā."
+
+msgid "A download reason is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1553,6 +1633,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Lasāms URL jūsu infopanelim"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "Atsauce uz [Laika] konfigurāciju, ņemot vērā granularitāti"
 
@@ -1577,6 +1660,11 @@ msgstr "Noteikums ar šādu nosaukumu jau pastāv."
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1585,6 +1673,11 @@ msgid ""
 msgstr ""
 "Semantiskā vaicājuma filtrs nav derīgs. Pārbaudiet tā operatoru un "
 "vērtības un mēģiniet vēlreiz."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1706,6 +1799,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "atslēga a-z"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "UN"
 
@@ -1782,6 +1881,9 @@ msgstr "Piekļuve"
 
 msgid "Access token"
 msgstr "Piekļuves talons"
+
+msgid "Accessible"
+msgstr ""
 
 msgid "Account"
 msgstr "Konts"
@@ -1921,6 +2023,9 @@ msgstr "Pievienot anotāciju slāni"
 msgid "Add another notification method"
 msgstr "Pievienot vēl vienu paziņošanas metodi"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "Pievienot aprēķinātās kolonnas datu kopai \"Rediģēt datu avotu\" logā"
 
@@ -2011,6 +2116,9 @@ msgstr ""
 msgid "Add item"
 msgstr "Pievienot ierakstu"
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr "Pievienot metriku"
 
@@ -2092,6 +2200,13 @@ msgstr "Pievienots"
 #, fuzzy, python-format
 msgid "Added %s '%s'"
 msgstr "Pievienots %s '%s'"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2222,11 +2337,6 @@ msgstr "Ietekmētie infopaneļi"
 msgid "Affected Datasets"
 msgstr "Ietekmētās datu kopas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "Ietekmētie semantiskie skati"
-
 msgid "After"
 msgstr "Pēc"
 
@@ -2306,6 +2416,9 @@ msgstr "Brīdinājuma saturs"
 
 msgid "Alert ended grace period."
 msgstr "Brīdinājuma labvēlības periods beidzies."
+
+msgid "Alert execution failed. Contact the alert owner for details."
+msgstr ""
 
 msgid "Alert failed"
 msgstr "Brīdinājums neizdevās"
@@ -2456,6 +2569,13 @@ msgstr "Visi filtri"
 msgid "All groupable columns"
 msgstr "Visas grupējamās kolonnas"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "Visi paneļi"
 
@@ -2552,12 +2672,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Pazīstama arī kā kastīšu diagramma ar ūsām, šī vizualizācija salīdzina "
-"saistītas metrikas sadalījumus vairākās grupās. Kaste vidū uzsver vidējo "
-"vērtību, mediānu un iekšējās 2 kvartiles. Ūsas ap katru kasti vizualizē "
-"minimumu, maksimumu, diapazonu un ārējās 2 kvartiles."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2590,6 +2708,16 @@ msgstr "Radās kļūda"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "Brīdinājums ar nosaukumu \"%(name)s\" jau eksistē"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
 
 msgid "An enabled query cost warning requires this field."
 msgstr ""
@@ -2768,6 +2896,10 @@ msgstr "Radās kļūda, ielādējot redaktoru vērtības: %s"
 msgid "An error occurred while fetching function names."
 msgstr "Radās kļūda, ielādējot funkciju nosaukumus."
 
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy, python-format
@@ -2849,6 +2981,10 @@ msgstr ""
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "Radās kļūda, importējot %s: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -3182,6 +3318,9 @@ msgstr "Piemērot filtru"
 msgid "Apply another dashboard filter"
 msgstr "Piemērojiet citu paneļa filtru"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr "Lietot nosacītu krāsu formatēšanu metrikai"
 
@@ -3199,11 +3338,17 @@ msgstr ""
 "nosaukumus vai elementu selektorus, lai izvēlētos konkrētākas "
 "komponentes."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Lietot filtrus"
 
 msgid "Apply metrics on"
 msgstr "Lietot metrikas uz"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "Apply warnings to all SQL Lab users on this connection"
 msgstr ""
@@ -3239,6 +3384,20 @@ msgstr "Arhivēt atlasītās diagrammas?"
 msgid "Archive selected dashboards?"
 msgstr "Arhivēt atlasītos informācijas paneļus?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3249,10 +3408,12 @@ msgstr "Arhivēts"
 msgid "Archived %s item(s)"
 msgstr "Arhivēti %s vienumi"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "Arhivēti %s vienumi; neatgriezeniski izdzēsti %s semantiskie skati"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3274,6 +3435,12 @@ msgstr "Arhivētie vienumi ir jāatjauno, pirms tos var atvērt."
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "Arhivēts: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3304,6 +3471,9 @@ msgstr "Vai tiešām vēlaties dzēst atlasīto %s?"
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "Vai tiešām vēlaties dzēst izvēlētās anotācijas?"
+
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "Vai tiešām vēlaties dzēst izvēlētās diagrammas?"
@@ -3413,6 +3583,9 @@ msgstr "Bulta"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask the chat to add widgets to it."
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr "Piešķirt parametru kopu kā"
 
@@ -3436,6 +3609,9 @@ msgstr ""
 
 msgid "Attribution"
 msgstr "Attiecinājums"
+
+msgid "Audit info"
+msgstr ""
 
 msgid "August"
 msgstr "Augusts"
@@ -3560,6 +3736,9 @@ msgstr "Atpakaļ"
 msgid "Back to all"
 msgstr "Atpakaļ uz visu"
 
+msgid "Back to current"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Back to sign in"
@@ -3666,6 +3845,11 @@ msgid "BigQuery cannot provide an estimate when row-level security hides usage."
 msgstr ""
 
 msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
+msgid ""
+"BigQuery quota exceeded while listing projects. Please retry later or "
+"request a quota increase from Google Cloud."
 msgstr ""
 
 msgid "Bins"
@@ -3782,8 +3966,17 @@ msgstr ""
 "vērā, ka šī funkcija tikai paplašina\n"
 "                ass diapazonu. Tā nesamazina datu apjomu."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "Kastīšu diagramma"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -3918,11 +4111,20 @@ msgstr "CSS veidne"
 msgid "CSS template not found."
 msgstr "CSS veidne nav atrasta."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS veidnes"
 
 msgid "CSS templates could not be deleted."
 msgstr "CSS veidnes nevarēja dzēst."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "CSV eksports"
@@ -4065,6 +4267,19 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr "Nevar piekļūt vaicājumam"
 
+msgid "Cannot archive semantic views"
+msgstr ""
+
+#, python-format
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+#, python-format
+msgid ""
+"Cannot compute percentages over the row limit: the result has no "
+"%(columns)s column."
+msgstr ""
+
 msgid "Cannot delete a database that has datasets attached"
 msgstr "Nevar dzēst datubāzi, kurai ir pievienotas datu kopas"
 
@@ -4121,6 +4336,24 @@ msgstr "Nevar ievietot mapes noklusējuma mapēs"
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Nevar parsēt laika virkni [%(human_readable)s]"
+
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
 
 msgid "Captcha"
 msgstr "Captcha"
@@ -4287,13 +4520,22 @@ msgstr "Mainīja"
 msgid "Changed color palette"
 msgstr "Mainīta krāsu palete"
 
+msgid "Changed details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "Mainīts filtrs priekš '%s'"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
 msgstr "Mainīts"
+
+msgid "Changed settings"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4330,6 +4572,9 @@ msgstr ""
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "Šī infopaneļa maiņa ir aizliegta"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "Šī diagrammas maiņa ir aizliegta"
@@ -4376,6 +4621,9 @@ msgstr "Šīs datu kopas maiņa ir aizliegta"
 #, fuzzy
 msgid "Changing this theme is forbidden"
 msgstr "Šīs tēmas maiņa ir aizliegta"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 msgid "Character to interpret as decimal point"
 msgstr "Simbols, ko interpretēt kā decimālpunktu"
@@ -4646,6 +4894,9 @@ msgstr "Izvēlieties diagrammu attēlošanai kartē"
 msgid "Choose a chart or dashboard not both"
 msgstr "Izvēlieties diagrammu vai informācijas paneli, nevis abus"
 
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
 msgid "Choose a database..."
 msgstr "Izvēlēties datubāzi..."
 
@@ -4703,6 +4954,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Izvēlieties, cik daudz X ass apzīmējumus parādīt"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Izvēlēties indeksa kolonnu"
 
@@ -4732,8 +4986,31 @@ msgstr "Izvēlēties lapas nosaukumu"
 msgid "Choose the annotation layer type"
 msgstr "Izvēlieties anotāciju slāņa tipu"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Izvēlieties apzīmējumu vērtību formātu"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Izvēlieties apzīmējumu pozīciju"
@@ -4956,6 +5233,9 @@ msgstr "Aizvērt versiju vēsturi"
 
 msgid "Closing value for each period."
 msgstr "Katras perioda slēgšanas vērtība."
+
+msgid "Cluster"
+msgstr ""
 
 msgid "Cluster label aggregator"
 msgstr "Klasteru apzīmējumu agregators"
@@ -5786,13 +6066,27 @@ msgstr ""
 "paneļus."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
 
 #, python-format
+msgid "Could not compute percentages over the row limit: %(error)s"
+msgstr ""
+
+#, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "Nevarēja savienoties ar datubāzi: \"%(database)s\""
+
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
 
 msgid "Could not fetch all saved charts"
 msgstr "Nevarēja iegūt visas saglabātās diagrammas"
@@ -5879,6 +6173,10 @@ msgstr ""
 "Neizdevās pārbaudīt, kuras dimensijas ir saderīgas. Tiek rādītas visas "
 "dimensijas."
 
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -5934,6 +6232,9 @@ msgstr "Valsts lauka tips"
 
 msgid "Country Map"
 msgstr "Valsts karte"
+
+msgid "Coverage"
+msgstr ""
 
 msgid "Create"
 msgstr "Izveidot"
@@ -6104,6 +6405,9 @@ msgstr "Šis gads"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "Pašlaik attēlots: %s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "Pielāgots"
@@ -6356,6 +6660,9 @@ msgstr "Informācijas paneļa diagrammu pielāgojumus nevarēja atjaunināt."
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Informācijas paneļa krāsu konfigurāciju nevarēja atjaunināt."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Infopaneli nevarēja dzēst."
@@ -6633,6 +6940,13 @@ msgid "Dataset"
 msgstr "Datu kopa"
 
 #, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr "Datu kopa %(table)s jau eksistē"
 
@@ -6852,6 +7166,9 @@ msgstr "Noklusējuma vērtība"
 msgid "Default color"
 msgstr "Noklusējuma krāsa"
 
+msgid "Default column expansion depth"
+msgstr ""
+
 msgid "Default datetime column"
 msgstr "Noklusējuma datuma un laika kolonna"
 
@@ -6874,7 +7191,16 @@ msgstr ""
 "Noklusējuma minimālais kolonnas platums pikseļos, faktiskais platums "
 "joprojām var būt lielāks, ja citām kolonnām nav nepieciešams daudz vietas"
 
+msgid "Default row expansion depth"
+msgstr ""
+
 msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
+msgstr ""
+
+msgid "Default time filter"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7082,6 +7408,12 @@ msgstr "Dzēst visus pilnvaras"
 msgid "Delete annotation"
 msgstr "Dzēst anotāciju"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Delete component"
@@ -7176,6 +7508,13 @@ msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "Dzēsts %(num)d anotācijas slānis"
 msgstr[1] "Dzēsti %(num)d anotācijas slāņi"
 msgstr[2] "Dzēsti %(num)d anotācijas slāņi"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -7317,17 +7656,6 @@ msgstr ""
 "informācijas paneļi paliks, taču tie var vairs nedarboties."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Dzēšot šo semantisko slāni, tiks neatgriezeniski izdzēsti arī visi tajā "
-"iekļautie semantiskie skati. Šo darbību nevar atsaukt. Skartos skatus "
-"nevarēja uzskaitīt."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7361,6 +7689,9 @@ msgstr "Piegādes metode"
 
 msgid "Density"
 msgstr "Blīvums"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7405,6 +7736,9 @@ msgstr "Dizainēt ar"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Vispirms atvienojiet vai dzēsiet tos."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Detaļas"
@@ -7684,6 +8018,9 @@ msgstr "Sadalīt pa"
 msgid "Distribution"
 msgstr "Sadalījums"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "Atdalītājs"
 
@@ -7735,6 +8072,9 @@ msgstr "Lejupielādēt kā attēlu"
 msgid "Download is on the way"
 msgstr "Lejupielāde tiek sagatavota"
 
+msgid "Download reason"
+msgstr ""
+
 msgid "Download to CSV"
 msgstr "Lejupielādēt CSV"
 
@@ -7753,6 +8093,15 @@ msgid "Draft"
 msgstr "Melnraksts"
 
 msgid "Draft dashboard access"
+msgstr ""
+
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -7801,6 +8150,11 @@ msgstr "Zīmēt dalījuma līnijas mazākajām y-ass atzīmēm"
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Zīmēt dalījuma līnijas galvenās vērtību ass iedaļām."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "Iedziļināties pēc"
@@ -7863,6 +8217,9 @@ msgstr[2] "Ievelciet kolonnas/metrikas šeit vai noklikšķiniet"
 
 msgid "Drop a temporal column here or click"
 msgstr "Nometiet laika kolonnu šeit vai noklikšķiniet"
+
+msgid "Drop a widget here"
+msgstr ""
 
 msgid "Drop columns/metrics here or click"
 msgstr "Nometiet kolonnas/rādītājus šeit vai noklikšķiniet"
@@ -8007,6 +8364,9 @@ msgstr "KĻŪDA"
 msgid "ERROR: %s"
 msgstr "KĻŪDA: %s"
 
+msgid "Each level needs an id_column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Each metric's own"
@@ -8079,6 +8439,9 @@ msgstr "Rediģēt anotāciju slāni"
 msgid "Edit annotation layer properties"
 msgstr "Rediģēt anotāciju slāņa rekvizītus"
 
+msgid "Edit canvas"
+msgstr ""
+
 msgid "Edit chart"
 msgstr "Rediģēt diagrammu"
 
@@ -8142,6 +8505,16 @@ msgstr "Rediģējams"
 msgid "Edited"
 msgstr "Rediģēts"
 
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Edited widget content"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "Rediģē 1 filtru:"
 
@@ -8176,6 +8549,9 @@ msgstr "Pagājis"
 
 msgid "Elevation"
 msgstr "Augstums"
+
+msgid "Elevation Scale"
+msgstr ""
 
 msgid "Email"
 msgstr "E-pasts"
@@ -8834,6 +9210,10 @@ msgstr "Izvērst"
 msgid "Expand %s"
 msgstr "Izvērst %s"
 
+#, python-format
+msgid "Expand %s level(s)"
+msgstr ""
+
 msgid "Expand All"
 msgstr "Izvērst visu"
 
@@ -8844,6 +9224,9 @@ msgstr "Izvērst JSON"
 
 msgid "Expand all"
 msgstr "Izvērst visu"
+
+msgid "Expand all to level"
+msgstr ""
 
 msgid "Expand data panel"
 msgstr "Izvērst datu paneli"
@@ -8857,6 +9240,10 @@ msgstr "Izvērst rindu"
 
 msgid "Expand settings"
 msgstr "Izvērst iestatījumus"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8909,6 +9296,9 @@ msgstr ""
 msgid "Explore"
 msgstr "Pārlūkot"
 
+msgid "Explore chart"
+msgstr ""
+
 msgid "Explore the result set in the data exploration view"
 msgstr "Izpētīt rezultātu kopu datu pētniecības skatā"
 
@@ -8945,6 +9335,13 @@ msgstr "Eksportēt kā PDF"
 
 msgid "Export cancelled"
 msgstr "Eksports atcelts"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "Eksportēt informācijas paneļus?"
@@ -9129,6 +9526,9 @@ msgstr "Papildu URL parametri izmantošanai Jinja veidņu vaicājumos"
 
 msgid "Extruded"
 msgstr "Izvirzīts"
+
+msgid "Extruded (3D)"
+msgstr ""
 
 msgid "FEB"
 msgstr "FEB"
@@ -9436,6 +9836,12 @@ msgstr "nevar būt tukšs"
 
 msgid "Field is required"
 msgstr "Lauks ir obligāts"
+
+#, python-format
+msgid ""
+"Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
+"the semantic view; they may have been renamed or removed."
+msgstr ""
 
 msgid "File extension is not allowed."
 msgstr "Faila paplašinājums nav atļauts."
@@ -9776,11 +10182,11 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonta lielums mazākajai vērtībai sarakstā"
 
 msgid ""
-"For Bigquery, Presto and Postgres, shows a button to compute cost before "
-"running a query."
+"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
+" before running a query."
 msgstr ""
-"Bigquery, Presto un Postgres datubāzēm rāda pogu izmaksu aprēķināšanai "
-"pirms vaicājuma izpildes."
+"Bigquery, Presto un Postgres un Oracle datubāzēm rāda pogu izmaksu "
+"aprēķināšanai pirms vaicājuma izpildes."
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -9992,6 +10398,9 @@ msgstr "Pilns vārds"
 #, fuzzy
 msgid "Fullscreen is not supported in this browser."
 msgstr "Iedziļināšanās pēc vēl nav atbalstīta šim diagrammas tipam"
+
+msgid "Fully expanded"
+msgstr ""
 
 msgid "Funnel Chart"
 msgstr "Piltuves diagramma"
@@ -10208,6 +10617,12 @@ msgstr "Viesa lietotājs nevar piekļūt šim vaicājumam"
 msgid "Guest user cannot modify chart payload"
 msgstr "Viesis nevar modificēt diagrammas datus"
 
+msgid "H3"
+msgstr ""
+
+msgid "H3 Column"
+msgstr ""
+
 msgid "HTTP Path"
 msgstr "HTTP ceļš"
 
@@ -10247,6 +10662,12 @@ msgstr "Katras rindas augstums pikseļos"
 
 msgid "Height of the sparkline"
 msgstr "Sparkline augstums"
+
+msgid "Hexagon"
+msgstr ""
+
+msgid "Hexagon size multiplier (0-1)"
+msgstr ""
 
 msgid "Hidden"
 msgstr "Paslēpts"
@@ -10360,8 +10781,20 @@ msgstr ""
 msgid "How many buckets should the data be grouped in."
 msgstr "Cik intervālos grupēt datus."
 
+msgid ""
+"How many column group levels to show expanded on initial load. Select "
+"\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
+"level columns (children collapsed)."
+msgstr ""
+
 msgid "How many periods into the future do we want to predict"
 msgstr "Cik periodus nākotnē mēs vēlamies prognozēt"
+
+msgid ""
+"How many row group levels to show expanded on initial load. Select "
+"\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
+"level rows (children collapsed)."
+msgstr ""
 
 msgid "How many top values to select"
 msgstr "Cik daudz augstāko vērtību izvēlēties"
@@ -10377,6 +10810,9 @@ msgstr ""
 
 msgid "Huge"
 msgstr "Milzīgs"
+
+msgid "ID column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10510,6 +10946,9 @@ msgstr "Importēt"
 msgid "Import %s"
 msgstr "Importēt %s"
 
+msgid "Import CSS templates"
+msgstr ""
+
 msgid "Import Error"
 msgstr "Importēšanas kļūda"
 
@@ -10552,6 +10991,13 @@ msgstr "Importēt motīvus"
 #, fuzzy
 msgid "Imported"
 msgstr "Importēts"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 msgid "In"
 msgstr "Ietilpst"
@@ -10710,6 +11156,11 @@ msgstr "Augšējā kreisajā stūrī"
 msgid "Inside top right"
 msgstr "Labajā augšējā stūrī"
 
+msgid ""
+"Install the notification bot in the approved team before delivery. You "
+"can save this alert, but delivery requires an active installation."
+msgstr ""
+
 msgid "Intensity"
 msgstr "Intensitāte"
 
@@ -10735,6 +11186,9 @@ msgstr "Intervāla beigu kolonna"
 
 msgid "Interval bounds"
 msgstr "Intervāla robežas"
+
+msgid "Interval bounds as percentages"
+msgstr ""
 
 msgid "Interval colors"
 msgstr "Intervāla krāsas"
@@ -10775,6 +11229,15 @@ msgstr ""
 msgid "Invalid SQL: %(error)s"
 msgstr "Nepareizs SQL: %(error)s"
 
+msgid "Invalid Teams deployment configuration"
+msgstr ""
+
+msgid "Invalid Teams recipient configuration"
+msgstr ""
+
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -10789,6 +11252,10 @@ msgstr "Nederīgs sertifikāts"
 
 msgid "Invalid color"
 msgstr "Nepareiza krāsa"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -10832,6 +11299,10 @@ msgstr ""
 msgid "Invalid date/timestamp format"
 msgstr "Nederīgs datuma/laikspiedola formāts"
 
+#, python-format
+msgid "Invalid default time filter: %(range)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid domain(s): %s"
@@ -10873,6 +11344,10 @@ msgstr "Nederīgs garums/platums"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "Nederīgs rādītāja objekts: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11010,6 +11485,9 @@ msgstr "Problēma 1000 — Datu kopa ir pārāk liela vaicāšanai."
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Problēma 1001 — Datubāze ir neparasti noslogota."
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -11479,6 +11957,27 @@ msgstr "Mazāks vai vienāds (<=)"
 msgid "Less than (<)"
 msgstr "Mazāks par (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -11628,6 +12127,13 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Saite nokopēta!"
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
 msgid "List"
 msgstr "Saraksts"
 
@@ -11701,6 +12207,10 @@ msgstr "Ielādēts no semantiskās kešatmiņas"
 #, fuzzy
 msgid "Loading"
 msgstr "Ielādē..."
+
+#, python-format
+msgid "Loading %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11915,9 +12425,6 @@ msgstr ""
 "ierobežojumus. Izveidojiet jaunus elementus labākai informācijas paneļa "
 "izpratnei."
 
-msgid "Manage your databases"
-msgstr "Pārvaldīt savas datubāzes"
-
 msgid "Mandatory"
 msgstr "Obligāts"
 
@@ -12061,6 +12568,9 @@ msgstr[0] "Atbilst %(rows)s izlases rindas %(partitions)s nodalījumā"
 msgstr[1] "Atbilst %(rows)s izlases rindas %(partitions)s nodalījumos"
 msgstr[2] "Atbilst %(rows)s izlases rindas %(partitions)s nodalījumos"
 
+msgid "Materialize cluster to run queries on."
+msgstr ""
+
 msgid "Matrixify"
 msgstr "Iespējot Matrixify"
 
@@ -12084,6 +12594,9 @@ msgstr "Augšējai robežai jābūt lielākai par apakšējo robežu"
 #, fuzzy
 msgid "Max bound should be greater than target value"
 msgstr "Augšējai robežai jābūt lielākai par mērķa vērtību"
+
+msgid "Max from metric"
+msgstr ""
 
 msgid "Max value"
 msgstr "Maksimālā vērtība"
@@ -12135,8 +12648,10 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Maksimālā vērtība"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Maksimālā vērtība uz mērinstrumenta ass"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
 
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
@@ -12273,6 +12788,9 @@ msgstr "Rādītājs, kas tiek rādīts tauriņdiagrammas labajā pusē"
 msgid "Metric factor change from `since` to `until`"
 msgstr "Rādītāja koeficienta izmaiņas no `since` līdz `until`"
 
+msgid "Metric for hexagon elevation/color"
+msgstr ""
+
 msgid "Metric for node values"
 msgstr "Rādītājs mezglu vērtībām"
 
@@ -12390,6 +12908,9 @@ msgstr "Apakšējai robežai jābūt mazākai par augšējo robežu"
 msgid "Min bound should be smaller than target value"
 msgstr "Apakšējai robežai jābūt mazākai par mērķa vērtību"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Min periodi"
 
@@ -12470,8 +12991,10 @@ msgstr "Minimālā vērtība"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Minimālā vērtība, lai apzīmējums tiktu attēlota grafā."
 
-msgid "Minimum value on the gauge axis"
-msgstr "Minimālā vērtība uz mērinstrumenta ass"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -12605,6 +13128,12 @@ msgstr "Pārvietot kartējumu uz šo kolonnu →"
 msgid "Move only"
 msgstr "Tikai pārvietot"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Moved %s '%s'"
@@ -12657,6 +13186,16 @@ msgstr ""
 
 msgid "Multiplier"
 msgstr "Reizinātājs"
+
+msgid "Multiplier for hexagon elevation"
+msgstr ""
+
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -12715,6 +13254,9 @@ msgstr "SKAITLISKS"
 msgid "Name"
 msgstr "Nosaukums"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Nosaukums ir obligāts"
 
@@ -12742,6 +13284,9 @@ msgstr "Mērķa mezglu nosaukums"
 
 msgid "Name of your tag"
 msgstr "Jūsu birkas nosaukums"
+
+msgid "Name one item at this level."
+msgstr ""
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -12848,6 +13393,14 @@ msgid "No"
 msgstr "Nē"
 
 #, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
+
+#, python-format
 msgid "No %s yet"
 msgstr "Pagaidām nav %s"
 
@@ -12893,6 +13446,9 @@ msgstr "Pagaidām nav anotāciju"
 
 msgid "No applied filters"
 msgstr "Nav piemērotu filtru"
+
+msgid "No approved Teams destinations are configured. Contact your administrator."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -12962,12 +13518,6 @@ msgstr "Dati nav atrasti"
 
 msgid "No data in file"
 msgstr "Failā nav datu"
-
-msgid "No databases available"
-msgstr "Nav pieejamu datubāzu"
-
-msgid "No databases match your search"
-msgstr "Neviena datubāze neatbilst jūsu meklējumam"
 
 msgid "No description available."
 msgstr "Apraksts nav pieejams."
@@ -13143,6 +13693,10 @@ msgid ""
 msgstr ""
 "Jums nav pieejamu semantisko slāņu. Lūdziet administratoram iestatīt "
 "semantisko slāni vai piešķirt jums piekļuvi tam."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -13330,6 +13884,10 @@ msgstr "Neietilpst"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "Nav šajā datu kopā, tāpēc skatītāji neredzēs: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Nav tukšs"
 
@@ -13349,6 +13907,9 @@ msgstr "Nav aktuāls"
 
 msgid "Nothing here yet"
 msgstr "Šeit pagaidām nekas nav"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "Nekas nav aktivizēts"
@@ -13745,6 +14306,9 @@ msgstr "Atvērt SQL laboratorijā"
 msgid "Open in SQL lab"
 msgstr "Atvērt SQL laboratorijā"
 
+msgid "Open in Superset"
+msgstr ""
+
 msgid "Open page"
 msgstr ""
 
@@ -13780,6 +14344,12 @@ msgstr "Operators"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Operators nav definēts agregātoram: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
@@ -13806,6 +14376,11 @@ msgstr "Neobligāta dimensija, kas sadala diagrammu vairākās sveču rindās."
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -13815,6 +14390,18 @@ msgstr ""
 "Neobligāts rādītājs, ko izmanto, lai mērogotu katra punkta izmēru. Punktu"
 " laukumi tiek mērogoti lineāri starp minimālo un maksimālo punkta izmēru."
 
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
+
 msgid "Optional name of the data column."
 msgstr "Neobligāts datu kolonnas nosaukums."
 
@@ -13822,7 +14409,7 @@ msgid "Optional warning about use of this metric"
 msgstr "Neobligāts brīdinājums par šīs metrikas lietošanu"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid ""
 "Optional. When set together with Low color, Mid color, and High color "
 "below, colors diverge from Mid color at this value toward Low color below"
@@ -14243,6 +14830,33 @@ msgstr "Procentuālais slieksnis"
 msgid "Percentages"
 msgstr "Procenti"
 
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit need the totals of the first %(row_limit)s"
+" rows, and none were computed."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table are not supported on this"
+" database."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit of a paged table can be computed for at "
+"most %(max_rows)s rows on this datasource. Lower the row limit, or "
+"compute percentages over all records."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table cannot be combined with "
+"time comparison. Compute percentages over all records, or turn off server"
+" pagination."
+msgstr ""
+
 msgid "Performance"
 msgstr "Veiktspēja"
 
@@ -14395,6 +15009,9 @@ msgstr "Katras sērijas augstums pikseļos"
 
 msgid "Pixels"
 msgstr "Pikseļi"
+
+msgid "Placements you edited were changed since your revision."
+msgstr ""
 
 msgid "Plain"
 msgstr "Vienkāršs"
@@ -14555,6 +15172,9 @@ msgstr ""
 
 msgid "Plugins"
 msgstr "Spraudņi"
+
+msgid "Plural name"
+msgstr ""
 
 #, fuzzy
 msgid "Point Cluster Map"
@@ -14954,6 +15574,10 @@ msgstr "Diapazona tips"
 msgid "Ranges"
 msgstr "Diapazoni"
 
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
+
 msgid "Ranking"
 msgstr "Ranžēšana"
 
@@ -14995,10 +15619,23 @@ msgstr "Atkārtoti izvēlēties laukus šai diagrammai"
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "Izkārtojums pārkārtots"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15049,6 +15686,9 @@ msgstr "Taisnstūris"
 
 msgid "Recurring (every)"
 msgstr "Atkārtots (katru)"
+
+msgid "Redo"
+msgstr ""
 
 msgid "Redo the action"
 msgstr "Atkārtot darbību"
@@ -15232,6 +15872,13 @@ msgstr "Noņemt grupu"
 msgid "Remove item"
 msgstr "Noņemt elementu"
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Remove mapping"
@@ -15259,10 +15906,23 @@ msgstr "Noņemt vaicājumu no žurnāla"
 msgid "Remove sheet"
 msgstr "Noņemt lapu"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "Noņemts %s '%s'"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -15313,6 +15973,10 @@ msgstr "Pārdēvēt cilni"
 #, fuzzy
 msgid "Renamed chart"
 msgstr "Diagramma pārdēvēta"
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
 
 msgid "Render HTML"
 msgstr "Attēlot HTML"
@@ -15650,6 +16314,13 @@ msgstr "Atiestatīt %(app_name)s paroli"
 msgid "Resize"
 msgstr "Mainīt izmēru"
 
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
+
 msgid "Resource already has an attached report."
 msgstr "Resursam jau ir pievienota atskaite."
 
@@ -15672,6 +16343,24 @@ msgstr "Atjaunot šo versiju"
 msgid "Restore this version?"
 msgstr "Atjaunot šo versiju?"
 
+#, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored to '%s' version"
@@ -15687,6 +16376,10 @@ msgstr "Atjaunota versija %s"
 msgid "Restored version"
 msgstr "Atjaunotā versija"
 
+#, python-format
+msgid "Restored version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored version · %s"
@@ -15700,6 +16393,11 @@ msgid ""
 msgstr ""
 "Atjaunojot tiek izveidota jauna versija. Jūsu esošā versiju vēsture "
 "netiks zaudēta."
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -15739,6 +16437,9 @@ msgstr "Mēģināt vēlreiz"
 
 msgid "Retry fetching results"
 msgstr "Mēģināt atkārtoti ielādēt rezultātus"
+
+msgid "Retry filter"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15956,6 +16657,12 @@ msgstr "Vertikāls izkārtojums (rindas)"
 
 msgid "Rows per page, 0 means no pagination"
 msgstr "Rindas katrā lapā, 0 nozīmē bez lappušošanas"
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
 
 msgid "Rows subtotal position"
 msgstr "Rindu starpsummas pozīcija"
@@ -16342,6 +17049,13 @@ msgstr "Saglabātais vaicājums nav atrasts."
 msgid "Saved query parameters are invalid."
 msgstr "Saglabātā vaicājuma parametri nav derīgi."
 
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -16361,6 +17075,9 @@ msgstr ""
 msgid ""
 "Saved warning settings are invalid. Turn warnings off to clear invalid "
 "fields."
+msgstr ""
+
+msgid "Saving your changes…"
 msgstr ""
 
 msgid "Saving..."
@@ -16538,6 +17255,9 @@ msgstr "Meklēt kolonnas..."
 msgid "Search editors"
 msgstr "Meklēt redaktorus"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "Meklēt filtros"
 
@@ -16545,8 +17265,14 @@ msgstr "Meklēt filtros"
 msgid "Search metrics by key or label"
 msgstr "Meklēt metriku un kolonnas"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "Meklēt birkas"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "Meklēt skatītājus"
@@ -16559,6 +17285,18 @@ msgstr "Meklēt..."
 #, fuzzy
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "Meklē visos teksta laukos: nosaukums, apraksts, datubāze un shēma"
+
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
 
 msgid "Second"
 msgstr "Sekunde"
@@ -16590,6 +17328,10 @@ msgstr "Sekundes %s"
 
 msgid "Secure extra"
 msgstr "Drošības papildus iestatījumi"
+
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
+msgstr ""
 
 msgid "Security"
 msgstr "Drošība"
@@ -16671,6 +17413,9 @@ msgstr "Atlasīt kolonnu"
 
 msgid "Select a dashboard"
 msgstr "Atlasīt paneli"
+
+msgid "Select a data connection"
+msgstr ""
 
 msgid "Select a database"
 msgstr "Atlasīt datubāzi"
@@ -16758,6 +17503,9 @@ msgstr "Atlasīt visus datus"
 
 msgid "Select all items"
 msgstr "Atlasīt visus elementus"
+
+msgid "Select an approved Teams channel"
+msgstr ""
 
 msgid "Select catalog or type to search catalogs"
 msgstr "Atlasīt katalogu vai ierakstiet, lai meklētu katalogos"
@@ -16850,6 +17598,9 @@ msgstr "Atlasīt redaktorus"
 
 msgid "Select file"
 msgstr "Atlasīt failu"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "Atlasīt filtru"
@@ -17203,6 +17954,9 @@ msgstr[0] "Semantisko avotu izmanto %(count)s atkarīgs objekts, un to nevar dz�
 msgstr[1] "Semantisko avotu izmanto %(count)s atkarīgi objekti, un to nevar dzēst."
 msgstr[2] "Semantisko avotu izmanto %(count)s atkarīgu objektu, un to nevar dzēst."
 
+msgid "Semantic view"
+msgstr ""
+
 #, fuzzy
 msgid "Semantic view could not be created."
 msgstr "Datu kopu nevarēja izveidot."
@@ -17210,6 +17964,9 @@ msgstr "Datu kopu nevarēja izveidot."
 #, fuzzy
 msgid "Semantic view could not be deleted."
 msgstr "CSS veidnes nevarēja dzēst."
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 #, fuzzy
 msgid "Semantic view could not be updated."
@@ -17248,6 +18005,9 @@ msgstr "Semantiskie skati"
 #, fuzzy
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr "Semantiskie skati nevar piemērot viesu rindu līmeņa drošības noteikumus."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17663,6 +18423,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Rādīt informācijas padomu"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "Rādīt apzīmējumu"
 
@@ -17757,6 +18520,9 @@ msgstr "Rādīt galvenās iedaļas uz asīm."
 #, fuzzy
 msgid "Show the numbers along the value axis."
 msgstr "Rādīt skaitļus gar vērtību asi."
+
+msgid "Show the published canvas"
+msgstr ""
 
 msgid "Show total"
 msgstr "Rādīt kopsummu"
@@ -17903,6 +18669,9 @@ msgstr "Izlaist rindas ir nepieciešami"
 msgid "Skip spaces after delimiter"
 msgstr "Izlaist atstarpes pēc atdalītāja"
 
+msgid "Skip to main content"
+msgstr ""
+
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
 msgstr "Izlaisti %d sistēmas motīvi, kurus nevar dzēst"
@@ -18040,6 +18809,9 @@ msgstr ""
 " to atvērāt. Saglabāšana atceltu šīs izmaiņas, tāpēc tā tika atcelta. "
 "Nokopējiet savas izmaiņas, aizveriet šo dialogu un atkārtoti atveriet "
 "datu kopu, lai tās piemērotu vēlreiz."
+
+msgid "Something went wrong"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -18232,6 +19004,9 @@ msgstr "Dzirkstlīnija"
 
 msgid "Spatial"
 msgstr "Telpiskais"
+
+msgid "Spatial Index"
+msgstr ""
 
 msgid "Specific Date/Time"
 msgstr "Konkrēts datums/laiks"
@@ -18853,6 +19628,9 @@ msgstr "Mērķa krāsa"
 msgid "Target category"
 msgstr "Mērķa kategorija"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Mērķa vērtība"
 
@@ -18906,6 +19684,32 @@ msgstr "birkas"
 #, fuzzy
 msgid "Tasks will appear here as background operations are executed."
 msgstr "Uzdevumi parādīsies šeit, kad tiks izpildītas fona operācijas."
+
+msgid ""
+"Teams delivery is unavailable. Contact your administrator to check the "
+"integration configuration and optional Teams dependency."
+msgstr ""
+
+msgid "Teams delivery requires an alert with attachments disabled."
+msgstr ""
+
+msgid "Teams deployment is not configured"
+msgstr ""
+
+msgid "Teams destination"
+msgstr ""
+
+msgid "Teams destination is not approved"
+msgstr ""
+
+msgid "Teams destination keys must be unique within a schedule"
+msgstr ""
+
+msgid "Teams recipients require an alert schedule"
+msgstr ""
+
+msgid "Teams recipients require disabled attachments (NONE format)"
+msgstr ""
 
 msgid "Template"
 msgstr "Veidne"
@@ -18982,6 +19786,15 @@ msgstr "Teksta līdzināšana"
 msgid "Text embedded in email"
 msgstr "E-pastā iegults teksts"
 
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
@@ -19045,16 +19858,6 @@ msgstr ""
 "pārliecinieties, ka jūsu vaicājuma pēdējais operators ir SELECT. Pēc tam "
 "mēģiniet izpildīt vaicājumu vēlreiz."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
-"Pielāgotā SQL metrika \"%(metric)s\" nav agregāts un to nevar apvienot ar"
-" GROUP BY. Ietiniet to agregācijas funkcijā, piemēram, %(example)s."
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -19099,6 +19902,22 @@ msgstr ""
 #, fuzzy
 msgid "The Length filter requires a numeric value."
 msgstr "Garuma filtram nepieciešama skaitliska vērtība."
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -19208,12 +20027,25 @@ msgid ""
 "version, then retry."
 msgstr ""
 
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
 msgstr ""
 "Avota mezglu kategorija krāsu piešķiršanai. Ja mezgls ir saistīts ar "
 "vairākām kategorijām, tiks izmantota tikai pirmā."
+
+msgid "The chart could not be loaded."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19301,6 +20133,13 @@ msgstr ""
 "Šīs diagrammas krāsas var tikt aizstātas ar saistītā paneļa pielāgotajām "
 "krāsu apzīmējumiem.\n"
 "Pārbaudiet JSON metadatus papildu iestatījumos."
+
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
+msgid "The column containing H3 hexagon indices"
+msgstr ""
 
 msgid "The column header label"
 msgstr "Kolonnas virsraksta nosaukums"
@@ -19451,6 +20290,12 @@ msgstr "Datubāze tika dzēsta."
 msgid "The database was not found."
 msgstr "Datubāze netika atrasta."
 
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
+
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Ar šo diagrammu saistītā datu kopa vairs nepastāv"
 
@@ -19536,6 +20381,9 @@ msgstr "Jūsu informācijas paneļa parādāmais nosaukums"
 
 msgid "The distance between cells, in pixels"
 msgstr "Attālums starp šūnām pikseļos"
+
+msgid "The draft changed since your revision; reload it."
+msgstr ""
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -19825,6 +20673,25 @@ msgstr "Slāņa nosaukums, kā aprakstīts GetCapabilities"
 msgid "The name of the rule must be unique"
 msgstr "Noteikuma nosaukumam jābūt unikālam"
 
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
+msgstr ""
+
 msgid "The number color \"steps\""
 msgstr "Krāsu \"soļu\" skaits"
 
@@ -19865,6 +20732,22 @@ msgid ""
 msgstr ""
 "Attēloto rindu skaits ir ierobežots līdz %(rows)d ar vaicājumu un "
 "ierobežojuma nolaižamo sarakstu."
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
 
 msgid "The number of seconds before expiring the cache"
 msgstr "Sekunžu skaits līdz kešatmiņas derīguma termiņa beigām"
@@ -20137,11 +21020,6 @@ msgstr ""
 "Punkta elementu rādiuss zemāk norādītajās vienībās. Galīgais renderētais "
 "izmērs ir šī vērtība, reizināta ar punkta rādiusa mērogu."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Atlikušie %s tiks pārvietoti uz Nesen arhivētie."
-
 msgid "The report has been created"
 msgstr "Atskaite ir izveidota"
 
@@ -20279,6 +21157,12 @@ msgstr ""
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
+msgstr ""
+
+msgid ""
+"The selected metrics, dimensions and filters can't be combined in one "
+"query because the semantic view doesn't relate them. Remove a field or "
+"filter, or chart the metrics separately, then try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -20699,6 +21583,15 @@ msgstr ""
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Veids, kā atzīmes ir izvietotas uz X ass"
 
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
+
 msgid "The width of the Isoline in pixels"
 msgstr "Izolīnijas platums pikseļos"
 
@@ -20738,6 +21631,9 @@ msgstr "Motīvu nevarēja izveidot."
 #, fuzzy
 msgid "Theme could not be updated."
 msgstr "Motīvu nevarēja atjaunināt."
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "Motīvs importēts"
@@ -20791,6 +21687,9 @@ msgid ""
 msgstr ""
 "Šai komponentei nav saistītas diagrammas definīcijas, vai tā varētu būt "
 "dzēsta?"
+
+msgid "There is no chart to draw: the form data does not name a chart type."
+msgstr ""
 
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
@@ -20925,6 +21824,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "Atceļot uzdevumu, radās problēma: %s"
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr "Dzēšot %s, radās problēma"
 
@@ -20953,6 +21856,10 @@ msgstr "Dzēšot atlasītos %s, radās problēma: %s"
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "Dzēšot atlasītās anotācijas, radās problēma: %s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -21018,6 +21925,12 @@ msgstr "Radās problēma, eksportējot izvēlētos informācijas paneļus"
 #, fuzzy
 msgid "There was an issue exporting the selected queries"
 msgstr "Eksportējot atlasītos vaicājumus, radās problēma"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "Radās problēma ar izvēlēto motīvu eksportēšanu"
@@ -21237,6 +22150,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr "Šo darbību nevar atsaukt."
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
 msgid ""
@@ -21260,6 +22182,10 @@ msgstr ""
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -21301,6 +22227,11 @@ msgstr "Tikai šī diagramma"
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21562,6 +22493,9 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "Tas definē elementu, kas tiks attēlots diagrammā"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -21570,6 +22504,12 @@ msgid ""
 msgstr ""
 "Šī dimensija nav saderīga ar pašreizējo izvēli. Izvēlieties saderīgu "
 "dimensiju."
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -21622,6 +22562,9 @@ msgstr ""
 
 msgid "This filter already exist on the report"
 msgstr "Šis filtrs jau ir iekļauts pārskatā"
+
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21783,6 +22726,16 @@ msgstr ""
 msgid "This metric might be incompatible with current %s"
 msgstr "Šī metrika var būt nesaderīga ar pašreizējo %s"
 
+msgid ""
+"This metric needs its date in the chart. Add the date to the chart, for "
+"example by month, then try again."
+msgstr ""
+
+msgid ""
+"This metric requires a time range. Choose a time range with a start and "
+"end date, then try again."
+msgstr ""
+
 msgid "This name is already taken. Please choose another one."
 msgstr "Šis nosaukums jau ir aizņemts. Lūdzu, izvēlieties citu."
 
@@ -21827,6 +22780,9 @@ msgstr ""
 "un starpsummas var izskatīties citādi nekā iepriekš. Lūdzu, pārbaudiet "
 "tās un pēc tam apstipriniet šo paziņojumu vai saglabājiet diagrammu."
 
+msgid "This placement has no data binding."
+msgstr ""
+
 msgid ""
 "This query preparation is no longer available or has changed. Run the "
 "query again."
@@ -21837,6 +22793,11 @@ msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
+msgstr ""
+
+msgid ""
+"This saved Teams destination is unavailable. Ask your administrator to "
+"restore it or choose another destination."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21881,14 +22842,74 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "Šī sadaļa satur validācijas kļūdas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"Šim semantiskajam slānim nav atkarīgu semantisko skatu. Šo darbību nevar "
-"atsaukt."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22019,29 +23040,14 @@ msgstr[0] "To izraisīja:"
 msgstr[1] "To var izraisīt:"
 msgstr[2] "To var izraisīt:"
 
+msgid "This widget is unavailable"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "Tas pārtrauks (apturēs) uzdevumu visiem %s abonentiem(-am)."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"Tādējādi tiks neatgriezeniski izdzēsti arī tā semantiskie skati (%s). Šo "
-"darbību nevar atsaukt."
-msgstr[1] ""
-"Tādējādi tiks neatgriezeniski izdzēsts arī tā semantiskais skats (%s). Šo"
-" darbību nevar atsaukt."
-msgstr[2] ""
-"Tādējādi tiks neatgriezeniski izdzēsti arī tā semantiskie skati (%s). Šo "
-"darbību nevar atsaukt."
 
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
@@ -22213,6 +23219,11 @@ msgstr "Laika nobīde"
 msgid "Time range"
 msgstr "Laika diapazons"
 
+msgid ""
+"Time range of the time filters Explore adds for this dataset, such as on "
+"new charts."
+msgstr ""
+
 msgid "Time ratio"
 msgstr "Laika attiecība"
 
@@ -22345,6 +23356,9 @@ msgstr "Pārslēdziet, lai leģendā parādītu vai paslēptu pogas \"Visi/Apgri
 
 msgid "Token Request URI"
 msgstr "Talona pieprasījuma URI"
+
+msgid "Tokens expired or expiring soon"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22482,11 +23496,20 @@ msgstr "Transponēt šķērsgriezumu"
 msgid "Treat values as categorical."
 msgstr "Apstrādāt vērtības kā kategoriskas."
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Koka diagramma"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Koka izkārtojums"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Koka orientācija"
@@ -22837,6 +23860,9 @@ msgstr ""
 "Nevar interpretēt laika nobīdi: %(offset)s. Izmantojiet relatīvu laiku, "
 "piemēram, \"1 month ago\"."
 
+msgid "Unable to load Teams destinations. Try reopening this dialog."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Unable to load columns for the selected table."
@@ -23112,6 +24138,9 @@ msgstr "Datu kopa bez nosaukuma"
 msgid "Untitled Query"
 msgstr "Vaicājums bez nosaukuma"
 
+msgid "Untitled canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Untitled chart"
@@ -23129,6 +24158,9 @@ msgstr "Datu kopa bez nosaukuma"
 
 msgid "Untitled query"
 msgstr "Vaicājums bez nosaukuma"
+
+msgid "Untitled tab"
+msgstr ""
 
 msgid "Unverified"
 msgstr "Nepārbaudīts"
@@ -23298,6 +24330,9 @@ msgstr ""
 
 msgid "Use gradient"
 msgstr "Izmantojiet gradientu"
+
+msgid "Use instance default"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23528,7 +24563,7 @@ msgid "Value transform"
 msgstr "Vērtības transformācija"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid ""
 "Value: type the exact numbers used for coloring below. % of column is "
 "unavailable with Server pagination enabled, since each page would compute"
@@ -23542,7 +24577,7 @@ msgstr ""
 "lappušošana."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, fuzzy, no-python-format
 msgid ""
 "Value: type the exact numbers used for coloring below. % of column: type "
 "a percentage of the column maximum or sum selected below, so the rule "
@@ -23588,6 +24623,10 @@ msgstr ""
 
 msgid "Version"
 msgstr "Versija"
+
+#, python-format
+msgid "Version %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23672,6 +24711,10 @@ msgstr ""
 "skatītāji nav definēti, informācijas panelis ir pieejams visiem "
 "lietotājiem ar atbilstošām datu avota atļaujām."
 
+#, python-format
+msgid "Viewing %s"
+msgstr ""
+
 msgid "Viewport"
 msgstr "Skatījuma lauks"
 
@@ -23679,6 +24722,12 @@ msgstr "Skatījuma lauks"
 #, fuzzy
 msgid "Views must be a list of objects"
 msgstr "Skatiem jābūt objektu sarakstam"
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
 
 msgid "Virtual"
 msgstr "Virtuāls"
@@ -23699,6 +24748,9 @@ msgstr "Virtuālās datu kopas vaicājumam jābūt tikai lasāmam"
 #, fuzzy, python-format
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "Virtuālās datu kopas veidnes kļūda: %(msg)s"
+
+msgid "Visual"
+msgstr ""
 
 msgid "Visual Tweaks"
 msgstr "Vizuālie pielāgojumi"
@@ -23733,6 +24785,11 @@ msgid ""
 msgstr ""
 "Vizualizējiet ģeotelpiskos datus, piemēram, 3D ēkas, ainavas vai objektus"
 " režģa skatā."
+
+msgid ""
+"Visualize geospatial data using H3 hexagonal indexing system with "
+"optional elevation"
+msgstr ""
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -24265,6 +25322,9 @@ msgstr "Vai iespējot grafa pozīcijas un mēroga maiņu."
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "Vai iespējot mezglu vilkšanu spēka izkārtojuma režīmā."
 
+msgid "Whether to extrude hexagons in 3D"
+msgstr ""
+
 msgid "Whether to fill the objects"
 msgstr "Vai aizpildīt objektus"
 
@@ -24339,8 +25399,26 @@ msgstr "Kurus radiniekus izcelt, uzvirzot kursoru"
 msgid "Whisker/outlier options"
 msgstr "Ūsu/izlecēju opcijas"
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 msgid "Why do I need to create a database?"
 msgstr "Kapēc man vajag izveidot datubāzi?"
+
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
 
 msgid "Width"
 msgstr "Platums"
@@ -24365,6 +25443,19 @@ msgstr "Logs nedrīkst pārsniegt %(max)s"
 
 msgid "With a subheader"
 msgstr "Ar apakšvirsrakstu"
+
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
+msgstr ""
 
 msgid "Word Cloud"
 msgstr "Vārdu mākonis"
@@ -24532,6 +25623,9 @@ msgstr "Jā, atcelt"
 
 msgid "Yes, overwrite changes"
 msgstr "Jā, pārrakstīt izmaiņas"
+
+msgid "You"
+msgstr ""
 
 #, python-format
 msgid "You are adding tags to %s %ss"
@@ -24719,6 +25813,9 @@ msgstr "Jums nav piekļuves šādām tabulām: %s."
 msgid "You do not have permission to access this datasource"
 msgstr "Jums nav atļaujas piekļūt šim datu avotam"
 
+msgid "You do not have permission to change this layout."
+msgstr ""
+
 #, python-format
 msgid "You do not have permission to edit this %s"
 msgstr "Jums nav atļaujas rediģēt šo %s"
@@ -24825,6 +25922,9 @@ msgstr "Jums nav atļaujas lasīt birkas"
 #, fuzzy
 msgid "You don't have permission to export images"
 msgstr "Jums nav atļaujas lasīt birkas"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "Jums nav atļaujas mainīt vērtību."
@@ -25029,6 +26129,9 @@ msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Jūsu konts ir aktivizēts. Jūs varat pieslēgties ar jūsu rekvizītiem."
+
+msgid "Your changes were accepted but are not live yet."
+msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
 msgstr "Jūsu izmaiņas tiks zaudētas, ja iziet no programmas, tās nesaglabājot."
@@ -25385,6 +26488,12 @@ msgstr "loģiskā veida ikona"
 msgid "bottom"
 msgstr "apakšā"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "pogu (cmd + z), kamēr saglabāsiet izmaiņas."
 
@@ -25404,6 +26513,13 @@ msgstr[2] "nevar dzēst, jo tam joprojām ir pievienotas %s datu kopas."
 
 msgid "cannot be empty"
 msgstr "nevar būt tukšs"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
+msgid "canvases"
+msgstr ""
 
 #, fuzzy
 msgid "cell bar"
@@ -25551,6 +26667,9 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "deck.gl režģis"
 
+msgid "deck.gl H3 Hexagon"
+msgstr ""
+
 msgid "deck.gl Heatmap"
 msgstr "deck.gl siltumkarte"
 
@@ -25577,6 +26696,14 @@ msgstr "deckGL"
 
 msgid "default"
 msgstr "noklusējums"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "pēctecis"
@@ -25642,6 +26769,9 @@ msgid "e.g. param1=value1&param2=value2"
 msgstr "piem. param1=value1&param2=value2"
 
 msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. quickstart"
 msgstr ""
 
 msgid "e.g. s3://my-bucket/athena-results/"
@@ -25776,6 +26906,9 @@ msgstr "zaļš — pieaugums / sarkans — samazinājums"
 #, fuzzy
 msgid "greeting"
 msgstr "Žurnāla uzglabāšana"
+
+msgid "groupby must contain at least one column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25941,8 +27074,15 @@ msgstr "vairāk par {max} {name}"
 msgid "multi-value type icon"
 msgstr "daudzvērtību tipa ikona"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "jābūt ar vērtību"
+
+msgid "n must be a positive integer"
+msgstr ""
 
 msgid "name"
 msgstr "nosaukums"
@@ -26098,6 +27238,13 @@ msgstr "vaicājumi"
 msgid "query"
 msgstr "vaicājums"
 
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "query_context must be a JSON object"
@@ -26178,6 +27325,9 @@ msgstr "sekundes"
 #, fuzzy
 msgid "semantic layer"
 msgstr "semantiskais slānis"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26314,6 +27464,12 @@ msgstr "uz"
 
 msgid "top"
 msgstr "augšā"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 msgid "undo"
 msgstr "atsaukt"
