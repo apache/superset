@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from unittest.mock import Mock, patch
 
@@ -479,21 +479,27 @@ def test_get_since_until_sub_day_next_with_explicit_relative_bounds() -> None:
     `now`; pin that this still produces a correctly-ordered range.
     """
     with freezegun.freeze_time("2026-09-14 17:16:40"):
-        kwargs = {"relative_start": "today", "relative_end": "today"}
-
-        result = get_since_until("Next second", **kwargs)
+        result = get_since_until(
+            "Next second", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 0, 0, 1))
         assert result == expected
 
-        result = get_since_until("Next minute", **kwargs)
+        result = get_since_until(
+            "Next minute", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 0, 1))
         assert result == expected
 
-        result = get_since_until("Next hour", **kwargs)
+        result = get_since_until(
+            "Next hour", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 1, 0))
         assert result == expected
 
-        result = get_since_until("Next 2 hours", **kwargs)
+        result = get_since_until(
+            "Next 2 hours", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 2, 0))
         assert result == expected
 
@@ -1176,3 +1182,30 @@ def test_datetime_eval_rejects_deeply_nested_expressions() -> None:
     expression = "dateadd(" * 200 + "datetime('2024-01-01')" + ")" * 200
     with pytest.raises(ValueError, match="nested too deeply"):
         datetime_eval(expression)
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+def test_get_since_until_inherited_comparison_with_mixed_offset_bounds() -> None:
+    """Inherited duration accepts the same mixed bounds as range validation."""
+    with freezegun.freeze_time("2024-06-01 12:00:00"):
+        result = get_since_until(
+            "2024-04-01T00:00:00+08:00 : now",
+            instant_time_comparison_range="r",
+        )
+    assert result == (
+        datetime(2024, 1, 29, 20, tzinfo=timezone.utc),
+        datetime(2024, 3, 31, 16, tzinfo=timezone.utc),
+    )
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+@pytest.mark.parametrize(
+    "duration", [timedelta(hours=4, minutes=30), timedelta(hours=36)]
+)
+def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> None:
+    """An inherited comparison ends at the start and has the same duration."""
+    start = datetime(2024, 4, 2, 12)
+    end = start + duration
+    assert get_since_until(
+        f"{start.isoformat()} : {end.isoformat()}", instant_time_comparison_range="r"
+    ) == (start - duration, start)
