@@ -1092,33 +1092,36 @@ async def test_query_dataset_rejects_hostile_data_before_generic_consumers(
 async def test_query_dataset_exposes_filters_to_jinja_macros(
     mcp_server: FastMCP,
 ) -> None:
-    """The MCP query path populates the form data read by dataset Jinja macros."""
-    from superset.common.query_object import QueryObject
+    """The MCP query path populates the form data read by dataset Jinja macros.
 
-    dataset = _make_dataset()
-    query = QueryObject(
-        filters=[{"col": "category", "op": "IN", "val": ["Electronics"]}],
-        columns=["category"],
-        metrics=["count"],
+    Uses the real QueryContextFactory so ``_apply_granularity`` strips the
+    TEMPORAL_RANGE filter; execute_tabular_query overlays the original range.
+    """
+    from flask import g
+
+    from tests.unit_tests.charts.data.form_data_test import (
+        assert_request_dependent_jinja_macros,
     )
-    query_context = SimpleNamespace(queries=[query], form_data={})
-    observed: dict[str, Any] = {}
 
-    def run_query() -> dict[str, Any]:
-        from superset.jinja_context import ExtraCache, get_dataset_id_from_context
+    dataset = _make_dataset(7, main_dttm_col="order_date")
+    observed: dict[str, bool] = {}
 
-        extra_cache = ExtraCache()
-        observed["filter_values"] = extra_cache.filter_values("category")
-        observed["get_filters"] = extra_cache.get_filters("category")
-        # metric() without an explicit dataset ID uses this same context lookup.
-        observed["metric_dataset_id"] = get_dataset_id_from_context("count")
+    def run_query(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        processed_filters = g.form_data["queries"][0]["filters"] or []
+        assert all(
+            (flt.get("op") if isinstance(flt, dict) else None) != "TEMPORAL_RANGE"
+            for flt in processed_filters
+        )
+        # query_dataset has no url_params; skip that chart-only assertion.
+        assert_request_dependent_jinja_macros(expected_url_param=None)
+        observed["ran"] = True
         return _mock_command_result()
 
     with (
         patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
         patch(
-            "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=query_context,
+            "superset.common.query_context_factory.QueryContextFactory._convert_to_model",
+            return_value=dataset,
         ),
         patch(
             "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
@@ -1133,26 +1136,23 @@ async def test_query_dataset_exposes_filters_to_jinja_macros(
                 "query_dataset",
                 {
                     "request": {
-                        "dataset_id": 1,
+                        "dataset_id": 7,
                         "metrics": ["count"],
-                        "columns": ["category"],
+                        "columns": ["region"],
                         "filters": [
                             {
-                                "col": "category",
+                                "col": "region",
                                 "op": "IN",
-                                "val": ["Electronics"],
+                                "val": ["North"],
                             }
                         ],
+                        "time_range": "Last week",
                     }
                 },
             )
 
     assert not result.is_error
-    assert observed["filter_values"] == ["Electronics"]
-    assert observed["get_filters"] == [
-        {"col": "category", "op": "IN", "val": ["Electronics"]}
-    ]
-    assert observed["metric_dataset_id"] == 1
+    assert observed["ran"] is True
 
 
 @pytest.mark.asyncio
