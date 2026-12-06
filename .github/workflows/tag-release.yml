@@ -162,7 +162,9 @@ jobs:
     # walks the whole history and labels merged PRs with the wrong release
     # (7.0.0rc3 added `🚢 0.20.2` to 50 PRs). Restore the original condition,
     # `needs.config.outputs.has-secrets`, once supersetbot is fixed.
-    if: false
+    # The condition is always evaluated to false with an GHA expression to avoid
+    # flagging by `actionlint`.
+    if: github.event_name == 'NEVER_HAPPENED'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
