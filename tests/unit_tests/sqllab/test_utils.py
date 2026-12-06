@@ -18,7 +18,9 @@ from unittest import mock
 
 import pytest
 
-from superset.sqllab.utils import bootstrap_sqllab_data
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetSecurityException
+from superset.sqllab.utils import bootstrap_sqllab_data, render_and_authorize_sql
 
 
 def test_bootstrap_sqllab_data_includes_non_ansi_identifier_quote() -> None:
@@ -128,3 +130,76 @@ def test_export_sql_allows_fully_parsed_read_only_blocks() -> None:
     from superset.sqllab.utils import is_export_sql_read_only
 
     assert is_export_sql_read_only("IF 1=1 SELECT 1 ELSE SELECT 2", "mssql")
+
+
+def test_render_and_authorize_sql_checks_the_text_it_returns() -> None:
+    """
+    The template is rendered once, and the rendered text the access check
+    receives is the text returned for execution.
+    """
+    database = mock.MagicMock()
+    database.db_engine_spec.engine = "sqlite"
+    security_manager = mock.MagicMock()
+
+    with (
+        mock.patch("superset.security_manager", security_manager),
+        mock.patch("superset.jinja_context.get_template_processor") as get_processor,
+    ):
+        get_processor.return_value.env.parse.return_value.find_all.return_value = []
+        get_processor.return_value.process_template.return_value = "SELECT 2"
+        rendered = render_and_authorize_sql(
+            database, "SELECT {{ x }}", {"x": 2}, catalog=None, schema="main"
+        )
+
+    assert rendered == "SELECT 2"
+    get_processor.return_value.process_template.assert_called_once_with(
+        "SELECT {{ x }}", x=2
+    )
+    security_manager.raise_for_access.assert_called_once_with(
+        database=database,
+        sql="SELECT {{ x }}",
+        catalog=None,
+        schema="main",
+        template_params={"x": 2},
+        force_dataset_match=True,
+        rendered_sql="SELECT 2",
+    )
+
+
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_render_and_authorize_sql_checks_partition_macro_tables_first(
+    engine: str,
+) -> None:
+    """
+    Partition macros query the table they name while the template renders, so
+    those tables are checked before rendering, and a denial stops the render.
+    """
+    database = mock.MagicMock(backend=engine)
+    security_manager = mock.MagicMock()
+    security_manager.raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    from superset.jinja_context import get_template_processor
+
+    processor = get_template_processor(database)
+    process_template = mock.MagicMock()
+
+    with (
+        mock.patch("superset.security_manager", security_manager),
+        mock.patch(
+            "superset.jinja_context.get_template_processor", return_value=processor
+        ),
+        mock.patch.object(processor, "process_template", process_template),
+        pytest.raises(SupersetSecurityException),
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema=None)
+
+    process_template.assert_not_called()
+    assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == ""
