@@ -21,7 +21,7 @@ import sys
 import traceback
 import uuid
 from contextlib import closing, nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from sys import getsizeof
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
 
@@ -268,7 +268,10 @@ def apply_ctas(query: Query, parsed_statement: S) -> S:
     Apply CTAS/CVAS.
     """
     if not query.tmp_table_name:
-        start_dttm = datetime.fromtimestamp(query.start_time)
+        # ``start_time`` holds epoch milliseconds, read back as a ``Decimal``.
+        start_dttm = datetime.fromtimestamp(
+            float(query.start_time) / 1000, tz=timezone.utc
+        )
         prefix = f"tmp_{query.user_id}_table"
         query.tmp_table_name = start_dttm.strftime(f"{prefix}_%Y_%m_%d_%H_%M_%S")
 
