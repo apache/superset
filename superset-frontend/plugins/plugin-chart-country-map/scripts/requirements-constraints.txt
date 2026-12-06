@@ -16,9 +16,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Full resolved set (linux, python 3.11) for the country map generator, passed
-# with `pip install -c`. Regenerate with `uv pip compile` from the pinned
-# top-level packages in .github/workflows/update-country-maps.yml.
+# Full resolved set (linux, python >= 3.11.5, which soupsieve 4.1.4 requires) for
+# the country map generator, passed with `pip install -c`. Regenerate with
+# `uv pip compile --python-version 3.11.5` from the pinned top-level packages in
+# .github/workflows/update-country-maps.yml.
 anyio==4.15.1
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.1.0
