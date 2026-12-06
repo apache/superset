@@ -1,0 +1,45 @@
+name: "Wiki Labeler Trigger"
+
+# Starts wiki-labeler.yml for a pull request. GitHub blocks
+# `pull_request_target` on public repositories by default, and on
+# `pull_request` a fork's token is read-only, so the labeling itself runs in
+# wiki-labeler.yml through `workflow_run`, from the base branch with a
+# writable token.
+#
+# On `pull_request` GitHub runs the PR's own copy of this file, so nothing
+# here is trusted: the run only carries the event in its name, and
+# wiki-labeler.yml finds the PR from the commit and repository GitHub records
+# for the run, not from that name.
+# This is not tamper-proof. `check-hold-label` is required by name only, so
+# a PR that edits this file or adds its own `check-hold-label` job can still
+# get past the gate, the same as with the earlier workflow-file gate.
+# Reviewers should treat changes to this file like changes to the gate.
+#
+# A hold label added to a PR only blocks it once wiki-labeler.yml starts and
+# writes `pending`. While Actions is backlogged, a commit that already has a
+# green check-hold-label keeps it until then, so check the status, not just
+# the label, before relying on a fresh hold.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+# wiki-labeler.yml reads the action and PR number back out of this name.
+run-name: "Wiki Labeler Trigger: ${{ github.event.action }} #${{ github.event.pull_request.number }}"
+
+# No concurrency group: every event gets its own run, and wiki-labeler.yml
+# handles a run that ended cancelled the same as one that succeeded, so a
+# cancelled trigger still leads to a fresh hold status.
+
+permissions: {}
+
+jobs:
+  record-event:
+    name: record-event
+    runs-on: ubuntu-slim
+    steps:
+    - name: Hand the event to wiki-labeler.yml
+      env:
+        EVENT_ACTION: ${{ github.event.action }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: echo "wiki-labeler.yml picks up the ${EVENT_ACTION} event for PR ${PR_NUMBER}"
