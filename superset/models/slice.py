@@ -233,7 +233,7 @@ class Slice(  # pylint: disable=too-many-public-methods
 
     @property
     def datasource(self) -> SqlaTable | None:
-        return self.table
+        return self._get_table_retrying()
 
     def _display_datasource(
         self,
@@ -250,7 +250,31 @@ class Slice(  # pylint: disable=too-many-public-methods
             return self.semantic_view
         if self.datasource_type == utils.DatasourceType.SAVEDQUERY:
             return self.saved_query
-        return self.table
+        return self._get_table_retrying()
+
+    def _get_table_retrying(self) -> SqlaTable | None:
+        """Resolve ``self.table``, retrying once on a transient SQLAlchemy race.
+
+        This lazy-loads the ``table`` relationship (and, transitively, RLS
+        filters) through SQLAlchemy's ORM event dispatch, which iterates a
+        plain, unlocked ``deque`` of listeners. A concurrent ``event.listen``/
+        ``remove`` call on another thread can mutate that deque mid-iteration,
+        raising ``RuntimeError: deque mutated during iteration``. Chart
+        listings hit this on every row via ``datasource_name_text``/
+        ``datasource_link``/``datasource_url``, so one retry avoids surfacing
+        a transient 500 (see the same pattern in
+        ``QueryObject._get_datasource_database_retrying``).
+        """
+        try:
+            return self.table
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "Retrying Slice.table lookup after a transient event-dispatch race: %s",
+                ex,
+            )
+            return self.table
 
     @property
     def resolved_datasource(self) -> Datasource | None:

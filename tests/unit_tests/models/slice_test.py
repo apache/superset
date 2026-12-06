@@ -670,3 +670,45 @@ def test_get_query_context_skips_override_when_metadata_incomplete(
     mock_apply_overrides.assert_not_called()
     slc.query_context_factory.create.assert_not_called()
     assert "missing required" in caplog.text
+
+
+def test_get_table_retrying_succeeds_after_transient_deque_race() -> None:
+    """
+    ``Slice.table`` lazy-loads through SQLAlchemy's ORM, which dispatches
+    through event listener collections backed by a plain ``deque``. A
+    concurrent listener registration on another thread can mutate that
+    deque mid-iteration, raising ``RuntimeError: deque mutated during
+    iteration`` -- a transient race hit by chart listings (via
+    ``datasource_name_text``/``datasource_link``/``datasource_url``) that
+    clears on retry, not a real failure that should surface as a 500.
+    """
+    slc = Slice(slice_name="races")
+    mock_table = object()
+
+    with patch.object(
+        Slice,
+        "table",
+        PropertyMock(
+            side_effect=[
+                RuntimeError("deque mutated during iteration"),
+                mock_table,
+            ]
+        ),
+    ):
+        assert slc._get_table_retrying() is mock_table
+
+
+def test_get_table_retrying_reraises_unrelated_runtime_errors() -> None:
+    """
+    Only the known transient SQLAlchemy deque race is retried; any other
+    ``RuntimeError`` from the lazy-load must propagate unchanged.
+    """
+    slc = Slice(slice_name="races")
+
+    with patch.object(
+        Slice,
+        "table",
+        PropertyMock(side_effect=RuntimeError("something else entirely")),
+    ):
+        with pytest.raises(RuntimeError, match="something else entirely"):
+            slc._get_table_retrying()
