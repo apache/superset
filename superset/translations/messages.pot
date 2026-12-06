@@ -17073,6 +17073,9 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
 #, python-format
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
 msgstr ""

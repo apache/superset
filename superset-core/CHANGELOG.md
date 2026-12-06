@@ -41,6 +41,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   `ADHOC_COLUMN_EXPRESSIONS` member is importable but reserved: declaring it
   grants no capability.
 - `StatementResult.truncated` in `superset_core.queries.types`.
+- `SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED`, for a query whose requested
+  rows lie past the provider's retrieval limit. See the
+  [query-error guide](../docs/developer_docs/semantic-query-errors.md).
 - `SemanticResultCompletenessError` for providers that cannot guarantee a complete
   result. See the [result-completeness guide](../docs/developer_docs/semantic-result-completeness.md).
 - A provider conformance test kit in `superset_core.semantic_layers.testing`; install
