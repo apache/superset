@@ -17,12 +17,15 @@
 # pylint: disable=unused-argument, import-outside-toplevel, protected-access
 import re
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.engine.url import make_url
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.utils import json
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa
 
@@ -580,3 +583,159 @@ def test_get_parameters_from_uri_standard_host_port_dropped() -> None:
     )
     assert parameters["region_name"] == "us-east-1"
     assert "query" not in parameters
+
+
+ATHENA_QUERY_ID = "2fb0785f-d4b8-44a5-94a3-32057325b53e"
+
+
+class _FakePyAthenaCursor:
+    """Shaped like a PyAthena cursor: the ID appears once the query is started."""
+
+    def __init__(self) -> None:
+        self.query_id: Optional[str] = None
+        self.arraysize = 1
+        self.connection = MagicMock()
+
+    def execute(
+        self,
+        operation: str,
+        on_start_query_execution: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        self.query_id = ATHENA_QUERY_ID
+        if on_start_query_execution:
+            on_start_query_execution(ATHENA_QUERY_ID)
+
+
+def test_get_cancel_query_id_reads_the_started_query() -> None:
+    """The query execution ID is only known once the statement is submitted."""
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+
+    cursor = _FakePyAthenaCursor()
+    assert AthenaEngineSpec.get_cancel_query_id(cursor, MagicMock()) is None
+    cursor.execute("SELECT 1")
+    assert AthenaEngineSpec.get_cancel_query_id(cursor, MagicMock()) == ATHENA_QUERY_ID
+    assert AthenaEngineSpec.has_query_id_before_execute is False
+
+
+def test_cancel_query_stops_the_execution() -> None:
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+
+    cursor = _FakePyAthenaCursor()
+    assert AthenaEngineSpec.cancel_query(cursor, MagicMock(), ATHENA_QUERY_ID) is True
+    cursor.connection.client.stop_query_execution.assert_called_once_with(
+        QueryExecutionId=ATHENA_QUERY_ID
+    )
+
+
+def test_cancel_query_failure_returns_false() -> None:
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+
+    cursor = _FakePyAthenaCursor()
+    cursor.connection.client.stop_query_execution.side_effect = Exception("boom")
+    assert AthenaEngineSpec.cancel_query(cursor, MagicMock(), ATHENA_QUERY_ID) is False
+
+
+@pytest.mark.parametrize("cancel_query_id", ["123", "'; DROP TABLE x; --", ""])
+def test_cancel_query_rejects_malformed_ids(cancel_query_id: str) -> None:
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+
+    cursor = _FakePyAthenaCursor()
+    assert AthenaEngineSpec.cancel_query(cursor, MagicMock(), cancel_query_id) is False
+    cursor.connection.client.stop_query_execution.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "initial_extra,final_extra",
+    [
+        ({}, {"early_cancel_query": True}),
+        ({"cancel_query": ATHENA_QUERY_ID}, {"cancel_query": ATHENA_QUERY_ID}),
+    ],
+)
+def test_prepare_cancel_query(
+    initial_extra: dict[str, Any], final_extra: dict[str, Any]
+) -> None:
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    query = Query(extra_json=json.dumps(initial_extra))
+    AthenaEngineSpec.prepare_cancel_query(query)
+    assert query.extra == final_extra
+
+
+def test_execute_with_cursor_publishes_cancel_id_while_running(
+    mocker: MockerFixture,
+) -> None:
+    """The ID is stored and committed from the query-start callback."""
+    from superset.common.db_query_status import QueryStatus
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    mock_db = mocker.patch("superset.db_engine_specs.athena.db")
+    handle_cursor = mocker.patch.object(AthenaEngineSpec, "handle_cursor")
+    cancel_query = mocker.patch.object(AthenaEngineSpec, "cancel_query")
+    query = Query(extra_json="{}", status=QueryStatus.RUNNING)
+    query.database = MagicMock()
+    cursor = _FakePyAthenaCursor()
+
+    AthenaEngineSpec.execute_with_cursor(cursor, "SELECT 1", query)
+
+    assert query.extra["cancel_query"] == ATHENA_QUERY_ID
+    mock_db.session.commit.assert_called_once()
+    cancel_query.assert_not_called()
+    handle_cursor.assert_called_once_with(cursor, query)
+
+
+@pytest.mark.parametrize(
+    "extra,status",
+    [
+        ({"early_cancel_query": True}, "running"),
+        ({}, "stopped"),
+    ],
+)
+def test_execute_with_cursor_honours_a_stop_requested_before_the_id(
+    mocker: MockerFixture, extra: dict[str, Any], status: str
+) -> None:
+    """A stop that arrived before the ID existed is carried out once it does."""
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    mocker.patch("superset.db_engine_specs.athena.db")
+    mocker.patch.object(AthenaEngineSpec, "handle_cursor")
+    cancel_query = mocker.patch.object(AthenaEngineSpec, "cancel_query")
+    query = Query(extra_json=json.dumps(extra), status=status)
+    query.database = MagicMock()
+    cursor = _FakePyAthenaCursor()
+
+    AthenaEngineSpec.execute_with_cursor(cursor, "SELECT 1", query)
+
+    cancel_query.assert_called_once_with(cursor, query, ATHENA_QUERY_ID)
+
+
+def test_execute_with_cursor_survives_a_failed_publish(
+    mocker: MockerFixture,
+) -> None:
+    """Cancel bookkeeping errors never fail the statement itself."""
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    mock_db = mocker.patch("superset.db_engine_specs.athena.db")
+    mock_db.session.commit.side_effect = Exception("metadata db down")
+    handle_cursor = mocker.patch.object(AthenaEngineSpec, "handle_cursor")
+    query = Query(extra_json="{}")
+    query.database = MagicMock()
+
+    AthenaEngineSpec.execute_with_cursor(_FakePyAthenaCursor(), "SELECT 1", query)
+
+    handle_cursor.assert_called_once()
+
+
+def test_execute_falls_back_for_cursors_without_the_callback() -> None:
+    """Cursors that don't take the callback (e.g. PyAthenaJDBC) run as before."""
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+
+    cursor = MagicMock(spec=["execute", "arraysize"])
+    cursor.execute = MagicMock()
+    AthenaEngineSpec.execute(
+        cursor, "SELECT 1", MagicMock(), on_start_query_execution=lambda _: None
+    )
+    cursor.execute.assert_called_once_with("SELECT 1")

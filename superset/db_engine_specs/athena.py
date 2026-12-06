@@ -14,10 +14,12 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import inspect
+import logging
 import re
 from datetime import datetime
 from re import Pattern
-from typing import Any, Optional, TypedDict
+from typing import Any, Optional, TYPE_CHECKING, TypedDict
 
 from apispec import APISpec
 from apispec.ext.marshmallow import MarshmallowPlugin
@@ -26,7 +28,9 @@ from marshmallow import fields, Schema
 from sqlalchemy import types
 from sqlalchemy.engine.url import URL
 
-from superset.constants import TimeGrain
+from superset import db
+from superset.common.db_query_status import QueryStatus
+from superset.constants import QUERY_CANCEL_KEY, QUERY_EARLY_CANCEL_KEY, TimeGrain
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import (
     BaseEngineSpec,
@@ -34,6 +38,15 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+
+logger = logging.getLogger(__name__)
+
+# Athena query execution IDs are UUIDs.
+QUERY_EXECUTION_ID_REGEX = r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
 
 SYNTAX_ERROR_REGEX = re.compile(
     ": mismatched input '(?P<syntax_error>.*?)'. Expecting: "
@@ -117,6 +130,14 @@ class AthenaEngineSpec(BaseEngineSpec):
     # Athena doesn't support IS true/false syntax, use = true/false instead
     use_equality_for_boolean_filters = True
     supports_dynamic_schema = True
+
+    # The cancel id is the query execution ID of a single statement, which
+    # Athena assigns when the statement is submitted. PyAthena sets it on the
+    # cursor (``cursor.query_id``) right after ``StartQueryExecution`` and then
+    # blocks in ``execute`` until the query finishes, so another thread can read
+    # it while the statement runs.
+    has_query_id_before_execute = False
+    has_query_id_during_execute = True
 
     # Render the dynamic connection form (individual parameters) instead of the
     # raw SQLAlchemy URI box. Athena's URI is not a simple host/port/user/pass/db,
@@ -233,6 +254,132 @@ class AthenaEngineSpec(BaseEngineSpec):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
+
+    @classmethod
+    def execute(
+        cls,
+        cursor: Any,
+        query: str,
+        database: "Database",
+        **kwargs: Any,
+    ) -> None:
+        """
+        Execute a statement, passing ``on_start_query_execution`` through to the
+        PyAthena cursor when it accepts it.
+
+        The base implementation drops ``kwargs``; this keeps that behaviour for
+        everything but the query-start callback, which PyAthena's cursors
+        invoke with the query execution ID before they start waiting for the
+        query to finish.
+        """
+        callback = kwargs.get("on_start_query_execution")
+        if callback is None or not cls._accepts_start_callback(cursor):
+            super().execute(cursor, query, database)
+            return
+
+        if cls.arraysize:
+            cursor.arraysize = cls.arraysize
+        try:
+            cursor.execute(query, on_start_query_execution=callback)
+        except Exception as ex:
+            raise cls.get_dbapi_mapped_exception(ex) from ex
+
+    @staticmethod
+    def _accepts_start_callback(cursor: Any) -> bool:
+        """Whether the cursor's ``execute`` takes ``on_start_query_execution``."""
+        try:
+            parameters = inspect.signature(cursor.execute).parameters
+        except (TypeError, ValueError):
+            return False
+        return "on_start_query_execution" in parameters
+
+    @classmethod
+    def execute_with_cursor(
+        cls,
+        cursor: Any,
+        sql: str,
+        query: "Query",
+    ) -> None:
+        """
+        Run a statement and publish its query execution ID as soon as Athena
+        assigns it, so SQL Lab's Stop can cancel it while it is still running.
+
+        PyAthena's ``execute`` blocks until the query finishes, so the ID is
+        published from its query-start callback, which runs in this thread
+        before the cursor starts polling. A stop requested before the ID was
+        known only left the early-cancel flag (see ``prepare_cancel_query``);
+        it is carried out here once the ID exists.
+        """
+
+        def on_start(cancel_query_id: str) -> None:
+            try:
+                query.set_extra_json_key(QUERY_CANCEL_KEY, cancel_query_id)
+                db.session.commit()  # pylint: disable=consider-using-transaction
+                if query.extra.get(QUERY_EARLY_CANCEL_KEY) or query.status in (
+                    QueryStatus.STOPPED,
+                    QueryStatus.TIMED_OUT,
+                ):
+                    cls.cancel_query(cursor, query, cancel_query_id)
+            except Exception:  # pylint: disable=broad-except
+                # Never fail the statement over its cancel bookkeeping.
+                logger.warning(
+                    "Query %s: could not publish Athena query execution ID",
+                    query.id,
+                    exc_info=True,
+                )
+
+        logger.debug("Query %s: Running query: %s", query.id, sql)
+        cls.execute(cursor, sql, query.database, on_start_query_execution=on_start)
+        logger.debug("Query %s: Handling cursor", query.id)
+        cls.handle_cursor(cursor, query)
+
+    @classmethod
+    def get_cancel_query_id(cls, cursor: Any, query: "Query") -> Optional[str]:
+        """
+        Return the query execution ID of the cursor's current statement.
+
+        It is ``None`` until a statement has been submitted, so callers that ask
+        before executing record nothing and rely on ``execute_with_cursor``.
+
+        :param cursor: PyAthena cursor
+        :param query: Query instance (unused)
+        :return: Athena query execution ID, or None before execution
+        """
+        return getattr(cursor, "query_id", None)
+
+    @classmethod
+    def prepare_cancel_query(cls, query: "Query") -> None:
+        """Stage early-cancel intent when the statement has no ID yet."""
+        if QUERY_CANCEL_KEY not in query.extra:
+            query.set_extra_json_key(QUERY_EARLY_CANCEL_KEY, True)
+
+    @classmethod
+    def cancel_query(cls, cursor: Any, query: "Query", cancel_query_id: str) -> bool:
+        """
+        Stop a running Athena query with ``StopQueryExecution``.
+
+        :param cursor: PyAthena cursor on a connection to the query's database
+        :param query: Query instance
+        :param cancel_query_id: Athena query execution ID
+        :return: True if the stop request was accepted, False otherwise
+        """
+        if not cls.validate_cancel_query_id(cancel_query_id, QUERY_EXECUTION_ID_REGEX):
+            return False
+
+        try:
+            cursor.connection.client.stop_query_execution(
+                QueryExecutionId=cancel_query_id
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Query %s: could not stop Athena query execution %s",
+                query.id,
+                cancel_query_id,
+                exc_info=True,
+            )
+            return False
+
+        return True
 
     @staticmethod
     def _mutate_label(label: str) -> str:
