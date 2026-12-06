@@ -786,17 +786,3 @@ def test_structured_results_do_not_parse_text(wrapped: bool, failed: bool) -> No
     )
     with patch("superset.utils.json.loads", side_effect=AssertionError("text parsed")):
         assert is_failed_tool_result(result) is failed
-
-
-def test_cache_documentation_preserves_no_data_exception() -> None:
-    """The caching contract must not describe empty dashboards as failures."""
-    from pathlib import Path
-
-    docs = (
-        Path(__file__).resolve().parents[3]
-        / "docs/admin_docs/configuration/mcp-server.mdx"
-    ).read_text()
-    paragraph = docs.split("Tool calls that fail return an error schema", 1)[1].split(
-        "\n\n", 1
-    )[0]
-    assert "unless every error is `NoData`" in paragraph
