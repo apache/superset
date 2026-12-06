@@ -7229,7 +7229,30 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if need_groupby:
             # dedup columns while preserving order
             columns = groupby or columns
-            for selected in columns:
+            # Series-limit columns the level does not group by (a rollup level
+            # of a grouping-sets fallback) still rank the join subquery, so
+            # every level is limited to the same top series. They are resolved
+            # like any column but neither selected nor grouped on.
+            selected_labels = {
+                db_engine_spec.make_label_compatible(name, self.database)
+                for name in utils.get_column_names(columns=columns)
+            }
+            join_only_series_columns = (
+                [
+                    col
+                    for col in series_columns or []
+                    if db_engine_spec.make_label_compatible(
+                        utils.get_column_name(col), self.database
+                    )
+                    not in selected_labels
+                ]
+                if series_limit and extras.get("series_limit_all_levels")
+                else []
+            )
+            for selected, joins_only in [
+                *((col, False) for col in columns),
+                *((col, True) for col in join_only_series_columns),
+            ]:
                 if isinstance(selected, str):
                     # if groupby field/expr equals granularity field/expr
                     if selected == granularity:
@@ -7263,6 +7286,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         apply_dataset_offset=True,
                         sql_shifted_temporal_labels=sql_shifted_temporal_labels,
                     )
+                if joins_only:
+                    groupby_series_columns[outer.name] = outer
+                    continue
                 groupby_all_columns[outer.name] = outer
                 if (
                     is_timeseries and not series_column_labels

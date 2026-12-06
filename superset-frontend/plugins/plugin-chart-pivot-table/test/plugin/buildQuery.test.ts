@@ -365,3 +365,9 @@ test('no series columns are sent when there are no row dimensions', () => {
 
   expect(query.series_columns).toBeUndefined();
 });
+
+test('no series columns are sent for a negative series limit', () => {
+  const [query] = buildQuery({ ...formData, series_limit: -5 }).queries;
+
+  expect(query.series_columns).toBeUndefined();
+});

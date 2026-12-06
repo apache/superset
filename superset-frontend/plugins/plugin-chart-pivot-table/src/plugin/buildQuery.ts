@@ -154,7 +154,7 @@ export default function buildQuery(formData: PivotTableQueryFormData) {
         ...(isSemanticView ? { row_limit: semanticRowLimit } : {}),
         orderby: orderBy,
         columns: fullColumns,
-        ...(series_limit && seriesColumns.length
+        ...(Number(series_limit) > 0 && seriesColumns.length
           ? { series_columns: seriesColumns }
           : {}),
         ...(groupingSets ? { grouping_sets: groupingSets } : {}),
