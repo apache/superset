@@ -19,6 +19,7 @@
 from typing import Any
 
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import OperationalError
 
 from superset.extensions import cache_manager
 from superset.utils import json
@@ -79,3 +80,27 @@ def test_delete_forwards_tab_id_and_clears_contextual_mapping(
     response = client.post("/api/v1/explore/form_data?tab_id=1", json=payload)
     assert response.status_code == 201
     assert response.json["key"] != key
+
+
+def test_post_returns_422_on_db_statement_timeout(
+    client: Any, app_context: None, mocker: MockerFixture, full_api_access: None
+) -> None:
+    """
+    A statement timeout/connection failure while resolving the chart/dataset
+    against Superset's own metadata database (e.g. via ``check_access``)
+    must surface as a 422, not an unhandled 500.
+    """
+    mocker.patch(
+        "superset.commands.explore.form_data.create.check_access",
+        side_effect=OperationalError("statement timeout", None, None),
+    )
+
+    payload = {
+        "datasource_id": 1,
+        "datasource_type": "table",
+        "chart_id": 1,
+        "form_data": json.dumps({"datasource": "1__table"}),
+    }
+    response = client.post("/api/v1/explore/form_data?tab_id=1", json=payload)
+    assert response.status_code == 422
+    assert "database error" in response.json["message"].lower()
