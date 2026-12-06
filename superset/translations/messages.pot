@@ -1516,6 +1516,9 @@ msgstr ""
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
 msgstr ""
 
+msgid "Add condition"
+msgstr ""
+
 msgid "Add cross-filter"
 msgstr ""
 
@@ -8956,6 +8959,9 @@ msgstr ""
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
 msgstr ""
 
+msgid "Join"
+msgstr ""
+
 msgid "July"
 msgstr ""
 
@@ -12288,6 +12294,9 @@ msgstr ""
 msgid "Remove color mapping"
 msgstr ""
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr ""
 
@@ -13414,6 +13423,12 @@ msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
+msgstr ""
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
 msgstr ""
 
 msgid "Secondary"
