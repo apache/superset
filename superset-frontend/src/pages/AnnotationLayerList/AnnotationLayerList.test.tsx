@@ -26,12 +26,13 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 
 import React from 'react';
 import AnnotationLayersListComponent from 'src/pages/AnnotationLayerList';
+import { RoutePaths } from 'src/views/routePaths';
 
 // Cast to accept partial mock props in tests
 const AnnotationLayersList =
@@ -85,6 +86,10 @@ const renderAnnotationLayersList = (props = {}) =>
     <MemoryRouter>
       <QueryParamProvider adapter={ReactRouter5Adapter}>
         <AnnotationLayersList user={mockUser} {...props} />
+        <Route
+          path={RoutePaths.ANNOTATION_LIST}
+          render={({ location }) => <output>{location.pathname}</output>}
+        />
       </QueryParamProvider>
     </MemoryRouter>,
     {
@@ -286,3 +291,25 @@ test('shows bulk actions when bulk select is clicked', async () => {
   // Wait for bulk select mode to be enabled
   expect(await screen.findByText('0 Selected')).toBeInTheDocument();
 }, 30000);
+
+test('navigates through the router after creating an annotation layer', async () => {
+  fetchMock.post('glob:*/api/v1/annotation_layer/', {
+    status: 201,
+    body: { id: 42, result: { name: 'Release dates' } },
+  });
+  renderAnnotationLayersList();
+
+  fireEvent.click(
+    await screen.findByRole('button', { name: /annotation layer$/i }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  const [nameInput] = dialog.getAllByRole('textbox');
+  fireEvent.change(nameInput, {
+    target: { value: 'Release dates' },
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
+
+  expect(
+    await screen.findByText('/annotationlayer/42/annotation'),
+  ).toBeInTheDocument();
+});
