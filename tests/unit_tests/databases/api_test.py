@@ -28,6 +28,7 @@ from uuid import UUID
 from zipfile import is_zipfile, ZipFile
 
 import pytest
+import sshtunnel
 import yaml
 from flask import current_app
 from flask.testing import FlaskClient
@@ -3089,6 +3090,57 @@ def test_catalogs(
         cache=database.catalog_cache_enabled,
         cache_timeout=database.catalog_cache_timeout,
         force=True,
+    )
+
+
+def test_catalogs_unexpected_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `catalogs` endpoint returns a SIP-40 422 for unexpected errors.
+    """
+    database = mocker.MagicMock()
+    database.get_all_catalog_names.side_effect = ValueError("driver exploded")
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="driver exploded",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/catalogs/")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "driver exploded"
+    database.db_engine_spec.extract_errors.assert_called_once()
+
+
+def test_catalogs_ssh_tunnel_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `catalogs` endpoint leaves SSH tunnel errors to the app handler (400).
+    """
+    database = mocker.MagicMock()
+    database.get_all_catalog_names.side_effect = sshtunnel.BaseSSHTunnelForwarderError(
+        "Could not establish session to SSH gateway"
+    )
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/catalogs/")
+    assert response.status_code == 400
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR.value
     )
 
 
