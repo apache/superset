@@ -409,6 +409,32 @@ def test_extract_errors() -> None:
         )
     ]
 
+    msg = (
+        "000666 (57014): 01c8e209-0002-8567-0002-2fc603f6a006: "
+        "Your account is suspended due to lack of payment method."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
+                    }
+                ],
+            },
+        )
+    ]
+
 
 @mock.patch("sqlalchemy.engine.Engine.connect")
 def test_get_cancel_query_id(engine_mock: mock.Mock) -> None:

@@ -118,6 +118,10 @@ SYNTAX_ERROR_REGEX = re.compile(
     "unexpected '(?P<syntax_error>.+?)'."
 )
 
+ACCOUNT_SUSPENDED_REGEX = re.compile(
+    r"account is suspended due to lack of payment method", re.IGNORECASE
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -331,6 +335,14 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                 'near "%(syntax_error)s". Then, try running your query again.'
             ),
             SupersetErrorType.SYNTAX_ERROR,
+            {},
+        ),
+        ACCOUNT_SUSPENDED_REGEX: (
+            __(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},
         ),
     }
