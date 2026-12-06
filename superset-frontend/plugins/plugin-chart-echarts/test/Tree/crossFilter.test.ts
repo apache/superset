@@ -138,6 +138,34 @@ test('a temporal id is formatted on the chip and drilled as equality', () => {
   ]);
 });
 
+test('drill label uses the node name and the comparison uses the id', () => {
+  expect(
+    getTreeDrillFilters({
+      idColumn: 'id_column',
+      idValue: 6,
+      nameColumn: 'name_column',
+      nameValue: 'Los Angeles',
+    }),
+  ).toEqual([
+    {
+      col: 'id_column',
+      op: '==',
+      val: 6,
+      formattedVal: 'Los Angeles',
+    },
+  ]);
+  expect(
+    getTreeDrillFilters({
+      idColumn: 'id_column',
+      idValue: 1,
+      nameColumn: 'name_column',
+      nameValue: null,
+    }),
+  ).toEqual([
+    { col: 'id_column', op: '==', val: 1, formattedVal: NULL_STRING },
+  ]);
+});
+
 test('drill to detail keeps a null id as IS NULL', () => {
   expect(getTreeDrillFilters({ idColumn: 'id_column', idValue: null })).toEqual(
     [{ col: 'id_column', op: 'IS NULL', formattedVal: NULL_STRING }],

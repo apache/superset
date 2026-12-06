@@ -18,19 +18,25 @@
  */
 import { render } from '@testing-library/react';
 import EchartsTree from '../../src/Tree/EchartsTree';
-import Echart from '../../src/components/Echart';
 import { EventHandlers } from '../../src/types';
 import {
   EchartsTreeFormData,
   TreeTransformedProps,
 } from '../../src/Tree/types';
 
-jest.mock('../../src/components/Echart', () => ({
-  __esModule: true,
-  default: jest.fn(() => null),
-}));
+jest.mock('../../src/components/Echart', () => {
+  const React = require('react');
+  const mock = jest.fn((_props: unknown) => null);
+  return {
+    __esModule: true,
+    default: React.forwardRef((props: unknown, _ref: unknown) => mock(props)),
+    mock,
+  };
+});
 
-const mockedEchart = jest.mocked(Echart);
+const { mock: mockedEchart } = jest.requireMock(
+  '../../src/components/Echart',
+) as { mock: jest.Mock };
 
 const node = { nodeId: '2', nodeName: 'first_child' };
 
@@ -46,7 +52,7 @@ function setup() {
       id: 'id_column',
       name: 'name_column',
       vizType: 'tree_chart',
-    } as EchartsTreeFormData,
+    } as unknown as EchartsTreeFormData,
     setDataMask,
   } as TreeTransformedProps;
   render(<EchartsTree {...props} />);

@@ -16,12 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenuFilters } from '@superset-ui/core';
 import { TreeTransformedProps } from './types';
 import Echart from '../components/Echart';
-import { EventHandlers } from '../types';
+import { EchartsHandler, EventHandlers } from '../types';
 import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import {
+  CollapsedChart,
+  readCollapsedFlags,
+  withCollapsedFlags,
+} from './collapsed';
 import {
   getTreeCrossFilterDataMask,
   getTreeDrillFilters,
@@ -50,11 +55,28 @@ export default function EchartsTree(props: TreeTransformedProps) {
     coltypeMapping,
   } = props;
   const { id: idColumn, name: nameColumn } = formData;
-  // The click handler is bound until the next render. A second click reads
-  // this ref, which is updated when the mask is emitted.
+  // Updated in the click handler so a second click does not wait for render.
   const selectedKeysRef = useRef<string[]>([]);
-  selectedKeysRef.current = getSelectedCrossFilterKeys(
-    filterState?.selectedValues,
+  useEffect(() => {
+    selectedKeysRef.current = getSelectedCrossFilterKeys(
+      filterState?.selectedValues,
+    );
+  }, [filterState?.selectedValues]);
+  const [collapsedFlags, setCollapsedFlags] = useState(
+    () => new Map<string, boolean>(),
+  );
+  const echartRef = useRef<EchartsHandler | null>(null);
+
+  const rememberCollapsed = useCallback(() => {
+    const chart = echartRef.current?.getEchartInstance();
+    if (chart) {
+      setCollapsedFlags(readCollapsedFlags(chart as unknown as CollapsedChart));
+    }
+  }, []);
+
+  const options = useMemo(
+    () => withCollapsedFlags(echartOptions, collapsedFlags),
+    [collapsedFlags, echartOptions],
   );
 
   const eventHandlers: EventHandlers = useMemo(() => {
@@ -77,12 +99,15 @@ export default function EchartsTree(props: TreeTransformedProps) {
         selectedKeysRef.current = getSelectedCrossFilterKeys(
           dataMask.filterState?.selectedValues,
         );
+        // The tree view toggles expand before this handler runs.
+        rememberCollapsed();
         setDataMask(dataMask);
       },
       contextmenu: (event: TreeEvent) => {
         if (!onContextMenu || !isTreeNodeDatum(event.data)) {
           return;
         }
+        rememberCollapsed();
         event.event?.stop();
         const pointerEvent = event.event?.event;
         if (!pointerEvent) {
@@ -93,6 +118,8 @@ export default function EchartsTree(props: TreeTransformedProps) {
         const drillFilters = getTreeDrillFilters({
           idColumn,
           idValue: event.data.nodeId,
+          nameColumn: nameColumn || undefined,
+          nameValue: event.data.nodeName,
           coltypeMapping,
         }) as NonNullable<ContextMenuFilters['drillToDetail']>;
         onContextMenu(pointerEvent.clientX, pointerEvent.clientY, {
@@ -111,15 +138,17 @@ export default function EchartsTree(props: TreeTransformedProps) {
     idColumn,
     nameColumn,
     onContextMenu,
+    rememberCollapsed,
     setDataMask,
   ]);
 
   return (
     <Echart
+      ref={echartRef}
       refs={refs}
       height={height}
       width={width}
-      echartOptions={echartOptions}
+      echartOptions={options}
       eventHandlers={eventHandlers}
       vizType={formData.vizType}
     />

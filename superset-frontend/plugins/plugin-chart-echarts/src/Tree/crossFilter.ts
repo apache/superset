@@ -100,15 +100,24 @@ export function getTreeCrossFilterDataMask({
 export function getTreeDrillFilters({
   idColumn,
   idValue,
+  nameColumn,
+  nameValue,
   coltypeMapping,
 }: {
   idColumn: QueryFormColumn;
   idValue: DataRecordValue;
+  nameColumn?: QueryFormColumn;
+  nameValue?: DataRecordValue;
   coltypeMapping?: Record<string, number>;
 }): QueryObjectFilterClause[] {
-  const formattedVal = formatCrossFilterDimensionValue(idColumn, idValue, {
+  // The comparison is the id. The menu label is the name the node shows.
+  const formattedVal = chipLabel(
+    idColumn,
+    idValue,
+    nameColumn,
+    nameValue,
     coltypeMapping,
-  });
+  );
   if (idValue == null) {
     return [{ col: idColumn, op: 'IS NULL', formattedVal }];
   }
