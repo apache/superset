@@ -13,7 +13,8 @@ on:
 # branches share one group per branch without cancelling: the running suite
 # always finishes, and GitHub keeps only the newest pending run, so commits
 # that merged while the queue was backed up collapse into one run instead of
-# each taking a full set of runners. Manual runs keep a group of their own.
+# each taking a full set of runners. The surviving run's change detector diffs
+# from the last run that wasn't cancelled, so replaced pushes stay covered.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -27,6 +28,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
@@ -40,6 +42,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
   test-postgres-presto:
     needs: changes
