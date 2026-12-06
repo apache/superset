@@ -127,7 +127,7 @@ export default function EchartsTree(props: TreeTransformedProps) {
           crossFilter: crossFilterFor(event.data),
           drillBy: {
             filters: drillFilters,
-            groupbyFieldName: 'id',
+            groupbyFieldName: nameColumn ? 'name' : 'id',
           },
         });
       },

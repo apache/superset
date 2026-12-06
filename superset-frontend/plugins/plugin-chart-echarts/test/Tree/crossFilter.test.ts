@@ -18,36 +18,39 @@
  */
 import { GenericDataType } from '@apache-superset/core/common';
 import { getTimeFormatter } from '@superset-ui/core';
-import { NULL_STRING } from '../../src/constants';
+import { EMPTY_STRING, NULL_STRING } from '../../src/constants';
 import {
   getTreeCrossFilterDataMask,
   getTreeCrossFilterKey,
   getTreeDrillFilters,
 } from '../../src/Tree/crossFilter';
 
-test('a node filters its id and the chip shows the name', () => {
+test('a configured name column is what the cross-filter sends', () => {
   const mask = getTreeCrossFilterDataMask({
     idColumn: 'id_column',
-    idValue: '2',
+    idValue: 8,
     nameColumn: 'name_column',
-    nameValue: 'first_child',
+    nameValue: 'New York City',
     selectedKeys: [],
   }).dataMask;
 
   expect(mask.extraFormData.filters).toEqual([
-    { col: 'id_column', op: 'IN', val: ['2'] },
+    { col: 'name_column', op: 'IN', val: ['New York City'] },
   ]);
-  expect(mask.filterState.label).toBe('first_child');
-  expect(mask.filterState.selectedValues).toEqual([getTreeCrossFilterKey('2')]);
+  expect(mask.filterState.label).toBe('New York City');
+  expect(mask.filterState.value).toBe('New York City');
+  expect(mask.filterState.selectedValues).toEqual([
+    getTreeCrossFilterKey('New York City'),
+  ]);
 });
 
 test('clicking the selected node clears the filter', () => {
-  const key = getTreeCrossFilterKey('2');
+  const key = getTreeCrossFilterKey('New York City');
   const mask = getTreeCrossFilterDataMask({
     idColumn: 'id_column',
-    idValue: '2',
+    idValue: 8,
     nameColumn: 'name_column',
-    nameValue: 'first_child',
+    nameValue: 'New York City',
     selectedKeys: [key],
   }).dataMask;
 
@@ -55,27 +58,54 @@ test('clicking the selected node clears the filter', () => {
   expect(mask.filterState.selectedValues).toBeNull();
 });
 
+test('the same name on two ids is one cross-filter', () => {
+  const first = getTreeCrossFilterDataMask({
+    idColumn: 'id_column',
+    idValue: 2,
+    nameColumn: 'name_column',
+    nameValue: 'second_child',
+    selectedKeys: [],
+  }).dataMask;
+  const second = getTreeCrossFilterDataMask({
+    idColumn: 'id_column',
+    idValue: 3,
+    nameColumn: 'name_column',
+    nameValue: 'second_child',
+    selectedKeys: [],
+  }).dataMask;
+
+  expect(first.extraFormData.filters).toEqual([
+    { col: 'name_column', op: 'IN', val: ['second_child'] },
+  ]);
+  expect(first.filterState.selectedValues).toEqual(
+    second.filterState.selectedValues,
+  );
+});
+
 test('a missing name stays distinct from an empty name', () => {
   const missing = getTreeCrossFilterDataMask({
     idColumn: 'id_column',
-    idValue: '2',
+    idValue: 2,
     nameColumn: 'name_column',
     nameValue: null,
     selectedKeys: [],
   }).dataMask;
   const empty = getTreeCrossFilterDataMask({
     idColumn: 'id_column',
-    idValue: '3',
+    idValue: 3,
     nameColumn: 'name_column',
     nameValue: '',
     selectedKeys: [],
   }).dataMask;
 
+  expect(missing.extraFormData.filters).toEqual([
+    { col: 'name_column', op: 'IS NULL' },
+  ]);
+  expect(empty.extraFormData.filters).toEqual([
+    { col: 'name_column', op: 'IN', val: [''] },
+  ]);
   expect(missing.filterState.label).toBe(NULL_STRING);
-  expect(empty.filterState.label).toBe('<empty string>');
-  expect(missing.filterState.selectedValues).not.toEqual(
-    empty.filterState.selectedValues,
-  );
+  expect(empty.filterState.label).toBe(EMPTY_STRING);
 });
 
 test('without a name column the chip shows the id', () => {
@@ -138,35 +168,46 @@ test('a temporal id is formatted on the chip and drilled as equality', () => {
   ]);
 });
 
-test('drill label uses the node name and the comparison uses the id', () => {
+test('drill uses the name column when it is set and the id otherwise', () => {
   expect(
     getTreeDrillFilters({
       idColumn: 'id_column',
-      idValue: 6,
+      idValue: 7,
       nameColumn: 'name_column',
-      nameValue: 'Los Angeles',
+      nameValue: 'San Francisco',
     }),
   ).toEqual([
     {
-      col: 'id_column',
+      col: 'name_column',
       op: '==',
-      val: 6,
-      formattedVal: 'Los Angeles',
+      val: 'San Francisco',
+      formattedVal: 'San Francisco',
     },
   ]);
   expect(
     getTreeDrillFilters({
       idColumn: 'id_column',
-      idValue: 1,
-      nameColumn: 'name_column',
-      nameValue: null,
+      idValue: 7,
     }),
   ).toEqual([
-    { col: 'id_column', op: '==', val: 1, formattedVal: NULL_STRING },
+    {
+      col: 'id_column',
+      op: '==',
+      val: 7,
+      formattedVal: '7',
+    },
   ]);
 });
 
-test('drill to detail keeps a null id as IS NULL', () => {
+test('drill keeps a null value as IS NULL', () => {
+  expect(
+    getTreeDrillFilters({
+      idColumn: 'id_column',
+      idValue: 7,
+      nameColumn: 'name_column',
+      nameValue: null,
+    }),
+  ).toEqual([{ col: 'name_column', op: 'IS NULL', formattedVal: NULL_STRING }]);
   expect(getTreeDrillFilters({ idColumn: 'id_column', idValue: null })).toEqual(
     [{ col: 'id_column', op: 'IS NULL', formattedVal: NULL_STRING }],
   );

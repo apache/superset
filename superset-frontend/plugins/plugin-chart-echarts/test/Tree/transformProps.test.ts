@@ -464,7 +464,7 @@ describe('EchartsTree transformProps', () => {
     );
   });
 
-  test('dims every node except the selected id', () => {
+  test('dims every node except the selected name', () => {
     const queriesData = [
       {
         colnames: ['id_column', 'relation_column', 'name_column', 'count'],
@@ -488,7 +488,7 @@ describe('EchartsTree transformProps', () => {
       ...chartPropsConfig,
       queriesData,
       emitCrossFilters: true,
-      filterState: { selectedValues: [getTreeCrossFilterKey('2')] },
+      filterState: { selectedValues: [getTreeCrossFilterKey('first_child')] },
     });
     const { echartOptions } = transformProps(
       chartProps as EchartsTreeChartProps,

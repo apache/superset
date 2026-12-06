@@ -75,7 +75,7 @@ test('a second click on the same handler clears the filter', () => {
     1,
     expect.objectContaining({
       extraFormData: {
-        filters: [{ col: 'id_column', op: 'IN', val: ['2'] }],
+        filters: [{ col: 'name_column', op: 'IN', val: ['first_child'] }],
       },
     }),
   );

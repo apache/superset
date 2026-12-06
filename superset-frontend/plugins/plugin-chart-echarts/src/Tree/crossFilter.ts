@@ -44,20 +44,17 @@ export function getTreeCrossFilterKey(idValue: DataRecordValue): string {
   return JSON.stringify([toKeyPart(idValue)]);
 }
 
-function chipLabel(
+function crossFilterColumn(
   idColumn: QueryFormColumn,
   idValue: DataRecordValue,
   nameColumn: QueryFormColumn | undefined,
   nameValue: DataRecordValue | undefined,
-  coltypeMapping?: Record<string, number>,
-): string {
-  // The filter is the id. The chip shows the name the node is drawn with.
+): { column: QueryFormColumn; value: DataRecordValue } {
+  // A configured name column is the filter. Otherwise the filter is the id.
   if (nameColumn) {
-    return formatCrossFilterDimensionValue(nameColumn, nameValue ?? null, {
-      coltypeMapping,
-    });
+    return { column: nameColumn, value: nameValue ?? null };
   }
-  return formatCrossFilterDimensionValue(idColumn, idValue, { coltypeMapping });
+  return { column: idColumn, value: idValue };
 }
 
 export function getTreeCrossFilterDataMask({
@@ -75,17 +72,23 @@ export function getTreeCrossFilterDataMask({
   selectedKeys: string[];
   coltypeMapping?: Record<string, number>;
 }) {
-  const key = getTreeCrossFilterKey(idValue);
+  const { column, value } = crossFilterColumn(
+    idColumn,
+    idValue,
+    nameColumn,
+    nameValue,
+  );
+  const key = getTreeCrossFilterKey(value);
   const isCurrentValueSelected = selectedKeys.includes(key);
   const active = !isCurrentValueSelected;
   const label = active
-    ? chipLabel(idColumn, idValue, nameColumn, nameValue, coltypeMapping)
+    ? formatCrossFilterDimensionValue(column, value, { coltypeMapping })
     : null;
 
   return {
     dataMask: {
       extraFormData: {
-        filters: active ? [dimensionFilter(idColumn, idValue)] : [],
+        filters: active ? [dimensionFilter(column, value)] : [],
       },
       filterState: {
         label,
@@ -110,22 +113,23 @@ export function getTreeDrillFilters({
   nameValue?: DataRecordValue;
   coltypeMapping?: Record<string, number>;
 }): QueryObjectFilterClause[] {
-  // The comparison is the id. The menu label is the name the node shows.
-  const formattedVal = chipLabel(
+  const { column, value } = crossFilterColumn(
     idColumn,
     idValue,
     nameColumn,
     nameValue,
-    coltypeMapping,
   );
-  if (idValue == null) {
-    return [{ col: idColumn, op: 'IS NULL', formattedVal }];
+  const formattedVal = formatCrossFilterDimensionValue(column, value, {
+    coltypeMapping,
+  });
+  if (value == null) {
+    return [{ col: column, op: 'IS NULL', formattedVal }];
   }
   return [
     {
-      col: idColumn,
+      col: column,
       op: '==',
-      val: toJsonSafeFilterValue(idValue),
+      val: toJsonSafeFilterValue(value),
       formattedVal,
     },
   ];

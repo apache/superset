@@ -187,7 +187,9 @@ export default function transformProps(
   }
 
   const applyCrossFilterStyle = (node: TreeNodeOption): TreeNodeOption => {
-    const key = getTreeCrossFilterKey(node.nodeId);
+    const key = getTreeCrossFilterKey(
+      name ? (node.nodeName ?? null) : node.nodeId,
+    );
     const dimmed = selectedKeys.length > 0 && !selectedKeys.includes(key);
     return {
       ...node,
