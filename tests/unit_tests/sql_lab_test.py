@@ -462,6 +462,53 @@ def test_execute_sql_statements_rejects_client_file_transfer(
     )
 
 
+def test_execute_sql_statements_resolves_schema_from_rendered_query(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    The default schema used by the denylist and RLS is resolved from the
+    rendered text that runs, not from the query's Jinja source, so the
+    template is not rendered again during execution.
+    """
+
+    class StopHereError(Exception):
+        pass
+
+    query = mocker.MagicMock()
+    query.sql = "SELECT {{ 1 + 1 }} AS n FROM t"
+    query.schema = "main"
+    query.catalog = "cat"
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database.allow_run_async = False
+    query.database.db_engine_spec.engine = "sqlite"
+    query.database.db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    probes: list[tuple[str, str, str]] = []
+
+    def capture(probe: Any) -> str:
+        probes.append((probe.sql, probe.schema, probe.catalog))
+        raise StopHereError
+
+    query.database.get_default_schema_for_query.side_effect = capture
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    mocker.patch.dict(app.config, {"DISALLOWED_SQL_TABLES": {"sqlite": {"secret"}}})
+
+    with pytest.raises(StopHereError):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query="SELECT 2 AS n FROM t",
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+
+    assert probes == [("SELECT 2 AS n FROM t", "main", "cat")]
+
+
 @pytest.mark.parametrize(
     "sql",
     [

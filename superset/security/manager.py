@@ -6146,11 +6146,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             defining a dataset. Ignored when ``force_dataset_match`` is True
             (editorship is already excluded there).
         :param rendered_sql: The already-rendered text of ``sql`` (requires
-            ``sql`` and ``database``). When given, ``sql`` is not rendered
-            again: the tables named in its partition macros are read from the
-            template and ``rendered_sql`` is checked as-is, so callers that
-            execute ``rendered_sql`` check exactly the text they run. An empty
-            string checks only the partition macro tables, which callers use to
+            ``sql`` and ``database``) or of ``query.sql`` (with ``query``).
+            When given, the template is not rendered again: the tables named
+            in its partition macros are read from the template and
+            ``rendered_sql`` is checked as-is, so callers that execute
+            ``rendered_sql`` check exactly the text they run. An empty string
+            checks only the partition macro tables, which callers use to
             authorize them before rendering runs those macros.
         :raises SupersetSecurityException: If the user cannot access the resource
         """

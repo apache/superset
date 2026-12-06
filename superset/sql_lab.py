@@ -25,6 +25,7 @@ from contextlib import closing, nullcontext
 from datetime import datetime
 from functools import cache, partial
 from sys import getsizeof
+from types import SimpleNamespace
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
 
 import backoff
@@ -556,9 +557,21 @@ def execute_sql_statements(  # noqa: C901
     # schema the engine actually uses at runtime -- engines without dynamic-schema
     # support ignore the request's selected schema -- so both controls match the
     # execution path instead of a schema that may never apply.
+    #
+    # The resolution reads ``rendered_query`` (the text that runs) rather than
+    # the query's Jinja source, so the template is not rendered again here.
     effective_schema = ""
     if disallowed_tables or rls_enabled:
-        effective_schema = database.get_default_schema_for_query(query)
+        effective_schema = database.get_default_schema_for_query(
+            cast(
+                Query,
+                SimpleNamespace(
+                    sql=rendered_query,
+                    schema=query.schema,
+                    catalog=query.catalog,
+                ),
+            )
+        )
 
     # A query without a schema still reads unqualified tables through the
     # connection's search path, so RLS and schema-qualified denylist entries

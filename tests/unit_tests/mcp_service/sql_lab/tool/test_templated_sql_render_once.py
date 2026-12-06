@@ -16,12 +16,12 @@
 # under the License.
 """
 Templated SQL is rendered once per request, and the text the access check
-parses is exactly the text that is executed (MCP ``execute_sql``) or estimated
-(SQL Lab cost estimate).
+parses is exactly the text that is executed (MCP ``execute_sql``, SQL Lab
+execute) or estimated (SQL Lab cost estimate).
 
 ``raise_for_access`` is replaced by a recorder that runs the same parse step it
-runs for a ``sql=`` check (``process_jinja_sql``, with the same arguments) and
-records the text it parses. Execution is replaced by a
+runs for a ``sql=`` or ``query=`` check (``process_jinja_sql``, with the same
+arguments) and records the text it parses. Execution is replaced by a
 recorder that applies the executor's own render step and records the resulting
 text. Nothing touches a real table.
 """
@@ -35,15 +35,23 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastmcp import Client
 from flask import current_app
+from sqlalchemy.orm.attributes import set_committed_value
 from superset_core.queries.types import QueryResult, QueryStatus
 
 import superset.sql.parse as parse_module
 from superset.commands.sql_lab.estimate import QueryEstimationCommand
+from superset.commands.sql_lab.execute import ExecuteSqlCommand
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.extensions import feature_flag_manager
-from superset.jinja_context import context_addons
+from superset.jinja_context import context_addons, get_template_processor
 from superset.models.core import Database
+from superset.models.sql_lab import Query
 from superset.sql.execution.executor import SQLExecutor
+from superset.sqllab.command_status import SqlJsonExecutionStatus
+from superset.sqllab.query_render import SqlQueryRenderImpl
+from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+from superset.sqllab.validators import CanAccessQueryValidatorImpl
+from superset.utils import json
 
 RAW_SQL = "SELECT '{% raw %}{{ 1 + 1 }}{% endraw %}'"
 COUNTER_SQL = "SELECT {{ tick() }} AS n"
@@ -61,9 +69,21 @@ class Recorder:
         return next(self.ticks)
 
     def raise_for_access(self, **kwargs: Any) -> None:
-        """Run the parse step ``raise_for_access`` runs for ``sql=`` checks."""
+        """Run the parse step ``raise_for_access`` runs for ``sql=`` and
+        ``query=`` checks."""
         sql = kwargs.get("sql")
         database = kwargs.get("database")
+        if (query := kwargs.get("query")) is not None:
+            # A SQL Lab query: ``raise_for_access`` parses the caller's
+            # ``rendered_sql``, else a pinned ``executed_sql``, as-is, and
+            # otherwise renders ``query.sql`` with ``template_params``.
+            sql, database = query.sql, query.database
+            rendered_sql = kwargs.get("rendered_sql")
+            if rendered_sql is None and query.executed_sql:
+                rendered_sql = query.executed_sql
+            kwargs = {"template_params": kwargs.get("template_params")}
+            if rendered_sql is not None:
+                kwargs = {"template_params": None, "rendered_sql": rendered_sql}
         if not sql or database is None:
             return
         original = parse_module.SQLScript
@@ -181,6 +201,58 @@ def _run_estimate(rec: Recorder, sql: str, template_params: dict[str, Any]) -> N
         ).run()
 
 
+def _run_sqllab(rec: Recorder, sql: str, template_params: dict[str, Any]) -> None:
+    database = _database()
+    context = SqlJsonExecutionContext(
+        {
+            "database_id": 1,
+            "sql": sql,
+            "templateParams": json.dumps(template_params),
+            "queryLimit": 10,
+            "client_id": "render_once",
+        }
+    )
+    create_query = context.create_query
+
+    def create_query_with_database() -> Query:
+        query = create_query()
+        query.id = 1
+        set_committed_value(query, "database", database)
+        return query
+
+    context.create_query = create_query_with_database  # type: ignore[method-assign]
+    database_dao = MagicMock()
+    database_dao.find_by_id.return_value = database
+
+    def fake_execute(
+        execution_context: Any, rendered_query: str, log_params: Any
+    ) -> SqlJsonExecutionStatus:
+        # ``get_sql_results`` runs ``rendered_query`` as given; it does not
+        # render the template again.
+        rec.executed.append(rendered_query)
+        return SqlJsonExecutionStatus.HAS_RESULTS
+
+    sql_json_executor = MagicMock()
+    sql_json_executor.execute.side_effect = fake_execute
+    security_manager = MagicMock()
+    security_manager.raise_for_access.side_effect = rec.raise_for_access
+    command = ExecuteSqlCommand(
+        execution_context=context,
+        query_dao=MagicMock(),
+        database_dao=database_dao,
+        access_validator=CanAccessQueryValidatorImpl(),
+        sql_query_render=SqlQueryRenderImpl(get_template_processor),
+        sql_json_executor=sql_json_executor,
+        execution_context_convertor=MagicMock(),
+        sqllab_ctas_no_limit_flag=False,
+    )
+    with (
+        patch("superset.sqllab.validators.security_manager", security_manager),
+        patch("superset.commands.sql_lab.execute.db"),
+    ):
+        command._run_sql_json_exec_from_scratch()
+
+
 def _assert_check_matches_execution(rec: Recorder) -> None:
     assert len(rec.executed) == 1, rec.executed
     assert rec.checked, "access check never parsed any SQL"
@@ -233,6 +305,29 @@ def test_estimate_renders_once(
     """A template whose output changes on every render is rendered once, and
     that one output is what is checked and estimated."""
     _run_estimate(recorder, COUNTER_SQL, template_params)
+    _assert_check_matches_execution(recorder)
+    assert recorder.renders == 1, (
+        f"template rendered {recorder.renders} times; "
+        f"checked={recorder.checked!r} executed={recorder.executed!r}"
+    )
+
+
+@pytest.mark.parametrize("template_params", [{}, {"x": 1}])
+def test_sqllab_execute_check_text_equals_executed_text(
+    recorder: Recorder, template_params: dict[str, Any]
+) -> None:
+    """SQL Lab checks and executes the same rendered text."""
+    _run_sqllab(recorder, RAW_SQL, template_params)
+    _assert_check_matches_execution(recorder)
+
+
+@pytest.mark.parametrize("template_params", [{}, {"x": 1}])
+def test_sqllab_execute_renders_once(
+    recorder: Recorder, template_params: dict[str, Any]
+) -> None:
+    """A template whose output changes on every render is rendered once in SQL
+    Lab, and that one output is what is checked and executed."""
+    _run_sqllab(recorder, COUNTER_SQL, template_params)
     _assert_check_matches_execution(recorder)
     assert recorder.renders == 1, (
         f"template rendered {recorder.renders} times; "

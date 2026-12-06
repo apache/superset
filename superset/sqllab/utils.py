@@ -165,7 +165,7 @@ def validate_export_sql(sql: str, engine: str) -> None:
         )
 
 
-def _has_partition_macros(sql: str, database: Database) -> bool:
+def has_partition_macros(sql: str, database: Database) -> bool:
     """
     Whether ``sql`` names a table in a partition macro, read without rendering.
 
@@ -219,7 +219,7 @@ def render_and_authorize_sql(
         "template_params": template_params,
         "force_dataset_match": True,
     }
-    if _has_partition_macros(sql, database):
+    if has_partition_macros(sql, database):
         security_manager.raise_for_access(**access_kwargs, rendered_sql="")
 
     rendered_sql = get_template_processor(database=database).process_template(

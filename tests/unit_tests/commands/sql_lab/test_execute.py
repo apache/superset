@@ -91,28 +91,21 @@ def test_validate_rendered_access_resets_executed_sql_on_denial() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Regression: nondeterministic templates must not let execution diverge
-# from the authorized render
+# The template is rendered once; that text is checked and executed
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.execute.db")
-def test_run_sql_json_exec_from_scratch_revalidates_rendered_sql(
-    mock_db: MagicMock,
-) -> None:
+def _run_from_scratch_recording_checks(
+    has_partition_macros: bool,
+) -> tuple[list[tuple[object, object]], MagicMock, MagicMock, MagicMock]:
     """
-    Regression: previously only ``query.sql`` + ``template_params`` was
-    authorized (render #1, inside the access validator) while a second,
-    independent render (``sql_query_render.render()``) produced the SQL
-    that was actually handed to the executor. A nondeterministic Jinja
-    construct (e.g. the ``random`` filter picking a table) could make the
-    two renders diverge, letting a query read a table the authorization
-    check never saw. The literal rendered SQL must now be re-validated
-    before it reaches the executor.
+    Run ``_run_sql_json_exec_from_scratch`` with mocked collaborators and
+    record, for each access check, the ``rendered_sql`` it was given and the
+    ``executed_sql`` pinned on the query at that moment.
     """
     execution_context = MagicMock()
     execution_context.template_params = {}
-    # Skip the query-limit machinery entirely; it is unrelated to this fix.
+    # Skip the query-limit machinery entirely; it is unrelated to this check.
     execution_context.select_as_cta = True
 
     query = MagicMock()
@@ -124,10 +117,12 @@ def test_run_sql_json_exec_from_scratch_revalidates_rendered_sql(
     database_dao.find_by_id.return_value = MagicMock()
 
     access_validator = MagicMock()
-    validate_calls: list[object] = []
+    checks: list[tuple[object, object]] = []
 
-    def _capture_validate(q: MagicMock, template_params: object) -> None:
-        validate_calls.append(q.executed_sql)
+    def _capture_validate(
+        q: MagicMock, template_params: object, rendered_sql: object = None
+    ) -> None:
+        checks.append((rendered_sql, q.executed_sql))
 
     access_validator.validate.side_effect = _capture_validate
 
@@ -146,19 +141,82 @@ def test_run_sql_json_exec_from_scratch_revalidates_rendered_sql(
     )
     command._sqllab_ctas_no_limit = True
 
-    command._run_sql_json_exec_from_scratch()
+    with (
+        patch("superset.commands.sql_lab.execute.db"),
+        patch(
+            "superset.commands.sql_lab.execute.has_partition_macros",
+            return_value=has_partition_macros,
+        ),
+    ):
+        command._run_sql_json_exec_from_scratch()
 
-    # Authorized twice: once before rendering (macros with side effects run
-    # at render time) and again against the literal, already-rendered SQL
-    # that the executor is about to run.
-    assert access_validator.validate.call_count == 2
-    assert validate_calls == [None, "SELECT * FROM sales"]
+    return checks, query, sql_query_render, sql_json_executor
+
+
+def test_run_sql_json_exec_from_scratch_checks_the_rendered_sql_once() -> None:
+    """
+    The template is rendered once, and that rendered text is what the access
+    check parses and what the executor receives. Without partition macros,
+    nothing is checked before rendering, so the source is not rendered a
+    second time just for a check.
+    """
+    checks, query, sql_query_render, sql_json_executor = (
+        _run_from_scratch_recording_checks(has_partition_macros=False)
+    )
+
+    sql_query_render.render.assert_called_once()
+    assert checks == [(None, "SELECT * FROM sales")]
     # executed_sql is not left pinned; the execution path assigns its own
     # final value.
     assert query.executed_sql is None
     sql_json_executor.execute.assert_called_once_with(
-        execution_context, "SELECT * FROM sales", None
+        sql_query_render.render.call_args.args[0], "SELECT * FROM sales", None
     )
+
+
+def test_run_sql_json_exec_from_scratch_checks_partition_macros_first() -> None:
+    """
+    Partition macros query the table they name while the template renders, so
+    those tables are checked before rendering, without rendering
+    (``rendered_sql=""``), and the rendered text is checked afterwards.
+    """
+    checks, _, sql_query_render, sql_json_executor = _run_from_scratch_recording_checks(
+        has_partition_macros=True
+    )
+
+    sql_query_render.render.assert_called_once()
+    assert checks == [("", None), (None, "SELECT * FROM sales")]
+    sql_json_executor.execute.assert_called_once()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_partition_macro_denial_stops_before_rendering(mock_db: MagicMock) -> None:
+    """A denied partition macro table stops the query before it is rendered."""
+    execution_context = MagicMock()
+    execution_context.template_params = {}
+    execution_context.create_query.return_value = MagicMock(id=1)
+    access_validator = MagicMock()
+    access_validator.validate.side_effect = Exception("access denied")
+    sql_query_render = MagicMock()
+    sql_json_executor = MagicMock()
+
+    command = _make_command(
+        execution_context=execution_context,
+        access_validator=access_validator,
+        sql_query_render=sql_query_render,
+        sql_json_executor=sql_json_executor,
+    )
+    with (
+        patch(
+            "superset.commands.sql_lab.execute.has_partition_macros",
+            return_value=True,
+        ),
+        pytest.raises(QueryIsForbiddenToAccessException),
+    ):
+        command._run_sql_json_exec_from_scratch()
+
+    sql_query_render.render.assert_not_called()
+    sql_json_executor.execute.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -177,14 +235,17 @@ class _FakeQuery:
 
     def __init__(self, limit: int) -> None:
         self.id = 1
+        self.sql = "SELECT * FROM sales LIMIT 200"
         self.limit = limit
         self.select_as_cta = False
         self.executed_sql: str | None = None
 
 
+@patch("superset.commands.sql_lab.execute.has_partition_macros", return_value=False)
 @patch("superset.commands.sql_lab.execute.db")
 def test_run_sql_json_exec_from_scratch_commits_recomputed_limit_before_dispatch(
     mock_db: MagicMock,
+    mock_has_partition_macros: MagicMock,
 ) -> None:
     """
     Regression for apache/superset#40070 (same mechanism, confirmed by a

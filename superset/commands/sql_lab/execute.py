@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 
 from flask_babel import gettext as __
 from sqlalchemy.exc import SQLAlchemyError
@@ -41,6 +41,7 @@ from superset.sqllab.exceptions import (
 )
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
 from superset.sqllab.limiting_factor import LimitingFactor
+from superset.sqllab.utils import has_partition_macros
 from superset.utils.decorators import transaction
 
 if TYPE_CHECKING:
@@ -146,19 +147,15 @@ class ExecuteSqlCommand(BaseCommand):
         try:
             logger.info("Triggering query_id: %i", query.id)
 
-            # Necessary to check access before rendering the Jinjafied query as the
-            # some Jinja macros execute statements upon rendering.
-            self._validate_access(query, self._execution_context.template_params)
+            # Partition macros (e.g. ``latest_partition``) query the table they
+            # name while the template renders, so those tables are checked
+            # before rendering. The template is then rendered once, and that
+            # rendered text is what is checked and executed, so the checked
+            # text and the executed text are the same string even when a
+            # template renders differently from one call to the next.
+            self._validate_partition_macro_access(query)
             self._execution_context.set_query(query)
             rendered_query = self._sql_query_render.render(self._execution_context)
-            # The check above authorizes a render of query.sql + template_params
-            # performed before rendering, so that macros with side effects are
-            # gated before they run. self._sql_query_render.render() above is an
-            # independent second render of the same source; for a
-            # nondeterministic template (e.g. one using Jinja's `random` filter
-            # to pick a table) the two renders can diverge, letting a query
-            # read a table the first check never saw. Re-validate the literal
-            # rendered text that is about to execute.
             self._validate_rendered_access(query, rendered_query)
             self._set_query_limit_if_required(rendered_query)
             self._query_dao.update(
@@ -233,6 +230,25 @@ class ExecuteSqlCommand(BaseCommand):
         except Exception as ex:
             raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
 
+    def _validate_partition_macro_access(self, query: Query) -> None:
+        """
+        Check the tables named in partition macros, without rendering.
+
+        Partition macros query the table they name while the template renders,
+        so those tables are checked before rendering runs them. An empty
+        ``rendered_sql`` checks only those tables; the full rendered text is
+        checked by ``_validate_rendered_access`` once it exists.
+        """
+        database = cast(Database, self._execution_context.database)
+        if not has_partition_macros(query.sql, database):
+            return
+        try:
+            self._access_validator.validate(
+                query, self._execution_context.template_params, rendered_sql=""
+            )
+        except Exception as ex:
+            raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
+
     def _validate_rendered_access(self, query: Query, rendered_query: str) -> None:
         """
         Re-authorize the exact SQL that is about to execute.
@@ -283,7 +299,10 @@ class ExecuteSqlCommand(BaseCommand):
 
 class CanAccessQueryValidator:
     def validate(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         raise NotImplementedError()
 
