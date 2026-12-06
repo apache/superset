@@ -84,6 +84,7 @@ export function commonLayerProps({
           content: currentTooltipContent,
           x: o.x,
           y: o.y,
+          id: `${o.layer?.id}:${o.index}`,
         });
       } else {
         setTooltip(null);
