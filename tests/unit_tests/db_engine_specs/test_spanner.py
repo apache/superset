@@ -20,6 +20,7 @@ from sqlalchemy import column, Date, DateTime
 
 from superset.constants import TimeGrain
 
+
 # Test that the Spanner engine spec exposes the correct time grains
 def test_spanner_engine_spec_exposes_time_grains() -> None:
     from superset.db_engine_specs import get_engine_spec
@@ -34,6 +35,7 @@ def test_spanner_engine_spec_exposes_time_grains() -> None:
         TimeGrain.YEAR,
     }
 
+
 @pytest.mark.parametrize(
     ("grain", "date_part"),
     [
@@ -42,7 +44,6 @@ def test_spanner_engine_spec_exposes_time_grains() -> None:
         (TimeGrain.YEAR, "YEAR"),
     ],
 )
-
 @pytest.mark.parametrize("column_type", [Date(), DateTime()])
 def test_spanner_time_grain_sql(
     grain: TimeGrain, date_part: str, column_type: Date | DateTime
@@ -60,6 +61,7 @@ def test_spanner_time_grain_sql(
     )
     assert str(expr.compile()) == expected
     assert expr.type is column_type
+
 
 # Test that the Spanner engine spec preserves the column type when no time grain
 def test_spanner_without_time_grain_preserves_column() -> None:
