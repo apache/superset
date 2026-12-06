@@ -72,3 +72,33 @@ def test_spanner_without_time_grain_preserves_column() -> None:
     )
 
     assert str(expr.compile()) == "event_time"
+
+
+@pytest.mark.parametrize(
+    ("grain", "date_part"),
+    [
+        (TimeGrain.DAY, "DAY"),
+        (TimeGrain.MONTH, "MONTH"),
+        (TimeGrain.YEAR, "YEAR"),
+    ],
+)
+def test_spanner_time_grain_sql_for_untyped_column(
+    grain: TimeGrain, date_part: str
+) -> None:
+    """SQL Lab columns have no type, so cast them before truncating."""
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+
+    expr = SpannerEngineSpec.get_timestamp_expr(column("event_time"), None, grain)
+
+    assert (
+        str(expr.compile())
+        == f"TIMESTAMP_TRUNC(CAST(event_time AS TIMESTAMP), {date_part}, 'UTC')"
+    )
+
+
+def test_spanner_without_time_grain_does_not_cast_untyped_column() -> None:
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+
+    expr = SpannerEngineSpec.get_timestamp_expr(column("event_time"), None, None)
+
+    assert str(expr.compile()) == "event_time"
