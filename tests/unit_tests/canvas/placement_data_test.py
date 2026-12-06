@@ -888,3 +888,125 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     assert (
         exc_info.value.error.errors[0].error_type == SupersetErrorType.INVALID_SQL_ERROR
     )
+
+
+def test_a_time_grain_groups_the_first_dimension_as_explores_x_axis() -> None:
+    payload = query_context_payload(
+        {
+            **BINDING,
+            "dimensions": ["order_date", "country"],
+            "timeGrain": "P1M",
+            "orderBy": [{"field": "order_date"}],
+        }
+    )
+
+    query = payload["queries"][0]
+    assert query["columns"] == [
+        {
+            "columnType": "BASE_AXIS",
+            "expressionType": "SQL",
+            "sqlExpression": "order_date",
+            "label": "order_date",
+            "isColumnReference": True,
+            "timeGrain": "P1M",
+        },
+        "country",
+    ]
+    # A sort by the label sorts by the truncated column.
+    assert query["orderby"] == [["order_date", True]]
+    assert query_context_payload(BINDING)["queries"][0]["columns"] == ["country"]
+
+
+def test_a_time_grain_without_a_sort_sorts_by_period() -> None:
+    payload = query_context_payload(
+        {**BINDING, "dimensions": ["order_date", "country"], "timeGrain": "P1M"}
+    )
+
+    assert payload["queries"][0]["orderby"] == [["order_date", True]]
+
+
+@pytest.fixture
+def sales_table(session: Session, tmp_path: Path) -> SqlaTable:
+    path = tmp_path / "canvas_sales.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE sales (sold_on DATETIME, region TEXT, amount INT)"
+        )
+        connection.executemany(
+            "INSERT INTO sales VALUES (?, ?, ?)",
+            [
+                ("2024-01-03 00:00:00", "east", 1),
+                ("2024-01-28 00:00:00", "east", 2),
+                ("2024-02-10 00:00:00", "west", 4),
+            ],
+        )
+    SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    table = SqlaTable(
+        table_name="sales",
+        database=Database(
+            database_name="canvas_sales", sqlalchemy_uri=f"sqlite:///{path}"
+        ),
+        columns=[
+            TableColumn(column_name="sold_on", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="region", type="TEXT", groupby=True),
+            TableColumn(column_name="amount", type="INTEGER"),
+        ],
+        metrics=[SqlMetric(metric_name="total", expression="SUM(amount)")],
+        cache_timeout=-1,
+    )
+    session.add(table)
+    session.commit()
+    return table
+
+
+def test_a_monthly_grain_returns_one_row_per_month(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+
+    data = run_binding(
+        {
+            "datasetId": sales_table.id,
+            "metrics": ["total"],
+            "dimensions": ["sold_on"],
+            "timeGrain": "P1M",
+        }
+    )
+
+    assert [row["total"] for row in data.rows] == [3, 4]
+    assert len({row["sold_on"] for row in data.rows}) == 2
+
+
+def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    with pytest.raises(QueryObjectValidationError, match="region.*temporal"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["region"],
+                "timeGrain": "P1M",
+            }
+        )
+
+
+def test_a_time_grain_the_database_lacks_is_an_error(
+    full_api_access: None, sales_table: SqlaTable, app: Any, mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    mocker.patch.dict(app.config, {"TIME_GRAIN_DENYLIST": ["P3M"]})
+    with pytest.raises(QueryObjectValidationError, match="no P3M time grain"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["sold_on"],
+                "timeGrain": "P3M",
+            }
+        )
