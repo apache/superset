@@ -780,7 +780,7 @@ def _try_apply_gradient(
     if operator in ("=", "==", "!=", "≠"):
         return False
     same_column = paint_idx is not None and paint_idx == source_idx
-    if same_column and paint_idx is not None:
+    if same_column and paint_idx is not None and operator not in _RANGE_OPERATORS:
         if not _is_numeric_header(sheet, paint_idx, header_row):
             return False
         return _apply_operator_color_scale(sheet, cell_range, rule, rgb)
