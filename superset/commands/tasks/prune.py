@@ -111,9 +111,20 @@ class TaskPruneCommand(BaseCommand):
 
         next_logging_threshold = 1
 
+        # End the selection transaction so each batch starts a fresh one.
+        db.session.commit()
+        read_committed = db.session.get_bind().dialect.name in ("mysql", "postgresql")
+
         # Iterate over the IDs in batches
         for i in range(0, len(ids_to_delete), batch_size):
             batch_ids = ids_to_delete[i : i + batch_size]
+
+            # Under REPEATABLE READ the recheck below would read a snapshot taken
+            # before the lock wait and miss an edge committed by submit.
+            if read_committed:
+                db.session.connection(
+                    execution_options={"isolation_level": "READ COMMITTED"}
+                )
 
             # Recheck under lock: a dependent may have been submitted since the
             # selection above (submit share-locks its prerequisites).
