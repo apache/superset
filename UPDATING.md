@@ -24,7 +24,7 @@ assists people when migrating to a new version.
 
 ## Next
 
-- [#TBD](https://github.com/apache/superset/pull/TBD): Columns of type `TIME` (time of
+- [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
   day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
   temporal. New datasets and newly synced columns of that type are not marked
   "Is temporal" and are not offered as time columns, since a date range filter on them
