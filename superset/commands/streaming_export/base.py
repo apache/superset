@@ -22,6 +22,7 @@ import codecs
 import csv
 import io
 import logging
+import re
 import time
 from abc import abstractmethod
 from contextvars import copy_context
@@ -32,6 +33,7 @@ from typing import Any, Callable, Generator, Iterable, Iterator, TypeVar
 from flask import current_app as app, g
 from flask.globals import _cv_app, _cv_request
 from sqlalchemy import inspect
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import InstanceState
 from werkzeug.local import LocalProxy
 
@@ -42,6 +44,25 @@ from superset.utils.csv import escape_value, format_decimal
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+
+# Substrings of DBAPI error messages that indicate the failure is caused by
+# the customer's own warehouse/account (billing, suspension, access), not a
+# Superset or query bug. These are downgraded to a warning so they don't page
+# as unhandled application errors.
+_CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
+    re.compile(r"account is suspended", re.IGNORECASE),
+    re.compile(r"lack of payment", re.IGNORECASE),
+)
+
+
+def _is_customer_caused_db_error(ex: Exception) -> bool:
+    """Whether a DB error was caused by the customer's own account/warehouse."""
+    if not isinstance(ex, DBAPIError):
+        return False
+    message = str(getattr(ex, "orig", ex))
+    return any(
+        pattern.search(message) for pattern in _CUSTOMER_CAUSED_DB_ERROR_PATTERNS
+    )
 
 
 def _reload_if_detached(instance: _T) -> _T:
@@ -411,10 +432,13 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     sql, database, limit, catalog, schema
                 )
             except Exception as e:
-                logger.error("Error in streaming CSV generator: %s", e)
+                log = (
+                    logger.warning if _is_customer_caused_db_error(e) else logger.error
+                )
+                log("Error in streaming CSV generator: %s", e)
                 import traceback
 
-                logger.error("Traceback: %s", traceback.format_exc())
+                log("Traceback: %s", traceback.format_exc())
 
                 # Send error marker for frontend to detect
                 error_marker = (
