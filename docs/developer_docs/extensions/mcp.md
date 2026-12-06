@@ -218,6 +218,29 @@ The `@tool` decorator accepts several optional parameters:
 - **`description`**: Explains what the tool does (helps AI agents decide when to use it)
 - **`tags`**: Categories for organization and discovery
 - **`protect`**: Whether the tool requires user authentication (defaults to `True`)
+- **`replaces`**: Name of a built-in Superset tool to replace. The built-in tool is removed and your function is registered under that exact name, so AI agents keep calling it as before. See [Replacing a built-in tool](#replacing-a-built-in-tool).
+
+### Replacing a built-in tool
+
+Pass `replaces` to swap a built-in tool for your own implementation under the same name:
+
+```python
+from superset_core.mcp.decorators import tool
+
+@tool(replaces="health_check")
+async def lightweight_health_check() -> dict:
+    """Cheaper replacement for the built-in health check."""
+    return {"status": "ok"}
+```
+
+Registration fails with an error, rather than serving the replacement, when:
+
+- no built-in tool with that name is registered, or the name belongs to another extension's tool;
+- another extension already replaced the same tool;
+- `name` is also given and differs from `replaces`;
+- the replacement is less restrictive than the built-in tool. It must keep `protect=True` if the built-in tool is protected, declare the same `class_permission_name` and resolved `method_permission_name` if the built-in tool declares one, and declare no `manual_class_permissions` the built-in tool lacks.
+
+The replacement is exposed to the same restricted principals (such as embedded guests in `MCP_GUEST_ALLOWED_TOOLS`) as the built-in tool, because those allow-lists are keyed on the tool name. Don't also list the name in `MCP_DISABLED_TOOLS`: that removes the replacement too.
 
 ### Naming Your Tools
 
