@@ -96,22 +96,34 @@ const globalWithBroadcastChannel = global as unknown as {
 
 // Capture the channel instance created by the component so tests can drive its
 // onmessage handler and assert it gets closed on unmount.
-let capturedChannel: {
+type MockChannel = {
   onmessage: ((event: { data: OAuthMessage }) => void) | null;
   close: jest.Mock;
 };
+let channels: MockChannel[];
 const channelCloseMock = jest.fn();
 
 beforeEach(() => {
+  jest.useFakeTimers();
   jest.clearAllMocks();
-  capturedChannel = { onmessage: null, close: channelCloseMock };
+  channels = [];
   globalWithBroadcastChannel.BroadcastChannel = jest
     .fn()
-    .mockImplementation(() => capturedChannel);
+    .mockImplementation(() => {
+      const channel: MockChannel = {
+        onmessage: null,
+        close: jest.fn(() => {
+          channel.onmessage = null;
+          channelCloseMock();
+        }),
+      };
+      channels.push(channel);
+      return channel;
+    });
 });
 
 function simulateBroadcastMessage(data: OAuthMessage) {
-  capturedChannel.onmessage?.({ data });
+  channels.forEach(channel => channel.onmessage?.({ data }));
 }
 
 function simulateStorageMessage(data: OAuthMessage) {
@@ -432,6 +444,8 @@ function followAuthorizationLink(getByText: (text: RegExp) => HTMLElement) {
 // different origin than the page (jsdom's http://localhost), so the OAuth2
 // tab's BroadcastChannel/storage signals can never reach this tab.
 afterEach(() => {
+  jest.runOnlyPendingTimers();
+  jest.useRealTimers();
   // Drop the own-property override so the jsdom getter applies again.
   delete (document as unknown as { visibilityState?: string }).visibilityState;
 });
@@ -507,7 +521,7 @@ test('does not refresh twice when the completion signal also arrives', async () 
 });
 
 test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
-  'processes a completion signal after the speculative cross-origin return for %s',
+  'does not repeat a successful speculative retry on completion for %s',
   source => {
     const { getByText } = render(setup({ source }));
 
@@ -525,11 +539,11 @@ test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
 
     simulateBroadcastMessage({ tabId: 'tabId' });
     simulateStorageMessage({ tabId: 'tabId' });
-    expect(action).toHaveBeenCalledTimes(2);
+    expect(action).toHaveBeenCalledTimes(1);
   },
 );
 
-test('processes confirmed scoped mitigation after the cross-origin return', () => {
+test('does not repeat successful scoped mitigation on completion', () => {
   const errorMitigationFunction = jest.fn();
   const { getByText } = render(
     setup({ source: 'crud', errorMitigationFunction }),
@@ -541,7 +555,7 @@ test('processes confirmed scoped mitigation after the cross-origin return', () =
   expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
 
   simulateStorageMessage({ tabId: 'tabId' });
-  expect(errorMitigationFunction).toHaveBeenCalledTimes(2);
+  expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
   expect(api.util.invalidateTags).not.toHaveBeenCalled();
 });
 
@@ -569,48 +583,159 @@ test('keeps waiting for the same-origin signal when the callback is on this orig
   expect(onRefresh).toHaveBeenCalledTimes(1);
 });
 
-function checkEarlyRefocusRetry(channel: 'broadcast' | 'storage') {
-  let authorized = false;
-  const failedOperation = jest.fn();
-  const successfulOperation = jest.fn();
-  const errorMitigationFunction = () => {
-    if (authorized) {
-      successfulOperation();
-    } else {
-      failedOperation();
-    }
-  };
-  const { getByText } = render(
-    setup({ source: 'crud', errorMitigationFunction }),
-  );
+test.each(['broadcast', 'storage'] as const)(
+  'retries the original %s completion after a new OAuth2 error ID',
+  channel => {
+    const retry = jest.fn();
+    const { getByText, rerender } = render(
+      setup({ source: 'crud', errorMitigationFunction: retry }),
+    );
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(retry).toHaveBeenCalledTimes(1);
+    rerender(
+      setup({
+        source: 'crud',
+        errorMitigationFunction: retry,
+        error: {
+          ...defaultProps.error,
+          extra: { ...defaultProps.error.extra, tab_id: 'new-tab-id' },
+        },
+      }),
+    );
+    retry.mockClear();
+    const complete =
+      channel === 'broadcast'
+        ? simulateBroadcastMessage
+        : simulateStorageMessage;
+    complete({ tabId: 'tabId' });
+    expect(retry).toHaveBeenCalledTimes(1);
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    simulateStorageMessage({ tabId: 'tabId' });
+    expect(retry).toHaveBeenCalledTimes(1);
+  },
+);
 
-  followAuthorizationLink(getByText);
+test.each(['broadcast', 'storage'] as const)(
+  'retains the original %s completion across the retry loading unmount',
+  channel => {
+    const retry = jest.fn();
+    const { getByText, unmount } = render(
+      setup({ source: 'crud', errorMitigationFunction: retry }),
+    );
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(retry).toHaveBeenCalledTimes(1);
+    unmount();
+    retry.mockClear();
+    const complete =
+      channel === 'broadcast'
+        ? simulateBroadcastMessage
+        : simulateStorageMessage;
+    complete({ tabId: 'tabId' });
+    render(
+      setup({
+        source: 'crud',
+        errorMitigationFunction: retry,
+        error: {
+          ...defaultProps.error,
+          extra: { ...defaultProps.error.extra, tab_id: 'new-tab-id' },
+        },
+      }),
+    );
+    expect(retry).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('retries a predecessor completion after the replacement prompt remounts', () => {
+  const retry = jest.fn();
+  const props = {
+    source: 'crud',
+    oauth2RetryKey: 'operation-a',
+    errorMitigationFunction: retry,
+  };
+  const first = render(setup(props));
+  followAuthorizationLink(first.getByText);
   setVisibility('hidden');
   setVisibility('visible');
-  expect(failedOperation).toHaveBeenCalledTimes(1);
-  expect(successfulOperation).not.toHaveBeenCalled();
-
-  // Duplicate return events must not repeat the speculative operation.
-  act(() => {
-    window.dispatchEvent(new Event('focus'));
-  });
-  expect(failedOperation).toHaveBeenCalledTimes(1);
-
-  authorized = true;
-  const complete =
-    channel === 'broadcast' ? simulateBroadcastMessage : simulateStorageMessage;
-  complete({ tabId: 'tabId' });
-  expect(successfulOperation).toHaveBeenCalledTimes(1);
-
+  first.unmount();
+  retry.mockClear();
+  const nextProps = {
+    ...props,
+    error: {
+      ...defaultProps.error,
+      extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+    },
+  };
+  render(setup(nextProps));
+  const unrelatedRetry = jest.fn();
+  render(
+    setup({
+      ...nextProps,
+      oauth2RetryKey: 'operation-b',
+      errorMitigationFunction: unrelatedRetry,
+    }),
+  );
   simulateBroadcastMessage({ tabId: 'tabId' });
   simulateStorageMessage({ tabId: 'tabId' });
-  return successfulOperation;
-}
-
-test('retries on broadcast completion after early refocus failure', () => {
-  expect(checkEarlyRefocusRetry('broadcast')).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(unrelatedRetry).not.toHaveBeenCalled();
 });
 
-test('retries on storage completion after early refocus failure', () => {
-  expect(checkEarlyRefocusRetry('storage')).toHaveBeenCalledTimes(1);
+test('expires retained completion listeners after an abandoned speculative retry', () => {
+  const first = render(setup({ source: 'dashboard' }));
+  followAuthorizationLink(first.getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  first.unmount();
+  jest.mocked(onRefresh).mockClear();
+  act(() => {
+    jest.advanceTimersByTime(5 * 60 * 1000);
+  });
+  render(
+    setup({
+      source: 'dashboard',
+      error: {
+        ...defaultProps.error,
+        extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+      },
+    }),
+  );
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+  expect(onRefresh).not.toHaveBeenCalled();
 });
+
+test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
+  'retries a new %s error after loading and the original completion',
+  source => {
+    const action = {
+      sqllab: reRunQuery,
+      explore: triggerQuery,
+      dashboard: onRefresh,
+      crud: api.util.invalidateTags,
+    }[source];
+    const first = render(setup({ source }));
+    followAuthorizationLink(first.getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(action).toHaveBeenCalledTimes(1);
+    first.unmount();
+    simulateStorageMessage({ tabId: 'tabId' });
+    render(
+      setup({
+        source,
+        error: {
+          ...defaultProps.error,
+          extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+        },
+      }),
+    );
+    expect(action).toHaveBeenCalledTimes(2);
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    simulateStorageMessage({ tabId: 'replacement-id' });
+    expect(action).toHaveBeenCalledTimes(2);
+  },
+);

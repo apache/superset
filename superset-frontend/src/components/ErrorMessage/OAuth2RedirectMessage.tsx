@@ -36,6 +36,67 @@ import { ErrorAlert } from './ErrorAlert';
 const OAUTH_CHANNEL_NAME = 'oauth';
 const OAUTH_STORAGE_EVENT_KEY = 'oauth2_auth_complete';
 
+// A speculative retry can unmount the error while loading. Keep its completion
+// listener alive until a replacement error can retry, or the flow expires.
+interface PendingRetry {
+  tabId: string;
+  tabIds: Set<string>;
+  completedTabId?: string;
+  notify?: () => void;
+  dispose: () => void;
+}
+const pendingRetries = new Map<string, PendingRetry>();
+
+/** Retain issued flow IDs and completion signals across a speculative retry. */
+function rememberRetry(key: string, tabId: string): void {
+  const previous = pendingRetries.get(key);
+  const tabIds = previous?.tabIds ?? new Set<string>();
+  const completedTabId = previous?.completedTabId;
+  tabIds.add(tabId);
+  previous?.dispose();
+  let channel: BroadcastChannel | undefined;
+  let pending: PendingRetry;
+  let expiry: ReturnType<typeof setTimeout>;
+  const complete = (completedTabId?: string) => {
+    if (completedTabId && tabIds.has(completedTabId)) {
+      pending.completedTabId = completedTabId;
+      pending.notify?.();
+    }
+  };
+  const storage = (event: StorageEvent) => {
+    if (event.key === OAUTH_STORAGE_EVENT_KEY && event.newValue) {
+      try {
+        complete((JSON.parse(event.newValue) as { tabId?: string }).tabId);
+      } catch {
+        // Ignore malformed completion messages.
+      }
+    }
+  };
+  pending = {
+    tabId,
+    tabIds,
+    completedTabId,
+    dispose: () => {
+      clearTimeout(expiry);
+      channel?.close();
+      window.removeEventListener('storage', storage);
+      pendingRetries.delete(key);
+    },
+  };
+  // Bound listener retention when a retry succeeds or the operation is abandoned.
+  expiry = setTimeout(() => pending.dispose(), 5 * 60 * 1000);
+  pendingRetries.set(key, pending);
+  window.addEventListener('storage', storage);
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(OAUTH_CHANNEL_NAME);
+      channel.onmessage = event => complete(event.data?.tabId);
+    }
+  } catch {
+    // The storage listener also works when BroadcastChannel is restricted.
+  }
+}
+
 interface OAuth2RedirectExtra {
   url: string;
   tab_id: string;
@@ -93,6 +154,7 @@ export function OAuth2RedirectMessage({
   source,
   closable,
   errorMitigationFunction,
+  oauth2RetryKey,
 }: ErrorMessageComponentProps<OAuth2RedirectExtra>) {
   const { extra, level } = error;
 
@@ -128,6 +190,19 @@ export function OAuth2RedirectMessage({
     state => state.dashboardInfo?.id,
   );
 
+  // Scoped callers supply a stable key across loading/error remounts. The
+  // built-in CRUD retry invalidates the same metadata tags for every caller.
+  const retryKey = JSON.stringify([
+    source,
+    oauth2RetryKey ??
+      (source === 'sqllab'
+        ? qe?.id
+        : source === 'explore'
+          ? chartId
+          : source === 'dashboard'
+            ? dashboardId
+            : 'metadata'),
+  ]);
   const dispatch = useDispatch();
   const lastHandledTabIdRef = useRef<string>();
   // Set when the user follows the authorization link, so the cross-origin
@@ -191,23 +266,42 @@ export function OAuth2RedirectMessage({
       return true;
     };
 
+    let pending = pendingRetries.get(retryKey);
     const handleOAuthComplete = (tabId?: string) => {
+      // The original prompt may still be mounted while a speculative retry is
+      // running (or after success). Only a replacement error proves it needs a retry.
       if (
-        tabId !== extra.tab_id ||
+        pending?.tabId === extra.tab_id &&
+        tabId &&
+        pending.tabIds.has(tabId)
+      ) {
+        pending.completedTabId = tabId;
+        return;
+      }
+      if (
+        (tabId !== extra.tab_id &&
+          (!tabId ||
+            !pending?.tabIds.has(tabId) ||
+            pendingRetries.get(retryKey) !== pending)) ||
+        !tabId ||
         tabId === lastHandledTabIdRef.current ||
         handled
       ) {
         return;
       }
-      // `handled`/`lastHandledTabIdRef` are only set when `rerun` actually
-      // dispatches — so a signal that arrives before state is ready (e.g.
-      // `query` still null in SQL Lab) leaves them unset and a later fallback
-      // signal can still succeed.
       if (rerun()) {
         handled = true;
         lastHandledTabIdRef.current = tabId;
+        pending?.dispose();
       }
     };
+    const retryPending = () => handleOAuthComplete(pending?.completedTabId);
+    if (pending) {
+      pending.notify = retryPending;
+      if (pending.completedTabId) {
+        retryPending();
+      }
+    }
 
     // `BroadcastChannel` may exist on `window` but throw at construction time
     // in restricted contexts; fall back to the storage listener if so.
@@ -257,10 +351,19 @@ export function OAuth2RedirectMessage({
       }
       // Returning is only a speculative retry: authorization may still be in
       // progress. Do not consume a later confirmed completion notification.
-      if (handled || lastHandledTabIdRef.current === extra.tab_id || rerun()) {
-        awaitingReturnRef.current = false;
-        leftAfterClick = false;
+      if (!handled && lastHandledTabIdRef.current !== extra.tab_id) {
+        rememberRetry(retryKey, extra.tab_id);
+        pending = pendingRetries.get(retryKey);
+        if (pending) {
+          pending.notify = retryPending;
+        }
+        if (!rerun()) {
+          pendingRetries.get(retryKey)?.dispose();
+          return;
+        }
       }
+      awaitingReturnRef.current = false;
+      leftAfterClick = false;
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -276,13 +379,16 @@ export function OAuth2RedirectMessage({
     }
 
     return () => {
+      if (pending?.notify === retryPending) {
+        pending.notify = undefined;
+      }
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('blur', handleLeave);
       window.removeEventListener('focus', handleReturn);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       channel?.close();
     };
-  }, [extra.tab_id, crossOriginCallback, dispatch]);
+  }, [extra.tab_id, crossOriginCallback, dispatch, retryKey]);
 
   const body = (
     <p>

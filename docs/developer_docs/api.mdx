@@ -282,7 +282,11 @@ When the database OAuth2 callback is on a different origin than the browsing
 page, its cross-tab completion signals cannot reach that page. After following
 an authorization link, returning to the original tab or window retries the
 failed operation once. Returning before authorization finishes can show the
-authorization prompt again; a later completion signal still retries the operation.
+authorization prompt again. For five minutes after the speculative retry, Superset
+retains completion signals from the original sign-in, including while the prompt
+is unmounted during loading. A replacement OAuth2 error (with a new flow ID)
+allows that completion to retry the operation once. If the speculative retry
+succeeds, a completion signal does not run the operation again.
 Same-origin callbacks continue to wait for a
 completion signal rather than retrying on focus.
 
