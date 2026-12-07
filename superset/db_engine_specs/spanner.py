@@ -33,8 +33,15 @@ class SpannerEngineSpec(BaseEngineSpec):
 
     _time_grain_expressions = {
         None: "{col}",
+        TimeGrain.SECOND: "TIMESTAMP_TRUNC({col}, SECOND, 'UTC')",
+        TimeGrain.MINUTE: "TIMESTAMP_TRUNC({col}, MINUTE, 'UTC')",
+        TimeGrain.HOUR: "TIMESTAMP_TRUNC({col}, HOUR, 'UTC')",
         TimeGrain.DAY: "TIMESTAMP_TRUNC({col}, DAY, 'UTC')",
+        TimeGrain.WEEK: "TIMESTAMP_TRUNC({col}, WEEK, 'UTC')",
+        TimeGrain.WEEK_STARTING_SUNDAY: "TIMESTAMP_TRUNC({col}, WEEK(SUNDAY), 'UTC')",
+        TimeGrain.WEEK_STARTING_MONDAY: "TIMESTAMP_TRUNC({col}, WEEK(MONDAY), 'UTC')",
         TimeGrain.MONTH: "TIMESTAMP_TRUNC({col}, MONTH, 'UTC')",
+        TimeGrain.QUARTER: "TIMESTAMP_TRUNC({col}, QUARTER, 'UTC')",
         TimeGrain.YEAR: "TIMESTAMP_TRUNC({col}, YEAR, 'UTC')",
     }
 
