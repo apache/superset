@@ -50,7 +50,7 @@ jest.mock(
     __esModule: true,
     default: ({ points }: { points: Array<[number, number]> }) => (
       <div
-        data-testid="history-chart"
+        data-test="history-chart"
         data-points={JSON.stringify(points)}
       />
     ),
