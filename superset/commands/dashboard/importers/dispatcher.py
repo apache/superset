@@ -52,6 +52,7 @@ class ImportDashboardsCommand(BaseCommand):
         self.contents = contents
         self.args = args
         self.kwargs = kwargs
+        self.warnings: list[str] = []
 
     def run(self) -> None:
         # iterate over all commands until we find a version that can
@@ -60,6 +61,7 @@ class ImportDashboardsCommand(BaseCommand):
             command = version(self.contents, *self.args, **self.kwargs)
             try:
                 command.run()
+                self.warnings = command.warnings
                 return
             except IncorrectVersionError:
                 logger.debug("File not handled by command, skipping")

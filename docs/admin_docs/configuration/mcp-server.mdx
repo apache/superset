@@ -1189,12 +1189,35 @@ MCP_STORE_CONFIG = {
 }
 ```
 
-| Key                      | Default | Description                                              |
-| ------------------------ | ------- | -------------------------------------------------------- |
-| `enabled`                | `False` | Enable Redis-backed store                                |
-| `CACHE_REDIS_URL`        | `None`  | Redis connection URL (e.g., `redis://redis-host:6379/0`) |
-| `event_store_max_events` | `100`   | Maximum events retained per session                      |
-| `event_store_ttl`        | `3600`  | Event TTL in seconds                                     |
+| Key                                  | Default      | Description                                                                                                                                                  |
+| ------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`                            | `False`      | Enable Redis-backed store                                                                                                                                    |
+| `CACHE_REDIS_URL`                    | `None`       | Redis connection URL (e.g., `redis://redis-host:6379/0`). Use `rediss://` for TLS.                                                                           |
+| `CACHE_REDIS_SSL_CERT_REQS`          | `"required"` | TLS certificate verification for `rediss://` URLs: `"required"`, `"optional"`, `"none"`, or the equivalent Python `ssl.CERT_REQUIRED`, `ssl.CERT_OPTIONAL`, `ssl.CERT_NONE` constants (integers 2, 1, 0). Booleans and unknown values are rejected (logged, and the Redis store is not created). On the client side "optional" verifies the certificate like "required". `"none"` / `ssl.CERT_NONE` disables verification and should only be used knowingly. |
+| `CACHE_REDIS_SSL_CA_CERTS`           | `None`       | Path to a CA bundle (PEM) used to verify the Redis server certificate, e.g. for a private CA                                                                |
+| `CACHE_REDIS_SSL_CHECK_HOSTNAME`     | `True`       | Set `False` to verify the certificate chain but not the hostname, e.g. when connecting by IP address or through a name the certificate does not cover. Ignored when certificate verification is disabled |
+| `CACHE_REDIS_SOCKET_TIMEOUT`         | `5.0`        | Seconds per attempt before a Redis read or write is abandoned. redis-py retries timeouts; with redis-py 8 defaults a stalled Redis fails an operation after roughly a minute                                                                                                            |
+| `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT` | `5.0`        | Seconds per attempt before a Redis connection attempt is abandoned                                                                                                       |
+| `event_store_max_events`             | `100`        | Maximum events retained per session                                                                                                                          |
+| `event_store_ttl`                    | `3600`       | Event TTL in seconds                                                                                                                                         |
+
+For a TLS-enabled Redis (for example a managed service that requires
+in-transit encryption), use a `rediss://` URL. The server certificate and
+hostname are verified against the system CA store by default; set
+`CACHE_REDIS_SSL_CA_CERTS` when the certificate is issued by a private CA:
+
+```python
+MCP_STORE_CONFIG = {
+    "enabled": True,
+    "CACHE_REDIS_URL": "rediss://:password@redis-host:6380/0",
+    "CACHE_REDIS_SSL_CA_CERTS": "/etc/superset/redis-ca.pem",
+}
+```
+
+TLS parameters in the URL query string (such as `?ssl_cert_reqs=none`) are
+ignored; use the `CACHE_REDIS_SSL_*` keys instead. Certificate verification
+errors occur on Redis use rather than store creation: requests using the
+response cache and Redis EventStore writes fail, even though the server starts.
 
 ### Tool discovery modes
 
@@ -1488,12 +1511,29 @@ because they may be intentional content.
 
 ### Error Sanitization
 
+MCP tool errors preserve actionable Superset validation and command messages for
+signed-in users, including when `EMBEDDED_SUPERSET` is enabled. Embedded guests
+receive sanitized errors under the same rules as the chart-data API. The error
+middleware uses the principal resolved by the tool worker even after its Flask
+context closes. If no principal was resolved, it falls back to the request's
+sanitization check and redacts details when the principal cannot be determined.
+
+When dashboard-scoped SQL cannot resolve its default catalog or schema, the
+tool refuses the query with a fixed message and logs the exception server-side.
+Driver hostnames, SQL statements, and parameters are not included in that refusal.
+
 The `GlobalErrorHandlerMiddleware` automatically redacts sensitive information from all error messages before they reach the LLM client. The following are replaced with generic messages:
 
 - **Database connection strings** — replaced with a generic connection error message
 - **API keys and tokens** — redacted from error traces
 - **File system paths** — stripped to prevent information disclosure
 - **IP addresses** — removed from error context
+
+For signed-in callers, `get_chart_sql` preserves normalized schema-validation
+messages for malformed form data, and `query_dataset` preserves host-written
+time-range guidance. Embedded guests receive redacted messages in both tool
+results and notifications. Invalid chart form data is logged as a warning
+without a traceback.
 
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
 
@@ -1901,6 +1941,65 @@ boundaries are not labeled UTC: dataset timezone or legacy hour-offset settings
 can adjust the SQL comparisons. Use the applied filters and datasource settings
 as well when explaining such queries. `query_dataset.applied_filters` retains the
 original expressions so callers can compare the requested and resolved ranges.
+
+### Verifying filters and completeness
+
+`query_dataset` accepts at most one `TEMPORAL_RANGE` per column. Supplying
+multiple ranges for the same column, including a filter together with
+`time_range`, returns `ValidationError` before executing the query in both
+strict and non-strict modes. When `time_range` is set, an additional
+`TEMPORAL_RANGE` filter on any other column is also refused: the query engine
+can substitute that range for the primary bounds. Use one temporal range and
+explicit comparison filters for additional column constraints.
+
+`query_dataset` reports what the query engine did, not only what was requested:
+
+- `filter_status` lists every filter in `applied_filters` (including the
+  `TEMPORAL_RANGE` filter built from `time_range`) with a `status`:
+  `applied` when the engine reported it in the generated query, `rejected` when
+  the engine dropped it (`reason` is the engine's reason, for example
+  `not_in_datasource`), and `unresolved` when the engine did not confirm it or a
+  virtual dataset's Jinja template consumed it. A template can use a filter
+  value in any way, so a template-consumed filter is never reported as applied.
+  This also applies to primary time bounds when a template consumes another
+  filter on the time column: removing that column can remove both predicates.
+  `applied_filters` keeps listing the requested filters and is not proof that
+  they were enforced.
+- If `time_column` is not a datetime column, the engine uses the dataset's
+  main datetime column instead. The tool names that fallback in `warnings`
+  and reports the effective column in `applied_filters` and `filter_status`.
+  The engine uses a configured main column even when it is not marked as
+  datetime. With no main datetime column, the range is rejected.
+- If the dataset enables `always_filter_main_dttm` and a different datetime
+  column is selected, `warnings` also names the additional main-column time
+  bounds. If a template consumes the main column, the warning reports that
+  application of those additional bounds is unresolved.
+- Set `strict_filters: true` for reporting: the tool then returns a
+  `FilterNotApplied` error instead of rows when any filter is not `applied`.
+  Without it, rows are returned and every such filter is also listed in
+  `warnings`. Strict mode can block a templated virtual dataset that does apply
+  the filter, because the engine does not report how a template used it.
+- `truncated` is `true` when more rows matched than `row_limit` and only the
+  first `row_limit` rows are returned, `false` when every matching row is
+  returned, and `null` when the server's `SQL_MAX_ROW` cap or the response
+  validator's row cap left no room to check.
+  The tool asks the engine for one row more than `row_limit` to tell these apart.
+  `row_limit` in the response is the limit the query ran with; it is lower than
+  the request when `SQL_MAX_ROW` capped it. `total_rows` equals `row_count` when
+  `truncated` is `false` and is `null` otherwise. The response-size guard can
+  also drop rows after query execution: it sets `truncated: true`, clears
+  `total_rows` to `null`, and updates `summary` and `warnings` to identify the
+  truncation and returned row count. `row_limit` still describes the query limit,
+  not the smaller response-size allowance. The guard measures truncation metadata
+  as part of the size budget; when only metadata fits, it can return zero rows
+  with explicit truncation rather than a response-size error. Detailed row-limit
+  advice is in `_truncation_notes`, not repeated in `warnings`.
+
+Tool calls that fail return an error schema with an `error_type`. When response
+caching is enabled, these failed results are never cached, so a transient
+failure such as a warehouse timeout is not replayed after it clears. Dashboard
+results where every chart reports an error are also excluded from caching,
+unless every error is `NoData` (the chart's query ran and matched no rows).
 
 ### Overriding a saved chart's time grain
 

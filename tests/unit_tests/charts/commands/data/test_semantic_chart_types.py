@@ -26,6 +26,7 @@ from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.common.query_context import QueryContext
 from superset.exceptions import QueryObjectValidationError
 from superset.models.slice import Slice
+from superset.semantic_layers.models import SemanticView
 from superset.utils import json
 
 UNSUPPORTED_CHARTS: list[tuple[str, str]] = [
@@ -243,7 +244,12 @@ def test_cached_image_refused_before_read(full_api_access: None, surface: str) -
     """Existing image bytes must not bypass the semantic visualization policy."""
     from superset.charts.api import ChartRestApi
 
-    chart: Slice = Slice(id=1, viz_type="histogram_v2", datasource_type="semantic_view")
+    chart: Slice = Slice(
+        id=1,
+        viz_type="histogram_v2",
+        datasource_type="semantic_view",
+        semantic_view=SemanticView(id=1),
+    )
     api: ChartRestApi = ChartRestApi()
     api.datamodel = Mock()
     api.datamodel.get.return_value = chart
@@ -313,7 +319,12 @@ def test_dashboard_download_allows_refusal_tile(
         ScreenshotCachePayload,
     )
 
-    chart: Slice = Slice(id=1, viz_type="histogram_v2", datasource_type="semantic_view")
+    chart: Slice = Slice(
+        id=1,
+        viz_type="histogram_v2",
+        datasource_type="semantic_view",
+        semantic_view=SemanticView(id=1),
+    )
     dashboard: Dashboard = Dashboard(id=1, slices=[chart])
     api: DashboardRestApi = DashboardRestApi()
     api.datamodel = Mock()

@@ -45,3 +45,21 @@ test('renders nothing when no actions registered', () => {
   const { container } = render(<PanelToolbar viewId="empty.location" />);
   expect(container).toBeEmptyDOMElement();
 });
+
+test('secondary action renders in the More menu and executes its callback', async () => {
+  const callback = jest.fn();
+  registerToolbarAction(
+    'test.secondaryLocation',
+    'test-secondary-cmd',
+    'Secondary Action',
+    callback,
+    'secondary',
+  );
+
+  render(<PanelToolbar viewId="test.secondaryLocation" />);
+
+  // Only the More button renders when there are no primary actions.
+  await userEvent.click(screen.getByRole('button'));
+  await userEvent.click(await screen.findByText('Secondary Action'));
+  expect(callback).toHaveBeenCalledTimes(1);
+});

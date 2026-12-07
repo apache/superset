@@ -586,12 +586,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
-
       - name: Check playwright-tests result
         env:
           CHANGES: ${{ needs.changes.result }}
