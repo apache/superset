@@ -24,4 +24,6 @@ export interface BaseFilter {
 }
 export type FilterHandler = {
   clearFilter: () => void;
+  /** Applies a selection that is still pending when the filter panel closes. */
+  commit?: () => void;
 };

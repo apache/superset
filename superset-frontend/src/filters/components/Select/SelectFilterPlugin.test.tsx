@@ -187,7 +187,7 @@ test('Add multiple values with first render', async () => {
     },
   });
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   await userEvent.click(screen.getByTitle('girl'));
   expect(
@@ -259,7 +259,7 @@ test('Select single values with inverse', async () => {
   getWrapper({ multiSelect: false, inverseSelection: true });
 
   // Get the main filter select (second combobox)
-  const filterSelect = screen.getAllByRole('combobox')[1];
+  const [, filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   expect(await screen.findByTitle('girl')).toBeInTheDocument();
@@ -284,7 +284,7 @@ test('Select single values with inverse', async () => {
 
 test('Select single null (empty) value', async () => {
   getWrapper();
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.click(screen.getByTitle(NULL_STRING));
@@ -308,7 +308,7 @@ test('Select single null (empty) value', async () => {
 
 test('receives the correct filter when search all options', async () => {
   getWrapper({ searchAllOptions: true, multiSelect: false });
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.click(screen.getByTitle('girl'));
@@ -329,7 +329,7 @@ test('receives the correct filter when search all options', async () => {
 
 test('number of fired queries when searching', async () => {
   getWrapper({ searchAllOptions: true });
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.type(screen.getByRole('combobox'), 'a');
@@ -375,7 +375,7 @@ test('Select big int value', async () => {
       },
     },
   );
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.type(screen.getByRole('combobox'), '1');
@@ -491,7 +491,7 @@ test('preserves backend order when sortMetric is specified', async () => {
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortMetric is specified, options should appear in the original data order
@@ -565,7 +565,7 @@ test('applies alphabetical sorting when sortMetric is not specified', async () =
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortMetric is not specified, options should be sorted alphabetically
@@ -639,7 +639,7 @@ test('applies descending alphabetical sorting when sortAscending is false and no
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortAscending is false and no sortMetric, options should be sorted
@@ -713,7 +713,7 @@ test('preserves backend order even when sortAscending is false and sortMetric is
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortMetric is specified, original order should be preserved regardless
@@ -787,7 +787,7 @@ test('sorts numeric filter values numerically, not lexicographically, when no so
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // Options should appear in ascending numeric order (2, 10, 100), not
@@ -866,7 +866,7 @@ test('sorts BIGINT filter values numerically when values decode to native bigint
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   const options = screen.getAllByRole('option');
@@ -989,7 +989,7 @@ const renderValueFilter = (
 
 test('keeps "Select all" pinned to the full column while searching (creatable false)', async () => {
   const setDataMaskMock = renderValueFilter({ creatable: false });
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   // Baseline: full-column count before searching.
   expect(await screen.findByText('Select all (5)')).toBeInTheDocument();
@@ -2093,6 +2093,67 @@ test('cascade clear re-seeds a defaultToFirstItem filter from the re-scoped opti
   });
 });
 
+test('cascade clear settles a defaultToFirstItem filter on null when the re-scoped options are empty', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { defaultToFirstItem: true, multiSelect: false },
+    filterState: { value: ['boy'] },
+    setDataMask: setDataMaskMock,
+  });
+  const reduxState = {
+    useRedux: true,
+    initialState: {
+      nativeFilters: {
+        filters: { 'test-filter': { name: 'Test Filter' } },
+      },
+      dataMask: {
+        'test-filter': {
+          extraFormData: {
+            filters: [{ col: 'gender', op: 'IN', val: ['boy'] }],
+          },
+          filterState: { value: ['boy'] },
+        },
+      },
+    },
+  };
+
+  const { rerender } = render(<SelectFilterPlugin {...props} />, reduxState);
+  setDataMaskMock.mockClear();
+
+  const clearedProps = { ...props, filterState: { value: undefined } };
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  await act(async () => {});
+
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing
+    />,
+  );
+  await act(async () => {});
+
+  // The new parent selection has no rows for this filter: it must not stay
+  // pending (undefined), which would block the dashboard behind the
+  // required-first gate.
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing={false}
+      data={[]}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: null }),
+      }),
+    );
+  });
+});
+
 test('cascade clear publishes an empty server search after a settled search', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();
@@ -2113,7 +2174,7 @@ test('cascade clear publishes an empty server search after a settled search', as
       },
     },
   });
-  const combobox = screen.getAllByRole('combobox')[0];
+  const [combobox] = screen.getAllByRole('combobox');
   await userEvent.click(combobox);
   await userEvent.type(combobox, 'ab');
   act(() => {
@@ -2157,7 +2218,7 @@ test('cascade clear cancels a pending search-all debounce', async () => {
       },
     },
   });
-  const combobox = screen.getAllByRole('combobox')[0];
+  const [combobox] = screen.getAllByRole('combobox');
   await userEvent.click(combobox);
   // Typed but not yet settled: the server search is still pending.
   await userEvent.type(combobox, 'ab');
@@ -2595,7 +2656,7 @@ test('Clear All publishes an empty server search after a settled search', async 
     <SelectFilterPlugin {...props} />,
     likeReduxState,
   );
-  const combobox = screen.getAllByRole('combobox')[0];
+  const [combobox] = screen.getAllByRole('combobox');
   await userEvent.click(combobox);
   await userEvent.type(combobox, 'ab');
   act(() => {

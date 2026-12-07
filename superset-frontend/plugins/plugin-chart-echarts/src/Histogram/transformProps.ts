@@ -42,10 +42,10 @@ import {
 } from '../utils/series';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPercentFormatter } from '../utils/formatters';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import {
   HistogramBin,
   getHistogramCrossFilterKey,
-  getSelectedHistogramKeys,
   parseBinKey,
 } from './crossFilter';
 
@@ -90,7 +90,7 @@ export default function transformProps(
   const queryData = queriesData[0] ?? { data: [] };
   const data = queryData.data ?? [];
   const coltypeMapping = getColtypesMapping(queryData);
-  const selectedKeys = getSelectedHistogramKeys(filterState?.selectedValues);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
 
   const formatter = (format: string) =>
@@ -106,7 +106,7 @@ export default function transformProps(
 
   const percentFormatter = getPercentFormatter(NumberFormats.PERCENT_2_POINT);
   const groupbySet = new Set(groupby.map(getColumnLabel));
-  const firstRow = data[0];
+  const [firstRow] = data;
   const binKeys = firstRow
     ? Object.keys(firstRow).filter(
         key => !groupbySet.has(key) && parseBinKey(key) !== undefined,

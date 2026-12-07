@@ -326,7 +326,7 @@ test('should post dashboard data with updated redux state', () => {
   const thunk = saveDashboardRequest(newDashboardData, 1, 'save_dash');
   thunk(dispatch, getState);
   expect(postStub.mock.calls.length).toBe(1);
-  const { jsonPayload } = postStub.mock.calls[0][0];
+  const [[{ jsonPayload }]] = postStub.mock.calls;
   const parsedJsonMetadata = JSON.parse(jsonPayload.json_metadata);
   expect(parsedJsonMetadata.positions[DASHBOARD_GRID_ID].parents).toStrictEqual(
     mockParentsList,
@@ -385,7 +385,7 @@ test('should post dashboard data with after confirm the overwrite values', async
     expect(getStub.mock.calls.length).toBe(0);
     expect(postStub.mock.calls.length).toBe(0);
     await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
-    const { body } = putStub.mock.calls[0][0];
+    const [[{ body }]] = putStub.mock.calls;
     expect(body).toBe(JSON.stringify(confirmedDashboardData));
   } finally {
     restoreFeatureFlagMock();
@@ -598,7 +598,7 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     ).toBe(false);
     expect(requestStub).not.toHaveBeenCalled();
     expect(putStub).not.toHaveBeenCalled();
-    const { endpoint, jsonPayload } = postStub.mock.calls[0][0];
+    const [[{ endpoint, jsonPayload }]] = postStub.mock.calls;
     expect(endpoint).toBe(`/api/v1/dashboard/${sourceDashboardId}/copy/`);
     const metadata = JSON.parse(jsonPayload.json_metadata);
     const { chartConfiguration, globalChartConfiguration } =
@@ -888,6 +888,90 @@ test('fetchCharts fires each chart at evenly spaced staggered offsets', async ()
   jest.runAllTimers();
   await promise;
   jest.useRealTimers();
+});
+
+test('fetchCharts skips a chart that starts loading before its staggered refresh and reports it to onSkipLoadingChart', async () => {
+  jest.useFakeTimers();
+  (refreshChart as jest.Mock).mockClear();
+  const onSkipLoadingChart = jest.fn();
+  const charts: Record<number, Record<string, number | null>> = {
+    1: { chartUpdateStartTime: 1, chartUpdateEndTime: 2 },
+    2: { chartUpdateStartTime: 1, chartUpdateEndTime: 2 },
+  };
+  const { getState } = setup({
+    charts,
+    dashboardInfo: {
+      metadata: { stagger_time: 2000, stagger_refresh: true },
+      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+    },
+  });
+  const dispatch = (action: unknown): unknown => {
+    if (typeof action === 'function') {
+      return (action as Function)(dispatch, getState);
+    }
+    return action;
+  };
+  const promise = fetchCharts(
+    [1, 2],
+    true,
+    2000,
+    10,
+    onSkipLoadingChart,
+  )(dispatch, getState);
+
+  jest.advanceTimersByTime(0);
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect((refreshChart as jest.Mock).mock.calls[0][0]).toBe(1);
+  expect(onSkipLoadingChart).not.toHaveBeenCalled();
+
+  charts[2] = { chartUpdateStartTime: Date.now(), chartUpdateEndTime: null };
+  jest.runAllTimers();
+  await promise;
+  jest.useRealTimers();
+
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect(onSkipLoadingChart).toHaveBeenCalledTimes(1);
+  expect(onSkipLoadingChart).toHaveBeenCalledWith(2);
+});
+
+test('fetchCharts refreshes a chart that has been loading for longer than the skip cap', async () => {
+  jest.useFakeTimers();
+  (refreshChart as jest.Mock).mockClear();
+  const onSkipLoadingChart = jest.fn();
+  const { getState } = setup({
+    charts: {
+      1: { chartUpdateStartTime: Date.now() - 61000, chartUpdateEndTime: null },
+      2: { chartUpdateStartTime: Date.now() - 30000, chartUpdateEndTime: null },
+    },
+    dashboardInfo: {
+      metadata: { stagger_time: 2000, stagger_refresh: true },
+      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+    },
+  });
+  const dispatch = (action: unknown): unknown => {
+    if (typeof action === 'function') {
+      return (action as Function)(dispatch, getState);
+    }
+    return action;
+  };
+  const promise = fetchCharts(
+    [1, 2],
+    true,
+    2000,
+    10,
+    onSkipLoadingChart,
+  )(dispatch, getState);
+
+  jest.advanceTimersByTime(0);
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect((refreshChart as jest.Mock).mock.calls[0][0]).toBe(1);
+
+  jest.runAllTimers();
+  await promise;
+  jest.useRealTimers();
+
+  expect(refreshChart).toHaveBeenCalledTimes(1);
+  expect(onSkipLoadingChart).toHaveBeenCalledWith(2);
 });
 
 test('fetchCharts rejects for staggered refreshes when any chart refresh fails', async () => {

@@ -17,12 +17,12 @@
 """Task DAO for Global Task Framework (GTF)"""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast, Literal, TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.orm import object_session
+from sqlalchemy.orm import aliased, object_session
 from sqlalchemy.sql.elements import ColumnElement
 from superset_core.tasks.types import TaskProperties, TaskScope, TaskStatus
 
@@ -53,6 +53,17 @@ SubscriberPrincipalType = Literal["user", "guest"]
 class TaskSubscriberPrincipal(TypedDict):
     principal_type: SubscriberPrincipalType
     sub: str
+
+
+def _unclaimed() -> ColumnElement[bool]:
+    """No worker has claimed the task: a NULL heartbeat and no Celery id."""
+    return sa.and_(
+        Task.last_heartbeat.is_(None),
+        sa.or_(
+            Task.properties.is_(None),
+            ~Task.properties.contains('"celery_task_id"'),
+        ),
+    )
 
 
 class TaskDAO(BaseDAO[Task]):
@@ -195,6 +206,57 @@ class TaskDAO(BaseDAO[Task]):
                 Task.status.in_(ACTIVE_STATES),
                 Task.last_heartbeat.isnot(None),
                 Task.last_heartbeat < stale_before,
+            )
+            .all()
+        )
+        return [uuid for (uuid,) in rows]
+
+    @classmethod
+    def find_unclaimed(cls, queued_timeout_seconds: int) -> list[UUID]:
+        """Return UUIDs of PENDING tasks no worker has claimed within the timeout.
+
+        Covers a task whose Celery message was lost or never sent: it stays
+        PENDING with a NULL heartbeat, which ``find_orphaned`` excludes. A task is
+        returned once its ``created_on`` is older than ``queued_timeout_seconds``.
+        A DAG dependent is only returned once every prerequisite has been terminal
+        for that long too, so time spent deferred on prerequisites does not count.
+
+        Cutoffs are anchored on the *database* clock (naive UTC, like the
+        prerequisite ``ended_at``). ``created_on`` is the creating host's naive
+        local time, so the UTC cutoff is converted to this host's local time,
+        which covers a DST jump forward. The local clock minus the timeout is
+        used instead when it is earlier, as it is after the clocks went back
+        inside the window, so a task is never failed before the timeout passes.
+
+        Skips the base filter: internal maintenance over all tasks, not a
+        user-facing listing.
+        """
+        timeout = timedelta(seconds=queued_timeout_seconds)
+        db_now = cls._db_utcnow()
+        utc_cutoff = (db_now - timeout).replace(tzinfo=timezone.utc)
+        created_cutoff = min(
+            utc_cutoff.astimezone().replace(tzinfo=None), datetime.now() - timeout
+        )
+        prerequisite = aliased(Task)
+        pending_prerequisite = (
+            db.session.query(TaskDependency.id)
+            .join(prerequisite, prerequisite.id == TaskDependency.depends_on_task_id)
+            .filter(
+                TaskDependency.task_id == Task.id,
+                sa.or_(
+                    prerequisite.status.in_(ACTIVE_STATES),
+                    prerequisite.ended_at > db_now - timeout,
+                ),
+            )
+            .exists()
+        )
+        rows = (
+            db.session.query(Task.uuid)
+            .filter(
+                Task.status == TaskStatus.PENDING.value,
+                _unclaimed(),
+                Task.__table__.c.created_on < created_cutoff,
+                ~pending_prerequisite,
             )
             .all()
         )
@@ -424,6 +486,20 @@ class TaskDAO(BaseDAO[Task]):
 
         task = cls.find_one_or_none(skip_base_filter=skip_base_filter, uuid=task_uuid)
         if not task:
+            return None
+
+        # The worker changes status without the cancel lock: re-read the row under
+        # FOR UPDATE so the status checked here is current and the worker's
+        # conditional updates wait for (and then see) this transition.
+        db.session.flush()
+        task = (
+            db.session.query(Task)
+            .filter(Task.id == task.id)
+            .with_for_update()
+            .populate_existing()
+            .one_or_none()
+        )
+        if task is None:
             return None
 
         # Already aborting - idempotent success
@@ -850,6 +926,7 @@ class TaskDAO(BaseDAO[Task]):
         properties: TaskProperties | None = None,
         set_started_at: bool = False,
         set_ended_at: bool = False,
+        require_unclaimed: bool = False,
     ) -> bool:
         """
         Atomically update task status only if current status matches expected.
@@ -870,6 +947,8 @@ class TaskDAO(BaseDAO[Task]):
         :param properties: Optional properties to update atomically with status
         :param set_started_at: If True, also set started_at to current timestamp
         :param set_ended_at: If True, also set ended_at to current timestamp
+        :param require_unclaimed: If True, also require that no worker has claimed
+            the task: a NULL heartbeat and no Celery id in its properties
         :returns: True if status was updated (expected matched), False otherwise
         """
         # Normalize status values
@@ -912,11 +991,12 @@ class TaskDAO(BaseDAO[Task]):
             update_values["dedup_key"] = get_finished_dedup_key(task_uuid)
 
         # Atomic compare-and-swap: only update if status matches expected
-        rows_updated = (
-            db.session.query(Task)
-            .filter(Task.uuid == task_uuid, Task.status.in_(expected_vals))
-            .update(update_values, synchronize_session=False)
+        query = db.session.query(Task).filter(
+            Task.uuid == task_uuid, Task.status.in_(expected_vals)
         )
+        if require_unclaimed:
+            query = query.filter(_unclaimed())
+        rows_updated = query.update(update_values, synchronize_session=False)
 
         if rows_updated > 0:
             logger.debug(
