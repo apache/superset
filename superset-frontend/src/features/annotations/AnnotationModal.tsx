@@ -418,7 +418,7 @@ const AnnotationModal: FunctionComponent<AnnotationModalProps> = ({
           value={dimensionsText}
           language="json"
           width="100%"
-          height="80px"
+          height="120px"
         />
         <Typography.Text type={dimensionsError ? 'danger' : 'secondary'}>
           {dimensionsError ??
