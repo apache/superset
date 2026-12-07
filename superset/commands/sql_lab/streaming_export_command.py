@@ -24,7 +24,8 @@ from collections.abc import Callable, Iterator
 from typing import Any, cast, NamedTuple
 
 from flask import current_app as app
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
+from flask_babel.speaklater import LazyString
 from jinja2.exceptions import TemplateError
 
 from superset import db, is_feature_enabled
@@ -61,7 +62,10 @@ _UNREADABLE_LIMIT = AuthoredLimit(known=False)
 # Jinja in the stored, unrendered ``Query.sql``.
 _TEMPLATE_MARKERS = re.compile(r"{{|{%")
 
-_CANNOT_REMOVE_CAP = __(
+# Lazy on purpose: an eager constant is resolved at import time and frozen in
+# whatever locale was active then (same convention as sqllab/query_render.py).
+# Coerced with ``str()`` where it is used.
+_CANNOT_REMOVE_CAP: LazyString = _(
     "A full export is not available for this query: its row limit cannot "
     "be removed. Re-run it with a higher limit, or export it without the "
     "full option."
@@ -309,7 +313,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         except NotImplementedError as ex:
             # Dialects with no removal of their own, e.g. Kusto KQL, where a
             # trailing ``| take n`` cannot be told from one the user wrote.
-            raise self._refuse(_CANNOT_REMOVE_CAP) from ex
+            raise self._refuse(str(_CANNOT_REMOVE_CAP)) from ex
         if (remaining := statement.get_limit_value()) is not None:
             # A cap this parser will not remove: a PERCENT/WITH TIES clause, a
             # ClickHouse ``LIMIT ... BY``, or the Oracle ``ROWNUM`` filter used
@@ -320,7 +324,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
                 self._query.client_id,
                 remaining,
             )
-            raise self._refuse(_CANNOT_REMOVE_CAP)
+            raise self._refuse(str(_CANNOT_REMOVE_CAP))
 
         if (user_limit := authored.value) is None:
             return statement.format(), None
@@ -397,7 +401,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
 
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
         sql, database, catalog, schema = super()._get_sql_and_database()
-        uncapped_sql, _ = self._uncapped()
+        uncapped_sql, _post_fetch_limit = self._uncapped()
         sql = self._with_current_rls(uncapped_sql or sql, database, catalog)
         return sql, database, catalog, schema
 
